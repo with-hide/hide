@@ -7,7 +7,7 @@
 import type { ProjectTasksScope, TaskCardScope, TaskState } from "./agentScope";
 import { archivedProject } from "./archive";
 import { runAutomationId } from "./hideAiOrigin";
-import { ownAskDevice, ownAskProject, ownAskSince, type OwnAsk } from "./ownAsks";
+import { ownAskProject, ownAskSince, standOwnAsks, type OwnAsk } from "./ownAsks";
 import type { AgentRow, ArchivedSession, Device, TaskView, Workspace } from "./snapshot";
 
 /**
@@ -92,29 +92,10 @@ function band(state: TaskGroupState, entries: TaskEntry[], asks: readonly OwnAsk
   return { state, entries, asks: held, rows: bandRows(entries, held, deviceId) };
 }
 
-/**
- * A band's rows in the order drawn (operator decision 2026-11-08): device by
- * device, `deviceId`'s first, as its tasks already stand; inside a device a
- * mission or an automation stands among the asks by when it began to wait,
- * newest first (operator decision 2026-11-14), and before every block.
- * The tasks keep the core's order (each ask newest first).
- */
+/** A band's rows in the order drawn: the own asks stand among the tasks by `standOwnAsks`'s rule, and an unread task waits since its request. The tasks keep the core's order (each ask newest first). */
 function bandRows(entries: readonly TaskEntry[], asks: readonly OwnAsk[], deviceId: string): BandRow[] {
-  const deviceOf = (entry: TaskEntry) => entry.deviceId ?? deviceId;
-  const devices = [...new Set([deviceId, ...entries.map(deviceOf), ...asks.map(ownAskDevice)])];
-  return devices.flatMap((device) => {
-    const waiting = asks.filter((own) => ownAskDevice(own) === device).sort((a, b) => ownAskSince(b) - ownAskSince(a));
-    const rows: BandRow[] = [];
-    let next = 0;
-    for (const entry of entries.filter((entry) => deviceOf(entry) === device)) {
-      // An ask waits since its request, the core's own key, and one with no time stands last as the core puts it; a block lets every own ask stand first.
-      const unread = entry.card.state === "needs_you";
-      while (next < waiting.length && (!unread || ownAskSince(waiting[next]!) > (entry.agent.state.request_since ?? -Infinity))) rows.push({ kind: "item", own: waiting[next++]! });
-      rows.push({ kind: "task", entry });
-    }
-    for (const own of waiting.slice(next)) rows.push({ kind: "item", own });
-    return rows;
-  });
+  return standOwnAsks(entries, asks, deviceId, (entry) => entry.deviceId ?? deviceId, (entry) => (entry.card.state === "needs_you" ? entry.agent.state.request_since : null))
+    .map((line): BandRow => ("own" in line ? { kind: "item", own: line.own } : { kind: "task", entry: line.row }));
 }
 
 /**

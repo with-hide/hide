@@ -30,7 +30,7 @@ import { checkoutAgentRows, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
 import { SidebarMissionRow, useEveryDeviceMissionAsks } from "./components/sidebar-mission-row";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useEveryDeviceAutomationAsks, useEveryDeviceAutomationLooks } from "./components/sidebar-automation-row";
-import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey } from "./ownAsks";
+import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks } from "./ownAsks";
 import { SidebarDeskAskRow, useEveryDeviceDeskAsks } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
@@ -683,6 +683,9 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
   const peerGroup = !tool && (row.group === "needs_you" || row.group === "done") ? row.group : null;
   const peers = usePeerRows(peerGroup ?? "needs_you");
   const count = row.asks.length + row.agents.length + row.more.length + (peerGroup ? peers.length : 0);
+  // The own asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
+  const frontId = useShellStore((s) => frontDeviceId(s.rest));
+  const lines = useMemo(() => standOwnAsks(row.agents, row.asks, frontId, (listed) => listed.deviceId ?? frontId, (listed) => listed.agent.state.request_since), [row.agents, row.asks, frontId]);
   // Pressed while stuck at the top it goes back to its rows; otherwise it folds or unfolds them.
   const press = (event: MouseEvent<HTMLElement>) => {
     const head = event.currentTarget.parentElement!;
@@ -717,16 +720,15 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
       </div>
       {folded ? null : (
         <ul aria-labelledby={`raised-group-${row.group}`}>
-          {row.asks.map((own) => (own.kind === "mission"
-            ? <SidebarMissionRow key={ownAskKey(own)} ask={own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-            : own.kind === "automation"
-              ? <SidebarAutomationRow key={ownAskKey(own)} ask={own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-              : own.kind === "desk"
-                ? <SidebarDeskAskRow key={ownAskKey(own)} ask={own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-                : <SidebarAutomationLookRow key={ownAskKey(own)} look={own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-          ))}
-          {row.agents.map((listed) => (
-            <RaisedAgentRow key={`${listed.device ?? ""}:${listed.agent.id}`} listed={listed} context={context} />
+          {lines.map((line) => ("row" in line
+            ? <RaisedAgentRow key={`${line.row.device ?? ""}:${line.row.agent.id}`} listed={line.row} context={context} />
+            : line.own.kind === "mission"
+              ? <SidebarMissionRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+              : line.own.kind === "automation"
+                ? <SidebarAutomationRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+                : line.own.kind === "desk"
+                  ? <SidebarDeskAskRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+                  : <SidebarAutomationLookRow key={ownAskKey(line.own)} look={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
           ))}
           {row.more.length > 0 ? (
             <li>

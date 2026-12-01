@@ -51,6 +51,31 @@ export function ownAskDevice(own: OwnAsk): string {
   return own.kind === "mission" ? own.ask.mission.device_id : own.ask.device_id;
 }
 
+/**
+ * Where a Needs You list's own asks stand among its rows, the one rule the
+ * 태스크 list and the sidebar draw by (operator decision 2026-11-08): device
+ * by device, `frontId`'s first, as its rows already stand; inside a device an
+ * own ask stands among the rows by when it began to wait, newest first
+ * (operator decision 2026-11-14). An ask waits since its request, the core's
+ * own key; a row that waits since no time (`waitSince` null, a block) lets
+ * every own ask stand first. The rows keep their own order.
+ */
+export function standOwnAsks<T>(rows: readonly T[], asks: readonly OwnAsk[], frontId: string, deviceOf: (row: T) => string, waitSince: (row: T) => number | null): Array<{ own: OwnAsk } | { row: T }> {
+  const devices = [...new Set([frontId, ...rows.map(deviceOf), ...asks.map(ownAskDevice)])];
+  return devices.flatMap((device) => {
+    const waiting = asks.filter((own) => ownAskDevice(own) === device).sort((a, b) => ownAskSince(b) - ownAskSince(a));
+    const out: Array<{ own: OwnAsk } | { row: T }> = [];
+    let next = 0;
+    for (const row of rows.filter((row) => deviceOf(row) === device)) {
+      const since = waitSince(row) ?? -Infinity;
+      while (next < waiting.length && ownAskSince(waiting[next]!) > since) out.push({ own: waiting[next++]! });
+      out.push({ row });
+    }
+    for (const own of waiting.slice(next)) out.push({ own });
+    return out;
+  });
+}
+
 /** The project it stands under in 프로젝트별: a mission's; an automation's or Hide Bot's none, since it is the machine's own work. */
 export function ownAskProject(own: OwnAsk): string | null {
   return own.kind === "mission" ? own.ask.mission.workspace_id : null;
