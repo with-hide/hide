@@ -186,6 +186,15 @@
         {
           "kind": "change",
           "text": {
+            "en": "A conversation send never types over words left in the terminal's input, such as a prompt Claude Code gave back after you stopped it. A strip over the box shows those words, and you send them as they are or fix them in the terminal.",
+            "ko": "대화에서 보낸 말이 터미널 입력칸에 남은 말(멈춘 뒤 Claude Code가 돌려준 프롬프트 같은) 위에 덧붙어 들어가지 않아요. 입력칸 위 띠에 남은 말이 보이고, 그대로 보내거나 터미널에서 고칠 수 있어요.",
+            "zh-CN": "从对话发送的话不会再接在终端输入框里残留的文字（例如停止后 Claude Code 退回的提示）后面。输入框上方的横条会显示这些文字，你可以原样发送，或到终端里修改。",
+            "ja": "会話から送った言葉が、ターミナルの入力欄に残った言葉（止めたあとに Claude Code が戻したプロンプトなど）に続けて入ることはなくなりました。入力欄の上の帯に残った言葉が表示され、そのまま送るか、ターミナルで直せます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
             "en": "Where an agent's background command or subagent ended, its conversation draws one gray line, red when it failed, that opens to the command and its exit code, in Desk too. The turn row above the conversation counts the background tasks still running.",
             "ko": "에이전트의 백그라운드 명령이나 서브에이전트가 끝난 자리에 회색 줄 하나가 생겨요. 실패하면 빨간 줄이고, 누르면 명령과 종료 코드가 보여요. Desk의 대화에도 생기고, 대화 위의 턴 줄은 아직 안 끝난 백그라운드 작업 수를 알려 줘요.",
             "zh-CN": "智能体的后台命令或子智能体结束的位置，会出现一条灰色的行，失败时为红色，点开可看到命令和退出码，Desk 中也一样。对话上方的轮次行会显示尚未结束的后台任务数。",
