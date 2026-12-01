@@ -194,6 +194,7 @@ Each exception has a dominant convention on Windows and Linux, or a chord the sy
 | Copy the selection | `⌘C` | `Ctrl+Shift+C` (the terminal's even with nothing selected, so Chrome's element inspector never opens), or `Ctrl+C` while text is selected |
 | Interrupt the program | `⌃C` | `Ctrl+C` with nothing selected |
 | Paste | `⌘V` | `Ctrl+Shift+V` |
+| Paste from this computer's clipboard using the browser, including in another computer's screen | `⌘V` | `Shift+Insert` |
 | Delete to the line start, go to the line start or end | `⌘⌫`, `⌘←`, `⌘→` (sent as ^U, ^A, ^E) | `Ctrl+U`, `Home` and `End`, which the terminal sends as typed |
 | A newline the agent keeps in its prompt | `⇧↩` | `Shift+Enter` |
 
