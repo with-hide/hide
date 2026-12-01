@@ -96,12 +96,12 @@ const spawnedJobs = (body: Thread) => body.items.flatMap((item) => (item.kind ==
 const threadsOf = (body: Thread | null, rev: number): DeskThreadsSection => ({
   rows: body ? [threadRowOf(body, rev)] : [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false,
 });
-/** What a `read` answers: the thread's sessions carry the cards the snapshot holds now. */
+/** What a `read` answers, as `thread_call.rs` builds it: the head apart from the items, a pause or hold only over waiting lines, and the thread's sessions with the cards the snapshot holds now. */
 const pageOf = (body: Thread, rev: number): DeskThreadPage => {
   const cards = useShellStore.getState().deskJobs?.jobs ?? [];
   return {
     row: threadRowOf(body, rev), agent: "claude", model: null, effort: null, head: { ...body.head, at_unix_ms: 0 }, items: body.items, more: false,
-    queued: body.queued, queued_max: 8, queued_paused: body.paused, queued_held: body.held, queued_cleared: body.cleared,
+    queued: body.queued, queued_max: 8, queued_paused: body.paused && body.queued.length > 0, queued_held: body.held && body.queued.length > 0, queued_cleared: body.cleared,
     spawned: spawnedJobs(body).map((id) => {
       const card = cards.find((one) => one.id === id) ?? null;
       return { job_id: id, pane_id: card?.pane_id ?? null, card };
@@ -978,8 +978,8 @@ describe("Hide Bot's room", () => {
       await press("[data-queue-resume]");
       await press("[data-queue-clear]");
       expect([sent("desk_queued_send"), sent("desk_queued_resume"), sent("desk_queued_clear")]).toEqual([[{ thread: 1, id: 6 }], [{ thread: 1 }], [{ thread: 1 }]]);
-      // Cleared: 되돌리기 stands for its ten seconds and brings the line back.
-      await show(desk(), thread([], { paused: true, cleared: { count: 2, until_unix_ms: Date.now() + 10_000 } }));
+      // Cleared, as the core sends it: the line empty and no longer paused; 되돌리기 stands for its ten seconds and brings the line back.
+      await show(desk(), thread([], { cleared: { count: 2, until_unix_ms: Date.now() + 10_000 } }));
       expect(document.body.querySelector("[data-queue-cleared]")?.textContent).toContain("Cleared 2");
       await press("[data-queue-restore]");
       expect(sent("desk_queued_restore")).toEqual([{ thread: 1 }]);

@@ -742,6 +742,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
   const queued = page?.queued ?? NO_QUEUED;
   const paused = page?.queued_paused ?? false;
   const held = page?.queued_held ?? false;
+  const cleared = page?.queued_cleared ?? null;
   // Waiting replies stand where they will go, dimmed (frame ④); a line ■ stopped or a refusal holds keeps the line's own controls.
   const quietLine = !paused && !held;
   const answering = live !== null;
@@ -769,11 +770,12 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
         )}
       </div>
       <div className="mx-auto flex w-full max-w-(--size-editor-measure) shrink-0 flex-col gap-xs px-lg pb-md pt-xs">
-        {!quietLine ? (
+        {/* `모두 지우기` ends the pause, so the undo stands here on its own once the line is quiet again (desk-queue D-09). */}
+        {!quietLine || cleared ? (
           <QueueGroup
-            state={paused ? "paused" : "held"}
-            lines={queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name) }))}
-            cleared={page?.queued_cleared ?? null}
+            state={paused ? "paused" : held ? "held" : "waiting"}
+            lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name) }))}
+            cleared={cleared}
             sendable={!answering && agent?.state === "ready"}
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
