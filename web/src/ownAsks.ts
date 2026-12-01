@@ -67,8 +67,8 @@ export function standOwnAsks<T>(rows: readonly T[], asks: readonly OwnAsk[], fro
     const out: Array<{ own: OwnAsk } | { row: T }> = [];
     let next = 0;
     for (const row of rows.filter((row) => deviceOf(row) === device)) {
-      const since = waitSince(row) ?? -Infinity;
-      while (next < waiting.length && ownAskSince(waiting[next]!) > since) out.push({ own: waiting[next++]! });
+      // Read only while an ask is left to place, as the core's rows carry no wait otherwise.
+      while (next < waiting.length && ownAskSince(waiting[next]!) > (waitSince(row) ?? -Infinity)) out.push({ own: waiting[next++]! });
       out.push({ row });
     }
     for (const own of waiting.slice(next)) out.push({ own });
