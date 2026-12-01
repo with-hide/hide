@@ -89,6 +89,11 @@ pub enum TurnMark {
     Prompt,
     /// The agent wrote a record of the turn.
     Reply,
+    /// The conversation went on in another session of the agent, outside
+    /// this one (Claude Code's `continued-in` record, written when `/bg` or
+    /// `←` moves the conversation to its background sessions): no turn of
+    /// this session runs after it until one of its own starts again.
+    ContinuedElsewhere,
     /// A native interruption, without a turn identifier.
     Interrupted,
     /// A record too large to keep whose structure no bounded scan certifies
@@ -381,6 +386,10 @@ pub struct TurnTracker {
     /// begins.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     wake_vanished: bool,
+    /// The conversation went on in another session ([`TurnMark::ContinuedElsewhere`])
+    /// and no turn of this one started since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    continued_elsewhere: bool,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -533,6 +542,13 @@ impl TurnTracker {
     fn proven(&self) -> impl Iterator<Item = &WakeDevice> {
         let proven = self.booted && self.wake_loss.is_none();
         self.wake.iter().filter(move |_| proven)
+    }
+
+    /// Whether the conversation went on in another session of the agent and
+    /// no turn of this one started since: what this session's records and its
+    /// hook last said is no longer what the pane shows.
+    pub fn continued_elsewhere(&self) -> bool {
+        self.continued_elsewhere
     }
 
     /// How the last turn the records read ended, while no one has written
@@ -731,6 +747,13 @@ impl TurnTracker {
             return;
         }
         self.through = offset + 1;
+        // A turn of this session's own after the move brings it back.
+        if matches!(
+            mark,
+            TurnMark::Started { .. } | TurnMark::Human | TurnMark::HumanTurn | TurnMark::Prompt
+        ) {
+            self.continued_elsewhere = false;
+        }
         match mark {
             TurnMark::Started { turn, mode } => {
                 self.wake_vanished = false;
@@ -917,6 +940,7 @@ impl TurnTracker {
                 }
             }
             TurnMark::Unreadable => self.unreadable = true,
+            TurnMark::ContinuedElsewhere => self.continued_elsewhere = true,
             TurnMark::Wake(_) => unreachable!("wake marks are folded before the turn offset guard"),
         }
     }
@@ -1136,6 +1160,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Claude Code moving the conversation to its background sessions (`/bg`
+    /// or `←`) writes `continued-in` in the pane's session: the session went
+    /// on elsewhere until a turn of its own starts here again.
+    #[test]
+    fn a_session_continued_elsewhere_holds_until_a_turn_of_its_own_starts() {
+        let record = serde_json::json!({"type": "continued-in", "sessionId": "c1",
+            "continuedInSessionId": "b2"});
+        assert_eq!(
+            crate::turns::native::claude(&record).unwrap(),
+            Some(TurnMark::ContinuedElsewhere)
+        );
+        let unnamed = serde_json::json!({"type": "continued-in", "continuedInSessionId": ""});
+        assert_eq!(crate::turns::native::claude(&unnamed).unwrap(), None);
+        let moved = vec![
+            TurnMark::Prompt,
+            TurnMark::Reply,
+            TurnMark::Completed { turn: None },
+            TurnMark::ContinuedElsewhere,
+        ];
+        assert!(folded(&moved).continued_elsewhere());
+        assert!(!folded(&moved[..3]).continued_elsewhere());
+        let back = [moved, vec![TurnMark::Prompt]].concat();
+        assert!(!folded(&back).continued_elsewhere());
     }
 
     #[test]

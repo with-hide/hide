@@ -15,7 +15,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [Delivery commands, caller identity and the letter contract](delivery/commands.md) | `hided/src/cli_contract.rs`, `hide-core/src/runtime/delivery.rs`, `hide-core/src/delivery/mailbox.rs`, `hide-core/src/delivery/answer.rs`, `hide-core/src/runtime/tests/mission_letters.rs`, `hide-shell/src/retired.rs`, `hided/assets/guide.md` |
 | [Safe intake and the held letter](delivery/intake.md) | `hide-core/src/runtime/delivery.rs`, `hide-core/src/delivery/doorbell.rs`, `hide-core/src/delivery/composer.rs`, `hide-agent-adapter/src/composer.rs`, `hide-core/src/session_sync/coordinator.rs` |
 | [Delivering letters to a working agent](delivery/letters-while-working.md) | `hide-core/src/delivery/doorbell.rs`, `hide-core/src/delivery/worker.rs`, `hide-core/src/delivery/mailbox.rs`, `hide-core/src/delivery/ledger.rs`, `hide-agent-hooks/src/owed.rs`, `hide-agent-hooks/src/delivery.rs`, `hide-node/src/terminal/input.rs` |
-| [The bell line, the composer and the menu read as a stop](delivery/bell-and-composer.md) | `hide-session/src/bell_line.rs`, `hide-core/src/delivery/bell.rs`, `hide-core/src/delivery/composer.rs`, `hide-agent-adapter/src/composer.rs`, `hide-core/src/composer_checks.rs`, `hide-core/src/runtime/unreadable_letters.rs`, `hide-agent-adapter/agents/codex.toml` |
+| [The bell line, the composer and the menu read as a stop](delivery/bell-and-composer.md) | `hide-session/src/bell_line.rs`, `hide-core/src/delivery/bell.rs`, `hide-core/src/delivery/composer.rs`, `hide-agent-adapter/src/composer.rs`, `hide-core/src/runtime/leftover.rs`, `hide-core/src/operator_input.rs`, `hide-core/src/composer_checks.rs`, `hide-core/src/runtime/unreadable_letters.rs`, `hide-agent-adapter/agents/codex.toml` |
 | [The input ladder and input an agent did not take](delivery/input-ladder.md) | `hide-core/src/delivery/ladder.rs`, `hide-core/src/delivery/typed.rs`, `hide-core/src/runtime/typed_input.rs`, `hide-core/src/runtime/blocked_children.rs`, `hide-core/src/agent_state/escalation.rs`, `hide-core/src/coordination/executor.rs` |
 | [Notices, persistence and watches](delivery/notices-persistence-watch.md) | `hide-core/src/runtime/status_cells.rs`, `hide-core/src/delivery/store.rs`, `hide-core/src/delivery/ledger.rs`, `hide-core/src/delivery/watch.rs`, `hide-core/src/delivery/worker.rs` |
 | [Code-owned identities, View feedback and names](delivery/identities-and-views.md) | `hide-core/src/coordination/human_turn.rs`, `hide-core/src/access.rs`, `hided/src/access.rs`, `hide-core/src/runtime/desk/opens.rs`, `contracts/delivery-envelope.json` |
@@ -74,6 +74,10 @@ Moved to [The bell line, the composer and the menu read as a stop](delivery/bell
 #### Catching an agent's screen change
 
 Moved to [The bell line, the composer and the menu read as a stop](delivery/bell-and-composer.md#catching-an-agents-screen-change).
+
+#### Words left in the terminal's input
+
+Moved to [The bell line, the composer and the menu read as a stop](delivery/bell-and-composer.md#words-left-in-the-terminals-input).
 
 ### Delivering a held letter now
 

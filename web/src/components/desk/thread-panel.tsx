@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAdapter } from "../../agentAdapters";
 import { catalogFor, type ProviderKind } from "../../agentPicker";
 import type { Actions } from "../../actions";
-import { refusalText, submitThreadInput } from "../../attachments";
+import { refusalText, submitThreadInput, submitThreadLeftover } from "../../attachments";
 import { signedOutOnCore } from "../../hideAi";
 import type { DeskJob } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -26,6 +26,7 @@ import type { AskLine } from "../open-asks";
 import { useComposerMenus } from "./composer-menus";
 import { SessionAgentBar } from "./desk-composer";
 import { FileDropZone } from "./file-drop";
+import { LeftoverStrip } from "./leftover-strip";
 import { QueueGroup } from "./queue-group";
 import { SessionThreadAsk } from "./session-ask";
 import { ThreadView, type ThreadPartActions } from "./thread-view";
@@ -36,7 +37,9 @@ import { Hint } from "../ui/tooltip";
 const NO_CHOICE: { model?: string; effort?: string } = {};
 
 /** The refusals a thread's input words itself; any other is an attachment's, worded as a terminal attachment's is. */
-const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "uncertain", "unavailable", "device_unreachable", "too_long", "control_characters", "attachment_failed", "input_refused", "switch_unsupported", "needs_model", "invalid_model", "invalid_effort", "invalid_request", "agent_asking", "agent_busy", "draft", "agent_not_working", "interrupt_unsupported"]);
+// Refusals the strip over the box says itself, words left in the terminal's input: no notice repeats them.
+const STRIP_REASONS = new Set(["terminal_holds", "terminal_empty"]);
+const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "uncertain", "unavailable", "device_unreachable", "too_long", "control_characters", "attachment_failed", "input_refused", "switch_unsupported", "needs_model", "invalid_model", "invalid_effort", "invalid_request", "agent_asking", "agent_busy", "draft", "agent_not_working", "interrupt_unsupported", "composer_unreadable", "composer_unconfirmed"]);
 
 /**
  * A session's conversation on screen, connected to the core (PRD desk-2-ui
@@ -124,7 +127,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     if (input && input !== previous.threadInputResult && input.request_id === current.request && input.state !== "sending") {
       pending.current = null;
       setSent(null);
-      if (input.state === "refused") setNotice(input.reason ? words(input.reason) : null);
+      if (input.state === "refused") setNotice(input.reason && !STRIP_REASONS.has(input.reason) ? words(input.reason) : null);
       else {
         current.tiles.forEach(tray.remove);
         setNotice(null);
@@ -254,6 +257,30 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
       setNotice(words("forward_failed"));
     }
   };
+  // `그대로 보내기`: one Enter where the terminal's input holds the strip's words; the box's own words stay as they are.
+  const sendLeftover = () => {
+    const leftover = thread?.leftover;
+    if (!leftover || !thread?.pane_id || !paneId || held !== null || sent || waiting || uncertain) return;
+    if (!canSend()) return;
+    const request = submitThreadLeftover(thread.generation, thread.pane_id, leftover.text);
+    if (request) {
+      holdSent({ request, tiles: [] });
+      // Held beside the pane's draft as the switch and ■ are, so a dropped connection ends the wait (`sessionDraftSends.ts`).
+      useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
+      setNotice(null);
+    } else {
+      setNotice(words("forward_failed"));
+    }
+  };
+  const leftover = thread?.leftover && paneId ? (
+    <LeftoverStrip
+      leftover={thread.leftover}
+      disabled={held !== null || sent !== null || waiting || uncertain}
+      dimmed={!thread.connected}
+      onSend={sendLeftover}
+      onTerminal={toTerminal}
+    />
+  ) : null;
   const queue = thread?.queue && paneId ? (
     <QueueGroup
       state={thread.queue.state}
@@ -357,7 +384,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
           textRef: box,
           menus,
           bar,
-          queue,
+          queue: <>{queue}{leftover}</>,
           onStop: working && adapter?.interrupt ? stop : undefined,
           onChange: (value, next) => {
             setText(value);

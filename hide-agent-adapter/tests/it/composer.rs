@@ -535,6 +535,62 @@ fn a_composer_holds_typed_text_only_when_it_shows_that_text_and_nothing_else() {
     }
 }
 
+/// What a composer shows is read by the same judgment as its verdict: the
+/// words typed into it, nothing for an empty or erased one or a suggestion,
+/// a paste as what the screen shows of it, and no composer as the step that
+/// missed it (`docs/delivery.md`, Words left in the terminal's input).
+#[test]
+fn a_composer_shows_the_words_left_in_it_and_nothing_when_it_reads_empty() {
+    for (agent, name) in [
+        (AgentId::ClaudeCode, "claude"),
+        (AgentId::Codex, "codex"),
+        (AgentId::Grok, "grok"),
+        (AgentId::OpenCode, "opencode"),
+        (AgentId::Pi, "pi"),
+        (AgentId::Omp, "omp"),
+        (AgentId::Antigravity, "agy"),
+    ] {
+        let composer = agent.adapter().composer.supported().expect(name);
+        assert_eq!(
+            composer.shown(&screen(&format!("{name}-1-typed"))),
+            Ok(Some("hello 안녕하세요".to_owned())),
+            "{name}: typed"
+        );
+        for empty in ["0-empty", "2-erased", "5-cleared"] {
+            assert_eq!(
+                composer.shown(&screen(&format!("{name}-{empty}"))),
+                Ok(None),
+                "{name}: {empty}"
+            );
+        }
+        let pasted = composer
+            .shown(&screen(&format!("{name}-3-pasted")))
+            .expect(name)
+            .expect(name);
+        assert!(!pasted.trim().is_empty(), "{name}: pasted");
+        assert_eq!(
+            composer.shown(&screen(&format!("{name}-3-pasted"))),
+            Ok(Some(pasted)),
+            "{name}: the same screen reads the same text"
+        );
+        assert!(
+            composer.shown("plain output\nno composer here").is_err(),
+            "{name}: no composer"
+        );
+    }
+    let claude = AgentId::ClaudeCode.adapter().composer.supported().unwrap();
+    assert_eq!(
+        claude.shown(&screen("claude-2.1.332-suggest-0-suggested")),
+        Ok(None),
+        "a suggestion is not the operator's"
+    );
+    assert_eq!(
+        claude.shown(&screen("claude-3-pasted")),
+        Ok(Some("[Pasted text #1 +11 lines]".to_owned())),
+        "a paste kept as one mark shows as the mark"
+    );
+}
+
 /// omp 18.7.0 left a three-line brief in its composer, its Enter lost while
 /// its session start ran (captured 2026-10-31 under Herdr 0.9.5): the one
 /// line omp's composer is read from is the brief's first line.

@@ -269,8 +269,23 @@ fn replied_marks(body: &str) -> Mark {
 /// has none, so a turn without it is not guessed complete.
 const CLAUDE_TURN_END: &str = "turn_duration";
 
+/// Claude Code writes a record of type `continued-in`, naming the session the
+/// conversation goes on in (`continuedInSessionId`), when `/bg` or `←` moves
+/// the conversation to its background sessions: seen on 2.1.332 and 2.1.333
+/// (2026-12-02, two panes of one Mac and a reproduction on another). The
+/// session in the pane writes nothing after it while the background session
+/// works; that one runs under Claude Code's own supervisor, not in the pane.
+const CLAUDE_CONTINUED_IN: &str = "continued-in";
+
 pub(crate) fn claude(item: &Value) -> Mark {
     let role = item.get("type").and_then(Value::as_str);
+    if role == Some(CLAUDE_CONTINUED_IN) {
+        let named = item
+            .get("continuedInSessionId")
+            .and_then(Value::as_str)
+            .is_some_and(|session| !session.is_empty());
+        return Ok(named.then_some(TurnMark::ContinuedElsewhere));
+    }
     if role == Some("system") {
         let end = item.get("subtype").and_then(Value::as_str) == Some(CLAUDE_TURN_END)
             && item.get("isSidechain").and_then(Value::as_bool) == Some(false);

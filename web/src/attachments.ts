@@ -135,6 +135,22 @@ export function submitThreadInput(generation: number, paneId: string, text: stri
   return requestId;
 }
 
+/**
+ * `그대로 보내기` on the strip over a thread's input box: the words the strip shows, submitted where the terminal's
+ * input holds them, one `thread_input` with `leftover` and no files. Answers its request id, or null when there is no
+ * connection.
+ */
+export function submitThreadLeftover(generation: number, paneId: string, text: string): string | null {
+  if (!sender) return null;
+  const requestId = crypto.randomUUID();
+  rememberComposer(requestId);
+  if (sender.dispatch({ schema_version: 2, kind: "thread_input", payload: { generation, pane_id: paneId, request_id: requestId, text, stages: [], leftover: true } }) === false) {
+    composerRequests.delete(requestId);
+    return null;
+  }
+  return requestId;
+}
+
 /** The one-line text a refusal reason becomes. */
 export function refusalText(reason: string, t: TFunction<"translation">): string {
   const mib = (bytes: number) => bytes / (1024 * 1024);

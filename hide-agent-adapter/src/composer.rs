@@ -288,6 +288,29 @@ impl Composer {
         Ok(())
     }
 
+    /// What the composer shows of the operator's, as the same judgment
+    /// reads it: `None` when it reads empty, else the text of each line
+    /// that is not a placeholder, trimmed, blank lines left out, joined by
+    /// new lines; a screen with no composer as declared is the step that
+    /// missed it. The text is the screen's, so a line the agent wrapped is
+    /// two lines here and a paste it keeps as one mark is that mark: it
+    /// names what the composer holds, and two reads of the same composer
+    /// give the same text.
+    pub fn shown(&self, screen: &str) -> Result<Option<String>, Miss> {
+        match self.explain(screen) {
+            Ok(()) => return Ok(None),
+            Err(miss) if miss.verdict() == Verdict::NotFound => return Err(miss),
+            Err(_) => {}
+        }
+        let (region, _) = self.content(screen)?;
+        let lines: Vec<String> = region
+            .iter()
+            .filter(|line| !blank(line) && !self.empty.iter().any(|shown| shown.matches(line)))
+            .map(|line| visible(line).trim().to_owned())
+            .collect();
+        Ok(Some(lines.join("\n")))
+    }
+
     /// Whether the composer shows `text` and nothing else: input typed into
     /// it that was never submitted. Whitespace is ignored, since a terminal
     /// wraps and indents pasted lines; a composer declared as one line

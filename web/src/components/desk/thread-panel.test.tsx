@@ -347,6 +347,49 @@ it("keeps the words and says why when the pane refused them, and holds send whil
   expect(events).toHaveLength(1);
 });
 
+// Words left in the terminal's input (docs/delivery.md, Words left in the terminal's input): a send the core held back
+// for them keeps the box's words, the strip over the box shows the terminal's, and `그대로 보내기` sends those as they
+// are, with Enter where the terminal holds them, leaving the box alone.
+it("keeps the box's words when the terminal holds words, shows those in the strip and sends them as they are", async () => {
+  const { container, box, type, enter } = await mount();
+  const strip = () => container.querySelector<HTMLElement>("[data-leftover-strip]");
+  await act(async () => useShellStore.setState({ sessionThread: section({ leftover: { text: "로그인 버그 고쳐줘", refused: false } }) }));
+  expect(strip()?.dataset.leftoverStrip).toBe("held");
+  expect(strip()?.textContent).toContain("Left in the terminal input · 로그인 버그 고쳐줘");
+
+  await type("회원가입도 봐줘");
+  await enter();
+  const request = events[0]!.payload.request_id as string;
+  await act(async () => completeInput(section({ input: { request_id: request, state: "refused", reason: "terminal_holds" }, leftover: { text: "로그인 버그 고쳐줘", refused: true } })));
+  expect(box().value).toBe("회원가입도 봐줘");
+  expect(strip()?.dataset.leftoverStrip).toBe("refused");
+  expect(strip()?.textContent).toContain("Not sent: words are left in the terminal input · 로그인 버그 고쳐줘");
+  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent ?? "").toBe("");
+
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-leftover-send]")!.click());
+  expect(events[1]).toEqual({ kind: "thread_input", payload: expect.objectContaining({ generation: 4, pane_id: "w1:p2", text: "로그인 버그 고쳐줘", stages: [], leftover: true }) });
+  expect(box().value).toBe("회원가입도 봐줘");
+  expect(container.querySelector("[data-leftover-terminal]")).not.toBeNull();
+
+  await act(async () => completeInput(section({ input: { request_id: events[1]!.payload.request_id as string, state: "sent" }, leftover: null })));
+  expect(strip()).toBeNull();
+  expect(box().value).toBe("회원가입도 봐줘");
+
+  // A press the core could not check against the terminal's input now says so in its own words.
+  await act(async () => useShellStore.setState({ sessionThread: section({ leftover: { text: "로그인 버그 고쳐줘", refused: false } }) }));
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-leftover-send]")!.click());
+  await act(async () => completeInput(section({ input: { request_id: events.at(-1)!.payload.request_id as string, state: "refused", reason: "composer_unreadable" }, leftover: { text: "로그인 버그 고쳐줘", refused: false } })));
+  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).toBe("Hide can't read the terminal input right now. Check it in the terminal");
+
+  // A connection that drops before `그대로 보내기` is answered ends its wait as any send's: the box says so and frees.
+  await act(async () => useShellStore.setState({ sessionThread: section({ leftover: { text: "로그인 버그 고쳐줘", refused: false } }) }));
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-leftover-send]")!.click());
+  expect(container.querySelector<HTMLButtonElement>("[data-leftover-send]")!.disabled).toBe(true);
+  await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).not.toBe("");
+  expect(box().value).toBe("회원가입도 봐줘");
+});
+
 it("gets its words back when the core answers them as closed on another pane's thread", async () => {
   const { container, box, type, enter } = await mount();
   await act(async () => useShellStore.setState({ sessionThread: section() }));
