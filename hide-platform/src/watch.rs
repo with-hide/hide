@@ -239,6 +239,10 @@ mod sys {
         }
 
         pub(super) fn watch(&mut self, dir: &Path) -> io::Result<()> {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "an event names a path in the system's own spelling, which is what the watched folder is matched against"
+            )]
             let real = std::fs::canonicalize(dir)?;
             self.watcher
                 .watch(dir, RecursiveMode::Recursive)

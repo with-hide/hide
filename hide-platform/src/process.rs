@@ -409,7 +409,9 @@ impl OwnerWatch {
 impl Drop for OwnerWatch {
     fn drop(&mut self) {
         if let Err(error) = self.close_inner() {
-            eprintln!("process.owner_watch_cleanup_failed error={error}");
+            crate::diagnostic!(
+                serde_json::json!({"component": "platform", "kind": "process.owner_watch_cleanup_failed", "error": error.to_string()})
+            );
         }
     }
 }
@@ -1112,11 +1114,12 @@ fn confirm_end(child: &mut OwnedChild, give_up: std::time::Duration) -> io::Resu
         }
         let waited = started.elapsed();
         if waited >= give_up {
-            eprintln!(
-                "process.end_unconfirmed pid={} waited_ms={}",
-                child.id(),
-                waited.as_millis()
-            );
+            crate::diagnostic!(serde_json::json!({
+                "component": "platform",
+                "kind": "process.end_unconfirmed",
+                "pid": child.id(),
+                "waited_ms": waited.as_millis() as u64,
+            }));
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "the killed child did not end; the system is still holding it",
@@ -3341,7 +3344,7 @@ mod sys {
                     }
                     // EOF or a channel failure cannot leave a live unguarded child.
                     if let Err(source) = super::kill_tree(std::process::id()) {
-                        eprintln!("process.owner_lost_cleanup_failed error={source}");
+                        crate::diagnostic!(serde_json::json!({"component": "platform", "kind": "process.owner_lost_cleanup_failed", "error": source.to_string()}));
                     }
                     // SAFETY: this process's owner is gone; a failed kill must
                     // still stop this cooperative child rather than continue.
@@ -4824,6 +4827,10 @@ mod sys {
         Ok(pages.saturating_mul(u64::try_from(page).unwrap_or(4096)))
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "stderr is named to be duplicated and measured as the log file it is, never written to"
+    )]
     pub(super) fn set_output_aside(log: &Path, aside: &Path, limit: u64) -> io::Result<bool> {
         use crate::fs::identity::{file_id, file_id_of};
 
@@ -6206,6 +6213,10 @@ mod sys {
     /// Writes one diagnostic line to this process's standard error when it
     /// is a file, which never blocks a write; a pipe or a console may, so
     /// the line is dropped there.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the write's result is ignored, so a stderr that cannot be written loses the line and never unwinds the caller"
+    )]
     pub(super) fn diagnose(line: &str) {
         use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
         // SAFETY: plain calls on this process's standard error handle.

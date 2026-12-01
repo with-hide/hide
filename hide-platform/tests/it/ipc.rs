@@ -535,7 +535,7 @@ fn serve_lines(listener: LocalListener) -> thread::JoinHandle<()> {
                 Err(error) => {
                     // A later refused connect must retain the accept loop's
                     // reason for ending, rather than silently dropping it.
-                    eprintln!(
+                    println!(
                         "ipc.test.accept_failed kind={:?} raw_os_error={:?}",
                         error.kind(),
                         error.raw_os_error()

@@ -194,10 +194,12 @@ fn asked(home: &Path, login_shell: Option<&Path>, stop: &AtomicBool) -> Option<A
                 let environment = match read.environment {
                     Ok(variables) => Some(Environment::from(variables)),
                     Err(why) => {
-                        eprintln!(
-                            "platform.login_shell_environment_unread shell={} why={why}",
-                            shell.display()
-                        );
+                        crate::diagnostic!(serde_json::json!({
+                            "component": "platform",
+                            "kind": "login_shell_environment_unread",
+                            "shell": shell.display().to_string(),
+                            "why": why.to_string(),
+                        }));
                         None
                     }
                 };
@@ -207,12 +209,13 @@ fn asked(home: &Path, login_shell: Option<&Path>, stop: &AtomicBool) -> Option<A
             // connection closed): nothing failed, and nothing is remembered.
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => return None,
             Err(error) => {
-                eprintln!(
-                    "platform.login_shell_unread shell={} kind={:?} elapsed_ms={}",
-                    shell.display(),
-                    error.kind(),
-                    asked.elapsed().as_millis()
-                );
+                crate::diagnostic!(serde_json::json!({
+                    "component": "platform",
+                    "kind": "login_shell_unread",
+                    "shell": shell.display().to_string(),
+                    "error_kind": format!("{:?}", error.kind()),
+                    "elapsed_ms": asked.elapsed().as_millis() as u64,
+                }));
                 (None, None)
             }
         };
@@ -293,10 +296,12 @@ pub fn account_environment() -> Option<Environment> {
         return match host::account_environment() {
             Ok(variables) => Some(Environment::from(variables)),
             Err(error) => {
-                eprintln!(
-                    "platform.account_environment_unread kind={:?} error={error}",
-                    error.kind()
-                );
+                crate::diagnostic!(serde_json::json!({
+                    "component": "platform",
+                    "kind": "account_environment_unread",
+                    "error_kind": format!("{:?}", error.kind()),
+                    "error": error.to_string(),
+                }));
                 None
             }
         };
@@ -454,7 +459,9 @@ impl Latest {
                 reading.value = Some(read());
             });
         if let Err(error) = &started {
-            eprintln!("platform.account_search_unstarted kind={:?}", error.kind());
+            crate::diagnostic!(
+                serde_json::json!({"component": "platform", "kind": "account_search_unstarted", "error_kind": format!("{:?}", error.kind())})
+            );
         }
         state.reading = started.is_ok();
     }
@@ -603,7 +610,9 @@ pub fn start(path: &Path, search: &OsStr) -> Start {
         Ok(start) => start,
         Err(reason) => {
             // The reason only: the launcher's path names the account.
-            eprintln!("platform.launcher_unresolved reason={reason:?}");
+            crate::diagnostic!(
+                serde_json::json!({"component": "platform", "kind": "launcher_unresolved", "reason": format!("{reason:?}")})
+            );
             Start::Batch
         }
     }
