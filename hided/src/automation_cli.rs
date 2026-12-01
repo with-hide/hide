@@ -620,7 +620,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
 }
 
 fn refused(code: &str, message: &str) -> Result<(), String> {
-    println!("{}", crate::cli::refusal_line(code, message, &Value::Null));
+    crate::cli_answer::print(&crate::cli::refusal_line(code, message, &Value::Null));
     Err(code.to_owned())
 }
 
@@ -648,7 +648,7 @@ pub fn run(env: &Env, cli: AutomationCli) -> Result<(), String> {
     });
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok": true, "value": answer["result"]}));
+            crate::cli_answer::print(&json!({"ok": true, "value": answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -889,26 +889,52 @@ pub fn answer(
             // way; a read back that fails says so rather than answer half.
             let read_back =
                 show(id).map_err(|_| refusal("automation_changed_unread".to_owned()))?;
-            let mut answer = json!({"automation": read_back});
-            if from_device {
-                answer["note"] = json!(ON_CORE_MACHINE);
-            }
-            if let Some(run) = changed.get("run") {
-                answer["run"] = run.clone();
-            }
-            // A run asked for that could not start for a person's reason:
-            // the automation stopped, and what to fix is the answer's.
-            if let Some(code) = changed["paused"].as_str() {
-                answer["paused"] = json!({"code": code, "fix": next_action(code)});
-            }
-            Ok(answer)
+            Ok(changed_answer(read_back, &changed, from_device))
         }
     }
+}
+
+/// The answer to a change: the automation read back, and what the core's
+/// change said beside it.
+fn changed_answer(read_back: Value, changed: &Value, from_device: bool) -> Value {
+    let mut answer = json!({"automation": read_back});
+    if from_device {
+        answer["note"] = json!(ON_CORE_MACHINE);
+    }
+    if let Some(run) = changed.get("run") {
+        answer["run"] = run.clone();
+    }
+    // A run asked for that could not start for a person's reason: the
+    // automation stopped, and what to fix is the answer's.
+    if let Some(code) = changed["paused"].as_str() {
+        answer["paused"] = json!({"code": code, "fix": next_action(code)});
+    }
+    answer
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A manual run that could not start for a person's reason answers its
+    /// code at `paused.code` (the core's `run_now`), which a run in a test
+    /// cannot arrange without an agent missing from the account; the edge
+    /// prints the moved core's code there in its new spelling.
+    #[test]
+    fn a_run_that_could_not_start_prints_its_code_where_the_edge_renames_it() {
+        let moved = hide_core::automations::MACHINE_CHANGED;
+        let changed = json!({"id": "a1", "run": 1, "paused": moved});
+        let answer = changed_answer(json!({"id": "a1", "records": []}), &changed, false);
+        let printed = crate::cli_answer::line_for(
+            &["automation", "run"],
+            json!({"ok": true, "value": answer}),
+        );
+        assert_eq!(
+            printed["value"]["paused"]["code"],
+            "automation_device_changed"
+        );
+        assert_eq!(printed["value"]["run"], 1);
+    }
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()

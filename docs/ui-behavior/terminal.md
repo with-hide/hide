@@ -3,6 +3,18 @@
 - Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
+### Input while a device is offline
+
+The existing device-canvas band (`panes.workspace.stale`) and offline pane mark explain the disconnected situation once.
+The band says “{{device}} is not connected. Showing the last state it reported; nothing is sent until it reconnects.” in English and “{{device}}에 연결되어 있지 않아요. 마지막으로 받은 상태를 보여 주고 있고, 다시 연결될 때까지 아무것도 보내지 않아요.” in Korean.
+A pane already shown as offline accepts no new key, text paste, clipboard or file drop at the page, before reading or staging files, so those actions create no downstream hold or second refusal notice.
+The three desktop key sources share one typed entrance; a creation request uses the local core's new pane rather than the old terminal that still holds focus.
+Input accepted before the page learned of the disconnect, including a key waiting behind an IME composition or a clipboard read, keeps its original target and order and receives the downstream outcome even if the terminal is disposed.
+The composed text goes first, followed in typed order by every waiting input, whether xterm sends an ordinary key or the shell sends a chord, paste or typed text; xterm's composition commit stays direct, and the followers share the existing one-task hold.
+A new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
+The link-drop window and command input still require the node's existing holds and refusals.
+The phone retains its existing offline input error because it does not show this device-canvas band.
+
 ### The doorbell's lines in a terminal
 
 Hide types `🦉 <writer> <kind>: …` into a Claude Code, Codex or Grok pane to wake it for a letter, and the agent echoes it as a prompt row (`❯ 🦉 …`, `› 🦉 …`).
@@ -50,7 +62,9 @@ These choices use the exact target under the pointer, including an OSC 8 label, 
 Opening or dismissing the menu moves no checkout, opens nothing and sends no click to the terminal program; a late path check cannot reopen a dismissed menu or replace a newer one.
 A right-click opens only the menu, never the link, also on Windows, where the menu comes after the button is released.
 ⌘-click (Ctrl off macOS) hands the link to the operating system: a URL to the default browser, a path to its default application or, for a folder, a Finder window, within the limits below.
-In a connected device's pane, a URL on that device's `localhost` opens as a browser display in the front Workspace instead, which reaches the device, since this machine's default browser would read it as its own; in Desk's room and with no Workspace in front it opens nothing, and one on the device's LAN or a local name still goes to the default browser.
+In a connected device's pane, a URL on its loopback, LAN, shared or link-local range, a `.local` name or a name with no dot opens as a browser display in the front Workspace instead, through that device's network.
+In Desk's room and with no Workspace in front it opens nothing; a public address on modifier-click still goes to this computer's default browser.
+A plain click or `hide browser open` opens a public address as a device page too, through that device.
 A file outside every registered checkout, such as `/tmp/shot.png`, opens on a plain click in the desktop app's own window on the core's machine as a read-only tab of the front Workspace, with an External (외부) badge beside its name (PRD outside-path-in-hide).
 An image, a PDF and a video open in the viewers a checkout file uses, an HTML file as a browser display, and any other text, a script such as `.sh` or `.py` included, as read-only text at the link's line that saves nothing.
 Holding the pointer on the badge shows the file's full path; there is no warning and no confirmation.

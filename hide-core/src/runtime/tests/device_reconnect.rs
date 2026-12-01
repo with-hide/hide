@@ -104,6 +104,7 @@ fn hook(runtime: &mut Runtime, turn: HookTurn) {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -192,7 +193,7 @@ impl Labels {
             account: Default::default(),
             pane_id: DEVICE_PANE.to_owned(),
             agent: Some("claude".to_owned()),
-            status: Some(status.to_owned()),
+            status: status.into(),
             reference: Some(("id".to_owned(), SESSION.to_owned())),
             cwd: Some(PATH.to_owned()),
             state_change_seq: seq,
@@ -323,4 +324,80 @@ fn a_device_child_that_finished_while_its_link_was_down_reads_finished_once_it_i
     assert!(!child(&runtime).state.working);
     assert_eq!(parent(&runtime).descendant_counts.done, 1);
     assert!(!parent(&runtime).unread, "another reconnect is no news");
+}
+
+/// mission-115: the device's agent began a turn while its link was down. The
+/// next link's engine counts its states from the start again, here past the
+/// last link's count, so nothing in its numbers says the turn began before
+/// it; the link's end does. The row's time stays the session's, never the
+/// reconnect, and the next turn the core sees begin dates the row.
+#[test]
+fn a_device_turn_begun_while_its_link_was_down_is_not_dated_by_the_reconnect() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = core_with_device(state.path());
+    let mut labels = Labels::new();
+    runtime.begin_read_connection(Some(DEVICE));
+    device_pass(&mut runtime, &mut labels, "idle", 1);
+    let at_rest = child(&runtime).last_prompt_at_unix_ms;
+
+    reconnect(&mut runtime, &mut labels);
+    device_pass(&mut runtime, &mut labels, "working", 2);
+    assert!(child(&runtime).state.working);
+    assert_eq!(child(&runtime).last_prompt_at_unix_ms, at_rest);
+
+    device_pass(&mut runtime, &mut labels, "idle", 3);
+    let before = crate::links::now_ms();
+    device_pass(&mut runtime, &mut labels, "working", 4);
+    let after = crate::links::now_ms();
+    let started = child(&runtime).last_prompt_at_unix_ms;
+    assert!(
+        started.is_some_and(|at| (before..=after).contains(&at)),
+        "{started:?} not in {before}..={after}"
+    );
+}
+
+/// Review round 2 (turn-one): a device's turn that rests waiting and works
+/// again keeps its start, as this machine's does. The device's rows are
+/// published under the device's status, and the next device pass reads the
+/// wait from there. The turn here began while the link was down, so its
+/// start is the session's; going on after the wait keeps that, and a rest
+/// that was no wait ends the turn.
+#[test]
+fn a_device_turn_that_works_again_after_a_wait_keeps_its_start() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = core_with_device(state.path());
+    let mut labels = Labels::new();
+    runtime.begin_read_connection(Some(DEVICE));
+    device_pass(&mut runtime, &mut labels, "idle", 1);
+    let session_time = child(&runtime).last_prompt_at_unix_ms;
+    reconnect(&mut runtime, &mut labels);
+    device_pass(&mut runtime, &mut labels, "working", 2);
+    let unseen = child(&runtime).turn;
+    assert_eq!(unseen.phase, crate::model::TurnPhase::Working);
+    assert_eq!(unseen.started_at_unix_ms, session_time);
+
+    device_pass(&mut runtime, &mut labels, "idle", 3);
+    // The device's published row settled the rest as a wait
+    // (`agent_turn::settle`, tested beside it).
+    for remote in &mut runtime.snapshot.status.remote {
+        for row in remote
+            .session
+            .iter_mut()
+            .flat_map(|session| session.agents.iter_mut())
+        {
+            row.turn.phase = crate::model::TurnPhase::Waiting;
+        }
+    }
+    device_pass(&mut runtime, &mut labels, "working", 4);
+    assert_eq!(child(&runtime).turn.started_at_unix_ms, session_time);
+
+    device_pass(&mut runtime, &mut labels, "idle", 5);
+    let before = crate::links::now_ms();
+    device_pass(&mut runtime, &mut labels, "working", 6);
+    let after = crate::links::now_ms();
+    let started = child(&runtime).turn.started_at_unix_ms;
+    assert!(
+        started.is_some_and(|at| (before..=after).contains(&at)),
+        "{started:?} not in {before}..={after}"
+    );
 }

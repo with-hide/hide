@@ -10,11 +10,11 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL } from "../channel";
 
 type SocketEvent = { op: "open" } | { op: "message"; data: string | ArrayBuffer } | { op: "close"; code: number; reason: string };
-type Viewer = { language: string; name: string | null; display: unknown };
+type Viewer = { language: string; name: string | null; display: unknown; buttons: unknown; bindings: unknown };
 
-// What the showing window calls this machine, its language and its display
-// choices (the page reads those, as it reads a value of a build it may not
-// know), heard from
+// What the showing window calls this machine, its language, its display
+// choices, its shortcuts and how much of the page's left end its window buttons cover (the
+// page reads those, as it reads a value of a build it may not know), heard from
 // the start: the main process says it once the page loaded and again only
 // when it changes, which may be before the page first listens, so the last
 // one is kept for a listener that comes later.
@@ -22,10 +22,19 @@ let viewer: Viewer | null = null;
 let viewerListener: ((viewer: Viewer) => void) | null = null;
 ipcRenderer.on(REMOTE_VIEWER_CHANNEL, (_event: IpcRendererEvent, told: unknown) => {
   if (typeof told !== "object" || told === null) return;
-  const { language, name, display } = told as Record<string, unknown>;
+  const { language, name, display, buttons, bindings } = told as Record<string, unknown>;
   if (typeof language !== "string" || (name !== null && typeof name !== "string")) return;
-  viewer = { language, name, display: display ?? null };
+  viewer = { language, name, display: display ?? null, buttons: buttons ?? null, bindings: bindings ?? null };
   viewerListener?.(viewer);
+});
+
+// Whether this screen's tile holds the keyboard, the last `window-focus` the
+// main process told: it tells a new document once it is ready, which may be
+// before the page first listens, so a listener that comes later hears it at
+// once (`docs/adr/0063-a-paired-view-is-the-operator.md`).
+let tileKeyboard: object | null = null;
+ipcRenderer.on(REMOTE_BROWSER_EVENT_CHANNEL, (_event: IpcRendererEvent, event: unknown) => {
+  if (typeof event === "object" && event !== null && (event as { kind?: unknown }).kind === "window-focus") tileKeyboard = event;
 });
 
 contextBridge.exposeInMainWorld("hideRemote", {
@@ -111,6 +120,7 @@ contextBridge.exposeInMainWorld("hideRemote", {
         if (typeof event === "object" && event !== null) listener(event);
       };
       ipcRenderer.on(REMOTE_BROWSER_EVENT_CHANNEL, handler);
+      if (tileKeyboard) listener(tileKeyboard);
       return () => {
         ipcRenderer.removeListener(REMOTE_BROWSER_EVENT_CHANNEL, handler);
       };

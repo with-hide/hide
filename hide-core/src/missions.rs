@@ -2512,7 +2512,9 @@ fn default_cap() -> u8 {
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     pub agent: String,
-    /// The profile, by its id on the mission's machine; `None` for the
+    /// The profile, by its id on the core's machine, where Settings ›
+    /// Mission chose it, and on any other machine its profile of the same
+    /// agent and name (`Runtime::candidate_profile`); `None` for the
     /// agent's built-in default, which is left out of what is kept, so a
     /// value of built-in defaults only is the bytes a build before profiles
     /// wrote and reads (B14). A build before it refuses a value that names
@@ -4950,6 +4952,9 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_commit_required" => {
             "Give --commit <sha>: the commit the check command ran on, or the head of the pull request a review or verification read (git rev-parse HEAD in the worktree it read)"
         }
+        "mission_relook_spent" => {
+            "This line is stopped past the review round limit, so no new round opens for it; an answer on the head its newest answer read still counts: tell your Conductor, who skips the line naming a follow-up node, hands the node to a fresh worker, or asks the operator with hide mission decide"
+        }
         "mission_rerun_spent" => {
             "This commit already had its one rerun: fix the failure, commit, and run the check again on the new commit"
         }
@@ -5025,7 +5030,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Name the worker's profile as hide agent catalog lists it for that agent (its profile value), or leave profile out for the agent's built-in default"
         }
         "mission_cap_reached" => {
-            "Wait for a worker to finish (end its registration with hide agent end <id>) and retry; a start that failed stops counting after 10 minutes"
+            "Wait for a worker to finish (end its registration with hide agent end <id>) and retry; a start that failed counts no more, and one still starting is given up with hide agent end <spawn id>"
         }
         "mission_projects_loading" => {
             "Retry in a few seconds; Hide is still reading that machine's projects"

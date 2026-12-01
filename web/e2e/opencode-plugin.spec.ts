@@ -63,10 +63,10 @@ function stop(stack: Stack): void {
 }
 
 /** `hide <args>` run inside `host`'s pane, as its agent would run it, parsed. */
-async function hide(host: Host, ...args: string[]): Promise<{ ok?: boolean; result?: Record<string, unknown> }> {
+async function hide(host: Host, ...args: string[]): Promise<{ ok?: boolean; value?: Record<string, unknown> }> {
   const ran = await host.send({ op: "shell", argv: [bundledExecutable("hide"), ...args] });
   expect(ran.stdout, JSON.stringify(ran)).not.toBe("");
-  return JSON.parse(String(ran.stdout)) as { ok?: boolean; result?: Record<string, unknown> };
+  return JSON.parse(String(ran.stdout)) as { ok?: boolean; value?: Record<string, unknown> };
 }
 
 test("a letter rides the recipient's next prompt and is confirmed only once OpenCode stored it", async ({ page }) => {
@@ -79,7 +79,7 @@ test("a letter rides the recipient's next prompt and is confirmed only once Open
 
     const sent = await hide(stack.sender, "request", "send", stack.engine.panes[1], "--intent", "e2e-opencode-letter", "--body", "E2E-LETTER-BODY");
     expect(sent.ok, JSON.stringify(sent)).toBe(true);
-    const id = String(sent.result?.id);
+    const id = String(sent.value?.id);
 
     // B3: the next prompt carries the letter as Hide's synthetic part, after the operator's text.
     const prompted = await stack.recipient.send({ op: "prompt", text: "Fix the failing parser test" });
@@ -91,7 +91,7 @@ test("a letter rides the recipient's next prompt and is confirmed only once Open
     expect(parts[1]!.text).toContain("E2E-LETTER-BODY");
 
     // B4: until OpenCode reports the part stored, the letter is not confirmed.
-    const shown = async () => (await hide(stack.sender, "request", "show", id)).result ?? {};
+    const shown = async () => (await hide(stack.sender, "request", "show", id)).value ?? {};
     expect((await shown()).hook_confirmed).toBe(false);
     await stack.recipient.send({ op: "stored", part: parts[1]! });
     await expect.poll(async () => (await shown()).hook_confirmed, { message: "the stored prompt confirmed the letter", timeout: 20_000 }).toBe(true);

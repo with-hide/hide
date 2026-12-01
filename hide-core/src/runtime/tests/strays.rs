@@ -69,7 +69,7 @@ fn agent(pane_id: &str, activity: &str) -> SidebarAgentSnapshot {
     )
     .agents
     .remove(0);
-    row.activity = activity.into();
+    row.set_activity(activity);
     row.identity_label = "Retry failed emails".into();
     row.changed_at_unix_ms = Some(5_000);
     row.state = crate::agent_state::turn::row_state(&row);

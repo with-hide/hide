@@ -51,6 +51,7 @@
         ".github/workflows/design-contract.yml",
         "scripts/ci-plan.py",
         "scripts/check-docs.py",
+        "scripts/check-no-attribution.py",
         "scripts/check-relay-protocol.sh",
         "scripts/hooks/"
       ],

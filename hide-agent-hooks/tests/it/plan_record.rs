@@ -34,7 +34,7 @@ fn fake_hide() -> String {
         r#"#!/bin/sh
 echo "$@" >> "$FAKE_HIDE_LOG"
 case "$*" in
-  "inbox --hook --prompt-digest "*) echo '{answer}' ;;
+  "hook letter_pull --prompt-digest "*) echo '{answer}' ;;
   *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
 esac
 "#
@@ -69,7 +69,7 @@ impl Kit {
         std::fs::read_to_string(self.log())
             .unwrap_or_default()
             .lines()
-            .filter(|line| *line != "workspace status --hook")
+            .filter(|line| *line != "hook status")
             .map(str::to_owned)
             .collect()
     }
@@ -132,7 +132,7 @@ fn a_plan_waiting_for_review_refuses_a_write_from_the_record_without_calling_hid
     );
     let pulled = kit.asked();
     assert_eq!(pulled.len(), 1, "{pulled:?}");
-    assert!(pulled[0].starts_with("inbox --hook --prompt-digest "));
+    assert!(pulled[0].starts_with("hook letter_pull --prompt-digest "));
 
     let write = kit.tool(
         "Write",

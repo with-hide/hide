@@ -648,7 +648,9 @@ fn pack(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
 /// `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` made under it, every
 /// variable that would move one elsewhere ([`HOME_FOLDER_VARIABLES`])
 /// cleared, and each agent's own home variable set to its folder under it
-/// ([`agent_home_variables`]), in both scripts.
+/// ([`agent_home_variables`]), in both scripts. A start the device's
+/// system refused is [`EstablishError::NotStarted`] with that system's own
+/// error code, which only the Windows script says (`blocked`).
 pub(crate) fn start(
     pipe: &mut dyn Pipe,
     helper_relative: &str,
@@ -677,6 +679,17 @@ pub(crate) fn start(
     .as_slice()
     {
         [kind] if kind == "start" => Ok(()),
+        [kind, code] if kind == "blocked" => {
+            let code = code.parse::<i64>().map_err(|_| {
+                EstablishError::Helper(format!(
+                    "The device answered the helper's start with {code:?}"
+                ))
+            })?;
+            Err(EstablishError::NotStarted {
+                code: Some(code),
+                reason: format!("The device's system did not start Hide's helper (error {code})"),
+            })
+        }
         other => Err(EstablishError::Helper(refusal(other))),
     }
 }

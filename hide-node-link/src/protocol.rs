@@ -218,7 +218,7 @@ use crate::error::HostError;
 /// as unknown, so it is refused at Hello and upgraded.
 /// 55: every device link carries what used to need the SSH connection
 /// beside it (PRD wsl-device D-14, B9, B10): a stream to a page server on the
-/// node's own loopback ([`LinkEnd::Loopback`]) and a terminal attachment
+/// node's own network ([`LinkEnd::PageProxy`]) and a terminal attachment
 /// staged on the node's machine ([`Call::StageAttachment`],
 /// [`Call::RemoveAttachments`]); and a device answers the Hide AI calls, so
 /// an agent signed in only there runs Hide AI with its own login (D-03,
@@ -469,7 +469,27 @@ use crate::error::HostError;
 /// program's paste mode (with-hide/hide issue 2952); a node on 105 would type it as
 /// keys, every line break an Enter, so it is refused at Hello and upgraded
 /// with its core.
-pub const PROTOCOL_VERSION: u32 = 106;
+/// 107: a node watches the session files whose stopped turn waits for its
+/// record and reports each write (`Call::SessionWatch`), on a third
+/// background worker, so a stop rests when the agent writes it on a device
+/// as on the core's machine. A node on 106 does not know the call, so it is
+/// refused at Hello and upgraded with its core; a core that meets one reads
+/// the stop again on its clock.
+/// 108: a device page's authenticated route carries `PageProxy` streams to
+/// the node's HTTP proxy, so every web address uses that device's resolver
+/// and network. The old numeric-only device stream is retired. A node on
+/// 107 is refused at Hello and upgraded with its core before any page dial;
+/// an older core also refuses 108 and never asks it for this new reach.
+/// 109: a node reads back a picture it staged by the name it gave it
+/// (`Call::AttachmentBytes`), so a window draws a picture sent to a device's
+/// pane again after a reload. A node on 108 or older does not know the call,
+/// so it is refused at Hello and upgraded with its core.
+/// 110: a hook's report of a Claude Code turn end carries how many tasks
+/// other than subagents the agent's own list says still run
+/// (`panes::HookStatusReport::background`), so the turn rests as waiting on
+/// them at once; a core on 109 refuses a report with a field it does not
+/// know, so a helper upgrades with its core.
+pub const PROTOCOL_VERSION: u32 = 110;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -591,11 +611,10 @@ pub enum LinkEnd {
     /// shows (B15). The stream's first bytes ask for a relay ticket the
     /// node handed out over this link.
     BrowserRelay,
-    /// A server on the node machine's own loopback, which a Browser View of
-    /// the core's machine shows (PRD wsl-device B9): every device's link
-    /// carries it, however the link opened. The node refuses any address
-    /// that is not its loopback.
-    Loopback { address: std::net::SocketAddr },
+    /// The node's HTTP forward proxy. Only its linked core may open this
+    /// end, for a live page of this device; names and connections stay on
+    /// this node's network. No address is supplied by the link request.
+    PageProxy,
 }
 
 impl LinkEnd {
@@ -604,7 +623,7 @@ impl LinkEnd {
     pub const fn cap(self) -> usize {
         match self {
             Self::BrowserRelay => crate::panes::MAX_BROWSER_STREAMS,
-            Self::Loopback { .. } => crate::panes::MAX_PAGE_STREAMS,
+            Self::PageProxy => crate::panes::MAX_PAGE_STREAMS,
         }
     }
 
@@ -1160,6 +1179,16 @@ pub enum Call {
     RemoveAttachments {
         request: String,
     },
+    /// At most `hide_host::bytes::MAX_RANGE` bytes from `offset` of a file
+    /// this node staged ([`Call::StageAttachment`]), named by the name the
+    /// node gave it, so a window draws a sent picture again after a reload.
+    /// Only a name the node makes, in its own staging folder, is read; any
+    /// other name is refused as an invalid path.
+    AttachmentBytes {
+        name: String,
+        offset: u64,
+        length: u64,
+    },
     /// Ends the job `leader` leads, a pane's foreground job, for agent sleep
     /// (`hide_platform::process::terminate_group`): `SIGTERM` to its process
     /// group on Unix, and on Windows, where the job is named by its first
@@ -1308,6 +1337,9 @@ pub enum Call {
         request: hide_session::label_transcript::WorkTurnRequest,
     },
     /// Metadata-only activity using the same native ownership proof as labels.
+    /// Its answer's `write_mark` is optional both ways, so it needs no
+    /// version: a node before it leaves it out and the core reads `bytes` in
+    /// its place (`SessionActivity::mark`), and a core before it ignores it.
     SessionActivity {
         request: hide_session::session_activity::SessionActivityRequest,
     },
@@ -1358,6 +1390,15 @@ pub enum Call {
     /// answers a report with false; the call then answers nothing.
     GitWatch {
         common_dirs: Vec<String>,
+    },
+    /// Watches each session file in `paths`, at most
+    /// `sessions::SESSION_WATCH_LIMIT`, each one an agent's session file as a
+    /// session read names it, reporting `sessions::SessionWatchReport` at
+    /// least once a second until the caller answers a report with false; the
+    /// call then answers nothing. A core keeps it open only while a stopped
+    /// turn waits for the agent's record of the stop.
+    SessionWatch {
+        paths: Vec<String>,
     },
     /// The session file's size and modification time (`sessions::SessionStat`).
     SessionStat {
@@ -1499,7 +1540,10 @@ impl Call {
     /// finish (the Git watch). A link that drains stops these; any other
     /// call, a clone included, settles to its own result.
     pub fn runs_until_stopped(&self) -> bool {
-        matches!(self, Self::GitWatch { .. } | Self::PaneWatch)
+        matches!(
+            self,
+            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::PaneWatch
+        )
     }
 
     /// Whether this request is the core's engine asking the node's pane
@@ -1535,11 +1579,15 @@ impl Call {
         )
     }
 
-    /// Background Git work a core keeps out on a link for long: a device's
-    /// Git watch and a background fetch. It runs on a lane of its own at
-    /// both ends, so it never takes a worker an ordinary call needs.
+    /// Background work a core keeps out on a link for long: a device's Git
+    /// watch, a session watch and a background fetch. It runs on a lane of
+    /// its own at both ends, so it never takes a worker an ordinary call
+    /// needs.
     pub fn is_background(&self) -> bool {
-        matches!(self, Self::GitWatch { .. } | Self::FetchRemote { .. })
+        matches!(
+            self,
+            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::FetchRemote { .. }
+        )
     }
 
     /// Whether a device's node answers this request. A device answers the
@@ -1637,6 +1685,7 @@ impl Call {
             | Self::UsageRead { .. }
             | Self::ProjectSessions { .. }
             | Self::GitWatch { .. }
+            | Self::SessionWatch { .. }
             | Self::SessionStat { .. }
             | Self::SessionText { .. }
             | Self::SessionConversation { .. }
@@ -1655,6 +1704,7 @@ impl Call {
             | Self::Feedback { .. }
             | Self::StageAttachment { .. }
             | Self::RemoveAttachments { .. }
+            | Self::AttachmentBytes { .. }
             // An agent signed in on the device runs Hide AI there with its
             // own login; no credential crosses the link (PRD wsl-device
             // D-03, D-06).

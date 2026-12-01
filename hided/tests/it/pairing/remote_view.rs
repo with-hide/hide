@@ -257,12 +257,7 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
 
     // D-53, B52: what lets a machine or a tool in, and a kind no one
     // classified, is refused on the view's socket alone.
-    for kind in [
-        "pairing_share",
-        "access_approve",
-        "mobile_show_code",
-        "s3_unclassified_probe",
-    ] {
+    for kind in ["pairing_share", "access_approve", "s3_unclassified_probe"] {
         send(&mut view, kind, json!({"request_id": "v1"})).await;
         let seen = until(&mut view, "the refusal", |frame| frame["type"] == "refused").await;
         let refused = seen.last().unwrap();
@@ -359,6 +354,102 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
         serde_json::from_str::<Value>(&body).unwrap()["reason"],
         "paused_there"
     );
+}
+
+/// The host's phones from a paired machine's view (D-70, D-76): the view
+/// turns phones on and shows the QR a person at the host sees too, counts as
+/// a screen watching Settings › Devices, so the code outlives the host's own
+/// page leaving, and ends with the last watcher: here the view, whose machine
+/// goes without a word, so its connection drops while the page is still on
+/// Settings.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_view_pairs_a_phone_and_its_dropped_connection_ends_the_code() {
+    let root = crate::fixtures::fixture_root("hq");
+    // Phones go through a relay on this loopback listener, as on every
+    // system; the peer link keeps its direct address and never dials it.
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let running = hided::start_daemon(hided::env::Env {
+        relay_url: format!("ws://127.0.0.1:{}/ws", relay.local_addr().unwrap().port()),
+        ..host_env(root.path())
+    })
+    .await
+    .unwrap();
+    let host = Terminal::new(
+        root.path().join("host-home"),
+        root.path().join("host-state"),
+        None,
+    );
+    let guest = Terminal::new(
+        root.path().join("guest-home"),
+        root.path().join("guest-state"),
+        Some(GUEST),
+    );
+    let _stop = StopOnDrop(&guest);
+    let connected = guest.run(&["connect"]);
+    assert!(connected.ok, "the guest daemon: {}", connected.text());
+    let (window, host_id, _) = pair_by_link(&running, &host, &guest).await;
+    drop(window);
+    let (port, token) = daemon_of(&guest);
+    let mut view = open_view(port, &token, &host_id, &host_key(&guest)).await;
+    until(&mut view, "the host's snapshot", |frame| {
+        frame["type"] == "snapshot"
+    })
+    .await;
+    let mobile = |wanted: fn(&Value) -> bool| {
+        move |frame: &Value| frame["type"] == "mobile" && wanted(&frame["payload"])
+    };
+
+    // The view turns phones on and asks for a code, as the host's own window
+    // does; the host's window watching too sees the same QR.
+    send(&mut view, "mobile_observe", json!({"observing": true})).await;
+    send(&mut view, "mobile_method", json!({"method": "relay"})).await;
+    send(&mut view, "mobile_enable", json!({"enabled": true})).await;
+    let _device = crate::mobile_relay::accept(&relay).await;
+    until(
+        &mut view,
+        "phones on",
+        mobile(|p| p["relay"]["state"] == "connected"),
+    )
+    .await;
+    send(&mut view, "mobile_show_code", json!({})).await;
+    let shown = until(&mut view, "the QR", mobile(|p| p["qr"].is_string())).await;
+    let shown = &shown.last().unwrap()["payload"];
+    assert!(shown["code_expires_at_ms"].is_u64(), "{shown}");
+    let with_view = host_clients(&running).await;
+    let mut own = Window::open(&running, "web").await;
+    own.send("mobile_observe", json!({"observing": true})).await;
+    let at_host = own
+        .frame("the same QR", |frame| {
+            frame["type"] == "mobile" && frame["payload"]["qr"].is_string()
+        })
+        .await;
+    assert_eq!(at_host["payload"]["qr"], shown["qr"]);
+
+    // The host's page leaving keeps the code: the view still watches. A
+    // window opened once the host has let the page go is sent the code as
+    // it is then.
+    drop(own);
+    let deadline = Instant::now() + WITHIN;
+    while host_clients(&running).await != with_view {
+        assert!(Instant::now() < deadline, "the host's page stayed");
+        tokio::time::sleep(Duration::from_millis(50)).await; // wait-ok: the host lets a screen go once its socket closes, and counts it out last
+    }
+    let mut own = Window::open(&running, "web").await;
+    let kept = own
+        .frame("the code now", |frame| frame["type"] == "mobile")
+        .await;
+    assert_eq!(kept["payload"]["qr"], shown["qr"], "the view is a watcher");
+
+    // The guest's daemon stops with its view still on Settings: the host's
+    // side of the view drops, and with it the last watcher and the code.
+    let stopped = guest.run(&["stop"]);
+    assert!(stopped.ok, "{}", stopped.text());
+    own.frame("the code ended", |frame| {
+        frame["type"] == "mobile" && frame["payload"]["qr"].is_null()
+    })
+    .await;
+    running.mobile.shutdown().await;
+    running.stop();
 }
 
 /// Security pre-review S1: a page is the screen of the key its machine was
@@ -1132,6 +1223,347 @@ async fn this_machine_s_core_hears_whether_a_window_shows_its_own_screen() {
     assert_eq!(told, ["computer", "own", "computer", "own"]);
 }
 
+/// What the host's core was told of each view's keyboard with the views, in
+/// order (`look.remote_views` `keyboards`: each viewing machine by the
+/// start of its key, with the screen it draws).
+fn keyboards_told(state: &std::path::Path) -> Vec<Value> {
+    logged(state, "look.remote_views")
+        .iter()
+        .map(|record| record["keyboards"].clone())
+        .collect()
+}
+
+/// ADR 0063, the view's keyboard on the wire, on every system: the host's
+/// core hears a view's keyboard with the views, as that view's and never as
+/// a window of the host's; letting go of it, and the seat's end, take it
+/// along, and a view opened again holds none until it says so. What that
+/// keyboard sees is
+/// `a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_it_lets_go`,
+/// whose commands bind to a checkout by their working directory, which
+/// Windows does not let a process read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_s_core_hears_a_view_s_keyboard_with_the_views_and_never_past_its_seat() {
+    let root = crate::fixtures::fixture_root("kw");
+    let running = hided::start_daemon(host_env(root.path())).await.unwrap();
+    let host_state = root.path().join("host-state");
+    let host = Terminal::new(root.path().join("host-home"), host_state.clone(), None);
+    let guest = Terminal::new(
+        root.path().join("guest-home"),
+        root.path().join("guest-state"),
+        Some(GUEST),
+    );
+    let _stop = StopOnDrop(&guest);
+    let connected = guest.run(&["connect"]);
+    assert!(connected.ok, "the guest daemon: {}", connected.text());
+    let (window, host_id, _) = pair_by_link(&running, &host, &guest).await;
+    drop(window);
+    let (port, token) = daemon_of(&guest);
+    let key = host_key(&guest);
+    let guest_key = host_key(&host)[..16].to_owned();
+    let holds = |screen: &str| json!({guest_key.clone(): screen});
+    let snapshot = |frame: &Value| frame["type"] == "snapshot";
+
+    let mut view = open_view(port, &token, &host_id, &key).await;
+    until(&mut view, "the host's snapshot", snapshot).await;
+    ends_with(&host_state, views_told, &vec![guest_key.clone()]).await;
+    for (focus, told) in [
+        (
+            json!({"focused": true, "screen": "workspace"}),
+            holds("workspace"),
+        ),
+        (json!({"focused": true, "screen": "desk"}), holds("desk")),
+        (json!({"focused": false}), json!({})),
+        (
+            json!({"focused": true, "screen": "workspace"}),
+            holds("workspace"),
+        ),
+    ] {
+        send(&mut view, "window_focus", focus).await;
+        ends_with(&host_state, keyboards_told, &told).await;
+    }
+    drop(view);
+    ends_with(&host_state, views_told, &Vec::new()).await;
+
+    let mut again = open_view(port, &token, &host_id, &key).await;
+    until(&mut again, "the host's snapshot again", snapshot).await;
+    ends_with(&host_state, views_told, &vec![guest_key.clone()]).await;
+    assert_eq!(
+        keyboards_told(&host_state),
+        [
+            json!({}),
+            holds("workspace"),
+            holds("desk"),
+            json!({}),
+            holds("workspace"),
+            json!({}),
+            json!({}),
+        ],
+        "the seat's end takes the keyboard, and a view opened again holds none"
+    );
+    assert!(
+        logged(&host_state, "look.keyboard").is_empty(),
+        "never the host's windows' keyboard"
+    );
+    drop(again);
+    drop(running);
+}
+
+/// Whether `view` of the host's `project` is still to look at, as `hide
+/// view list` says.
+#[cfg(unix)]
+fn to_look_at(host: &Terminal, project: &std::path::Path, view: &str) -> bool {
+    let listed = in_checkout(host, project, &["view", "list"]);
+    assert!(listed.ok, "{}", listed.text());
+    let views = listed.json()["value"]["views"].clone();
+    views
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|listed| listed["view_id"] == view)
+        .unwrap_or_else(|| panic!("no view {view}: {views}"))["unseen"]
+        .as_bool()
+        .unwrap()
+}
+
+/// Waits until `view` of the host's `project` is seen.
+#[cfg(unix)]
+async fn becomes_seen(host: &Terminal, project: &std::path::Path, view: &str) {
+    let deadline = Instant::now() + WITHIN;
+    while to_look_at(host, project, view) {
+        assert!(Instant::now() < deadline, "{view} was never seen");
+        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the view's keyboard crosses the connection to the host's core, which sees the View as it settles its next snapshot
+    }
+}
+
+/// ADR 0063, the operator's report of 2026-11-29: the Mac mini, a machine
+/// with no window of its own, has Views an agent opened there to look at. A
+/// paired computer that shows its screen is the operator there: while that
+/// view holds the keyboard, the View in front of it is seen; while it lets
+/// go of the keyboard, and once it closes, what comes in front stays to
+/// look at, and a view opened again holds no keyboard until it says so. The
+/// host's core hears the view's keyboard with the views, as that view's and
+/// never as a window of the host's, and the seat's end takes it along. Two
+/// Views a restart keeps unseen stand for the agent's opens, which need an
+/// agent running in a pane.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_it_lets_go() {
+    let root = crate::fixtures::fixture_root("vk");
+    let env = host_env(root.path());
+    let project = hide_platform::fs::identity::canonical(&env.home)
+        .unwrap()
+        .join("projects")
+        .join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("notes.md"), "# notes\n").unwrap();
+    std::fs::write(project.join("plan.md"), "# plan\n").unwrap();
+    std::fs::write(
+        env.state_dir.join("core-state.json"),
+        json!({
+            "schema_version": 1,
+            "expanded_paths": [],
+            "selected_path": null,
+            "selected_pane_id": null,
+            "workspace_registrations": [{
+                "id": "w-project",
+                "label": "project",
+                "path": hide_platform::path::to_wire(&project).unwrap(),
+            }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let host_state = env.state_dir.clone();
+    let host = Terminal::new(root.path().join("host-home"), host_state.clone(), None);
+    let store = host_state.join("workspace-views.json");
+
+    // The two Views, opened with a window of the host's own drawing them,
+    // and kept by the host's store.
+    let (notes, plan) = {
+        let running = hided::start_daemon(host_env(root.path())).await.unwrap();
+        let mut desktop = Window::open(&running, "desktop").await;
+        desktop
+            .frame("the host's snapshot", |frame| frame["type"] == "snapshot")
+            .await;
+        let mut opened = Vec::new();
+        for file in ["notes.md", "plan.md"] {
+            let open = in_checkout(&host, &project, &["file", "open", file]);
+            assert!(open.ok, "{}", open.text());
+            opened.push(open.json()["value"]["view_id"].as_str().unwrap().to_owned());
+        }
+        let deadline = Instant::now() + WITHIN;
+        while !std::fs::read_to_string(&store)
+            .unwrap_or_default()
+            .contains(&opened[1])
+        {
+            assert!(Instant::now() < deadline, "the store never kept the Views");
+            tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the core saves its View store off the lock, coalesced
+        }
+        drop(desktop);
+        drop(running);
+        (opened[0].clone(), opened[1].clone())
+    };
+    // An agent's open leaves its View unseen in the store, which a restart
+    // reads back as it was (`Display::unseen`).
+    let mut stored: Value =
+        serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
+    fn mark(value: &mut Value, views: &[&str]) -> usize {
+        match value {
+            Value::Object(fields) => {
+                let named = fields
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| views.contains(&id));
+                let mut marked = usize::from(named);
+                if named {
+                    fields.insert("unseen".into(), json!({"opened_unix_ms": 1}));
+                }
+                for field in fields.values_mut() {
+                    marked += mark(field, views);
+                }
+                marked
+            }
+            Value::Array(items) => items.iter_mut().map(|item| mark(item, views)).sum(),
+            _ => 0,
+        }
+    }
+    assert_eq!(mark(&mut stored, &[&notes, &plan]), 2, "{stored}");
+    std::fs::write(&store, stored.to_string()).unwrap();
+
+    // The host runs with no window of its own, as the Mac mini does: no
+    // window holds its keyboard.
+    let deadline = Instant::now() + WITHIN;
+    let running = loop {
+        match hided::start_daemon(host_env(root.path())).await {
+            Ok(running) => break running,
+            Err(error) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the host did not start again: {error}"
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the stopped daemon lets go of its state folder's lock as its tasks end
+            }
+        }
+    };
+    let guest = Terminal::new(
+        root.path().join("guest-home"),
+        root.path().join("guest-state"),
+        Some(GUEST),
+    );
+    let _stop = StopOnDrop(&guest);
+    let connected = guest.run(&["connect"]);
+    assert!(connected.ok, "the guest daemon: {}", connected.text());
+    let (window, host_id, _) = pair_by_link(&running, &host, &guest).await;
+    drop(window);
+    let (port, token) = daemon_of(&guest);
+    let key = host_key(&guest);
+    let guest_key = host_key(&host)[..16].to_owned();
+    // A snapshot, or a delta that moved the View areas, with `view` in
+    // front.
+    let shown = |frame: &Value, view: &str| {
+        matches!(frame["type"].as_str(), Some("snapshot" | "delta"))
+            && frame
+                .to_string()
+                .contains(&format!("\"active\":\"{view}\""))
+    };
+
+    // The guest's operator turns to the host's tile and brings `notes` in
+    // front of `plan`, opened last, the keyboard still elsewhere: nothing
+    // is seen.
+    let mut view = open_view(port, &token, &host_id, &key).await;
+    until(&mut view, "the host's snapshot", |frame| {
+        frame["type"] == "snapshot"
+    })
+    .await;
+    // A command that reads the screen answers only while a screen shows
+    // the host, which the view now does.
+    assert!(to_look_at(&host, &project, &plan) && to_look_at(&host, &project, &notes));
+    let checkout = in_checkout(&host, &project, &["checkout", "show"]);
+    assert!(checkout.ok, "{}", checkout.text());
+    let context = checkout.json()["value"]["context"].clone();
+    let forward = |view: &str| {
+        json!({"workspace_id": context["workspace_id"], "checkout_id": context["checkout_id"],
+            "display_id": view})
+    };
+    send(&mut view, "window_focus", json!({"focused": false})).await;
+    send(&mut view, "focus_checkout", forward(&notes)).await;
+    until(&mut view, "notes in front", |frame| shown(frame, &notes)).await;
+    assert!(
+        to_look_at(&host, &project, &notes),
+        "no keyboard, nothing seen"
+    );
+
+    // The tile takes the keyboard: the View in front of it is seen, by the
+    // view's own keyboard, which no window of the host's holds.
+    send(
+        &mut view,
+        "window_focus",
+        json!({"focused": true, "screen": "workspace"}),
+    )
+    .await;
+    becomes_seen(&host, &project, &notes).await;
+    assert_eq!(
+        keyboards_told(&host_state).last(),
+        Some(&json!({guest_key.clone(): "workspace"}))
+    );
+    assert!(
+        logged(&host_state, "look.keyboard").is_empty(),
+        "never the host's windows' keyboard"
+    );
+
+    // It lets go of the keyboard: `plan` brought in front stays to look at.
+    send(&mut view, "window_focus", json!({"focused": false})).await;
+    ends_with(&host_state, keyboards_told, &json!({})).await;
+    send(&mut view, "focus_checkout", forward(&plan)).await;
+    until(&mut view, "plan in front", |frame| shown(frame, &plan)).await;
+    assert!(to_look_at(&host, &project, &plan), "let go, nothing seen");
+
+    // It holds the keyboard on Desk's desk, which the core hears as this
+    // view's (Desk's own desk needs Desk running, which the core's table
+    // test drives), and the view closes: its keyboard goes with its seat.
+    send(
+        &mut view,
+        "window_focus",
+        json!({"focused": true, "screen": "desk"}),
+    )
+    .await;
+    ends_with(
+        &host_state,
+        keyboards_told,
+        &json!({guest_key.clone(): "desk"}),
+    )
+    .await;
+    assert!(
+        to_look_at(&host, &project, &plan),
+        "Desk's desk draws no Workspace View"
+    );
+    drop(view);
+    ends_with(&host_state, views_told, &Vec::new()).await;
+    assert_eq!(keyboards_told(&host_state).last(), Some(&json!({})));
+
+    // Opened again, the view holds no keyboard until it says so.
+    let mut again = open_view(port, &token, &host_id, &key).await;
+    until(&mut again, "plan in front again", |frame| {
+        shown(frame, &plan)
+    })
+    .await;
+    ends_with(&host_state, views_told, &vec![guest_key.clone()]).await;
+    assert!(
+        to_look_at(&host, &project, &plan),
+        "nothing seen while closed, and a new view holds no keyboard yet"
+    );
+    send(
+        &mut again,
+        "window_focus",
+        json!({"focused": true, "screen": "workspace"}),
+    )
+    .await;
+    becomes_seen(&host, &project, &plan).await;
+    assert!(logged(&host_state, "look.keyboard").is_empty());
+    drop(again);
+    drop(running);
+}
+
 /// A desktop window's browser gateway that answers `/connect` as the real
 /// one does for a display whose page the window has not made yet (409, no
 /// eligible target), counting those, and with the display's capability URLs
@@ -1191,11 +1623,16 @@ fn in_checkout(host: &Terminal, folder: &std::path::Path, args: &[&str]) -> supe
     super::Ran::of(host.command(args).current_dir(folder).output().unwrap())
 }
 
-/// The reason a `hide` answer gives, none when it ran.
+/// The code a `hide` answer refuses with, none when it ran.
 #[cfg(unix)]
 fn refusal(ran: &super::Ran) -> Option<String> {
     let answer = ran.json();
-    (answer["ok"] == false).then(|| answer["reason"].as_str().unwrap_or_default().to_owned())
+    (answer["ok"] == false).then(|| {
+        answer["error"]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    })
 }
 
 /// A machine with no window of its own, which a paired computer opens
@@ -1293,7 +1730,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     // Views are taken all the same.
     let info = in_checkout(&host, &project, &["checkout", "show"]);
     assert!(info.ok, "{}", info.text());
-    let capabilities = info.json()["result"]["capabilities"].clone();
+    let capabilities = info.json()["value"]["capabilities"].clone();
     assert!(
         capabilities
             .as_array()
@@ -1307,12 +1744,9 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     assert!(page.ok, "{}", page.text());
     // The page is open, and no desktop window here drives it: the agent
     // connects once one is.
-    let display = page.json()["result"]["view_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let display = page.json()["value"]["view_id"].as_str().unwrap().to_owned();
     assert_eq!(
-        page.json()["result"]["browser_control"],
+        page.json()["value"]["browser_control"],
         json!({"state": "unavailable", "reason": "browser_unsupported",
             "next_action": format!("Run hide browser connect --display {display} after the desktop window reconnects")}),
         "{}",
@@ -1396,7 +1830,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     let file_page = in_checkout(&host, &project, &["browser", "open", "page.html"]);
     assert!(file_page.ok, "{}", file_page.text());
     assert_eq!(
-        file_page.json()["result"]["browser_control"],
+        file_page.json()["value"]["browser_control"],
         json!({"state": "unavailable", "reason": "file_page_pane_only",
             "next_action": "Only an agent or a shell in a Hide pane drives a file page; serve its folder over http and open that address to drive it from here"}),
         "{}",
@@ -1411,12 +1845,12 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
         &["browser", "open", "http://127.0.0.1:9/unmade"],
     );
     assert!(unmade.ok, "{}", unmade.text());
-    let display = unmade.json()["result"]["view_id"]
+    let display = unmade.json()["value"]["view_id"]
         .as_str()
         .unwrap()
         .to_owned();
     assert_eq!(
-        unmade.json()["result"]["browser_control"],
+        unmade.json()["value"]["browser_control"],
         json!({"state": "unavailable", "reason": "browser_control_unavailable",
             "next_action": format!("Run hide browser connect --display {display} after the desktop window reconnects")}),
         "{}",
@@ -1455,7 +1889,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
         tokio::time::sleep(Duration::from_millis(20)).await; // wait-ok: the open's first ask crosses the daemon to the stand-in gateway, which counts it
     }
     let listed = in_checkout(&host, &project, &["view", "list"]);
-    let listed = listed.json()["result"].clone();
+    let listed = listed.json()["value"].clone();
     let view = listed["views"]
         .as_array()
         .unwrap()
@@ -1480,13 +1914,13 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     let raced = super::Ran::of(opening.wait_with_output().unwrap());
     assert!(raced.ok, "{}", raced.text());
     assert_eq!(
-        raced.json()["result"]["cdp_http_url"],
+        raced.json()["value"]["cdp_http_url"],
         gateway.capability,
         "{}",
         raced.text()
     );
     assert!(
-        raced.json()["result"].get("browser_control").is_none(),
+        raced.json()["value"].get("browser_control").is_none(),
         "{}",
         raced.text()
     );

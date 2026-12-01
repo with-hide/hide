@@ -79,7 +79,7 @@ pub(crate) fn of(
             human_notice: false,
         });
     }
-    if child.activity == "working" {
+    if child.turn.phase == crate::model::TurnPhase::Working {
         return None;
     }
     // The core lays it only once the parent had its grace to clear it.
@@ -164,7 +164,8 @@ pub(crate) fn of(
 /// turn means the child moved on without the answer, so its letter no longer
 /// raises it, however the turn ends. The time is the session's own record,
 /// which the label store keeps across restarts (and reads again for a
-/// device), never this daemon's view of the pane.
+/// device), never this daemon's view of the pane: a wake of the agent's
+/// runtime or a flap of its screen is no request.
 pub(crate) fn took_up_request_after(child: &SidebarAgentSnapshot, at: u64) -> bool {
     child.row_facts.as_ref().is_some_and(|facts| {
         [&facts.operator_request, &facts.other_request]
@@ -287,11 +288,11 @@ pub(crate) fn lift(
     let mut human_below: HashMap<usize, Vec<RaisedAsk>> = HashMap::new();
     let mut raised_below: HashMap<usize, usize> = HashMap::new();
     let mut working_below: HashMap<usize, usize> = HashMap::new();
-    // The most recently changed working descendant under each ancestor.
+    // The most recently changed unfinished descendant under each ancestor.
     let mut latest_working: HashMap<usize, usize> = HashMap::new();
     for i in 0..rows.len() {
         let chain = ancestors(i);
-        if rows[i].activity == "working" {
+        if super::agent_turn::unfinished(&rows[i]) {
             for &a in &chain {
                 *working_below.entry(a).or_default() += 1;
                 let latest = latest_working.entry(a).or_insert(i);
@@ -484,7 +485,7 @@ mod tests {
         ]}))
         .unwrap();
         payload.agents[0].facts = Some(crate::request_view::RowFacts {
-            awaiting_operator: true,
+            record: crate::agent_state::agent_turn::Record::default().awaiting_operator(true),
             ..Default::default()
         });
         let mut row = project_agents(payload).agents.remove(0);
@@ -512,7 +513,8 @@ mod tests {
         assert_eq!(raised.cause, Cause::InputUnconfirmed);
         assert_eq!(raised.since_unix_ms, Some(42));
         assert_eq!(Cause::InputUnconfirmed.verb(), Some(Verb::Answer));
-        row.activity = "working".into();
+        row.set_activity("working");
+        row.turn.phase = crate::model::TurnPhase::Working;
         assert_eq!(
             of(&row, None, &BTreeMap::new(), LATER),
             None,
@@ -528,7 +530,7 @@ mod tests {
     #[test]
     fn a_blocked_child_rises_only_once_its_grace_from_the_blocks_start_ends() {
         let mut row = child();
-        row.activity = "stopped".into();
+        row.set_activity("stopped");
         row.blocked = true;
         row.changed_at_unix_ms = Some(1);
         row.blocked_since_unix_ms = Some(500_000);
@@ -555,7 +557,7 @@ mod tests {
     #[test]
     fn within_its_grace_a_blocked_child_still_rises_for_another_cause() {
         let mut row = child();
-        row.activity = "stopped".into();
+        row.set_activity("stopped");
         row.blocked = true;
         row.blocked_since_unix_ms = Some(1_000);
         let mut ledger = Ledger::default();
@@ -608,6 +610,41 @@ mod tests {
     }
 
     /// A root, its child and a grandchild the given cause raised, as `lift` reads them.
+    /// mission-115 turn-readers, row 4b: a parent counts the descendants
+    /// whose turn has not finished, the ones that work and the ones that
+    /// wait on work they started, as every count of them does; a resting
+    /// one is not counted.
+    #[test]
+    fn a_parent_counts_its_descendants_that_work_or_wait_on_their_own_work() {
+        use crate::model::TurnPhase;
+        let mut root = child();
+        root.pane_id = "root".into();
+        root.delegated = false;
+        root.lineage_parent_pane_id = None;
+        let below = |pane: &str, activity: &str, phase: TurnPhase| {
+            let mut row = child();
+            row.pane_id = pane.into();
+            row.lineage_parent_pane_id = Some("root".into());
+            row.set_activity(activity);
+            row.turn.phase = phase;
+            row
+        };
+        let mut rows = vec![
+            root,
+            below("working", "working", TurnPhase::Working),
+            below("waiting", "stopped", TurnPhase::Waiting),
+            below("resting", "stopped", TurnPhase::Resting),
+        ];
+        lift(&mut rows, |_| None);
+        assert_eq!(
+            rows[0].descendant_mark,
+            Some(DescendantMark {
+                kind: MarkKind::Working,
+                count: 2,
+            })
+        );
+    }
+
     fn raised_lineage(cause: Cause) -> Vec<SidebarAgentSnapshot> {
         let mut root = child();
         root.pane_id = "root".into();
@@ -669,7 +706,7 @@ mod tests {
         let mut row = child();
         declare(&mut row, human_turn("agent-3.1"), 42);
         for (activity, blocked) in [("working", false), ("stopped", true), ("stopped", false)] {
-            row.activity = activity.into();
+            row.set_activity(activity);
             row.blocked = blocked;
             let raised = of(&row, None, &BTreeMap::new(), LATER).expect("it rises");
             assert_eq!(
@@ -695,7 +732,7 @@ mod tests {
         declared.pane_id = "declared".into();
         declared.identity_label = "Login check".into();
         declared.blocked = false;
-        declared.activity = "working".into();
+        declared.set_activity("working");
         declare(&mut declared, human_turn("agent-4.10"), 10);
         declared.escalation = of(&declared, None, &BTreeMap::new(), LATER);
         let mut later = declared.clone();
@@ -785,7 +822,7 @@ mod tests {
                 let mut row = child();
                 row.pane_id = (*pane).into();
                 row.lineage_parent_pane_id = Some("root".into());
-                row.activity = "working".into();
+                row.set_activity("working");
                 declare(&mut row, subject.clone(), *at);
                 row.escalation = of(&row, None, &BTreeMap::new(), LATER);
                 rows.push(row);
@@ -1032,6 +1069,15 @@ mod tests {
                     Some(cause),
                     "the turn that wrote the letter is still the one waiting"
                 );
+                // Review of #3298, O6: a turn that began after the letter
+                // with no request (a wake of the runtime, a flap of the
+                // screen) is not the child moving on.
+                child.last_prompt_at_unix_ms = Some(200);
+                assert_eq!(
+                    of(&child, Some(&ledger), &holds, LATER).map(|raised| raised.cause),
+                    Some(cause),
+                    "a turn no request began does not take the letter's ask away"
+                );
                 child.row_facts = Some(facts(100));
                 assert_eq!(
                     of(&child, Some(&ledger), &holds, LATER).map(|raised| raised.cause),
@@ -1039,9 +1085,11 @@ mod tests {
                     "a request no later than the letter is not a new turn"
                 );
                 child.row_facts = Some(facts(101));
-                child.activity = "working".into();
+                child.set_activity("working");
+                child.turn.phase = crate::model::TurnPhase::Working;
                 assert!(of(&child, Some(&ledger), &holds, LATER).is_none());
-                child.activity = "stopped".into();
+                child.set_activity("stopped");
+                child.turn.phase = crate::model::TurnPhase::Resting;
                 assert!(
                     of(&child, Some(&ledger), &holds, LATER).is_none(),
                     "{cause:?} does not come back when the child stops again"
@@ -1136,9 +1184,11 @@ mod tests {
         ledger.letters[0].state = State::Pending;
         ledger.letters[0].waiting_answer = true;
         let holds = BTreeMap::from([(id.clone(), Hold::Draft)]);
-        child.activity = "working".into();
+        child.set_activity("working");
+        child.turn.phase = crate::model::TurnPhase::Working;
         assert!(of(&child, Some(&ledger), &holds, LATER).is_none());
-        child.activity = "stopped".into();
+        child.set_activity("stopped");
+        child.turn.phase = crate::model::TurnPhase::Resting;
         ledger.letters[0].recipient.session = Some("replacement-parent".into());
         assert!(of(&child, Some(&ledger), &BTreeMap::new(), LATER).is_none());
         child.blocked = true;

@@ -499,8 +499,8 @@ pub(crate) fn read_past_writes<T: serde::de::DeserializeOwned>(
 /// `idle`, or `done`, a rest after work, as the engine's start wait reads both.
 /// agy redrawing the resumed conversation
 /// can read working for a moment as it starts, which leaves its rest `done`.
-fn at_rest(status: &str) -> bool {
-    matches!(status, "idle" | "done")
+fn at_rest(status: &crate::agent_state::agent_turn::Screen) -> bool {
+    crate::agent_state::agent_turn::screen_at_rest(status)
 }
 
 /// agy forks only through its `/fork` command (agy 1.4.0, PRD
@@ -1593,7 +1593,7 @@ mod tests {
                     } else {
                         statuses[0]
                     };
-                    reply(status.to_owned())
+                    reply(crate::agent_state::agent_turn::Screen::from(status))
                 }
                 "submit_text" => {
                     assert!(

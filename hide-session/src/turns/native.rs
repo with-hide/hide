@@ -323,7 +323,9 @@ pub(crate) fn claude(item: &Value) -> Mark {
     Ok((!marks.is_empty()).then_some(TurnMark::Tools(marks)))
 }
 
-/// omp records native ask calls inside assistant message blocks and their
+/// Pi and omp write one record format: an assistant message a stop cut
+/// short ends with `stopReason` `aborted` (Pi 1.0.4, omp 18.7.0), and omp
+/// records its native ask calls inside assistant message blocks and their
 /// toolResult correlation separately. Audit/custom records are not turns.
 pub(crate) fn omp(item: &Value) -> Mark {
     if item["type"] != "message" {
@@ -446,6 +448,18 @@ pub(crate) fn codex(item: &Value) -> Mark {
                             content: UserTurnContent::new(body, []),
                         })
                     })
+                    .or(Some(TurnMark::Reply))
+            }
+            // Every other item of the conversation but a person's, the
+            // harness's or the system's is the agent's own: its reasoning,
+            // a call it made or that call's result (Codex 0.172.0).
+            Some(_)
+                if !matches!(
+                    payload.get("role").and_then(Value::as_str),
+                    Some("user" | "developer" | "system")
+                ) =>
+            {
+                Some(TurnMark::Reply)
             }
             _ => None,
         },

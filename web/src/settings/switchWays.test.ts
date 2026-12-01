@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { SwitchCondition } from "../pairing";
+import { refusalKey, type SwitchCondition } from "../pairing";
 import { stepState, switchButton, switchFailureKey } from "./switchWays";
 
 // The operator's table (2026-11-24): which machine can be switched by a press.
@@ -31,5 +31,8 @@ it("words a failed press by the step that stopped", () => {
   expect(switchFailureKey("ssh_mac_from_mac_only")).toBe("devices.ways.failed.macOnly");
   // A refusal the Add dialog already words keeps those words.
   expect(switchFailureKey("ssh_update_there")).toBe("pairing.ssh.updateThere");
+  // One refusal has one line, the same in the Add dialog and on the switch (with-hide/hide#2854).
+  for (const code of ["ssh_hide_not_running", "ssh_not_updated", "ssh_refused_there"]) expect(switchFailureKey(code)).toBe(refusalKey(code));
+  expect(switchFailureKey("ssh_not_updated")).toBe("pairing.ssh.notUpdated");
   expect(switchFailureKey("anything_else")).toBe("devices.ways.failed.other");
 });

@@ -998,43 +998,12 @@ pub(crate) async fn remote_client_loop(
     screen_loop(socket, state, connection, handshake, None, Some(seat)).await;
 }
 
-/// The `mobile` frame for a screen. A screen another machine shows of this
-/// one gets no pairing code: a phone pairs only from this machine's own
-/// window or terminal, and only removing a phone is open to that screen (PRD
-/// device-connect-iroh D-53, D-70).
-fn mobile_frame(payload: &Value, own_screen: bool) -> Value {
-    let mut payload = payload.clone();
-    if !own_screen && let Some(fields) = payload.as_object_mut() {
-        fields.insert("qr".to_owned(), Value::Null);
-        fields.insert("code_expires_at_ms".to_owned(), Value::Null);
-    }
+/// The `mobile` frame, whole, for every screen: any window of this machine,
+/// a linked node's relayed screen and a paired machine's view may pair a
+/// phone, so each sees the live code (D-70, D-76). The frame is never
+/// logged: its QR lets a phone in.
+fn mobile_frame(payload: &Value) -> Value {
     json!({"type": "mobile", "payload": payload})
-}
-
-/// Whether a `mobile_*` event from a screen goes on to Mobile. A screen
-/// another machine shows of this one may send only the kinds the class table
-/// opens to any window (`event_class`, the one list: removing a phone,
-/// retrying the relay, setting when phones are notified, watching the tab);
-/// everything else is refused here, at the connection (PRD
-/// device-connect-iroh D-53, D-70): making or ending a code, and Mobile's
-/// switch and method, which decide whether a phone can pair and end the code
-/// a person at this machine is pairing with. Its watching of Settings >
-/// Mobile is not counted, since the last watcher leaving ends that code too
-/// (`Mobile::release`). A kind the table does not open is refused, so a new
-/// control is this machine's own until it is let in.
-fn mobile_event_reaches(kind: &str, own_screen: bool) -> Result<bool, String> {
-    if own_screen {
-        return Ok(true);
-    }
-    if kind == "mobile_observe" {
-        return Ok(false);
-    }
-    match event_class::class_of(kind) {
-        Some(event_class::Class::Window) => Ok(true),
-        _ => Err(format!(
-            "{kind} is for this machine's own screen: a screen of another machine removes phones but never pairs one"
-        )),
-    }
 }
 
 /// One screen's session after its handshake: the snapshot stream, the
@@ -1153,7 +1122,7 @@ async fn screen_loop(
     // `remote_views`), and a tool's are no choice.
     let look_screen = client.look_screen(seat.as_ref().map(|seat| seat.viewer.key.to_hex()));
     if renderer {
-        let frame = mobile_frame(&mobile_frames.borrow_and_update(), own_screen);
+        let frame = mobile_frame(&mobile_frames.borrow_and_update());
         if socket
             .send(Message::Text(frame.to_string().into()))
             .await
@@ -1374,7 +1343,7 @@ async fn screen_loop(
                 if changed.is_err() {
                     break;
                 }
-                let frame = mobile_frame(&mobile_frames.borrow_and_update(), own_screen);
+                let frame = mobile_frame(&mobile_frames.borrow_and_update());
                 if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
                     break;
                 }
@@ -1469,7 +1438,7 @@ async fn screen_loop(
                                     {
                                         break;
                                     }
-                                } else if send_file_bytes(&mut socket, &state.boundary, &state.roots, &event).await.is_err() {
+                                } else if send_own_file_bytes(&mut socket, &state, &event).await.is_err() {
                                     break;
                                 }
                             }
@@ -1562,6 +1531,12 @@ async fn screen_loop(
                             Ok(ClientAction::ScreenAsk(event)) => {
                                 screen_asks.ask(&state, device_frames_tx.clone(), |asks| asks.add(event), screen_ask);
                             }
+                            // Only a view is answered this way, and every view holds a seat.
+                            Ok(ClientAction::ViewKeyboard(keyboard)) => {
+                                if let Some(seat) = &seat {
+                                    seat.hold_keyboard(keyboard);
+                                }
+                            }
                             Ok(ClientAction::FileIndexAll(event)) => {
                                 file_search.ask(&state, device_frames_tx.clone(), |waiting| { *waiting = Some(event); Ok(()) }, file_index_all);
                             }
@@ -1620,10 +1595,67 @@ async fn screen_loop(
     for read in view_reads {
         read.abort();
     }
+    if relay.is_none() && !ended_with_role {
+        typed_before_it_went(
+            &state,
+            &mut socket,
+            connection,
+            client,
+            own_screen,
+            &look_screen,
+        );
+    }
     if ended_with_role {
         let _ = socket.send(Message::Close(Some(role_ended_frame()))).await;
     }
     client_gone(&state, connection, renderer, desktop);
+}
+
+/// The keys a screen sent before it went that its loop had not read yet: a
+/// window closed, crashed or cut off right after Enter, or a send to it that
+/// failed and ended the loop first. What its connection already received is
+/// read now, without waiting, and its keys are typed; nothing else it sent
+/// acts, since the screen is gone. A reset connection may have lost some in
+/// the system already, which nothing here can recover. Bounded by what one
+/// pane's unsent keys may hold, so a screen still sending cannot keep it.
+fn typed_before_it_went(
+    state: &AppState,
+    socket: &mut WebSocket,
+    connection: u64,
+    client: Client,
+    own_screen: bool,
+    look_screen: &Option<hide_core::LookScreen>,
+) {
+    read_received(socket, |text| {
+        if screen_event::read(text, &[Kind::Key]).is_some() {
+            let _ = handle_client_text(state, text, connection, client, own_screen, look_screen);
+        }
+    });
+}
+
+/// Hands `take` each text frame a connection that is going already
+/// received, read now without waiting: a screen's or a node's keys sent
+/// just before it went are typed rather than lost with it. Bounded by what
+/// one pane's unsent keys may hold, counting a frame of no other use as one
+/// byte, so a peer still sending cannot keep it.
+pub(crate) fn read_received<R>(stream: &mut R, mut take: impl FnMut(&str))
+where
+    R: futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+{
+    use futures_util::{FutureExt as _, StreamExt as _};
+    let mut read = 0;
+    while read < hide_node_link::terminal::MAX_UNSENT_KEY_BYTES {
+        let text = match stream.next().now_or_never() {
+            Some(Some(Ok(Message::Text(text)))) => text,
+            Some(Some(Ok(_))) => {
+                read += 1;
+                continue;
+            }
+            _ => return,
+        };
+        read += text.len();
+        take(&text);
+    }
 }
 
 /// `invalid_agent_name`'s next action, naming the engine's limit
@@ -1651,7 +1683,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
         }
         "machine_unknown" => {
-            "Use the device id from hide checkout show or hide agent list with --machine, then retry"
+            "Use the device id from hide checkout show or hide agent list with --device, then retry"
         }
         // `hide agent ask-human` (PRD ask-human B2, B3).
         "human_kind_unknown" => {
@@ -1691,7 +1723,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "That machine already runs the most panes Hide keeps open there (the detail names the machine and the count); end finished agents on it with hide agent end <id>, which closes their panes, then run the same command again with the same intent"
         }
         "pane_close_failed" => {
-            "The registration ended, but the engine did not close its pane; run the same command again to close it"
+            "The registration or start ended and holds no place, but the engine did not close its pane; run the same command again to close it"
         }
         "composer_not_empty" => {
             "Someone is typing in the recipient's input, so nothing was typed or recorded; send it again without --force, and it is delivered once they submit"
@@ -1704,7 +1736,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "machine_not_permitted" => hide_core::access::MACHINE_NOT_PERMITTED_NEXT,
         "recipient_not_agent" => {
-            "A letter to another machine goes to an agent, not a pane; find the agent with hide agent list --machine <device> and send to core:<device>:agent:<id>"
+            "A letter to another machine goes to an agent, not a pane; find the agent with hide agent list --device <device> and send to core:<device>:agent:<id>"
         }
         "sender_not_registered" => {
             "Another machine answers an agent Hide knows, and Hide could read no agent session from this pane yet; run the command again from the agent's own turn once hide agent show here names it"
@@ -1728,7 +1760,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "The engine had not confirmed the new worktree in time and may still finish it; run the same command again with the same intent"
         }
         "agent_not_started" => {
-            "The agent's start ended in its pane without the agent and was not typed again; check that pane for why, then spawn with a new intent"
+            "The agent's start ended in its pane without the agent and was not typed again, and the start holds no mission place; check that pane for why, then spawn with a new intent"
         }
         "shell_starting" => {
             "The new pane's shell had not finished starting while the spawn could wait, so nothing was typed and Hide closed the tab it opened; find what the account's shell startup files wait on (start a login shell in a terminal of your own), then run the same command again with the same intent"
@@ -1737,7 +1769,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "The new pane's shell kept another program running for the start's 30 s wait, so nothing was typed; let that program finish or end it in that pane, then run the same command again with the same intent"
         }
         "native_identity_unavailable" => {
-            "The agent started and has not reported its session yet (Codex and OpenCode 2 report theirs at their first turn); Hide registers it with its parent and watch when it does, and the same command with the same intent then answers it. When error.spawn.cause is question, its screen asks a question of its own, such as whether to trust its folder: answer it in its pane, or ask a person to with hide agent ask-human permission <pane>, then run the same command again"
+            "The agent started and has not registered yet; Hide registers it with its parent and watch when it does, and the same command with the same intent then answers its id. error.spawn.cause says what it waits on"
         }
         "identity_waits_full" => {
             "Too many agents Hide started are waiting to report their session; give one of them a first prompt or close its pane, then run the same command again"
@@ -1765,7 +1797,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Hide is still registering you from the spawn that started you, which takes a few seconds; run the same command again shortly with the same intent"
         }
         "mission_cap_reached" => {
-            "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id>, then run the same command again with the same intent"
+            "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id> (a start that has not registered by its spawn id), then run the same command again with the same intent"
         }
         "mission_brief_missing" => {
             "A mission node's worker starts on its brief: spawn again with --brief-file <path> (or --brief <text>) holding what the node is to do"
@@ -1775,26 +1807,32 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "On a node with a reviewer or a verifier Hide ends the brief with what starts the checkers and the worker's self-check, and the whole must fit 16 KiB: shorten the brief by the bytes the refusal names, or move its detail into a file the brief names"
         }
         "invalid_agent_name" => INVALID_AGENT_NAME.as_str(),
+        // A store guard no command reaches while the start line orders its
+        // writes (`coordination::INCOMPLETE_SPAWN`); asking again would
+        // answer the same, so it names the way out.
+        "spawn_incomplete" => {
+            "The start's record lacks a step Hide records before this one, which asking again does not repair: end the start with hide agent end <error.spawn.id>, which closes its pane and frees its mission place, then spawn with a new intent"
+        }
         "brief_not_submitted" => {
-            "The agent started but did not take its brief within 30 seconds, and nothing was typed; error.spawn.cause says why: question (its screen asks a question; answer it in its pane), not_ready, unread, or agent_ended. Then run the same command again with the same intent, which submits the brief, starting the agent once more only if it ended"
+            "The agent started but did not take its brief within 30 seconds, and nothing was typed; error.spawn.cause says why (not_ready, unread or agent_ended when its screen asks nothing). Then run the same command again with the same intent, which submits the brief, starting the agent once more only if it ended"
         }
         "mission_not_started" => {
             "The operator has not approved the mission's plan; show it to them and run hide mission start once they approve"
         }
         "mission_machine_node_refused" => {
-            "On another machine than the project's, a mission runs only a pull-request change node's worker and its checkers; leave out --machine, or name the project's machine, for this node's worker"
+            "On another machine than the project's, a mission runs only a pull-request change node's worker and its checkers; leave out --device, or name the project's machine, for this node's worker"
         }
         "mission_other_repository" => {
             "A mission node's worker works in the mission's project only, and --repo names another repository (the detail names both); spawn again with --repo naming the mission's project folder or a worktree of it"
         }
         "mission_machine_unavailable" => {
-            "That machine is not connected; reconnect it in Settings > Devices and run the same command again, or leave out --machine to start the worker on the project's machine"
+            "That machine is not connected; reconnect it in Settings > Devices and run the same command again, or leave out --device to start the worker on the project's machine"
         }
         "mission_projects_loading" => {
             "Hide is still reading that machine's projects; run the same command again in a few seconds"
         }
         "mission_machine_no_repository" => {
-            "Hide knows no project of the mission's GitHub repository on that machine: register a checkout of it there as a project, or wait while GitHub is still being read for that project or for the mission's own (its pull requests show once it is), then run the same command again with --repo naming it; or leave out --machine"
+            "Hide knows no project of the mission's GitHub repository on that machine: register a checkout of it there as a project, or wait while GitHub is still being read for that project or for the mission's own (its pull requests show once it is), then run the same command again with --repo naming it; or leave out --device"
         }
         // A spawn whose agent would start without Hide's hook on its
         // machine (`runtime::start_hook`): nothing was made or typed, and the
@@ -1811,6 +1849,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "agent_hook_missing" => {
             "Hide's hook for the agent is not in place on that machine; ask the operator to press Reinstall for that machine in Settings > Devices (This Mac for this machine), then run the same command again with the same intent"
         }
+        "agent_too_old" => {
+            "The agent's program on that machine is older than the version Hide's hook needs, so Reinstall cannot put the hook in; ask the operator to update the agent there (Settings > Agents for that machine shows how), then run the same command again with the same intent"
+        }
         "agent_hook_unconfirmed" => {
             "Hide's check of the agent's hook on that machine did not finish in time; run the same command again with the same intent"
         }
@@ -1824,7 +1865,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "--beside opens an agent only in the checkout you work in; pass that checkout's --repo and --branch, or run the command again without --beside to open it in a new tab"
         }
         "beside_other_machine" => {
-            "--beside opens an agent only on your own machine; leave out --machine, or run the command again without --beside to open it in a new tab"
+            "--beside opens an agent only on your own machine; leave out --device, or run the command again without --beside to open it in a new tab"
         }
         "beside_too_narrow" => {
             "Your pane is too narrow to split: the agent's input box would not be readable beside you, so nothing was opened; run the command again without --beside to open the agent in a new tab"
@@ -1927,9 +1968,13 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
             format!("{next_action}; {name} conducts it now"),
         ),
         // A spawn or a send that stopped partway names what it left as a
-        // field of the answer (`refusal_field`), not in the sentence.
+        // field of the answer (`refusal_field`), not in the sentence; a
+        // start's cause adds what to do about it, with its id and pane.
         (code, Some(_)) if refusal_field(&reason).is_some() => {
-            (code.to_owned(), next_action.to_owned())
+            let then = refusal_field(&reason)
+                .and_then(|(_, spawn)| start_waits_on(&spawn))
+                .map_or_else(String::new, |then| format!(". {then}"));
+            (code.to_owned(), format!("{next_action}{then}"))
         }
         // Only an unknown machine's detail lists the devices to name.
         (code @ "machine_unknown", Some("")) => (
@@ -1939,7 +1984,7 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         ),
         (code @ "machine_unknown", Some(connected)) => (
             code.to_owned(),
-            format!("Use one of the connected device ids with --machine: {connected}"),
+            format!("Use one of the connected device ids with --device: {connected}"),
         ),
         // Every other detail names the step, node, field or evidence to fix:
         // a plan's (PRD hide-plan B1, B2; hide-plan-delegate B5, B10-B13) and
@@ -1947,6 +1992,39 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         (code, Some(detail)) => (code.to_owned(), format!("{next_action} ({detail})")),
         (_, None) => (reason, next_action.to_owned()),
     }
+}
+
+/// What to do about a start that has not registered, by the cause its
+/// answer gives (`error.spawn.cause`), with its spawn id and pane filled in:
+/// every cause that keeps the start going says how to go on and how to give
+/// its place back (`hide agent end <spawn id>`, which closes its pane).
+fn start_waits_on(spawn: &Value) -> Option<String> {
+    let (id, pane) = (spawn["id"].as_str()?, spawn["pane"].as_str()?);
+    let end = format!(
+        "To give the start up instead, and the mission place it holds, run hide agent end {id}, which closes its pane"
+    );
+    let asked = |what: &str| {
+        format!(
+            "Its screen asks {what}, which only someone at pane {pane} answers: answer it there, or ask the operator to with hide agent ask-human permission {pane}, then run the same command again with the same intent, which answers its id. {end}"
+        )
+    };
+    Some(match spawn["cause"].as_str()? {
+        "folder_trust" => asked("whether to trust its folder"),
+        "sign_in" => asked("a person to sign in to the agent"),
+        "question" => asked("a question of its own"),
+        "first_turn" => format!(
+            "It runs and asks nothing; some agents register only at their first turn: give it its first prompt in pane {pane}, or wait, then run the same command again with the same intent, which answers its id. {end}"
+        ),
+        "pane_closed" => format!(
+            "Its pane {pane} was closed before the agent registered, so nothing is left to finish there and it holds no mission place; spawn with a new intent"
+        ),
+        "agent_ended" => format!(
+            "Its agent ended in pane {pane} before it registered; run the same command again with the same intent, which starts it there once more"
+        ),
+        // `not_ready`, `unread`, and a cause of a newer core: the start
+        // still holds its place while its agent runs.
+        _ => end,
+    })
 }
 
 /// What a refusal of work that stopped partway left, as a field of the
@@ -1988,7 +2066,7 @@ enum ScopedRequest {
     Session(hide_core::links::session_command::SessionCommand),
     /// `hide memory`: Project Memory's own store, which needs no shell.
     Memory(hide_core::memory_command::MemoryCommand),
-    /// `hide workspace memory`: a hook's Project Memory, which needs no
+    /// The `Memory` hook request: a hook's Project Memory, which needs no
     /// shell.
     MemoryHook(hide_core::memory_hook::Ask),
     /// `hide mission`: a Conductor's mission record, the core's own.
@@ -2040,7 +2118,7 @@ enum ScopedRequest {
     /// `hide checkout remove`: the delete dialog's removal of a worktree,
     /// run by the core, which needs no shell.
     WorktreeRemove(hide_core::worktree_command::WorktreeRemove),
-    /// `hide access list`: an external tool reads the tools connected and
+    /// `hide bot list`: an external tool reads the tools connected and
     /// the requests waiting (PRD hide-external-control B17).
     AccessList,
 }
@@ -2878,7 +2956,7 @@ fn start_view_read(
 ) -> tokio::task::JoinHandle<()> {
     let state = state.clone();
     tokio::spawn(async move {
-        let _ = send_file_bytes(&mut bulk, &state.boundary, &state.roots, &event).await;
+        let _ = send_own_file_bytes(&mut bulk, &state, &event).await;
     })
 }
 
@@ -2925,6 +3003,10 @@ enum ClientAction {
     /// An agent's ask read (`pane_ask`) or answered (`pane_choice`) from a
     /// window as a phone does (`mobile::screen_ask`), off the socket loop.
     ScreenAsk(Value),
+    /// Another machine's view holds the keyboard, drawing that screen, or
+    /// lets go of it with none: kept on the view's seat
+    /// (`remote_screen::Seat::hold_keyboard`).
+    ViewKeyboard(Option<crate::demand::FocusScreen>),
     Replies(Vec<Message>),
 }
 
@@ -3145,9 +3227,12 @@ fn handle_client_text(
         }
         // A window that has the keyboard, and the screen it draws: the
         // Workspace or Desk's desk (a window that names none draws the
-        // Workspace); the core hears the screen of the window that took the
-        // keyboard last, and a window that leaves without saying so lets go
-        // of its focus with its connection.
+        // Workspace); the core hears the screen of this machine's window that
+        // took the keyboard last, and a window that leaves without saying so
+        // lets go of its focus with its connection. Another machine's view
+        // holds its keyboard on its seat, which the core hears as that
+        // view's and which ends with it (`remote_screen`), never as this
+        // machine's windows'.
         Some("window_focus") => {
             let payload = event.get("payload");
             let Some(focused) = payload
@@ -3163,6 +3248,9 @@ fn handle_client_text(
                     .and_then(crate::demand::FocusScreen::parse)
                     .ok_or_else(|| "window_focus.screen must be workspace or desk".to_owned())?,
             };
+            if client == Client::Remote {
+                return Ok(ClientAction::ViewKeyboard(focused.then_some(screen)));
+            }
             state
                 .window_focus_demand
                 .set(connection, focused.then_some(screen), |now| {
@@ -3245,9 +3333,7 @@ fn handle_client_text(
             return Ok(ClientAction::Pairing(event));
         }
         Some(kind) if kind.starts_with("mobile_") => {
-            if mobile_event_reaches(kind, own_screen)? {
-                state.mobile.handle_event(connection, &event)?;
-            }
+            state.mobile.handle_event(connection, &event)?;
             return Ok(ClientAction::Replies(Vec::new()));
         }
         // A window that shows the core's session thread holds it; the
@@ -5025,7 +5111,8 @@ pub(crate) fn device_refusal(error: &hide_core::node_access::LinkError) -> Optio
 
 /// A `file_bytes` read of a file on an SSH device. The root has to be a
 /// checkout the core's catalog carries for that device and the path is spelled
-/// under it; the device's helper confines the read and answers one bounded
+/// under it, or the read names a file sent to one of its panes by the name
+/// the device gave it (`sent_read`); the device's helper confines the read and answers one bounded
 /// range per call, so this keeps one range in memory as the local read does.
 /// A file that changed between ranges ends the read as `read_failed` rather
 /// than joining two files' bytes.
@@ -5051,12 +5138,22 @@ pub(crate) async fn stream_device_file_bytes(
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let length = event.pointer("/payload/length").and_then(Value::as_u64);
-    let relative = hide_platform::path::wire_relative(&root, &path)
-        .ok()
-        .filter(|relative| !relative.is_root())
-        .map(hide_platform::path::RelPath::into_string);
-    let Some(relative) = relative.filter(|_| device_root_known(&boundary, &roots, device, &root))
-    else {
+    // A sent file is named by the name the device gave it, which the device
+    // alone looks up in its own staging folder; any other read is a path
+    // under a checkout of that device.
+    let sent = sent_read(event);
+    let relative = if sent {
+        // Only the name a device gives a picture it staged is asked for.
+        use hide_node_link::attachments::{picture_name, staged_name};
+        (staged_name(&path) && picture_name(&path)).then(|| path.clone())
+    } else {
+        hide_platform::path::wire_relative(&root, &path)
+            .ok()
+            .filter(|relative| !relative.is_root())
+            .map(hide_platform::path::RelPath::into_string)
+            .filter(|_| device_root_known(&boundary, &roots, device, &root))
+    };
+    let Some(relative) = relative else {
         return frames
             .send(Message::Text(
                 refused("file_bytes", &path, Refusal::OutsideCheckout)
@@ -5087,14 +5184,23 @@ pub(crate) async fn stream_device_file_bytes(
             let channel = core
                 .node_link(&read_device)
                 .map_err(|message| (None, message))?;
-            hide_core::node_access::read_bytes(
-                channel.as_ref(),
-                &read_root,
-                &read_relative,
-                cursor,
-                wanted,
-            )
-            .map_err(|error| (device_refusal(&error), error.to_string()))
+            let read = if sent {
+                hide_core::node_access::read_attachment(
+                    channel.as_ref(),
+                    &read_relative,
+                    cursor,
+                    wanted,
+                )
+            } else {
+                hide_core::node_access::read_bytes(
+                    channel.as_ref(),
+                    &read_root,
+                    &read_relative,
+                    cursor,
+                    wanted,
+                )
+            };
+            read.map_err(|error| (device_refusal(&error), error.to_string()))
         })
         .await
         .map_err(|error| (None, error.to_string()))
@@ -5233,6 +5339,30 @@ impl FrameSink for tokio::sync::mpsc::Sender<Message> {
     }
 }
 
+/// Answers a `file_bytes` read of a file of this machine: a sent picture by
+/// the name Hide gave it, from hided's own folders of sent files, and any
+/// other path through the checkout boundary.
+async fn send_own_file_bytes(
+    socket: &mut impl FrameSink,
+    state: &AppState,
+    event: &Value,
+) -> Result<(), ()> {
+    if sent_read(event) {
+        let opened = state.attachments.open_sent(&payload_str(event, "path"));
+        return send_opened_file_bytes(socket, event, opened).await;
+    }
+    send_file_bytes(socket, &state.boundary, &state.roots, event).await
+}
+
+/// Whether a `file_bytes` read names a file the operator sent, by the name
+/// Hide gave it (`Attachments::open_sent` on this machine,
+/// `hide_host::attachments::Staging::read` on a device), rather than a path
+/// under a checkout: a conversation draws a sent picture again after a
+/// reload from it.
+fn sent_read(event: &Value) -> bool {
+    event.pointer("/payload/sent").and_then(Value::as_bool) == Some(true)
+}
+
 /// A `file_bytes` read keeps only one bounded chunk in memory. Sending each
 /// frame before reading the next gives the socket backpressure even when all
 /// eight authenticated clients ask for the maximum range together.
@@ -5292,7 +5422,13 @@ pub(crate) async fn send_opened_file_bytes(
             .await;
     }
     let end = start.saturating_add(wanted).min(total);
-    let displayed = hide_platform::path::to_wire_lossy(&real);
+    // A sent picture is named by the name it was asked by: where Hide keeps
+    // it is not the window's to learn.
+    let displayed = if sent_read(event) {
+        path.clone()
+    } else {
+        hide_platform::path::to_wire_lossy(&real)
+    };
     let mut cursor = start;
     loop {
         let take = (end - cursor).min(BYTES_CHUNK) as usize;
@@ -6638,7 +6774,8 @@ mod tests {
     fn desk_is_judged_at_the_command_boundary_as_a_bot_of_the_whole_hide() {
         use super::{ScopedRequest, admit_command};
         let directory = tempfile::tempdir().unwrap();
-        let registry = crate::pane_auth::Registry::new(directory.path()).unwrap();
+        let registry =
+            crate::pane_auth::Registry::new(directory.path(), Default::default()).unwrap();
         let path = registry
             .issue_desk(
                 "0123456789abcdef0123456789abcdef",
@@ -7056,7 +7193,7 @@ mod tests {
         let reason = "machine_unknown\u{1f}mini, studio".to_owned();
         let (code, next) = refusal_answer(reason, delivery_next_action("machine_unknown"));
         assert_eq!(code, "machine_unknown");
-        assert!(next.ends_with("--machine: mini, studio"), "{next}");
+        assert!(next.ends_with("--device: mini, studio"), "{next}");
         let (_, none) = refusal_answer(
             "machine_unknown\u{1f}".to_owned(),
             delivery_next_action("machine_unknown"),
@@ -7118,10 +7255,66 @@ mod tests {
             "beside_tab_busy",
             "beside_with_parent",
             "beside_pane_unavailable",
+            "spawn_incomplete",
         ] {
             let (reason, next) = refusal_answer(code.to_owned(), delivery_next_action(code));
             assert_eq!(reason, code);
             assert_ne!(next, delivery_next_action("other"), "{code}");
+        }
+    }
+
+    /// Each reason a start has not registered says what to do about it, with
+    /// the start's id and pane filled in: a start that still holds its place
+    /// names the command that gives it back, and one whose pane closed says
+    /// it holds none.
+    #[test]
+    fn each_reason_a_start_waits_names_its_next_action_with_its_id() {
+        for (code, cause, words) in [
+            (
+                "native_identity_unavailable",
+                "folder_trust",
+                "whether to trust its folder",
+            ),
+            ("native_identity_unavailable", "sign_in", "sign in"),
+            (
+                "native_identity_unavailable",
+                "question",
+                "a question of its own",
+            ),
+            (
+                "native_identity_unavailable",
+                "first_turn",
+                "first prompt in pane w1:p2",
+            ),
+            (
+                "brief_not_submitted",
+                "folder_trust",
+                "whether to trust its folder",
+            ),
+            ("brief_not_submitted", "not_ready", "hide agent end spawn-7"),
+            (
+                "native_identity_unavailable",
+                "unread",
+                "hide agent end spawn-7",
+            ),
+            ("agent_not_started", "pane_closed", "holds no mission place"),
+            (
+                "brief_not_submitted",
+                "agent_ended",
+                "starts it there once more",
+            ),
+        ] {
+            let detail = json!({"id": "spawn-7", "pane": "w1:p2", "cause": cause});
+            let reason = format!("{code}\u{1f}{detail}");
+            let (answered, next) = refusal_answer(reason.clone(), delivery_next_action(&reason));
+            assert_eq!(answered, code);
+            assert!(next.starts_with(delivery_next_action(code)), "{next}");
+            assert!(next.contains(words), "{cause}: {next}");
+            assert_eq!(
+                next.contains("hide agent end spawn-7"),
+                !matches!(cause, "pane_closed" | "agent_ended"),
+                "{cause}: {next}"
+            );
         }
     }
 
@@ -7920,45 +8113,6 @@ mod tests {
                 &hide_platform::fs::identity::canonical(&app).unwrap()
             )
         );
-    }
-
-    /// A screen another machine shows of this one lists the phones and can
-    /// remove one, and never receives a live pairing code (PRD
-    /// device-connect-iroh D-53, D-70).
-    #[test]
-    fn a_screen_of_another_machine_gets_no_pairing_code() {
-        let payload = json!({"qr": "https://app.withhide.dev/#pair=x", "code_expires_at_ms": 9, "phones": [{"id": "a"}]});
-        let own = mobile_frame(&payload, true);
-        assert_eq!(own["payload"], payload);
-        let other = mobile_frame(&payload, false);
-        assert_eq!(other["payload"]["qr"], Value::Null);
-        assert_eq!(other["payload"]["code_expires_at_ms"], Value::Null);
-        assert_eq!(other["payload"]["phones"], payload["phones"]);
-    }
-
-    /// The same screen cannot make or end a code by asking, nor by turning
-    /// Mobile off or changing its method, which end it too: the connection
-    /// refuses them, removing a phone still goes through, and its watching of
-    /// Settings › Devices never ends the code a person at this machine shows
-    /// (PRD device-connect-iroh D-53, D-70).
-    #[test]
-    fn a_screen_of_another_machine_cannot_make_or_end_a_pairing_code() {
-        for kind in [
-            "mobile_show_code",
-            "mobile_hide_code",
-            "mobile_enable",
-            "mobile_method",
-            "mobile_rename",
-            "mobile_unknown",
-        ] {
-            assert!(mobile_event_reaches(kind, false).is_err(), "{kind}");
-            assert_eq!(mobile_event_reaches(kind, true), Ok(true), "{kind}");
-        }
-        assert_eq!(mobile_event_reaches("mobile_observe", false), Ok(false));
-        assert_eq!(mobile_event_reaches("mobile_observe", true), Ok(true));
-        for kind in ["mobile_revoke", "mobile_retry", "mobile_push_mode"] {
-            assert_eq!(mobile_event_reaches(kind, false), Ok(true), "{kind}");
-        }
     }
 
     /// Add a project's folder list words a node's refusal by the code the

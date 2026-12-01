@@ -18,7 +18,7 @@ import { remoteTargetOfPane } from "../../remote";
 import "../../sessionDraftSends";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
-import { threadInputHeld, threadScreen } from "../../threadView";
+import { threadFound, threadInputHeld, threadScreen } from "../../threadView";
 import type { ReactNode } from "react";
 import type { AskLine } from "../open-asks";
 import { useComposerMenus } from "./composer-menus";
@@ -55,7 +55,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   paneConversation?: boolean;
   /** The pane whose thread this is; its card's when not given. */
   paneId?: string | null;
-  actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal">;
+  actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal">;
   startedByDesk?: boolean;
   focused?: boolean;
   /** A press asks for this session's input box and no box has taken it yet (`답하기`, B29, or opening the conversation over its pane): the box takes the keyboard. */
@@ -85,6 +85,9 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const missions = useShellStore((s) => s.rest?.missions);
   const rows = useShellStore((s) => allAgents(s.agents, s.rest?.status?.remote));
   const screen = useMemo(() => threadScreen(thread, history, { plans, missions }, rows), [thread, history, plans, missions, rows]);
+  // The message a find over the record shows now, once the page it is on is held (`session_thread_find`).
+  const threadFind = useShellStore((s) => s.sessionThreadFind);
+  const found = useMemo(() => threadFound(thread, history, screen.lines, threadFind), [thread, history, screen.lines, threadFind]);
 
   // The words are the pane's draft, kept while another session is open or Desk is left, and cleared once sent.
   // An edit that would make the words longer past one send is not taken, and the line says so; the words stay.
@@ -162,10 +165,15 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const row = rows.find((one) => one.pane_id === paneId);
   // Asleep: the conversation stays to read, dimmed, and the card in its middle wakes it; nothing is typed into it.
   const sleep = paneId ? conversationSleep(paneId, { row: row ?? null, job, session: asleep }, actions, onSessionWake) : null;
-  // What the agent does is its sidebar row's, the value its mark and its terminal's status show, beside Desk and over
-  // its pane alike, whatever its card says of its place (moved out of Desk's group, or no card of Desk's at all).
+  // What the agent does is its sidebar row's, beside Desk and over its pane alike, whatever its card says of its place
+  // (moved out of Desk's group, or no card of Desk's at all). The working line, ■ and Esc follow the agent's turn, the
+  // one the core stops it by (`turn.phase`): a turn that rests waiting on a background task, its children or a reply is
+  // not at work. A core that predates the turn sends none, and its row's own working value stands.
   const asking = row?.state.asking === true;
-  const working = row?.state.working === true && !asking;
+  const working = (row?.turn ? row.turn.phase === "working" : row?.state.working === true) && !asking;
+  // The line counts from the turn's one start, the core's answer for a turn it did not see begin too; an older core's
+  // row time stands in for it.
+  const workingSince = (row?.turn ? row.turn.started_at_unix_ms : row?.last_prompt_at_unix_ms) ?? null;
   // The agent's own question, read from its screen and answered in place, stands while its row asks.
   const ask = asking && row && paneId && !sleep && !foot ? (
     <SessionThreadAsk paneId={paneId} deviceId={row.device_id} job={job} row={row} actions={actions} onTerminal={toTerminal} onWrite={() => box.current?.focus()} />
@@ -280,6 +288,19 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     askedOlder.current = true;
     actions.readOlderThread(thread.generation);
   };
+  // A find that moved the pages back reads the ones after them at the end, once per state the core shows, until the
+  // record's end. The state asked in is kept rather than cleared after a render: the end is often reached in the very
+  // render that detached the pages.
+  const askedNewer = useRef<string | null>(null);
+  const reachBottom = () => {
+    const newer = thread?.newer ?? "idle";
+    if (taken || !thread?.detached || (newer !== "idle" && newer !== "failed")) return;
+    // A page read in below changes the newest kept page, so the next end asks again.
+    const state = `${thread.generation}:${newer}:${history?.pages.length ?? 0}:${history?.pages.at(-1)?.start ?? ""}`;
+    if (askedNewer.current === state) return;
+    askedNewer.current = state;
+    actions.readNewerThread(thread.generation);
+  };
 
   // A `답하기` press names the session it was pressed for, and that session's box takes the keyboard once it stands,
   // whether the session was open at the press or opened because of it (its card and record may still be on their way).
@@ -312,9 +333,10 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
       <ThreadView
         key={paneId ?? ""}
         scrollKey={paneId ? `thread:${paneId}` : null}
+        machine={thread?.machine ?? null}
         job={job}
         running={working}
-        workingSince={rows.find((row) => row.pane_id === paneId)?.last_prompt_at_unix_ms ?? null}
+        workingSince={workingSince}
         lines={screen.lines}
         reading={thread === null || screen.reading}
         failure={screen.failure}
@@ -344,6 +366,9 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         onTerminal={toTerminal}
         onReachTop={reachTop}
         olderLeft={thread?.has_older ?? false}
+        found={found}
+        onReachBottom={reachBottom}
+        onLatest={thread?.detached && !taken ? () => actions.readLatestThread(thread.generation) : undefined}
         {...parts}
       />
       {uncertain && toTerminal ? <div className="px-md pb-md"><Button variant="text-link" size="inline" onClick={toTerminal}>{t("desk.thread.toTerminal")}</Button></div> : null}

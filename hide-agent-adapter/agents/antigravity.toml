@@ -6,7 +6,10 @@
 # and its version, engine and rules moved under [screen], unchanged.
 # Added by Hide: `asks = "folder_trust"` on the rule of its question whether
 # to trust a folder, which no evaluator reads (docs/agent-hooks.md, Folder
-# trust for the folders Hide starts agents in).
+# trust for the folders Hide starts agents in). While that rule reads the
+# screen blocked, a start's first input waits: agy 1.5.19 runs an `-i` prompt
+# behind this question, so Hide types agy's first input once the question is
+# answered (docs/delivery/input-ladder.md, The input ladder).
 schema = 1
 id = "antigravity"
 name = "Antigravity"

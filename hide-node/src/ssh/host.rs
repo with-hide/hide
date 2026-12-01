@@ -520,7 +520,7 @@ impl Gate {
 
 struct Inner {
     target: String,
-    runtime: Arc<RemoteRuntime>,
+    runtime: Arc<OwnedRuntime>,
     /// Wakes the reader to end the helper's channel: on [`RemoteHost::close`]
     /// and when the last clone is dropped. The device's connection stays,
     /// since other channels share it.
@@ -623,7 +623,7 @@ impl RemoteHost {
         RemoteHost {
             inner: Arc::new(Inner {
                 target: target.to_owned(),
-                runtime: Arc::new(RemoteRuntime(Some(runtime))),
+                runtime: Arc::new(OwnedRuntime::new(runtime)),
                 closing: Arc::new(tokio::sync::Notify::new()),
                 _session_channel: None,
                 writer: tokio::sync::Mutex::new(writer),
@@ -1361,7 +1361,7 @@ pub fn over_stream(
         .thread_name("node-link")
         .enable_all()
         .build()?;
-    let runtime = Arc::new(RemoteRuntime(Some(runtime)));
+    let runtime = Arc::new(OwnedRuntime::new(runtime));
     let (chunks, arrivals) = tokio::sync::mpsc::channel::<Vec<u8>>(LOCAL_READ_CHUNKS);
     std::thread::Builder::new()
         .name("node-link-read".into())
@@ -1448,7 +1448,7 @@ pub(super) enum ChildOutput {
 /// transport disarms it (`Cancel`).
 pub(super) struct ChildLink {
     target: String,
-    runtime: Arc<RemoteRuntime>,
+    runtime: Arc<OwnedRuntime>,
     arrivals: tokio::sync::mpsc::Receiver<Arrival>,
     input: Arc<Mutex<Option<Box<dyn std::io::Write + Send>>>>,
     ending: ChildEnding,
@@ -1547,7 +1547,7 @@ impl ChildLink {
             .thread_name("node-link")
             .enable_all()
             .build()?;
-        let runtime = Arc::new(RemoteRuntime(Some(runtime)));
+        let runtime = Arc::new(OwnedRuntime::new(runtime));
         let (arrive, arrivals) = tokio::sync::mpsc::channel::<Arrival>(LOCAL_READ_CHUNKS);
         let stderr_arrive = arrive.clone();
         std::thread::Builder::new()
@@ -2232,7 +2232,7 @@ impl AsyncWrite for BlockingWriter {
 /// reason to stop ends the link.
 fn start_reader(
     target: String,
-    runtime: Arc<RemoteRuntime>,
+    runtime: Arc<OwnedRuntime>,
     session_channel: Option<tokio::sync::OwnedSemaphorePermit>,
     writer: Pin<Box<dyn AsyncWrite + Send>>,
     mut source: LinkSource,
@@ -2611,6 +2611,124 @@ mod tests {
             .block_on(async { tokio::time::timeout(Duration::from_millis(100), closed).await })
             .expect("woken at once");
         assert_eq!(reason, "the link was dropped");
+    }
+
+    /// A link let go on a thread no runtime drives, as the core's host
+    /// worker lets go of a superseded or held link while it holds the core's
+    /// lock (with-hide/hide#2635), returns at once though its runtime still
+    /// runs blocking work.
+    #[test]
+    fn a_link_let_go_off_any_runtime_returns_while_its_blocking_work_runs() {
+        let link = RemoteHost::detached("ssh:let-go");
+        let (release, held) = mpsc::channel::<()>();
+        let (running, started) = mpsc::channel();
+        link.inner.runtime.spawn_blocking(move || {
+            let _ = running.send(());
+            let _ = held.recv();
+        });
+        started.recv().expect("the blocking work runs");
+        let (let_go, returned) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            drop(link);
+            let _ = let_go.send(());
+        });
+        // The state waited for is the drop's return; only a drop that waits
+        // for the blocking work misses five seconds.
+        let returned = returned.recv_timeout(Duration::from_secs(5));
+        drop(release);
+        worker.join().expect("the worker thread");
+        assert!(
+            returned.is_ok(),
+            "letting the link go waited for its blocking work"
+        );
+    }
+
+    /// A stream half that holds every read and write until the link's
+    /// `close` runs, as a peer that stopped reading holds a pipe until the
+    /// pipe is shut, and then fails them.
+    struct Stalled {
+        shut: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        writing: Option<mpsc::Sender<()>>,
+        ended: Option<mpsc::Sender<()>>,
+    }
+
+    impl Stalled {
+        fn wait_for_shut(&mut self) {
+            if let Some(writing) = self.writing.take() {
+                let _ = writing.send(());
+            }
+            let (shut, changed) = &*self.shut;
+            let mut is_shut = lock_recover(shut);
+            while !*is_shut {
+                is_shut = changed
+                    .wait(is_shut)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            drop(is_shut);
+            if let Some(ended) = self.ended.take() {
+                let _ = ended.send(());
+            }
+        }
+    }
+
+    impl std::io::Read for Stalled {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            self.wait_for_shut();
+            Ok(0)
+        }
+    }
+
+    impl std::io::Write for Stalled {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            self.wait_for_shut();
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The one task a link's runtime runs on its blocking pool is a write
+    /// (`BlockingWriter`). A link let go while a peer that stopped reading
+    /// holds that write shuts its stream as it goes, so the write ends and
+    /// no thread of the link outlives it, though its runtime ended without
+    /// waiting for it.
+    #[test]
+    fn a_link_let_go_mid_write_ends_its_held_write() {
+        let shut = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let (writing, write_started) = mpsc::channel();
+        let (ended, write_ended) = mpsc::channel();
+        let stalled = |writing, ended| Stalled {
+            shut: Arc::clone(&shut),
+            writing,
+            ended,
+        };
+        let closing = Arc::clone(&shut);
+        let link = over_stream(
+            "inbound:stalled",
+            Box::new(stalled(None, None)),
+            Box::new(stalled(Some(writing), Some(ended))),
+            Box::new(move || {
+                *lock_recover(&closing.0) = true;
+                closing.1.notify_all();
+            }),
+            None,
+            Box::new(|_| {}),
+        )
+        .expect("a link over a stream");
+        let caller = link.clone();
+        let calling = std::thread::spawn(move || {
+            caller.call(Call::HookDiagnosis, Duration::from_millis(200))
+        });
+        write_started
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the call's write is held");
+        assert!(calling.join().expect("the caller").is_err());
+        drop(link);
+        write_ended
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the held write ended with the link");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Codex's subagent counts and turns as its hook helper reports them, run
 //! the way Codex runs the hook: the compiled helper with Codex's payload on
 //! stdin, beside a stand-in `hide` that keeps every report sent to
-//! `hide workspace status --hook`, and the main agent's session file the
+//! the status report request, and the main agent's session file the
 //! payloads name. What it asserts is what the core receives.
 //!
 //! The order is what Codex 0.167.2 sent in an interactive session with each

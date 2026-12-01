@@ -54,7 +54,8 @@ pub(crate) enum Class {
     /// A window a person looks at, here or on another machine.
     Window,
     /// A window of this machine only: approving what reaches this machine
-    /// (pairing, external tools, phones), its focus and its own counts.
+    /// (pairing, external tools), which machine's screen it shows and its
+    /// own counts.
     OwnWindow,
     /// This machine's desktop window only: its notifications.
     Desktop,
@@ -85,11 +86,11 @@ const FAMILIES: &[(&str, Class)] = &[
     // The pairing of machines: share, allow, pause, remove and the request
     // the other way (D-53, B52).
     ("pairing_", Class::OwnWindow),
-    // The phone's pairing. What another machine's screen may still do (remove
-    // a phone, retry the relay, set when phones are notified, watch the tab)
-    // is in the table, which `mobile_event_reaches` reads for a linked
-    // node's screen too (D-53, D-70).
-    ("mobile_", Class::OwnWindow),
+    // This machine's phones: turning them on, their way, the QR, renaming
+    // and removing one, from any window, a paired machine's view of this
+    // one included, since its grant is already the owner's whole account
+    // (D-70, D-76).
+    ("mobile_", Class::Window),
 ];
 
 /// The class of `kind`, or `None` for a kind no one classified.
@@ -346,10 +347,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("mission_reopen", Screen),
     ("mission_shown", Screen),
     ("mission_view_reopen", Screen),
-    ("mobile_observe", Window),
-    ("mobile_push_mode", Window),
-    ("mobile_retry", Window),
-    ("mobile_revoke", Window),
     ("open_external", Local),
     ("overview_graph_change", Screen),
     ("overview_open_result", Screen),
@@ -364,6 +361,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("pane_find_open", Screen),
     ("pane_input_sent", Daemon),
     ("pane_input_submitted", Daemon),
+    ("pane_input_unsent", Daemon),
     ("pane_move", Screen),
     ("pane_move_check", Screen),
     ("pane_move_preview", Screen),
@@ -426,8 +424,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("session_record_open", Screen),
     ("session_snapshot", Screen),
     ("session_thread_close", Screen),
+    ("session_thread_find", Screen),
     ("session_thread_input", Screen),
     ("session_thread_interrupt", Screen),
+    ("session_thread_latest", Screen),
+    ("session_thread_newer", Screen),
     ("session_thread_older", Screen),
     ("session_thread_open", Screen),
     ("session_thread_switch", Screen),
@@ -475,7 +476,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("view_feedback_send", Window),
     ("view_layout", Screen),
     ("wake_sleeping_session", Screen),
-    ("window_focus", OwnWindow),
+    // Whether a window holds the keyboard, and what it draws: a window of
+    // this machine's for this machine's windows, another machine's view for
+    // that view alone, never for this machine's windows (`remote_screen`,
+    // `docs/adr/0063-a-paired-view-is-the-operator.md`).
+    ("window_focus", Window),
     ("window_screen", OwnWindow),
     ("workspace_pin_set", Screen),
     ("workspace_view", Screen),
@@ -604,7 +609,7 @@ mod tests {
 
     /// Another machine's view of this one shows the work and refuses what
     /// lets a machine or a tool in, what moves past Hide, and what counts as
-    /// someone in front of this machine (D-53, D-67, B52).
+    /// someone in front of this machine or as its windows (D-53, D-67, B52).
     #[test]
     fn a_remote_screen_works_but_lets_nothing_in() {
         for kind in [
@@ -616,6 +621,9 @@ mod tests {
             // A screen that types into another machine's pane here may end
             // it (D-74); it gives that screen nothing it could not do.
             "guest_pane_close",
+            // The view's own keyboard, which is that view's and never this
+            // machine's windows' (`remote_screen`, ADR 0063).
+            "window_focus",
         ] {
             assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
         }
@@ -628,9 +636,6 @@ mod tests {
             "access_approve",
             "access_call",
             "access_invite_cancel",
-            "mobile_show_code",
-            "mobile_enable",
-            "mobile_rename",
             "register_device",
             "remove_device",
             "rename_device",
@@ -638,7 +643,6 @@ mod tests {
             "remote_control",
             "open_external",
             "reveal_path",
-            "window_focus",
             "window_screen",
             "product_analytics_connected",
             "desktop_activity",
@@ -650,10 +654,28 @@ mod tests {
                 "{kind}"
             );
         }
-        // A phone is removed from any window (D-70).
-        assert_eq!(admit("mobile_revoke", Client::Remote), Ok(()));
-        assert_eq!(admit("mobile_retry", Client::Remote), Ok(()));
-        assert_eq!(admit("mobile_push_mode", Client::Remote), Ok(()));
+        // This machine's phones are turned on, paired, renamed and removed
+        // from any window, a paired machine's view and a linked node's
+        // relayed screen (a `Window` here) included (D-70, D-76).
+        for kind in [
+            "mobile_observe",
+            "mobile_enable",
+            "mobile_method",
+            "mobile_show_code",
+            "mobile_hide_code",
+            "mobile_rename",
+            "mobile_revoke",
+            "mobile_retry",
+            "mobile_push_mode",
+        ] {
+            assert_eq!(
+                admit(kind, Client::Window { desktop: false }),
+                Ok(()),
+                "{kind}"
+            );
+            assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
+            assert_eq!(admit(kind, Client::Tool), Err(Refused::NotHere), "{kind}");
+        }
         assert_eq!(
             admit("s3_unclassified_probe", Client::Remote),
             Err(Refused::Unclassified)

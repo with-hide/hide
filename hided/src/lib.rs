@@ -20,6 +20,7 @@ pub mod browser_routes;
 pub mod build_id;
 pub mod build_order;
 pub mod cli;
+pub mod cli_answer;
 pub mod cli_contract;
 pub mod core;
 pub mod core_install;
@@ -288,6 +289,42 @@ pub async fn run_daemon(env: Env) -> Result<(), String> {
     supervisor::run(env).await
 }
 
+/// How long a daemon's process waits, once its roles ended and saved, for
+/// blocking work still running (an SSH step to a peer that stalls) before
+/// it exits, so `hide stop` sees the process end rather than kill it.
+const EXIT_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The daemon on a runtime of its own, ended within [`EXIT_WITHIN`] once its
+/// roles end: the one way `hided`, `hide serve` and `hide dev` run and exit.
+/// Blocks; called on the process's main thread, outside any runtime.
+pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name(thread_name)
+            .build()
+            .map_err(|error| error.to_string())?,
+    );
+    // The programs the daemon starts by name run on the account's search;
+    // its first read starts now, so the daemon's first command seldom waits
+    // for it.
+    hide_platform::programs::warm_account_path();
+    let ran = runtime.block_on(run_daemon(env));
+    // The roles ended and saved: work left past the bound is a stop's
+    // abandoned step, recorded once, not a failure of the daemon.
+    if runtime.end(EXIT_WITHIN) {
+        hide_core::diagnostic!(serde_json::json!({
+            "component": "hided",
+            "kind": "daemon.exit_bound_reached",
+            "within_ms": EXIT_WITHIN.as_millis() as u64,
+        }));
+    }
+    // The exit's records reach the Logs file under every program that runs
+    // the daemon, `hide serve` and `hide dev` as much as `hided`.
+    hide_core::diagnostics::drain();
+    ran
+}
+
 /// A core daemon on a seat of its own, for a caller that is not a process's
 /// supervisor (the integration tests); the seat and lock end with it.
 pub async fn start_daemon(env: Env) -> Result<RunningDaemon, String> {
@@ -352,7 +389,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // name, is decided once, before its first pane: a login item's copy of
     // the app's build is the app's, and a core that installs nothing names
     // none.
-    always_on::adopt_core_kit(&env.home, &env.state_dir);
+    let installation = always_on::core_installation(&env.home, &env.state_dir);
     // Stored state from before node ids is converted once, before the core
     // reads it; a store that cannot be converted stops the start and names
     // the file (PRD core-host-node B2).
@@ -527,12 +564,13 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         options,
         Arc::clone(&pane_events),
         Some(Arc::clone(&peer_dial) as Arc<dyn hide_node::ssh::host::peer::PeerDial>),
+        installation.clone(),
     )?);
     seat.starting("core.services");
     // After the core installed the diagnostic log beside its state.
     #[cfg(unix)]
     state_move::log_left_behind(env.legacy_state_dir.as_deref(), &env.state_dir);
-    let pane_capabilities = Arc::new(pane_auth::Registry::new(&env.state_dir)?);
+    let pane_capabilities = Arc::new(pane_auth::Registry::new(&env.state_dir, installation)?);
     // Desk's agent runs the `hide` beside this hided, as its capability.
     if let Some(hide_dir) = std::env::current_exe()
         .ok()
@@ -692,6 +730,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         shutdown.clone(),
     );
     pairing.follow_guests(Arc::clone(&guests));
+    peer_dial.take_update(Arc::new(pairing::Updates(Arc::downgrade(&pairing))));
     {
         let peers = Arc::clone(&peers);
         let pairing = Arc::clone(&pairing);

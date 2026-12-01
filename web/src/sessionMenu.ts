@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { turnWorks } from "./agentRow";
 import type { Actions } from "./actions";
 import type { ArchiveOffer } from "./archive";
 import type { MenuEntry } from "./components/entry-menu";
@@ -64,7 +65,7 @@ export function chooseSessionItem(id: SessionMenuId, agent: AgentRow, actions: A
 
 /** The core refuses to resolve work that runs or waits, or an approval prompt (`sessions::resolve_refusal`), so no menu offers it. */
 export function sessionResolvable(agent: AgentRow): boolean {
-  return !agent.resolved && agent.activity !== "working" && agent.group !== "working" && agent.demand !== "approval";
+  return !agent.resolved && !turnWorks(agent) && agent.group !== "working" && agent.demand !== "approval";
 }
 
 /** An ask the operator read and has not answered, not put off with ☆: it rests in 쉬는 중 (operator decision 2026-11-23). */

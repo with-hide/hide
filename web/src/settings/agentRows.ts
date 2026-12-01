@@ -5,7 +5,7 @@
 
 import { AGENT_ADAPTERS, agentAdapter } from "../agentAdapters";
 import type { AgentUpdate, Device, KitAgent, KitPiece, RemoteStatus } from "../snapshot";
-import { deviceState, kitPartNeedsReinstall } from "../settings";
+import { deviceState } from "../settings";
 import { hostBridge } from "../host";
 import { listedDevices } from "../pairing";
 
@@ -150,7 +150,7 @@ export function agentProblems(agent: KitAgent): AgentProblem[] {
   if (!agent.enabled) return [];
   const pieces: AgentProblem[] = [{ part: "skill", piece: agent.skill }];
   if (agent.hook) pieces.push({ part: hookPart(agent), piece: agent.hook });
-  const broken = pieces.filter(({ piece }) => kitPartNeedsReinstall(piece));
+  const broken = pieces.filter(({ piece }) => piece.repairs);
   return [...broken.filter(({ piece }) => piece.state === "failed"), ...broken.filter(({ piece }) => piece.state !== "failed")];
 }
 

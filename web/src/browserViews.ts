@@ -22,7 +22,7 @@ import { windowDeviceId } from "./screenMachine";
 import { type SnapshotRest, type ViewLayoutSnapshot } from "./snapshot";
 import { useShellStore } from "./store";
 import { areasOf, workspaceKey, type ViewWorkspace } from "./viewLayout";
-import { isLocalNetworkHost, isLoopbackHost } from "./loopbackHost";
+import { isLocalNetworkHost } from "./loopbackHost";
 
 // --- pure rules ---------------------------------------------------------------
 
@@ -57,9 +57,9 @@ const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?
 /**
  * The address a page's Open in default browser hands to the operating
  * system's default browser (issue 2293), or null when it offers none: only a
- * web address, never a `file:` page or another scheme, and not a loopback
- * page of a checkout on another machine than this window's (`isLoopbackHost`,
- * the host's own rule), whose `localhost` would be this machine's in the
+ * web address, never a `file:` page or another scheme, and not a local-network
+ * page of a checkout on another machine than this window's (`isLocalNetworkHost`,
+ * the shared link rule), whose network would be this machine's in the
  * default browser.
  */
 export function defaultBrowserAddress(address: string, pageDevice: string, windowDevice: string, remoteView = false): string | null {
@@ -70,7 +70,7 @@ export function defaultBrowserAddress(address: string, pageDevice: string, windo
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  if (pageDevice !== windowDevice && isLoopbackHost(url.hostname)) return null;
+  if (pageDevice !== windowDevice && isLocalNetworkHost(url.hostname)) return null;
   // In another computer's screen the default browser is the showing
   // window's: that computer's loopback, LAN and local names are not its own.
   if (remoteView && isLocalNetworkHost(url.hostname)) return null;

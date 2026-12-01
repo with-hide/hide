@@ -20,7 +20,7 @@ import { enterWorkspace } from "./wire";
 import { git } from "./work-prs-fixture";
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
-type Answer = { ok: boolean; value?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code?: string } };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
 
 async function ok(hide: Hide, args: string[]): Promise<Answer> {
   const ran = await hide(args);
@@ -68,7 +68,7 @@ test("a mission made on a feature branch starts its worker there and names it as
     }, "the checkout read on feat/x", 30_000));
 
     await ok(conductor, ["mission", "create", "--title", "도착 브랜치 확인"]);
-    const { mission } = (await ok(conductor, ["mission", "show", "--json"])).result as { mission: { id: string; destination?: string } };
+    const { mission } = (await ok(conductor, ["mission", "show", "--json"])).value as { mission: { id: string; destination?: string } };
     expect(mission.destination).toBe("feat/x");
     expect((await conductor(["mission", "show"])).out).toContain("destination · feat/x");
 
@@ -88,7 +88,7 @@ test("a mission made on a feature branch starts its worker there and names it as
     const listed = (await ok(conductor, ["agent", "list"])).value as { items: { id: string; pane: string }[] };
     await ok(conductor, ["mission", "node", "fix", "--status", "working", "--agent-id", listed.items.find((agent) => agent.pane === pane)!.id, "--line", "고치는 중"]);
     const worker = fixture.runAs(pane);
-    const node = (await ok(worker, ["mission", "show", "fix", "--json"])).result as { destination?: string };
+    const node = (await ok(worker, ["mission", "show", "fix", "--json"])).value as { destination?: string };
     expect(node.destination).toBe("feat/x");
     expect((await worker(["mission", "show", "fix"])).out).toContain("destination feat/x");
     const log = path.join(fixture.root, "gh-writes.log");

@@ -898,16 +898,13 @@ fn watch_cells(ledger: &Ledger) -> Vec<Addressed> {
         .filter(|watch| watch.warning_count > 0 && !watch.parent.code_owned())
         .filter_map(|watch| {
             let first = watch.first_warning_at_unix_ms?;
-            let revision = first.saturating_add(
-                u64::from(watch.warning_count.saturating_sub(1))
-                    * crate::delivery::SECOND_WARNING_MS,
-            );
+            let revision = crate::delivery::watch::warned_at(watch)?;
             Some(Addressed {
                 recipient: recipient_key(Some(ledger), &watch.parent),
                 actor: Some(watch.parent.clone()),
                 cell: Cell {
                     subject: child_subject(&watch.target.pane_id),
-                    line: crate::delivery::watch::warning_line(watch, revision),
+                    line: crate::delivery::watch::warning_line(watch),
                     news: false,
                     revision,
                     episode: first,

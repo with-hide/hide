@@ -63,34 +63,14 @@ pub struct RowFacts {
     /// The label's summaries of the recent turns' requests, oldest first;
     /// empty while summaries are off.
     pub(crate) recent_turns: Vec<RecentTurn>,
-    /// The session's last turn proposed a plan and waits for the operator to
-    /// approve it, as read for the agent's current engine state (PRD
-    /// codex-plan-approval-hold D-05).
-    pub(crate) awaiting_operator: bool,
     /// A native unanswered question or plan, proven for this current session
-    /// and the engine state. Absence conveys no invented question text.
+    /// by its last complete read, which holds until a newer read finds it
+    /// answered. Absence conveys no invented question text.
     pub(crate) user_turn: Option<hide_session::turns::UserTurnFact>,
-    /// How many background tasks the session read proves are still running
-    /// and will wake the agent when they end, as read for the agent's current
-    /// the engine state. Zero is "none proven", which for an agent whose session
-    /// cannot report them is every case.
-    pub(crate) wake_devices: u32,
-    /// The turn that just ended in the agent's current engine state has not
-    /// had its session read yet, so whether a background task will wake the
-    /// agent is not known. The row is not yet a stop (#902).
-    pub(crate) turn_end_unread: bool,
-    /// The devices the agent waited for died with their process and nothing
-    /// has begun since (B16).
-    pub(crate) wake_vanished: bool,
-    /// How the session's last turn ended, as read for the agent's current
-    /// the engine state; `None` while it runs or the read does not settle it. It
-    /// ends a hook's turn that began before that state
-    /// (`agent_hooks::facts`).
-    pub(crate) turn_ended: Option<hide_session::turns::TurnEnded>,
-    /// The keys of the session's last tool calls that have a result, as
-    /// read for the agent's current engine state: a hook's wait on one of
-    /// them that began before that state is over (`agent_hooks::facts`).
-    pub(crate) answered_calls: Vec<String>,
+    /// What the same read says of the turn (how it ended, the calls
+    /// answered, a plan awaiting the operator, the background work left),
+    /// which only the turn reads (`agent_state::agent_turn::Record`).
+    pub(crate) record: crate::agent_state::agent_turn::Record,
     /// The record ids of the open questions the session's last turn asked
     /// again and did nothing else, as the label's judgment read it while that
     /// turn ended on a question; empty for any other turn. A read of every
@@ -309,21 +289,27 @@ pub(crate) fn apply<'a>(
             .and_then(|record| record.result_opened_unix_ms);
         let verb = verb_of(row, &pull_requests, opened);
         let record = verbs.get(&row.pane_id).filter(|record| record.verb == verb);
-        let since = match record {
-            Some(record) => record.since_unix_ms,
-            None => {
-                verbs.insert(
-                    row.pane_id.clone(),
-                    VerbRecord {
-                        verb,
-                        since_unix_ms: now_unix_ms,
-                        result_opened_unix_ms: opened,
-                    },
-                );
-                verbs_changed = true;
-                now_unix_ms
-            }
-        };
+        // A working turn counts from its start, the time its row shows
+        // (`agent_turn::row_time`); every other verb from when it was first
+        // seen.
+        let turn_start = row
+            .turn
+            .started_at_unix_ms
+            .filter(|_| verb == RequestVerb::Working);
+        let since = turn_start
+            .or(record.map(|record| record.since_unix_ms))
+            .unwrap_or(now_unix_ms);
+        if record.is_none_or(|record| record.since_unix_ms != since) {
+            verbs.insert(
+                row.pane_id.clone(),
+                VerbRecord {
+                    verb,
+                    since_unix_ms: since,
+                    result_opened_unix_ms: opened,
+                },
+            );
+            verbs_changed = true;
+        }
         let shown_offset = shown.as_ref().and_then(|(request, _)| request.offset);
         let request_summary = shown
             .as_ref()
@@ -347,7 +333,7 @@ pub(crate) fn apply<'a>(
             })
             .collect();
         let shown_at = shown.as_ref().map(|(request, _)| request.at_unix_ms);
-        let working = row.activity == "working";
+        let working = row.turn.phase == crate::model::TurnPhase::Working;
         // The shown request's turn is over once a later request began one,
         // or the agent stopped working.
         let turn_over = facts

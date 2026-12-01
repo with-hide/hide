@@ -6,14 +6,14 @@
 ## The Hide global instruction
 
 A session start also carries the Hide global instruction (PRD memory-self-improve D-23, D-29, D-31): `global-instruction.md` in the core's state folder (`hide_kit::layout::global_instruction`), Hide's own file of instructions the operator approved for every Project and every agent, never one of an agent's own global files.
-The core reads it on the same `workspace memory --event SessionStart` answer as Memory, in its own `global` field, whether Memory is on, off, unresolved for the checkout or unreachable, so a session in any Project and on any connected device gets it (`hide_core::global_instruction`, `hided/src/hook_request.rs`).
+The core reads it on the same `Memory` answer at `SessionStart` as Memory, in its own `global` field, whether Memory is on, off, unresolved for the checkout or unreachable, so a session in any Project and on any connected device gets it (`hide_core::global_instruction`, `hided/src/hook_request.rs`).
 It goes in Hide's own `<hide-global-instruction trust="operator-approved">` block, before Memory's untrusted block, and under its own cap of 4 KiB and 1,600 estimated tokens, kept apart from Memory's 1,200, so it never shortens Memory's index or bodies (B4).
 A file over the cap or not UTF-8 is given to no session, never cut, and each start it would have reached leaves a `global_instruction.not_given` diagnostic (B5); an empty file gives nothing.
 The read is one bounded file read on hided's request task, outside Memory's one-second deadline, and the hook's own 1,250 ms Memory wait is unchanged (B31).
 Claude Code, Codex and Antigravity get it at `SessionStart`; OpenCode, Pi and omp get it with their session's first prompt, beside the start guidance, once a session.
 There the script puts the start text and the Workspace note before the core's answer, so those three read them, then the global instruction, the Memory index and the open sessions: the same text in another order, and their open sessions give way by the same limit (`open_sessions_within_limit`); those hosts show the model the whole context, so the note is not counted there.
 Grok's `SessionStart` cannot add context and an Antigravity session's own child sessions run no Hide hook, so neither gets it ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
-A session on a device whose link is down gets no answer from the core, so it starts without the instruction and the hook records `memory.unavailable`, as it does for Memory; the next session after the link returns gets it (B3).
+A session on a device whose link is down gets no answer from the core, so it starts without the instruction and the hook records `memory.unavailable`, as it does for Memory; its first prompt after the link returns gets it, with the rest of what the start owed ([hook-report.md](hook-report.md#what-the-hook-returns-and-reports-back)), and so does the next session (B3).
 A session started outside a Hide pane has no Hide hook identity and gets nothing.
 
 Because every session takes the file as the operator's own instruction, no agent writes it (D-07): the pre-tool hook refuses a file tool's write to it, a shell call with a word or redirection naming it, and a shell call that names it by its bare name beside a state folder or runs in one (`cd ~/.hide/state && ... >> global-instruction.md`, a `bash -c` script, an `eval`), in every session and Project and whatever the project's guardrails say (`hide_agent_hooks::global_guard`).
@@ -30,7 +30,7 @@ The core follows a link at the file only to an existing regular `.md` or `.txt` 
 
 ## Where the hooks keep their records
 
-The hooks' records are the pane counts and turns (`panes/`), the pane's plan (`plans/`), the failed reports (`last-report-failure.json`, `spawn-guard.log`) and what a hook could not deliver (`delivery-diagnostics.json`).
+The hooks' records are the pane counts and turns, with what a session's start still owes it (`panes/`), the pane's plan (`plans/`), the failed reports (`last-report-failure.json`, `spawn-guard.log`) and what a hook could not deliver (`delivery-diagnostics.json`).
 They live in the folder of the daemon whose state folder the hook asks, so a daemon reads what its own hooks wrote and no other Hide's:
 
 | The daemon's state folder | Records folder |
@@ -84,6 +84,7 @@ The daemon's own refusals keep the causes a hook acts on (`ledger`, `capacity`, 
 A letter confirmation the hook owes its pane's next turn end and could not keep is recorded as `owed_record` (its file could not be written, or would pass 64 KiB) or `owed_capacity` (64 panes already owe one) ([delivery.md](../delivery.md#a-confirmation-that-missed-its-hook)).
 The `hide` whose request failed also writes `hook.request_failed` on its standard error, with the request id, the reason and the system's error kind.
 Memory's request records an answer that did not come in time (the hook's deadline or the request's `timeout`) as `memory_deadline` and every other failure as `memory_unavailable`, with the step's cause kept beside it under `step`, so the file says where it stopped; a file an earlier helper wrote has no `step` and is read as it is.
+A pane record that could not keep what a session's start owes it is `memory_owed_record`: the session goes on without what its start missed.
 Beside either it keeps under `stages` when each stage of that request ended, in milliseconds from the start of Memory's budget: `asked_ms` (the hook's input read), `connected_ms` (the stream to the daemon), `answered_ms` (the answer line) and `ended_ms`, a stage the request did not reach left out, so the next failure names the stage its time went to; the same object is on the standard-error line.
 Each step has its own reason because they used to share one: every step answered `hide_unavailable`, recorded as `cli`, so a Windows hook that never wrote a byte to its daemon read like a missing `hide`.
 

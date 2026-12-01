@@ -17,6 +17,7 @@ mod import;
 pub(crate) mod input;
 pub(crate) mod overlay;
 pub(crate) mod record;
+mod session_watch;
 pub(crate) mod store;
 pub(crate) mod worker;
 
@@ -128,6 +129,7 @@ impl LabelServices {
                 suggestions: Arc::clone(&self.suggestions),
                 language,
                 start_delay: worker::START_DELAY,
+                watch_sessions: true,
             },
             Arc::clone(&self.store),
             Arc::clone(&self.analyzer),
@@ -173,6 +175,7 @@ impl LabelServices {
                 suggestions: Arc::clone(&self.suggestions),
                 language,
                 start_delay: worker::START_DELAY,
+                watch_sessions: true,
             },
             Arc::clone(&self.store),
             Arc::clone(&self.analyzer),
@@ -278,6 +281,10 @@ impl TranscriptSource for NodeTranscripts {
                 | crate::engine::EngineError::Answer(detail) => ReadFailure::Refused(detail),
                 _ => ReadFailure::Unavailable("session_process_unavailable".into()),
             })
+    }
+
+    fn node(&self) -> Result<Arc<dyn NodeLink>, String> {
+        (self.channel)().map_err(str::to_owned)
     }
 
     fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {

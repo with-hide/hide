@@ -68,7 +68,7 @@ pub enum Event {
 }
 
 /// How a bot came in: made in Settings › Bots and joined with its code, or
-/// asked with `hide access request` and approved.
+/// asked with `hide bot request` and approved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BotWay {
     Made,

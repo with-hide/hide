@@ -480,6 +480,7 @@ impl Runtime {
         if let Some(profiles) = snapshot.profiles.as_mut() {
             profiles.judged(&report.profiles);
         }
+        snapshot.judge_reinstall();
         self.diagnose_kit_reasons(device_id, report);
         self.install_updated_agents(device_id, &snapshot);
         snapshot.busy = self.kit_install_queued(device_id);
@@ -630,6 +631,7 @@ impl Runtime {
                 .as_ref()
                 .is_none_or(|before| before.version != profiles.version);
         state.profiles = Some(profiles);
+        state.judge_reinstall();
         let listed = self.set_kit_state(device_id, state);
         if moved {
             self.store_profiles_moved(device_id);
@@ -956,6 +958,10 @@ impl Runtime {
                 let now = self
                     .queued_agent_choice(node.as_str(), &row.id)
                     .unwrap_or(row.enabled);
+                // Any piece that needs attention, a hook too old for its
+                // agent among them, so the pass reads the agent's version
+                // again: wider than what Reinstall repairs. The wizard's
+                // step reads the same rule (`FirstRunWizard.tsx`, `unchanged`).
                 (wanted != now || wanted && row.needs_attention()).then(|| (row.id.clone(), wanted))
             })
             .collect();
@@ -1028,11 +1034,23 @@ impl Runtime {
         // A refused pass needs another automatic pass even when each
         // individual kit part is installed.
         if state.refused.is_some() {
-            if !state.busy
+            let redials = !state.busy
                 && self
                     .link_origin(device_id)
-                    .is_some_and(crate::model::LinkOrigin::core_redials)
-            {
+                    .is_some_and(crate::model::LinkOrigin::core_redials);
+            // The pass runs on the device's connection: one that is not
+            // connected is tried again by the one retry its row's Retry and
+            // `hide device retry` run, never by a helper start of the kit's
+            // own beside it, and the pass waits for that connection.
+            if redials && !self.device_answers(device_id) {
+                self.retry_remote_device(device_id);
+                // What stopped the last pass is not what the next one meets:
+                // until it runs, the row says where the connection stands.
+                let mut kit = self.kit_state(device_id);
+                if kit.refused.take().is_some() {
+                    self.set_kit_state(device_id, kit);
+                }
+            } else if redials {
                 self.begin_device_connect(device_id);
                 if let Some(HostPhase::Ready { platform, .. }) =
                     self.device_hosts.get(device_id).map(|host| &host.phase)
@@ -1047,10 +1065,12 @@ impl Runtime {
         }
         // Naming parts or agents narrows the repair to what is named.
         let named = only.is_some() || only_agents.is_some();
+        // What it repairs is what the machine's row names
+        // (`KitSnapshot::judge_reinstall`).
         let parts = state
             .components
             .iter()
-            .filter(|part| part.state.needs_attention())
+            .filter(|part| part.repairs)
             .filter(|part| match only {
                 Some(only) => only.contains(&part.id),
                 None => !named,
@@ -1060,7 +1080,7 @@ impl Runtime {
         let agents = state
             .agents
             .iter()
-            .filter(|agent| agent.needs_attention())
+            .filter(|agent| state.reinstall_repairs_agent(agent))
             .filter(|agent| match only_agents {
                 Some(only) => only.contains(&agent.id),
                 None => !named,
@@ -1948,6 +1968,314 @@ mod tests {
             update: None,
             doc_url: String::new(),
         }
+    }
+
+    /// A start refused because an agent's hook is not in place, and the
+    /// machine's row, read one judgment: the row names the piece and offers
+    /// Reinstall exactly when the start sends the operator to it, for an
+    /// agent whose hook is a part of the kit (named once, by its part) and
+    /// for one whose hook is a file of its own, and for neither once the
+    /// piece is back (with-hide/hide#3233, where the start was refused and
+    /// the row showed nothing).
+    #[test]
+    fn a_start_refused_for_a_missing_hook_and_the_machines_row_read_one_judgment() {
+        use super::super::start_hook::{HookRefusal, StartHook};
+        use hide_kit::{ComponentState, PieceReport};
+        let piece = |state| PieceReport {
+            state,
+            reason: None,
+            why: None,
+            location: None,
+        };
+        let agent = |id: &str, label: &str, hook: ComponentState| hide_kit::AgentReport {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            availability: hide_kit::Availability::Available,
+            enabled: true,
+            chosen: true,
+            skill: piece(ComponentState::Installed),
+            hook: Some(piece(hook)),
+            update: None,
+            doc_url: String::new(),
+        };
+        let report = |claude: ComponentState, grok: ComponentState| KitReport {
+            components: vec![hide_kit::ComponentReport {
+                id: hide_kit::ComponentId::ClaudeCodeHook,
+                state: claude,
+                reason: None,
+                why: None,
+                location: None,
+            }],
+            agents: vec![
+                agent("claude-code", "Claude Code", claude),
+                agent("grok", "Grok", grok),
+            ],
+            ..Default::default()
+        };
+        let mut runtime = super::super::tests::runtime();
+        let node = runtime.node.clone();
+        runtime.set_kit_state(
+            node.as_str(),
+            KitSnapshot::from_report(&report(ComponentState::Removed, ComponentState::Removed)),
+        );
+        let missing = StartHook::Refused(HookRefusal::Missing);
+        assert_eq!(runtime.start_hook(node.as_str(), "claude", None), missing);
+        assert_eq!(runtime.start_hook(node.as_str(), "grok", None), missing);
+        let row = runtime.kit_view(node.as_str());
+        let named: Vec<(&str, ComponentState)> = row
+            .problems
+            .iter()
+            .map(|problem| (problem.label.as_str(), problem.state))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("Claude Code hook", ComponentState::Removed),
+                ("Grok hook", ComponentState::Removed)
+            ]
+        );
+        assert!(row.offers_reinstall);
+
+        runtime.set_kit_state(
+            node.as_str(),
+            KitSnapshot::from_report(&report(
+                ComponentState::Installed,
+                ComponentState::Installed,
+            )),
+        );
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "grok", None),
+            StartHook::Ready
+        );
+        let row = runtime.kit_view(node.as_str());
+        assert!(row.problems.is_empty() && !row.offers_reinstall);
+    }
+
+    /// A profile whose account is its own has its hook judged on its start,
+    /// so the machine's row names that hook too, Reinstall puts it back, and
+    /// once it is back the start and the row agree again, while the agent's
+    /// default account was whole the whole time.
+    #[test]
+    fn a_profiles_missing_hook_refuses_its_start_and_the_row_names_it_until_reinstall() {
+        use super::super::start_hook::{HookRefusal, StartHook};
+        use hide_kit::{ComponentState, PieceReport};
+        let piece = |state| PieceReport {
+            state,
+            reason: None,
+            why: None,
+            location: None,
+        };
+        let report = |profile_hook: ComponentState| KitReport {
+            components: vec![hide_kit::ComponentReport {
+                id: hide_kit::ComponentId::ClaudeCodeHook,
+                state: ComponentState::Installed,
+                reason: None,
+                why: None,
+                location: None,
+            }],
+            agents: vec![hide_kit::AgentReport {
+                id: "claude-code".to_owned(),
+                label: "Claude Code".to_owned(),
+                availability: hide_kit::Availability::Available,
+                enabled: true,
+                chosen: true,
+                skill: piece(ComponentState::Installed),
+                hook: Some(piece(ComponentState::Installed)),
+                update: None,
+                doc_url: String::new(),
+            }],
+            profiles: vec![hide_kit::ProfileReport {
+                id: hide_agent_adapter::ProfileId("p-work".into()),
+                version: 1,
+                place: hide_kit::ProfilePlace::Own {
+                    folder: "/accounts/work".into(),
+                    hook: Some(piece(profile_hook)),
+                    skill: None,
+                },
+            }],
+            ..Default::default()
+        };
+        let mut runtime = super::super::tests::runtime();
+        let node = runtime.node.clone();
+        runtime.ingest_profiles(
+            node.as_str(),
+            ProfilesRead::Listed(hide_node_link::profiles::ProfileList {
+                version: 1,
+                profiles: vec![hide_node_link::profiles::ListedProfile {
+                    id: hide_agent_adapter::ProfileId("p-work".into()),
+                    kind: "claude-code".into(),
+                    name: "work".into(),
+                    account: Some(hide_agent_adapter::AccountRef::Folder(
+                        "/accounts/work".into(),
+                    )),
+                    account_key: Some(hide_agent_adapter::AccountKey::Folder(
+                        "/accounts/work".into(),
+                    )),
+                    program: None,
+                    env_keys: Vec::new(),
+                    env: None,
+                    version: 1,
+                    removing: false,
+                    place: None,
+                    login: None,
+                    account_variables: Vec::new(),
+                }],
+                defaults: std::collections::BTreeMap::new(),
+                unjudged: None,
+            }),
+        );
+        runtime.ingest_kit_report(node.as_str(), &report(ComponentState::Removed));
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", None),
+            StartHook::Ready
+        );
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+            StartHook::Refused(HookRefusal::Missing)
+        );
+        let row = runtime.kit_view(node.as_str());
+        let named: Vec<(&str, ComponentState)> = row
+            .problems
+            .iter()
+            .map(|problem| (problem.label.as_str(), problem.state))
+            .collect();
+        assert_eq!(
+            named,
+            [("Claude Code hook (work)", ComponentState::Removed)]
+        );
+        assert!(row.offers_reinstall);
+
+        // The machine's Reinstall asks the agent's pieces back, which puts
+        // its profiles' pieces back too.
+        assert!(runtime.request_kit_reinstall(node.as_str(), None, None));
+        let asked = runtime.local_kit_pending.take().expect("a pass is queued");
+        assert!(asked.agent_on.contains("claude-code"), "{asked:?}");
+
+        runtime.ingest_kit_report(node.as_str(), &report(ComponentState::Installed));
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+            StartHook::Ready
+        );
+        let row = runtime.kit_view(node.as_str());
+        assert!(
+            row.problems.is_empty() && !row.offers_reinstall,
+            "{:?}",
+            row.problems
+        );
+    }
+
+    /// A machine whose node keeps nothing (the folder a split left, PRD
+    /// device-connect-iroh D-46, `hide_kit::Keeps::Nothing`): from the report
+    /// its kit answers, the row has no note, no problem and no Reinstall, a
+    /// start there is not judged on a hook its node does not keep, in the
+    /// default account or in a profile's own, and Reinstall queues nothing.
+    #[test]
+    fn a_machine_whose_node_keeps_nothing_has_a_quiet_row_and_no_hook_judgment() {
+        use super::super::start_hook::{HookRefusal, StartHook};
+        let home = tempfile::tempdir().unwrap();
+        let profile = |id: &str, folder: &str| hide_agent_adapter::Profile {
+            id: hide_agent_adapter::ProfileId(id.into()),
+            name: id.into(),
+            account: Some(hide_agent_adapter::AccountRef::Folder(
+                home.path().join(folder).display().to_string(),
+            )),
+            version: 1,
+            ..hide_agent_adapter::Profile::builtin_default("claude-code")
+        };
+        let work = profile("p-work", "accounts/work");
+        // Its account was never made, so no kit can find it.
+        let unmade = profile("p-unmade", "accounts/unmade");
+        hide_kit::prepare_account(home.path(), &work).unwrap();
+        let mut target = hide_kit::kept_elsewhere_target(home.path(), Default::default());
+        target.profiles = Some(hide_kit::ProfileSource::fixed(hide_kit::KitProfiles {
+            live: vec![work.clone(), unmade.clone()],
+            going: Vec::new(),
+        }));
+        let listed = |profile: &hide_agent_adapter::Profile| {
+            let Some(hide_agent_adapter::AccountRef::Folder(folder)) = &profile.account else {
+                unreachable!()
+            };
+            hide_node_link::profiles::ListedProfile {
+                id: profile.id.clone(),
+                kind: "claude-code".into(),
+                name: profile.name.clone(),
+                account: profile.account.clone(),
+                account_key: Some(hide_agent_adapter::AccountKey::Folder(folder.clone())),
+                program: None,
+                env_keys: Vec::new(),
+                env: None,
+                version: 1,
+                removing: false,
+                place: None,
+                login: None,
+                account_variables: Vec::new(),
+            }
+        };
+        let mut runtime = super::super::tests::runtime();
+        let node = runtime.node.clone();
+        runtime.ingest_profiles(
+            node.as_str(),
+            ProfilesRead::Listed(hide_node_link::profiles::ProfileList {
+                version: 1,
+                profiles: vec![listed(&work), listed(&unmade)],
+                defaults: std::collections::BTreeMap::new(),
+                unjudged: None,
+            }),
+        );
+        // What a read answers, then what the pass a start asks for answers.
+        for (step, report) in [
+            ("status", hide_kit::status(&target)),
+            (
+                "pass",
+                hide_kit::apply(&target, &hide_kit::Scope::automatic()),
+            ),
+        ] {
+            assert!(report.refused.is_none(), "{step}: {report:?}");
+            runtime.ingest_kit_report(node.as_str(), &report);
+            assert_eq!(
+                runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+                StartHook::Ready,
+                "{step}"
+            );
+            assert_eq!(
+                runtime
+                    .start_hook(node.as_str(), "claude", Some("p-unmade"))
+                    .after_pass(),
+                Err(HookRefusal::Unchecked),
+                "{step}: an account no kit finds is not judged ready"
+            );
+        }
+        let row = runtime.kit_view(node.as_str());
+        assert_eq!(row.unavailable, None);
+        assert!(
+            row.problems.is_empty() && !row.offers_reinstall,
+            "{:?}",
+            row.problems
+        );
+        for kind in ["claude", "codex"] {
+            assert_eq!(
+                runtime.start_hook(node.as_str(), kind, None),
+                StartHook::Ready,
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+            StartHook::Ready
+        );
+        // A profile the machine does not list is still not judged ready.
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-other")),
+            StartHook::Pass(HookRefusal::Unchecked)
+        );
+        // An agent the account switched off is refused as on that machine's
+        // own Hide, whose switch it is.
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "opencode", None),
+            StartHook::Refused(HookRefusal::Off)
+        );
+        assert!(!runtime.request_kit_reinstall(node.as_str(), None, None));
+        assert!(runtime.local_kit_pending.take().is_none());
     }
 
     #[test]

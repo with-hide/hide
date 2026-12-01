@@ -114,7 +114,7 @@ fn an_operator_submit_is_recorded_for_the_agent_pane_and_an_approval_enter_is_no
         .iter_mut()
         .find(|agent| agent.pane_id.as_deref() == Some(PANE))
         .unwrap();
-    agent.agent_status = Some("blocked".to_owned());
+    agent.agent_status = "blocked".into();
     agent.state_change_seq = Some(5);
     runtime.ingest_session(Ok(blocked));
     typed_into(&mut runtime, PANE, true);
@@ -150,7 +150,7 @@ fn runtime_with_record(record: PaneRecord, status: &str, summaries: bool) -> Run
     let mut payload = projection(SESSION);
     for agent in &mut payload.agents {
         if agent.pane_id.as_deref() == Some(PANE) {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
         }
     }
     runtime.ingest_session(Ok(payload));
@@ -669,7 +669,7 @@ fn codex_projection(status: &str, seq: u64) -> SessionSnapshotPayload {
     for agent in &mut payload.agents {
         if agent.pane_id.as_deref() == Some(PANE) {
             agent.agent = Some("codex".to_owned());
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
     }
@@ -920,15 +920,16 @@ fn claude_projection(status: &str, seq: u64) -> SessionSnapshotPayload {
 }
 
 /// B18, D-26: a Claude Code session that proves a running background task
-/// keeps its stopped row waiting, in Working, for the engine state the read was
-/// made under; a read for another state, a finished task, or a new process
-/// leaves the row as the engine reports it.
+/// keeps its stopped row waiting, in Working, until a newer read says it
+/// ended; a finished task or a new process leaves the row as the engine
+/// reports it.
 #[test]
 fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
     use hide_session::turns::WakeMark;
     let started = || WakeMark::Started {
         id: "bg1".into(),
         expires_at_unix_ms: None,
+        subagent: false,
     };
     let mut runtime = runtime();
 
@@ -939,11 +940,13 @@ fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
     assert_eq!(waiting["group"], "working");
     assert_eq!(waiting["status_code"], "waiting");
 
+    // The engine's state moving writes nothing in the session: the task the
+    // read proved still runs (mission-115 stop-restore).
     runtime.ingest_session(Ok(claude_projection("done", 5)));
     assert_eq!(
         row(&runtime)["wait"],
-        serde_json::Value::Null,
-        "read for another state"
+        "background",
+        "a later state keeps the read's task"
     );
 
     runtime.set_label_overlay(wake_overlay(4, &[started()]));
@@ -988,6 +991,7 @@ fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
             WakeMark::Started {
                 id: "mon".into(),
                 expires_at_unix_ms: Some(1),
+                subagent: false,
             },
         ],
     );
@@ -1005,6 +1009,7 @@ fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
             WakeMark::Started {
                 id: "mon".into(),
                 expires_at_unix_ms: Some(u64::MAX),
+                subagent: false,
             },
         ],
     );
@@ -1065,6 +1070,7 @@ fn a_turn_read_as_done_is_announced_done_past_the_background_task_it_left() {
             WakeMark::Started {
                 id: "bg1".into(),
                 expires_at_unix_ms: None,
+                subagent: false,
             },
         ],
         true,
@@ -1120,6 +1126,7 @@ fn a_turn_ending_with_a_background_task_is_never_announced_done() {
             WakeMark::Started {
                 id: "bg1".into(),
                 expires_at_unix_ms: None,
+                subagent: false,
             },
         ],
     ));
@@ -1183,7 +1190,7 @@ fn a_hook_turn_ends_when_the_session_file_reads_an_interruption_after_it() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1201,6 +1208,7 @@ fn a_hook_turn_ends_when_the_session_file_reads_an_interruption_after_it() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
@@ -1249,6 +1257,89 @@ fn a_hook_turn_ends_when_the_session_file_reads_an_interruption_after_it() {
     assert_eq!(axes(&runtime).0, "working");
 }
 
+/// Mission-115 (stop-sync): the operator's first message to a Claude Code
+/// session, cancelled before any output. Claude Code put the words back in
+/// its own prompt and wrote no session file, the engine read it at rest, and
+/// the read refused: nothing ended the hook's working turn, so the
+/// conversation kept working and ■ was refused as nothing to stop. The read
+/// under the later state that finds no file ends the turn at rest; a read
+/// under the state the turn was laid under, or under a working engine (a
+/// real turn whose record comes later), does not.
+#[test]
+fn a_hook_turn_whose_session_left_no_record_ends_at_rest() {
+    use hide_node_link::panes::{HookStatusReport, HookTurn};
+    let mut runtime = runtime();
+    let claude = |status: &str, seq: u64| {
+        let mut payload = projection(SESSION);
+        for agent in &mut payload.agents {
+            agent.agent_status = status.into();
+            agent.state_change_seq = Some(seq);
+        }
+        payload
+    };
+    let unrecorded = |seq: u64| {
+        let record = PaneRecord {
+            unrecorded: Some((
+                hide_session::label_reference_token("claude", "id", SESSION).unwrap(),
+                seq,
+            )),
+            ..PaneRecord::default()
+        };
+        LabelOverlay::of_records([(&PANE.to_owned(), &record)], true, false)
+    };
+    let activity = |runtime: &Runtime| row(runtime)["activity"].as_str().unwrap().to_owned();
+    runtime
+        .ingest_hook_status(
+            crate::node::TEST_NODE,
+            PANE,
+            &HookStatusReport {
+                runtime: "claude-code".to_owned(),
+                version: hide_agent_hooks::HOOK_VERSION,
+                session: Some(SESSION.to_owned()),
+                turn: Some(HookTurn::Working),
+                counts: None,
+                subagents: None,
+                session_start: false,
+                waiting: None,
+                account: None,
+                refused: None,
+                asked: None,
+                background: None,
+            },
+        )
+        .unwrap();
+    runtime.ingest_session(Ok(claude("idle", 3)));
+    assert_eq!(activity(&runtime), "working");
+
+    // A read under the state the turn was laid under says nothing of it.
+    runtime.set_label_overlay(unrecorded(3));
+    runtime.ingest_session(Ok(claude("idle", 3)));
+    assert_eq!(activity(&runtime), "working");
+
+    // A real turn: the engine reads it working before its record is written,
+    // and a read under that state records no such fact (the label worker
+    // keeps a missing file only for a read made at rest).
+    runtime.set_label_overlay(LabelOverlay::of_records(
+        [(&PANE.to_owned(), &PaneRecord::default())],
+        true,
+        false,
+    ));
+    runtime.ingest_session(Ok(claude("working", 4)));
+    assert_eq!(activity(&runtime), "working");
+
+    // Cancelled: the engine reads it at rest, and the read under that state
+    // finds no record.
+    runtime.ingest_session(Ok(claude("done", 5)));
+    assert_eq!(activity(&runtime), "working", "the read has not landed");
+    runtime.set_label_overlay(unrecorded(5));
+    runtime.ingest_session(Ok(claude("done", 5)));
+    let row = row(&runtime);
+    assert_eq!(
+        (row["activity"].as_str(), row["demand"].as_str()),
+        (Some("stopped"), Some("none"))
+    );
+}
+
 /// D-10: Esc closes every dialog of the turn, a background subagent's too,
 /// and sends no hook event; the session read's interruption ends the open
 /// approvals with the turn.
@@ -1260,7 +1351,7 @@ fn an_interruption_the_session_file_reads_closes_the_open_approvals() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1288,6 +1379,7 @@ fn an_interruption_the_session_file_reads_closes_the_open_approvals() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1382,7 +1474,7 @@ fn a_hook_turn_ends_on_the_session_files_interruption_with_summaries_off() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1412,6 +1504,7 @@ fn a_hook_turn_ends_on_the_session_files_interruption_with_summaries_off() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1502,7 +1595,7 @@ fn a_hook_turn_whose_prompt_the_session_file_shows_unanswered_ends_at_rest() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1525,6 +1618,7 @@ fn a_hook_turn_whose_prompt_the_session_file_shows_unanswered_ends_at_rest() {
                     account: None,
                     refused: None,
                     asked: None,
+                    background: None,
                 },
             )
             .unwrap();
@@ -1533,6 +1627,8 @@ fn a_hook_turn_whose_prompt_the_session_file_shows_unanswered_ends_at_rest() {
             owner: hide_session::label_reference_token("claude", "id", SESSION),
             turns: turns(records),
             turns_seq: Some(5),
+            // Read under state 5, where the engine reads the agent at rest.
+            turns_at_rest: true,
             ..PaneRecord::default()
         };
         runtime.set_label_overlay(LabelOverlay::of_records(
@@ -1638,7 +1734,7 @@ fn an_approval_ends_when_the_session_file_reads_the_refused_calls_result() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1668,6 +1764,7 @@ fn an_approval_ends_when_the_session_file_reads_the_refused_calls_result() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();

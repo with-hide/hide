@@ -204,11 +204,20 @@ export function labelMarker(label: FixtureLabel): string {
   return `${delay}HIDE_E2E_LABEL ${JSON.stringify(answer)}`;
 }
 
+/**
+ * The record Claude Code writes as a turn ends (2.1.332), from which Hide reads the turn's end
+ * (`hide_session::turns::native`): without it, the turn reads as one whose end is still to be written.
+ */
+function claudeTurnEnd(sessionId: string, timestamp: string) {
+  return { type: "system", subtype: "turn_duration", isSidechain: false, isMeta: false, sessionId, timestamp };
+}
+
 export function writeFixtureTranscript(projects: string, sessionId: string, label: FixtureLabel): string {
   const records = [
     { type: "user", sessionId, ...(label.cwd ? { cwd: label.cwd } : {}), timestamp: label.at ? new Date(label.at).toISOString() : "2026-10-01T09:00:00Z", origin: { kind: "human" }, message: { role: "user", content: `${label.task} 진행해줘` } },
     ...fixtureToolResults(sessionId, label),
     { type: "assistant", sessionId, timestamp: label.at ? new Date(label.at+1000).toISOString() : "2026-10-01T09:00:01Z", message: { role: "assistant", content: [{ type: "text", text: labelMarker(label) }] } },
+    claudeTurnEnd(sessionId, label.at ? new Date(label.at+1001).toISOString() : "2026-10-01T09:00:02Z"),
   ];
   const dir = path.join(projects, "e2e");
   fs.mkdirSync(dir, { recursive: true });
@@ -228,6 +237,7 @@ export function continueFixtureTranscript(fixture: FixtureRoot, sessionId: strin
     { type: "user", sessionId, timestamp: label.at ? new Date(label.at).toISOString() : "2026-10-01T09:01:00Z", origin: { kind: "human" }, message: { role: "user", content: `${label.task} 이어서 진행해줘\n${labelMarker(label)}` } },
     ...fixtureToolResults(sessionId, label),
     { type: "assistant", sessionId, timestamp: label.at ? new Date(label.at+1000).toISOString() : "2026-10-01T09:01:01Z", message: { role: "assistant", content: [{ type: "text", text: labelMarker(label) }] } },
+    claudeTurnEnd(sessionId, label.at ? new Date(label.at+1001).toISOString() : "2026-10-01T09:01:02Z"),
   ];
   fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 }

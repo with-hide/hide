@@ -90,6 +90,9 @@ class Registration(unittest.TestCase):
                 (kind in local.ROUTES, "a local isolation route in scripts/agent_journey/local.py (ROUTES)"),
                 (kind in ci.AGENT_ENV, "a disposable CI home in scripts/agent_journey/ci.py (AGENT_ENV)"),
                 (kind in fake_lane.PROVIDERS, "a fake model route in scripts/agent_journey/fake_lane.py (PROVIDERS)"),
+                (bool((row.get("fake_home") or {}).get("auto_update")),
+                 "the switch that turns its own update check off, in its declaration's fake_home (auto_update), "
+                 "which every journey route applies (scripts/agent_journey/update_policy.py)"),
                 (pin is not None, "a CLI pin in contracts/agent-clis.json"),
                 (pin is None or version(pin["version"]) >= version(minimum),
                  f"a CLI pin at or above its minimum {minimum} in contracts/agent-clis.json"),

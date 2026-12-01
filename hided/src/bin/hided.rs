@@ -2,10 +2,6 @@
 
 use hided::role::Role;
 
-/// How long the process waits, once its roles ended, for blocking work
-/// still running before it exits.
-const EXIT_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
-
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     // Read before anything runs: an argument no role names is refused here,
@@ -149,19 +145,5 @@ fn run(role: Role<'_>) -> Result<(), String> {
             std::env::current_exe().map_err(|error| format!("this hided has no path: {error}"))?,
         );
     }
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("hided")
-        .build()
-        .map_err(|error| error.to_string())?;
-    // The programs the daemon starts by name run on the account's search;
-    // its first read starts now, so the daemon's first command seldom waits
-    // for it.
-    hide_platform::programs::warm_account_path();
-    let ran = runtime.block_on(hided::run_daemon(env));
-    // The roles have ended and saved; a step a stop abandoned (an SSH step
-    // to a peer that stalls) is not waited for, so `hide stop` sees the
-    // process end rather than kill it.
-    runtime.shutdown_timeout(EXIT_WITHIN);
-    ran
+    hided::run_daemon_process(env, "hided")
 }

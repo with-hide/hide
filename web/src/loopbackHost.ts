@@ -4,9 +4,8 @@
  * trailing dot, `127/8`, `[::1]` and IPv4-mapped or -compatible IPv6
  * loopback, and the unspecified addresses (`0.0.0.0`, `[::]`,
  * `[::ffff:0.0.0.0]`), which a dial connects to the dialing machine. One decision for every caller: the desktop host's route and
- * partition for a device's page (`browserSync.ts`), and the browser display's
- * Open in default browser (`defaultBrowserAddress`), kept equal to the
- * loopback hided routes to a device (`hided/src/browser_routes.rs`).
+ * reverse-core route (`browserSync.ts`), kept equal to the Core-only
+ * loopback hided routes (`hided/src/browser_routes.rs`).
  */
 export function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
@@ -27,7 +26,7 @@ export function isLoopbackHost(hostname: string): boolean {
  */
 export function isLocalNetworkHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
-  if (host === "" || host === "localhost" || /\.(localhost|local|localdomain|internal|lan|home\.arpa|intranet)$/.test(host)) return true;
+  if (host === "" || isLoopbackHost(host) || /\.(localhost|local|localdomain|internal|lan|home\.arpa|intranet)$/.test(host)) return true;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
   if (v4) return privateV4(v4.slice(1).map(Number) as [number, number, number, number]);
   if (host.startsWith("[")) return privateV6(host.slice(1, -1));

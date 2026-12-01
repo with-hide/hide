@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-04
-- Code: `desktop/src/main/spawn.ts`, `desktop/src/main/host.ts`, `hided/src/supervisor.rs`, `hide-node/src/terminal/holder.rs`, `hide-node/src/ssh/host.rs`, `hide-host/src/serve.rs`
+- Code: `desktop/src/main/spawn.ts`, `desktop/src/main/host.ts`, `hided/src/supervisor.rs`, `hide-node/src/terminal/holder.rs`, `hide-node/src/ssh/host.rs`, `hide-node/src/runtime.rs`, `hide-host/src/serve.rs`
 
 ## Decision
 
@@ -26,7 +26,11 @@ The local executable authorities are `desktop/src/main/{host,spawn}.ts`, `hided/
 Which of these a `hided` process is comes from its arguments, read once before anything else runs (`hided/src/role.rs`): no argument at all is the daemon, `core-login`, alone or with an absolute `--state-dir`, is the daemon as a login item starts it (a moved core's or a paired machine's), each other role in the table takes its own words and refuses the ones it does not know, `--version` and `--help` print and end without reading the environment, and any other argument is refused with exit 2 before an owner watch, a state folder, a lock or a log is touched, so a stray argument on a device can never start a second core there (`hided/tests/it/arguments.rs`).
 One `hided` process runs one role at a time and may run two in its life (`hided/src/supervisor.rs`): a core that the import of an earlier engine's save starts again, and a node that becomes its machine's own core once it is split from the core it dialed ([Splitting a moved core's two machines](0040-splitting-a-moved-core.md#splitting-a-moved-cores-two-machines)).
 A role's end and the process's stop request are each level-triggered (`hided/src/ending.rs`), because the process outlives its roles: a `Notify` dropped what no task was waiting for, so a stop that came while the supervisor was busy was lost and the old role's listeners and their core outlived the role.
-The signal handlers are installed once, before the first role runs, every wait of the supervisor selects on the stop, and `hided` waits at most a second at its exit for blocking work a stop left behind.
+The signal handlers are installed once, before the first role runs, and every wait of the supervisor selects on the stop.
+`hided`, `hide serve` and `hide dev` run the daemon through one function, `hided::run_daemon_process`, which waits at most a second at its exit for blocking work a stop left behind (`EXIT_WITHIN`), and logs `daemon.exit_bound_reached` once when that second ran out with work still running; the exit code stays the roles' result, since they ended and saved.
+Every Tokio runtime an owner can let go on another thread or under a lock, or that a function builds and lets go when it returns (a daemon's, a device link's, a `hide` command's request, a peer check's), is a `hide_node::runtime::OwnedRuntime`, never dropped plainly: let go, it ends without waiting, on any thread and under any lock, so a link the core lets go while it holds `Mutex<Runtime>` holds nothing (with-hide/hide#2635), and `OwnedRuntime::end` is the one bounded wait, the daemon's exit.
+A process's own `#[tokio::main]` runtime that drains its tasks within its own bound before `main` returns ends with the process and is not one of them: the relay server's (`hide-relay`), whose `Relay::run` drains or aborts every connection task within `SHUTDOWN_TIMEOUT` and which runs no blocking-pool task.
+The one task a link's runtime runs on its blocking pool is its writer's write, and the link's end frees it: a stream link shuts its stream, and a child link closes the child's input and ends its tree after `CHILD_EXIT_GRACE`.
 The role that ends closes each of its sockets with 1012 (`role_ended`, through `AppState::role_ended`), so a window reconnects to the role mounted next on the same seat, address and token.
 A core is stopped or counted as running only by a pid its state proves by the start the kernel reports for it now (`DaemonState::is_proven_running`), so a pid another process took since is never signalled; a state that proves nothing leaves the instance lock to decide.
 The one-release kit retirement stage is `hide-kit/src/coordination_retirement.rs`; it does not start a resident service.

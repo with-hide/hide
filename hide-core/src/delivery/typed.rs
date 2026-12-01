@@ -12,7 +12,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent_state::AgentActivity;
 use crate::runtime::delivery::Observation;
 
 /// The Hide role that tells a parent, or a letter's sender, that typed input
@@ -172,7 +171,7 @@ pub(crate) fn standing(
     let Some(projected) = observation.projected_turn() else {
         return Standing::Unsettled;
     };
-    if projected.turn.activity == AgentActivity::Working {
+    if projected.working() {
         return Standing::Waiting;
     }
     let rest_since = input
@@ -206,7 +205,7 @@ pub(crate) fn overdue_wait(
         Standing::Unsettled => Some("turn_unsettled"),
         Standing::Waiting => Some(match observation.and_then(Observation::projected_turn) {
             None => "not_observed",
-            Some(projected) if projected.turn.activity == AgentActivity::Working => "turn_working",
+            Some(projected) if projected.working() => "turn_working",
             // At rest, but since less than the wait: the turn moved
             // after the typing.
             Some(_) => "rested_recently",
@@ -236,16 +235,14 @@ pub(crate) fn retype_due(input: &TypedInput, observation: &Observation, now: u64
 }
 
 /// Whether nothing moved on the agent's pane since `input`'s last typing:
-/// neither the engine's state nor the core's turn changed after it
-/// (`ProjectedTurn::changed_at`), and the engine has not read it working since
-/// (`Observation::entered_working_at_unix_ms`). A program that dropped the
-/// text while it started leaves its composer empty with nothing moved; one
-/// that took it works on it, and a screen that took it changes the state.
+/// neither the engine's state nor the turn changed after it, by its start or
+/// its rest (`ProjectedTurn::changed_at`). A program that dropped the text
+/// while it started leaves its composer empty with nothing moved; one that
+/// took it works on it, and a screen that took it changes the state.
 pub(crate) fn unmoved_since_typing(input: &TypedInput, observation: &Observation) -> bool {
-    observation.entered_working_at_unix_ms <= input.typed_at_unix_ms
-        && observation
-            .projected_turn()
-            .is_some_and(|projected| projected.changed_at(observation) <= input.typed_at_unix_ms)
+    observation
+        .projected_turn()
+        .is_some_and(|projected| projected.changed_at(observation) <= input.typed_at_unix_ms)
 }
 
 /// Whether the composer of an agent whose input is unconfirmed may be read
@@ -254,9 +251,12 @@ pub(crate) fn unmoved_since_typing(input: &TypedInput, observation: &Observation
 /// `doorbell::unheld_turn` and `doorbell::takes_keys`), and nobody typed
 /// there for the quiet period, so what it shows is what was left there.
 pub(crate) fn composer_readable(observation: &Observation, now: u64) -> bool {
-    super::doorbell::unheld_turn(observation)
-        .is_ok_and(|projected| projected.turn.activity == AgentActivity::Stopped)
-        && super::doorbell::takes_keys(observation).is_ok()
+    super::doorbell::unheld_turn(observation).is_ok_and(|projected| {
+        matches!(
+            projected.phase,
+            crate::model::TurnPhase::Resting | crate::model::TurnPhase::Waiting
+        )
+    }) && super::doorbell::takes_keys(observation).is_ok()
         && now.saturating_sub(observation.last_input_at_unix_ms) >= super::INPUT_QUIET_MS
 }
 
@@ -412,7 +412,6 @@ mod tests {
             status_changed_at_unix_ms: changed,
             last_input_at_unix_ms: input,
             last_submit_at_unix_ms: 0,
-            entered_working_at_unix_ms: 0,
             released_input_at_unix_ms: 0,
             input_generation: 0,
             pane_send_generation: None,
@@ -521,10 +520,8 @@ mod tests {
         // may have taken it, so it is not typed blindly again.
         assert!(!retype_due(&input, &observation("idle", 2_000, 500), now));
         // The engine read it working since: it took the text.
-        let worked = Observation {
-            entered_working_at_unix_ms: 1_500,
-            ..observation("idle", 0, 500)
-        };
+        let mut worked = observation("idle", 0, 500);
+        worked.turn_started(1_500);
         assert!(!retype_due(&input, &worked, now));
         // Keys reached the pane, but too recently.
         assert!(!retype_due(&input, &observation("idle", 0, now - 1), now));

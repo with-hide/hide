@@ -1032,14 +1032,17 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
         }),
-        // agy 1.4.12 holds `-i` through its folder trust question (measured
-        // 2026-11-01). Its running TUI is also a language server on a
+        // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
+        // folder trust question instead of holding it, so the conversation
+        // starts before the folder is trusted and agy keeps no folder for it
+        // (an empty `workspace_uris`, a hook payload with no `cwd`, and "no
+        // active workspace" in its own prompt), which no answer later puts
+        // back (measured 2026-11-29; agy 1.4.12 held it, 2026-11-01). Typed,
+        // the first input waits on the trust question like every other
+        // question on screen. Its running TUI is also a language server on a
         // loopback port that takes a message, but only with a token set by
         // a hidden start flag and a port read from its log: not declared.
-        input: &[
-            InputRung::AgentApi(AgentApi::LaunchPrompt),
-            InputRung::Typed,
-        ],
+        input: TYPED_ONLY,
         start: Some(LaunchDialect::Antigravity),
         find: None,
         usage: UsageDeclaration {

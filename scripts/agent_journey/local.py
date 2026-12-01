@@ -32,7 +32,7 @@ import tomllib
 from agent_live_check.protection import ProtectionError, private_directory, write_private
 from agent_live_check.system import WINDOWS
 
-from . import opencode_service
+from . import opencode_service, update_policy
 
 # A Codex login copy older than this is not used: a refresh inside the copy
 # would rotate the operator's token (PRD D-32; Codex was seen refreshing every
@@ -115,6 +115,8 @@ ROUTES = {
         "copies": [[".pi/agent/auth.json", "auth.json"]],
         "provenance": "A private PI_CODING_AGENT_DIR holding a copy of the login; a refresh stays in the copy.",
         "login": lambda root, status, margin: pi_login_refusal(root / "auth.json", margin),
+        "update_check": "left on: Pi's declared switch, PI_OFFLINE, also stops the model catalog refresh a signed-in "
+                        "Pi makes, and its version check only prints a notice",
     },
     "omp": {
         "args": lambda home: [],
@@ -135,6 +137,8 @@ ROUTES = {
         "provenance": "The daemon's private HOME holding a copy of the login database and model roles; a refresh "
                       "stays in the copy.",
         "login": lambda root, status, margin: omp_login_refusal(root / "agent.db", margin),
+        "update_check": "left on: omp keeps the switch in config.yml, which this route copies from the account and "
+                        "never edits, and its version check only prints a notice",
     },
     "opencode": {
         "args": lambda home: [],
@@ -187,9 +191,9 @@ ROUTES = {
     },
 }
 
-# Telemetry and self-update stay off in every measured agent.
-QUIET = {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
-         "AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
+# Telemetry stays off in every measured agent. An agent's own update check is
+# not here: its adapter declares that switch (update_policy.py, `update_check`).
+QUIET = {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
 # The folder under the run's HOME that holds every profile account the
 # `profile` cell makes (fake_lane.profile_account). An agent's wrapper keeps
 # an account variable a start set only when it names a folder here: a start
@@ -205,6 +209,24 @@ def route(kind, home):
         raise ProtectionError("no_local_route:" + kind)
     entry = ROUTES[kind]
     return {"args": entry["args"](home), "env": entry["env"](home), "unset": list(entry["unset"])}
+
+
+def update_check(kind, home, update):
+    """Turns a signed-in `kind`'s own update check off before it first runs,
+    as its adapter declares it (`update`, update_policy.py), and returns the
+    variables its starts carry for it and None; or leaves it on and returns
+    no variable and why (ROUTES, `update_check`). The pinned Codex 0.163.0
+    with its check on stopped every start without a prompt (`resume`, `fork`)
+    at its "Update available" question once an earlier start of the run had
+    recorded a newer release (the daily real-login run of 2026-11-30)."""
+    reason = ROUTES[kind].get("update_check")
+    if reason:
+        return {}, reason
+    if update["kind"] == "config" and not (home / update["path"]).exists():
+        # A file of the run's own that nothing has written yet: Codex's private config.toml,
+        # which holds only what the run puts there.
+        write_private(home / update["path"], b"")
+    return update_policy.apply(update, home), None
 
 
 def wrapper(directory, executable, operator, state, kind, home, sandbox, path, extra=None, keys=None,
@@ -411,16 +433,16 @@ def opencode_login_refusal(auth, margin, now=None, database=None):
 
 def opencode_model(operator, folder):
     """The private `opencode.json`: only the operator's model choice and
-    provider settings, so their MCP servers and permissions stay theirs, and
-    no update check. Returns the environment variables the chosen providers
-    read their keys from (`opencode_key_names`)."""
+    provider settings, so their MCP servers and permissions stay theirs.
+    Returns the environment variables the chosen providers read their keys
+    from (`opencode_key_names`)."""
     try:
         chosen = json.loads((operator / ".config/opencode/opencode.json").read_text())
     except (OSError, ValueError):
         chosen = {}
     keep = {key: chosen[key] for key in ("model", "small_model", "provider", "providers") if key in chosen}
     private_directory(folder)
-    write_private(folder / "opencode.json", json.dumps({**keep, "update": "disable"}).encode())
+    write_private(folder / "opencode.json", json.dumps(keep).encode())
     return opencode_key_names(keep)
 
 
@@ -517,7 +539,7 @@ def allow_one_shot_references(sandbox, runtime):
     candidate daemon writes for it.
 
     A spawned agent's pane holds no persistent reference, so each `hide` it
-    runs (its hook's `hide inbox --confirm`, for one) bootstraps a one-shot
+    runs bootstraps a one-shot
     reference that the daemon writes as `<nonce>.json` under the private
     state and the command then reads. The bell check's profile hides the
     whole run, so without this every such command answers credential_expired.

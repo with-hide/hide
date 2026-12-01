@@ -95,14 +95,14 @@ pub struct PaneRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AccessAsk {
-    /// `hide access request --name <name>`.
+    /// `hide bot request --name <name>`.
     Request { name: String, key: String },
-    /// `hide access join <code>`: the bot the operator made with this
+    /// `hide bot join <code>`: the bot the operator made with this
     /// one-time code becomes this key's connection.
     Join { code: String, key: String },
-    /// `hide access status`.
+    /// `hide bot status`.
     Status { key: String },
-    /// `hide access leave`.
+    /// `hide bot leave`.
     Leave { key: String },
     /// Any other command, run as the connection: its one-shot credential.
     /// `folder` is the folder the command runs in, which gives its

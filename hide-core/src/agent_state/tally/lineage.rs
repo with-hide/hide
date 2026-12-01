@@ -71,7 +71,7 @@ pub struct TreeRow {
 }
 
 /// Every row of every device, indexed once per refresh by pane: what a tree
-/// opens a child from. A delegation crosses machines (`spawn --machine`), so
+/// opens a child from. A delegation crosses machines (`spawn --device`), so
 /// a parent's child is looked up here and not in the parent's device alone;
 /// a device that stopped answering keeps its last rows, which the shell dims,
 /// so a parent's badge and its tree agree. All scopes share it, which keeps
@@ -338,7 +338,9 @@ pub(super) fn folded(
                     "error" => result.badge_counts.error += 1,
                     "approval" => result.badge_counts.approval += 1,
                     "question" => result.badge_counts.question += 1,
-                    _ if row.activity == "working" => result.badge_counts.working += 1,
+                    _ if crate::agent_state::agent_turn::unfinished(row) => {
+                        result.badge_counts.working += 1
+                    }
                     _ if row.group == "done" => result.badge_counts.done += 1,
                     _ => {}
                 }

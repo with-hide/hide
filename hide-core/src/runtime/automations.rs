@@ -1624,7 +1624,7 @@ impl Runtime {
                 changed = true;
             }
         }
-        if row.activity == "working" {
+        if crate::agent_state::is_running(&row) {
             self.automations.worked.insert(key.clone());
         }
         match crate::agent_state::rest_refusal(&row) {
@@ -1917,7 +1917,8 @@ impl Runtime {
                 return;
             }
         };
-        let spawns: Vec<crate::coordination::SpawnRecord> = cleanup
+        // Each start with whether a wait still owes its registration.
+        let spawns: Vec<(crate::coordination::SpawnRecord, bool)> = cleanup
             .intents
             .iter()
             .filter_map(|intent| {
@@ -1931,7 +1932,10 @@ impl Runtime {
                                 task.kind == crate::coordination::TaskKind::Automation
                             })
                     })
-                    .cloned()
+                    .map(|spawn| {
+                        let owed = crate::coordination::identity_wait::owes(&ledger, &spawn.id);
+                        (spawn.clone(), owed)
+                    })
             })
             .collect();
         let local = self.node.clone();
@@ -3223,12 +3227,12 @@ fn run_worktree(automation: &Automation, run: &crate::automations::Run) -> Optio
 fn close_and_release(
     engine: Option<crate::engine::SharedEngine>,
     node: Option<Arc<dyn crate::node_access::NodeLink>>,
-    spawns: &[crate::coordination::SpawnRecord],
+    spawns: &[(crate::coordination::SpawnRecord, bool)],
     worktree: Option<&RunWorktree>,
 ) -> Result<(), String> {
     let engine = engine.ok_or("engine_unavailable")?;
-    for spawn in spawns {
-        let closed = crate::coordination::executor::close_spawn_pane(engine.as_ref(), spawn);
+    for (spawn, owed) in spawns {
+        let closed = crate::coordination::executor::close_spawn_pane(engine.as_ref(), spawn, *owed);
         crate::diagnostic!(json!({
             "component": "automations", "kind": "automation.terminal_closed",
             "intent": spawn.intent, "pane_id": spawn.pane,
@@ -3289,6 +3293,7 @@ fn start_failure(code: String) -> Failure {
         | "agent_hook_off"
         | "agent_not_set_up"
         | "agent_hook_missing"
+        | "agent_too_old"
         | "agent_hook_untrusted" => Failure::Person(PauseReason::AgentMissing),
         crate::coordination::FOLDER_GONE => Failure::Person(PauseReason::FolderMissing),
         _ => Failure::Transient(code),

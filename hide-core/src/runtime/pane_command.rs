@@ -900,7 +900,7 @@ mod tests {
         let mut runtime = runtime.lock().unwrap();
         let observation = runtime.delivery_observations.get_mut("recipient").unwrap();
         observation.last_submit_at_unix_ms = 1;
-        observation.entered_working_at_unix_ms = 1;
+        observation.turn_started(1);
         observation.last_input_at_unix_ms = 2;
     }
 
@@ -1226,7 +1226,7 @@ mod tests {
             let mut runtime = runtime.lock().unwrap();
             let observation = runtime.delivery_observations.get_mut("recipient").unwrap();
             observation.last_submit_at_unix_ms = 1;
-            observation.entered_working_at_unix_ms = 1;
+            observation.turn_started(1);
             observation.last_input_at_unix_ms = 1;
         }
         send_engine.lock().unwrap().typed_during =

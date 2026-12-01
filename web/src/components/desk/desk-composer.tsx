@@ -19,6 +19,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { Hint } from "../ui/tooltip";
+import { useEscapeLayer } from "../ui/layer";
 import { composingKey } from "../../keys";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { DeskDraft } from "../../ui";
@@ -46,9 +47,10 @@ function useByteSize(): (bytes: number) => string {
  * One attached file (D-27, B41, B42), in a composer's tray or over a sent
  * message: an image with a thumbnail is its picture, any other file its mark,
  * name and size. In the tray it has its `✕`, the band of its bytes read in
- * while it reads, and, past the cap, a red line and `20MB를 넘어요`.
+ * while it reads, and, past the cap, a red line and `20MB를 넘어요`. Over a
+ * sent message, a picture with `onOpen` is a press that opens it large.
  */
-export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, onRemove }: {
+export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, onRemove, onOpen }: {
   name: string;
   size: number | null;
   preview: string | null;
@@ -56,6 +58,7 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   read?: number;
   sent?: boolean;
   onRemove?: () => void;
+  onOpen?: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const bytes = useByteSize();
@@ -88,7 +91,9 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   );
   return (
     <li className="relative shrink-0" data-desk-attachment={state} data-desk-attachment-kind={preview ? "image" : "file"}>
-      <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>
+      {preview && onOpen ? (
+        <Button variant="text" size="inline" className="cursor-zoom-in rounded-md" aria-label={t("desk.thread.imageOpen", { name })} onClick={onOpen} data-desk-attachment-open={name}>{face}</Button>
+      ) : <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>}
       {onRemove ? (
         <Button variant="secondary" size="icon-xs" className="absolute -top-xs -right-xs rounded-full border border-border" aria-label={t("desk.composer.removeAttachment", { name })} onClick={onRemove} data-desk-attachment-remove={name}><XIcon /></Button>
       ) : null}
@@ -96,12 +101,12 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   );
 }
 
-/** The files a message carried, over its bubble at the right (B41). */
-export function SentAttachments({ files }: { files: readonly SentAttachment[] }) {
+/** The files a message carried, over its bubble at the right (B41); a picture this window still draws is a press that opens the `index`th file. */
+export function SentAttachments({ files, onOpen }: { files: readonly SentAttachment[]; onOpen?: (index: number) => void }) {
   if (files.length === 0) return null;
   return (
     <ul className="flex max-w-(--size-pr-popover) flex-wrap justify-end gap-xs self-end" data-desk-sent-attachments={files.length}>
-      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent />)}
+      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} />)}
     </ul>
   );
 }
@@ -118,7 +123,7 @@ export function SentAttachments({ files }: { files: readonly SentAttachment[] })
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
  * it is a plain text box.
  */
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, stopHint, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -133,6 +138,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   answering?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
   stopHint?: string;
+  /** Esc in the box stops as stop does, while stop stands: a session's conversation, where Esc stops the turn as it does
+   * in the agent's terminal. Desk's own chat keeps Esc for the room (hiding Desk's desk, closing the session beside it). */
+  escapeStops?: boolean;
   /** Drawn as the keyboard's place, as `답하기` leaves it (B29). */
   focused?: boolean;
   /** Send waits: the words have nowhere to go yet, or the last ones are still on their way. */
@@ -169,6 +177,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if (!blocked) onSend();
     else if (!empty && held) onHeld?.();
   };
+  // Esc in the box stops what stop stops, while stop stands: an inline Escape layer, so a menu opened over the box and an
+  // input method's composition keep their own Esc, and at rest Escape goes on to what it did before (closing the session
+  // beside Desk).
+  const [inside, setInside] = useState(false);
+  useEscapeLayer(escapeStops && inside && onStop !== undefined, () => onStop?.(), false, true);
   const over = useFileDropOver();
   // A paste that carries files attaches them; words paste as words.
   const paste = (event: ClipboardEvent<HTMLElement>) => {
@@ -192,6 +205,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : "border-input")}
             data-desk-composer-frame={over ? "drop" : "rest"}
             onPasteCapture={paste}
+            onFocus={() => setInside(true)}
+            onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
           >
             {files.length > 0 ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.

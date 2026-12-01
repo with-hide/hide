@@ -38,7 +38,7 @@ pub enum CommandKind {
     AgentProfile(hide_core::agent_profiles::ProfileCommand),
     /// `hide skill …` / `hide mcp …` (PRD skill-mcp-manager D-19).
     Store(hide_core::store_command::StoreCommand),
-    /// `hide agent catalog [--machine <id>]`.
+    /// `hide agent catalog [--device <id>]`.
     AgentCatalog {
         machine: Option<String>,
     },
@@ -67,7 +67,7 @@ pub enum CommandKind {
     Phone(crate::phone_cli::PhoneCli),
     /// `hide always-on …`: a paired machine's login item and firewall rules.
     AlwaysOn(crate::always_on::cli::Command),
-    /// `hide access request|status|leave|list`: an external tool's own
+    /// `hide bot request|status|leave|list`: an external tool's own
     /// connection.
     Access(crate::access_cli::AccessCli),
     /// `hide pane …`, `hide agent read` and `hide checkout purpose`.
@@ -130,19 +130,10 @@ pub enum CommandKind {
     Guide(Option<String>),
     /// `hide issue help`: the guide for reporting a bug in Hide itself.
     IssueHelp,
+    /// `hide workspace bootstrap`: the reference a program outside Hide's
+    /// hooks registers this pane's checkout with, as `value.reference`.
     WorkspaceBootstrap,
-    /// `hide workspace memory`: a hook's Project Memory from the core, with
-    /// the prompt on stdin (PRD core-host-node-move B14).
-    WorkspaceMemory {
-        event: String,
-        runtime: String,
-        session: String,
-    },
     WorkspaceInfo,
-    WorkspaceHookInfo,
-    /// Private hook transport: one agent hook's report on its pane's agent
-    /// (`HookStatusReport` as JSON on stdin), proven like every hook request.
-    StatusHook,
     /// `hide view list [--session <id|here>]`: the checkout's Views, or
     /// the ones one session opened (PRD session-files D-31).
     ViewList {
@@ -165,12 +156,17 @@ pub enum CommandKind {
     Session(crate::session_cli::Cli),
     /// `hide memory show|search|add|forget|undo|placed|building|unbuilt|outdated|skipped|stale|release`
     /// (PRD project-memory-v2 D-03, D-11; PRD memory-stale-cards).
-    Memory(hide_core::memory_command::MemoryCommand),
+    /// `hide memory …`; `json` asks for the answer as the one JSON line
+    /// instead of its text, on the verbs whose words are not free text.
+    Memory {
+        command: hide_core::memory_command::MemoryCommand,
+        json: bool,
+    },
 }
 
 const LINKS_USAGE: &str = "hide links pr <number|#number|!number|address> [--all-projects]\nhide links issue <number> [--all-projects]\nhide links branch <name> [--all-projects]\nhide links session <id> [--all-projects]";
 
-const MEMORY_USAGE: &str = "hide memory show|forget|undo|release|recheck <card>\nhide memory search <words>\nhide memory add <text>\nhide memory placed <card> <path>\nhide memory building <card> <branch> <path>\nhide memory unbuilt|outdated|skipped|stale <card> <reason>";
+const MEMORY_USAGE: &str = "hide memory show|forget|undo|release|recheck <card> [--json]\nhide memory search <words>\nhide memory add <text>\nhide memory placed <card> <path> [--json]\nhide memory building <card> <branch> <path> [--json]\nhide memory unbuilt|outdated|skipped|stale <card> <reason>";
 
 /// `hide browser`'s own commands; the page commands' lines follow them
 /// ([`browser_usage`]).
@@ -265,10 +261,10 @@ fn admitted(args: &[String], lines: &str) -> Result<(), String> {
     })
 }
 
-/// What `hide access --help` says of a bot before it points at the guide.
+/// What `hide bot --help` says of a bot before it points at the guide.
 const ACCESS_NOTE: &str = "A tool outside Hide's panes runs these on the machine where Hide's core runs; once the operator approves it as a bot, it runs Hide's commands as its connection: in its own space, only on the agents and missions it started, or Full, as the operator.";
 
-/// Where `hide access --help` sends a bot for what each mode may do; the
+/// Where `hide bot --help` sends a bot for what each mode may do; the
 /// guide holds `access_cli::USAGE` itself, so the pointer is added here.
 const ACCESS_GUIDE_POINTER: &str = "What a bot may do in each mode: hide guide, section Bots.";
 
@@ -471,7 +467,7 @@ pub(crate) const TOPICS: &[Topic] = &[
         usage: || usage(crate::phone_cli::USAGE),
     },
     Topic {
-        word: "access",
+        word: "bot",
         shown: Shown::Row("Bots", "connect a tool outside Hide's panes as a bot"),
         usage: || {
             usage(&format!(
@@ -876,7 +872,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(CommandKind::Phone)
                 .map_err(|reason| wrong(reason, crate::phone_cli::USAGE))
         }
-        Some("access") => {
+        Some("bot") => {
             crate::cli_contract::admit(&args[1..])
                 .map_err(|refusal| format!("{refusal}\n{}", usage(crate::access_cli::USAGE)))?;
             crate::access_cli::parse(iter)
@@ -899,22 +895,10 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             admitted(&args[1..], &browser_usage())?;
             parse_browser(iter)
         }
-        // A hook's own commands; `workspace info`, `purpose` and `remove`
-        // are read as `checkout` by the retired-words table.
+        // A program's own command; `workspace info`, `purpose` and
+        // `remove` are read as `checkout` by the retired-words table.
         Some("workspace") => match iter.next().map(String::as_str) {
-            Some("memory") => {
-                let words: Vec<&str> = iter.map(String::as_str).collect();
-                parse_workspace_memory(&words)
-            }
             Some("bootstrap") if iter.next().is_none() => Ok(CommandKind::WorkspaceBootstrap),
-            Some("status") => match (iter.next().map(String::as_str), iter.next()) {
-                (Some("--hook"), None) => Ok(CommandKind::StatusHook),
-                _ => Err("usage: hide workspace status --hook < report".to_owned()),
-            },
-            Some("info") => match (iter.next().map(String::as_str), iter.next()) {
-                (Some("--hook"), None) => Ok(CommandKind::WorkspaceHookInfo),
-                _ => Err(usage(CHECKOUT_USAGE)),
-            },
             _ => Err(usage(CHECKOUT_USAGE)),
         },
         Some("checkout") => match iter.next().map(String::as_str) {
@@ -1007,7 +991,7 @@ fn parse_catalog(args: &[String]) -> Result<CommandKind, String> {
         .collect();
     match args.as_slice() {
         [] => Ok(CommandKind::AgentCatalog { machine: None }),
-        ["--machine", machine]
+        ["--device", machine]
             if !machine.is_empty()
                 && !machine.starts_with('-')
                 && machine.len() <= 256
@@ -1017,7 +1001,7 @@ fn parse_catalog(args: &[String]) -> Result<CommandKind, String> {
                 machine: Some((*machine).to_owned()),
             })
         }
-        _ => Err("usage: hide agent catalog [--machine <device id>]".to_owned()),
+        _ => Err("usage: hide agent catalog [--device <device id>]".to_owned()),
     }
 }
 
@@ -1068,7 +1052,24 @@ fn parse_links<'a>(iter: impl Iterator<Item = &'a String>) -> Result<CommandKind
 fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<CommandKind, String> {
     use hide_core::memory_command::MemoryCommand;
     let verb = iter.next().map(String::as_str);
-    let words = iter.map(String::as_str).collect::<Vec<_>>();
+    let mut words = iter.map(String::as_str).collect::<Vec<_>>();
+    // `--json` is a trailing switch only where a word past the card's own is
+    // a usage error: on `search`, `add` and the reason verbs every word to
+    // the end of the line is the text, so a typed `--json` stays text there
+    // (mission-118's ruling on `changes.md` A5).
+    // A trailing `--json` counts only past the verb's whole arguments, so
+    // `memory placed 3 --json` still names the path `--json`.
+    let arguments = match verb {
+        Some("show" | "forget" | "undo" | "release" | "recheck") => Some(1),
+        Some("placed") => Some(2),
+        Some("building") => Some(3),
+        _ => None,
+    };
+    let json =
+        arguments.is_some_and(|count| words.len() == count + 1) && words.last() == Some(&"--json");
+    if json {
+        words.pop();
+    }
     let rest = words.join(" ");
     let command =
         match (verb, words.as_slice()) {
@@ -1116,7 +1117,7 @@ fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comman
             _ => None,
         };
     command
-        .map(CommandKind::Memory)
+        .map(|command| CommandKind::Memory { command, json })
         .ok_or_else(|| MEMORY_USAGE.to_owned())
 }
 
@@ -1367,11 +1368,10 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
     }
     let env = match needed_keys(&kind).map_or_else(env::load, env::load_for) {
         Ok(env) => env,
-        Err(_errors)
+        Err(errors)
             if matches!(
                 &kind,
                 CommandKind::WorkspaceBootstrap
-                    | CommandKind::WorkspaceMemory { .. }
                     | CommandKind::Delivery(_)
                     | CommandKind::AgentSpawnBriefFile { .. }
                     | CommandKind::Mission(_)
@@ -1390,8 +1390,6 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::Pane(_)
                     | CommandKind::WorkspaceRemove(_)
                     | CommandKind::WorkspaceInfo
-                    | CommandKind::WorkspaceHookInfo
-                    | CommandKind::StatusHook
                     | CommandKind::ViewList { .. }
                     | CommandKind::ViewStatus { .. }
                     | CommandKind::BrowserOpen { .. }
@@ -1400,13 +1398,10 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::WorkspaceAction { .. }
                     | CommandKind::Links(_)
                     | CommandKind::Session(_)
-                    | CommandKind::Memory(_)
+                    | CommandKind::Memory { .. }
             ) =>
         {
-            return workspace_refusal(
-                "environment_invalid",
-                "Check Hide environment settings and retry",
-            );
+            return workspace_refusal("environment_invalid", env::next_action(&errors));
         }
         Err(errors) => {
             return Err(errors
@@ -1490,79 +1485,16 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         }
         CommandKind::BrowserConnect { display_id } => {
             let answer = browser_connect_value(&env, display_id.as_deref(), true)?;
-            println!("{answer}");
+            crate::cli_answer::print(&answer);
             Ok(())
         }
         CommandKind::BrowserPage(command) => crate::browser_page::run(&env, command),
         CommandKind::WorkspaceBootstrap => {
             let reference = crate::workspace_cli::bootstrap(&env, false)?;
-            println!("{}", serde_json::json!({"ok":true,"reference":reference}));
+            crate::cli_answer::print(&serde_json::json!({"ok":true,"reference":reference}));
             Ok(())
         }
         CommandKind::WorkspaceInfo => workspace_query(&env, "info"),
-        CommandKind::WorkspaceHookInfo => {
-            let answer = crate::workspace_cli::request_hook(
-                &env,
-                hide_node_link::panes::HookCommand::WorkspaceInfo {},
-            )?;
-            println!("{answer}");
-            Ok(())
-        }
-        CommandKind::StatusHook => {
-            use std::io::Read;
-            // The hook reads stdout as JSON, so every refusal answers as one
-            // and the hook records its reason rather than a format error.
-            const NEXT: &str = "Continue without the status report";
-            let limit = hide_node_link::panes::HOOK_REQUEST_LIMIT;
-            let mut bytes = Vec::new();
-            std::io::stdin()
-                .lock()
-                .take((limit + 1) as u64)
-                .read_to_end(&mut bytes)
-                .or_else(|_| workspace_refusal("status_input_unavailable", NEXT))?;
-            if bytes.len() > limit {
-                return workspace_refusal("status_input_too_large", NEXT);
-            }
-            let report: hide_node_link::panes::HookStatusReport = serde_json::from_slice(&bytes)
-                .or_else(|_| workspace_refusal("status_input_invalid", NEXT))?;
-            let answer = crate::workspace_cli::request_hook(
-                &env,
-                hide_node_link::panes::HookCommand::Status { report },
-            )
-            .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            println!("{answer}");
-            if answer["ok"] == true {
-                Ok(())
-            } else {
-                Err(answer["reason"]
-                    .as_str()
-                    .unwrap_or("status_unavailable")
-                    .to_owned())
-            }
-        }
-        CommandKind::WorkspaceMemory {
-            event,
-            runtime,
-            session,
-        } => {
-            const NEXT: &str = "Continue without Project Memory";
-            let prompt = crate::workspace_cli::read_memory_prompt(std::io::stdin().lock())
-                .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            let answer = crate::workspace_cli::request_memory_hook(
-                &env,
-                json_memory_hook_ask(&event, &runtime, &session, &prompt),
-            )
-            .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            println!("{answer}");
-            if answer["ok"] == true {
-                Ok(())
-            } else {
-                Err(answer["reason"]
-                    .as_str()
-                    .unwrap_or("memory_unavailable")
-                    .to_owned())
-            }
-        }
         CommandKind::ViewList { session } => view_list(&env, session.as_deref()),
         CommandKind::ViewStatus { view_id } => view_status(&env, &view_id),
         CommandKind::WorkspaceAction {
@@ -1582,13 +1514,18 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         }
         CommandKind::Links(query) => links(&env, &query),
         CommandKind::Session(cli) => crate::session_cli::run(&env, &cli),
-        CommandKind::Memory(command) => memory(&env, &command),
+        CommandKind::Memory { command, json } => memory(&env, &command, json),
     }
 }
 
-/// Prints a `hide memory` answer as text an agent reads; a refusal prints
-/// its reason and next action as one JSON line and exits non-zero (B8, B16).
-fn memory(env: &Env, command: &hide_core::memory_command::MemoryCommand) -> Result<(), String> {
+/// Prints a `hide memory` answer as text an agent reads, or with `json` as
+/// the one JSON line; a refusal prints its one JSON line and exits non-zero
+/// (B8, B16).
+fn memory(
+    env: &Env,
+    command: &hide_core::memory_command::MemoryCommand,
+    json: bool,
+) -> Result<(), String> {
     use hide_core::memory_command::{MemoryCommand, next_action};
     if !command.valid() {
         let reason = match command {
@@ -1617,13 +1554,17 @@ fn memory(env: &Env, command: &hide_core::memory_command::MemoryCommand) -> Resu
         Err(reason) => return query_refusal(&reason, request_next_action(&reason), true),
     };
     if answer["ok"] != true {
-        println!("{answer}");
+        crate::cli_answer::print(&answer);
         return Err(answer["reason"]
             .as_str()
             .unwrap_or("memory_request_failed")
             .to_owned());
     }
-    print!("{}", memory_text(command, &answer["result"]));
+    if json {
+        crate::cli_answer::print(&serde_json::json!({"ok": true, "value": answer["result"]}));
+    } else {
+        print!("{}", memory_text(command, &answer["result"]));
+    }
     Ok(())
 }
 
@@ -1823,41 +1764,6 @@ fn memory_text(
     }
 }
 
-const WORKSPACE_MEMORY_USAGE: &str = "usage: hide workspace memory --event <SessionStart|UserPromptSubmit> --runtime <runtime> --session <id> < prompt";
-
-fn parse_workspace_memory(words: &[&str]) -> Result<CommandKind, String> {
-    let ["--event", event, "--runtime", runtime, "--session", session] = words else {
-        return Err(WORKSPACE_MEMORY_USAGE.to_owned());
-    };
-    if !matches!(*event, "SessionStart" | "UserPromptSubmit")
-        || runtime.is_empty()
-        || runtime.chars().any(char::is_control)
-        || !hide_core::delivery::valid_session(session)
-    {
-        return Err(WORKSPACE_MEMORY_USAGE.to_owned());
-    }
-    Ok(CommandKind::WorkspaceMemory {
-        event: (*event).to_owned(),
-        runtime: (*runtime).to_owned(),
-        session: (*session).to_owned(),
-    })
-}
-
-/// The `memory_hook` request's own fields; the prompt goes only when there
-/// is one.
-fn json_memory_hook_ask(
-    event: &str,
-    runtime: &str,
-    session: &str,
-    prompt: &str,
-) -> serde_json::Value {
-    let mut ask = serde_json::json!({"event": event, "runtime": runtime, "session": session});
-    if !prompt.is_empty() {
-        ask["prompt"] = serde_json::json!(prompt);
-    }
-    ask
-}
-
 /// Prints the record's answer as one line; a refusal prints its reason and
 /// next action and exits non-zero (B42, B43).
 fn links(env: &Env, query: &hide_core::links::query::LinksQuery) -> Result<(), String> {
@@ -1871,7 +1777,7 @@ fn links(env: &Env, query: &hide_core::links::query::LinksQuery) -> Result<(), S
             return query_refusal(&reason, request_next_action(&reason), true);
         }
     };
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     if answer["ok"] == true {
         Ok(())
     } else {
@@ -1924,7 +1830,7 @@ fn absolute_action(action: Action) -> Result<Action, String> {
 
 fn workspace_action(env: &Env, action: Action, request_id: Option<&str>) -> Result<(), String> {
     let answer = workspace_action_value(env, action, request_id)?;
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     Ok(())
 }
 
@@ -2011,7 +1917,7 @@ fn workspace_action_value(
     if answer["ok"] == true {
         Ok(answer)
     } else {
-        println!("{answer}");
+        crate::cli_answer::print(&answer);
         Err(answer["reason"]
             .as_str()
             .unwrap_or("workspace_action_failed")
@@ -2103,16 +2009,13 @@ pub(crate) fn request_next_action(reason: &str) -> &'static str {
 }
 
 fn workspace_action_before_send_refusal<T>(request_id: &str, reason: &str) -> Result<T, String> {
-    println!(
-        "{}",
-        serde_json::json!({
-            "ok": false,
-            "request_id": request_id,
-            "reason": reason,
-            "applied": "not_applied",
-            "next_action": bootstrap_next_action(reason),
-        })
-    );
+    crate::cli_answer::print(&serde_json::json!({
+        "ok": false,
+        "request_id": request_id,
+        "reason": reason,
+        "applied": "not_applied",
+        "next_action": bootstrap_next_action(reason),
+    }));
     Err(reason.to_owned())
 }
 
@@ -2162,16 +2065,13 @@ fn workspace_action_refusal<T>(request_id: &str, reason: &str) -> Result<T, Stri
     } else {
         "not_applied"
     };
-    println!(
-        "{}",
-        serde_json::json!({
-            "ok": false,
-            "request_id": request_id,
-            "reason": reason,
-            "applied": applied,
-            "next_action": format!("Reconnect Hide, inspect hide view list, or retry the same command with --request-id {request_id}"),
-        })
-    );
+    crate::cli_answer::print(&serde_json::json!({
+        "ok": false,
+        "request_id": request_id,
+        "reason": reason,
+        "applied": applied,
+        "next_action": format!("Reconnect Hide, inspect hide view list, or retry the same command with --request-id {request_id}"),
+    }));
     Err(reason.to_owned())
 }
 
@@ -2186,7 +2086,7 @@ fn view_list(env: &Env, session: Option<&str>) -> Result<(), String> {
     {
         views.retain(|view| view_opened_by(view, session));
     }
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     Ok(())
 }
 
@@ -2201,7 +2101,7 @@ fn view_opened_by(view: &serde_json::Value, session: &str) -> bool {
 
 fn workspace_query(env: &Env, query: &str) -> Result<(), String> {
     let answer = workspace_query_value(env, query, true)?;
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     Ok(())
 }
 
@@ -2229,7 +2129,7 @@ fn workspace_query_options(
 ) -> Result<serde_json::Value, String> {
     workspace_query_answer(env, query, display_id).map_err(|refusal| {
         if report {
-            println!("{refusal}");
+            crate::cli_answer::print(&refusal);
         }
         refusal["reason"]
             .as_str()
@@ -2270,9 +2170,8 @@ fn query_refusal<T>(reason: &str, next_action: &str, report: bool) -> Result<T, 
 }
 
 fn workspace_refusal<T>(reason: &str, next_action: &str) -> Result<T, String> {
-    println!(
-        "{}",
-        serde_json::json!({"ok":false,"reason":reason,"next_action":next_action})
+    crate::cli_answer::print(
+        &serde_json::json!({"ok":false,"reason":reason,"next_action":next_action}),
     );
     Err(reason.to_owned())
 }
@@ -2298,8 +2197,8 @@ fn view_status_value(env: &Env, view_id: &str, report: bool) -> Result<serde_jso
 }
 
 fn view_status(env: &Env, view_id: &str) -> Result<(), String> {
-    let answer = view_status_value(env, view_id, true)?;
-    println!("{answer}");
+    let status = view_status_value(env, view_id, true)?;
+    crate::cli_answer::print(&status);
     crate::workspace_cli::note_view_read(env, view_id);
     Ok(())
 }
@@ -2418,7 +2317,7 @@ fn browser_open(
         }
     }
     if !wait {
-        println!("{answer}");
+        crate::cli_answer::print(&answer);
         return Ok(());
     }
     let view_id = answer["result"]["view_id"]
@@ -2429,63 +2328,55 @@ fn browser_open(
         let status = match view_status_value(env, view_id, false) {
             Ok(status) => status,
             Err(reason) => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view show {view_id} or retry the same request ID")}),
                 );
                 return Err("page_status_unavailable".to_owned());
             }
         };
         let page = &status["view"]["page"];
         if page["load"].as_u64() != Some(load) {
-            println!(
-                "{}",
-                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view show or open the page again with a new request ID"})
+            crate::cli_answer::print(
+                &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view show or open the page again with a new request ID"}),
             );
             return Err("page_superseded".to_owned());
         }
         match page["state"].as_str() {
             Some("loaded") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page})
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page}),
                 );
                 return Ok(());
             }
             Some("failed") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_failed","view_id":view_id,"page":page,"next_action":"Inspect the page failure and retry with a new request ID"})
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_failed","view_id":view_id,"page":page,"next_action":"Inspect the page failure and retry with a new request ID"}),
                 );
                 return Err("page_failed".to_owned());
             }
             Some("disconnected" | "unsupported") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view show again"})
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view show again"}),
                 );
                 return Err("page_unavailable".to_owned());
             }
             Some("unloaded") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unloaded","view_id":view_id,"page":page,"next_action":format!("Run a hide browser command on {view_id}; Hide loads the page again without showing it")})
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unloaded","view_id":view_id,"page":page,"next_action":format!("Run a hide browser command on {view_id}; Hide loads the page again without showing it")}),
                 );
                 return Err("page_unloaded".to_owned());
             }
             Some("pending" | "loading") => {}
             _ => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}),
                 );
                 return Err("page_status_unavailable".to_owned());
             }
         }
         if std::time::Instant::now() >= deadline {
-            println!(
-                "{}",
-                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
+            crate::cli_answer::print(
+                &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}),
             );
             return Err("page_wait_timeout".to_owned());
         }
@@ -3645,12 +3536,7 @@ fn serve(mut env: Env, keep_alive: bool) -> Result<(), String> {
     // The daemon runs inside this CLI here; its build is the `hided` this
     // CLI ships beside, the one `hide connect` compares against.
     env.build = Some(crate::build_id::of_file(&daemon_binary()?)?);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("hide-serve")
-        .build()
-        .map_err(|error| error.to_string())?;
-    runtime.block_on(crate::run_daemon(env))
+    crate::run_daemon_process(env, "hide-serve")
 }
 
 fn dev(mut env: Env) -> Result<(), String> {
@@ -4561,15 +4447,18 @@ mod tests {
         );
     }
 
-    /// `hide access --help` sends a bot to the guide's section on what each
+    /// `hide bot --help` sends a bot to the guide's section on what each
     /// mode may do, and that section exists under the name it gives.
     #[test]
-    fn access_help_points_at_the_guides_bots_section() {
-        let args = ["hide", "access", "--help"].map(str::to_owned);
+    fn bot_help_points_at_the_guides_bots_section() {
+        let args = ["hide", "bot", "--help"].map(str::to_owned);
         let CommandKind::Usage(text) = parse_args(&args).unwrap() else {
-            panic!("hide access --help prints its usage");
+            panic!("hide bot --help prints its usage");
         };
-        assert!(text.contains("hide access request --name <name>"));
+        // The topic's first word prints the same help.
+        let old = ["hide", "access", "--help"].map(str::to_owned);
+        assert_eq!(parse_args(&old), Ok(CommandKind::Usage(text.clone())));
+        assert!(text.contains("hide bot request --name <name>"));
         assert!(text.ends_with(ACCESS_GUIDE_POINTER));
         assert!(ACCESS_GUIDE_POINTER.contains("section Bots"));
         assert!(crate::guide::text().contains("\n## Bots\n"));
@@ -4866,109 +4755,6 @@ mod tests {
     }
 
     #[test]
-    fn workspace_memory_takes_an_event_runtime_and_session() {
-        let parse = |args: &[&str]| {
-            let mut words = vec!["hide", "workspace", "memory"];
-            words.extend(args);
-            parse_args(
-                &words
-                    .iter()
-                    .map(|word| (*word).to_owned())
-                    .collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(
-            parse(&[
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "codex",
-                "--session",
-                "s-1"
-            ])
-            .unwrap(),
-            CommandKind::WorkspaceMemory {
-                event: "SessionStart".into(),
-                runtime: "codex".into(),
-                session: "s-1".into(),
-            }
-        );
-        assert_eq!(
-            parse(&[
-                "--event",
-                "UserPromptSubmit",
-                "--runtime",
-                "pi",
-                "--session",
-                "/sessions/a.jsonl",
-            ])
-            .unwrap(),
-            CommandKind::WorkspaceMemory {
-                event: "UserPromptSubmit".into(),
-                runtime: "pi".into(),
-                session: "/sessions/a.jsonl".into(),
-            }
-        );
-        for args in [
-            vec![],
-            vec!["--event", "Stop", "--runtime", "codex", "--session", "s-1"],
-            vec![
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "codex",
-                "--session",
-                "-x",
-            ],
-            vec![
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "",
-                "--session",
-                "s-1",
-            ],
-            vec![
-                "--runtime",
-                "codex",
-                "--event",
-                "SessionStart",
-                "--session",
-                "s-1",
-            ],
-            vec![
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "codex",
-                "--session",
-                "s-1",
-                "--cwd",
-                "/work/project",
-            ],
-        ] {
-            assert!(parse(&args).is_err(), "{args:?}");
-        }
-    }
-
-    #[test]
-    fn workspace_memory_reads_at_most_the_prompt_limit_and_keeps_whole_characters() {
-        let limit = hide_core::memory_hook::PROMPT_LIMIT_BYTES;
-        let long = "가".repeat(limit);
-        let read = crate::workspace_cli::read_memory_prompt(long.as_bytes()).unwrap();
-        assert!(
-            read.len() <= limit && long.starts_with(&read),
-            "{}",
-            read.len()
-        );
-        assert!(read.len() > limit - 3);
-        assert_eq!(
-            crate::workspace_cli::read_memory_prompt("keep going".as_bytes()).unwrap(),
-            "keep going"
-        );
-    }
-
-    #[test]
     fn parse_connect_and_status_json() {
         let parse = |line: &[&str]| {
             let args = line.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
@@ -5164,34 +4950,52 @@ mod tests {
         };
         assert_eq!(
             parse(&["hide", "memory", "show", "m3"]),
-            Ok(CommandKind::Memory(MemoryCommand::Show { number: 3 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Show { number: 3 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "search", "테스트", "nextest"]),
-            Ok(CommandKind::Memory(MemoryCommand::Search {
-                words: "테스트 nextest".into()
-            }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Search {
+                    words: "테스트 nextest".into()
+                },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "add", "Lint runs before tests"]),
-            Ok(CommandKind::Memory(MemoryCommand::Add {
-                text: "Lint runs before tests".into()
-            }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Add {
+                    text: "Lint runs before tests".into()
+                },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "forget", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Forget { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Forget { number: 5 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "undo", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Undo { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Undo { number: 5 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "placed", "m5", "docs/TESTING.md"]),
-            Ok(CommandKind::Memory(MemoryCommand::Placed {
-                number: 5,
-                path: "docs/TESTING.md".into()
-            }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Placed {
+                    number: 5,
+                    path: "docs/TESTING.md".into()
+                },
+                json: false
+            })
         );
         assert_eq!(
             parse(&[
@@ -5202,37 +5006,52 @@ mod tests {
                 "feat/overview",
                 "docs/UI_BEHAVIOR.md"
             ]),
-            Ok(CommandKind::Memory(MemoryCommand::Building {
-                number: 5,
-                branch: "feat/overview".into(),
-                path: "docs/UI_BEHAVIOR.md".into()
-            }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Building {
+                    number: 5,
+                    branch: "feat/overview".into(),
+                    path: "docs/UI_BEHAVIOR.md".into()
+                },
+                json: false
+            })
         );
         assert_eq!(
             parse(&[
                 "hide", "memory", "unbuilt", "m5", "no", "branch", "builds", "it"
             ]),
-            Ok(CommandKind::Memory(MemoryCommand::Unbuilt {
-                number: 5,
-                reason: "no branch builds it".into()
-            }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Unbuilt {
+                    number: 5,
+                    reason: "no branch builds it".into()
+                },
+                json: false
+            })
         );
         assert_eq!(
             parse(&[
                 "hide", "memory", "stale", "m5", "commits", "are", "English", "now"
             ]),
-            Ok(CommandKind::Memory(MemoryCommand::Stale {
-                number: 5,
-                reason: "commits are English now".into()
-            }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Stale {
+                    number: 5,
+                    reason: "commits are English now".into()
+                },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "release", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Release { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Release { number: 5 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "recheck", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Recheck { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Recheck { number: 5 },
+                json: false
+            })
         );
         for bad in [
             &["hide", "memory", "forget"][..],

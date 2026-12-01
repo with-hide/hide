@@ -30,9 +30,9 @@ fn fake_hide() -> String {
         r#"#!/bin/sh
 echo "$@" >> "$FAKE_HIDE_LOG"
 case "$*" in
-  "inbox --hook --prompt-digest {LINE_DIGEST} --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "inbox --hook --prompt-digest "*" --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTERS-WAITING","ids":[],"remaining":0}}}}' ;;
-  "inbox --confirm letter-1") echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
+  "hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
+  "hook letter_pull --prompt-digest "*" --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTERS-WAITING","ids":[],"remaining":0}}}}' ;;
+  "hook letter_confirm letter-1") echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
   *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
 esac
 "#
@@ -91,6 +91,18 @@ impl Kit {
     /// Runs the Claude Code hook for `event` with `payload` on its input and
     /// `envs` beside the fixture's, and returns its stdout.
     fn hook(&self, event: &str, payload: &serde_json::Value, envs: &[(&str, &str)]) -> String {
+        self.run(event, Some(payload), envs)
+    }
+
+    /// [`hook`](Self::hook), or with no `payload` the hook whose input stays
+    /// open and empty until it ends, as a stalled machine holds it past the
+    /// hook's read budget.
+    fn run(
+        &self,
+        event: &str,
+        payload: Option<&serde_json::Value>,
+        envs: &[(&str, &str)],
+    ) -> String {
         let home: &Path = self.root.path();
         let mut command = Command::new(self.root.path().join("bin/hide-agent-hooks"));
         command
@@ -113,8 +125,14 @@ impl Kit {
         self.daemon.route(&mut command);
         let mut child = OwnedChild::spawn(&mut command).unwrap();
         let mut stdin = child.take_stdin().unwrap();
-        stdin.write_all(payload.to_string().as_bytes()).unwrap();
-        drop(stdin);
+        let _held_open = match payload {
+            Some(payload) => {
+                stdin.write_all(payload.to_string().as_bytes()).unwrap();
+                drop(stdin);
+                None
+            }
+            None => Some(stdin),
+        };
         let output = child
             .capture_until(Instant::now() + Duration::from_secs(10), 64 * 1024)
             .expect("the hook ends within its bound");
@@ -131,8 +149,8 @@ fn the_bell_turn_receives_the_letter_bodies_and_confirms_them() {
     assert_eq!(
         kit.asked(),
         [
-            format!("inbox --hook --prompt-digest {LINE_DIGEST} --session fixture-session"),
-            "inbox --confirm letter-1".into()
+            format!("hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session"),
+            "hook letter_confirm letter-1".into()
         ]
     );
 }
@@ -146,9 +164,31 @@ fn an_operator_prompt_receives_only_the_count_and_confirms_nothing() {
     assert_eq!(
         kit.asked(),
         [format!(
-            "inbox --hook --prompt-digest {OPERATOR_DIGEST} --session fixture-session"
+            "hook letter_pull --prompt-digest {OPERATOR_DIGEST} --session fixture-session"
         )]
     );
+}
+
+/// A prompt whose input never reaches the hook within its wait may be the
+/// bell itself. The hook names no prompt and no session to the core, and the
+/// missed read is on record: on the mini's journey of 2026-11-30 nothing
+/// said why two bells in a row had been answered as the operator's.
+#[test]
+fn a_prompt_whose_input_never_arrives_names_no_prompt_and_records_the_missed_read() {
+    let kit = Kit::answering(
+        r#"#!/bin/sh
+echo "$@" >> "$FAKE_HIDE_LOG"
+echo '{"ok":true,"result":{"context":"","ids":[],"remaining":0}}'
+"#,
+    );
+    let stdout = kit.run("UserPromptSubmit", None, &[]);
+    assert_eq!(stdout, "");
+    assert_eq!(kit.asked(), ["hook letter_pull"]);
+    let recorded: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(kit.daemon.records().join("delivery-diagnostics.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(recorded["last"]["deadline"].is_u64(), "{recorded}");
 }
 
 #[test]
@@ -171,7 +211,7 @@ fn late_confirm_hide() -> String {
 echo "$@" >> "$FAKE_HIDE_LOG"
 case "$*" in
   *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "inbox --confirm letter-1")
+  "hook letter_confirm letter-1")
     if [ -e "$FAKE_HIDE_LOG.late" ]; then echo '{{"ok":false,"reason":"request_timeout"}}'
     else echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}'; fi ;;
   *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
@@ -199,7 +239,7 @@ fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_
     let confirms = || {
         kit.asked()
             .into_iter()
-            .filter(|asked| asked.starts_with("inbox --confirm"))
+            .filter(|asked| asked.starts_with("hook letter_confirm"))
             .count()
     };
     assert_eq!(confirms(), 1, "{:?}", kit.asked());

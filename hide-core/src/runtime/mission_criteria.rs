@@ -68,7 +68,10 @@ impl<'a> Caller<'a> {
         }
     }
 
-    /// Whether registration `id` is the caller's.
+    /// Whether registration `id` is the caller's. The book an open mission
+    /// keeps names each role's live registration, which
+    /// `Runtime::follow_successors` moves to its successor on the ledger
+    /// that hands it over and on a reopen.
     pub(super) fn owns(&self, id: Option<&str>) -> bool {
         id.is_some_and(|id| self.registrations.contains(&id))
     }
@@ -97,20 +100,18 @@ const NOT_YOURS: &str = "mission_criterion_not_yours";
 /// with no registration of its pane's session at all learns which of the
 /// ways it has none (`coordination::here`); one with a registration that is
 /// not the line's owner learns that the line is not its own.
-fn record_refused(
-    caller: &Caller<'_>,
-    missions: &[&Mission],
-    node: &str,
-    key: &str,
-    now: u64,
-) -> String {
+fn record_refused(caller: &Caller<'_>, missions: &[&Mission], node: &str, key: &str) -> String {
     let conductor = missions
         .iter()
         .any(|mission| mission.conductor.actor.same_identity(caller.actor));
     let reason = match caller.ledger {
         _ if conductor => NOT_YOURS,
         None => "ledger_unavailable",
-        Some(ledger) => match crate::coordination::here(ledger, caller.actor, now) {
+        Some(ledger) => match crate::coordination::here(
+            ledger,
+            caller.actor,
+            crate::coordination::running().as_deref(),
+        ) {
             Err(reason) if caller.registrations.is_empty() => reason,
             _ => NOT_YOURS,
         },
@@ -629,7 +630,7 @@ impl Runtime {
                     Some(mission) => vec![mission],
                     None => self.open_missions_holding(node),
                 };
-                return Err(record_refused(&caller, &held, node, key, now));
+                return Err(record_refused(&caller, &held, node, key));
             }
             Err(reason) => return Err(reason),
         };
@@ -663,9 +664,8 @@ impl Runtime {
         };
         let kind = line.kind;
         let signal_before = row.check_signal();
-        let held = row
-            .round_hold(crate::mission_health::review_limit(mission))
-            .is_some();
+        let limit = crate::mission_health::review_limit(mission);
+        let held = row.round_hold(limit).is_some();
         let mut next = row.clone();
         // The checker whose record this is: its record is its report.
         let mut reported = None;
@@ -676,7 +676,7 @@ impl Runtime {
                     .iter()
                     .position(|checker| caller.owns(checker.agent_id.as_deref()))
                 else {
-                    return Err(record_refused(&caller, &[mission], node, key, now));
+                    return Err(record_refused(&caller, &[mission], node, key));
                 };
                 let agent_id = line.checkers[slot].agent_id.clone();
                 reported.clone_from(&agent_id);
@@ -696,6 +696,7 @@ impl Runtime {
                         commit,
                     },
                     now,
+                    limit,
                 )?;
                 if changed {
                     target.by = Some(by(Role::Checker, agent_id));
@@ -718,7 +719,7 @@ impl Runtime {
                 } else if conductor && never_worked {
                     by(Role::Conductor, mission.conductor.agent_id.clone())
                 } else {
-                    return Err(record_refused(&caller, &[mission], node, key, now));
+                    return Err(record_refused(&caller, &[mission], node, key));
                 };
                 if line.kind == CriterionKind::Check {
                     // The check is the folder it ran in, on the machine the

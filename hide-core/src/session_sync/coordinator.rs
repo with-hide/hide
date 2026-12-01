@@ -209,6 +209,9 @@ fn run_coordinator(
         context.engine.changes(Arc::new(move || waker.wake()));
     }
     let mut pulled: Option<super::pulled::PulledSession> = None;
+    // When the session is read again because the lineage writer's last plan
+    // left a wait to a later list (`list_owed_at`).
+    let mut list_owed: Option<Instant> = None;
 
     loop {
         if context.runtime.upgrade().is_none() {
@@ -248,6 +251,7 @@ fn run_coordinator(
                             true,
                             snapshot_started_at,
                         );
+                        list_owed = list_owed_at(writer.owes_a_list(), Instant::now());
                     }
                     pulled = Some(session);
                 }
@@ -527,9 +531,14 @@ fn run_coordinator(
 
         // A start the published read has pending can end with nothing the
         // engine reports, so the read itself says when to read again.
-        let settles_at = pulled
-            .as_ref()
-            .and_then(|session| session.published_state().settles_at);
+        // So can a wait the lineage writer left to a later list on a machine
+        // where nothing else moves.
+        let settles_at = earliest(
+            pulled
+                .as_ref()
+                .and_then(|session| session.published_state().settles_at),
+            list_owed,
+        );
         let timeout = coordinator_wait(
             pulled.is_some(),
             reconnect_at,
@@ -540,6 +549,7 @@ fn run_coordinator(
         // A settle that comes due is published whatever the read shows.
         let (message, settle) = match receiver.recv_timeout(timeout) {
             Err(RecvTimeoutError::Timeout) if settle_due(settles_at, Instant::now()) => {
+                list_owed = None;
                 (Ok(CoordinatorMessage::Republish), true)
             }
             message => (message, false),
@@ -599,6 +609,7 @@ fn run_coordinator(
                                 moved,
                                 started_at,
                             );
+                            list_owed = list_owed_at(writer.owes_a_list(), Instant::now());
                         }
                     }
                     Err(error) => {
@@ -1831,6 +1842,27 @@ fn coordinator_wait(
     deadline.saturating_duration_since(now)
 }
 
+/// How long after a publish whose lineage plan left a wait to a later agent
+/// list the session is read again.
+const LIST_AGAIN: Duration = Duration::from_secs(1);
+
+/// When the session is read again for the lineage writer: once, [`LIST_AGAIN`]
+/// after `now`, when its last plan left a wait to a later list that nothing
+/// on a quiet machine would bring (`Writer::owes_a_list`); never otherwise,
+/// so the read stops once the wait is judged.
+fn list_owed_at(owes_a_list: bool, now: Instant) -> Option<Instant> {
+    owes_a_list.then(|| now + LIST_AGAIN)
+}
+
+/// The earlier of two moments to read the session again, either of which
+/// may be none.
+fn earliest(first: Option<Instant>, second: Option<Instant>) -> Option<Instant> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(first.min(second)),
+        (first, second) => first.or(second),
+    }
+}
+
 /// Whether the moment the published read named for a pending start to settle
 /// (`ProjectionState::settles_at`) has come, so the session is read and
 /// published again.
@@ -1918,6 +1950,27 @@ mod coordinator_wait_tests {
         assert!(!settle_due(Some(soon), now));
         assert!(settle_due(Some(soon), soon));
         assert!(!settle_due(None, soon));
+    }
+
+    /// A wait the lineage writer left to a later list has the session read
+    /// again once, a second after the publish, even when the engine wakes
+    /// nothing and the tick is far; with no list owed nothing is added.
+    #[test]
+    fn a_wait_left_to_a_later_list_has_the_session_read_again_once() {
+        let now = Instant::now();
+        let expired = now - Duration::from_secs(1);
+        let owed = list_owed_at(true, now);
+        assert_eq!(owed, Some(now + LIST_AGAIN));
+        assert_eq!(list_owed_at(false, now), None);
+        let far = now + Duration::from_secs(60);
+        assert_eq!(
+            coordinator_wait(true, expired, far, earliest(None, owed), now),
+            LIST_AGAIN
+        );
+        assert!(settle_due(earliest(None, owed), now + LIST_AGAIN));
+        let sooner = now + Duration::from_millis(40);
+        assert_eq!(earliest(Some(sooner), owed), Some(sooner));
+        assert_eq!(earliest(None, None), None);
     }
 
     #[test]

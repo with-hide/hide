@@ -435,7 +435,11 @@ pub(crate) trait Engine: Send + Sync {
     /// The value of a pane's metadata `token`.
     fn pane_token(&self, wait: Wait, pane: &str, token: &str) -> Answer<Option<String>>;
     /// The agent status the engine shows for a pane.
-    fn pane_agent_status(&self, wait: Wait, pane: &str) -> Answer<String>;
+    fn pane_agent_status(
+        &self,
+        wait: Wait,
+        pane: &str,
+    ) -> Answer<crate::agent_state::agent_turn::Screen>;
     /// How far a pane is scrolled, when the engine reports it.
     fn pane_scroll(&self, wait: Wait, pane: &str) -> Answer<Option<crate::find::pane::PaneScroll>>;
     /// Sets Hide's metadata tokens on a pane; a `None` value clears one.
@@ -682,7 +686,7 @@ pub struct EngineHandle {
     /// machine's session by; `None` for a test's engine.
     own_scope: Option<std::path::PathBuf>,
     /// The Hide installation whose panes this engine starts, as the embedder
-    /// that owns the machine read it (`hide_host::kit::running_install`), so
+    /// that owns the machine decided it (`hide_host::kit::Installation`), so
     /// the core composes the hooks' records folder by the one rule those
     /// panes' hooks apply; `None` for a pane that names none.
     own_install: Option<String>,
@@ -709,7 +713,7 @@ impl EngineHandle {
     ///
     /// `install` is the Hide installation whose panes this engine starts, as
     /// the embedder that owns this machine names it
-    /// (`hide_host::kit::running_install`); the core never reads it from this
+    /// (`hide_host::kit::Installation`); the core never reads it from this
     /// process itself (PRD core-host-node D-21); the core composes the
     /// hooks' records folder from it ([`Self::own_install`]).
     pub fn own(

@@ -19,24 +19,24 @@ fn main() {
         std::process::exit(code);
     }
     let args: Vec<String> = std::env::args().collect();
+    // Every answer leaves through the command line's edge, which spells it
+    // for the command this line runs (`cli_answer`).
+    hided::cli_answer::begin(&args);
     let parsed = hided::cli::parse_args(&args);
     if let Err(error) = &parsed
         && hided::cli::refuses_as_json(&args)
     {
-        println!(
-            "{}",
-            serde_json::json!({
-                "ok": false,
-                "reason": "invalid_arguments",
-                "next_action": error,
-            })
-        );
+        hided::cli_answer::print(&serde_json::json!({
+            "ok": false,
+            "reason": "invalid_arguments",
+            "next_action": error,
+        }));
         std::process::exit(2);
     }
     match parsed.and_then(hided::cli::run) {
         Ok(()) => {}
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("{}", hided::cli_answer::text(&error));
             std::process::exit(2);
         }
     }

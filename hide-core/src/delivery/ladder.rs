@@ -34,10 +34,10 @@ pub(crate) enum NotReady {
     Unread(String),
     /// The agent did not take input within the wait; nothing was typed.
     Late(String),
-    /// The wait ran out while the agent's screen asked a question of its own
-    /// (a folder's trust, a numbered menu): what is typed there answers it,
-    /// so nothing was typed.
-    Asking(String),
+    /// The wait ran out while the agent's screen asked something of a
+    /// person (`DeliveryAgent::asking`, the word it gives): what is typed
+    /// there answers it, so nothing was typed.
+    Asking(&'static str, String),
     /// The engine no longer lists the agent: it ended before it took input,
     /// and nothing was typed.
     Ended(String),
@@ -51,7 +51,7 @@ impl NotReady {
             Self::Request(_) => None,
             Self::Unread(_) => Some("unread"),
             Self::Late(_) => Some("not_ready"),
-            Self::Asking(_) => Some("question"),
+            Self::Asking(cause, _) => Some(cause),
             Self::Ended(_) => Some("agent_ended"),
         }
     }
@@ -61,7 +61,7 @@ impl NotReady {
             Self::Request(detail)
             | Self::Unread(detail)
             | Self::Late(detail)
-            | Self::Asking(detail)
+            | Self::Asking(_, detail)
             | Self::Ended(detail) => detail,
         }
     }
@@ -93,7 +93,8 @@ pub(crate) fn took_launch(
     wait: Duration,
 ) -> Result<(), NotReady> {
     seen(engine, pane, name, wait, |agent| {
-        agent.readiness.accepts_input() || agent.status == "working"
+        agent.readiness.accepts_input()
+            || crate::agent_state::agent_turn::screen_shows_work(&agent.status)
     })
 }
 
@@ -125,10 +126,9 @@ fn seen(
                 "readiness {:?}, status {} after {wait:?}",
                 agent.readiness, agent.status
             );
-            return Err(if agent.status == "blocked" {
-                NotReady::Asking(detail)
-            } else {
-                NotReady::Late(detail)
+            return Err(match agent.asking() {
+                Some(cause) => NotReady::Asking(cause, detail),
+                None => NotReady::Late(detail),
             });
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -350,6 +350,7 @@ mod tests {
                     status: status.into(),
                     state_change_seq: 1,
                     readiness: Readiness::Launching,
+                    asks: None,
                 })
             });
             let answer = ready(fake.engine().as_ref(), "w1:p2", "worker", Duration::ZERO);
@@ -381,6 +382,7 @@ mod tests {
                     } else {
                         Readiness::NotReady
                     },
+                    asks: None,
                 }),
                 other => panic!("unexpected {other}"),
             });

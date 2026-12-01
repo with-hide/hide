@@ -74,13 +74,12 @@ fn main() -> ExitCode {
             if argument_value("--event", &arguments)
                 .is_some_and(|event| matches!(event.as_str(), "PostToolUse" | "PostToolUseFailure"))
             {
-                let payload = std::panic::catch_unwind(|| read_tool_result(started))
-                    .unwrap_or_else(|_| {
-                        if let Some(home) = home_directory() {
-                            hide_agent_hooks::delivery::diagnose(&home, "format");
-                        }
-                        None
-                    });
+                let payload = std::panic::catch_unwind(read_tool_result).unwrap_or_else(|_| {
+                    if let Some(home) = home_directory() {
+                        hide_agent_hooks::delivery::diagnose(&home, "format");
+                    }
+                    None
+                });
                 let _ = std::panic::catch_unwind(|| {
                     report_recorded_turn(&arguments, payload.as_ref(), started)
                 });
@@ -200,9 +199,9 @@ fn nothing_to_say(arguments: &[String]) -> ExitCode {
 
 /// A tool's result: nothing is printed and the result is not altered; in a
 /// pane the input is read for the call's turn ([`report_recorded_turn`]).
-fn read_tool_result(started: Instant) -> Option<(Vec<u8>, bool)> {
+fn read_tool_result() -> Option<(Vec<u8>, bool)> {
     hide_agent_hooks::pane::from_env()?;
-    let payload = read_stdin_before_deadline(started + GUARD_PAYLOAD_BUDGET);
+    let payload = read_stdin_within(GUARD_PAYLOAD_BUDGET);
     if payload.is_none()
         && let Some(home) = home_directory()
     {
@@ -272,7 +271,7 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
         event,
         HookEvent::Stop | HookEvent::UserPromptSubmit | HookEvent::SessionStart
     )
-    .then(|| read_stdin_before_deadline(started + GUARD_PAYLOAD_BUDGET))
+    .then(|| read_stdin_within(GUARD_PAYLOAD_BUDGET))
     .flatten();
     let (answer, intake) = std::panic::catch_unwind(|| match event {
         HookEvent::PreToolUse => basic_tool_call(dialect, agent.id(), started),
@@ -392,8 +391,7 @@ fn basic_tool_call(
     runtime_id: &str,
     started: Instant,
 ) -> (Option<String>, Option<hide_agent_hooks::delivery::Intake>) {
-    let Some((payload, truncated)) = read_stdin_before_deadline(started + GUARD_PAYLOAD_BUDGET)
-    else {
+    let Some((payload, truncated)) = read_stdin_within(GUARD_PAYLOAD_BUDGET) else {
         if let Some(home) = home_directory() {
             hide_agent_hooks::guardrails::record_failure(&home, runtime_id, "payload_deadline");
         }
@@ -453,7 +451,7 @@ fn run_antigravity_hook(arguments: &[String], started: Instant) {
         // A payload that does not arrive in time refuses nothing: the call
         // is left to agy's own rules, and the miss is recorded.
         let refusal = std::panic::catch_unwind(|| {
-            let (payload, truncated) = read_stdin_before_deadline(started + GUARD_PAYLOAD_BUDGET)?;
+            let (payload, truncated) = read_stdin_within(GUARD_PAYLOAD_BUDGET)?;
             guard_refusal(
                 HookDialect::Antigravity,
                 GuidanceAgent::Antigravity.id(),
@@ -478,8 +476,7 @@ fn run_antigravity_hook(arguments: &[String], started: Instant) {
 /// agy's non-tool events, each reading the payload once.
 fn antigravity_event(event: HookEvent, started: Instant) {
     let Some(home) = home_directory() else { return };
-    let Some((payload, truncated)) = read_stdin_before_deadline(started + PROMPT_PAYLOAD_BUDGET)
-    else {
+    let Some((payload, truncated)) = read_stdin_within(PROMPT_PAYLOAD_BUDGET) else {
         return;
     };
     let read = antigravity::Event::read(&payload, truncated);
@@ -572,8 +569,20 @@ fn antigravity_event(event: HookEvent, started: Instant) {
                 (index, workspace)
             });
             let context = index.session_start(workspace.as_deref());
-            if let Some(answer) = antigravity::inject(&context) {
-                print_line(&answer);
+            // An answer with nothing in it has nothing to lose on its way.
+            let printed = antigravity::inject(&context).is_none_or(|answer| print_line(&answer));
+            if let Some(pane) = hide_agent_hooks::pane::from_env() {
+                let owed = if printed {
+                    index.start_owed()
+                } else {
+                    Some(hide_agent_hooks::memory::StartOwed::Whole)
+                };
+                hide_agent_hooks::memory::keep_start_owed(
+                    &home,
+                    &pane,
+                    reporter(&conversation),
+                    owed,
+                );
             }
             report(
                 Change::SessionStarted,
@@ -640,18 +649,26 @@ fn antigravity_prompt(
     let memory_deadline = started + hide_agent_hooks::memory::MEMORY_BUDGET;
     let delivery_deadline = started + INTAKE_BUDGET;
     let prompt = prompt.or_else(|| antigravity::last_prompt(home, conversation));
+    // What the conversation's start did not give it, asked again here.
+    let who = Reporter {
+        agent: Some(GuidanceAgent::Antigravity.id()),
+        session: Some(conversation),
+    };
+    let pane = hide_agent_hooks::pane::from_env();
+    let owed = pane
+        .as_deref()
+        .and_then(|pane| counters::session_state(home, pane, who)?.start_owed);
     let (cards, intake) = std::thread::scope(|scope| {
         let asking = std::thread::Builder::new()
             .name("hide-hook-memory".to_owned())
             .spawn_scoped(scope, || {
-                antigravity_memory(
+                let (memory, still_owed) = hide_agent_hooks::memory::prompt_memory_until(
+                    antigravity_request(HookEvent::UserPromptSubmit, conversation, prompt.clone()),
+                    owed,
                     home,
-                    HookEvent::UserPromptSubmit,
-                    conversation,
-                    prompt.clone(),
                     memory_deadline,
-                )
-                .joined()
+                );
+                (memory.joined(), still_owed)
             });
         let intake = hide_agent_hooks::delivery::pull(
             delivery_deadline,
@@ -669,17 +686,26 @@ fn antigravity_prompt(
         let cards = match asking {
             Ok(asked) => asked.join().unwrap_or_else(|_| {
                 hide_agent_hooks::memory::record_panic(home);
-                None
+                (None, owed)
             }),
-            Err(_) => None,
+            Err(_) => (None, owed),
         };
         (cards, intake)
     });
+    let (cards, still_owed) = cards;
     let mut context = cards.unwrap_or_default();
     if let Some(intake) = &intake {
         context.push_str(&intake.context);
     }
+    // What the start still owes once this answer reached the agent; an
+    // answer with nothing in it has nothing to lose on its way.
+    let settle = || {
+        if let Some(pane) = pane.as_deref().filter(|_| owed.is_some()) {
+            hide_agent_hooks::memory::keep_start_owed(home, pane, who, still_owed);
+        }
+    };
     let Some(answer) = antigravity::inject(&context) else {
+        settle();
         return;
     };
     let answer = if cfg!(windows) {
@@ -692,6 +718,9 @@ fn antigravity_prompt(
         .and_then(|_| stdout.flush())
         .is_ok();
     drop(stdout);
+    if flushed {
+        settle();
+    }
     if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty()) {
         if flushed {
             let _ = hide_agent_hooks::delivery::confirm_or_owe(
@@ -763,15 +792,23 @@ fn antigravity_memory(
     deadline: Instant,
 ) -> hide_agent_hooks::memory::MemoryContext {
     hide_agent_hooks::memory::memory_context_until(
-        hide_agent_hooks::memory::MemoryRequest {
-            runtime_id: GuidanceAgent::Antigravity.id(),
-            event,
-            prompt,
-            session_id: Some(conversation.to_owned()),
-        },
+        antigravity_request(event, conversation, prompt),
         home,
         deadline,
     )
+}
+
+fn antigravity_request(
+    event: HookEvent,
+    conversation: &str,
+    prompt: Option<String>,
+) -> hide_agent_hooks::memory::MemoryRequest<'static> {
+    hide_agent_hooks::memory::MemoryRequest {
+        runtime_id: GuidanceAgent::Antigravity.id(),
+        event,
+        prompt,
+        session_id: Some(conversation.to_owned()),
+    }
 }
 
 /// What a Grok or Cursor event reports: its turn, and the count it makes.
@@ -872,8 +909,7 @@ fn run_guards(arguments: &[String], started: Instant) -> Option<(Vec<u8>, bool)>
     if hide_agent_hooks::runtime::ForeignOrigin::detect(|name| std::env::var_os(name)).is_some() {
         return None;
     }
-    let Some((payload, truncated)) = read_stdin_before_deadline(started + GUARD_PAYLOAD_BUDGET)
-    else {
+    let Some((payload, truncated)) = read_stdin_within(GUARD_PAYLOAD_BUDGET) else {
         guard_failed(arguments, "payload_deadline");
         return None;
     };
@@ -1011,7 +1047,7 @@ fn run_prompt_hook(arguments: &[String], started: Instant) {
     // the inner hook. The report runs beside the inner hook and within its
     // budget, so it adds no wait to the prompt, and an inner hook ended at
     // the budget cannot take the report's outcome with it.
-    let payload = read_stdin_before_deadline(started + PROMPT_PAYLOAD_BUDGET);
+    let payload = read_stdin_within(PROMPT_PAYLOAD_BUDGET);
     std::thread::scope(|scope| {
         let reporting = std::thread::Builder::new()
             .name("hide-hook-report".to_owned())
@@ -1098,14 +1134,30 @@ fn run_hook(arguments: &[String], started: Instant) {
     // The outer prompt hook read the input first and passes it on with what
     // became of its read.
     let passed = argument_value(PAYLOAD_ARGUMENT, arguments);
-    let payload = if passed.as_deref() == Some("unread") {
-        None
-    } else if runtime.is_some() || memory_injection {
-        read_stdin_before_deadline(started + PROMPT_PAYLOAD_BUDGET)
-            .map(|(bytes, truncated)| (bytes, truncated || passed.as_deref() == Some("truncated")))
+    let reads = runtime.is_some() || memory_injection;
+    // The inner prompt hook's input is the outer hook's own write of bytes it
+    // already holds, so it is waited for as long as the intake has. Only a
+    // runtime's input, which may never close, is given up on after the
+    // payload wait: counted against the outer hook's write, that wait lost
+    // an input the outer hook had read whenever a busy machine ran the write
+    // late.
+    let wait = if arguments.first().map(String::as_str) == Some("hook-inner") {
+        delivery_deadline.saturating_duration_since(Instant::now())
     } else {
-        None
+        PROMPT_PAYLOAD_BUDGET
     };
+    let payload = if passed.as_deref() == Some("unread") || !reads {
+        None
+    } else {
+        read_stdin_within(wait)
+            .map(|(bytes, truncated)| (bytes, truncated || passed.as_deref() == Some("truncated")))
+    };
+    // A prompt whose input was not there within its wait is one the core
+    // cannot tell from its own bell, and answers as the operator's; the miss
+    // is recorded here.
+    if event == HookEvent::UserPromptSubmit && reads && payload.is_none() {
+        hide_agent_hooks::delivery::diagnose(&home, "deadline");
+    }
     // The session the event came from, when its input was read whole: what
     // keeps a nested session's events out of the pane's own record.
     let input = payload
@@ -1142,8 +1194,23 @@ fn run_hook(arguments: &[String], started: Instant) {
         || hide_agent_hooks::runtime::takes_letters(|name| std::env::var_os(name));
     let pulls = event == HookEvent::UserPromptSubmit && prompt_hook && takes_letters;
     let memory_runtime = runtime.filter(|_| memory_injection);
-    let memory =
-        |runtime| memory_before_deadline(runtime, event, &home, memory_deadline, payload.as_ref());
+    // What the session's start did not give it, which this prompt asks for
+    // again (`hide_agent_hooks::memory`): one read of the pane's record.
+    let pane = hide_agent_hooks::pane::from_env();
+    let owed = (event == HookEvent::UserPromptSubmit && memory_runtime.is_some())
+        .then_some(pane.as_deref())
+        .flatten()
+        .and_then(|pane| counters::session_state(&home, pane, who)?.start_owed);
+    let memory = |runtime| {
+        memory_before_deadline(
+            runtime,
+            event,
+            owed,
+            &home,
+            memory_deadline,
+            payload.as_ref(),
+        )
+    };
     let (memory, intake, workspace) = std::thread::scope(|scope| {
         let asking = memory_runtime.map(|runtime| {
             std::thread::Builder::new()
@@ -1193,6 +1260,7 @@ fn run_hook(arguments: &[String], started: Instant) {
         };
         (memory, intake, workspace)
     });
+    let (memory, still_owed) = memory.unzip();
     // One output with everything a session start says, so its one limit
     // counts the Workspace note too (`runtime::session_start_context`).
     let mut output = runtime.and_then(|runtime| {
@@ -1213,6 +1281,8 @@ fn run_hook(arguments: &[String], started: Instant) {
         };
     }
     let mut flushed = false;
+    // An answer with nothing in it has nothing to lose on its way.
+    let silent = output.is_none();
     if let Some(output) = output {
         // PowerShell runs the hook on Windows and re-encodes what it prints.
         let output = if cfg!(windows) {
@@ -1224,6 +1294,25 @@ fn run_hook(arguments: &[String], started: Instant) {
         flushed = writeln!(stdout, "{output}")
             .and_then(|_| stdout.flush())
             .is_ok();
+    }
+    // What the session's start owes it from here: a start says it by its own
+    // answer, and a prompt that asked again by what it then gave. An answer
+    // that did not reach the agent, or an ask that ended with none, gave
+    // nothing.
+    if let Some(pane) = pane.as_deref().filter(|_| memory_runtime.is_some()) {
+        use hide_agent_hooks::memory::StartOwed;
+        let given = flushed || silent;
+        let now = match (event, still_owed) {
+            (HookEvent::SessionStart, Some(still_owed)) if given => Some(still_owed),
+            (HookEvent::SessionStart, _) => Some(Some(StartOwed::Whole)),
+            (HookEvent::UserPromptSubmit, Some(still_owed)) if given && owed.is_some() => {
+                Some(still_owed)
+            }
+            _ => None,
+        };
+        if let Some(now) = now {
+            hide_agent_hooks::memory::keep_start_owed(&home, pane, who, now);
+        }
     }
     if event == HookEvent::UserPromptSubmit {
         // A count-only answer has no letter to confirm.
@@ -1319,6 +1408,11 @@ fn run_hook(arguments: &[String], started: Instant) {
             unread: unread.as_deref(),
             asked: asked.as_ref(),
             told,
+            // Only the main agent's own turn end lists what it leaves
+            // running; a subagent's `Stop` is about the subagent.
+            background: (claude && event == HookEvent::Stop && input.subagent.is_none())
+                .then_some(input.background)
+                .flatten(),
         },
         counted,
         runtime.map_or(Instant::now() + report::REPORT_TIMEOUT, |runtime| {
@@ -1341,6 +1435,8 @@ struct Heard<'a> {
     asked: Option<&'a report::HookAsked>,
     /// What the event said of its subagents beyond the counts.
     told: Told<'a>,
+    /// The tasks other than subagents the turn's end names as running.
+    background: Option<u32>,
 }
 
 impl<'a> Heard<'a> {
@@ -1352,6 +1448,7 @@ impl<'a> Heard<'a> {
             unread: None,
             asked: None,
             told: Told::default(),
+            background: None,
         }
     }
 }
@@ -1383,6 +1480,7 @@ fn report_pane(
         unread,
         asked,
         told,
+        background,
     }: Heard<'_>,
     counted: bool,
     deadline: Instant,
@@ -1467,6 +1565,7 @@ fn report_pane(
                 .flatten(),
             refused: refused.cloned(),
             asked,
+            background,
         },
         deadline,
     );
@@ -1582,6 +1681,7 @@ fn report_recorded_turn(arguments: &[String], payload: Option<&(Vec<u8>, bool)>,
             refused: None,
             unread: None,
             asked: None,
+            background: None,
             // Claude Code's `SubagentStart` names no task; the main agent's
             // `Agent` call before it does, which the start of its kind takes.
             told: Told {
@@ -1648,28 +1748,43 @@ fn notification_type(payload: &[u8], truncated: bool) -> Option<String> {
         .notification_type
 }
 
+/// Memory's context for the event, with what the session's start owes it
+/// after this ask; `owed` is what it owed before, asked again at a prompt.
 fn memory_before_deadline(
     runtime: AgentRuntime,
     event: HookEvent,
+    owed: Option<hide_agent_hooks::memory::StartOwed>,
     home: &std::path::Path,
     deadline: Instant,
     payload: Option<&(Vec<u8>, bool)>,
-) -> Option<hide_agent_hooks::memory::MemoryContext> {
+) -> Option<(
+    hide_agent_hooks::memory::MemoryContext,
+    Option<hide_agent_hooks::memory::StartOwed>,
+)> {
     let (payload, exceeded) = payload?;
     Some(hide_agent_hooks::memory::project_memory_until(
-        runtime, event, payload, *exceeded, home, deadline,
+        runtime, event, owed, payload, *exceeded, home, deadline,
     ))
 }
 
-/// The hook's event from stdin, read until EOF, the size cap or `deadline`.
+/// The hook's event from stdin, read until EOF or the size cap, waiting at
+/// most `wait` for input that is not there yet. The wait is counted from
+/// here, not from the hook's start: a hook that reaches its read late, on a
+/// machine too busy to run it, still reads the input its runtime already
+/// wrote. Counted from the start, the wait was over before it began for such
+/// a hook, and the input was dropped where it lay: 22 of 2000 prompt hooks
+/// run at background priority on a loaded Mac, each with its input complete,
+/// and none of 2000 counted this way.
+/// `None` when the wait ends first: a producer that never closes stdin costs
+/// `wait` and no more.
 /// Leading UTF-8 byte order marks are dropped: the Cursor CLI on Windows
 /// pipes the event through PowerShell, which writes one before the JSON
 /// (Cursor's forum, threads 166794 and 168407), and Windows PowerShell 5.1
 /// writes one more at each pipe the event crosses, so Hide's own `$input |`
 /// inside Cursor's wrapper makes two; JSON allows none.
-fn read_stdin_before_deadline(deadline: Instant) -> Option<(Vec<u8>, bool)> {
+fn read_stdin_within(wait: Duration) -> Option<(Vec<u8>, bool)> {
     const MARK: &[u8] = b"\xEF\xBB\xBF";
-    let (mut payload, truncated) = read_raw_stdin_before_deadline(deadline)?;
+    let (mut payload, truncated) = read_raw_stdin_before_deadline(Instant::now() + wait)?;
     let marks = payload
         .chunks(MARK.len())
         .take_while(|chunk| *chunk == MARK)
@@ -1679,30 +1794,39 @@ fn read_stdin_before_deadline(deadline: Instant) -> Option<(Vec<u8>, bool)> {
 }
 
 #[cfg(unix)]
-#[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn read_raw_stdin_before_deadline(deadline: Instant) -> Option<(Vec<u8>, bool)> {
     use std::os::fd::AsRawFd;
 
     let stdin = std::io::stdin();
     let input = stdin.lock();
-    let descriptor_number = input.as_raw_fd();
-    // SAFETY: F_GETFL does not dereference a pointer and the descriptor is
-    // borrowed from the live stdin lock.
+    read_descriptor_before_deadline(input.as_raw_fd(), deadline)
+}
+
+/// Reads `descriptor_number`, which the caller keeps open, until EOF or the
+/// size cap. Only a wait for input that is not there ends at `deadline`:
+/// bytes already written are read whenever this runs.
+#[cfg(unix)]
+#[allow(clippy::disallowed_methods)] // a production wait, not test code
+fn read_descriptor_before_deadline(
+    descriptor_number: std::os::fd::RawFd,
+    deadline: Instant,
+) -> Option<(Vec<u8>, bool)> {
+    // SAFETY: F_GETFL does not dereference a pointer and the caller holds
+    // the descriptor open.
     let flags = unsafe { libc::fcntl(descriptor_number, libc::F_GETFL) };
     if flags < 0 {
         return Some((Vec::new(), false));
     }
     // SAFETY: F_SETFL changes only this process's descriptor flags. The hook
-    // owns stdin for its whole short lifetime, so no other reader observes it.
+    // owns its input for its whole short lifetime, so no other reader observes it.
     if unsafe { libc::fcntl(descriptor_number, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return Some((Vec::new(), false));
     }
     let mut retained = Vec::with_capacity(hide_memory::HOOK_INPUT_LIMIT_BYTES.min(16 * 1024));
     let mut buffer = [0_u8; 8192];
     loop {
-        let remaining = deadline.checked_duration_since(Instant::now())?;
         // SAFETY: `buffer` is a writable byte array and `descriptor_number`
-        // is the live stdin descriptor held by `input`.
+        // is a live descriptor the caller holds.
         let read = unsafe {
             libc::read(
                 descriptor_number,
@@ -1713,6 +1837,7 @@ fn read_raw_stdin_before_deadline(deadline: Instant) -> Option<(Vec<u8>, bool)> 
         if read < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::WouldBlock {
+                let remaining = deadline.checked_duration_since(Instant::now())?;
                 std::thread::sleep(remaining.min(Duration::from_millis(2)));
                 continue;
             }
@@ -1770,4 +1895,45 @@ fn home_directory() -> Option<PathBuf> {
 fn argument_value(flag: &str, arguments: &[String]) -> Option<String> {
     let index = arguments.iter().position(|argument| argument == flag)?;
     arguments.get(index + 1).cloned()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+
+    use super::*;
+
+    /// A deadline that had passed before the read began, as a hook on a
+    /// machine too busy to run it finds its own.
+    fn passed() -> Instant {
+        Instant::now().checked_sub(Duration::from_secs(1)).unwrap()
+    }
+
+    /// The mini's daily journey of 2026-11-30 lost two bells in a row to a
+    /// prompt hook that named no prompt, on a machine another build was
+    /// starving; a hook late to its read had dropped the input lying there.
+    #[test]
+    fn input_already_written_is_read_by_a_hook_that_reaches_its_read_late() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        // More than one read's worth, and less than the smallest pipe holds.
+        let payload = vec![b'x'; 8192 + 1];
+        writer.write_all(&payload).unwrap();
+        drop(writer);
+        assert_eq!(
+            read_descriptor_before_deadline(reader.as_raw_fd(), passed()),
+            Some((payload, false))
+        );
+    }
+
+    #[test]
+    fn a_producer_that_never_closes_its_input_costs_the_wait_and_no_more() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(b"{\"prompt\":").unwrap();
+        assert_eq!(
+            read_descriptor_before_deadline(reader.as_raw_fd(), passed()),
+            None
+        );
+        drop(writer);
+    }
 }

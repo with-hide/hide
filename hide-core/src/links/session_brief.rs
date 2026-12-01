@@ -655,6 +655,7 @@ mod tests {
         let answered = MemoryContext {
             context: Some(memory.clone()),
             outcome: HookMemoryOutcome::Provided { count: 20 },
+            answered: true,
             global: Some(global.clone()),
             asks: None,
             sessions: Some(sessions),

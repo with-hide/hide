@@ -39,6 +39,11 @@ it("says which computer must update on a paired machine's screen and leaves the 
     expect(said()).toContain("Update needed on that computer");
     expect(document.querySelector("[data-remote-stage] button")).toBeNull();
 
+    // This computer updates the Hide there as a step of the connection: nothing is asked of the operator (with-hide/hide issue 3181).
+    await show(peer({ update: "updating" }));
+    expect(document.querySelector("[data-remote-stage]")?.getAttribute("data-remote-state")).toBe("updating");
+    expect(document.querySelector("[data-remote-stage] button")).toBeNull();
+
     // Any other state that cannot show still offers the device settings.
     await show(peer({ opens: "paused" }));
     expect(settings()).not.toBeNull();

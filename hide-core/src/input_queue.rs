@@ -76,6 +76,12 @@ pub struct Line {
     pub at_ms: u64,
     #[serde(default)]
     pub failure: Option<Failure>,
+    /// A task start's first prompt, which the agent took no input for in
+    /// the start's wait: typed when the engine says the agent takes input,
+    /// as the start itself types it, with no rest verdict of the doorbell's
+    /// (`Runtime::send_queued_lines`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start: bool,
     /// What it takes in the file at most, for the file's cap
     /// (`SAVED_BYTES_MAX`); counted again when the file is read.
     #[serde(skip)]
@@ -166,10 +172,13 @@ pub enum InterruptStep {
     /// The agent still works and asks nothing, looked at last before the
     /// keys are typed (D-24).
     Ready,
-    /// The keys' answer: `landed` when they may have reached the agent,
-    /// which pauses the line; a refusal that typed nothing leaves it as it
-    /// was (B12).
-    Answered { landed: bool },
+    /// The keys' answer, the write as it came back: keys that may have
+    /// reached the agent pause the line, and a refusal that typed nothing
+    /// leaves it as it was (B12); the screen's own refusal is a fact the
+    /// agent's turn takes.
+    Answered {
+        written: Result<(), crate::operator_input::Unwritten>,
+    },
 }
 
 /// How a typed line ended.
@@ -243,6 +252,7 @@ impl Queues {
             stage_id,
             at_ms: now,
             failure: None,
+            start: false,
             size: 0,
         };
         line.size = line_size(&line);
@@ -438,6 +448,47 @@ impl Queues {
         .clone();
         queue.typing = Some(line.id);
         Some(line)
+    }
+
+    /// Marks the line `id` of `pane` as a task start's first prompt
+    /// ([`Line::start`]). Whether it was there to mark.
+    pub fn mark_start(&mut self, pane: &str, id: u64) -> bool {
+        let line = self
+            .panes
+            .get_mut(pane)
+            .and_then(|queue| queue.lines.iter_mut().find(|line| line.id == id));
+        line.map(|line| {
+            line.start = true;
+            line.size = line_size(line);
+        })
+        .is_some()
+    }
+
+    /// Whether the line `id` of `pane`, or with no `id` the one `take`
+    /// would type next, is a task start's first prompt ([`Line::start`]).
+    pub fn starts(&self, pane: &str, id: Option<u64>) -> bool {
+        self.panes
+            .get(pane)
+            .and_then(|queue| match id {
+                Some(id) => queue.lines.iter().find(|line| line.id == id),
+                None => queue.lines.first(),
+            })
+            .is_some_and(|line| line.start)
+    }
+
+    /// `pane`'s agent began a turn of its own: its start prompt is an
+    /// ordinary line from now on. Whether one was marked.
+    pub fn end_start(&mut self, pane: &str) -> bool {
+        let Some(queue) = self.panes.get_mut(pane) else {
+            return false;
+        };
+        let mut ended = false;
+        for line in queue.lines.iter_mut().filter(|line| line.start) {
+            line.start = false;
+            line.size = line_size(line);
+            ended = true;
+        }
+        ended
     }
 
     /// Whether `pane` has a line due at its next rest, without taking it.

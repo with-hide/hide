@@ -110,7 +110,9 @@ pub struct RowState {
     /// Every ask a Needs You row stands for, each as a key that stays the
     /// same for as long as that ask stands, whatever the row's read or group
     /// does meanwhile (`ask_keys`): the row is announced only for an ask it
-    /// has not stood with (`push::Transitions`). Empty outside Needs You.
+    /// has not stood with (`push::Transitions`). A Done row stands for the
+    /// turn that finished, by its number, so each turn is announced once.
+    /// Empty elsewhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ask_keys: Vec<String>,
     /// Where the row stands among its siblings in a tree (PRD B11): asking or
@@ -388,6 +390,11 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     let ask = ask_of(agent, needs_you);
     let standing_asks = if needs_you {
         ask_keys(agent, ask.as_ref())
+    } else if group == "done" && agent.turn.number != 0 {
+        // A finished turn is said once: the turn is its key, by its number.
+        // A device of an older build numbers no turn; its row is announced
+        // on its move, as that build announced it.
+        vec![format!("done:{}", agent.turn.number)]
     } else {
         Vec::new()
     };
@@ -631,7 +638,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
 /// Runtime gates deliberately distinguish a running process from a root
 /// waiting on work it delegated. Both prevent sleep and reopening.
 pub(crate) fn is_running(agent: &SidebarAgentSnapshot) -> bool {
-    agent.activity == "working"
+    agent.turn.phase == crate::model::TurnPhase::Working
 }
 
 /// A root shown Done for a finished turn not read yet still has children at
@@ -647,17 +654,12 @@ pub(crate) fn is_waiting_for_operator(agent: &SidebarAgentSnapshot) -> bool {
     agent.demand != "none" || agent.blocked
 }
 
-/// A session plan approval Enter starts the person's next request, unlike
-/// an Enter at the engine's ordinary blocked prompt. Preserve the observed status
-/// when present and the existing row fallback when it is not.
-pub(crate) fn submit_answers_prompt(
-    agent: &SidebarAgentSnapshot,
-    observed_status: Option<&str>,
-) -> bool {
-    match observed_status {
-        Some(status) => status == "blocked",
-        None => agent.blocked && agent.activity != "stopped",
-    }
+/// Whether an Enter at the pane answers the permission the turn asks for: a
+/// session plan approval or the agent's own question starts the person's
+/// next request instead.
+pub(crate) fn submit_answers_prompt(agent: &SidebarAgentSnapshot) -> bool {
+    agent.turn.phase == crate::model::TurnPhase::Asking
+        && agent.turn.asks == Some(crate::model::TurnAsk::Permission)
 }
 
 pub(crate) fn is_seen(agent: &SidebarAgentSnapshot) -> bool {
@@ -1038,6 +1040,8 @@ pub fn group_of(agent: &SidebarAgentSnapshot) -> AgentGroup {
 /// describe a different read state than the row they sit on.
 pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     super::axes::settle_wait(agent);
+    // The turn's second step reads the wait just settled.
+    super::agent_turn::settle(agent);
     agent.human_turn = human_lead(agent);
     // A person's turn holds the operator's row in Needs You until it is
     // settled, read or not, working or not (PRD ask-human D-07, B11); a
@@ -1268,7 +1272,7 @@ pub(crate) fn verb_of(
     if row.demand == "error" && row.unread {
         return RequestVerb::Blocked;
     }
-    if row.activity == "working" {
+    if row.turn.phase == crate::model::TurnPhase::Working {
         return RequestVerb::Working;
     }
     let duty = || {
@@ -1561,7 +1565,7 @@ pub mod push {
         }
 
         /// Records what `agent` stands with now: every person's turn on it,
-        /// and in Needs You every ask it stands for.
+        /// and in Needs You or Done every ask it stands for.
         fn stand(&mut self, key: &AgentKey, agent: &PhoneAgent, state: Effective) {
             self.tick += 1;
             let tick = self.tick;
@@ -1573,7 +1577,7 @@ pub mod push {
                     agent
                         .ask_keys
                         .iter()
-                        .filter(|_| state == Effective::NeedsYou)
+                        .filter(|_| keyed(state, agent))
                         .cloned(),
                 )
                 .collect::<Vec<_>>();
@@ -1602,6 +1606,18 @@ pub mod push {
             {
                 self.roots.remove(&oldest);
             }
+        }
+    }
+
+    /// Whether the row's keys name what it is announced for in `state`:
+    /// the asks of a row in Needs You, and the finished turn of a row Done
+    /// in its own group (`RowState::ask_keys`). A finalized notice that says
+    /// Done for a row now in Needs You stands for no ask of it.
+    fn keyed(state: Effective, agent: &PhoneAgent) -> bool {
+        match state {
+            Effective::NeedsYou => true,
+            Effective::Done => agent.notice_group == "done",
+            _ => false,
         }
     }
 
@@ -1703,7 +1719,7 @@ pub mod push {
                     // The row's own notice when it moved, unless it came
                     // back to Needs You with an ask already said, then every
                     // new declaration it does not already say.
-                    let entered = (before != *state && (*state != Effective::NeedsYou || ask_new))
+                    let entered = (before != *state && (!keyed(*state, agent) || ask_new))
                         .then(|| agent.subject.clone());
                     let declarations = declared_now
                         .iter()
@@ -1968,7 +1984,7 @@ mod row_tests {
     fn read_question_keeps_its_request_line_and_hue_without_operator_attention() {
         let mut agent = row();
         agent.demand = "question".into();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.group = "seen".into();
         agent.emphasized = false;
         agent.unread = false;
@@ -2021,7 +2037,7 @@ mod row_tests {
     fn a_waiting_root_is_in_progress_on_every_surface() {
         let mut agent = row();
         agent.group = "working".into();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.emphasized = false;
         agent.unread = false;
         agent.wait = Some(crate::model::AgentWait::Children);
@@ -2044,7 +2060,7 @@ mod row_tests {
     fn a_read_block_keeps_its_mark_and_cause_dimmed_in_seen() {
         let mut agent = row();
         agent.demand = "error".into();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.progress = Some("디스크 여유가 없어 검증을 못 함".into());
         agent.unread = true;
         derive_from_axes(&mut agent);
@@ -2082,7 +2098,7 @@ mod row_tests {
     fn precedence_is_the_turn_then_progress_then_a_stop_to_read() {
         use crate::labels::analysis::LabelEnd;
         let mut agent = row();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.completed = true;
         agent.unread = true;
         agent.row_facts = Some(crate::request_view::RowFacts {
@@ -2120,7 +2136,7 @@ mod row_tests {
     fn a_dot_to_read_is_green_only_on_a_finished_verdict() {
         use crate::labels::analysis::LabelEnd;
         let mut agent = row();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.completed = true;
         agent.unread = true;
         let cases = [
@@ -2177,12 +2193,12 @@ mod row_tests {
         let facts = |end| {
             Some(crate::request_view::RowFacts {
                 end,
-                wake_devices: 2,
+                record: crate::agent_state::agent_turn::Record::default().wake(2, 0, false),
                 ..Default::default()
             })
         };
         let mut rows = vec![row()];
-        rows[0].activity = "stopped".into();
+        rows[0].set_activity("stopped");
         rows[0].completed = true;
         rows[0].unread = true;
         rows[0].row_facts = facts(Some(LabelEnd::Done));
@@ -2235,12 +2251,12 @@ mod row_tests {
         use crate::labels::analysis::LabelEnd;
         use crate::model::AgentWait;
         let mut rows = vec![row()];
-        rows[0].activity = "stopped".into();
+        rows[0].set_activity("stopped");
         rows[0].completed = true;
         rows[0].subagents = 2;
         rows[0].row_facts = Some(crate::request_view::RowFacts {
             end: Some(LabelEnd::Done),
-            wake_devices: 2,
+            record: crate::agent_state::agent_turn::Record::default().wake(2, 2, false),
             ..Default::default()
         });
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
@@ -2290,11 +2306,38 @@ mod row_tests {
         // The last one ending ends the wait; a task that is no subagent is
         // still waited on as background work.
         rows[0].subagents = 0;
-        rows[0].row_facts.as_mut().unwrap().end = Some(LabelEnd::Waiting);
+        let facts = rows[0].row_facts.as_mut().unwrap();
+        facts.end = Some(LabelEnd::Waiting);
+        facts.record = crate::agent_state::agent_turn::Record::default().wake(1, 0, false);
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
         assert_eq!(
             (rows[0].wait, rows[0].wait_count),
-            (Some(AgentWait::Background), 2)
+            (Some(AgentWait::Background), 1)
+        );
+    }
+
+    /// Mission-115 stop-restore: a turn launches a subagent while a shell it
+    /// left in the background still runs. The hook counts the subagent at
+    /// once; the session read that proves it comes a moment later. Until it
+    /// does, the shell is still one background task, never none.
+    #[test]
+    fn a_subagent_the_hook_counts_before_the_read_never_hides_a_running_shell() {
+        let mut rows = vec![row()];
+        rows[0].set_activity("stopped");
+        rows[0].subagents = 1;
+        rows[0].row_facts = Some(crate::request_view::RowFacts {
+            record: crate::agent_state::agent_turn::Record::default().wake(1, 0, false),
+            ..Default::default()
+        });
+        crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+        assert_eq!(rows[0].turn.left.background, 1);
+        // The read lands: the shell and the subagent, one of each.
+        let facts = rows[0].row_facts.as_mut().unwrap();
+        facts.record = crate::agent_state::agent_turn::Record::default().wake(2, 1, false);
+        crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+        assert_eq!(
+            (rows[0].turn.left.background, rows[0].turn.left.subagents),
+            (1, 1)
         );
     }
 
@@ -2305,12 +2348,12 @@ mod row_tests {
         use crate::model::AgentWait;
         let mut root = row();
         root.pane_id = "root".into();
-        root.activity = "stopped".into();
+        root.set_activity("stopped");
         root.subagents = 1;
         root.lineage_session = Some("root-session".into());
         let mut child = row();
         child.pane_id = "child".into();
-        child.activity = "stopped".into();
+        child.set_activity("stopped");
         child.subagents = 3;
         child.spawned_from_pane_id = Some("root".into());
         child.declared_parent_session = Some("root-session".into());
@@ -2331,12 +2374,12 @@ mod row_tests {
     #[test]
     fn a_waiting_child_ranks_before_a_working_one() {
         let mut waiting = row();
-        waiting.activity = "stopped".into();
+        waiting.set_activity("stopped");
         waiting.completed = true;
         waiting.wait = Some(crate::model::AgentWait::Background);
         derive_from_axes(&mut waiting);
         let mut working = row();
-        working.activity = "working".into();
+        working.set_activity("working");
         derive_from_axes(&mut working);
         assert!(waiting.state.tree_rank < working.state.tree_rank);
         assert_eq!((waiting.state.tree_rank, working.state.tree_rank), (1, 2));
@@ -2344,7 +2387,7 @@ mod row_tests {
 
     fn sleeping_row(wait: crate::model::AgentWait) -> SidebarAgentSnapshot {
         let mut sleeping = row();
-        sleeping.activity = "stopped".into();
+        sleeping.set_activity("stopped");
         sleeping.completed = true;
         sleeping.wait = Some(wait);
         sleeping.sleep = Some(crate::model::AgentSleepSnapshot {
@@ -2366,7 +2409,7 @@ mod row_tests {
     fn a_sleeping_child_waiting_on_work_ranks_behind_a_working_one() {
         use crate::model::AgentWait;
         let mut working = row();
-        working.activity = "working".into();
+        working.set_activity("working");
         derive_from_axes(&mut working);
         for wait in [AgentWait::Checks, AgentWait::Background, AgentWait::Reply] {
             let mut read = sleeping_row(wait);
@@ -2395,7 +2438,7 @@ mod row_tests {
     #[test]
     fn a_sleeping_child_that_asks_or_is_raised_ranks_first() {
         let mut working = row();
-        working.activity = "working".into();
+        working.set_activity("working");
         derive_from_axes(&mut working);
 
         let mut asking = sleeping_row(crate::model::AgentWait::Checks);
@@ -2429,7 +2472,7 @@ mod row_tests {
     #[test]
     fn a_waiting_row_draws_the_dashed_ring_and_counts_as_in_progress() {
         let mut agent = row();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.completed = true;
         agent.wait = Some(crate::model::AgentWait::Background);
         derive_from_axes(&mut agent);
@@ -2440,7 +2483,7 @@ mod row_tests {
         assert_eq!(counts.going, 1);
         assert_eq!(row_state(&agent).mark_tone.kind, "working");
 
-        agent.activity = "working".into();
+        agent.set_activity("working");
         agent.completed = false;
         derive_from_axes(&mut agent);
         assert_eq!(agent.mark, RowMark::Going);
@@ -2493,7 +2536,7 @@ mod row_tests {
     #[test]
     fn a_sleeping_row_draws_asleep_and_counts_on_no_badge() {
         let mut agent = row();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.completed = true;
         agent.unread = true;
         agent.sleep = Some(crate::model::AgentSleepSnapshot {
@@ -2542,7 +2585,7 @@ mod row_tests {
     #[test]
     fn an_unreadable_activity_draws_unknown_and_a_resting_agent_quiet() {
         let mut agent = row();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.unread = false;
         derive_from_axes(&mut agent);
         assert_eq!(
@@ -2550,7 +2593,7 @@ mod row_tests {
             (RowMark::Quiet, AgentStatusCode::Idle)
         );
 
-        agent.activity = "unknown".into();
+        agent.set_activity("unknown");
         derive_from_axes(&mut agent);
         assert_eq!(
             (agent.mark, agent.status_code),
@@ -2599,7 +2642,7 @@ mod row_tests {
     #[test]
     fn a_checks_wait_is_in_progress_and_its_end_is_news() {
         let mut agent = row();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.completed = true;
         agent.unread = true;
         agent.checks_wait = Some(12);

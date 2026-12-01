@@ -426,6 +426,15 @@ fn built_node_and_holders(
 
     struct Nowhere;
     impl OutputSink for Nowhere {
+        fn key_refused(
+            &self,
+            _pane: &str,
+            _kind: &'static str,
+            _senders: hide_node::terminal::KeySenders,
+        ) -> bool {
+            true
+        }
+
         fn output(&self, _: &str, _: &[u8], _: bool) {}
         fn forget(&self, _: &str) {}
         fn clipboard(&self, _: &str, _: &[u8]) {}
@@ -2045,7 +2054,7 @@ fn an_own_engine_claude_slept_with_its_hooked_conversation_wakes_resuming_it() {
         starts() == "\n"
             && engine
                 .agent_state(WAIT, &pane)
-                .is_ok_and(|state| state.status == "idle")
+                .is_ok_and(|state| state.status.to_string() == "idle")
     });
 
     // Its hook says which conversation it runs; the session projects it.

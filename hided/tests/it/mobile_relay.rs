@@ -16,7 +16,8 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest},
 };
 
-type Device = WebSocketStream<TcpStream>;
+/// hided's socket on the fixture relay.
+pub(crate) type Device = WebSocketStream<TcpStream>;
 type Shell = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const GUARD: Duration = Duration::from_secs(20);
 
@@ -106,7 +107,10 @@ async fn control(device: &mut Device, message: ServerMessage) {
         .await
         .unwrap();
 }
-async fn accept(listener: &TcpListener) -> Device {
+/// Admits hided's device socket on `listener` as a current relay does; a
+/// test outside this module that needs a pairing code on every system uses
+/// it too (`pairing::remote_view`).
+pub(crate) async fn accept(listener: &TcpListener) -> Device {
     accept_answering(
         listener,
         ServerMessage::Registered {
@@ -1077,16 +1081,17 @@ async fn an_operator_notice_reaches_an_app_phone_through_the_relay() {
         &mut ledger,
         &[hide_core::delivery::watch::Reading {
             id: watch.id,
-            status: "idle".into(),
+            // The engine's word as the saved ledger carries it.
+            status: serde_json::from_value(json!("idle")).unwrap(),
             status_available: true,
             state_change_seq: Some(activity),
             engine: None,
             status_changed_at_unix_ms: activity,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
+            rests: false,
         }],
         activity + hide_core::delivery::INACTIVITY_MS,
     )

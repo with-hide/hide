@@ -50,7 +50,7 @@ class PaneTransport(Runtime):
         self.reference.parent.mkdir(parents=True)
         self.fixture = root / "cli.py"
         config = {"replies": replies, "reference": str(self.reference),
-                  "claim": claim or {"code": 2, "out": {"ok": False, "reason": "renderer_unavailable"}}}
+                  "claim": claim or {"code": 2, "out": {"ok": False, "error": {"code": "renderer_unavailable"}}}}
         (root / "replies.json").write_text(json.dumps(config))
         self.fixture.write_text('''import json, pathlib, sys
 root = pathlib.Path(__file__).parent
@@ -65,7 +65,7 @@ else:
     answer = config["claim"]
 out = answer.get("out", "")
 if out == "accepted":
-    out = {"ok": True, "reference": config["reference"]}
+    out = {"ok": True, "value": {"reference": config["reference"]}}
 sys.stdout.write(json.dumps(out) if isinstance(out, (dict, list)) else out)
 sys.stderr.write(answer.get("err", ""))
 sys.exit(answer["code"])

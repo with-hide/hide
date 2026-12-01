@@ -102,6 +102,12 @@ pub(crate) struct PaneRecord {
     /// The reference whose file `checkpoint` and `anchor` belong to.
     #[serde(default)]
     pub(crate) read_reference: Option<String>,
+    /// The reference whose file a read found once. A refusal forgets where
+    /// the read stood (`forget_position`), never that the file was there: a
+    /// session whose file is gone since recorded turns, so its missing file
+    /// is never the proof of a turn that never ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) found_reference: Option<String>,
     /// Where the last read stopped.
     #[serde(default)]
     pub(crate) checkpoint: Option<ConversationCheckpoint>,
@@ -120,6 +126,12 @@ pub(crate) struct PaneRecord {
     /// (PRD codex-plan-approval-hold D-06); `None` while a read is partial.
     #[serde(default)]
     pub(crate) turns_seq: Option<u64>,
+    /// The engine read the agent at rest under `turns_seq`: only then does a
+    /// request with nothing after it in the records say the turn never ran
+    /// (`TurnEnded::Unanswered`); read while the agent works, it is a turn
+    /// whose records are still to come. Not saved, as `unrecorded` is not.
+    #[serde(skip)]
+    pub(crate) turns_at_rest: bool,
     /// The engine state of a turn that just ended whose session read has not
     /// landed, for an agent whose read reports background tasks: until it
     /// does, nothing says whether a task will wake the agent, so the row is
@@ -127,6 +139,14 @@ pub(crate) struct PaneRecord {
     /// session again and shows its rows as the engine reports them meanwhile.
     #[serde(skip)]
     pub(crate) turn_end_owed: Option<u64>,
+    /// The session (its reference token) whose read under this engine state
+    /// found no session file: the session recorded no turn. Claude Code
+    /// writes its file at the first record it keeps and keeps nothing of a
+    /// prompt interrupted before its first output, so a first turn the
+    /// operator cancelled at once leaves none, and only this says the turn
+    /// never ran. Not saved, as `turns_seq` is not.
+    #[serde(skip)]
+    pub(crate) unrecorded: Option<(String, u64)>,
     /// The stopped lifecycle state whose final analysis must land before
     /// announcing Done. Ephemeral: restarting never replays old notices.
     #[serde(skip)]
@@ -149,11 +169,11 @@ pub(crate) struct PaneRecord {
     /// until the restored pane settles: `changed_unix_ms` stays unless it
     /// settles in another (`forget_engine_state`).
     #[serde(skip)]
-    pub(crate) status_before_engine: Option<String>,
+    pub(crate) status_before_engine: Option<crate::agent_state::agent_turn::ScreenRead>,
     #[serde(default)]
     pub(crate) changed_unix_ms: u64,
     #[serde(default)]
-    pub(crate) agent_status: Option<String>,
+    pub(crate) agent_status: Option<crate::agent_state::agent_turn::ScreenRead>,
     /// What the session says without any AI; see `facts`.
     #[serde(default)]
     pub(crate) facts: SessionFacts,
@@ -213,6 +233,8 @@ pub(crate) fn proves(
 pub(crate) struct WakeRead {
     /// When each task proven alive expires on its own, if it does.
     pub(crate) expiries: Vec<Option<u64>>,
+    /// How many of them are subagents.
+    pub(crate) subagents: u32,
     pub(crate) vanished: bool,
 }
 
@@ -251,13 +273,24 @@ impl PaneRecord {
     }
 
     /// Carries a v3 record's pending question into v5's fields, so a row
-    /// that was asking still asks after the upgrade.
+    /// that was asking still asks after the upgrade. It carries a saved
+    /// shape only; a live turn's end is settled by
+    /// `context_label::JudgedWork::stopped_end`.
     fn upgrade_v3(&mut self) {
         let question = std::mem::take(&mut self.v3_question);
         let reply = std::mem::take(&mut self.v3_expected_reply);
         if self.end.is_none() && question && !reply.trim().is_empty() {
             self.end = Some(LabelEnd::Question);
             self.line = reply;
+        }
+    }
+
+    /// A record saved before `found_reference` was kept names the file its
+    /// read found only as `read_reference`: that is the same proof, so a
+    /// file it read never becomes a turn that never ran after an upgrade.
+    fn carry_found_reference(&mut self) {
+        if self.found_reference.is_none() {
+            self.found_reference = self.read_reference.clone();
         }
     }
 
@@ -270,11 +303,12 @@ impl PaneRecord {
     /// already said.
     pub(crate) fn forget_engine_state(&mut self) {
         self.turns_seq = None;
+        self.unrecorded = None;
         self.turn_end_owed = None;
         self.notice_owed = None;
         self.notice_finalized = None;
         self.seq_of_earlier_engine = true;
-        self.status_before_engine = self.agent_status.clone();
+        self.status_before_engine = self.agent_status;
     }
 
     /// A new session in the pane: nothing the old one said or decided stays.
@@ -407,6 +441,7 @@ impl PaneRecord {
         self.incarnation = None;
         self.turns = None;
         self.turns_seq = None;
+        self.unrecorded = None;
     }
 
     /// What the last complete read says the agent waits for, with the engine
@@ -424,6 +459,7 @@ impl PaneRecord {
             self.turns_seq?,
             WakeRead {
                 expiries: turns.wake_expiries(),
+                subagents: turns.wake_subagents(),
                 vanished: turns.wake_vanished(),
             },
         ))
@@ -432,7 +468,19 @@ impl PaneRecord {
     /// How the session's last turn ended, with the engine state it was read
     /// under; `None` while it runs or the read does not settle it.
     pub(crate) fn turn_ended(&self) -> Option<(u64, hide_session::turns::TurnEnded)> {
-        Some((self.turns_seq?, self.turns.as_ref()?.ended()?))
+        let ended = self.turns.as_ref()?.ended()?;
+        if ended == hide_session::turns::TurnEnded::Unanswered && !self.turns_at_rest {
+            return None;
+        }
+        Some((self.turns_seq?, ended))
+    }
+
+    /// Whether the engine reads the agent at rest under `seq`, the state a
+    /// read was asked under, as far as this record knows: a state it moved
+    /// past since is not known.
+    pub(crate) fn at_rest_under(&self, seq: Option<u64>) -> bool {
+        seq == Some(self.state_change_seq)
+            && self.agent_status == Some(crate::agent_state::agent_turn::ScreenRead::AtRest)
     }
 
     /// The keys of the session's last tool calls that have a result, with
@@ -750,6 +798,7 @@ impl LabelStore {
         }
         for record in targets.values_mut().flat_map(BTreeMap::values_mut) {
             record.upgrade_v3();
+            record.carry_found_reference();
         }
         let store = Self {
             // A future or broken file is preserved byte-for-byte. The

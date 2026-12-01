@@ -1404,6 +1404,139 @@ fn a_paired_machine_whose_link_failed_while_away_is_dialed_when_its_connection_i
     assert_eq!(runtime.device_host_generation("windows-pc"), generation);
 }
 
+/// A paired machine whose attempt ended, here on a build with no programs
+/// for it, is not connecting: nothing tries it again by itself. `hide
+/// device` answers it failed, by the reason its row has a word for and in
+/// the attempt's own words, and its retry starts the attempt the row's
+/// Reconnect starts.
+#[test]
+fn hide_device_answers_a_paired_machine_whose_attempt_ended_as_failed_and_retries_it() {
+    use crate::device_command::DeviceCommand;
+    use crate::remote::{
+        Attempt, CapabilityReport, DeviceConnector, DeviceTransport, DialedTransport,
+        EstablishError, Established, SshHostListing,
+    };
+    use hide_node_link::device::{HostConsent, RemoteHostIdentity, UnsupportedCause};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const MACHINE: &str = "windows-pc";
+    const REASON: &str = "This build has no programs for that machine";
+
+    struct Paired(Arc<AtomicUsize>);
+    impl DeviceConnector for Paired {
+        fn transport(
+            &self,
+            _home: &std::path::Path,
+            _node: &str,
+            _alias: &str,
+        ) -> Result<Arc<dyn DialedTransport>, String> {
+            Err("this test has no SSH devices".to_owned())
+        }
+
+        fn ssh_hosts(
+            &self,
+            _home: &std::path::Path,
+            _registered: &[String],
+            _stop: &std::sync::atomic::AtomicBool,
+        ) -> SshHostListing {
+            SshHostListing::default()
+        }
+
+        fn peer_transport(
+            &self,
+            _node: &str,
+            _key: &str,
+        ) -> Result<Arc<dyn DialedTransport>, String> {
+            Ok(Arc::new(Unserved(Arc::clone(&self.0))))
+        }
+    }
+
+    /// A machine this build cannot serve: every attempt ends so.
+    struct Unserved(Arc<AtomicUsize>);
+    impl DeviceTransport for Unserved {}
+    impl DialedTransport for Unserved {
+        fn capability_test(&self, operation_id: &str) -> CapabilityReport {
+            CapabilityReport::new(
+                operation_id,
+                RemoteHostIdentity {
+                    host_id: MACHINE.to_owned(),
+                    alias: MACHINE.to_owned(),
+                    hostname: MACHINE.to_owned(),
+                    port: 0,
+                },
+            )
+        }
+
+        fn establish(
+            &self,
+            _consent: &HostConsent,
+            _retirement_projects: &[String],
+            _attempt: Attempt,
+        ) -> Result<Established, EstablishError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(EstablishError::unsupported(UnsupportedCause::Build, REASON))
+        }
+    }
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let mut runtime = runtime();
+    runtime.devices = Arc::new(Paired(Arc::clone(&attempts)));
+    let shared = Arc::new(Mutex::new(runtime));
+    shared.lock().unwrap().install_worker_context(
+        Arc::downgrade(&shared),
+        crate::handle::ChangeNotifier::noop(),
+    );
+    let paired = serde_json::to_vec(&serde_json::json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "peer_machines",
+        "payload": { "machines": [{
+            "key": "ab".repeat(32), "device_id": MACHINE, "name": "Windows PC",
+            "opens": "active", "opened_by": null, "connected": true, "path": "direct",
+            "reason": null, "update": null,
+        }] }
+    }))
+    .expect("peer machines event");
+    assert!(shared.lock().unwrap().dispatch_json(&paired));
+    let ended = |count: usize| {
+        super::wait(&shared, "the attempt to end", |runtime| {
+            attempts.load(Ordering::SeqCst) >= count && !runtime.device_host_connecting(MACHINE)
+        });
+    };
+    let command = |command: DeviceCommand| {
+        shared
+            .lock()
+            .unwrap()
+            .device_command(crate::node::TEST_NODE, command)
+            .expect("answered")
+            .0
+    };
+    ended(1);
+
+    let listed = command(DeviceCommand::List);
+    let device = listed["devices"]
+        .as_array()
+        .and_then(|devices| devices.iter().find(|device| device["id"] == MACHINE))
+        .unwrap_or_else(|| panic!("the machine's device: {listed}"));
+    assert_eq!(device["state"], "failed", "{device}");
+    assert_eq!(device["failure"]["action"], "retry", "{device}");
+    assert_eq!(device["failure"]["cause"], "unsupported", "{device}");
+    assert_eq!(device["failure"]["detail"], REASON, "{device}");
+    assert!(
+        device["next_action"]
+            .as_str()
+            .is_some_and(|next| next.contains("hide device retry windows-pc")),
+        "{device}"
+    );
+
+    let retried = command(DeviceCommand::Retry {
+        device_id: MACHINE.to_owned(),
+    });
+    assert_eq!(retried["started"], true, "{retried}");
+    assert_eq!(retried["device"]["state"], "connecting", "{retried}");
+    ended(2);
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+}
+
 /// PRD device-connect-iroh D-61 over the state folders released builds
 /// wrote: a machine this build pairs with is saved as a device beside the
 /// ones the release stored, and the next start is the same machine to it.

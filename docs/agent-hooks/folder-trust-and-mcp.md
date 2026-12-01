@@ -20,6 +20,8 @@ The core sends `agent_trust` to the node of the machine that runs the folder's p
 The node trusts only a Git worktree or a folder directly inside the automations folder, both judged by their resolved paths, never the filesystem root, the home folder or a folder above it, whoever asks.
 That node is the pane's, not the one the agent's PATH is checked on (none for a device, whose own helper answers for its PATH), so a worktree made on a device from the screen or the phone gets its trust like one made here; a pane whose machine cannot be reached refuses the start with `agent_trust_unavailable`.
 A start in the repository's own folder, or in any other folder, records nothing: that trust stays the operator's, and the agent asks there as it would outside Hide.
+A first input such a start brings, a spawn's brief or a task's first prompt, reaches the agent only after its question is answered, whoever answers it (the operator in the pane or the phone, or an agent with `hide pane send`): it rides the start only for an agent measured to hold its start argument through the question, and is typed once the question has left the screen for every other; a task's first prompt still behind the question after the start's 30-second wait waits in the pane's waiting line, with its ✕, and goes once the agent rests ([The input ladder](../delivery/input-ladder.md#the-input-ladder)).
+agy 1.5.19 runs its `-i` argument behind the question, and a conversation started before agy trusted its folder keeps no folder Hide could prove the pane's (2026-11-29), so agy's first input is typed.
 
 | Agent | Where its trust is kept | What Hide adds |
 | --- | --- | --- |
@@ -90,7 +92,7 @@ The pull request runs no registry install, so a failure that is not Hide's never
 
 ### Agents whose folder trust Hide does not record
 
-Devin and Muse Code draw a folder trust question too (`workspace_trust_prompt` in `devin.toml`, `workspace_trust_blocked` in `muse.toml`), so a start Hide makes in a worktree waits on it, and the spawn reports that its agent waits on a question (`error.spawn.cause: question`).
+Devin and Muse Code draw a folder trust question too (`workspace_trust_prompt` in `devin.toml`, `workspace_trust_blocked` in `muse.toml`), so a start Hide makes in a worktree waits on it, and the spawn reports that its agent waits on that question (`error.spawn.cause: folder_trust`, read from the rule its screen matched).
 Their rules say so (`asks = "folder_trust"`), but neither declares a trust file, because neither CLI's own source or documentation says where its answer is kept, and Hide writes no file of an agent's from a third party's reading of it:
 
 - Devin's CLI is closed source and its documentation names no trust file. Its binary (`@cognition-ai/cli-darwin-arm64` 3000.6.11) names `trusted_workspaces.json` and `trusted_paths`, and other tools write `{"trusted_paths": [...]}` in `~/.local/share/devin/cli/trusted_workspaces.json`, but which entry its "Yes, trust" answer writes, how it compares a folder and its Windows place are unconfirmed.

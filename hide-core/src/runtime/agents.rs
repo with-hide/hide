@@ -4250,7 +4250,7 @@ impl Runtime {
                         turn: attempt.and_then(|attempt| {
                             super::memory_promotion::home_turn(
                                 attempt.pull,
-                                agent.activity == "working",
+                                crate::agent_state::is_running(agent),
                                 attempt.ready,
                             )
                         }),

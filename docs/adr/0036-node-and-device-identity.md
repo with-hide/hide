@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-07
-- Code: `hide-core/src/node.rs`, `hide-core/src/runtime/device_names.rs`, `hide-node/src/opener.rs`, `scripts/check-core-touches-no-machine.py`
+- Code: `hide-core/src/node.rs`, `hide-core/src/node_migration.rs`, `hide-core/src/runtime/device_names.rs`, `hide-node/src/opener.rs`, `scripts/check-core-touches-no-machine.py`
 
 ## Decision
 
@@ -36,7 +36,8 @@ A workspace whose `hide_owner` mark was written for `local` is still read as thi
 
 A state folder written under `local` is converted before the core starts (`hide_core::node_migration::convert`, called from `hided`'s `start_daemon` after it holds the instance lock).
 `core-state.json`, `workspace-views.json` and `labels.json` are rewritten whole through a temporary file and a rename, and the delivery ledger's rows in its store (`delivery.sqlite3`), into which a folder's `delivery-ledger.json` is imported first, as the core's start would import it; that old file is only read, so the build before node ids still finds its own ledger ([delivery.md](../delivery.md#persistence-clocks-and-limits)); Project Memory and the link record (`links.sqlite3`) re-key their project ids, and the link record its device names and records each replaced project id for the old session search file's retention (`retention_aliases`), in one SQLite transaction each; the old session search file is never written.
-The originals are copied under `node-migration-backup/<unix ms>/` first; a start that resumes an unfinished conversion keeps them in that same folder and copies each store once, so retries add no copies, and recording the same replaced ids again changes nothing.
+The originals are copied under `node-migration-backup/<unix ms>/` first, and only a store that will change is copied: the link record is copied only when the store answers that a device row or a retention alias will change (`LinkStore::has_device`, `LinkStore::retention_pending`), so a start that changes nothing copies nothing and makes no folder (with-hide/hide#3154); a start that resumes an unfinished conversion keeps them in that same folder and copies each store once, so retries add no copies, and recording the same replaced ids again changes nothing.
+`node-migration-backup/` keeps at most three of the folders Hide names there (`BACKUPS_KEPT`), `<unix ms>` of a conversion and `device-ids-<unix ms>` of a renaming alike: a start's first look and the making of each folder remove the oldest by the time in their names first, never the folder being written, the one an unfinished renaming plan names or the newest conversion folder (the one a resumed conversion writes into and an older app needs to go back); a folder of any other name is not Hide's and is left alone, and each removal or failure to remove is logged.
 `node.json` is written last, so a start interrupted before it converts again, and a start of an already converted folder writes nothing.
 A store that cannot be converted stops the daemon with the file and the reason, written to the Logs file at once with the daemon's pid; `hide connect`, which sees its daemon exit before answering, reads that record and answers `state_refused` with the file, which the desktop host's failure page shows under the reason. A JSON file its own loader cannot read is left to that loader, which already reports it.
 A store whose loader has a size limit (the delivery ledger's 16 MiB) is checked before anything is written: one the longer node id would push past that limit stops the start with every file as it was, and one already past it is left to its loader.
@@ -57,7 +58,7 @@ Two readings name the machine on every connection: the start script's probe, rea
 A Pending device's first connection checks that both readings agree, that the id is a node id, that it is not the core's own machine and that no other registration has it or reaches it, then closes the link and renames the registration and every choice the core state saves of it to that id (`naming: "named"`); one already under its machine id is named in place.
 The new id connects only after a save of the core state that holds it has succeeded (`acknowledge_device_naming`, in both save paths), so a core that stops before the save finds the Pending registration and names it again, and nothing is ever written under an id the file does not hold; Retry asks for the save again.
 A Named device opens only when this connection's probe reads its id and its node reports the same, or reports none because it could not read it; anything else closes the link with `EstablishError::MachineName`, which is not retried, since the alias now reaches another machine and only removing it and adding the new one changes that.
-`--machine`, `hide device remove` and `hide device retry` take a device's id or the SSH alias it was added with (`Runtime::machine_named`): the alias stays the name people use, and an alias two registrations share is refused with their ids.
+`--device`, `hide device remove` and `hide device retry` take a device's id or the SSH alias it was added with (`Runtime::machine_named`): the alias stays the name people use, and an alias two registrations share is refused with their ids.
 WSL distributions keep `wsl-<distribution>-<digest>`: a distribution runs no core, distributions imported from one tarball share `/etc/machine-id`, and the consent names a distribution by its install id rather than a machine id ([What each system supports](../INSTALL.md#what-each-system-supports)).
 A node that dials the core is already registered by its node id.
 

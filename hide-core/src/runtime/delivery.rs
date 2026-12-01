@@ -30,7 +30,7 @@ pub(crate) struct Observation {
     /// the engine knows the agent's state, holds it at its blocked prompt (where
     /// `agent.prompt` refuses), and the clocks of a draft and of the quiet
     /// period. Whether the agent works or waits is `projected`, never this.
-    pub status: String,
+    pub status: crate::agent_state::agent_turn::Screen,
     /// Keep identity and input clocks while a read is delayed, but admit no bell.
     pub telemetry_stale: bool,
     pub state_change_seq: Option<u64>,
@@ -47,12 +47,8 @@ pub(crate) struct Observation {
     pub observed_at_unix_ms: u64,
     /// The last moment the pane's input was proven submitted: a prompt hook
     /// of the pane's own session, or a phone reply. No key proves it. Input
-    /// after it and after `entered_working_at_unix_ms` is an unsent draft.
+    /// after it and after the turn's start is an unsent draft.
     pub last_submit_at_unix_ms: u64,
-    /// The snapshot that first showed the pane `working` in its current run.
-    /// Input hide sent before it was consumed by that work, such as the
-    /// answer to a menu.
-    pub entered_working_at_unix_ms: u64,
     /// The newest input the operator released by pressing Deliver now on
     /// this pane's waiting letters (`deliver_letters_now`): input up to it is
     /// no draft the bell waits for, since the operator saw the composer above
@@ -124,46 +120,68 @@ pub(crate) struct ProjectedTurn {
     /// The engine's `state_change_seq` of the agent the turn was decided from.
     pub seq: Option<u64>,
     pub turn: crate::agent_state::TurnProjection,
+    /// Where the turn stands (`agent_state::agent_turn`), the answer ■ and
+    /// the screens read: a turn the screen refused, or one whose engine turn
+    /// ended unread, is not working here even while `turn.activity` is.
+    pub phase: crate::model::TurnPhase,
     /// The observe pass whose facts the turn was laid from
     /// ([`Observation::observed_generation`]).
     pub generation: u64,
-    /// When the core's activity last changed on this pane; `None` while it
-    /// is the one first laid, whose start the engine's own clocks say.
-    pub changed_at_unix_ms: Option<u64>,
+    /// When the latest turn began (`agent_turn::row_time`): the running
+    /// turn's start, the start of the turn a wait goes on with, or at rest
+    /// the start of the turn the agent rested from.
+    pub started_at_unix_ms: Option<u64>,
+    /// The last time the agent took input and set to work
+    /// (`AgentTurn::took_input_at_unix_ms`): input typed before it was
+    /// taken, such as a prompt or the answer to a menu.
+    pub took_input_at_unix_ms: Option<u64>,
+    /// When the turn last rested, while it rests (`AgentTurn::rested_at_unix_ms`).
+    pub rested_at_unix_ms: Option<u64>,
 }
 
 impl ProjectedTurn {
-    /// Since when the agent works, for the wait a letter makes mid-turn.
+    /// Since when the agent works, for the wait a letter makes mid-turn:
+    /// the turn's start, or, for a turn with no start known, the first
+    /// observation of the pane.
     pub(crate) fn working_since(&self, observation: &Observation) -> u64 {
-        self.changed_at_unix_ms
-            .unwrap_or(observation.entered_working_at_unix_ms)
+        self.started_at_unix_ms
+            .unwrap_or(observation.observed_since_unix_ms)
     }
 
-    /// The last change of the pane's state, the engine's or the core's turn, which
-    /// the quiet period counts from.
+    /// The last change of the pane, the screen's or the turn's (its start or
+    /// its rest), which the quiet period counts from.
     pub(crate) fn changed_at(&self, observation: &Observation) -> u64 {
         observation
             .status_changed_at_unix_ms
-            .max(self.changed_at_unix_ms.unwrap_or(0))
+            .max(self.started_at_unix_ms.unwrap_or(0))
+            .max(self.rested_at_unix_ms.unwrap_or(0))
+    }
+
+    /// Whether the turn works.
+    pub(crate) fn working(&self) -> bool {
+        self.phase == crate::model::TurnPhase::Working
     }
 }
 
-/// Each agent's turn as the core decides it, by the agent's pane id in
-/// `payload`, which must already carry the hook's and the session read's
-/// facts.
+/// Each agent's turn as the core made it (`agent_state::agent_turn`), by the
+/// agent's pane id in `payload`, which must already carry the hook's and the
+/// session read's facts and the turn laid with them.
 pub(crate) fn delivery_turns(
     payload: &SessionSnapshotPayload,
-) -> Vec<(String, Option<u64>, crate::agent_state::TurnProjection)> {
+) -> Vec<(
+    String,
+    Option<u64>,
+    crate::agent_state::agent_turn::AgentTurn,
+)> {
     payload
         .agents
         .iter()
         .filter_map(|agent| {
             let pane = agent.pane_id.as_deref()?;
-            Some((
-                pane.to_owned(),
-                agent.state_change_seq,
-                crate::agent_state::turn_projection(agent),
-            ))
+            let turn = agent
+                .turn
+                .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent));
+            Some((pane.to_owned(), agent.state_change_seq, turn))
         })
         .collect()
 }
@@ -237,15 +255,26 @@ impl Observation {
         (self.actor.name != self.raw_pane_id).then_some(self.actor.name.as_str())
     }
 
-    /// Input hide routed after the last submission, the last start of work
-    /// and the input the operator last released: an unsent draft, a prompt
-    /// Esc brought back, a recalled input.
+    /// Input hide routed after the last submission, the last time the
+    /// agent took input and set to work, and the input the operator last
+    /// released: an unsent draft, a prompt Esc brought back, a recalled
+    /// input.
     pub(crate) fn unsent_draft(&self) -> bool {
         self.last_input_at_unix_ms
             > self
                 .last_submit_at_unix_ms
-                .max(self.entered_working_at_unix_ms)
+                .max(self.took_input_at())
                 .max(self.released_input_at_unix_ms)
+    }
+
+    /// The last time the agent took input and set to work, as its turn was
+    /// last laid (`ProjectedTurn::took_input_at_unix_ms`); 0 when it never
+    /// did. Input hide sent before it was consumed, such as the answer to a
+    /// menu.
+    pub(crate) fn took_input_at(&self) -> u64 {
+        self.projected
+            .and_then(|projected| projected.took_input_at_unix_ms)
+            .unwrap_or(0)
     }
 
     /// The engine's reading of the agent this observation holds.
@@ -294,18 +323,26 @@ impl Runtime {
         let mut excess = false;
         let mut unreadable_moved = false;
         let engine = self.read_mark(device);
+        // What the device's node reads of a session; unknown while the link
+        // is down.
+        let link = self.linked_node(device).ok().map(|(_, link)| link);
+        let readers = link.as_ref().and_then(|link| link.reader_features());
         for agent in &payload.agents {
-            let (Some(pane), Some(name), Some(kind), Some(status)) = (
+            let (Some(pane), Some(name), Some(kind)) = (
                 agent.pane_id.as_deref(),
                 agent.id.as_deref(),
                 agent.agent.as_deref(),
-                agent.agent_status.as_deref(),
             ) else {
                 continue;
             };
-            if ![pane, name, kind, status]
+            let status = &agent.agent_status;
+            if ![pane, name, kind]
                 .into_iter()
                 .all(crate::delivery::valid_key)
+                || !crate::agent_state::agent_turn::screen_valid_as(
+                    status,
+                    crate::delivery::valid_key,
+                )
             {
                 continue;
             }
@@ -377,13 +414,18 @@ impl Runtime {
                         .map(|watch| watch.status_changed_at_unix_ms)
                 })
                 .unwrap_or(now);
-            // Turn reporting is a session-format fact, independent of letters
-            // and bell eligibility. An unread turn-capable session stays held.
+            // Turn reporting is the session record's, independent of
+            // letters and bell eligibility. An unread turn-capable session
+            // stays held.
             let session_kind = hide_session::Agent::from_kind(kind);
             let turn = match session_kind {
-                Some(kind) if kind.reports_turns() => labels
-                    .and_then(|labels| labels.waiting(agent))
-                    .map_or(Turn::Unread, |_| Turn::Read),
+                Some(kind)
+                    if crate::agent_state::agent_turn::record_reports_turns(kind, readers) =>
+                {
+                    labels
+                        .and_then(|labels| labels.waiting(agent))
+                        .map_or(Turn::Unread, |_| Turn::Read)
+                }
                 _ => Turn::NotReported,
             };
             let unreadable = (turn == Turn::Unread)
@@ -423,16 +465,15 @@ impl Runtime {
                 });
             // A pane seen for the first time after a restart, an update or a
             // device's return keeps the draft the last run held in it, unless
-            // it is working now, which a submission started.
-            let draft_kept = previous.is_none()
-                && status != "working"
-                && self.composer_marks.iter().any(|mark| mark.matches(&actor));
+            // its turn works, which a submission started (`lay_delivery_turns`).
+            let draft_kept =
+                previous.is_none() && self.composer_marks.iter().any(|mark| mark.matches(&actor));
             let observation = Observation {
                 actor,
                 raw_pane_id: pane.to_owned(),
                 observed_since_unix_ms,
                 terminal_id,
-                status: status.to_owned(),
+                status: status.clone(),
                 telemetry_stale: agent.telemetry_stale,
                 state_change_seq: agent.state_change_seq,
                 engine: engine.clone(),
@@ -448,13 +489,6 @@ impl Runtime {
                         now
                     },
                 ),
-                entered_working_at_unix_ms: match previous {
-                    Some(old) if status != "working" || old.status == "working" => {
-                        old.entered_working_at_unix_ms
-                    }
-                    _ if draft_kept => now.saturating_sub(1),
-                    _ => now,
-                },
                 released_input_at_unix_ms: previous.map_or(0, |old| old.released_input_at_unix_ms),
                 input_generation: previous.map_or(0, |old| old.input_generation),
                 pane_send_generation: previous.and_then(|old| old.pane_send_generation),
@@ -561,9 +595,14 @@ impl Runtime {
         &mut self,
         device: &str,
         pass: ObservedPass,
-        turns: impl IntoIterator<Item = (String, Option<u64>, crate::agent_state::TurnProjection)>,
+        turns: impl IntoIterator<
+            Item = (
+                String,
+                Option<u64>,
+                crate::agent_state::agent_turn::AgentTurn,
+            ),
+        >,
     ) {
-        let now = unix_milliseconds();
         let local = device == self.node.as_str();
         for (pane, seq, turn) in turns {
             // A device's panes in the local payload carry no hook facts of
@@ -583,16 +622,23 @@ impl Runtime {
             else {
                 continue;
             };
-            let changed_at_unix_ms = match observation.projected {
-                Some(old) if old.turn.activity == turn.activity => old.changed_at_unix_ms,
-                Some(_) => Some(now),
-                None => None,
-            };
+            // A pane first seen keeps the draft its last run left only
+            // while no turn runs: one running took it.
+            if observation.projected.is_none()
+                && turn.shown.phase == crate::model::TurnPhase::Working
+            {
+                observation.last_submit_at_unix_ms = observation
+                    .last_submit_at_unix_ms
+                    .max(observation.observed_since_unix_ms);
+            }
             observation.projected = Some(ProjectedTurn {
                 seq,
-                turn,
+                turn: turn.projection,
+                phase: turn.shown.phase,
                 generation: pass.0,
-                changed_at_unix_ms,
+                started_at_unix_ms: crate::agent_state::agent_turn::row_time(&turn.shown),
+                took_input_at_unix_ms: turn.took_input_at_unix_ms,
+                rested_at_unix_ms: turn.rested_at_unix_ms,
             });
         }
     }
@@ -1349,14 +1395,18 @@ impl Runtime {
         let Some(observation) = self.delivery_observations.get_mut(pane_id) else {
             return;
         };
-        if observation.status != "working" {
+        let started = observation.took_input_at();
+        if !observation
+            .projected
+            .is_some_and(|projected| projected.working())
+        {
             observation.last_submit_at_unix_ms = now;
             observation.hook_submit_at_unix_ms = now;
             self.sync_composer_mark(pane_id, now);
-        } else if observation.last_input_at_unix_ms <= observation.entered_working_at_unix_ms
-            && now.saturating_sub(observation.entered_working_at_unix_ms) <= HOOK_AFTER_WORK_MS
+        } else if observation.last_input_at_unix_ms <= started
+            && now.saturating_sub(started) <= HOOK_AFTER_WORK_MS
         {
-            observation.hook_submit_at_unix_ms = observation.entered_working_at_unix_ms;
+            observation.hook_submit_at_unix_ms = started;
         }
     }
 
@@ -1496,7 +1546,7 @@ impl Runtime {
     fn composer_quiet(observation: &Observation, now: u64) -> bool {
         use crate::delivery::INPUT_QUIET_MS;
         !observation.telemetry_stale
-            && matches!(observation.status.as_str(), "idle" | "done" | "working")
+            && crate::agent_state::agent_turn::composer_shown(&observation.status)
             && observation.state_change_seq.is_some()
             && now.saturating_sub(observation.last_input_at_unix_ms) >= INPUT_QUIET_MS
             && now.saturating_sub(observation.status_changed_at_unix_ms) >= INPUT_QUIET_MS
@@ -1504,7 +1554,7 @@ impl Runtime {
 
     /// Calibration still needs a known-empty composer after a completed turn.
     fn composer_at_rest(observation: &Observation, now: u64) -> bool {
-        matches!(observation.status.as_str(), "idle" | "done")
+        crate::agent_state::agent_turn::composer_at_rest(&observation.status)
             && Self::composer_quiet(observation, now)
     }
 
@@ -1591,8 +1641,11 @@ impl Runtime {
             let known_empty = hook > 0
                 && observation.last_input_at_unix_ms <= hook
                 && observation.hide_typed_at_unix_ms <= hook
-                && observation.entered_working_at_unix_ms >= hook
-                && observation.status_changed_at_unix_ms >= observation.entered_working_at_unix_ms
+                && observation.took_input_at() >= hook
+                && observation
+                    .projected
+                    .and_then(|projected| projected.rested_at_unix_ms)
+                    .is_some_and(|rested| rested >= observation.took_input_at())
                 && !observation.unsent_draft()
                 && Self::composer_at_rest(observation, now);
             if !known_empty || attempted.get(&observation.actor.pane_id) == Some(&hook) {
@@ -1990,9 +2043,11 @@ impl Runtime {
         }
         let actor_pane = actor.pane_id.as_str();
         // A prompt hook's digest is the agent's own record of the prompt it
-        // took, and confirms a brief a spawn typed into this pane. Judged
-        // before the native identity: Codex reports its session on the very
-        // turn the brief starts, and the engine may not show it yet.
+        // took, and confirms a brief a spawn typed into this pane. It is also
+        // the agent's first turn, which ends a task start's waiting prompt's
+        // mark. Judged before the native identity: Codex, OpenCode 2 and agy
+        // report their session on that very turn, and the engine may not
+        // show it yet.
         if let Command::Pull {
             prompt_digest: Some(digest),
             point: hide_node_link::panes::PullPoint::Prompt,
@@ -2001,6 +2056,7 @@ impl Runtime {
             && hide_agent_hooks::delivery::valid_prompt_digest(digest)
         {
             self.confirm_brief_by_hook(actor_pane, digest);
+            self.end_start_line(actor_pane);
         }
         actor.require_native_identity()?;
         if !actor.code_owned() && crate::delivery::reserved_name(&actor.name) {
@@ -2092,7 +2148,7 @@ impl Runtime {
             *pick = picked.map(|request| crate::coordination::Picked(Box::new(request)));
         }
         // Only the pane's own session proves its composer was submitted, so a
-        // stray `hide inbox --hook` from a tool in the pane clears no draft.
+        // stray letter pull from a tool in the pane clears no draft.
         // The id is not a secret (D-18 external input stays outside this). The id is checked before it is
         // hashed because this runs under the runtime lock.
         if let Command::Pull {
@@ -2174,10 +2230,14 @@ impl Runtime {
             && target == crate::coordination::PARENT
         {
             let ledger = self.delivery_state()?;
-            *target = crate::coordination::here(&ledger, &actor, unix_milliseconds())?
-                .parent
-                .clone()
-                .ok_or("no_parent")?;
+            *target = crate::coordination::here(
+                &ledger,
+                &actor,
+                crate::coordination::running().as_deref(),
+            )?
+            .parent
+            .clone()
+            .ok_or("no_parent")?;
         }
         // A send under an intent its sender already used is a retry of the
         // same letter, answered with it: the store is handed that letter's
@@ -2234,7 +2294,7 @@ impl Runtime {
         };
         let target = match &command {
             Command::Send { .. } if repeated => retry.map(|recipient| Observation {
-                status: "repeated".into(),
+                status: crate::agent_state::agent_turn::Screen::repeated(),
                 ..super::agent_sleep::letters::asleep_observation(recipient)
             }),
             Command::Send { .. } if core_target.is_some() => core_target,
@@ -3069,30 +3129,40 @@ impl Runtime {
                     },
                 };
                 // The target's own row, while its pane still runs the watched
-                // session: stopped on a question. A working one, such as
-                // Codex's async question, has not stopped, and one held at a
-                // blocked prompt is told to its parent at once by its own
-                // note (`blocked_children.rs`).
+                // session, is the one reading of whether it asks or rests.
                 let row = observation
                     .as_ref()
                     .and_then(|_| self.agent_row(&watch.target.pane_id))
                     .filter(|row| row.lineage_session == watch.target.session);
-                // Input Hide typed and the agent did not confirm is laid on
-                // the row as a question (`AskSubject::InputUnconfirmed`), but
-                // it is Hide's, which its own notice already told the parent,
-                // not one the target asked.
+                // Asking: stopped on a question. A working one, such as
+                // Codex's async question, has not stopped, and one held at a
+                // blocked prompt is told to its parent at once by its own
+                // note (`blocked_children.rs`). Input Hide typed and the agent
+                // did not confirm is laid on the row as a question
+                // (`AskSubject::InputUnconfirmed`), but it is Hide's, which
+                // its own notice already told the parent, not one the target
+                // asked.
                 let asking = row.is_some_and(|row| {
                     row.demand == "question"
-                        && row.activity == "stopped"
+                        && row.turn.phase != crate::model::TurnPhase::Working
                         && !row.blocked
                         && !matches!(
                             row.ask_subject,
                             Some(crate::model::AskSubject::InputUnconfirmed { .. })
                         )
                 });
-                // A mission worker waiting on its pull request's CI, review
-                // or merge is not quiet (PRD mission-node-simple D-06, B22).
-                let waits = observation.is_some() && self.mission_worker_waits(&watch.target);
+                // Resting: on work in progress that will move it on: its row's
+                // proven wait (children, subagents, a background task, its
+                // pull request's checks, a reply being made,
+                // `docs/status-model.md`), or, for a mission worker, its node
+                // waiting on someone else (CI, a review, the merge, a decision;
+                // PRD mission-node-simple D-06), which no row carries. A target
+                // that asks never rests (`watch::Reading::resting`).
+                let rests = observation.is_some()
+                    && (row.is_some_and(|row| {
+                        row.turn.phase == crate::model::TurnPhase::Waiting
+                            || row.wait == Some(crate::model::AgentWait::Checks)
+                    }) || self.mission_worker_waits(&watch.target));
                 crate::delivery::worker::WatchWork {
                     id: watch.id.clone(),
                     observation,
@@ -3102,9 +3172,8 @@ impl Runtime {
                     status_changed_at_unix_ms: watch.status_changed_at_unix_ms,
                     source,
                     folder,
-                    inactivity_ms: None,
                     asking,
-                    waits,
+                    rests,
                 }
             })
             .collect()
@@ -3189,7 +3258,7 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// The node link of the device a spawn names with `--machine`, with the
+    /// The node link of the device a spawn names with `--device`, with the
     /// engine that starts the agent there (its definitions say what the
     /// agent's program is called on that machine), or why it cannot take the
     /// spawn: a refusal code the caller can branch on, with the ids it could
@@ -3449,6 +3518,45 @@ pub(crate) mod tests {
         runtime.snapshot.navigator.agents = crate::sidebar::project_agents(payload).agents;
     }
 
+    /// The agent rows `device` shows, as its connected session carries them,
+    /// or this machine's with no device.
+    pub(crate) fn show_rows(
+        runtime: &mut Runtime,
+        device: Option<&str>,
+        rows: Vec<crate::model::SidebarAgentSnapshot>,
+    ) {
+        let Some(device) = device else {
+            runtime.snapshot.navigator.agents = rows;
+            return;
+        };
+        runtime.snapshot.status.remote = vec![crate::model::RemoteStatusSnapshot {
+            target_id: device.into(),
+            state: "connected".into(),
+            message: None,
+            session: Some(crate::model::RemoteSessionSnapshot {
+                workspaces: Vec::new(),
+                agents: rows,
+                active_tab_ids: Default::default(),
+                focused_workspace_id: None,
+                focused_checkout_id: None,
+                focused_tab_id: None,
+                focused_pane_id: None,
+                pane_layouts: Vec::new(),
+                pane_hook_tokens: Default::default(),
+                issue_tokens: Default::default(),
+                issue_links: Default::default(),
+            }),
+            files: crate::model::RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            unreachable_since_unix_ms: None,
+        }];
+    }
+
+    /// The agent the delivery observation of `pane` names.
+    pub(crate) fn observed_actor(runtime: &Runtime, pane: &str) -> Actor {
+        runtime.delivery_observations[pane].actor.clone()
+    }
+
     /// Lays on the row of `pane` the core's question about a brief it typed
     /// and the agent did not confirm, as a doorbell pass does
     /// (`Runtime::publish_input_asks`).
@@ -3505,7 +3613,7 @@ pub(crate) mod tests {
         observation.status_changed_at_unix_ms = 0;
         observation.last_input_at_unix_ms = 0;
         observation.last_submit_at_unix_ms = 0;
-        observation.entered_working_at_unix_ms = 0;
+        observation.turn_started(0);
         let observation = observation.clone();
         runtime.live = Some(crate::live::LiveContext {
             socket_path: fake.scope(),
@@ -3560,11 +3668,11 @@ pub(crate) mod tests {
     /// the engine, with no key typed since.
     pub(crate) fn observe_working_since(runtime: &mut Runtime, pane: &str, since: u64) {
         let observation = runtime.delivery_observations.get_mut(pane).unwrap();
-        observation.entered_working_at_unix_ms = since;
         observation.status_changed_at_unix_ms = since;
         observation.last_input_at_unix_ms = since - 1;
         observation.last_submit_at_unix_ms = since - 1;
         observation.engine("working");
+        observation.turn_started(since);
     }
 
     /// The pane as the core observes it after a turn a prompt hook of its
@@ -3575,7 +3683,8 @@ pub(crate) mod tests {
         observation.last_input_at_unix_ms = hook - 1;
         observation.last_submit_at_unix_ms = hook;
         observation.hook_submit_at_unix_ms = hook;
-        observation.entered_working_at_unix_ms = hook + 1;
+        observation.turn_started(hook + 1);
+        observation.turn_moved(hook + 2);
         observation.status_changed_at_unix_ms = hook + 2;
     }
 
@@ -3594,6 +3703,7 @@ pub(crate) mod tests {
         let observation = runtime.delivery_observations.get_mut(pane).unwrap();
         observation.status_changed_at_unix_ms = at;
         observation.engine("idle");
+        observation.turn_moved(at);
     }
 
     /// A prompt hook of the pane's own session reaching the core now.
@@ -3645,17 +3755,17 @@ pub(crate) mod tests {
             "state_change_seq": observation.state_change_seq,
         }))
         .unwrap();
-        agent.hook = Some(hook);
+        agent.hook = Some(hook).into();
         let turn = (
             observation.raw_pane_id.clone(),
             observation.state_change_seq,
-            crate::agent_state::turn_projection(&agent),
+            crate::agent_state::agent_turn::AgentTurn::unkept(&agent),
         );
         let node = runtime.node.clone();
         let pass = ObservedPass(observation_generation);
         runtime.lay_delivery_turns(node.as_str(), pass, [turn]);
         let observation = runtime.delivery_observations.get_mut(pane).unwrap();
-        observation.projected.as_mut().unwrap().changed_at_unix_ms = Some(at);
+        observation.turn_moved(at);
     }
 
     /// What the recipient's session read says, as a doorbell test sets it:
@@ -3682,9 +3792,10 @@ pub(crate) mod tests {
                 "state_change_seq": self.state_change_seq,
             }))
             .unwrap();
-            agent.hook = hook;
+            agent.hook = hook.into();
             agent.facts = wait.map(|wait| crate::request_view::RowFacts {
-                awaiting_operator: matches!(wait, Waiting::Question | Waiting::PlanApproval),
+                record: crate::agent_state::agent_turn::Record::default()
+                    .awaiting_operator(matches!(wait, Waiting::Question | Waiting::PlanApproval)),
                 user_turn: (wait == Waiting::Question).then_some(
                     hide_session::turns::UserTurnFact {
                         kind: hide_session::turns::UserTurnKind::Question,
@@ -3693,14 +3804,47 @@ pub(crate) mod tests {
                 ),
                 ..Default::default()
             });
-            let turn = crate::agent_state::turn_projection(&agent);
+            let turn = crate::agent_state::agent_turn::AgentTurn::unkept(&agent);
+            // The turn's clocks are the pass's to keep: a test sets them
+            // (`turn_started`, `turn_moved`) and a new lay keeps them.
+            let kept = self.projected;
             self.projected = Some(ProjectedTurn {
                 seq: self.state_change_seq,
-                turn,
+                turn: turn.projection,
+                phase: turn.shown.phase,
                 generation: self.observed_generation,
-                changed_at_unix_ms: None,
+                started_at_unix_ms: kept.and_then(|kept| kept.started_at_unix_ms),
+                took_input_at_unix_ms: kept.and_then(|kept| kept.took_input_at_unix_ms),
+                rested_at_unix_ms: kept.and_then(|kept| kept.rested_at_unix_ms),
             });
             self
+        }
+
+        /// The pane's turn began at `at`.
+        pub(crate) fn turn_started(&mut self, at: u64) {
+            if self.projected.is_none() {
+                *self = self.clone().laid(None, None);
+            }
+            if let Some(projected) = self.projected.as_mut() {
+                projected.started_at_unix_ms = Some(at);
+                projected.took_input_at_unix_ms = Some(at);
+            }
+        }
+
+        /// The pane's turn moved at `at`: it began, if it works, else it
+        /// rested.
+        pub(crate) fn turn_moved(&mut self, at: u64) {
+            if self.projected.is_none() {
+                *self = self.clone().laid(None, None);
+            }
+            if let Some(projected) = self.projected.as_mut() {
+                if projected.working() {
+                    projected.started_at_unix_ms = Some(at);
+                    projected.took_input_at_unix_ms = Some(at);
+                } else {
+                    projected.rested_at_unix_ms = Some(at);
+                }
+            }
         }
 
         /// The engine reports `status` and the ingest lays the turn again.
@@ -3723,12 +3867,15 @@ pub(crate) mod tests {
         let read = (
             observation.last_input_at_unix_ms,
             observation.last_submit_at_unix_ms,
-            observation.entered_working_at_unix_ms,
+            observation.took_input_at(),
         );
         if reset {
             observation.last_input_at_unix_ms = 0;
             observation.last_submit_at_unix_ms = 0;
-            observation.entered_working_at_unix_ms = 0;
+            if let Some(projected) = observation.projected.as_mut() {
+                projected.started_at_unix_ms = None;
+                projected.took_input_at_unix_ms = None;
+            }
         }
         read
     }
@@ -3967,7 +4114,7 @@ pub(crate) mod tests {
         observation.last_input_at_unix_ms = long_ago;
         observation.last_submit_at_unix_ms = long_ago;
         observation.status_changed_at_unix_ms = long_ago;
-        observation.entered_working_at_unix_ms = long_ago;
+        observation.turn_started(long_ago);
         let judge = |runtime: &Runtime, now: u64| {
             crate::delivery::doorbell::judge(
                 &runtime.delivery_observations["recipient"],
@@ -4037,26 +4184,6 @@ pub(crate) mod tests {
             .unwrap(),
         );
         assert_eq!(written(&mut guard), (true, false, false));
-    }
-
-    #[test]
-    fn entering_work_is_stamped_once_and_staying_in_it_or_leaving_it_is_not() {
-        let root = tempfile::tempdir().unwrap();
-        let (runtime, _, _, _) = fixture(root.path());
-        let mut guard = runtime.lock().unwrap();
-        observe_recipient_status(&mut guard, "idle", 2);
-        clocks(&mut guard, "recipient", true);
-        observe_recipient_status(&mut guard, "working", 3);
-        assert_eq!(written(&mut guard), (false, false, true));
-        observe_recipient_status(&mut guard, "working", 4);
-        assert_eq!(written(&mut guard), (false, false, false));
-        observe_recipient_status(&mut guard, "blocked", 5);
-        assert_eq!(written(&mut guard), (false, false, false));
-        // Answering the menu puts the agent back to work: a new entry.
-        observe_recipient_status(&mut guard, "working", 6);
-        assert_eq!(written(&mut guard), (false, false, true));
-        observe_recipient_status(&mut guard, "idle", 7);
-        assert_eq!(written(&mut guard), (false, false, false));
     }
 
     /// The overlay a label worker would publish for a Codex pane whose
@@ -4204,9 +4331,7 @@ pub(crate) mod tests {
             observation.last_submit_at_unix_ms = long_ago;
             observation.status_changed_at_unix_ms = long_ago;
             // The turn changed from the fixture's work with the engine's state.
-            if let Some(projected) = observation.projected.as_mut() {
-                projected.changed_at_unix_ms = Some(long_ago);
-            }
+            observation.turn_moved(long_ago);
             guard
                 .delivery_bell_verdict(&target.actor, WAITED, unix_milliseconds())
                 .err()
@@ -4558,20 +4683,21 @@ pub(crate) mod tests {
     }
 
     /// A child its spawn started and has not registered yet writes to
-    /// `parent` (with-hide/hide#2482). While the spawn is younger than the
-    /// time its caller waits for its answer, the child is told its
-    /// registration is under way, a refusal that passes; a spawn that old
-    /// with no child bound is not going to answer, so the child is no one,
-    /// as before. Neither records a letter.
+    /// `parent` (with-hide/hide#2482). While the start is going, here a
+    /// wait owing its registration, the child is told its registration is
+    /// under way, a refusal that passes; a start that failed with no child
+    /// bound is not going to answer, so the child is no one, as before.
+    /// Neither records a letter.
     #[test]
-    fn a_letter_to_parent_from_a_child_its_spawn_is_still_registering_is_refused_until_the_spawns_answer_time()
+    fn a_letter_to_parent_from_a_child_its_spawn_is_still_registering_is_refused_once_the_start_failed()
      {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _, target, path) = fixture(root.path());
         // The parent in `sender` started the agent in `recipient`, which the
-        // engine lists under the spawn's name, with a spawn reserved at
-        // `reserved_at`, its pane placed and its start typed, nothing bound.
-        let started = |reserved_at: u64| {
+        // engine lists under the spawn's name: its pane placed and its start
+        // typed, nothing bound, and a wait owing its registration while
+        // `going`.
+        let started = |going: bool| {
             use crate::coordination::{AgentRecord, Mutation, apply};
             let mut guard = runtime.lock().unwrap();
             let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
@@ -4631,21 +4757,40 @@ pub(crate) mod tests {
                     profile: None,
                 },
             };
-            let spawn = apply(&mut ledger, &parent, &reserve, reserved_at).unwrap()["id"]
+            let spawn = apply(&mut ledger, &parent, &reserve, 1).unwrap()["id"]
                 .as_str()
                 .unwrap()
                 .to_owned();
-            for step in [
-                Mutation::Place {
+            let mut steps = vec![
+                Mutation::Advance {
+                    seed_tab: None,
                     id: spawn.clone(),
-                    pane: "recipient".into(),
+                    path: Some("/checkouts/fixture.worktrees/topic".into()),
+                    made: true,
+                    pane: Some("recipient".into()),
+                    terminal: Some("terminal-recipient".into()),
+                    shell: None,
+                    child: None,
                 },
                 Mutation::Typed {
-                    id: spawn,
+                    id: spawn.clone(),
                     profile: None,
                 },
-            ] {
-                apply(&mut ledger, &parent, &step, reserved_at).unwrap();
+            ];
+            if going {
+                steps.push(Mutation::AwaitIdentity {
+                    wait: crate::coordination::identity_wait::IdentityWait {
+                        id: String::new(),
+                        machine: crate::node::TEST_NODE.into(),
+                        pane: "recipient".into(),
+                        name: "recipient".into(),
+                        kind: "codex".into(),
+                        owed: crate::coordination::identity_wait::Owed::Spawn { spawn },
+                    },
+                });
+            }
+            for step in steps {
+                apply(&mut ledger, &parent, &step, 1).unwrap();
             }
             ledger.validate().unwrap();
             crate::delivery::store::save(&path, &ledger).unwrap();
@@ -4669,11 +4814,9 @@ pub(crate) mod tests {
             )?;
             prepared.run(Duration::from_secs(5))
         };
-        let answer_time = crate::coordination::SPAWN_ANSWER_WAIT.as_millis() as u64;
-        let now = unix_milliseconds();
-        started(now - answer_time + 10_000);
+        started(true);
         assert_eq!(send().err().as_deref(), Some("participant_registering"));
-        started(now - answer_time - 1);
+        started(false);
         assert_eq!(send().err().as_deref(), Some("participant_unavailable"));
         drop(worker);
         assert!(
@@ -4872,7 +5015,7 @@ pub(crate) mod tests {
             .delivery_observations
             .get_mut("recipient")
             .unwrap()
-            .status = "working".into();
+            .engine("working");
         guard
             .prepare_delivery(
                 crate::node::TEST_NODE,
@@ -6451,7 +6594,7 @@ pub(crate) mod tests {
                 let observation = guard.delivery_observations.get_mut("recipient").unwrap();
                 observation.last_input_at_unix_ms = 0;
                 observation.last_submit_at_unix_ms = 0;
-                observation.entered_working_at_unix_ms = 0;
+                observation.turn_started(0);
                 guard.note_delivery_key_at("recipient", unix_milliseconds());
             }
             assert_eq!(verdict_for_recipient(&runtime), Err(Hold::Draft));
@@ -6495,7 +6638,7 @@ pub(crate) mod tests {
             let observation = guard.delivery_observations.get_mut("recipient").unwrap();
             observation.last_input_at_unix_ms = 0;
             observation.last_submit_at_unix_ms = 0;
-            observation.entered_working_at_unix_ms = 0;
+            observation.turn_started(0);
             guard.note_delivery_key_at("recipient", unix_milliseconds());
         }
         let working: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
@@ -6674,7 +6817,7 @@ pub(crate) mod tests {
         observation.status_changed_at_unix_ms = 0;
         observation.last_input_at_unix_ms = 1;
         observation.last_submit_at_unix_ms = 0;
-        observation.entered_working_at_unix_ms = 0;
+        observation.turn_started(0);
         observation.released_input_at_unix_ms = 0;
         assert!(observation.unsent_draft());
         let actor = observation.actor.clone();

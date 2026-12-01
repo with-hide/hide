@@ -1,4 +1,4 @@
-//! `hide agent catalog [--machine <device>]` (PRD software-factory-conductor
+//! `hide agent catalog [--device <device>]` (PRD software-factory-conductor
 //! D-35, B10): the agents a machine has, the models each offers and the
 //! efforts each takes, for any agent that chooses who to start. It reads
 //! what the core already holds, the machine's install kit report and Hide
@@ -125,7 +125,7 @@ impl Runtime {
                 // lands names the models.
                 "models_read_pending": pending,
                 "items": items,
-                "candidates": self.candidate_items(),
+                "candidates": self.candidate_items(machine),
             }));
         };
         for item in &mut items {
@@ -179,7 +179,7 @@ impl Runtime {
             "installed_known": kit.is_some(),
             "models_read_pending": pending,
             "items": items,
-            "candidates": self.candidate_items(),
+            "candidates": self.candidate_items(machine),
             // Each of the operator's files left out, with why in one line.
             "definitions_rejected": definitions
                 .catalog

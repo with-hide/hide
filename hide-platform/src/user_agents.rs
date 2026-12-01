@@ -359,6 +359,16 @@ pub struct LoginAgent<'a> {
     /// Where its standard output and error go; a Task Scheduler task keeps
     /// none, and its program writes its own log.
     pub log: &'a Path,
+    /// The line the system's own list of the account's agents shows for it
+    /// beside its label: a systemd unit's `Description=` and a task's
+    /// `Description`. Read by people only: nothing matches or parses it.
+    pub description: &'a str,
+    /// The bundle identifier of the app the agent belongs to, which macOS
+    /// lists it under in Login Items (`AssociatedBundleIdentifiers`); an
+    /// agent that names none, or names an app that is not installed, is
+    /// listed under the name of whoever signed its program. systemd and
+    /// Task Scheduler keep no such tie and write nothing of it.
+    pub app: &'a str,
 }
 
 /// The account's home from the user database, independent of HOME overrides.

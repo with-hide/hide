@@ -553,21 +553,19 @@ pub(crate) struct WatchWork {
     pub id: String,
     pub observation: Option<Observation>,
     pub gone: bool,
-    pub status: String,
+    pub status: crate::agent_state::agent_turn::Screen,
     pub state_change_seq: Option<u64>,
     pub status_changed_at_unix_ms: u64,
     pub source: ActivitySource,
     /// The folder the target runs in on its machine, or the one its sleeping
     /// or archived session would open again.
     pub folder: Option<String>,
-    /// The observer's own inactivity window, when it set one.
-    pub inactivity_ms: Option<u64>,
-    /// The target's own row says it stopped on a question.
+    /// The target's own row says it stopped on a question of its own.
     pub asking: bool,
-    /// The target is a mission worker waiting on its pull request's CI,
-    /// review or merge (PRD mission-node-simple D-06): it reads as active
-    /// now, so its quiet is counted from when the wait ends.
-    pub waits: bool,
+    /// The target rests on work in progress (`Runtime::delivery_watch_work`):
+    /// unless it asks, no warning is due while it rests, and its quiet counts
+    /// from the rest's end (`watch::tick`).
+    pub rests: bool,
 }
 
 /// The node whose files hold a watched session's conversation, through its
@@ -579,16 +577,6 @@ pub(crate) struct ActivitySource {
 }
 
 fn read_activity(work: WatchWork) -> watch::Reading {
-    let waits = work.waits;
-    let mut reading = read_session_activity(work);
-    if waits && reading.status_available && !reading.gone {
-        reading.session_modified_at_unix_ms = Some(now());
-        reading.failure = None;
-    }
-    reading
-}
-
-fn read_session_activity(work: WatchWork) -> watch::Reading {
     let mut reading = watch::Reading {
         id: work.id,
         status: work.status,
@@ -596,11 +584,11 @@ fn read_session_activity(work: WatchWork) -> watch::Reading {
         state_change_seq: work.state_change_seq,
         engine: None,
         status_changed_at_unix_ms: work.status_changed_at_unix_ms,
-        session_modified_at_unix_ms: None,
+        session: None,
         failure: None,
         gone: work.gone,
-        inactivity_ms: work.inactivity_ms,
         asking: work.asking,
+        rests: work.rests,
     };
     if work.gone {
         return reading;
@@ -639,7 +627,7 @@ fn read_session_activity(work: WatchWork) -> watch::Reading {
         })
     })();
     match result {
-        Ok(activity) => reading.session_modified_at_unix_ms = Some(activity.modified_at_unix_ms),
+        Ok(activity) => reading.session = Some(activity),
         Err(code) => {
             reading.failure = Some(code.into());
             reading.gone = folder_gone(&reading.id, work.folder, work.source.link.as_deref());
@@ -1201,7 +1189,7 @@ fn apply(
                 .iter_mut()
                 .find(|stored| stored.id == watch.id)
                 .ok_or("watch_unavailable")?;
-            if stored.last_status == "unknown" {
+            if !crate::agent_state::agent_turn::screen_known(&stored.last_status) {
                 stored.last_status = target.status.clone();
                 stored.last_state_change_seq = target.state_change_seq;
                 stored.last_engine = target.engine.clone();
@@ -1255,9 +1243,7 @@ fn apply(
             // not yet laid for the engine's current state hands nothing over.
             let working_since = observed
                 .projected_turn()
-                .filter(|projected| {
-                    projected.turn.activity == crate::agent_state::AgentActivity::Working
-                })
+                .filter(|projected| projected.working())
                 .map(|projected| projected.working_since(observed));
             let intake = mailbox::gap_pull(
                 ledger,
@@ -1291,7 +1277,7 @@ fn apply(
             let closed = matches!(command, Command::Send { .. })
                 && target
                     .as_ref()
-                    .is_some_and(|target| target.status == "closed");
+                    .is_some_and(|target| target.status.is_closed());
             match value["id"].as_str() {
                 Some(id) if closed && ledger.end_letter(id, now) => ledger
                     .letters
@@ -2007,7 +1993,9 @@ fn answer_waits_ended<'a>(
 mod tests {
     use super::*;
     use crate::delivery::store;
-    use crate::runtime::delivery::tests::{authority, fixture, show_agents};
+    use crate::runtime::delivery::tests::{
+        authority, fixture, observed_actor, show_agents, show_rows,
+    };
     use crate::sidebar::SessionSnapshotPayload;
 
     struct ActivityPeer(std::sync::atomic::AtomicU64);
@@ -2032,7 +2020,7 @@ mod tests {
             ));
             assert_eq!(timeout, Duration::from_secs(5));
             let sample = self.0.fetch_add(100, Ordering::Relaxed) + 100;
-            Ok(json!({"modified_at_unix_ms":sample,"bytes":10}).into())
+            Ok(json!({"modified_at_unix_ms":sample,"bytes":sample}).into())
         }
     }
 
@@ -2069,7 +2057,6 @@ mod tests {
             status_changed_at_unix_ms: 1,
             last_input_at_unix_ms: 0,
             last_submit_at_unix_ms: 0,
-            entered_working_at_unix_ms: 0,
             released_input_at_unix_ms: 0,
             input_generation: 0,
             pane_send_generation: None,
@@ -2107,9 +2094,8 @@ mod tests {
                         link: Some(channel.clone()),
                     },
                     folder: None,
-                    inactivity_ms: None,
                     asking: false,
-                    waits: false,
+                    rests: false,
                 })
                 .collect();
             let readings: Vec<_> = group_targets(work)
@@ -2122,7 +2108,7 @@ mod tests {
                 ledger
                     .watches
                     .iter()
-                    .all(|watch| watch.last_activity_at_unix_ms == expected)
+                    .all(|watch| watch.last_write_mark == Some(expected))
             );
             assert_eq!(peer.0.load(Ordering::Relaxed), expected);
         }
@@ -2170,7 +2156,7 @@ mod tests {
             let sample = read_activity(work.into_iter().next().unwrap());
             assert_eq!(sample.failure.as_deref(), Some("projection_unavailable"));
             assert!(!sample.status_available);
-            assert_eq!(sample.session_modified_at_unix_ms, None);
+            assert_eq!(sample.session, None);
             watch::tick(&mut ledger, &[sample], 100).unwrap();
             let after = &ledger.watches[0];
             assert_eq!(after.target, before.target);
@@ -2213,9 +2199,13 @@ mod tests {
         let sample = read_activity(work.into_iter().next().unwrap());
         assert!(sample.status_available);
         assert_eq!(sample.failure, None);
-        let activity = sample.session_modified_at_unix_ms.unwrap();
+        let activity = sample.session.as_ref().unwrap().modified_at_unix_ms;
         watch::tick(&mut ledger, &[sample], activity).unwrap();
-        assert_eq!(ledger.watches[0].last_activity_at_unix_ms, activity);
+        // The watch's first look is where the session stands, not activity.
+        assert_eq!(
+            ledger.watches[0].last_write_mark,
+            Some(std::fs::metadata(&path).unwrap().len())
+        );
         assert_eq!(ledger.watches[0].target, observed.actor);
 
         for present in [true, false] {
@@ -2352,7 +2342,8 @@ mod tests {
                 .iter()
                 .filter(|watch| watch.warning_count > 0)
                 .filter_map(|watch| {
-                    let line = watch::warning_line(watch, watch.first_warning_at_unix_ms?);
+                    watch.first_warning_at_unix_ms?;
+                    let line = watch::warning_line(watch);
                     line.lines().next().map(str::to_owned)
                 })
                 .collect();
@@ -2370,6 +2361,258 @@ mod tests {
                     lines.is_empty(),
                     "{status}, question {question}, laid {laid_input}"
                 ),
+            }
+        }
+    }
+
+    /// docs/delivery.md, Watch activity and completion: the child's row is
+    /// the one reading of rest, for a pane of this machine and of a
+    /// connected device alike. A child whose session proves a background
+    /// task still running (the projection's own `wait`, from its row facts)
+    /// and asks nothing rests, and its parent hears nothing past the full
+    /// window while it does; once the wait ends its quiet counts from the
+    /// rest's last tick.
+    #[test]
+    fn a_child_resting_on_its_rows_wait_is_not_told_quiet_while_it_rests() {
+        for device in [None, Some("device")] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, parent, observed, _) = fixture(root.path());
+            let pane = match device {
+                Some(device) => crate::address::scoped_pane_id(device, "recipient"),
+                None => "recipient".to_owned(),
+            };
+            let agents = |pane: &str| {
+                json!({"agents":[
+                    {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                    {"id":"recipient","pane_id":pane,"agent":"codex","agent_status":"idle","state_change_seq":2,
+                     "lineage_session":"recipient-session","tokens":{}},
+                ]})
+            };
+            let payload: SessionSnapshotPayload =
+                crate::sidebar::owned_label_fixture(agents("recipient")).unwrap();
+            let target = {
+                let mut guard = runtime.lock().unwrap();
+                match device {
+                    Some(device) => {
+                        guard.observe_delivery_laid(device, &payload, Some("fixture-device"), None);
+                        observed_actor(&guard, &pane)
+                    }
+                    None => observed.actor.clone(),
+                }
+            };
+            let mut ledger = Ledger::default();
+            watch::start(&mut ledger, &parent, &target, 1).unwrap();
+            // The rows as the projection draws them, the background task
+            // proven by the session read (`RowFacts::wake_devices`).
+            let sample = |ledger: &Ledger, background: u32| {
+                let mut rows = crate::sidebar::project_agents(
+                    crate::sidebar::owned_label_fixture(agents(&pane)).unwrap(),
+                )
+                .agents;
+                for row in &mut rows {
+                    if row.pane_id == pane {
+                        row.row_facts = Some(crate::request_view::RowFacts {
+                            record: crate::agent_state::agent_turn::Record::default()
+                                .wake(background, 0, false),
+                            ..Default::default()
+                        });
+                    }
+                }
+                crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+                let mut guard = runtime.lock().unwrap();
+                guard.publish_delivery(Arc::new(ledger.clone()), false);
+                guard.observe_delivery_laid(
+                    device.unwrap_or(crate::node::TEST_NODE),
+                    &payload,
+                    device.map(|_| "fixture-device"),
+                    None,
+                );
+                show_rows(&mut guard, device, rows);
+                let work = guard.delivery_watch_work().into_iter().next().unwrap();
+                drop(guard);
+                assert!(!work.asking, "{device:?}");
+                read_activity(work)
+            };
+            let resting = sample(&ledger, 1);
+            assert!(
+                resting.rests,
+                "{device:?}: a proven background task is a rest"
+            );
+            let stopped = resting.status_changed_at_unix_ms;
+            let rested = stopped + 2 * crate::delivery::INACTIVITY_MS;
+            watch::tick(&mut ledger, &[resting], rested).unwrap();
+            assert_eq!(
+                ledger.watches[0].warning_count, 0,
+                "{device:?}: no warning while it rests"
+            );
+            let ended = sample(&ledger, 0);
+            assert!(!ended.rests, "{device:?}");
+            watch::tick(
+                &mut ledger,
+                std::slice::from_ref(&ended),
+                rested + crate::delivery::INACTIVITY_MS - 1,
+            )
+            .unwrap();
+            assert_eq!(ledger.watches[0].warning_count, 0, "{device:?}");
+            watch::tick(
+                &mut ledger,
+                &[ended],
+                rested + crate::delivery::INACTIVITY_MS,
+            )
+            .unwrap();
+            assert_eq!(
+                ledger.watches[0].warning_count, 1,
+                "{device:?}: quiet counts from the rest's end"
+            );
+        }
+    }
+
+    /// docs/delivery.md, Watch activity and completion, and
+    /// docs/status-model/questions.md: a child that asks its parent in prose,
+    /// with no question tool, is read only by Hide AI. When Hide AI judges
+    /// the turn a question and lists a new ask quoted from the answer but
+    /// leaves the line empty, the parent is told once, one tick after the
+    /// stop. Every other stop is told once as quiet after the full window and
+    /// never as a question: a closing courtesy line Hide AI judged a question
+    /// with no ask and no line, a turn whose judgment failed (its end none,
+    /// never done: Hide AI's answer refused), and a turn Hide AI judged done
+    /// although it listed a new ask for the parent. The same for a pane of
+    /// this machine and of a connected device.
+    #[test]
+    fn a_childs_written_question_reaches_its_parent_once_with_an_empty_line_and_a_courtesy_line_does_not()
+     {
+        use crate::labels::analysis::LabelEnd;
+        const ASKED: &str = "Should the next change go on main or dev?";
+        let asks = json!({"goal": "다음 변경 준비", "goal_update": "replace", "line": "",
+            "end": "question", "work": {"missed": [{"kind": "ask",
+                "text": "Whether the next change goes on main or dev", "same_as": null,
+                "quote": ASKED, "ask_type": "decision", "addressed_to": "parent"}],
+                "resolved": []}});
+        let courtesy = json!({"goal": "다음 변경 준비", "goal_update": "replace", "line": "",
+            "end": "question", "work": {"missed": [], "resolved": []}});
+        // Refused by the parser: the turn stays unjudged.
+        let failed = json!({"goal": 3});
+        let mut done_with_ask = asks.clone();
+        done_with_ask["end"] = json!("done");
+        for device in [None, Some("device")] {
+            for (answer, provider, told, end) in [
+                (ASKED, &asks, true, Some(LabelEnd::Question)),
+                (
+                    "The split is committed. Anything else?",
+                    &courtesy,
+                    false,
+                    Some(LabelEnd::Done),
+                ),
+                (ASKED, &failed, false, None),
+                (ASKED, &done_with_ask, false, Some(LabelEnd::Done)),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (runtime, parent, observed, _) = fixture(root.path());
+                let pane = match device {
+                    Some(device) => crate::address::scoped_pane_id(device, "recipient"),
+                    None => "recipient".to_owned(),
+                };
+                let agents = |pane: &str| {
+                    json!({"agents":[
+                        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                        {"id":"recipient","pane_id":pane,"agent":"claude","agent_status":"idle","state_change_seq":2,
+                         "lineage_session":"recipient-session","tokens":{}},
+                    ]})
+                };
+                let payload: SessionSnapshotPayload =
+                    crate::sidebar::owned_label_fixture(agents("recipient")).unwrap();
+                let target = {
+                    let mut guard = runtime.lock().unwrap();
+                    match device {
+                        Some(device) => {
+                            guard.observe_delivery_laid(
+                                device,
+                                &payload,
+                                Some("fixture-device"),
+                                None,
+                            );
+                            observed_actor(&guard, &pane)
+                        }
+                        None => observed.actor.clone(),
+                    }
+                };
+                let mut ledger = Ledger::default();
+                watch::start(&mut ledger, &parent, &target, 1).unwrap();
+                // The child's row as the label worker makes it from Hide AI's
+                // raw answer for the turn, the sender's as the engine sends it.
+                // The rule names no agent: the label harness writes a Claude
+                // Code session, asked in prose with no question tool, so
+                // only the label can read it.
+                let mut rows = crate::sidebar::project_agents(
+                    crate::sidebar::owned_label_fixture(agents(&pane)).unwrap(),
+                )
+                .agents;
+                rows.retain(|row| row.pane_id != pane);
+                rows.push(crate::labels::tests::labeled_row(
+                    json!({"id": "recipient", "pane_id": pane, "agent": "claude",
+                           "agent_status": "idle", "state_change_seq": 2,
+                           "lineage_session": "recipient-session"}),
+                    &[
+                        ("user", "[letter] 다음 변경을 시작해 줘"),
+                        ("assistant", answer),
+                    ],
+                    provider.clone(),
+                ));
+                crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+                let child = rows.iter().find(|row| row.pane_id == pane).unwrap();
+                assert_eq!(
+                    (
+                        child.demand == "question",
+                        child.row_facts.as_ref().and_then(|facts| facts.end)
+                    ),
+                    (told, end),
+                    "{device:?}, {provider}"
+                );
+                let mut guard = runtime.lock().unwrap();
+                guard.publish_delivery(Arc::new(ledger.clone()), false);
+                guard.observe_delivery_laid(
+                    device.unwrap_or(crate::node::TEST_NODE),
+                    &payload,
+                    device.map(|_| "fixture-device"),
+                    None,
+                );
+                show_rows(&mut guard, device, rows);
+                let work = guard.delivery_watch_work().into_iter().next().unwrap();
+                drop(guard);
+                let sample = read_activity(work);
+                let stopped = sample.status_changed_at_unix_ms;
+                // Two ticks past the question's window: told on the first,
+                // never again on the next.
+                for at in [1, 2] {
+                    watch::tick(
+                        &mut ledger,
+                        std::slice::from_ref(&sample),
+                        stopped + at * crate::delivery::QUESTION_WINDOW_MS,
+                    )
+                    .unwrap();
+                }
+                assert_eq!(
+                    ledger.watches[0].warning_count,
+                    u8::from(told),
+                    "{device:?}, {provider}"
+                );
+                if !told {
+                    // Any other stop is told as quiet once its full window
+                    // passes, and once.
+                    let quiet = stopped + crate::delivery::INACTIVITY_MS;
+                    for at in [quiet, quiet + crate::delivery::QUESTION_WINDOW_MS] {
+                        watch::tick(&mut ledger, std::slice::from_ref(&sample), at).unwrap();
+                    }
+                    assert_eq!(ledger.watches[0].warning_count, 1, "{device:?}, {provider}");
+                }
+                let line = watch::warning_line(&ledger.watches[0]);
+                let first = if told {
+                    "Stopped with a question"
+                } else {
+                    "No activity for 20 minutes"
+                };
+                assert!(line.starts_with(first), "{device:?}, {provider}: {line}");
+                assert!(ledger.letters.is_empty(), "no warning is a letter");
             }
         }
     }
@@ -2825,16 +3068,16 @@ mod tests {
     fn failed_read(id: &str) -> watch::Reading {
         watch::Reading {
             id: id.into(),
-            status: String::new(),
+            status: Default::default(),
             status_available: false,
             state_change_seq: None,
             engine: None,
             status_changed_at_unix_ms: 0,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: Some("projection_unavailable".into()),
             gone: false,
-            inactivity_ms: None,
             asking: false,
+            rests: false,
         }
     }
 

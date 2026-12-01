@@ -5,10 +5,10 @@
 // 이름 바꾸기, 연결 정보 and 연결 해제), 폰 연결 방식 folds the relay's state
 // and the advanced Tailscale choice into one row, and a way that is down or
 // refused says why in one line over the rows, only then. A phone pairs only
-// from Add device › 폰, which opens the QR window here. A screen another
-// machine shows of this one lists the phones with 연결 해제 alone (PRD
-// device-connect-iroh D-53, D-70). Every value is the daemon's `mobile`
-// frame; every control sends one `mobile_*` event.
+// from Add device, which opens the QR window here. A paired machine's view
+// of this one draws the same group (PRD device-connect-iroh D-70, D-76).
+// Every value is the daemon's `mobile` frame; every control sends one
+// `mobile_*` event.
 
 import { AlertTriangleIcon, ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, MoreHorizontalIcon } from "lucide-react";
 import qrcode from "qrcode-generator";
@@ -29,11 +29,12 @@ import { useShellStore } from "../store";
 import { RenameDevice } from "./RenameDevice";
 
 /**
- * The phone group. `own`: this machine's own window, the only one that
- * turns phones on, chooses their way and pairs one; `pairing`: the QR
- * window is open, which the Devices tab opens from Add device › 폰.
+ * The phone group, the same on this machine's own window and on a paired
+ * machine's view of it, either of which turns phones on, chooses their way,
+ * pairs, renames and removes one (D-70, D-76). `pairing`: the QR window is
+ * open, which the Devices tab opens from Add device.
  */
-export function PhoneGroup({ actions, own, pairing, onPairingClose }: { actions: Actions; own: boolean; pairing: boolean; onPairingClose: () => void }) {
+export function PhoneGroup({ actions, pairing, onPairingClose }: { actions: Actions; pairing: boolean; onPairingClose: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const mobile = useShellStore((s) => s.mobile);
@@ -61,17 +62,14 @@ export function PhoneGroup({ actions, own, pairing, onPairingClose }: { actions:
         data-device-section="phones"
         data-mobile-tab="true"
         data-mobile-exposure={mobile.exposure}
-        {...(own ? {} : { "data-mobile-remote": "true" })}
         data-mobile-phones={String(mobile.phones.length)}
-        action={own ? (
+        action={
           <label className="flex items-center gap-sm text-body text-subtle-foreground">
             {t("mobileSetup.enable")}
             <Switch checked={mobile.enabled} onCheckedChange={(next) => actions.setMobileEnabled(next)} aria-label={t("mobileSetup.enable")} data-mobile-switch="true" />
           </label>
-        ) : undefined}
+        }
       >
-        {/* Turning phones on and pairing one happen on the machine itself (PRD device-connect-iroh D-53, D-70). */}
-        {own ? null : <Row label={<Note data-mobile-remote-line="true">{t("mobileSetup.remoteScreen", { machine })}</Note>} />}
         {problem ? (
           <Row data-mobile-problem={mobile.method} label={<Note tone="warn">{problem.text}</Note>}>
             {problem.action === "update" ? (
@@ -82,21 +80,19 @@ export function PhoneGroup({ actions, own, pairing, onPairingClose }: { actions:
           </Row>
         ) : null}
         {mobile.phones.map((row) => (
-          <PhoneRowView key={row.id} phone={row} now={mobile.now_ms} own={own} language={language} onRename={setRenaming} onDetails={setDetails} onRevoke={setRevoking} />
+          <PhoneRowView key={row.id} phone={row} now={mobile.now_ms} language={language} onRename={setRenaming} onDetails={setDetails} onRevoke={setRevoking} />
         ))}
-        {mobile.phones.length === 0 ? <Row data-mobile-empty="true" label={<Note>{t(own ? "mobileSetup.empty" : "mobileSetup.emptyRemote")}</Note>} /> : null}
-        {own ? (
-          <RowButton className="gap-md px-md py-sm text-subhead" onClick={() => setMethod(true)} data-mobile-method-open={mobile.method}>
-            <span className="min-w-0 flex-1 text-foreground">{t("mobileSetup.method")}</span>
-            <span className="min-w-0 truncate text-body text-muted-foreground">{t(mobile.method === "relay" ? "mobileSetup.methodRelay" : "mobileSetup.methodTailscale")}</span>
-            <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
-          </RowButton>
-        ) : null}
+        {mobile.phones.length === 0 ? <Row data-mobile-empty="true" label={<Note>{t("mobileSetup.empty")}</Note>} /> : null}
+        <RowButton className="gap-md px-md py-sm text-subhead" onClick={() => setMethod(true)} data-mobile-method-open={mobile.method}>
+          <span className="min-w-0 flex-1 text-foreground">{t("mobileSetup.method")}</span>
+          <span className="min-w-0 truncate text-body text-muted-foreground">{t(mobile.method === "relay" ? "mobileSetup.methodRelay" : "mobileSetup.methodTailscale")}</span>
+          <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
+        </RowButton>
       </Group>
-      {method && own ? <MethodDialog state={mobile} actions={actions} onClose={() => setMethod(false)} /> : null}
-      {pairing && own ? <PairDialog state={mobile} actions={actions} onClose={onPairingClose} /> : null}
+      {method ? <MethodDialog state={mobile} actions={actions} onClose={() => setMethod(false)} /> : null}
+      {pairing ? <PairDialog state={mobile} actions={actions} onClose={onPairingClose} /> : null}
       {shown ? <PhoneDetails phone={shown} state={mobile} language={language} onClose={() => setDetails(null)} /> : null}
-      {renamed && own ? (
+      {renamed ? (
         <RenameDevice
           id={renamed.id}
           current={renamed.name}
@@ -132,7 +128,7 @@ export function PhoneGroup({ actions, own, pairing, onPairingClose }: { actions:
  * the days until the seven-day revoke), one state, and ⋯. The pairing
  * record carries no system of its own, so none is shown (design 10).
  */
-function PhoneRowView({ phone, now, own, language, onRename, onDetails, onRevoke }: { phone: PhoneRow; now: number; own: boolean; language: ReturnType<typeof requireInterfaceLanguage>; onRename: (id: string) => void; onDetails: (id: string) => void; onRevoke: (id: string) => void }) {
+function PhoneRowView({ phone, now, language, onRename, onDetails, onRevoke }: { phone: PhoneRow; now: number; language: ReturnType<typeof requireInterfaceLanguage>; onRename: (id: string) => void; onDetails: (id: string) => void; onRevoke: (id: string) => void }) {
   const { t } = useInterfaceTranslation();
   // The daemon's clock decides "just now" and the revoke date; this only adds the time since its frame.
   const line = phoneLine(phone, now + useSinceFrame(phone, 30_000, true), t, language);
@@ -156,14 +152,9 @@ function PhoneRowView({ phone, now, own, language, onRename, onDetails, onRevoke
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" data-mobile-phone-menu-content={phone.id}>
-          {/* A screen another machine shows of this one removes a phone and nothing else (D-53, D-70). */}
-          {own ? (
-            <>
-              <DropdownMenuItem onSelect={() => onRename(phone.id)} data-mobile-rename={phone.id}>{t("devices.renameMenu")}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onDetails(phone.id)} data-mobile-details={phone.id}>{t("devices.detailsMenu")}</DropdownMenuItem>
-              <DropdownMenuSeparator />
-            </>
-          ) : null}
+          <DropdownMenuItem onSelect={() => onRename(phone.id)} data-mobile-rename={phone.id}>{t("devices.renameMenu")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onDetails(phone.id)} data-mobile-details={phone.id}>{t("devices.detailsMenu")}</DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => onRevoke(phone.id)} data-mobile-revoke-menu={phone.id}>{t("mobileSetup.revokeMenu")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

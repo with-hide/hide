@@ -2748,11 +2748,19 @@ pub(crate) mod pi {
             transcript.confirmed.native_session_id.as_deref(),
             Some("pi-native-a")
         );
-        assert!(transcript.turns.is_none());
+        // Pi reports its turns, so a stop reads as interrupted
+        // (`a_pi_turn_stopped_in_its_terminal_reads_as_interrupted`); this
+        // history stopped none.
+        assert!(transcript.turns.is_some());
         assert!(transcript.subagents.is_empty());
         let parsed =
             hide_session::parse_events(Agent::Pi, &fs::read_to_string(&native.path).unwrap());
-        assert!(parsed.turn_marks.is_empty());
+        assert!(
+            parsed
+                .turn_marks
+                .iter()
+                .all(|(_, mark)| *mark != hide_session::turns::TurnMark::Interrupted)
+        );
         assert_eq!(parsed.links.cwd.as_deref(), native.cwd.to_str());
         assert_eq!(parsed.links.interactive, None);
         assert_eq!(parsed.links.forked_from, None);
@@ -3986,6 +3994,64 @@ fn a_persons_message_after_the_plan_ends_the_wait() {
     )
     .unwrap();
     assert_eq!(waiting(&answered), Some(Waiting::Nothing));
+}
+
+/// Mission-115 stop-restore: Codex 0.172.0 records a turn stopped before the
+/// agent did anything as the person's message and the abort, with nothing of
+/// the agent's between; that turn never ran. One the agent began (its
+/// reasoning, a reply, a call) was interrupted.
+#[test]
+fn a_codex_turn_aborted_before_any_record_of_the_agent_never_ran() {
+    for began in [
+        None,
+        Some("reasoning"),
+        Some("message"),
+        Some("function_call"),
+    ] {
+        let (home, rollout) = plan_home();
+        let first = read(&hide_session::Accounts::new(home.path()), &plan_request()).unwrap();
+        let mut records = vec![
+            event(
+                "task_started",
+                "turn-3",
+                serde_json::json!({"collaboration_mode_kind":"default"}),
+            ),
+            person("이름을 바꿔 줘"),
+            serde_json::json!({"timestamp":"2026-10-07T01:02:00.500Z","type":"event_msg",
+                "payload":{"type":"user_message","message":"이름을 바꿔 줘"}}),
+        ];
+        if let Some(kind) = began {
+            let payload = match kind {
+                "message" => serde_json::json!({"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":"바꿀게요"}]}),
+                "function_call" => serde_json::json!({"type":"function_call",
+                    "name":"shell","arguments":"{}","call_id":"call-1"}),
+                _ => serde_json::json!({"type":"reasoning","summary":[]}),
+            };
+            records.push(serde_json::json!({"timestamp":"2026-10-07T01:02:01.000Z",
+                "type":"response_item","payload":payload}));
+        }
+        records.push(event(
+            "turn_aborted",
+            "turn-3",
+            serde_json::json!({"reason":"interrupted"}),
+        ));
+        append(&rollout, &records);
+        let after = read(
+            &hide_session::Accounts::new(home.path()),
+            &continued(&first),
+        )
+        .unwrap();
+        assert_eq!(
+            after.turns.as_ref().and_then(|turns| turns.ended()),
+            Some(if began.is_none() {
+                hide_session::turns::TurnEnded::Unanswered
+            } else {
+                hide_session::turns::TurnEnded::Interrupted
+            }),
+            "{began:?}"
+        );
+    }
 }
 
 #[test]
@@ -5738,6 +5804,87 @@ pub(crate) mod antigravity {
         );
     }
 
+    /// The record agy 1.5.19 wrote in a folder that is no Git repository,
+    /// with its trust answered before the conversation started: Hide reads
+    /// the conversation in that folder, and its `ask_question` call as a
+    /// question with its words and choices (mission-115 plain-folder).
+    #[test]
+    fn a_conversation_agy_started_in_a_plain_folder_reads_with_its_question() {
+        use hide_session::turns::UserTurnKind;
+        let native = Native::new();
+        assert!(!native.cwd.join(".git").exists(), "a plain folder");
+        fs::copy(
+            fixtures().join("antigravity-1.5.19-plain/transcript_full.jsonl"),
+            hide_session::antigravity::transcript(native.home.path(), AGY_ID),
+        )
+        .unwrap();
+        let transcript = read(
+            &hide_session::Accounts::new(native.home.path()),
+            &native.request,
+        )
+        .unwrap();
+        let people: Vec<_> = transcript
+            .events
+            .iter()
+            .filter(|event| event.kind == LabelEventKind::Human)
+            .collect();
+        assert_eq!(people.len(), 1);
+        assert!(people[0].text.starts_with("Use your ask_question tool"));
+        let turns = transcript.turns.unwrap();
+        assert_eq!(turns.waiting(), Some(Waiting::Question));
+        let fact = turns.user_turn().unwrap();
+        assert_eq!(fact.kind, UserTurnKind::Question);
+        let content = fact.content.unwrap();
+        assert_eq!(content.text(), "Which new file name should I create?");
+        assert_eq!(content.choices(), ["a.txt", "b.txt"]);
+    }
+
+    /// The proof is the same in a plain folder as in a Git one: a pane in
+    /// another folder never reads the conversation, and a conversation agy
+    /// keeps no folder for (one it ran behind its trust question, an empty
+    /// `workspace_uris`) is refused in its own folder too, never taken as a
+    /// match (mission-115 plain-folder).
+    #[test]
+    fn another_folders_or_a_folderless_agy_conversation_is_refused_in_any_folder() {
+        for git in [false, true] {
+            let native = Native::new();
+            if git {
+                fs::create_dir(native.cwd.join(".git")).unwrap();
+            }
+            let refusal = |request: &LabelTranscriptRequest| {
+                read(&hide_session::Accounts::new(native.home.path()), request).unwrap_err()
+            };
+            let other = native.home.path().join("other");
+            fs::create_dir(&other).unwrap();
+            let elsewhere = LabelTranscriptRequest {
+                cwd: Some(fs::canonicalize(&other).unwrap().display().to_string()),
+                ..native.request.clone()
+            };
+            assert_eq!(
+                refusal(&elsewhere),
+                hide_session::ReadRefusal::Refused("label_session_cwd_mismatch".into()),
+                "git {git}"
+            );
+            rusqlite::Connection::open(
+                native
+                    .home
+                    .path()
+                    .join(".gemini/antigravity-cli/conversation_summaries.db"),
+            )
+            .unwrap()
+            .execute(
+                "UPDATE conversation_summaries SET workspace_uris = '' WHERE conversation_id = ?1",
+                [AGY_ID],
+            )
+            .unwrap();
+            assert_eq!(
+                refusal(&native.request),
+                hide_session::ReadRefusal::Refused("label_session_cwd_unconfirmed".into()),
+                "git {git}"
+            );
+        }
+    }
+
     /// A route proof that meets agy writing its index says so, and a read a
     /// moment later proves the route: Fork, Sleep and resume read it again
     /// rather than refuse a conversation agy still keeps.
@@ -5960,4 +6107,180 @@ fn a_turn_hands_on_only_the_tool_calls_it_left_failed() {
         ["git push"],
         "the turn still open carries its failure"
     );
+}
+
+/// Mission-119 file-time: a look at each agent's session moves its write
+/// mark only when a record is written. A touch and a rewrite with the same bytes
+/// (a new file put in its place) move the session's time and leave its
+/// reach, which `SessionActivity::wrote_since` reads as nothing written; an
+/// appended record moves it. OpenCode keeps no file: a touch of its database
+/// leaves its mark, and a row written again inside a turn moves it.
+#[test]
+fn a_look_moves_its_write_mark_only_when_a_record_is_written() {
+    use hide_session::session_activity::{
+        SessionActivity, SessionActivityRequest, read as activity,
+    };
+    use std::io::Write;
+    use std::time::Duration;
+    let look = |home: &Path, label: &LabelTranscriptRequest| -> SessionActivity {
+        activity(
+            &hide_session::Accounts::new(home),
+            &SessionActivityRequest {
+                account: Default::default(),
+                agent: label.agent,
+                reference_kind: label.reference_kind.clone(),
+                reference_value: label.reference_value.clone(),
+                cwd: label.cwd.clone(),
+                exact_route: false,
+                expected_id: None,
+            },
+        )
+        .unwrap()
+    };
+    // The session file a look answered for: the one log of its length, which
+    // is its write mark.
+    fn file_of_length(root: &Path, bytes: u64, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                file_of_length(&path, bytes, found);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+                && std::fs::metadata(&path).unwrap().len() == bytes
+            {
+                found.push(path);
+            }
+        }
+    }
+    let later = |path: &Path, hours: u64| {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(modified + Duration::from_secs(hours * 3600))
+            .unwrap();
+    };
+    let sessions = vec![
+        (home(Agent::Claude), request(Agent::Claude)),
+        (home(Agent::Codex), request(Agent::Codex)),
+        {
+            let native = grok::Native::new();
+            (native.home, native.request)
+        },
+        {
+            let native = pi::Native::new();
+            (native.home, native.request)
+        },
+        {
+            let native = omp::Native::new();
+            (native.home, native.request)
+        },
+        {
+            let native = antigravity::Native::new();
+            (native.home, native.request)
+        },
+    ];
+    for (home, label) in sessions {
+        let agent = label.agent;
+        let first = look(home.path(), &label);
+        let mut found = Vec::new();
+        file_of_length(home.path(), first.bytes, &mut found);
+        assert_eq!(found.len(), 1, "{agent:?}: {found:?}");
+        let path = &found[0];
+
+        later(path, 1);
+        let touched = look(home.path(), &label);
+        assert!(
+            touched.modified_at_unix_ms > first.modified_at_unix_ms,
+            "{agent:?}: a touch moves the time"
+        );
+        assert!(!touched.wrote_since(first.mark()), "{agent:?}: touched");
+
+        let same = std::fs::read(path).unwrap();
+        let swap = path.with_extension("swap");
+        std::fs::write(&swap, &same).unwrap();
+        later(&swap, 2);
+        std::fs::rename(&swap, path).unwrap();
+        let rewritten = look(home.path(), &label);
+        assert_ne!(rewritten, touched, "{agent:?}: a rewrite moves the time");
+        assert!(!rewritten.wrote_since(first.mark()), "{agent:?}: rewritten");
+
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(b"{}\n")
+            .unwrap();
+        let appended = look(home.path(), &label);
+        assert!(appended.wrote_since(first.mark()), "{agent:?}: appended");
+    }
+
+    let home = home(Agent::OpenCode);
+    let label = request(Agent::OpenCode);
+    let first = look(home.path(), &label);
+    let path = home.path().join(".local/share/opencode/opencode.db");
+    later(&path, 1);
+    assert!(
+        !look(home.path(), &label).wrote_since(first.mark()),
+        "OpenCode: a touch of its database"
+    );
+    // A message that grows while its turn streams is a row written again.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE message SET time_updated = time_updated + 3600000 WHERE id = \
+             (SELECT id FROM message WHERE session_id = ?1 ORDER BY time_updated DESC LIMIT 1)",
+            [OPENCODE_ROOT],
+        )
+        .unwrap();
+    assert!(
+        look(home.path(), &label).wrote_since(first.mark()),
+        "OpenCode: a message written again inside its turn"
+    );
+}
+
+/// mission-115 turn-readers: Pi 1.0.4 records a turn the operator stopped as
+/// an assistant message whose `stopReason` is `aborted` (a real session,
+/// stopped in its terminal on 2026-11-27, its long fields cut). Its read
+/// ends the turn interrupted, as Claude Code's and Codex's do, so how a turn
+/// ended is one answer for every agent, and a new prompt starts the next.
+#[test]
+fn a_pi_turn_stopped_in_its_terminal_reads_as_interrupted() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().join("checkout");
+    std::fs::create_dir(&cwd).unwrap();
+    let cwd = std::fs::canonicalize(cwd).unwrap();
+    let encoded = cwd
+        .to_string_lossy()
+        .trim_start_matches(['/', '\\'])
+        .replace(['/', '\\', ':'], "-");
+    let path = home
+        .path()
+        .join(".pi/agent/sessions")
+        .join(format!("--{encoded}--"))
+        .join("2026-11-27T10-10-45-982Z_session.jsonl");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let fixture = std::fs::read_to_string(fixtures().join("pi-1.0.4/interrupted.jsonl")).unwrap();
+    let mut lines = fixture.lines();
+    let mut header: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    header["cwd"] = serde_json::json!(cwd);
+    let body = lines.collect::<Vec<_>>().join("\n");
+    std::fs::write(&path, format!("{header}\n{body}\n")).unwrap();
+    let mut request = request(Agent::Pi);
+    request.cwd = Some(cwd.display().to_string());
+    let ended = |request: &LabelTranscriptRequest| {
+        read(&hide_session::Accounts::new(home.path()), request)
+            .unwrap()
+            .turns
+            .expect("Pi reports its turns")
+            .ended()
+    };
+    assert_eq!(
+        ended(&request),
+        Some(hide_session::turns::TurnEnded::Interrupted)
+    );
+    let next = serde_json::json!({"type":"message","id":"b0000001","parentId":"a82319ea",
+        "timestamp":"2026-11-27T10:12:00.000Z",
+        "message":{"role":"user","content":[{"type":"text","text":"go on"}],"timestamp":1795774320000_u64}});
+    std::fs::write(&path, format!("{header}\n{body}\n{next}\n")).unwrap();
+    assert_eq!(ended(&request), None, "a new prompt runs its own turn");
 }

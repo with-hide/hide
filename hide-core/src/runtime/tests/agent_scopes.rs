@@ -172,7 +172,7 @@ fn revisit_tasks_stand_oldest_first_and_the_current_state_wins() {
         agent.pane_id = id.into();
         agent.group = group.into();
         agent.demand = "none".into();
-        agent.activity = activity.into();
+        agent.set_activity(activity);
         agent.revisit = since.map(|since_unix_ms| Revisit {
             starred: true,
             read_ask: false,
@@ -242,7 +242,7 @@ fn a_read_ask_leaves_needs_you_and_rests_with_its_ask_kept() {
         agent.pane_id = id.into();
         agent.group = "seen".into();
         agent.demand = "none".into();
-        agent.activity = "stopped".into();
+        agent.set_activity("stopped");
         agent.revisit = Some(Revisit {
             starred: false,
             read_ask: true,
@@ -300,7 +300,7 @@ fn tasks_stand_by_state_and_fold_a_merged_worktree_as_cleanup() {
         agent.pane_id = id.into();
         agent.group = group.into();
         agent.demand = demand.into();
-        agent.activity = activity.into();
+        agent.set_activity(activity);
         agent
     };
     let mut waiting = agent("waiting", "working", "none", "stopped");
@@ -466,7 +466,7 @@ fn a_device_publishes_every_project_s_tasks_in_one_order() {
         let mut agent = base.clone();
         agent.pane_id = id.into();
         agent.group = group.into();
-        agent.activity = activity.into();
+        agent.set_activity(activity);
         agent.last_activity = at.into();
         agent
     };
@@ -613,7 +613,7 @@ fn scopes_keep_first_overview_owner_last_badge_owner_and_restore_rebuilt_catalog
     let mut runtime = runtime();
     let mut rows = rows();
     let mut duplicate = rows[0].clone();
-    duplicate.activity = "stopped".into();
+    duplicate.set_activity("stopped");
     duplicate.group = "idle".into();
     duplicate.identity_label = "Later duplicate".into();
     duplicate.state = crate::agent_state::turn::row_state(&duplicate);
@@ -879,7 +879,7 @@ fn checkout_trees_and_folded_badges_preserve_cross_checkout_lineage_and_priority
     done.pane_id = "done".into();
     done.group = "done".into();
     done.demand = "none".into();
-    done.activity = "stopped".into();
+    done.set_activity("stopped");
     done.state = crate::agent_state::turn::row_state(&done);
     agents.push(done);
     agents[0].lineage_child_pane_ids = vec!["child".into(), "done".into(), "gone".into()];
@@ -977,12 +977,12 @@ fn pr_board_follows_the_record_s_live_session_and_tracks_github_and_issue_change
     pr.work.sessions = vec!["s-maker".into()];
     let mut agents = rows();
     agents[0].session_id = Some("s-maker".into());
-    agents[0].activity = "working".into();
+    agents[0].set_activity("working");
     agents[0].changed_at_unix_ms = Some(unix_milliseconds());
     agents[0].state = crate::agent_state::turn::row_state(&agents[0]);
     // A finished agent of the same folder is not the pull request's agent.
     agents[1].group = "done".into();
-    agents[1].activity = "stopped".into();
+    agents[1].set_activity("stopped");
     agents[1].state = crate::agent_state::turn::row_state(&agents[1]);
     let mut branch = checkout(
         "project",
@@ -1011,7 +1011,7 @@ fn pr_board_follows_the_record_s_live_session_and_tracks_github_and_issue_change
     assert_eq!(board.rows[0].issue.as_ref().unwrap().label, "#7");
     assert_eq!(board.groups[0].numbers, vec![42]);
     assert_eq!(board.needs_you, 0);
-    runtime.snapshot.navigator.agents[0].activity = "stopped".into();
+    runtime.snapshot.navigator.agents[0].set_activity("stopped");
     runtime.snapshot.navigator.agents[0].group = "seen".into();
     runtime.snapshot.navigator.agents[0].state =
         crate::agent_state::turn::row_state(&runtime.snapshot.navigator.agents[0]);
@@ -1055,7 +1055,7 @@ fn a_working_agent_turns_stalled_and_a_quiet_pull_request_old_with_the_clock_alo
     pr.work.sessions = vec!["s-maker".into()];
     let mut agents = rows();
     agents[0].session_id = Some("s-maker".into());
-    agents[0].activity = "working".into();
+    agents[0].set_activity("working");
     agents[0].changed_at_unix_ms = Some(1_000_000);
     agents[0].state = crate::agent_state::turn::row_state(&agents[0]);
     let mut project = workspace(
@@ -1111,7 +1111,7 @@ fn the_clock_judges_a_nodes_pull_requests_while_this_machine_lists_none() {
     pr.work.sessions = vec!["s-maker".into()];
     let mut agents = rows();
     agents[0].session_id = Some("s-maker".into());
-    agents[0].activity = "working".into();
+    agents[0].set_activity("working");
     agents[0].changed_at_unix_ms = Some(1_000_000);
     agents[0].state = crate::agent_state::turn::row_state(&agents[0]);
     let mut project = workspace(

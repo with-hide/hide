@@ -310,6 +310,76 @@ fn a_delete_check_counts_the_mission_candidates_that_name_the_profile() {
     );
 }
 
+/// A connected device `device` listing `profiles`.
+fn device_lists(runtime: &mut Runtime, device: &str, profiles: Vec<ProfileSnapshot>) {
+    runtime.snapshot.status.remote.push(RemoteStatusSnapshot {
+        target_id: device.into(),
+        state: "connected".into(),
+        message: None,
+        files: RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        session: None,
+        unreachable_since_unix_ms: None,
+    });
+    let mut kit = runtime.kit_state(device);
+    kit.profiles = Some(ProfilesSnapshot {
+        state: ProfilesState::Listed,
+        version: 1,
+        profiles,
+        defaults: Default::default(),
+    });
+    runtime.kit_states.insert(device.to_owned(), kit);
+}
+
+/// Settings › Mission keeps a candidate by its profile's id on the core's
+/// machine, as it always has; the agent list a machine is asked for names
+/// that candidate by the profile of the same agent and name on that
+/// machine, which a plan there takes (with-hide/hide#2589), and says
+/// `profile_gone` where that machine lists none. A delete check on a
+/// device counts the candidates that name its profile so.
+#[test]
+fn the_agent_list_names_a_candidate_by_the_asking_machines_profile_of_its_name() {
+    let mut runtime = listed();
+    let node = runtime.node.to_string();
+    device_lists(
+        &mut runtime,
+        "dev",
+        vec![profile("d-work", "claude-code", "work")],
+    );
+    device_lists(&mut runtime, "bare", Vec::new());
+    runtime.snapshot.ui_state.conductor_settings.candidates = vec![crate::missions::Candidate {
+        agent: "claude".into(),
+        profile: Some(ProfileId("p-work".into())),
+        model: None,
+        effort: None,
+        purpose: "changes".into(),
+    }];
+    let candidate = |runtime: &mut Runtime, machine: &str| {
+        runtime.agent_catalog(machine, None, true).unwrap()["candidates"][0].clone()
+    };
+    for machine in [node.as_str(), "dev"] {
+        let row = candidate(&mut runtime, machine);
+        assert_eq!(row["profile"], "work", "{machine}");
+        assert_eq!(row["item"], "Claude · work", "{machine}");
+        assert!(row.get("profile_gone").is_none(), "{machine}");
+    }
+    let gone = candidate(&mut runtime, "bare");
+    assert_eq!(gone["profile_gone"], true);
+    assert!(gone.get("profile").is_none());
+
+    assert!(
+        runtime.dispatch_json(
+            &serde_json::to_vec(&serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "kind": "agent_profile_change",
+                "payload": {"device_id": "dev", "request_id": "check-dev", "change": {"op": "remove_check", "id": "d-work"}},
+            }))
+            .unwrap()
+        )
+    );
+    assert_eq!(answer(&runtime).candidates, 1);
+}
+
 #[test]
 fn the_command_and_the_screen_refuse_the_same_profiles_by_the_same_codes() {
     let mut runtime = listed();
@@ -720,6 +790,7 @@ fn a_finished_wrapper_start_frees_the_profile_it_did_not_run_in() {
                 )]),
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();

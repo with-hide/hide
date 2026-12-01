@@ -127,16 +127,18 @@ pub(super) struct RequestViewPayload {
     pub(super) observing: bool,
 }
 
-/// Whether a window holds the keyboard, and the screen it draws, as the
-/// daemon sums every window's report (the window that took the keyboard
-/// last); sent only when that changes (PRD unseen-agent-views D-07; 한눈에
-/// for Desk's desk). A report that names no screen is the Workspace's.
+/// Whether a window of this machine holds the keyboard, and the screen it
+/// draws, as the daemon sums every window's report (the window that took the
+/// keyboard last); sent only when that changes (PRD unseen-agent-views D-07;
+/// 한눈에 for Desk's desk). A report that names no screen is the
+/// Workspace's. A paired machine's view says its own keyboard with the views
+/// (`RemoteViewsPayload`), never here.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WindowFocusPayload {
     pub(super) focused: bool,
     #[serde(default)]
-    pub(super) screen: super::unseen_views::FocusScreen,
+    pub(super) screen: super::look::FocusScreen,
 }
 
 /// What this machine's windows show, as the daemon sums every window's
@@ -437,6 +439,15 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
+/// A phone's write about to be made into a pane; `reply` when it types the
+/// operator's words rather than keys.
+#[derive(Debug, Deserialize)]
+pub(super) struct PaneInputSentPayload {
+    pub(super) pane_id: String,
+    #[serde(default)]
+    pub(super) reply: bool,
+}
+
 /// The operator's Done on a person's turn (PRD ask-human B18), by the
 /// declaration it settles.
 #[derive(Debug, Deserialize)]
@@ -453,13 +464,17 @@ pub(super) struct PhoneViewingPayload {
     pub(super) pane_ids: Vec<String>,
 }
 
-/// Every paired machine whose view of this one shows now, by its key; hided
-/// sends the whole list each time a view is seated or ends, so a repeat
-/// converges (`look.rs`, `LookScreen::View`).
+/// Every paired machine whose view of this one shows now, by its key, and
+/// what each of them that holds the keyboard draws; hided sends the whole of
+/// it each time a view is seated or ends or a view's keyboard moves, so a
+/// repeat converges (`look.rs`, `LookScreen::View`). A machine `keyboards`
+/// does not name holds none; absent reads as none holding it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RemoteViewsPayload {
     pub(super) machines: Vec<String>,
+    #[serde(default)]
+    pub(super) keyboards: BTreeMap<String, super::look::FocusScreen>,
 }
 
 /// Fork agent from the pane menu: where the fork goes, chosen at the press,
@@ -1852,7 +1867,8 @@ pub(super) enum Event {
     ArchiveDelete(super::session_archive::ArchiveTargetPayload),
     ArchiveCheck(super::session_archive::ArchiveTargetPayload),
     PaneInputSubmitted(PaneTargetPayload),
-    PaneInputSent(PaneTargetPayload),
+    PaneInputSent(PaneInputSentPayload),
+    PaneInputUnsent(PaneTargetPayload),
     ResolveSession(PaneTargetPayload),
     RevisitStar(PaneTargetPayload),
     RevisitDone(PaneTargetPayload),
@@ -1908,6 +1924,9 @@ pub(super) enum Event {
     SessionRecordClose,
     SessionThreadOpen(super::session_thread::ThreadOpenPayload),
     SessionThreadOlder(super::session_thread::ThreadOlderPayload),
+    SessionThreadNewer(super::session_thread::ThreadOlderPayload),
+    SessionThreadLatest(super::session_thread::ThreadOlderPayload),
+    SessionThreadFind(super::session_thread::ThreadFindPayload),
     SessionThreadClose,
     SessionThreadInput(super::session_thread::ThreadInputPayload),
     SessionThreadSwitch(super::session_thread::ThreadSwitchPayload),
@@ -2177,7 +2196,8 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "archive_delete" => decode!(super::session_archive::ArchiveTargetPayload, ArchiveDelete),
         "archive_check" => decode!(super::session_archive::ArchiveTargetPayload, ArchiveCheck),
         "pane_input_submitted" => decode!(PaneTargetPayload, PaneInputSubmitted),
-        "pane_input_sent" => decode!(PaneTargetPayload, PaneInputSent),
+        "pane_input_sent" => decode!(PaneInputSentPayload, PaneInputSent),
+        "pane_input_unsent" => decode!(PaneTargetPayload, PaneInputUnsent),
         "resolve_session" => decode!(PaneTargetPayload, ResolveSession),
         "revisit_star" => decode!(PaneTargetPayload, RevisitStar),
         "revisit_done" => decode!(PaneTargetPayload, RevisitDone),
@@ -2250,6 +2270,21 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 super::session_thread::ThreadOlderPayload,
                 SessionThreadOlder
             )
+        }
+        "session_thread_newer" => {
+            decode!(
+                super::session_thread::ThreadOlderPayload,
+                SessionThreadNewer
+            )
+        }
+        "session_thread_latest" => {
+            decode!(
+                super::session_thread::ThreadOlderPayload,
+                SessionThreadLatest
+            )
+        }
+        "session_thread_find" => {
+            decode!(super::session_thread::ThreadFindPayload, SessionThreadFind)
         }
         "session_thread_close" => Ok(Event::SessionThreadClose),
         "session_thread_switch" => {
@@ -2625,6 +2660,9 @@ impl Runtime {
             Event::SessionRecordClose => self.close_session_record(),
             Event::SessionThreadOpen(payload) => self.open_session_thread(payload),
             Event::SessionThreadOlder(payload) => self.read_older_session_thread(payload),
+            Event::SessionThreadNewer(payload) => self.read_newer_session_thread(payload),
+            Event::SessionThreadLatest(payload) => self.read_latest_session_thread(payload),
+            Event::SessionThreadFind(payload) => self.find_in_session_thread(payload),
             Event::SessionThreadClose => self.close_session_thread(),
             Event::SessionThreadInput(payload) => self.send_session_thread_input(payload),
             Event::SessionThreadSwitch(payload) => self.switch_session_thread(payload),
@@ -2695,6 +2733,13 @@ impl Runtime {
             Event::StrayHandOff(payload) => self.hand_off_stray(payload),
             Event::PaneInputSent(payload) => {
                 self.note_delivery_key(&payload.pane_id, "phone");
+                if payload.reply {
+                    self.turns.typing(&payload.pane_id);
+                }
+                false
+            }
+            Event::PaneInputUnsent(payload) => {
+                self.turns.untyped(&payload.pane_id);
                 false
             }
             Event::DeliverLettersNow(payload) => self.deliver_letters_now(&payload.pane_id),
@@ -4403,7 +4448,9 @@ impl Runtime {
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
             Event::PhoneViewing(payload) => self.set_phone_viewing(payload.pane_ids),
-            Event::RemoteViews(payload) => self.set_remote_views(payload.machines),
+            Event::RemoteViews(payload) => {
+                self.set_remote_views(payload.machines, payload.keyboards)
+            }
             Event::RequestView(payload) => {
                 self.observe_request_view(payload.observing, std::time::Instant::now());
                 false

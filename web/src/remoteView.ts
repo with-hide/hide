@@ -12,6 +12,7 @@
 import type { Clipboard } from "./clipboard";
 import type { BrowserBridge } from "./host";
 import { readDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
+import { readStoredSet } from "./shortcuts";
 
 /** What the socket of the bridge tells the page. */
 export type BridgeSocketEvent =
@@ -105,8 +106,8 @@ export type RemoteBridge = {
   onMenuCommand(listener: (id: string) => void): void;
   /** Says when the tile shows or hides. */
   onVisible(listener: (visible: boolean) => void): void;
-  /** Delivers what the window that shows this screen calls its machine, that window's language and its display choices; absent from an older desktop app. */
-  onViewer?(listener: (viewer: { language: string; name: string | null; display?: unknown }) => void): void;
+  /** Delivers what the window that shows this screen calls its machine, that window's language, its display choices, what its buttons cover of this page and its shortcuts; absent from an older desktop app. */
+  onViewer?(listener: (viewer: { language: string; name: string | null; display?: unknown; buttons?: unknown; bindings?: unknown }) => void): void;
   /** Delivers each work the guest's operator asked of this screen; absent from an older desktop app. */
   onWork?(listener: (work: RemoteWork) => void): void;
   /** Tells the guest how a start it handed here ended. */
@@ -229,10 +230,15 @@ export function remoteCommands(): { onCommand(listener: (id: string) => void): (
 
 /**
  * The window that shows this screen: what it calls this machine, its
- * language, and its View menu's display choices, which this screen draws
- * with; `display` is null from an older desktop app, which sends none.
+ * language, its View menu's display choices, which this screen draws with,
+ * how many of this page's pixels at its left end that window's buttons
+ * cover (macOS's traffic lights), which this screen's top row starts past,
+ * and its own stored shortcut set, which this screen's keys run
+ * (`screenShortcuts`); `display`, `buttons` and `bindings` are null from an
+ * older desktop app, which sends none of them, and `refused` says why a set
+ * it sent was not read (two builds with different caps), for a diagnostic.
  */
-export type Viewer = { language: string; name: string | null; display: DisplayPreferences | null };
+export type Viewer = { language: string; name: string | null; display: DisplayPreferences | null; buttons: number | null; bindings: Readonly<Record<string, string>> | null; refused: string | null };
 
 let viewer: Viewer | null = null;
 const viewerListeners = new Set<() => void>();
@@ -243,8 +249,15 @@ function hearViewer(): void {
   if (viewerHeard) return;
   viewerHeard = true;
   remoteBridge()?.onViewer?.((told) => {
-    const next: Viewer = { language: told.language, name: told.name, display: readDisplayPreferences(told.display) };
-    if (viewer && next.language === viewer.language && next.name === viewer.name && sameDisplayPreferences(next.display, viewer.display)) return;
+    const buttons = typeof told.buttons === "number" && Number.isFinite(told.buttons) && told.buttons >= 0 ? told.buttons : null;
+    // A set this build cannot read is no set: the screen keeps its own, as from an older desktop app.
+    const set = told.bindings === undefined || told.bindings === null ? null : readStoredSet(told.bindings);
+    const bindings = set === null || "refused" in set ? null : set.stored;
+    const refused = set !== null && "refused" in set ? set.refused : null;
+    // An unchanged set stays the same object, so the registry resolved from it is reused (`resolvedRegistry`).
+    const sameSet = viewer !== null && JSON.stringify(bindings) === JSON.stringify(viewer.bindings);
+    const next: Viewer = { language: told.language, name: told.name, display: readDisplayPreferences(told.display), buttons, bindings: sameSet ? viewer!.bindings : bindings, refused };
+    if (viewer && sameSet && next.language === viewer.language && next.name === viewer.name && sameDisplayPreferences(next.display, viewer.display) && next.buttons === viewer.buttons && next.refused === viewer.refused) return;
     viewer = next;
     for (const listener of viewerListeners) listener();
   });

@@ -193,10 +193,10 @@ pub(super) struct DeviceHost {
     /// action until an attempt ends otherwise, never the words of a link
     /// that already ended (B13, B18); none once the link is up.
     pub(super) problem: Option<SshProblem>,
-    /// The last attempt started Hide's program on a Windows device and it
-    /// never answered (`EstablishError::NotStarted`); kept and cleared as
-    /// `problem` is.
-    pub(super) not_started_on_windows: bool,
+    /// The error code the device's system refused the last attempt's start
+    /// of Hide's program with (`EstablishError::NotStarted`, issue #2855);
+    /// kept and cleared as `problem` is.
+    pub(super) start_refused: Option<i64>,
     pub(super) failure: Option<String>,
     /// What the running attempt waits on from the operator (B4-B12, B27).
     pub(super) sign_in: Option<super::device_sign_in::SignInState>,
@@ -213,7 +213,7 @@ impl DeviceHost {
             generation,
             wake: Wake::NotAllowed,
             problem: None,
-            not_started_on_windows: false,
+            start_refused: None,
             failure: None,
             sign_in: None,
             withdrawn: Arc::default(),
@@ -1147,7 +1147,7 @@ impl Runtime {
                 self.device_wake_pending.remove(device_id);
                 let host = self.device_host_entry(device_id);
                 host.problem = None;
-                host.not_started_on_windows = false;
+                host.start_refused = None;
                 host.sign_in = None;
                 // A device of the core's own engine has its engine opened on
                 // this link, to be let go with it, once its node runs its
@@ -1298,11 +1298,13 @@ impl Runtime {
                 {
                     self.device_wake_pending.remove(device_id);
                 }
-                let not_started_on_windows =
-                    matches!(&error, EstablishError::NotStarted { windows: true, .. });
+                let start_refused = match &error {
+                    EstablishError::NotStarted { code, .. } => *code,
+                    _ => None,
+                };
                 let entry = self.device_host_entry(device_id);
                 entry.problem = problem;
-                entry.not_started_on_windows = not_started_on_windows;
+                entry.start_refused = start_refused;
                 let phase = match error {
                     EstablishError::IdentityChanged { .. } => HostPhase::IdentityChanged(message),
                     EstablishError::Unsupported { .. } => HostPhase::Unsupported(message),

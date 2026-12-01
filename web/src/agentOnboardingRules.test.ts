@@ -14,7 +14,7 @@ const agent = (id: string, availability: KitAgent["availability"]): KitAgent => 
   availability,
   enabled: false,
   chosen: false,
-  skill: { state: "off", why: null, location: null },
+  skill: { state: "off", why: null, location: null, repairs: false },
   hook: null,
   doc_url: "https://example.test",
 });

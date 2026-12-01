@@ -170,6 +170,7 @@
 }
 
 :root {
+  --blur-scrim: 6px;
   --home-column-width: 288px;
   --home-collapsed-width: 148px;
   --home-child-indent: 12px;

@@ -72,7 +72,7 @@ impl Core {
                 .then_some(()))
         })
         .unwrap_or_else(|error| panic!("{error:#}"));
-        let inbox = self.asks("inbox").json().unwrap();
+        let inbox = self.asks("inbox").value().unwrap();
         inbox["letters"]
             .as_array()
             .into_iter()
@@ -101,9 +101,8 @@ fn refusal(output: &PaneOutput) -> String {
         .into_iter()
         .find_map(|text| serde_json::from_str(text.trim()).ok())
         .unwrap_or_else(|| panic!("no refusal: {} {}", output.stdout, output.stderr));
-    answer["reason"]
+    answer["error"]["code"]
         .as_str()
-        .or_else(|| answer["error"]["code"].as_str())
         .unwrap_or_else(|| panic!("no code: {answer}"))
         .to_owned()
 }
@@ -259,7 +258,7 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
         .asks(&format!(
             "request send {worker_there} --intent ask-1 --kind request --body 'Is the build green?'"
         ))
-        .json()
+        .value()
         .unwrap();
     let sent_id = sent["id"].as_str().unwrap().to_owned();
     // It arrives under the MacBook's name, and the reply names the letter
@@ -279,7 +278,7 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
     mini.asks(&format!(
         "request reply {arrived} --intent answer-1 --body 'It is green.'"
     ))
-    .json()
+    .value()
     .unwrap();
     let (reply_to, from) = mac.receives("the Mac mini's reply", |letter| {
         (letter["intent"] == "answer-1").then(|| {
@@ -315,12 +314,14 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
     let first = mini.asks(&format!(
         "request send {asker_there} --intent first-1 --kind request --body 'Hello'"
     ));
-    assert_eq!(refusal(&first), "machine_not_permitted");
+    // The other core answers in its own words; this command line prints them
+    // in the current ones.
+    assert_eq!(refusal(&first), "device_not_permitted");
     let typed = mini.asks(&format!(
         "pane send core:{GUEST}:pane:{} hello",
         mac.agent.pane
     ));
-    assert_eq!(refusal(&typed), "machine_not_permitted");
+    assert_eq!(refusal(&typed), "device_not_permitted");
 
     // B65: the MacBook's agent starts a Conductor on the Mac mini with no
     // parent. The stand-in reports no session of its own, which a real
@@ -440,7 +441,7 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
             && body.contains("Nothing to fix: the build is green."),
         "{body}"
     );
-    let inbox = mac.asks("inbox").json().unwrap();
+    let inbox = mac.asks("inbox").value().unwrap();
     let reports = inbox["letters"]
         .as_array()
         .into_iter()

@@ -66,7 +66,7 @@ fn wire_path(raw: &str) -> Result<String, String> {
 /// non-zero exit for a refusal.
 pub fn run(env: &Env, cli: RemoveCli) -> Result<(), String> {
     let refused_with = |code: String, message: &str, answer: &serde_json::Value| {
-        println!("{}", crate::cli::refusal_line(&code, message, answer));
+        crate::cli_answer::print(&crate::cli::refusal_line(&code, message, answer));
         Err(code)
     };
     let command = WorktreeRemove {
@@ -79,7 +79,7 @@ pub fn run(env: &Env, cli: RemoveCli) -> Result<(), String> {
     });
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"value":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {

@@ -551,13 +551,28 @@ fn an_agents_machine_given_as_an_alias_is_the_device() {
     );
 }
 
-/// Hide started on a Windows device and never answering is the one failure
-/// the row words as that (`windows_not_started`, issue 2855): the same
-/// start failure on another system, any other failure and a connection
-/// that came up say nothing of it.
+/// A start of Hide's program the device's system refused is said by the
+/// code that system answered (issue 2855): only a policy's block (Smart
+/// App Control's 4551, a software restriction policy's 1260) is the row's
+/// `windows_not_started`, which links to turning it off; any other code, a
+/// program that never answered, any other failure and a connection that
+/// came up say nothing of it. `hide device list` names the same cause and
+/// carries the code.
 #[test]
-fn only_a_windows_device_whose_hide_did_not_start_says_so_on_its_row() {
+fn only_a_start_a_policy_blocked_says_so_on_its_row_and_in_the_list() {
     use hide_node_link::device::EstablishError;
+    for (code, cause) in [
+        (4551, Some("windows_not_started")),
+        (1260, Some("windows_not_started")),
+        (193, None),
+        (5, None),
+    ] {
+        assert_eq!(
+            crate::model::DeviceProblem::of_start_refused(code).map(|cause| cause.code()),
+            cause,
+            "{code}"
+        );
+    }
     let mut runtime = runtime();
     stored(&mut runtime, MACHINE, DeviceNaming::Named, Some(MACHINE));
     let failed = |runtime: &mut Runtime, error: EstablishError| {
@@ -566,26 +581,54 @@ fn only_a_windows_device_whose_hide_did_not_start_says_so_on_its_row() {
         runtime.ingest_host_established(MACHINE, generation, Err(error));
         row(runtime, MACHINE).problem
     };
-    let not_started = |windows| EstablishError::NotStarted {
-        windows,
-        reason: "The device helper did not start: no answer".to_owned(),
+    let listed = |runtime: &mut Runtime| {
+        let node = runtime.node.as_str().to_owned();
+        let (list, _) = runtime
+            .device_command(&node, crate::device_command::DeviceCommand::List)
+            .unwrap();
+        list["devices"][0].clone()
+    };
+    let not_started = |code| EstablishError::NotStarted {
+        code,
+        reason: "The device's system did not start Hide's helper".to_owned(),
     };
 
     assert_eq!(
-        failed(&mut runtime, not_started(true)).as_deref(),
+        failed(&mut runtime, not_started(Some(4551))).as_deref(),
         Some("windows_not_started")
     );
-    assert_eq!(failed(&mut runtime, not_started(false)), None);
-    assert_eq!(
-        failed(&mut runtime, not_started(true)).as_deref(),
-        Some("windows_not_started")
+    let device = listed(&mut runtime);
+    assert_eq!(device["state"], "failed", "{device}");
+    assert_eq!(device["failure"]["cause"], "windows_not_started");
+    assert_eq!(device["failure"]["code"], 4551);
+    assert!(
+        device["next_action"]
+            .as_str()
+            .is_some_and(|next| next.contains("Smart App Control")),
+        "{device}"
     );
+
+    assert_eq!(failed(&mut runtime, not_started(Some(193))), None);
+    let device = listed(&mut runtime);
+    assert_eq!(device["state"], "failed", "{device}");
+    assert_eq!(device["failure"]["cause"], serde_json::Value::Null);
+    assert_eq!(device["failure"]["code"], 193);
+    assert!(
+        !device["next_action"]
+            .as_str()
+            .is_some_and(|next| next.contains("Smart App Control")),
+        "{device}"
+    );
+
+    assert_eq!(failed(&mut runtime, not_started(None)), None);
+    assert!(listed(&mut runtime)["failure"].get("code").is_none());
+    failed(&mut runtime, not_started(Some(1260)));
     assert_eq!(
         failed(&mut runtime, EstablishError::Helper("no helper".to_owned())),
         None,
         "another failure replaces it"
     );
-    failed(&mut runtime, not_started(true));
+    failed(&mut runtime, not_started(Some(4551)));
     assert!(connected(&mut runtime, MACHINE, Some(MACHINE), Ok(MACHINE)));
     assert_eq!(row(&mut runtime, MACHINE).problem, None);
 }

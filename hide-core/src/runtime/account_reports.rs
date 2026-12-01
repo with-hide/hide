@@ -58,6 +58,8 @@ impl Runtime {
     /// when that moved the session a pane's account is read from: a pane's
     /// agent the engine now names with another session than the one its last
     /// account report was worked out under (#2889), or a pane that closed.
+    /// Then it lays each agent's running turn's start, which reads the
+    /// activity those facts decide (`agent_state::turn_start`).
     pub(super) fn lay_hook_facts(
         &mut self,
         payload: &mut crate::sidebar::SessionSnapshotPayload,
@@ -69,13 +71,53 @@ impl Runtime {
                 .hook_facts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let tokens = facts.lay(payload, key, owns);
+            let tokens = facts.lay(payload, &key, &owns);
             (tokens, facts.take_laid_moved())
         };
+        let waited = self.panes_shown_waiting();
+        self.turns.lay(
+            payload,
+            key,
+            owns,
+            |pane| waited.contains(pane),
+            crate::links::now_ms(),
+        );
         if moved {
             self.refresh_reported_accounts();
         }
         tokens
+    }
+
+    /// The panes whose rows were last published waiting
+    /// (`agent_state::agent_turn::settle`), this machine's and every
+    /// device's, by the address the turns are kept under: their turn goes
+    /// on when they work again.
+    fn panes_shown_waiting(&self) -> std::collections::HashSet<String> {
+        let waiting = |row: &&crate::model::SidebarAgentSnapshot| {
+            row.turn.phase == crate::model::TurnPhase::Waiting
+        };
+        let local = self
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .filter(waiting)
+            .map(|row| row.pane_id.clone());
+        let devices = self.snapshot.status.remote.iter().flat_map(|remote| {
+            remote
+                .session
+                .iter()
+                .flat_map(|session| session.agents.iter())
+                .filter(waiting)
+                .map(|row| {
+                    if crate::address::is_device_scoped(&row.pane_id) {
+                        row.pane_id.clone()
+                    } else {
+                        crate::address::scoped_pane_id(&remote.target_id, &row.pane_id)
+                    }
+                })
+        });
+        local.chain(devices).collect()
     }
 
     /// Works out every pane's reported account again from the hook facts and

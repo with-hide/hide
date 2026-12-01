@@ -314,6 +314,11 @@ it("opens the map pinned once when the first plan lands on the pane the operator
     land(empty, planned);
     expect(useUiStore.getState().planPane).toBeNull();
     useUiStore.setState({ overviewOpen: false });
+    // Another computer's screen over this machine's, which the core is not told is looked at either (`keyboardScreen`).
+    useUiStore.setState({ remoteScreen: "mini" });
+    land(empty, planned);
+    expect(useUiStore.getState().planPane).toBeNull();
+    useUiStore.setState({ remoteScreen: null });
     // Looking at the Conductor pane: pinned, the keyboard left where it was.
     land(empty, planned);
     expect(useUiStore.getState().planPane).toBe("p1");

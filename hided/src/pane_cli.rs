@@ -214,7 +214,7 @@ fn checkout_root() -> Option<String> {
 /// the step to take, and a non-zero exit for a refusal.
 pub fn run(env: &Env, mut cli: PaneCli) -> Result<(), String> {
     let refused_with = |code: String, message: &str, answer: &serde_json::Value| {
-        println!("{}", crate::cli::refusal_line(&code, message, answer));
+        crate::cli_answer::print(&crate::cli::refusal_line(&code, message, answer));
         Err(code)
     };
     let refused = |code: String, message: &str| refused_with(code, message, &json!({}));
@@ -242,7 +242,7 @@ pub fn run(env: &Env, mut cli: PaneCli) -> Result<(), String> {
                     println!();
                 }
             } else {
-                println!("{}", json!({"ok":true,"value":value}));
+                crate::cli_answer::print(&json!({"ok":true,"value":value}));
             }
             Ok(())
         }

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use cap_std::fs::Dir;
-use hide_host::serve::{Env, KitPlace};
+use hide_host::serve::Env;
 use hide_node_link::RootIdentity;
 use hide_node_link::protocol::Call;
 use hide_node_link::{LinkAnswer, LinkError, NodeLink};
@@ -20,6 +20,7 @@ use hide_node_link::{LinkAnswer, LinkError, NodeLink};
 pub mod diagnostics;
 pub mod opener;
 pub mod pane_proof;
+pub mod runtime;
 pub mod ssh;
 pub mod terminal;
 
@@ -62,7 +63,7 @@ impl Drop for Admitted {
 impl Local {
     /// The core's own node, answering for `home`: the home the core was
     /// configured with, which is not the process's for a daemon started with
-    /// a private one. It installs no kit until [`Local::with_kit`] says where
+    /// a private one. It installs no kit until [`Local::with_install`] says where
     /// the parts are.
     pub fn new(home: Option<PathBuf>) -> Self {
         Self {
@@ -72,11 +73,11 @@ impl Local {
         }
     }
 
-    /// The node's kit takes its parts from `place`: the desktop package or
-    /// the build Hide placed that the core runs from
-    /// (`KitPlace::of_program`).
-    pub fn with_kit(mut self, place: KitPlace) -> Self {
-        self.env.kit = place;
+    /// The node is the installation `install`, which the core decided at its
+    /// start: its kit takes its parts from `install.kit`, the desktop
+    /// package or the build Hide placed that the core runs from.
+    pub fn with_install(mut self, install: hide_host::kit::Installation) -> Self {
+        self.env.install = install;
         self
     }
 

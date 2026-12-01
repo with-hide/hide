@@ -414,14 +414,14 @@ pub enum NodeWork {
 
 /// What `view`, a node of a running mission, is doing now: from its
 /// worker's registration (none or ended is no worker, since `gone_since`;
-/// asleep sleeps) and, for a running one, its agent row's activity
-/// (`working` works, `stopped` rests, or stands stopped when `stopped` says
-/// so); a row Hide cannot see, or whose activity it does not know, says
+/// asleep sleeps) and, for a running one, its agent's turn (working works;
+/// resting, waiting or asking is no work, standing stopped when `stopped`
+/// says so); a row Hide cannot see, or whose turn it cannot read, says
 /// nothing rather than a guess.
 fn node_work(
     mission: &Mission,
     view: &NodeView,
-    row_activity: Option<&str>,
+    row_activity: Option<crate::model::TurnPhase>,
     stopped: Option<&crate::mission_health::WorkerStopped>,
     gone_since: Option<u64>,
 ) -> Option<NodeWork> {
@@ -441,15 +441,15 @@ fn node_work(
         WorkerLife::Ended => None,
         WorkerLife::Asleep => Some(NodeWork::Asleep),
         WorkerLife::Running => match row_activity? {
-            "working" => Some(NodeWork::Working),
-            "stopped" => match stopped {
+            crate::model::TurnPhase::Working => Some(NodeWork::Working),
+            crate::model::TurnPhase::Unknown => None,
+            _ => match stopped {
                 Some(stop) => Some(NodeWork::Stopped {
                     cause: stop.cause.clone(),
                     since_unix_ms: stop.since_unix_ms,
                 }),
                 None => waiting(),
             },
-            _ => None,
         },
     }
 }
@@ -1041,8 +1041,8 @@ struct ViewsMadeFrom {
     /// Per mission in book order: whether its Conductor's session cannot be
     /// read, which an answer waiting on it shows.
     unreadable: Vec<bool>,
-    /// The earliest time a worker still being made stops counting against
-    /// its mission's cap (`MISSION_RESERVATION_HOLD_MS`).
+    /// The earliest time a held letter of a Conductor or a mission's safety
+    /// net comes due.
     until: u64,
     /// The missions' workers Hide holds asleep, which their cards read.
     sleeping: crate::coordination::RegistrationFacts,
@@ -1066,6 +1066,10 @@ struct ViewsMadeFrom {
     /// for, whose keeping a disconnect or a level moves without the book
     /// (B16).
     tools: Vec<Option<crate::model::ToolWorkSnapshot>>,
+    /// The start whose run holds the start line, which counts under its
+    /// mission's cap as admission counts it (`coordination::running`); the
+    /// line announces when it moves (`executor::StartLine`).
+    running: Option<String>,
     made: bool,
 }
 
@@ -2933,7 +2937,7 @@ impl Runtime {
                 self.missions.book.missions.push(mission);
                 self.save_missions();
                 Ok((
-                    json!({"mission": self.mission_view_of(&id), "settings": settings}),
+                    json!({"mission": self.mission_view_of(&id), "settings": self.settings_view(device)}),
                     true,
                 ))
             }
@@ -3075,31 +3079,37 @@ impl Runtime {
                 {
                     self.code_hosts.admit_place(place, repository)?;
                 }
-                let named = [
-                    patch.reviewer.as_deref(),
-                    patch.verifier.as_deref(),
-                    patch.agent_id.as_ref().and_then(Option::as_deref),
-                ];
-                // A new binding requires a live registration. Existing
-                // bindings, including a replan's history, remain valid.
-                // Another machine is admitted only where a spawn for this
-                // node would start it.
+                // A new binding is the live registration in the named one's
+                // place, found by the lookup that hands every role on
+                // (`coordination::live_successor`, `follow_successors`), so an
+                // agent whose id moved in its pane is bound as it runs now
+                // (with-hide/hide#2811); a line that ended with no agent after
+                // it is refused. Existing bindings, including a replan's
+                // history, remain valid. Another machine is admitted only
+                // where a spawn for this node would start it.
+                let mut patch = patch;
                 let held = &current.nodes[index];
-                for id in named.into_iter().flatten() {
-                    if held.agent_id.as_deref() != Some(id) && !Self::checks_node(held, id) {
-                        let ledger = self.delivery_state()?;
-                        let record = ledger
-                            .agents
-                            .iter()
-                            .find(|record| record.id == id)
-                            .ok_or("agent_unavailable")?;
-                        if record.ended {
-                            return Err("agent_ended".into());
-                        }
-                        if record.machine != current.device_id {
-                            self.admit_elsewhere(current, &record.machine, Some(held))?;
-                        }
+                for id in [
+                    patch.reviewer.as_mut(),
+                    patch.verifier.as_mut(),
+                    patch.agent_id.as_mut().and_then(Option::as_mut),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if held.agent_id.as_ref() == Some(id) || Self::checks_node(held, id) {
+                        continue;
                     }
+                    let ledger = self.delivery_state()?;
+                    let record = match crate::coordination::live_successor(&ledger, id) {
+                        Some(Ok(record)) => record,
+                        Some(Err(_)) => return Err("agent_ended".into()),
+                        None => return Err("agent_unavailable".into()),
+                    };
+                    if record.machine != current.device_id {
+                        self.admit_elsewhere(current, &record.machine, Some(held))?;
+                    }
+                    id.clone_from(&record.id);
                 }
                 let mut bound = current.nodes[index].clone();
                 for (kind, checker) in [
@@ -3549,9 +3559,7 @@ impl Runtime {
                 Ok((json!({"items": items}), false))
             }
             MissionCommand::Settings => {
-                let mut settings = json!(self.snapshot.ui_state.conductor_settings);
-                settings["candidates"] = self.candidate_items().into();
-                Ok((json!({ "settings": settings }), false))
+                Ok((json!({ "settings": self.settings_view(device) }), false))
             }
             // A wait is an agent's: a bot has no turn to wake (PRD core-wait
             // D-21).
@@ -3876,6 +3884,15 @@ impl Runtime {
             node.branch_ahead = None;
         }
         target.updated_at_unix_ms = now;
+        // A closed mission's roles stayed on the registrations that ran
+        // them; now that it runs again, the ones that moved on in their panes
+        // while it was closed (its Conductor's, its workers', its checkers'
+        // and its lines' recorders) follow, as an open mission's do on the
+        // ledger that hands them over, so its commands judge and wake the
+        // agents running now. Every way in (the command, a merge that reopens
+        // it, an answered question) reopens here, after the shelf gave the
+        // mission back to the book.
+        self.follow_successors();
         Ok(true)
     }
 
@@ -3984,10 +4001,12 @@ impl Runtime {
     /// agent after it in its pane (`coordination::succeed`, PRD
     /// letters-missions-simplify B2) to the live registration that runs in
     /// its place now (`coordination::live_successor`): a mission's
-    /// Conductor, a node's worker and a line's checker. It reads only what
+    /// Conductor, a node's worker, a line's checker and the recorder of a
+    /// line, which a node with no worker bound reads its last worker from. It reads only what
     /// the ledger and the mission book hold, so a role a stop left behind
     /// between the ledger's save and the book's follows on the next start,
-    /// whichever of the two loads first. A closed mission keeps who ran it.
+    /// whichever of the two loads first. A closed mission keeps who ran it
+    /// until it is reopened (`reopen_mission`).
     pub(super) fn follow_successors(&mut self) {
         let Ok(ledger) = self.delivery_ledger.as_ref() else {
             return;
@@ -4005,6 +4024,7 @@ impl Runtime {
             for node in &mission.nodes {
                 held.extend(node.agent_id.clone());
                 for criterion in &node.criteria {
+                    held.extend(criterion.by.as_ref().and_then(|by| by.agent_id.clone()));
                     held.extend(
                         criterion
                             .checkers
@@ -4078,6 +4098,11 @@ impl Runtime {
             for node in &mut mission.nodes {
                 moved |= bound(&mut node.agent_id);
                 for criterion in &mut node.criteria {
+                    // The recorder too: a node with no worker bound reads its
+                    // last worker from it (`missions::apply_patch`).
+                    if let Some(by) = criterion.by.as_mut() {
+                        moved |= bound(&mut by.agent_id);
+                    }
                     for checker in &mut criterion.checkers {
                         moved |= bound(&mut checker.agent_id);
                     }
@@ -4606,15 +4631,25 @@ impl Runtime {
 
     /// The operator's agent list (Settings › Models by purpose) as `hide agent
     /// catalog` and `hide mission settings` name it for whoever chooses whom
-    /// to start; nothing is refused for being outside it (PRD
-    /// agent-profiles-phase2 B11, B15): each row's agent item as
-    /// the operator reads it (`item`, `Claude · work`) and the `--profile`
-    /// value that starts it (`profile`, `default` for the built-in), from
-    /// this machine's profiles, which the rows name; a row whose profile this
-    /// machine no longer lists has neither and says `profile_gone`, since no
-    /// worker can start as it.
-    pub(super) fn candidate_items(&self) -> Vec<Value> {
-        let profiles = self.machine_profiles(self.node.as_str());
+    /// to start on `machine`; nothing is refused for being outside it (PRD
+    /// agent-profiles-phase2 B11, B15): each row's agent item as the
+    /// operator reads it (`item`, `Claude · work`) and the `--profile` value
+    /// that starts it there (`profile`, `default` for the built-in), named
+    /// by `machine`'s own profile of that agent and name
+    /// (`Runtime::candidate_profile`); a row `machine` has no such profile
+    /// for has neither and says `profile_gone`, since no worker there can
+    /// start as it.
+    /// Settings › Mission as `machine` reads it: every field as kept, and
+    /// the agent list named by that machine's profiles (`candidate_items`).
+    /// `hide mission settings` and `hide mission create` answer it alike, so
+    /// a Conductor on a device's project is never handed the core's ids.
+    fn settings_view(&self, machine: &str) -> Value {
+        let mut settings = json!(self.snapshot.ui_state.conductor_settings);
+        settings["candidates"] = self.candidate_items(machine).into();
+        settings
+    }
+
+    pub(super) fn candidate_items(&self, machine: &str) -> Vec<Value> {
         self.snapshot
             .ui_state
             .conductor_settings
@@ -4627,25 +4662,12 @@ impl Runtime {
                     "effort": candidate.effort,
                     "purpose": candidate.purpose,
                 });
-                let named = match &candidate.profile {
-                    None => Some(None),
-                    Some(id) => profiles
-                        .and_then(|profiles| {
-                            profiles.profiles.iter().find(|profile| {
-                                profile.id == id.0
-                                    && hide_agent_adapter::adapter(&candidate.agent)
-                                        .is_some_and(|adapter| adapter.id == profile.kind)
-                            })
-                        })
-                        .map(|profile| Some(profile.name.clone())),
-                };
-                match named {
-                    Some(name) => {
-                        let request = crate::launch::Request::new(
-                            &candidate.agent,
-                            candidate.profile.clone().zip(name.clone()),
-                        );
-                        row["item"] = request.shown().into();
+                match self.candidate_profile(candidate, machine) {
+                    Some(named) => {
+                        let name = named.as_ref().map(|(_, name)| name.clone());
+                        row["item"] = crate::launch::Request::new(&candidate.agent, named)
+                            .shown()
+                            .into();
                         row["profile"] = name.unwrap_or_else(|| "default".to_owned()).into();
                     }
                     None => row["profile_gone"] = true.into(),
@@ -4653,6 +4675,34 @@ impl Runtime {
                 row
             })
             .collect()
+    }
+
+    /// The profile a candidate names, as `machine` lists it (with-hide/hide#2589):
+    /// Settings › Mission keeps it by its id on the core's machine, where
+    /// the operator chose it, and a profile is the same one across machines
+    /// by its agent and its name, as `hide agent catalog` and a plan name
+    /// it; so it is `machine`'s profile of that agent and name, with its id
+    /// there. `Some(None)` for the built-in default; `None` when the core no
+    /// longer lists the profile or `machine` has none of its name.
+    pub(super) fn candidate_profile(
+        &self,
+        candidate: &crate::missions::Candidate,
+        machine: &str,
+    ) -> Option<Option<(hide_agent_adapter::ProfileId, String)>> {
+        let Some(id) = &candidate.profile else {
+            return Some(None);
+        };
+        let (core_id, name) = crate::launch::listed(
+            &candidate.agent,
+            id,
+            self.machine_profiles(self.node.as_str()),
+        )?;
+        if machine == self.node.as_str() {
+            return Some(Some((core_id, name)));
+        }
+        crate::launch::chosen(&candidate.agent, &name, self.machine_profiles(machine))
+            .ok()
+            .map(Some)
     }
 
     /// The plan `plan` for `mission` with each worker's and checker's
@@ -5346,16 +5396,19 @@ impl Runtime {
         hasher.finish()
     }
 
-    /// A mission registration's agent row activity, as its node's `work`
-    /// reads it: none while its machine does not answer, since a device
-    /// that dropped keeps its last rows and they no longer say what the
-    /// agent does (a row Hide cannot see says nothing).
-    fn worker_activity(&self, record: &crate::coordination::AgentRecord) -> Option<&str> {
+    /// Where a mission registration's agent's turn stands, as its node's
+    /// `work` reads it: none while its machine does not answer, since a
+    /// device that dropped keeps its last rows and they no longer say what
+    /// the agent does (a row Hide cannot see says nothing).
+    fn worker_activity(
+        &self,
+        record: &crate::coordination::AgentRecord,
+    ) -> Option<crate::model::TurnPhase> {
         if !self.device_answers(&record.machine) {
             return None;
         }
         self.agent_row(&record.pane_on(self.node.as_str()))
-            .map(|row| row.activity.as_str())
+            .map(|row| row.turn.phase)
     }
 
     /// The mission's device does not answer, so its map shows the last
@@ -5640,7 +5693,7 @@ impl Runtime {
                 ledger,
                 &mission.id,
                 &closed,
-                crate::delivery::worker::now(),
+                crate::coordination::running().as_deref(),
             )
         });
         MissionView {
@@ -5860,6 +5913,7 @@ impl Runtime {
             .iter()
             .map(|mission| self.mission_tool(mission))
             .collect();
+        let running = crate::coordination::running();
         let before = &self.missions.views;
         let same_ledger = match (&before.ledger, &ledger) {
             (Some(weak), Some(ledger)) => std::ptr::eq(weak.as_ptr(), Arc::as_ptr(ledger)),
@@ -5874,7 +5928,8 @@ impl Runtime {
             && before.sleeping == sleeping
             && before.laid == laid
             && before.defaults == defaults
-            && before.tools == tools;
+            && before.tools == tools
+            && before.running == running;
         if closed_kept
             && same_ledger
             && before.present == present
@@ -5955,11 +6010,7 @@ impl Runtime {
             .filter_map(|mission| self.mission_safety_net_due(mission, now))
             .min()
             .unwrap_or(u64::MAX);
-        let held_due = held_due.min(net_due);
-        let until = ledger.as_deref().map_or(u64::MAX, |ledger| {
-            crate::coordination::mission_reservations_end(ledger, now)
-        });
-        let until = until.min(held_due);
+        let until = held_due.min(net_due);
         let next = MissionsSnapshot { items, failed };
         if self.snapshot.missions != next {
             self.snapshot.missions = next;
@@ -5967,6 +6018,7 @@ impl Runtime {
             self.publish_project_tasks();
         }
         self.missions.views = ViewsMadeFrom {
+            running,
             book_edit: self.missions.book_edit,
             plans_edit: self.plans.edit,
             github_edit: self.missions.github_edit,

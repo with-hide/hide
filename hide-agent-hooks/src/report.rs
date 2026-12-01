@@ -1,7 +1,6 @@
 //! Reporting a pane's agent to the core: its turn and its subagent counts.
 //!
-//! The report is one hook request to hided (`HookCommand::Status`, which
-//! `hide workspace status --hook` also sends), which proves the caller is in
+//! The report is one hook request to hided (`HookCommand::Status`), which proves the caller is in
 //! the pane like every other hook request and hands the report to the core
 //! (PRD engine-bundle-1 D-7). The request ends
 //! within [`REPORT_TIMEOUT`], so a daemon that is gone or does not answer
@@ -85,6 +84,14 @@ pub struct HookStatusReport {
     /// that says a turn and carries none ends the one before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<HookAsked>,
+    /// How many tasks other than subagents the agent's own list says run as
+    /// its turn ends (Claude Code's `Stop` input, `background_tasks`: a shell
+    /// it started in the background): the turn waits on them, and the core
+    /// rests it as waiting at once instead of waiting for the session read
+    /// that would show them. Absent on every other event and from an agent
+    /// whose input has no such list, and zero is a list that names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<u32>,
 }
 
 /// The most bytes of a command a permission request reports. A card shows
@@ -642,6 +649,7 @@ mod tests {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),

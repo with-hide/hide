@@ -13,12 +13,11 @@ import type { Actions } from "./actions";
 import { overlayRects, intersects } from "./browserViews";
 import { DeviceRail } from "./components/device-rail";
 import { Button } from "./components/ui/button";
-import { screenState, screenStateKey, type ScreenState } from "./computers";
+import { computerName, screenState, screenStateKey, shownComputer, type ScreenState } from "./computers";
 import { ownDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
 import { railShown } from "./devices";
-import { hostBridge, type BrowserRect, type RemoteScreenState } from "./host";
+import { hostBridge, type BrowserRect } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
-import { pairedMachines } from "./pairing";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -44,22 +43,24 @@ export function failedState(reason: string | undefined): Exclude<ScreenState, "r
 export function RemoteStage({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const device = useUiStore((s) => s.remoteScreen);
-  const peer = useShellStore((s) => pairedMachines(s.rest).find((row) => row.device_id === device) ?? null);
+  const peer = useShellStore((s) => shownComputer(s.rest, device));
   // The key the machine is paired under now: a page is the screen of that key only.
   const key = peer?.key ?? null;
   // What this window calls the machine, which its page names itself by.
-  const name = peer?.name ?? null;
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const name = peer ? computerName(devices, peer, t) : null;
   // This window's View menu choices, which that computer's screen draws with while this window shows it.
   const logoMode = useShellStore((s) => ownDisplayPreferences(s.rest?.ui_state).agent_logo_mode);
   const turnRowMode = useShellStore((s) => ownDisplayPreferences(s.rest?.ui_state).pane_turn_row_mode);
   const display = useRef<DisplayPreferences>({ agent_logo_mode: logoMode, pane_turn_row_mode: turnRowMode });
   display.current = { agent_logo_mode: logoMode, pane_turn_row_mode: turnRowMode };
-  // The last show sent, so a changed choice reaches the open screen without closing it.
-  const shown = useRef<{ device: string; key: string; rect: BrowserRect; name: string | null; display: DisplayPreferences } | null>(null);
+  // The last show sent is shared with the row; this stage alone places it.
+  const setShown = useUiStore((s) => s.setRemoteScreenView);
   const rail = useShellStore((s) => railShown(s.rest));
   const bridge = hostBridge()?.remoteScreens ?? null;
   const stage = useRef<HTMLDivElement>(null);
-  const [loaded, setLoaded] = useState<RemoteScreenState | null>(null);
+  const loaded = useUiStore((s) => s.remoteScreenState);
+  const setLoaded = useUiStore((s) => s.setRemoteScreenState);
   const [attempt, setAttempt] = useState(0);
   const state = peer ? screenState(peer) : "no_grant";
 
@@ -72,10 +73,11 @@ export function RemoteStage({ actions }: { actions: Actions }) {
   useEffect(() => {
     setLoaded(null);
     if (!bridge || device === null) return undefined;
-    return bridge.onState((reported) => {
-      if (reported.device === device) setLoaded(reported);
+    const unsubscribe = bridge.onState((reported) => {
+      if (reported.device === device && useUiStore.getState().remoteScreenView?.device === device) setLoaded(reported);
     });
-  }, [bridge, device]);
+    return () => { unsubscribe(); setLoaded(null); };
+  }, [bridge, device, setLoaded]);
 
   // A page that could not load while its machine reads as reachable is
   // asked again, and again when the machine's state moves (B21).
@@ -93,7 +95,7 @@ export function RemoteStage({ actions }: { actions: Actions }) {
   useEffect(() => {
     if (!bridge) return undefined;
     if (!showing || device === null || key === null) {
-      shown.current = null;
+      setShown(null);
       bridge.show(null);
       return undefined;
     }
@@ -109,8 +111,9 @@ export function RemoteStage({ actions }: { actions: Actions }) {
       const placed = covered ? "covered" : JSON.stringify(rect);
       if (placed === last) return;
       last = placed;
-      shown.current = covered ? null : { device, key, rect, name, display: display.current };
-      bridge.show(shown.current);
+      const shown = covered ? null : { device, key, rect, name, display: display.current };
+      setShown(shown);
+      bridge.show(shown);
     };
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(place);
@@ -126,18 +129,20 @@ export function RemoteStage({ actions }: { actions: Actions }) {
       resized.disconnect();
       layers.disconnect();
       window.removeEventListener("resize", schedule);
-      shown.current = null;
+      setShown(null);
       bridge.show(null);
     };
-  }, [bridge, showing, device, key, name, attempt]);
+  }, [bridge, showing, device, key, name, attempt, setShown]);
 
   // A choice changed in this window's View menu reaches the screen it shows at once.
   useEffect(() => {
     const next = { agent_logo_mode: logoMode, pane_turn_row_mode: turnRowMode };
-    if (!bridge || !shown.current || sameDisplayPreferences(shown.current.display, next)) return;
-    shown.current = { ...shown.current, display: next };
-    bridge.show(shown.current);
-  }, [bridge, logoMode, turnRowMode]);
+    const shown = useUiStore.getState().remoteScreenView;
+    if (!bridge || !shown || sameDisplayPreferences(shown.display ?? null, next)) return;
+    const updated = { ...shown, display: next };
+    setShown(updated);
+    bridge.show(updated);
+  }, [bridge, logoMode, turnRowMode, setShown]);
 
   const why = state !== "ready" ? state : failed ? failedState(loaded?.reason) : null;
   // Opening: the machine can show and its screen has not shown yet.
@@ -156,11 +161,11 @@ export function RemoteStage({ actions }: { actions: Actions }) {
       <div ref={stage} className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-sm p-xl text-center" data-remote-stage={device ?? ""} data-remote-state={why ?? loaded?.state ?? "opening"}>
         {why ? (
           <>
-            <span className="text-headline font-semibold text-foreground">{peer?.name ?? ""}</span>
+            <span className="text-headline font-semibold text-foreground">{name ?? ""}</span>
             <span className="text-body text-muted-foreground">{t(screenStateKey(why))}</span>
             {why === "not_connected" ? <span className="text-caption text-muted-foreground">{t("remoteScreen.reconnects")}</span> : null}
-            {/* Which side must update is acted on in the window's notice (PeerUpdateNotice), so the stage only says it. */}
-            {why !== "not_connected" && why !== "confirming" && why !== "update_here" && why !== "update_there" ? (
+            {/* Which side must update is acted on in the window's notice (PeerUpdateNotice), and an update under way asks nothing of the operator, so the stage only says them. */}
+            {why !== "not_connected" && why !== "confirming" && why !== "update_here" && why !== "update_there" && why !== "updating" ? (
               <Button variant="secondary" size="sm" onClick={() => actions.openSettings("devices")} data-remote-settings="true">
                 {t("remoteScreen.openSettings")}
               </Button>
@@ -169,7 +174,7 @@ export function RemoteStage({ actions }: { actions: Actions }) {
         ) : opening ? (
           <>
             <LoaderCircleIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground motion-safe:animate-spin" />
-            <span className="text-headline font-semibold text-foreground">{peer?.name ?? ""}</span>
+            <span className="text-headline font-semibold text-foreground">{name ?? ""}</span>
             {/* A status region from the start, so the relay line is read out when it appears. */}
             <div role="status" className="flex flex-col items-center gap-sm">
               <span className="text-caption text-muted-foreground">{t("remoteScreen.opening")}</span>

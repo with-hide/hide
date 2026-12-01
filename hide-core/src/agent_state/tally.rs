@@ -505,6 +505,12 @@ pub mod phone {
         /// When the core last saw the agent change state; the phone counts the
         /// elapsed time from it, so time passing sends nothing.
         pub changed_at_unix_ms: Option<u64>,
+        /// The agent's turn, the desktop row's own (`AgentTurnSnapshot`): the
+        /// phone's working line and its time read it as the desktop's do. A
+        /// phone reading a Mac that predates it finds none and reads
+        /// `working`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub turn: Option<crate::model::AgentTurnSnapshot>,
         pub line: Option<Line>,
         /// The core's chosen sentence, including a raised root's detail that
         /// the compact phone row may not draw. Used only by notice transport.
@@ -542,10 +548,11 @@ pub mod phone {
         pub ask_keys: Vec<String>,
         pub status_code: String,
         pub demand: String,
-        /// The agent works and asks nothing: the value the desktop's
-        /// conversation reads from the session's row (`state.working` and
-        /// not `state.asking`), so the phone's working line and running
-        /// command follow the same decision.
+        /// The agent's turn works (`turn.phase`, the one answer the desktop's
+        /// conversation reads too), so the phone's working line, running
+        /// command and ■ follow the same decision. A turn that asks, or rests
+        /// and waits on a background task, its children or a reply, is not
+        /// at work.
         pub working: bool,
         /// Present while the agent's process is ended and its pane holds a
         /// bare shell; nothing may be typed into the pane then.
@@ -1269,6 +1276,9 @@ pub mod phone {
                 project: places.get(pane_id).map(|place| place.project.clone()),
                 device_label: device_label.map(str::to_owned),
                 changed_at_unix_ms: agent.get("changed_at_unix_ms").and_then(Value::as_u64),
+                turn: agent
+                    .get("turn")
+                    .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
                 line: line(agent),
                 detail: agent
                     .get("detail")
@@ -1322,8 +1332,7 @@ pub mod phone {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect(),
-                working: agent.pointer("/state/working").and_then(Value::as_bool) == Some(true)
-                    && agent.pointer("/state/asking").and_then(Value::as_bool) != Some(true),
+                working: agent.pointer("/turn/phase").and_then(Value::as_str) == Some("working"),
                 status_code: str_of(agent, "status_code").to_owned(),
                 demand: agent
                     .get("demand")
@@ -1701,6 +1710,43 @@ pub mod phone {
             );
         }
 
+        /// Mission-115 (stop-sync): a Claude turn that ended leaving a
+        /// background shell rests the agent while its row waits on the shell
+        /// (`state.working`), and the phone drew its working line and ■, which
+        /// the core refused as nothing to stop. The phone's line is the
+        /// turn's phase, whatever the row's other words say.
+        #[test]
+        fn a_resting_row_that_waits_on_a_background_task_is_not_at_work() {
+            let phone_row = |phase: &str| {
+                let row = agent(
+                    "w1:p1",
+                    "working",
+                    1,
+                    json!({
+                        "activity": "working",
+                        "state": {"working": true, "asking": false, "tree_rank": 2},
+                        "turn": {"phase": phase, "left": {"background": 1, "children": 0, "subagents": 0}},
+                    }),
+                );
+                project(&json!({"navigator": {"agents": [row]}}), "local")
+                    .agents()
+                    .next()
+                    .unwrap()
+                    .clone()
+            };
+            let working = |phase: &str| phone_row(phase).working;
+            assert!(!working("waiting"));
+            assert!(working("working"));
+            assert!(!working("asking"));
+            assert!(!working("resting"));
+            // The row carries the turn itself, which a newer phone reads.
+            let waiting = phone_row("waiting").turn.expect("the turn");
+            assert_eq!(
+                (waiting.phase, waiting.left.background),
+                (crate::model::TurnPhase::Waiting, 1)
+            );
+        }
+
         #[test]
         fn a_list_within_the_budget_is_sent_as_it_is() {
             let projection = project(
@@ -1739,7 +1785,7 @@ pub(crate) fn sync_workspace_removals(
     let mut changed = false;
     let running = agents
         .iter()
-        .filter(|agent| agent.activity == AgentActivity::Working.name())
+        .filter(|agent| crate::agent_state::is_running(agent))
         .map(|agent| agent.pane_id.as_str())
         .collect::<std::collections::HashSet<_>>();
     for workspace in workspaces

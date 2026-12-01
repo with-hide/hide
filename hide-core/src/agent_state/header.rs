@@ -15,7 +15,8 @@ pub struct Header {
     pub working: bool,
     /// The request the second row leads with (PRD pane-last-request B1):
     /// present only while the row shows this turn, an ask, a raised ask, the
-    /// agent working or a finished turn the operator has not looked at.
+    /// agent working, waiting on children, subagents or background tasks, or
+    /// a finished turn the operator has not looked at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<TurnRequest>,
     /// The turn finished and the operator has not looked at the pane since
@@ -32,6 +33,11 @@ pub struct Header {
     /// 서브에이전트 2개 기다림`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_on_subagents: Option<u32>,
+    /// A turn that waits, or finished and not looked at, left background
+    /// tasks running: how many, by the turn's work left
+    /// (`agent_turn::settle`). The row adds `백그라운드 N개 기다림`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_on_background: Option<u32>,
 }
 
 /// The shown request in one line, the label's summary or its own first line,
@@ -248,13 +254,25 @@ pub(crate) fn of(
         // pull request's result is its mark's, not the row's (B10, B11).
         let finished =
             agent.state.verb == super::RequestVerb::Result && agent.completed && agent.unread;
-        let waiting_on_children = (agent.state.verb == super::RequestVerb::Waiting
-            && agent.wait == Some(crate::model::AgentWait::Children))
-        .then_some(agent.descendant_counts.working)
-        .filter(|working| *working > 0);
-        let waiting_on_subagents = (agent.state.verb == super::RequestVerb::Waiting)
-            .then(|| super::axes::subagents_waited_on(agent))
-            .filter(|subagents| *subagents > 0);
+        // What the turn waits on and how much of it is left, the turn's own
+        // answer (`agent_state::agent_turn::settle`).
+        let turn = &agent.turn;
+        let waiting = turn.phase == crate::model::TurnPhase::Waiting;
+        let waits_on = |kinds: &[crate::model::TurnWait]| {
+            waiting && turn.waits_on.is_some_and(|wait| kinds.contains(&wait))
+        };
+        let waiting_on_children = waits_on(&[crate::model::TurnWait::Children])
+            .then_some(turn.left.children)
+            .filter(|working| *working > 0);
+        let waiting_on_subagents = waits_on(&[
+            crate::model::TurnWait::Children,
+            crate::model::TurnWait::Subagents,
+        ])
+        .then_some(turn.left.subagents)
+        .filter(|subagents| *subagents > 0);
+        let waiting_on_background = (waiting || finished)
+            .then_some(turn.left.background)
+            .filter(|background| *background > 0);
         let sentence = |line: Option<&str>| {
             line.map(str::trim)
                 .filter(|line| !line.is_empty())
@@ -277,12 +295,14 @@ pub(crate) fn of(
             request: (working
                 || finished
                 || waiting_on_children.is_some()
-                || waiting_on_subagents.is_some())
+                || waiting_on_subagents.is_some()
+                || waiting_on_background.is_some())
             .then(|| turn_request(agent))
             .flatten(),
             finished,
             waiting_on_children,
             waiting_on_subagents,
+            waiting_on_background,
             ..Header::default()
         };
     };

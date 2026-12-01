@@ -1,6 +1,6 @@
 //! Claude Code's hook inside another agent's session (PRD settings-cleanup
 //! D-25): run as the agent runs it, the compiled helper beside a stand-in
-//! `hide` that answers `inbox` with one letter and records every call.
+//! `hide` that answers the letter pull with one letter and records every call.
 //! Outside such a session the hook takes and confirms the letter; inside
 //! Grok it takes and confirms nothing, and its counters, Memory and guidance
 //! are what they were; inside Cursor or OpenCode, whose own Hide hook or
@@ -26,8 +26,8 @@ const PANE: &str = "w1:p1";
 const FAKE_HIDE: &str = r#"#!/bin/sh
 echo "$@" >> "${HOME%/*}/hide-calls"
 case "$2" in
-  --hook) echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"]}}' ;;
-  --confirm) echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
+  letter_pull) echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"]}}' ;;
+  letter_confirm) echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
   *) exit 1 ;;
 esac
 "#;
@@ -106,13 +106,13 @@ impl Machine {
         self.daemon.records()
     }
 
-    /// The `hide inbox` calls the hook made; the guidance asks `hide` other
+    /// The letter requests the hook made; the guidance asks `hide` other
     /// things (the Workspace, which the stand-in does not answer).
     fn calls(&self) -> Vec<String> {
         std::fs::read_to_string(&self.calls)
             .unwrap_or_default()
             .lines()
-            .filter(|line| line.starts_with("inbox"))
+            .filter(|line| line.starts_with("hook letter_"))
             .map(str::to_owned)
             .collect()
     }
@@ -136,7 +136,7 @@ fn outside_another_agent_the_hook_takes_and_confirms_the_letter() {
     assert!(stdout.contains("LETTER-FOR-THIS-PANE"), "{stdout}");
     assert_eq!(
         machine.calls(),
-        ["inbox --hook", "inbox --confirm letter-1"]
+        ["hook letter_pull", "hook letter_confirm letter-1"]
     );
 }
 

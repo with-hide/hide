@@ -36,6 +36,8 @@ mod moved_core;
 #[cfg(unix)]
 mod released_ssh_host;
 mod remote_view;
+#[cfg(unix)]
+mod update_on_connect;
 
 /// The machine id the guest daemon runs under, so one host is two machines.
 const GUEST: &str = "pairing-guest";
@@ -123,20 +125,48 @@ impl Window {
             .unwrap();
     }
 
+    /// Waits until the daemon has read everything this screen sent: it reads
+    /// a screen's frames in order, so the pong to a ping sent last proves it,
+    /// as the renderer's events do (`support::remote_delivery::renderer`). A
+    /// socket dropped before then with frames still unread is reset, and the
+    /// daemon's system throws away what it received and had not read yet.
+    async fn read_through(&mut self) {
+        self.0
+            .send(Message::Ping(b"read".to_vec().into()))
+            .await
+            .unwrap();
+        self.frame_of("the pong after what this screen sent", |message| {
+            matches!(message, Message::Pong(_))
+        })
+        .await;
+    }
+
     /// The next frame `wanted` takes, of those the daemon sends this screen.
     async fn frame(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        let text = |message: &Message| match message {
+            Message::Text(text) => serde_json::from_str::<Value>(text).ok(),
+            _ => None,
+        };
+        let message = self
+            .frame_of(what, |message| {
+                text(message).is_some_and(|value| wanted(&value))
+            })
+            .await;
+        text(&message).unwrap()
+    }
+
+    /// The next message `wanted` takes, of those the daemon sends this screen.
+    async fn frame_of(&mut self, what: &str, wanted: impl Fn(&Message) -> bool) -> Message {
         let deadline = Instant::now() + WITHIN;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let frame = tokio::time::timeout(left, self.0.next())
+            let message = tokio::time::timeout(left, self.0.next())
                 .await
                 .unwrap_or_else(|_| panic!("no {what} came"))
                 .expect("the connection closed")
                 .unwrap();
-            let Message::Text(text) = frame else { continue };
-            let value: Value = serde_json::from_str(&text).unwrap();
-            if wanted(&value) {
-                return value;
+            if wanted(&message) {
+                return message;
             }
         }
     }
@@ -576,6 +606,26 @@ async fn two_hides_pair_by_a_link_and_stop_each_direction_apart() {
         })
         .await;
 
+    // A machine this one opens is a device of its core, and `hide device
+    // retry` tries that device again with the machine: its answer is the
+    // core's, the device after the retry and whether an attempt started.
+    let deadline = Instant::now() + WITHIN;
+    let retried = loop {
+        let ran = guest.run(&["device", "retry", &host_id, "--json"]);
+        assert!(ran.ok, "{}", ran.text());
+        let value = ran.json()["value"].clone();
+        if value["device"].is_object() {
+            break value;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the retry never reached the host's device: {value}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the core makes the machine its device once the daemon told it of the pairing
+    };
+    assert_eq!(retried["device"]["id"], retried["device_id"], "{retried}");
+    assert!(retried["started"].is_boolean(), "{retried}");
+
     // B51, B25: two directions are stopped apart, so a command that names
     // none stops nothing.
     host.run(&["device", "pause", GUEST, "--json"])
@@ -872,7 +922,8 @@ async fn a_pc_reaches_its_distributions_hide_through_hide_device_carry() {
     let (asking, asked) = (access.clone(), reach.clone());
     let paired = tokio::task::spawn_blocking(move || {
         assert_eq!(pairing_wsl::look(&asking, &asked, "Ubuntu"), Looked::Ready);
-        pairing_wsl::accept(&asking, &asked, "Ubuntu", "request-1", &me, &key)
+        let packages = hide_node::ssh::host::HelperPackages::new(None, hided::cli::RELEASE);
+        pairing_wsl::accept(&asking, &asked, &packages, "Ubuntu", "request-1", &me, &key)
     })
     .await
     .unwrap()

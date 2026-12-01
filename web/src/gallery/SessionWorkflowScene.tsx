@@ -99,13 +99,14 @@ const PANE_HEADER_CASES: [string, string, Omit<PaneHeader, "working">][] = [
   ["turn-image", "17 · 이미지만 보낸 요청", { ...NO_NOTICE, request: { text: null, images: 2 }, progress: "보낸 화면의 여백을 맞추고 있어요" }],
   ["turn-children", "18 · 요청 → 자식 기다림", { ...NO_NOTICE, request: { text: "요청 추출 누락 원인 찾아줘", images: 0 }, waiting_on_children: 2 }],
   ["turn-request-only", "19 · 작업 중 · 요청 말고 새 사실 없음", { ...NO_NOTICE, request: { text: "OS별 사용자 실패 경험과 개발 불편 우선순위 정리", images: 0 } }],
+  ["turn-background", "20 · 요청 → 자식과 백그라운드 기다림", { ...NO_NOTICE, request: { text: "실습 폴더 구성 맡겨줘", images: 0 }, waiting_on_children: 1, waiting_on_background: 1 }],
   // A child pane's header leads with its parent's name, and drops it below the pane breakpoint (state=child).
-  ["child-wide", "20 · 자식 pane · 부모 이름", { ...NO_NOTICE, progress: "상황별 헤더 시안을 정리하고 있어요" }],
-  ["child-narrow", "21 · 좁은 자식 pane · 화살표만", { ...NO_NOTICE, progress: "상황별 헤더 시안을 정리하고 있어요" }],
+  ["child-wide", "21 · 자식 pane · 부모 이름", { ...NO_NOTICE, progress: "상황별 헤더 시안을 정리하고 있어요" }],
+  ["child-narrow", "22 · 좁은 자식 pane · 화살표만", { ...NO_NOTICE, progress: "상황별 헤더 시안을 정리하고 있어요" }],
   // The subagents a session runs inside itself (state=subagents; operator decision 2026-11-14).
-  ["sub-working", "22 · 서브에이전트 3개와 작업 중", { ...NO_NOTICE, request: { text: "로그인 버그 조사", images: 0 }, progress: "세션 저장 경로 읽는 중" }],
-  ["sub-waiting", "23 · 쉬는 중 · 서브에이전트 기다림", { ...NO_NOTICE, request: { text: "결제 모듈 정리", images: 0 }, waiting_on_subagents: 2 }],
-  ["sub-both", "24 · 자식과 서브에이전트 기다림", { ...NO_NOTICE, request: { text: "Hide 미션 기능 계획", images: 0 }, waiting_on_children: 1, waiting_on_subagents: 2 }],
+  ["sub-working", "23 · 서브에이전트 3개와 작업 중", { ...NO_NOTICE, request: { text: "로그인 버그 조사", images: 0 }, progress: "세션 저장 경로 읽는 중" }],
+  ["sub-waiting", "24 · 쉬는 중 · 서브에이전트 기다림", { ...NO_NOTICE, request: { text: "결제 모듈 정리", images: 0 }, waiting_on_subagents: 2 }],
+  ["sub-both", "25 · 자식과 서브에이전트 기다림", { ...NO_NOTICE, request: { text: "Hide 미션 기능 계획", images: 0 }, waiting_on_children: 1, waiting_on_subagents: 2 }],
 ];
 /** Each subagent case's running subagents. */
 const SUBAGENT_CASES: Record<string, number> = { "sub-working": 3, "sub-waiting": 2, "sub-both": 2 };
@@ -122,7 +123,7 @@ const CHILD_CASES = ["child-wide", "child-narrow"];
 /** state=widths: a wide head, then one width inside each fold of the pane head (`--size-pane-head-narrow` and `--size-pane-head-tight`). */
 const HEAD_WIDTHS = [640, 420, 340, 280, 200, 140];
 const widthPane = (headWidth: number) => `narrow-${headWidth}`;
-const TURN_CASES = ["turn-question", "turn-working", "turn-finished", "turn-narrow", "turn-image", "turn-children", "turn-request-only"];
+const TURN_CASES = ["turn-question", "turn-working", "turn-finished", "turn-narrow", "turn-image", "turn-children", "turn-request-only", "turn-background"];
 
 // Frozen visual examples, not a second implementation of core judgments.
 const MARKS: [RowMark, StatusTone["kind"], RequestVerb][] = [
@@ -261,14 +262,15 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
       const id = `pane-narrow-child-${index}`;
       return { ...childExamples[0]!, id, pane_id: id, identity_label: `자식 ${index + 1}`, lineage_parent_pane_id: "narrow", lineage_path_pane_ids: ["narrow", id], lineage_child_pane_ids: [], state: { ...childExamples[0]!.state, tree_rank: index + 1 } };
     });
-    const headerAgents = [...HEADERS.map(([id]) => id), ...PANE_HEADER_CASES.map(([id]) => id)].map((id) => ({ ...seed, id, pane_id: id, subagents: SUBAGENT_CASES[id], subagent_rows: subagentRows(SUBAGENT_CASES[id], Date.now()),
+    // Each case's agent has a conversation to read, so its head carries the conversation toggle as a live pane's does.
+    const headerAgents = [...HEADERS.map(([id]) => id), ...PANE_HEADER_CASES.map(([id]) => id)].map((id) => ({ ...seed, id, pane_id: id, thread_capability: "ready" as const, subagents: SUBAGENT_CASES[id], subagent_rows: subagentRows(SUBAGENT_CASES[id], Date.now()),
       identity_label: PANE_HEADER_CASES.some(([caseId]) => caseId === id) ? "Group tab 기능 설계" : seed.identity_label,
       device_id: id === "device" ? "mini" : seed.device_id,
       lineage_path_pane_ids: [id],
       descendant_mark: id === "raised" ? { kind: "raised" as const, count: 2 } : id === "raised-case" ? { kind: "raised" as const, count: 1 } : null,
       raised: id === "raised" ? [RAISED, { ...RAISED, raised_pane_id: "a1c2", origin_title: children[1]!.identity_label, pane_id: "a1c2", open_pane_id: "a1c2", title: children[1]!.identity_label, verb: "answer" as const, what: "PR을 함께 올릴까요?" }] : id === "raised-case" ? [PANE_RAISED] : [],
       // A childless approval and merge show the row only for the ask, and none for a PR.
-      lineage_child_pane_ids: ["idle", "approval", "merge", "solo", "empty", "turn-question", "turn-working", "turn-finished", "turn-image", ...CHILD_CASES].includes(id) ? [] : id === "raised-case" ? [raisedChild.pane_id, ...childExamples.slice(1, 3).map((child) => child.pane_id)] : id === "popover" ? popoverChildren.map((child) => child.pane_id) : id === "narrow" ? narrowChildren.map((child) => child.pane_id) : ["children", "progress", "question", "approval-case", "blocked-case", "stopped", "tree-only", "finished", "turn-narrow", "turn-children"].includes(id) ? childExamples.slice(0, 3).map((child) => child.pane_id) : id === "unknown" ? ["b2-unknown"] : ["a1c1", "a1c2"],
+      lineage_child_pane_ids: ["idle", "approval", "merge", "solo", "empty", "turn-question", "turn-working", "turn-finished", "turn-image", ...CHILD_CASES].includes(id) ? [] : id === "raised-case" ? [raisedChild.pane_id, ...childExamples.slice(1, 3).map((child) => child.pane_id)] : id === "popover" ? popoverChildren.map((child) => child.pane_id) : id === "narrow" ? narrowChildren.map((child) => child.pane_id) : ["children", "progress", "question", "approval-case", "blocked-case", "stopped", "tree-only", "finished", "turn-narrow", "turn-children", "turn-background"].includes(id) ? childExamples.slice(0, 3).map((child) => child.pane_id) : id === "unknown" ? ["b2-unknown"] : ["a1c1", "a1c2"],
       pulls: headerPulls(id),
       open_asks: OPEN_ASKS[id],
       direct_child_counts: id === "narrow" ? { error: 0, approval: 0, question: 0, working: 12, done: 0 } : ["children", "progress", "question", "approval-case", "blocked-case", "raised-case", "stopped", "tree-only", "finished", "popover", "turn-narrow"].includes(id) ? { error: 0, approval: 0, question: 1, working: 1, done: 1 } : id === "unknown" ? { error: 0, approval: 0, question: 0, working: 0, done: 0 } : { error: 0, approval: 0, question: 0, working: 1, done: 0 },

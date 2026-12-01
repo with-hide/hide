@@ -1,4 +1,5 @@
 import { useCenterReconnect } from "./centerReconnect";
+import { computerName, shownComputer } from "./computers";
 import { hostLook, hostRepository, projectHost, pullHost, pullLabel } from "./codeHost";
 import { deviceScope } from "./agentScope";
 import type { TFunction } from "i18next";
@@ -257,21 +258,25 @@ export function useSidebarColumns(): CSSProperties {
 }
 
 /** The device in front as the top row names it, and the menu its name opens while the rail is hidden. */
-export function useDeviceTitle(actions: Actions): { title: { name: string; note: string | null }; deviceMenu: DeviceMenu } {
+export function useDeviceTitle(actions: Actions): { title: { name: string; note: string | null }; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
   const { t } = useInterfaceTranslation();
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const frontId = useShellStore((s) => s.rest?.navigator?.focused_device_id);
   const remoteStatus = useShellStore((s) => s.rest?.status?.remote);
   const tools = useShellStore((s) => toolCells(s.rest));
   const tool = useFrontTool();
+  // Another computer's screen in front is named by that computer, whatever this window's own front is (issue 3081).
+  const remoteScreen = useUiStore((s) => s.remoteScreen);
+  const shown = useShellStore((s) => shownComputer(s.rest, remoteScreen));
   // Shown in another machine's window, this machine's own title is the name that window calls it by, which can arrive after the first paint.
   const viewer = useSyncExternalStore(subscribeViewer, readViewer, () => null);
   // A tool's cell in front is named by the tool, an external tool (PRD hide-external-control B40).
   const title = useMemo(() => {
+    if (remoteScreen !== null) return { name: shown ? computerName(devices, shown, t) : "", note: null };
     if (tool) return { name: tool.name, note: t("devices.rail.tool") };
     return frontTitle(devices, frontId, t);
     // `viewer` is read through `machineName`; it stays a dependency so a name that arrives redraws the title.
-  }, [tool, devices, frontId, t, viewer]);
+  }, [remoteScreen, shown, tool, devices, frontId, t, viewer]);
   const deviceMenu = useMemo<DeviceMenu>(() => {
     const list = windowFirst(devices);
     const localId = list.find((device) => device.kind !== "remote")?.id ?? "";
@@ -292,7 +297,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
       onShowRail: isRemoteView() ? null : actions.showDeviceRail,
     };
   }, [devices, frontId, remoteStatus, tools, tool, actions, t, viewer]);
-  return { title, deviceMenu };
+  return { title, deviceMenu, shown };
 }
 
 function tokenPx(name: string): number {

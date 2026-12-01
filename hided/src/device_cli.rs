@@ -354,7 +354,7 @@ pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
         Ok(Printed::Done) => return Ok(()),
         Ok(Printed::Value(value, lines)) => {
             if cli.json {
-                println!("{}", json!({"ok":true,"value":value}));
+                crate::cli_answer::print(&json!({"ok":true,"value":value}));
             } else {
                 print!("{lines}");
             }
@@ -363,9 +363,8 @@ pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
         Err(Refused::Answer { code, message }) => (code, message, None),
         Err(Refused::Looked { code, look }) => {
             let message = crate::cli::request_next_action(&code).to_owned();
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message},"look":look})
+            crate::cli_answer::print(
+                &json!({"ok":false,"error":{"code":code,"message":message},"look":look}),
             );
             return Err(code);
         }
@@ -387,7 +386,7 @@ pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
     if let Some(device) = device {
         line["device"] = device;
     }
-    println!("{line}");
+    crate::cli_answer::print(&line);
     Err(code)
 }
 
@@ -515,6 +514,17 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
             }
         }
         Verb::Retry { device } => match pairing(env, json!({"verb":"retry","device":device})) {
+            // A paired machine this one opens: its device was retried with
+            // it, and is answered and waited for as an SSH device is.
+            Ok(mut value) if value["device"].is_object() => {
+                if cli.wait {
+                    value["device"] = outcome(env, value["device"].clone())?;
+                }
+                let lines = retried_lines(&value);
+                Ok(Printed::Value(value, lines))
+            }
+            // One that only opens this machine has no device here to wait
+            // for.
             Ok(value) => Ok(Printed::Value(
                 value,
                 format!("Dialing {device} again; hide device list shows whether it connected.\n"),
@@ -537,9 +547,20 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
         }
         Verb::Carry { .. } => unreachable!("run answers it before anything is printed"),
         Verb::LookSsh => {
-            // Read by the machine that ran it, never by a person.
+            // Read by the machine that ran it, never by a person. Every
+            // answer says what the machine that asked decides from: whether
+            // a Hide of this account's own is installed and runs, the build
+            // it runs, and whether an app here opens it.
             let look = |core: bool, runs: bool| {
-                let mut look = json!({"system": std::env::consts::OS, "core": core});
+                let mut look =
+                    json!({"system": std::env::consts::OS, "core": core, "running": runs});
+                // Whether an app here opens this account's Hide: one no app
+                // opens was started over a login, and the machine that
+                // reached it is the one to start or update it. A note that
+                // cannot be read says nothing, so no machine acts on it.
+                if core && let Ok(app) = hide_kit::app::present(&env.state_dir) {
+                    look["app"] = json!(app);
+                }
                 if runs {
                     return look;
                 }
@@ -553,14 +574,6 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
                 );
                 if let Some(desktop) = desktop {
                     look["desktop"] = json!(desktop);
-                }
-                // A Hide of this account's own that does not run says
-                // whether an app here opens it: one no app opens was started
-                // over a login, and the machine that switches to it starts
-                // it again. A note that cannot be read says nothing, so no
-                // machine starts a Hide over it.
-                if core && let Ok(app) = hide_kit::app::present(&env.state_dir) {
-                    look["app"] = json!(app);
                 }
                 look
             };
@@ -576,19 +589,29 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
                             look[said] = core.get(said).cloned().unwrap_or(Value::Null);
                         }
                     }
-                    println!("{}", json!({"ok":true,"value":{"look":look}}));
+                    crate::cli_answer::print(&json!({"ok":true,"value":{"look":look}}));
                     Ok(Printed::Done)
                 }
                 // No daemon answered: a Hide of this account's own that is
                 // not running, or an account that never ran one (a device
-                // helper's `hide`), told apart by the daemon's own lock.
+                // helper's `hide`), told apart by what is installed for it.
                 Err(Refused::Unreachable(code)) => Err(Refused::Looked {
                     code,
-                    look: look(
-                        hide_kit::layout::daemon_lock(&env.state_dir).exists(),
-                        false,
-                    ),
+                    look: look(installed(&env.home, &env.state_dir), false),
                 }),
+                // A core runs and refused the question, as a build before
+                // this one answers it (with-hide/hide#3267): the look still
+                // says the build that core runs, from its own health, so the
+                // machine that asked decides from that, and passes the
+                // refusal on as it is.
+                Err(Refused::Answer { code, .. }) => {
+                    let mut look = look(true, true);
+                    if let Some((_, health)) = crate::cli::healthy_daemon_in(&env.state_dir) {
+                        look["build"] = health["build"].clone();
+                        look["release"] = health["release"].clone();
+                    }
+                    Err(Refused::Looked { code, look })
+                }
                 Err(refused) => Err(refused),
             }
         }
@@ -610,13 +633,13 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
                 }),
             )?;
             // Read by the machine that ran it, never by a person.
-            println!("{}", json!({"ok":true,"value":value}));
+            crate::cli_answer::print(&json!({"ok":true,"value":value}));
             Ok(Printed::Done)
         }
         Verb::ProjectsSsh { projects } => {
             let added = add_projects(env, projects, Instant::now() + PROJECTS_BOUND);
             // Read by the machine that ran it, never by a person.
-            println!("{}", json!({"ok":true,"value":{"projects":added}}));
+            crate::cli_answer::print(&json!({"ok":true,"value":{"projects":added}}));
             Ok(Printed::Done)
         }
     }
@@ -687,6 +710,23 @@ fn carry(env: &Env, ssh: bool) -> Result<(), String> {
         }
         carried => carried,
     }
+}
+
+/// Whether this account has a Hide of its own installed, running or not:
+/// an app opens it, or a build of it is in the account's core root, which a
+/// login item runs. A device helper's `hide` alone is neither, and neither
+/// is a lock file a core once left in the state folder: a Hide a switch
+/// started from the helper's build and never paired installed nothing of
+/// its own, and reads as none, which the next switch starts again.
+fn installed(home: &std::path::Path, state_dir: &std::path::Path) -> bool {
+    hide_kit::app::present(state_dir).unwrap_or(false)
+        || std::fs::read_dir(hide_kit::layout::core_root(home)).is_ok_and(|mut builds| {
+            builds.any(|build| {
+                build.is_ok_and(|build| {
+                    hide_kit::is_build_name(&build.file_name().to_string_lossy())
+                })
+            })
+        })
 }
 
 fn carried(env: &Env, ssh: bool) -> Result<(), String> {
@@ -828,11 +868,23 @@ fn add_alias(
             let restart = looked
                 .as_ref()
                 .map_or("", |looked| restart_line(&looked["condition"]));
+            let did = match looked
+                .as_ref()
+                .and_then(|looked| looked["looked"]["state"].as_str())
+            {
+                Some("update_here") => {
+                    format!("Hide on {alias} was updated to this version and connected to {name}")
+                }
+                Some("not_running") => {
+                    format!("Hide on {alias} was started again and connected to {name}")
+                }
+                _ => format!(
+                    "{alias} already runs Hide: connected to {name}, and nothing was installed there"
+                ),
+            };
             return Ok(Printed::Value(
                 value,
-                format!(
-                    "{alias} already runs Hide: connected to {name}, and nothing was installed there. hide device list shows it.\n{restart}"
-                ),
+                format!("{did}. hide device list shows it.\n{restart}"),
             ));
         }
         AliasWay::Server => {
@@ -879,10 +931,21 @@ fn alias_way(alias: &str, looked: Option<&Value>) -> AliasWay {
     let state = looked.and_then(|looked| looked["looked"]["state"].as_str());
     let leaves = looked.and_then(|looked| looked["leaves"].as_str());
     let line = match (state, leaves) {
-        (Some("ready"), _) => return AliasWay::Pair,
+        (Some("ready" | "update_here"), _) => return AliasWay::Pair,
+        // A stopped Hide no app opens: the pairing starts it again, as the
+        // Add dialog's does (with-hide/hide issue 2854), where a Hide may be
+        // started at all, the rule an absent one follows.
+        (Some("not_running"), leaves)
+            if looked.is_some_and(|looked| looked["looked"]["app"] == false) =>
+        {
+            match leaves {
+                None => return AliasWay::Pair,
+                Some(code) => leaves_line(alias, code),
+            }
+        }
         (Some("absent"), None) => return AliasWay::Server,
         (Some("absent"), Some(code)) => leaves_line(alias, code),
-        (Some("update_there"), _) => format!(
+        (Some("update_there" | "unread"), _) => format!(
             "Hide on {alias} is too old to connect as a Hide: update it there to connect that way."
         ),
         (Some("refused"), _) => format!(
@@ -1077,7 +1140,7 @@ fn share(env: &Env, json_line: bool) -> Result<Printed, Refused> {
     )?;
     let link = shared["link"].as_str().unwrap_or_default();
     if json_line {
-        println!("{}", json!({"ok":true,"value":shared}));
+        crate::cli_answer::print(&json!({"ok":true,"value":shared}));
     } else {
         println!(
             "Paste this link on the other machine: Settings > Devices > Add a device, or hide device add <link>.\nIt works once, for nine minutes, and ends when this command does.\n\n{link}\n"
@@ -1178,7 +1241,7 @@ fn join(env: &Env, link: &str, json_line: bool) -> Result<Printed, Refused> {
                 };
                 let value = json!({"host": join["host"], "name": name, "phase": phase});
                 if json_line {
-                    println!("{}", json!({"ok":true,"value":value}));
+                    crate::cli_answer::print(&json!({"ok":true,"value":value}));
                     return Ok(Printed::Done);
                 }
                 return Ok(Printed::Value(value, lines));
@@ -1324,6 +1387,23 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
                     .iter()
                     .any(|peer| peer["connection_id"] == guest["connection_id"])
             };
+            // A machine's connection can be up while the device this
+            // machine opens on it is not: what that device waits on or
+            // failed with is said under the machine's line, which is the
+            // only line the device has. A machine that is not connected
+            // has said why its device is not.
+            let stopped = |peer: &Value| -> String {
+                devices
+                    .iter()
+                    .filter(|device| {
+                        peer["connected"] == true
+                            && !device["connection_id"].is_null()
+                            && device["connection_id"] == peer["connection_id"]
+                            && !(device["failure"].is_null() && device["waits_on"].is_null())
+                    })
+                    .map(standing_lines)
+                    .collect()
+            };
             peers
                 .iter()
                 // A machine that is still a helper device of this computer
@@ -1336,7 +1416,7 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
                         .filter(|guest| guest["connection_id"] == peer["connection_id"])
                         .map(guest_lines)
                         .collect();
-                    peer_line(peer) + &panes
+                    peer_line(peer) + &stopped(peer) + &panes
                 })
                 // A machine that was taken off and left panes running here.
                 .chain(guests.iter().filter(|guest| !paired(guest)).map(|guest| {
@@ -1372,16 +1452,22 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
         DeviceCommand::Rename { device_id, name } => {
             format!("{device_id} is shown as {} on this machine.\n", name.trim())
         }
-        DeviceCommand::Retry { .. } => format!(
-            "{}{}",
-            if value["started"] == true {
-                "Started an attempt: "
-            } else {
-                "No new attempt: "
-            },
-            device_line(&value["device"])
-        ),
+        DeviceCommand::Retry { .. } => retried_lines(value),
     }
+}
+
+/// A retry's answer for a person: whether it started an attempt, and the
+/// device after it.
+fn retried_lines(value: &Value) -> String {
+    format!(
+        "{}{}",
+        if value["started"] == true {
+            "Started an attempt: "
+        } else {
+            "No new attempt: "
+        },
+        device_line(&value["device"])
+    )
 }
 
 /// Why a switch left `device` on SSH, and the one thing that changes it
@@ -1554,13 +1640,25 @@ fn guest_lines(guest: &Value) -> String {
 
 fn device_line(device: &Value) -> String {
     let text = |key: &str| device[key].as_str().unwrap_or_default();
-    let mut line = format!(
-        "{}  {}  ssh {}  {}\n",
+    // A paired machine's device and a WSL distribution are dialed by no
+    // alias.
+    let dialed = device["ssh_alias"]
+        .as_str()
+        .map(|alias| format!("ssh {alias}  "))
+        .unwrap_or_default();
+    format!(
+        "{}  {}  {dialed}{}\n{}",
         text("id"),
         text("label"),
-        text("ssh_alias"),
         text("state").replace('_', " "),
-    );
+        standing_lines(device),
+    )
+}
+
+/// What a device that is not connected waits on or failed with, and the one
+/// thing to do next; nothing for a connected one.
+fn standing_lines(device: &Value) -> String {
+    let mut line = String::new();
     let waits_on = &device["waits_on"];
     if let Some(kind) = waits_on["kind"].as_str() {
         line.push_str(&format!("  waits on {}", kind.replace('_', " ")));
@@ -1822,9 +1920,24 @@ mod tests {
         assert!(parse_words(&["list", "--ssh"]).is_err());
     }
 
+    /// A lock file a core left in the state folder is no installed Hide;
+    /// a build in the account's core root is one.
+    #[test]
+    fn a_stale_lock_is_no_installed_hide_and_a_kept_build_is() {
+        let root = tempfile::tempdir().unwrap();
+        let (home, state) = (root.path().join("home"), root.path().join("state"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(hide_kit::layout::daemon_lock(&state), b"").unwrap();
+        assert!(!installed(&home, &state));
+        let build = hide_kit::layout::core_root(&home).join("0123456789abcdef");
+        std::fs::create_dir_all(&build).unwrap();
+        assert!(installed(&home, &state), "{}", build.display());
+    }
+
     /// The default of `hide device add <alias>` (operator decision
     /// 2026-11-28): a Host whose look found no Hide and nothing the switch
-    /// rule leaves is added as a server, one running Hide is paired, any
+    /// rule leaves is added as a server, one running Hide (or one the
+    /// pairing starts or updates) is paired, any
     /// other is added over SSH with the line of why, and one not looked at
     /// (from a Hide pane) is added over SSH as before.
     #[test]
@@ -1835,6 +1948,19 @@ mod tests {
             AliasWay::Server
         );
         assert_eq!(alias_way("box", Some(&look("ready", None))), AliasWay::Pair);
+        // The pairing updates an older Hide no app opens, and starts a
+        // stopped one, as the Add dialog's Connect does.
+        assert_eq!(
+            alias_way("box", Some(&look("update_here", None))),
+            AliasWay::Pair
+        );
+        let stopped = json!({"alias": "box", "looked": {"state": "not_running", "system": "linux", "app": false}, "system": "linux", "leaves": null});
+        assert_eq!(alias_way("box", Some(&stopped)), AliasWay::Pair);
+        let stopped_mac = json!({"alias": "box", "looked": {"state": "not_running", "system": "macos", "app": false}, "system": "macos", "leaves": "ssh_mac_from_mac_only"});
+        assert_eq!(
+            alias_way("box", Some(&stopped_mac)),
+            AliasWay::OverSsh(Some(leaves_line("box", "ssh_mac_from_mac_only")))
+        );
         assert_eq!(alias_way("box", None), AliasWay::OverSsh(None));
         assert_eq!(
             alias_way("box", Some(&look("absent", Some("windows")))),
@@ -2035,6 +2161,59 @@ mod tests {
         assert_eq!(
             text,
             "macbook  MacBook  connected\n  it opens this machine: active\n  its pane here: guest:macbook:pane:h1:p1\n  its pane here: guest:macbook:pane:h1:p2\nstudio  Studio  not connected\nold-pc  no longer paired\n  its pane here: guest:old-pc:pane:h1:p1\n"
+        );
+    }
+
+    /// A paired machine's connection can be up while the device this
+    /// machine opens on it failed: the list says so under the machine's
+    /// line and adds nothing under a machine that is not connected, and a
+    /// retry's answer names the device without an alias it does not have.
+    #[test]
+    fn a_paired_machines_failed_device_is_said_under_its_line_and_by_its_retry() {
+        let device = json!({
+            "id": "laptop", "label": "Laptop", "ssh_alias": null, "connection_id": "aa",
+            "state": "failed", "waits_on": null,
+            "failure": {"action": "retry", "cause": "unsupported", "detail": "no programs for it"},
+            "next_action": "Fix what detail names, or ask the operator to, then run hide device retry laptop",
+        });
+        let stopped = "  failed: retry (unsupported) - no programs for it\n  next: Fix what detail names, or ask the operator to, then run hide device retry laptop\n";
+        let text = draw(
+            &DeviceCommand::List,
+            &json!({
+                "devices": [
+                    device,
+                    {"id": "studio", "label": "Studio", "ssh_alias": null, "connection_id": "bb",
+                        "state": "connected", "waits_on": null, "failure": null,
+                        "next_action": null},
+                    {"id": "away", "label": "Away", "ssh_alias": null, "connection_id": "cc",
+                        "state": "failed", "waits_on": null,
+                        "failure": {"action": "retry", "cause": null, "detail": "disconnected"},
+                        "next_action": "Fix what detail names, or ask the operator to, then run hide device retry away"},
+                ],
+                "peers": [
+                    {"id": "laptop", "name": "Laptop", "connection_id": "aa", "connected": true,
+                        "path": "direct", "opens": "active"},
+                    {"id": "studio", "name": "Studio", "connection_id": "bb", "connected": true,
+                        "path": "direct", "opens": "active"},
+                    {"id": "away", "name": "Away", "connection_id": "cc", "connected": false,
+                        "path": null, "opens": "active"},
+                ],
+                "guest_panes": [],
+            }),
+        );
+        assert_eq!(
+            text,
+            format!(
+                "laptop  Laptop  connected · direct\n  this machine opens it: active\n{stopped}studio  Studio  connected · direct\n  this machine opens it: active\naway  Away  not connected\n  this machine opens it: active\n"
+            )
+        );
+        assert_eq!(
+            retried_lines(&json!({"device_id": "laptop", "started": true, "device": {
+                "id": "laptop", "label": "Laptop", "ssh_alias": null, "state": "connecting",
+                "waits_on": null, "failure": null,
+                "next_action": "Run hide device retry laptop --wait to wait for the attempt's outcome",
+            }})),
+            "Started an attempt: laptop  Laptop  connecting\n  next: Run hide device retry laptop --wait to wait for the attempt's outcome\n"
         );
     }
 

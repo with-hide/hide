@@ -32,7 +32,7 @@ describe("the session's menu items, shared by the 태스크 and 프로젝트 lis
 
   it("does not offer 해결 on work that runs or waits on an approval", () => {
     expect(sessionResolvable(agent)).toBe(true);
-    expect(sessionResolvable({ ...agent, activity: "working" })).toBe(false);
+    expect(sessionResolvable({ ...agent, status_code: "working" })).toBe(false);
     expect(sessionResolvable({ ...agent, demand: "approval" })).toBe(false);
   });
 

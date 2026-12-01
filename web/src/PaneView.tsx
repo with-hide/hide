@@ -4,7 +4,7 @@ import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
 import { agentWithProfile, markWords } from "./agentRow";
-import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MessageSquareIcon, TerminalSquareIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MessageCircleMoreIcon, TerminalSquareIcon, XIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useOutsidePressSurface } from "./components/ui/layer";
 import type { Actions } from "./actions";
@@ -455,8 +455,8 @@ export const PaneView = memo(function PaneView({
         {!zoomed && paneCount > 1 ? <Hint label={t("panes.menu.zoom")}><Button variant="ghost" size="icon-sm" className={`shrink-0 text-subtle-foreground hover:bg-accent ${tools} pane-head-narrow:hidden`} aria-label={t("panes.menu.zoom")} data-pane-zoom="false" disabled={moving} onClick={() => actions.toggleZoom(paneId)}><Maximize2Icon aria-hidden="true" /></Button></Hint> : null}
         {recordAgent?.thread_capability && recordAgent.thread_capability !== "none" ? (
           <Hint label={t(recordAgent.thread_capability === "pending" ? "panes.conversation.pending" : "panes.conversation.show")} shortcut={conversationChord || undefined}>
-            <Button variant={selected ? "tint" : "ghost"} size="sm" className="shrink-0 px-xs text-caption aria-disabled:opacity-(--opacity-disabled)" aria-label={t("panes.conversation.show")} aria-pressed={selected} aria-disabled={moving || recordAgent.thread_capability !== "ready"} data-pane-conversation-toggle={paneId} onClick={() => { if (!moving && recordAgent.thread_capability === "ready") actions.togglePaneConversation(paneId); }}>
-              <MessageSquareIcon aria-hidden="true" /><span className="pane-head-narrow:hidden">{t("panes.conversation.label")}</span>
+            <Button variant={selected ? "tint" : "ghost"} size="icon-sm" className="shrink-0 aria-disabled:opacity-(--opacity-disabled)" aria-label={t("panes.conversation.show")} aria-pressed={selected} aria-disabled={moving || recordAgent.thread_capability !== "ready"} data-pane-conversation-toggle={paneId} onClick={() => { if (!moving && recordAgent.thread_capability === "ready") actions.togglePaneConversation(paneId); }}>
+              <MessageCircleMoreIcon aria-hidden="true" />
             </Button>
           </Hint>
         ) : null}
@@ -531,7 +531,7 @@ export const PaneView = memo(function PaneView({
             </Hint>
           </div>
         ) : null}
-        <PaneHeaderBand paneId={paneId} header={header} actions={actions} />
+        {conversation ? null : <PaneHeaderBand paneId={paneId} header={header} actions={actions} />}
         {pane.failed_terminal_id ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-sm overflow-auto bg-card px-lg text-center" data-pane-restore-failed={paneId}>
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
@@ -553,7 +553,11 @@ export const PaneView = memo(function PaneView({
             {caption.text}
           </button>
         ) : null}
-        {conversation ? <div tabIndex={-1} className="absolute inset-0 z-10 flex min-h-0 min-w-0 bg-background" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)}><PaneConversation paneId={paneId} actions={actions} /></div> : null}
+        {/* The conversation starts under the same turn row the terminal shows, so both modes say the turn alike. */}
+        {conversation ? <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-background">
+          <PaneHeaderBand paneId={paneId} header={header} actions={actions} flow />
+          <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)}><PaneConversation paneId={paneId} actions={actions} /></div>
+        </div> : null}
       </div>
       {input ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 border-2 border-primary" data-pane-focus-outline="true" />

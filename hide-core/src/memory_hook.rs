@@ -1,4 +1,4 @@
-//! `hide workspace memory`: an agent hook's Project Memory, answered by the core
+//! The `Memory` hook request: an agent hook's Project Memory, answered by the core
 //! from the one store it owns, whichever machine's agent asks (PRD
 //! core-host-node-move D-12, B14).
 //!
@@ -142,12 +142,37 @@ fn memory_runtimes() -> impl Iterator<Item = String> {
 
 /// The Memory context for `ask`, or none with why, before `deadline` and
 /// within the hook's own 100 ms.
+///
+/// A read that did not end in time, or whose store could not be read, gives
+/// the hook an empty context and its turn goes on, so the record written
+/// here is the only place that says it happened (engineering rule 10): which
+/// ask, how it ended and how long it took, never the prompt.
 pub fn answer(scope: &Scope, ask: &Ask, deadline: Instant) -> HookContext {
-    answer_until(
+    let started = Instant::now();
+    let answer = answer_until(
         scope,
         ask,
         hide_memory::hook::within_hook_budget(move || Instant::now() >= deadline),
-    )
+    );
+    recorded(ask, started, answer)
+}
+
+/// `answer`, the answer to `ask` begun at `started`, with its record when
+/// Memory was not read.
+fn recorded(ask: &Ask, started: Instant, answer: HookContext) -> HookContext {
+    let unread = match answer.outcome {
+        HookOutcome::Unavailable => Some("unavailable"),
+        HookOutcome::Deadline => Some("deadline"),
+        _ => None,
+    };
+    if let Some(outcome) = unread {
+        crate::diagnostic!(serde_json::json!({
+            "component": "memory", "kind": "hook.unread", "event": ask.event.name(),
+            "runtime": ask.runtime, "session": ask.session, "outcome": outcome,
+            "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }));
+    }
+    answer
 }
 
 /// [`answer`] bounded by `expired` alone, which a test that is not about the
@@ -176,9 +201,11 @@ where
     {
         return without(HookOutcome::Empty);
     }
-    // A store that does not exist yet costs no node call.
+    // A store that does not exist yet costs no node call. No Project of this
+    // core has had Memory turned on, so it is off, not unread: a hook asks
+    // again for what an unread start owes its session, and not for this.
     if !scope.store.is_file() {
-        return without(HookOutcome::Unavailable);
+        return without(HookOutcome::Disabled);
     }
     if expired() {
         return without(HookOutcome::Deadline);
@@ -478,11 +505,12 @@ mod tests {
         }))
         .unwrap();
         let ordinary = prompt("claude", "operator", "화강암 리뷰 규칙 알려줘");
+        // No store is Memory turned on nowhere: off, and nothing to record.
         for ask in [&start, &ordinary] {
-            assert_eq!(
-                answer_until(&missing, ask, never).outcome,
-                HookOutcome::Unavailable
-            );
+            let (off, records) =
+                crate::diagnostics::capture(|| answer(&missing, ask, Instant::now() + WITHIN));
+            assert_eq!(off.outcome, HookOutcome::Disabled);
+            assert_eq!(records, Vec::<Value>::new());
         }
         assert_eq!(
             answer_until(&scope, &ordinary, never).outcome,
@@ -492,6 +520,53 @@ mod tests {
             answer_until(&scope, &start, never).outcome,
             HookOutcome::Unavailable
         );
+    }
+
+    /// A read that ran out of time answers an empty context, which the hook
+    /// and its agent cannot tell from a Project with no card: the core's
+    /// record is what says a session started without its index.
+    #[test]
+    fn a_read_that_did_not_end_in_time_is_recorded() {
+        let temp = tempfile::tempdir().unwrap();
+        let scope = seeded(temp.path(), &GRANITE);
+        let start = Ask::from_wire(&json!({
+            "event": "SessionStart", "runtime": "claude", "session": "starting",
+        }))
+        .unwrap();
+        let (late, records) =
+            crate::diagnostics::capture(|| answer(&scope, &start, Instant::now()));
+        assert_eq!(late.outcome, HookOutcome::Deadline);
+        assert_eq!(late.context, None);
+        let [record] = records.as_slice() else {
+            panic!("{records:?}");
+        };
+        assert_eq!(
+            (
+                &record["component"],
+                &record["kind"],
+                &record["event"],
+                &record["session"],
+                &record["outcome"]
+            ),
+            (
+                &json!("memory"),
+                &json!("hook.unread"),
+                &json!("SessionStart"),
+                &json!("starting"),
+                &json!("deadline")
+            )
+        );
+        assert!(record["elapsed_ms"].is_u64(), "{record}");
+        // A read that ended records nothing; it is given no budget here,
+        // since a loaded machine reads this store in more than the hook's.
+        let (read, records) = crate::diagnostics::capture(|| {
+            recorded(&start, Instant::now(), answer_until(&scope, &start, never))
+        });
+        assert!(
+            matches!(read.outcome, HookOutcome::Provided { .. }),
+            "{read:?}"
+        );
+        assert_eq!(records, Vec::<Value>::new());
     }
 
     #[test]

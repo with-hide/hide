@@ -15,6 +15,7 @@ import type { DeskCommands, DeskMentions, DeskRecord, DeskSection, SnapshotRest 
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
+import { keepSent } from "./deskComposer";
 import { emptyScope } from "../test/legacyAgentScope";
 import type { DispatchFn } from "./ws";
 import { layOutConversation } from "./components/desk/thread-test-layout";
@@ -227,6 +228,28 @@ describe("Desk's room", () => {
   });
 
   // letter-47596: a message whose file is gone stays in the conversation, unsent, and is not offered again.
+  it("opens a picture Desk's message sent large, and keeps a file with no picture as its name", async () => {
+    const stage = "7f2e3d4c-5a6b-4c7d-8e9f-0a1b2c3d4e5f-0";
+    const made = URL.createObjectURL;
+    URL.createObjectURL = () => "blob:desk-shot";
+    try {
+      keepSent(stage, "shot.png", new Blob([new Uint8Array([1])], { type: "image/png" }));
+    } finally {
+      URL.createObjectURL = made;
+    }
+    await render(desk([{ kind: "user", id: 1, text: "이거 봐 줘", at_ms: 0, mentions: [], attachments: [
+      { name: "shot.png", bytes: 1, path: `/state/desk-attachments/${stage}-shot.png` },
+      { name: "install.log", bytes: 2, path: "/state/desk-attachments/7f2e3d4c-5a6b-4c7d-8e9f-0a1b2c3d4e5f-1-install.log" },
+    ] }]));
+    const opens = document.body.querySelectorAll<HTMLButtonElement>("[data-desk-attachment-open]");
+    expect([...opens].map((open) => open.dataset.deskAttachmentOpen)).toEqual(["shot.png"]);
+    await act(async () => opens[0]!.click());
+    const preview = document.body.querySelector<HTMLElement>("[data-image-preview]");
+    expect(preview?.querySelector("h2")?.textContent).toBe("shot.png");
+    expect(preview?.querySelector("img")?.getAttribute("src")).toBe("blob:desk-shot");
+    expect(preview?.querySelector("[data-image-preview-count]")).toBeNull();
+  });
+
   it("keeps a message whose file is gone in the conversation with its line and leaves the box empty", async () => {
     configureAttachments({ dispatch: (event) => { events.push(event); return true; }, sendBinary: () => undefined });
     useUiStore.setState({ deskDraft: { text: "이거 봐 줘", mentions: [] } });

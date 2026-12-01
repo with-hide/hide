@@ -890,12 +890,13 @@ pub enum EstablishError {
         reason: String,
     },
     Helper(String),
-    /// The program started on the device never answered. `windows` says the
-    /// device runs Windows, where a policy that blocks unsigned programs
-    /// (Smart App Control) refuses it without a word back to this machine
-    /// (issue #2855), so the row can say where to look.
+    /// The program started on the device never answered, or the device's
+    /// system refused to start it. `code` is that system's own error code
+    /// where it said one: a Windows device answers the one its start failed
+    /// with (Smart App Control's 4551, issue #2855), and a program that
+    /// started and ended before it answered has none.
     NotStarted {
-        windows: bool,
+        code: Option<i64>,
         reason: String,
     },
     /// The machine the device's node reports is not the one its

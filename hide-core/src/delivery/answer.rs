@@ -8,7 +8,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::ledger::Letter;
-use super::mailbox::Intake;
 use super::watch::Watch;
 
 /// One registered agent, as `hide agent show`, `register`, `end` and `spawn`
@@ -59,6 +58,16 @@ pub struct AgentEnd {
     pub agent: AgentView,
     pub pane: PaneEnd,
     pub conversation: ConversationEnd,
+}
+
+/// `hide agent end <spawn id>` for a start that has not registered: the
+/// start, which holds no place under a cap any more, and what became of the
+/// pane it made (`closed`, `gone`, or `left` when nothing proves the pane is
+/// still the start's; `kept` with `--keep-pane`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct SpawnEnd {
+    pub spawn: SpawnRef,
+    pub pane: PaneEnd,
 }
 
 /// The pane of an ended registration.
@@ -411,7 +420,7 @@ pub struct Acknowledged {
     pub acknowledged: usize,
 }
 
-/// `hide inbox --confirm`.
+/// A hook's letter confirmation, the answer its socket request gets.
 #[derive(Serialize, JsonSchema)]
 pub struct Confirmed {
     pub confirmed: Vec<String>,
@@ -434,6 +443,7 @@ pub fn answer_schemas() -> Value {
         "agent": schemars::schema_for!(AgentView),
         "agent_show": schemars::schema_for!(AgentShow),
         "agent_end": schemars::schema_for!(AgentEnd),
+        "spawn_end": schemars::schema_for!(SpawnEnd),
         "spawn_show": schemars::schema_for!(SpawnShow),
         "agent_list": schemars::schema_for!(AgentList),
         "agent_register_check": schemars::schema_for!(RegisterCheck),
@@ -441,8 +451,6 @@ pub fn answer_schemas() -> Value {
         "letter": schemars::schema_for!(Letter),
         "inbox": schemars::schema_for!(Inbox),
         "acknowledged": schemars::schema_for!(Acknowledged),
-        "intake": schemars::schema_for!(Intake),
-        "confirmed": schemars::schema_for!(Confirmed),
         "watch": schemars::schema_for!(Watch),
         "watch_list": schemars::schema_for!(Vec<Watch>),
         "stopped": schemars::schema_for!(Stopped),
@@ -454,7 +462,13 @@ pub fn answer_schemas() -> Value {
 
 /// The fields an answer leaves out when they have no value
 /// (`skip_serializing_if`).
-const OMITTED: &[&str] = &["ack_command", "bell_failure", "names"];
+const OMITTED: &[&str] = &[
+    "ack_command",
+    "bell_failure",
+    "last_write_mark",
+    "names",
+    "resting_since_unix_ms",
+];
 
 /// Marks every property of every object schema in `schema` required, but
 /// those in `OMITTED`.

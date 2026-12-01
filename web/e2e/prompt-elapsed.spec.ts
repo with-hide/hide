@@ -1,5 +1,6 @@
-// The row measures the latest actual prompt, independently of state and daemon lifetime;
-// in 내 차례 an ask's row measures how long the ask has waited instead.
+// The row measures the running turn from the moment the core saw it begin, and
+// otherwise the latest actual prompt, which a daemon restart keeps; in 내 차례 an
+// ask's row measures how long the ask has waited instead.
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { claudeProjects, continueFixtureTranscript } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, showTasks } from "./wire";
 
-test("prompt elapsed survives state changes and restart, advances only on a prompt, and clears for a new session", async ({ page }) => {
+test("prompt elapsed survives state changes and restart, advances only when a new turn starts, and clears for a new session", async ({ page }) => {
   test.setTimeout(120_000);
   const engine = await startFixture();
   let daemon: Daemon | null = null;
@@ -22,11 +23,13 @@ test("prompt elapsed survives state changes and restart, advances only on a prom
     await enterWorkspace(page, "fixture");
     const projectTime = page.locator(`nav[data-sidebar] [data-checkout-agents-open] [data-pane="${pane}"] [data-agent-elapsed]`);
     await expect(projectTime).toHaveText("3h", { timeout: 30_000 });
+    // The turn that begins now counts from its start, never from the last one's
+    // prompt while the session read is still on its way (mission-115).
     await setAgentState(daemon, pane, "working");
-    await expect(projectTime).toHaveText("3h");
+    await expect(projectTime).toHaveText(/^\d+s$/);
     const tasks = await showTasks(page);
     const taskTime = tasks.locator(`[data-task-row="${pane}"] [data-agent-elapsed]`);
-    await expect(taskTime).toHaveText("3h");
+    await expect(taskTime).toHaveText(/^\d+s$/);
     // A restart must follow the completed asynchronous save, not just its rendered label.
     await expect.poll(() => {
       const file = path.join(daemon!.stateDir, "labels.json");
@@ -36,6 +39,7 @@ test("prompt elapsed survives state changes and restart, advances only on a prom
     daemon = await daemon.restart();
     await page.goto("about:blank");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    // The new daemon did not see the running turn begin: it reads the prompt time.
     await expect(taskTime).toHaveText("3h", { timeout: 30_000 });
     continueFixtureTranscript(engine, session, { task: "마지막 요청 시간 확인", at: Date.now() - 7 * 60_000 - 5_000 });
     // At a permission prompt the row is an ask in 내 차례, timed by how long it
@@ -51,6 +55,8 @@ test("prompt elapsed survives state changes and restart, advances only on a prom
     await expect(taskTime).toHaveCount(0, { timeout: 30_000 });
     continueFixtureTranscript(engine, "no-prompt", { task: "새 세션 요청", at: Date.now() - 2 * 60_000 - 5_000 });
     await setAgentState(daemon, pane, "working");
+    await expect(taskTime).toHaveText(/^\d+s$/);
+    await setAgentState(daemon, pane, "idle");
     await expect(taskTime).toHaveText("2m", { timeout: 30_000 });
   } finally {
     daemon?.stop();

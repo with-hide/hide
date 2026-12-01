@@ -17,8 +17,8 @@ writes from that one table:
 
 - `retired_words` is the table's command rows. The words after `hide` are
   read by the longest row that starts them, as the CLI reads them, so a row
-  that keeps a longer spelling (`workspace info --hook`) and a command no row
-  names pass, and a row whose words moved (`plan` to `task`) fails;
+  that keeps a longer spelling as it is and a command no row names pass, and
+  a row whose words moved (`plan` to `task`) fails;
 - an option with `retired_for` is a retired option of its command, counted as
   a word of its own after that command, before the next `hide` on the line,
   a quote or a backtick.

@@ -259,6 +259,7 @@ impl SessionFormat {
             Self::Claude
                 | Self::Codex
                 | Self::Grok
+                | Self::Pi
                 | Self::Omp
                 | Self::OpenCode
                 | Self::Antigravity
@@ -274,12 +275,11 @@ impl SessionFormat {
         matches!(self, Self::Grok)
     }
     /// Whether the session records prove which background tasks are still
-    /// running and when a new process began. Claude Code's do; Codex writes no
-    /// record when a session's command ends, and no other format keeps a
-    /// process boundary, so their waits are the screen's alone (PRD
-    /// agent-blocked-state B18, D-26).
-    pub const fn reports_wake_devices(self) -> bool {
-        matches!(self, Self::Claude)
+    /// running and when a new process began: the agent definition file's
+    /// `[session] wake_devices` (PRD agent-blocked-state B18, D-26). An agent
+    /// whose file does not say so waits on the screen's word alone.
+    pub fn reports_wake_devices(self) -> bool {
+        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.wake_devices)
     }
     /// Whether Hide's integration reports the agent's session as its session
     /// file's path rather than the id its resume names: Pi 1.0.4 and omp
@@ -895,11 +895,16 @@ pub enum AgentApi {
     /// A spawn's brief as the start's prompt argument
     /// ([`LaunchDialect::prompt_form`]), which the CLI holds through its own
     /// start screens and submits after them: Codex 0.166.0 through "Hooks
-    /// need review", Claude Code 2.1.316 and agy 1.4.12 through their folder
-    /// trust question (measured 2026-11-01), Grok 1.0.70 through its folder
-    /// trust question and omp 18.7.0 through its first-run setup and update
-    /// notice, and OpenCode 2.0.29, which shows no start screen (measured
-    /// 2026-11-02). Pi 1.0.4 holds it too, but reads a prompt that starts
+    /// need review", Claude Code 2.1.316 through its folder trust question
+    /// (measured 2026-11-01), Grok 1.0.70 through its folder trust question
+    /// and omp 18.7.0 through its first-run setup and update notice, and
+    /// OpenCode 2.0.29, which shows no start screen (measured 2026-11-02);
+    /// Claude Code 2.1.332 and Codex 0.172.0 still hold it through their
+    /// folder trust question (measured 2026-11-29). A CLI that runs it
+    /// behind a start screen holds nothing, and its first input is typed
+    /// once that screen is answered: agy 1.5.19 runs `-i` behind its folder
+    /// trust question, so its conversation keeps no folder (measured
+    /// 2026-11-29). Pi 1.0.4 holds it too, but reads a prompt that starts
     /// with `@` as a file to attach and exits when there is none, so it does
     /// not declare it. Only a fresh start's first input takes it.
     LaunchPrompt,

@@ -1,7 +1,7 @@
 //! Claude Code's subagent counts and turns as its hook helper reports them,
 //! run the way Claude Code runs the hook: the compiled helper with the
 //! documented payload on stdin, beside a stand-in `hide` that keeps every
-//! report sent to `hide workspace status --hook`. What it asserts is what the
+//! report sent to the status report request. What it asserts is what the
 //! core receives (PRD engine-bundle-1 D-7, D-10).
 //!
 //! The payload order is the one Claude Code 2.1.300 sent in a live session
@@ -185,6 +185,70 @@ fn the_counts_follow_background_subagents_through_pauses_resumes_a_kill_and_a_ne
             (1, 2),
             (0, 2), // killed: gone, and not counted done
         ]
+    );
+}
+
+/// The `Stop` input of Claude Code 2.1.332, as captured from a session that
+/// ran `sleep 20` in the background and ended its turn with it running, and
+/// the next `Stop` once it finished: `background_tasks` lists what runs at
+/// the instant the turn ends, so the report says how many tasks other than
+/// subagents it leaves, and the core rests the turn as waiting at once.
+#[test]
+fn a_turn_end_reports_how_many_background_tasks_other_than_subagents_the_agent_lists_running() {
+    let machine = Machine::new("registered");
+    let pane = Pane { machine: &machine };
+    let s = PANE_SESSION;
+    let stop = |tasks: Value| {
+        json!({"session_id": s, "transcript_path": "/home/u/.claude/projects/p/session.jsonl",
+               "cwd": "/work", "prompt_id": "4c8c4dfa-c96b-429e-8cfe-e67f460ad58d",
+               "permission_mode": "bypassPermissions", "effort": {"level": "medium"},
+               "hook_event_name": "Stop", "stop_hook_active": false,
+               "last_assistant_message": "ok", "background_tasks": tasks, "session_crons": []})
+    };
+    pane.session_start(s, "startup");
+    pane.event(
+        "Stop",
+        stop(
+            json!([{"id": "bbwe71yq5", "type": "shell", "status": "running",
+                     "description": "Sleep 20 seconds in background", "command": "sleep 20"}]),
+        ),
+    );
+    // The wake after the shell ended: its own turn end lists nothing.
+    pane.event("Stop", stop(json!([])));
+    // A subagent still running is counted as a subagent, not as a task; a
+    // shell that already ended is no wait.
+    pane.event(
+        "Stop",
+        stop(json!([
+            {"id": "aa43d5c1586034f60", "type": "subagent", "status": "running"},
+            {"id": "b1", "type": "shell", "status": "completed", "command": "true"},
+        ])),
+    );
+    // An older Claude Code lists nothing at all: no word, not a zero.
+    pane.event(
+        "Stop",
+        json!({"session_id": s, "hook_event_name": "Stop", "stop_hook_active": false}),
+    );
+    // A subagent's own stop is not the main agent's turn end.
+    pane.event(
+        "Stop",
+        json!({"session_id": s, "agent_id": "aa43d5c1586034f60", "agent_type": "general-purpose",
+               "hook_event_name": "Stop", "background_tasks": [
+                   {"id": "b2", "type": "shell", "status": "running", "command": "sleep 5"}]}),
+    );
+    let listed: Vec<Option<u64>> = pane
+        .reports(s)
+        .iter()
+        .filter(|report| report["turn"] == "done")
+        .map(|report| report["background"].as_u64())
+        .collect();
+    assert_eq!(listed, [Some(1), Some(0), Some(0), None]);
+    assert!(
+        pane.reports(s)
+            .iter()
+            .filter(|report| report["turn"] != "done")
+            .all(|report| report.get("background").is_none()),
+        "only a turn end says what it leaves running"
     );
 }
 

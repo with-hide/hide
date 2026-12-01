@@ -139,7 +139,7 @@ pub fn run(env: &Env, cli: WaitCli) -> Result<(), String> {
     })();
     let (reason, next) = match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"result":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));
             return Ok(());
         }
         Ok(answer) => {
@@ -164,7 +164,7 @@ pub fn run(env: &Env, cli: WaitCli) -> Result<(), String> {
             (reason, next)
         }
     };
-    println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+    crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
     Err(reason)
 }
 

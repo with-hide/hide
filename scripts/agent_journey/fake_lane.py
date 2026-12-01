@@ -11,11 +11,9 @@ real local logins keep the operator's HOME. No login is supplied to a fake agent
 import json
 from pathlib import Path
 
-from .fake_private import configure_update
-
 from agent_live_check.protection import private_directory, write_private
 
-from . import ci, opencode_service
+from . import ci, opencode_service, update_policy
 from .local import PROFILE_ROOT
 from .fake_model import MODEL
 
@@ -31,12 +29,12 @@ LIMITS = [
     "Usage is the fake's estimate in the provider's shape; a CLI's own accounting of a real answer is not seen.",
 ]
 
-# Update policies come from the Rust adapters. Telemetry stays off, and
-# requests to the fake skip any proxy the runner has. Claude Code's
-# CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is not set: 2.1.332 (not 2.1.302) also
-# turns off the session title Claude asks its model for, which the `title`
-# cell measures and an operator's Claude, without it, writes; local.QUIET
-# keeps Claude's telemetry, error reports and self-update off.
+# Update policies come from the Rust adapters (update_policy.py). Telemetry
+# stays off, and requests to the fake skip any proxy the runner has. Claude
+# Code's CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is not set: 2.1.332 (not
+# 2.1.302) also turns off the session title Claude asks its model for, which
+# the `title` cell measures and an operator's Claude, without it, writes;
+# local.QUIET keeps Claude's telemetry and error reports off.
 QUIET = {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
          "PI_TELEMETRY": "0",
          "GROK_TELEMETRY_ENABLED": "0"}
@@ -208,7 +206,7 @@ def profile_update(kind, home, folder):
     its declaration keeps that switch in a file."""
     declaration = fake_home(kind)
     if declaration.get("auto_update", {}).get("kind") == "config":
-        configure_update(declaration, home, folder / PROFILE_UPDATE_FILES[kind])
+        update_policy.apply(declaration["auto_update"], home, folder / PROFILE_UPDATE_FILES[kind])
 
 
 def profile_account(kind, home, url, root, key=KEY):
@@ -253,7 +251,8 @@ def configure(kind, home, url, root, local, key=KEY):
     env = {**QUIET, **PROVIDERS[kind](home, url, root, local, key)}
     declaration = fake_home(kind)
     if declaration.get("auto_update"):
-        env.update(configure_update(declaration, home))
+        # After the provider's files, which a key in one of them goes into.
+        env.update(update_policy.apply(declaration["auto_update"], home))
     return env
 
 

@@ -107,6 +107,19 @@ export type FileSource = { device: string; root: string } | null;
  * daemon's reason code (`outside_checkout`, `too_large`, `read_failed`, ...).
  */
 export function requestFileBytesWithTotal(path: string, range?: { offset?: number; length?: number }, source: FileSource = null): Promise<{ bytes: Uint8Array; total: number }> {
+  return askBytes(path, { offset: range?.offset ?? 0, length: range?.length ?? null, ...(source ? { device_id: source.device, root: source.root } : {}) });
+}
+
+/**
+ * Reads a file the operator sent, named by the name Hide gave it, from Hide's
+ * own folders of sent files on `device` (this machine's when null): at most
+ * `length` bytes, the whole file's size beside them.
+ */
+export function requestSentFileBytes(name: string, device: string | null, length: number): Promise<{ bytes: Uint8Array; total: number }> {
+  return askBytes(name, { sent: true, offset: 0, length, ...(device ? { device_id: device } : {}) });
+}
+
+function askBytes(path: string, read: Record<string, unknown>): Promise<{ bytes: Uint8Array; total: number }> {
   return new Promise((resolve, reject) => {
     if (!dispatchFn) {
       reject(new Error("not_connected"));
@@ -115,17 +128,7 @@ export function requestFileBytesWithTotal(path: string, range?: { offset?: numbe
     const request_id = `bytes-${nextRequest}`;
     nextRequest += 1;
     pending.set(request_id, { path, total: 0, chunks: [], received: 0, resolve, reject });
-    const sent = dispatchFn({
-      schema_version: 2,
-      kind: "file_bytes",
-      payload: {
-        request_id,
-        path,
-        offset: range?.offset ?? 0,
-        length: range?.length ?? null,
-        ...(source ? { device_id: source.device, root: source.root } : {}),
-      },
-    });
+    const sent = dispatchFn({ schema_version: 2, kind: "file_bytes", payload: { request_id, path, ...read } });
     if (sent === false) {
       pending.delete(request_id);
       reject(new Error("not_connected"));

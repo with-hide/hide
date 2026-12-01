@@ -1,4 +1,4 @@
-import { CopyIcon, LoaderCircleIcon, MessageSquareIcon, PlayIcon, CircleHelpIcon, SquareTerminalIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { CopyIcon, LoaderCircleIcon, MessageCircleMoreIcon, PlayIcon, CircleHelpIcon, SquareTerminalIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { hostLook, offers, projectPullWords } from "./codeHost";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
@@ -225,7 +225,7 @@ function SessionLineView({ entry, project, checkoutBranch, opener, item, actions
     return span ? <span className="font-mono text-caption text-muted-foreground" data-link-span={line.id}>{span}</span> : null;
   })();
   const paneButton = live ? <LineButton icon={<SquareTerminalIcon aria-hidden="true" />} label={t("links.goToPane")} blocked={null} onClick={() => actions.openAgent(live.agent.pane_id)} data="pane" id={line.id} /> : null;
-  const viewButton = <LineButton icon={<MessageSquareIcon aria-hidden="true" />} label={t("links.view")} blocked={viewOff} onClick={view} data="view" id={line.id} />;
+  const viewButton = <LineButton icon={<MessageCircleMoreIcon aria-hidden="true" />} label={t("links.view")} blocked={viewOff} onClick={view} data="view" id={line.id} />;
   const resuming = resume.request !== null && !resume.uncertain;
   const resumeButton = <LineButton icon={resuming ? <LoaderCircleIcon aria-hidden="true" className="animate-spin" /> : <PlayIcon aria-hidden="true" />} label={t(resume.uncertain ? "groups.confirm" : resuming ? "links.resuming" : "links.resume")} blocked={resumeOff} busy={resuming} onClick={resumeLine} data="resume" id={line.id} />;
   // An asking row keeps `Answer` under the line (B8); every other row reveals its buttons in the time's place.

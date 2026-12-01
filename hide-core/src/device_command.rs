@@ -160,16 +160,20 @@ pub fn retried_schema() -> serde_json::Value {
 /// the one thing to do next. It carries no question's words, no server key
 /// and no key file: ssh's prompt can name the account, and none of it is the
 /// agent's to answer. `remote_state` is the device's session status and
-/// `problem` its last attempt's class, both as the row reads them.
-/// `connection_id` is its paired machine's, for a device that is one
+/// `problem` its last attempt's class, both as the row reads them, and
+/// `start_refused` the error code the device's system refused the start of
+/// Hide's program with, which the failure carries as `code` beside the
+/// row's cause for it (`windows_not_started` for a policy's block, issue
+/// #2855). `connection_id` is its paired machine's, for a device that is one
 /// (`hide device list` draws that machine's line alone), and null for a
 /// device the core dials itself.
 pub(crate) fn device_answer(
     device: &crate::model::DeviceSnapshot,
     remote_state: Option<&str>,
     problem: Option<SshProblem>,
+    start_refused: Option<i64>,
 ) -> serde_json::Value {
-    let connection = connection(device, remote_state, problem);
+    let connection = connection(device, remote_state, problem, start_refused);
     serde_json::json!({
         "id": device.id,
         "label": device.label,
@@ -206,6 +210,7 @@ fn connection(
     device: &crate::model::DeviceSnapshot,
     remote_state: Option<&str>,
     problem: Option<SshProblem>,
+    start_refused: Option<i64>,
 ) -> Connection {
     use serde_json::json;
     let name = device.label.as_deref().unwrap_or(&device.id);
@@ -276,15 +281,31 @@ fn connection(
             ),
         );
     }
-    if device.host.state == "connecting" {
+    // A start the device's system refused, when ssh itself connected: its
+    // code is the failure's, and a policy's block is the row's cause.
+    let start_refused = start_refused.filter(|_| problem.is_none());
+    // An attempt runs while the link to the device's node is being made, and
+    // from there until its session answers. A link whose last attempt ended
+    // is not one, a start the device's system refused among them: its
+    // session stays not connected for as long as nobody tries again,
+    // whatever kind of link it is.
+    if device.host.state == "connecting"
+        || device.host.state == "ready"
+            && matches!(remote_state, Some("not_connected" | "connecting"))
+    {
         return connecting;
     }
-    if problem.is_none() && matches!(remote_state, Some("not_connected" | "connecting")) {
-        return connecting;
-    }
+    // ssh names its own reason; a link that is not ssh's ends unsupported
+    // with none, and it is the same reason.
+    let problem =
+        problem.or((device.host.state == "unsupported").then_some(SshProblem::Unsupported));
     let action = problem.map_or(FailureAction::Retry, SshProblem::action);
     let alias = device.ssh_alias.as_deref().unwrap_or(id);
+    let blocked = start_refused.and_then(crate::model::DeviceProblem::of_start_refused);
     let next_action = match action {
+        FailureAction::Retry if blocked.is_some() => format!(
+            "Ask the operator to turn off Smart App Control, or the policy that blocks Hide, on {name}, then run hide device retry {id}"
+        ),
         FailureAction::SignIn => format!(
             "Run hide device retry {id} --wait: it signs in again and may ask the operator {row}"
         ),
@@ -296,22 +317,26 @@ fn connection(
             "Fix what detail names, or ask the operator to, then run hide device retry {id}"
         ),
     };
+    let mut failure = json!({
+        "action": action,
+        "cause": problem
+            .map(SshProblem::code)
+            .or(blocked.map(crate::model::DeviceProblem::code)),
+        // ssh's last line, or what the link ended with, only where it is
+        // what to fix: a refused sign-in's or a changed key's names the
+        // account and server, and their action says all there is to do.
+        "detail": match action {
+            FailureAction::Retry => device.message.as_deref(),
+            FailureAction::SignIn | FailureAction::CheckHostKey | FailureAction::ReopenHide => None,
+        },
+    });
+    if let Some(code) = start_refused {
+        failure["code"] = json!(code);
+    }
     Connection {
         state: ConnectionState::Failed,
         waits_on: None,
-        failure: Some(json!({
-            "action": action,
-            "cause": problem.map(SshProblem::code),
-            // ssh's last line, or what the link ended with, only where it is
-            // what to fix: a refused sign-in's or a changed key's names the
-            // account and server, and their action says all there is to do.
-            "detail": match action {
-                FailureAction::Retry => device.message.as_deref(),
-                FailureAction::SignIn
-                | FailureAction::CheckHostKey
-                | FailureAction::ReopenHide => None,
-            },
-        })),
+        failure: Some(failure),
         next_action: Some(next_action),
     }
 }

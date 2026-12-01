@@ -117,11 +117,11 @@ async function hookFromPane(fixture: SshPaneFixture, stateDir: string, runtime: 
   return { status: result.status, context: output.hookSpecificOutput.additionalContext };
 }
 
-/** The persistent reference a session start's Workspace probe gets for this pane, asked as the hook asks it. */
+/** The persistent reference this pane gets when it registers its checkout (`workspace bootstrap`). */
 async function referenceFromPane(fixture: SshPaneFixture, stateDir: string, label: string) {
-  const result = await fixture.command(`HIDE_STATE_DIR=${quote(stateDir)} ${quote(HIDE_CLI)} workspace info --hook`, label);
+  const result = await fixture.command(`HIDE_STATE_DIR=${quote(stateDir)} ${quote(HIDE_CLI)} workspace bootstrap`, label);
   expect(result.status, result.stdout).toBe(0);
-  return (JSON.parse(result.stdout) as { reference?: string }).reference;
+  return (JSON.parse(result.stdout) as { value?: { reference?: string } }).value?.reference;
 }
 
 async function provePaneHooks(local: SshPaneFixture, run: Isolated): Promise<void> {
@@ -180,7 +180,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     ] as const) {
       const result = await commandFromPane(local, run, null, [...args], label);
       expect(result.status, JSON.stringify(result.answer)).toBe(0);
-      expect(result.answer).toMatchObject({ ok: true, result: { context: { device_id: nodeOf(run.env) } } });
+      expect(result.answer).toMatchObject({ ok: true, value: { context: { device_id: nodeOf(run.env) } } });
     }
     await provePaneHooks(local, run);
     const plain = spawnSync(HOOK_CLI, ["hook", "--runtime", "codex", "--event", "SessionStart", "--memory-injection", "--source", "hide-subagents@6"], {
@@ -189,9 +189,8 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     });
     expect(plain.status).toBe(0);
     expect(plain.stdout).not.toContain("Hide Workspace: this session's checkout is");
-    // Outside any pane but inside a registered checkout (a Codex shared daemon,
-    // a plain terminal): the daemon binds the caller by its cwd and the hook
-    // names that checkout.
+    // A session outside a Hide pane receives no Hide guidance, even when
+    // its working directory belongs to a registered checkout.
     const noPaneEnv: NodeJS.ProcessEnv = { ...run.env };
     delete noPaneEnv.HERDR_PANE_ID;
     delete noPaneEnv.HIDE_PANE_ID;
@@ -202,8 +201,8 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       input: "{}", encoding: "utf8", timeout: 10_000,
     });
     expect(plainInCheckout.status).toBe(0);
-    expect(plainInCheckout.stdout).toContain("Hide Workspace: this session's checkout is");
-    expect(plainInCheckout.stdout).toContain(fs.realpathSync(path.join(local.root, "fixture")));
+    expect(plainInCheckout.stdout).not.toContain("Hide Workspace: this session's checkout is");
+    expect(plainInCheckout.stdout).not.toContain(fs.realpathSync(path.join(local.root, "fixture")));
     const state = JSON.parse(fs.readFileSync(path.join(run.env.HIDE_STATE_DIR!, "hided.json"), "utf8")) as { port: number; token: string };
     await page.evaluate(async ({ port, token }) => {
       await new Promise<void>((resolve, reject) => {
@@ -226,6 +225,10 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     // The connection installed Hide's kit on the device: `hide` is linked
     // where the device's panes find it, through the helper root's `current`.
     await expect.poll(() => daemonEvents(daemonLog).some((line) => line.kind === "apply.completed" && line.device_id === "ssh-e2e"), { timeout: 120_000 }).toBe(true);
+    // The project is opened on the selected device; register_device leaves
+    // this computer selected, so select the device before opening its project.
+    local.control.send("focus_device", { device_id: "ssh-e2e" });
+    await local.control.until((rest: { navigator?: { focused_device_id?: string } }) => rest.navigator?.focused_device_id === "ssh-e2e", "the SSH device selected before opening its project");
     await remote.attach(run, "ssh-e2e");
     const deviceCli = path.join(run.env.HIDE_HOST_CLI_DIR, "hide");
     expect(fs.readlinkSync(deviceCli)).toBe(path.join(fs.realpathSync(helper), "current", "hide"));
@@ -247,7 +250,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
         encoding: "utf8", timeout: 10_000,
       });
       expect(detached.status, `${detached.stderr} ${detached.stdout}`).toBe(0);
-      expect(JSON.parse(detached.stdout)).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e" } } });
+      expect(JSON.parse(detached.stdout)).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e" } } });
     }
     expect(new Set(sessionReferences).size).toBe(1);
     const stressScript = path.join(remote.root, "repeat-session-start.sh");
@@ -256,7 +259,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     const stressError = path.join(remote.root, "repeat-session-start.err");
     fs.writeFileSync(stressScript, [
       "#!/bin/bash", "set -euo pipefail", "for i in $(seq 1 65); do",
-      `  reference=$(${quote(HIDE_CLI)} workspace info --hook | jq -er .reference)`,
+      `  reference=$(${quote(HIDE_CLI)} workspace bootstrap | jq -er .value.reference)`,
       "  test -n \"$reference\"",
       `  HIDE_CAP_REF="$reference" ${quote(HIDE_CLI)} checkout show >/dev/null`,
       "  printf '%s\\n' \"$reference\"", "done", "",
@@ -270,7 +273,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     expect(new Set(repeatedReferences)).toEqual(new Set(sessionReferences));
     const info = await commandFromPane(remote, run, bridge, ["checkout", "show"], "remote-info");
     expect(info.status, JSON.stringify(info.answer)).toBe(0);
-    expect(info.answer).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e", checkout_path: fs.realpathSync(path.join(remote.root, "fixture")) } } });
+    expect(info.answer).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e", checkout_path: fs.realpathSync(path.join(remote.root, "fixture")) } } });
 
     // The device's node ends, which closes its link and revokes what it
     // vouched for, and the device comes back on a new connection
@@ -286,7 +289,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     await expect.poll(() => liveBridges(bridge).filter((name) => !firstBridges.includes(name)).length, { timeout: 60_000 }).toBe(1);
     const reconnected = await commandFromPane(remote, run, bridge, ["checkout", "show"], "remote-info-reconnected");
     expect(reconnected.status, JSON.stringify(reconnected.answer)).toBe(0);
-    expect(reconnected.answer).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e" } } });
+    expect(reconnected.answer).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e" } } });
     // Each connection started the device's pane service on its own link.
     expect(daemonEvents(daemonLog).filter((line) => line.kind === "host.panes_started").length).toBe(2);
     // The same records reach the Logs file a detached daemon writes.
@@ -310,10 +313,10 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     await second.attach(run, "ssh-e2e-2");
     const secondInfo = await commandFromPane(second, run, bridge, ["checkout", "show"], "second-info");
     expect(secondInfo.status, JSON.stringify(secondInfo.answer)).toBe(0);
-    expect(secondInfo.answer).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e-2", checkout_path: secondCheckout } } });
+    expect(secondInfo.answer).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e-2", checkout_path: secondCheckout } } });
     const firstInfo = await commandFromPane(remote, run, bridge, ["checkout", "show"], "first-info-beside-second");
     expect(firstInfo.status, JSON.stringify(firstInfo.answer)).toBe(0);
-    expect(firstInfo.answer).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e", checkout_path: firstCheckout } } });
+    expect(firstInfo.answer).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e", checkout_path: firstCheckout } } });
     twinServer = http.createServer((_request, response) => {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end("<!doctype html><title>Twin</title><h1>twin</h1>");
@@ -323,7 +326,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     const openTwin = async (engine: SshPaneFixture, label: string) => {
       const opened = await commandFromPane(engine, run, bridge, ["browser", "open", `http://localhost:${twinPort}/twin.html`], label);
       expect(opened.status, JSON.stringify(opened.answer)).toBe(0);
-      return opened.answer.result as { view_id: string; load: number };
+      return opened.answer.value as { view_id: string; load: number };
     };
     const firstTwin = await openTwin(remote, "twin-first");
     const secondTwin = await openTwin(second, "twin-second");
@@ -359,23 +362,23 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     expect(JSON.stringify(readSettings(claudeSettings(deviceAccount)))).toContain(path.join(fs.realpathSync(helper), "current", "hide-agent-hooks"));
     const survivor = await commandFromPane(remote, run, bridge, ["checkout", "show"], "first-info-after-removal");
     expect(survivor.status, JSON.stringify(survivor.answer)).toBe(0);
-    expect(survivor.answer).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e" } } });
+    expect(survivor.answer).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e" } } });
     expect(daemonEvents(daemonLog).slice(beforeRemoval).filter((line) =>
       (line as { device_id?: string }).device_id === "ssh-e2e" && /^route\.(stopped|failed|closed)$/.test(line.kind ?? ""))).toEqual([]);
     const opened = await commandFromPane(remote, run, bridge, ["file", "open", remoteFile], "remote-file");
     expect(opened.status, JSON.stringify(opened.answer)).toBe(0);
-    expect(opened.answer).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e" }, changed: true } });
-    const requestId = opened.answer.request_id as string;
+    expect(opened.answer).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e" }, changed: true } });
+    const requestId = (opened.answer.value as { request_id: string }).request_id;
     expect(requestId).toMatch(/^\d+-[A-Za-z0-9]+$/);
     const repeated = await commandFromPane(remote, run, bridge, ["file", "open", remoteFile, "--request-id", requestId], "remote-file-repeat");
     expect(repeated.status).toBe(0);
     expect(repeated.answer).toEqual(opened.answer);
     const diff = await commandFromPane(remote, run, bridge, ["diff", "open", remoteFile], "remote-diff");
     expect(diff.status, JSON.stringify(diff.answer)).toBe(0);
-    expect(diff.answer).toMatchObject({ ok: true, result: { context: { device_id: "ssh-e2e" }, changed: true } });
+    expect(diff.answer).toMatchObject({ ok: true, value: { context: { device_id: "ssh-e2e" }, changed: true } });
     const views = await commandFromPane(remote, run, bridge, ["view", "list"], "remote-views");
     expect(views.status, JSON.stringify(views.answer)).toBe(0);
-    const rows = ((views.answer.result as { views: { view_id: string; area_id: string; kind: string; target: string }[] }).views);
+    const rows = ((views.answer.value as { views: { view_id: string; area_id: string; kind: string; target: string }[] }).views);
     const fileView = rows.find((view) => view.target === fs.realpathSync(remoteFile) && view.kind === "file");
     const diffView = rows.find((view) => view.target === fs.realpathSync(remoteFile) && view.kind === "diff");
     expect(fileView).toBeTruthy();
@@ -383,7 +386,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     expect((await commandFromPane(remote, run, bridge, ["view", "select", fileView!.view_id], "remote-select")).status).toBe(0);
     const split = await commandFromPane(remote, run, bridge, ["view", "split", diffView!.view_id, "--area", fileView!.area_id, "--edge", "right"], "remote-split");
     expect(split.status, JSON.stringify(split.answer)).toBe(0);
-    const secondArea = (split.answer.result as { area_id: string }).area_id;
+    const secondArea = (split.answer.value as { area_id: string }).area_id;
     expect(secondArea).not.toBe(fileView!.area_id);
     expect((await commandFromPane(remote, run, bridge, ["view", "move", fileView!.view_id, "--area", secondArea, "--index", "0"], "remote-move")).status).toBe(0);
     expect((await commandFromPane(remote, run, bridge, ["view", "close", diffView!.view_id], "remote-diff-close")).status).toBe(0);
@@ -406,7 +409,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     }, { partition: tlsPartition, certificate: fs.readFileSync(tlsCert, "utf8") });
     const openedTls = await commandFromPane(remote, run, bridge, ["browser", "open", `HTTPS://localhost:${tlsPort}/secure`], "remote-tls");
     expect(openedTls.status, JSON.stringify(openedTls.answer)).toBe(0);
-    const tlsView = openedTls.answer.result as { view_id: string; load: number };
+    const tlsView = openedTls.answer.value as { view_id: string; load: number };
     const tlsRouteResponse = await fetch(`http://127.0.0.1:${state.port}/browser-route`, {
       method: "POST", headers: { Authorization: `Bearer ${state.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ device_id: "ssh-e2e", checkout_path: fs.realpathSync(path.join(remote.root, "fixture")), id: tlsView.view_id, load: tlsView.load, owner_pid: app.process().pid }),
@@ -471,7 +474,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     const beforeInvalidCertificate = hostLog(run.env).length;
     const invalidTls = await commandFromPane(remote, run, bridge, ["browser", "open", `https://127.0.0.1:${tlsPort}/invalid`], "remote-tls-invalid");
     expect(invalidTls.status, JSON.stringify(invalidTls.answer)).toBe(0);
-    const invalidTlsView = (invalidTls.answer.result as { view_id: string }).view_id;
+    const invalidTlsView = (invalidTls.answer.value as { view_id: string }).view_id;
     await expect(page.locator(`[data-browser-display="${invalidTlsView}"] [data-area-empty="browser-failed"]`)).toBeVisible();
     await expect.poll(() => hostLog(run.env).slice(beforeInvalidCertificate).some((line) =>
       line.event === "browser.load_failed" && String(line.description).startsWith("ERR_CERT_"))).toBe(true);
@@ -481,7 +484,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       canBindLoopback(Number(new URL(tlsRoute.url).port), host))), { timeout: 10_000 }).toEqual([true, true]);
     await app.evaluate(({ session }, partition) => session.fromPartition(partition).setCertificateVerifyProc(null), tlsPartition);
     tlsPartition = undefined;
-    expect((await commandFromPane(remote, run, bridge, ["view", "select", (openedDev.answer.result as { view_id: string }).view_id], "remote-dev-select")).status).toBe(0);
+    expect((await commandFromPane(remote, run, bridge, ["view", "select", (openedDev.answer.value as { view_id: string }).view_id], "remote-dev-select")).status).toBe(0);
     const native = async () => app!.evaluate(async ({ BrowserWindow }, sourcePort) => {
       const child = BrowserWindow.getAllWindows()[0]?.contentView.children.find((entry) =>
         (entry as { webContents?: Electron.WebContents }).webContents?.getTitle() === "Remote dev"
@@ -500,7 +503,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     const localBrowser = await commandFromPane(local, run, null, ["browser", "open", `http://localhost:${remotePort}/remote.html`], "local-dev-cookie");
     expect(localBrowser.status).toBe(0);
     await showDevice(page, state, nodeOf(run.env));
-    expect((await commandFromPane(local, run, null, ["view", "select", (localBrowser.answer.result as { view_id: string }).view_id], "local-dev-select")).status).toBe(0);
+    expect((await commandFromPane(local, run, null, ["view", "select", (localBrowser.answer.value as { view_id: string }).view_id], "local-dev-select")).status).toBe(0);
     await showViews(page);
     await expect.poll(async () => app!.evaluate(async ({ BrowserWindow }) => {
       const pages = BrowserWindow.getAllWindows()[0]?.contentView.children.filter((entry) =>
@@ -509,13 +512,13 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       return Promise.all(pages.map((entry) => entry.webContents.executeJavaScript("document.cookie") as Promise<string>));
     }), { timeout: 20_000 }).toEqual(expect.arrayContaining(["device=remote", ""]));
     await showDevice(page, state, "ssh-e2e");
-    const devViewId = (openedDev.answer.result as { view_id: string }).view_id;
+    const devViewId = (openedDev.answer.value as { view_id: string }).view_id;
     const status = await commandFromPane(remote, run, bridge, ["view", "show", devViewId], "remote-dev-status");
     expect(status.status, JSON.stringify(status.answer)).toBe(0);
-    expect(status.answer).toMatchObject({ ok: true, view: { page: { state: "loaded" } } });
+    expect(status.answer).toMatchObject({ ok: true, value: { view: { page: { state: "loaded" } } } });
     const waited = await commandFromPane(remote, run, bridge, ["browser", "open", `http://localhost:${remotePort}/remote.html`, "--wait"], "remote-dev-wait");
     expect(waited.status, JSON.stringify(waited.answer)).toBe(0);
-    expect(waited.answer).toMatchObject({ ok: true, page: { state: "loaded" } });
+    expect(waited.answer).toMatchObject({ ok: true, value: { page: { state: "loaded" } } });
     await expect.poll(async () => (await native())?.live, { timeout: 20_000 }).toBe("remote-live");
     const routed = (await native())!.url;
     expect(new URL(routed).port).not.toBe(String(remotePort));
@@ -531,7 +534,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     let popupAttempts = 0;
     await expect.poll(async () => {
       const listed = await commandFromPane(remote, run, bridge, ["view", "list"], `remote-popup-${++popupAttempts}`);
-      const views = (listed.answer.result as { views: { view_id: string; target: string }[] }).views;
+      const views = (listed.answer.value as { views: { view_id: string; target: string }[] }).views;
       popupId = views.find((view) => view.target === `http://localhost:${remotePort}/child.html`)?.view_id;
       return Boolean(popupId);
     }, { timeout: 15_000 }).toBe(true);
@@ -569,7 +572,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       return child?.webContents.executeJavaScript("({ origin: document.getElementById('origin')?.textContent, asset: document.getElementById('asset')?.textContent, fetch: document.getElementById('fetch')?.textContent, mapped: document.getElementById('mapped')?.textContent, live: document.getElementById('live')?.textContent })");
     }), { timeout: 30_000 }).toEqual({ origin: "remote-device", asset: "remote-script", fetch: "remote-fetch", mapped: "remote-fetch", live: "remote-ws" });
     expect(decoyReads).toBe(0);
-    expect((await commandFromPane(remote, run, bridge, ["view", "close", (collision.answer.result as { view_id: string }).view_id], "remote-collision-close")).status).toBe(0);
+    expect((await commandFromPane(remote, run, bridge, ["view", "close", (collision.answer.value as { view_id: string }).view_id], "remote-collision-close")).status).toBe(0);
 
     const checkout = path.join(remote.root, "fixture");
     const html = path.join(checkout, "remote-preview.html");
@@ -625,8 +628,8 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       http.get({ hostname: parent.hostname, port: parent.port, path: `${parent.pathname.slice(0, parent.pathname.lastIndexOf("/") + 1)}%2e%2e/outside-secret.txt` }, (response) => { response.resume(); resolve(response.statusCode ?? 0); }).on("error", reject);
     });
     expect(traversal).toBe(403);
-    const htmlId = (openedHtml.answer.result as { view_id: string }).view_id;
-    const devId = (openedDev.answer.result as { view_id: string }).view_id;
+    const htmlId = (openedHtml.answer.value as { view_id: string }).view_id;
+    const devId = (openedDev.answer.value as { view_id: string }).view_id;
     const closingNativeIds = await app.evaluate(async ({ BrowserWindow }, urls) =>
       BrowserWindow.getAllWindows()[0]?.contentView.children.flatMap((entry) => {
         const contents = (entry as { webContents?: Electron.WebContents }).webContents;
@@ -646,7 +649,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       });
       const active = await commandFromPane(remote, run, bridge, ["browser", "open", `http://localhost:${remotePort}/active.html`], "remote-active-open");
       expect(active.status, JSON.stringify(active.answer)).toBe(0);
-      const activeView = active.answer.result as { view_id: string; load: number };
+      const activeView = active.answer.value as { view_id: string; load: number };
       const activeResponse = await fetch(`http://127.0.0.1:${state.port}/browser-route`, {
         method: "POST", headers: { Authorization: `Bearer ${state.token}`, "Content-Type": "application/json" },
         body: routeBody(activeView.view_id, activeView.load),
@@ -655,7 +658,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       const activeRoute = await activeResponse.json() as { url: string };
       const stalled = await commandFromPane(remote, run, bridge, ["browser", "open", `http://localhost:${remotePort}/stall.html`], "remote-stalled-open");
       expect(stalled.status, JSON.stringify(stalled.answer)).toBe(0);
-      const stalledView = stalled.answer.result as { view_id: string; load: number };
+      const stalledView = stalled.answer.value as { view_id: string; load: number };
       process.kill(sshPid, "SIGSTOP");
       let pending: Promise<Response> | undefined;
       try {
@@ -709,7 +712,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
         catch { return true; }
       }, { timeout: 10_000 }).toBe(true);
     }
-    expect((await commandFromPane(local, run, null, ["view", "close", (localBrowser.answer.result as { view_id: string }).view_id], "local-dev-close")).status).toBe(0);
+    expect((await commandFromPane(local, run, null, ["view", "close", (localBrowser.answer.value as { view_id: string }).view_id], "local-dev-close")).status).toBe(0);
     await expect.poll(async () => app!.evaluate(async ({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]?.contentView.children.filter((entry) =>
         ["Remote dev", "Remote HTML"].includes((entry as { webContents?: Electron.WebContents }).webContents?.getTitle() ?? "")).length ?? 0
@@ -719,7 +722,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     const upper = await commandFromPane(remote, run, bridge, ["browser", "open", upperAddress], "remote-uppercase-file");
     expect(upper.status, JSON.stringify(upper.answer)).toBe(0);
     const upperViews = await commandFromPane(remote, run, bridge, ["view", "list"], "remote-uppercase-list");
-    expect((upperViews.answer.result as { views: { target: string }[] }).views.some((view) => view.target === upperAddress)).toBe(true);
+    expect((upperViews.answer.value as { views: { target: string }[] }).views.some((view) => view.target === upperAddress)).toBe(true);
     await expect.poll(async () => app!.evaluate(async ({ BrowserWindow }) => {
       const child = BrowserWindow.getAllWindows()[0]?.contentView.children.find((entry) =>
         (entry as { webContents?: Electron.WebContents }).webContents?.getTitle() === "Remote HTML") as { webContents: Electron.WebContents } | undefined;
@@ -734,8 +737,8 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     await new Promise((resolve) => setTimeout(resolve, 250));
     const afterFilePopup = await commandFromPane(remote, run, bridge, ["view", "list"], "remote-uppercase-popup-check");
     expect(afterFilePopup.status).toBe(0);
-    expect((afterFilePopup.answer.result as { views: { target: string }[] }).views.some((view) => view.target.includes("example.test"))).toBe(false);
-    expect((await commandFromPane(remote, run, bridge, ["view", "close", (upper.answer.result as { view_id: string }).view_id], "remote-uppercase-close")).status).toBe(0);
+    expect((afterFilePopup.answer.value as { views: { target: string }[] }).views.some((view) => view.target.includes("example.test"))).toBe(false);
+    expect((await commandFromPane(remote, run, bridge, ["view", "close", (upper.answer.value as { view_id: string }).view_id], "remote-uppercase-close")).status).toBe(0);
     const mapped = await commandFromPane(remote, run, bridge, ["browser", "open", `http://[::ffff:127.0.0.1]:${remotePort}/remote.html`], "remote-mapped-loopback");
     expect(mapped.status, JSON.stringify(mapped.answer)).toBe(0);
     await expect.poll(async () => app!.evaluate(async ({ BrowserWindow }) => {
@@ -750,7 +753,7 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     });
     expect(new URL(mappedRoute).hostname).toBe("127.0.0.1");
     expect(new URL(mappedRoute).port).not.toBe(String(remotePort));
-    expect((await commandFromPane(remote, run, bridge, ["view", "close", (mapped.answer.result as { view_id: string }).view_id], "remote-mapped-close")).status).toBe(0);
+    expect((await commandFromPane(remote, run, bridge, ["view", "close", (mapped.answer.value as { view_id: string }).view_id], "remote-mapped-close")).status).toBe(0);
     await showDevice(page, state, nodeOf(run.env));
     // A device pane's open stays behind until the operator is on the device.
     const behind = await commandFromPane(remote, run, bridge, ["browser", "open", `http://localhost:${remotePort}/remote.html`], "remote-behind");

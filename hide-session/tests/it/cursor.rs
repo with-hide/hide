@@ -795,3 +795,47 @@ fn a_session_whose_folder_cannot_be_confirmed_is_skipped_not_refused() {
     assert!(found.folders.is_empty(), "{:?}", found.folders);
     assert!(found.refusals.is_empty(), "{:?}", found.refusals);
 }
+
+/// Mission-119 file-time: Cursor's write mark is its conversation's newest
+/// root, so a later step inside the same turn moves it and a touch of the
+/// store or its sidecar, which moves their times alone, does not.
+#[test]
+fn a_cursor_look_moves_its_write_mark_with_a_step_and_not_with_a_touch() {
+    if ran_in_default_root_child(
+        "a_cursor_look_moves_its_write_mark_with_a_step_and_not_with_a_touch",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let look = || {
+        hide_session::session_activity::read(
+            &hide_session::Accounts::new(fixture.home.path()),
+            &hide_session::session_activity::SessionActivityRequest {
+                account: Default::default(),
+                agent: hide_session::Agent::Cursor,
+                reference_kind: "id".into(),
+                reference_value: ID.into(),
+                cwd: Some(fixture.cwd.to_str().unwrap().to_owned()),
+                exact_route: false,
+                expected_id: None,
+            },
+        )
+        .unwrap()
+    };
+    let first = look();
+    for name in ["store.db", "meta.json"] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(fixture.path.with_file_name(name))
+            .unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(modified + std::time::Duration::from_secs(3600))
+            .unwrap();
+    }
+    let touched = look();
+    assert!(touched.modified_at_unix_ms > first.modified_at_unix_ms);
+    assert!(!touched.wrote_since(first.mark()), "a touch writes nothing");
+    // The same turn's later answer, as `checkpoint_reads_mutated_last_turn_without_repeating_request` reads it.
+    fixture.root("append");
+    assert!(look().wrote_since(first.mark()), "a step inside the turn");
+}

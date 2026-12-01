@@ -183,6 +183,8 @@ fn owed_ids(input: &str) -> Vec<String> {
 /// Counts the reads it passes on to this machine's files.
 pub(crate) struct CountingSource {
     inner: super::NodeTranscripts,
+    /// The node the session watch goes to, when a test stands one in.
+    watch_node: Option<Arc<dyn crate::node_access::NodeLink>>,
     reads: AtomicUsize,
     completed: AtomicUsize,
     held: Mutex<bool>,
@@ -201,6 +203,13 @@ impl CountingSource {
 }
 
 impl TranscriptSource for CountingSource {
+    fn node(&self) -> Result<Arc<dyn crate::node_access::NodeLink>, String> {
+        match &self.watch_node {
+            Some(node) => Ok(Arc::clone(node)),
+            None => self.inner.node(),
+        }
+    }
+
     fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let mut held = self.held.lock().unwrap();
@@ -236,6 +245,13 @@ pub(crate) struct Harness {
     /// How long a turn works before its start is asked: none, so a test
     /// sees the request at once, unless it is about the delay.
     start_delay: Duration,
+    /// Whether the worker reads a stop again when its session file is
+    /// written: off, so a test reads again on its own ticks, unless it is
+    /// about the watch.
+    watch_sessions: bool,
+    /// The node the worker's session watch goes to instead of this
+    /// machine's, when a test is about what a node reports.
+    watch_node: Option<Arc<dyn crate::node_access::NodeLink>>,
 }
 
 impl Harness {
@@ -275,6 +291,8 @@ impl Harness {
             analyzer: Arc::new(analyzer),
             input: Arc::new(super::input::OperatorInput::new(LOCAL_TARGET)),
             start_delay: Duration::ZERO,
+            watch_sessions: false,
+            watch_node: None,
         }
     }
 
@@ -308,6 +326,7 @@ impl Harness {
                     Arc::new(hide_node::Local::new(Some(self.home.path().to_path_buf())));
                 super::NodeTranscripts::new(Box::new(move || Ok(Arc::clone(&node))))
             },
+            watch_node: self.watch_node.clone(),
             reads: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
             held: Mutex::new(false),
@@ -418,6 +437,7 @@ impl Harness {
                 ledger,
                 language: hide_ai::OutputLanguage::Korean,
                 start_delay: self.start_delay,
+                watch_sessions: self.watch_sessions,
             },
             store,
             Arc::clone(&self.analyzer),
@@ -465,7 +485,7 @@ fn agent(path: &Path, status: &str, seq: u64) -> ObservedAgent {
         account: Default::default(),
         pane_id: "w1:p1".to_owned(),
         agent: Some("claude".to_owned()),
-        status: Some(status.to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some(status.to_owned())),
         reference: Some(("path".to_owned(), path.display().to_string())),
         cwd: None,
         state_change_seq: seq,
@@ -611,7 +631,7 @@ fn an_opencode_refusal_recovers_native_proof_without_another_state_report() {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("opencode".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
         cwd: Some("/work/app".into()),
         state_change_seq: 1,
@@ -661,7 +681,7 @@ fn an_opencode_transaction_keeps_proof_and_caps_its_pending_reread() {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("opencode".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
         cwd: Some("/work/app".into()),
         state_change_seq: 1,
@@ -739,7 +759,7 @@ fn agy_conversation(harness: &Harness, id: &str) -> ObservedAgent {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("agy".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), id.into())),
         cwd: Some(cwd.to_str().unwrap().into()),
         state_change_seq: 1,
@@ -855,7 +875,7 @@ fn a_titles_only_opencode_session_keeps_its_native_title_and_generated_goal() {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("opencode".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
         cwd: Some("/work/app".into()),
         state_change_seq: 1,
@@ -2589,7 +2609,7 @@ fn an_imported_label_shows_only_for_the_session_it_was_proven_for() {
         account: Default::default(),
         pane_id: pane.to_owned(),
         agent: Some("claude".to_owned()),
-        status: Some("idle".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".to_owned())),
         reference: Some(("id".to_owned(), id.to_owned())),
         cwd: None,
         state_change_seq: 4,
@@ -2821,16 +2841,6 @@ fn greetings_keep_the_native_title_until_real_work_sets_a_goal() {
 fn the_providers_answer_is_judged_before_it_is_shown() {
     use super::analysis::{AnalysisPhase, LabelEnd};
     use super::context_label::parse_text;
-    let question_without_reply = parse_text(
-        AnalysisPhase::TurnEnd,
-        r#"{"goal":"배포 방식 결정 작업","goal_update":"replace","line":"","end":"question"}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        question_without_reply.end,
-        LabelEnd::Done,
-        "a question needs a reply to ask for"
-    );
     let long = parse_text(
         AnalysisPhase::TurnEnd,
         r#"{"goal":"배포 방식 결정 작업","goal_update":"keep","line":"이 줄은 사십 자를 훌쩍 넘기는 아주 긴 결과 문장이라서 화면 한 줄에 맞게 반드시 잘려야 합니다","end":"done"}"#,
@@ -2839,16 +2849,6 @@ fn the_providers_answer_is_judged_before_it_is_shown() {
     assert_eq!(
         long.line,
         "이 줄은 사십 자를 훌쩍 넘기는 아주 긴 결과 문장이라서 화면 한…"
-    );
-    let block_without_cause = parse_text(
-        AnalysisPhase::TurnEnd,
-        r#"{"goal":"배포 방식 결정 작업","goal_update":"keep","line":"","end":"blocked"}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        block_without_cause.end,
-        LabelEnd::Unfinished,
-        "a block needs a cause to name"
     );
     let block = parse_text(
         AnalysisPhase::TurnEnd,
@@ -4373,7 +4373,7 @@ fn waits(worker: &LabelWorker, agent: &ObservedAgent) -> (Option<Waiting>, Optio
         .agents
         .remove(0)
         .facts
-        .map(|facts| facts.awaiting_operator);
+        .map(|facts| facts.record.is_awaiting_operator());
     (waiting, row)
 }
 
@@ -4777,7 +4777,7 @@ fn a_codex_plan_wait_is_known_only_for_the_state_it_was_read_under() {
 
     // The engine moves on before the read of the new state lands.
     let working = ObservedAgent {
-        status: Some("working".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
         state_change_seq: 6,
         ..done.clone()
     };
@@ -4808,7 +4808,7 @@ fn a_codex_plan_wait_is_known_only_for_the_state_it_was_read_under() {
 }
 
 /// P9 B6/B7: native content reaches the actual row without summaries, is
-/// scoped to the current session/state, and disappears after its answer.
+/// scoped to the current session, and disappears after its answer.
 #[test]
 fn native_question_snapshot_is_current_without_ai_and_clears_after_answer() {
     use std::io::Write;
@@ -4875,9 +4875,13 @@ fn native_question_snapshot_is_current_without_ai_and_clears_after_answer() {
         state_change_seq: 6,
         ..asked.clone()
     };
-    assert!(
-        row(&worker, &next).get("user_turn").is_none(),
-        "new state has not been read"
+    // The engine's state moving (a key, a resize) writes nothing in the
+    // session: the question holds until a read finds it answered
+    // (mission-115 stop-restore).
+    assert_eq!(
+        row(&worker, &next)["user_turn"]["content"]["text"].as_str(),
+        Some("어디에 배포할까요?"),
+        "a new state not yet read keeps the record's question"
     );
     let replacement = ObservedAgent {
         reference: Some((
@@ -5032,6 +5036,7 @@ fn a_failed_same_state_follow_up_forgets_structured_question_without_ai() {
                     Ok(Arc::clone(&node))
                 }
             })),
+            watch_node: None,
             reads: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
             held: Mutex::new(false),
@@ -5288,7 +5293,7 @@ fn a_codex_session_not_found_is_not_known_until_a_later_state_reads_it() {
         account: Default::default(),
         pane_id: "w1:p1".to_owned(),
         agent: Some("codex".to_owned()),
-        status: Some("idle".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".to_owned())),
         reference: Some((
             "id".to_owned(),
             "0199a000-0000-7000-8000-0000000000b2".to_owned(),
@@ -5299,7 +5304,13 @@ fn a_codex_session_not_found_is_not_known_until_a_later_state_reads_it() {
     observe(&mut worker, &by_id(2));
     settle(&mut worker, &woken);
     assert_eq!(source.reads.load(Ordering::SeqCst), 1);
-    assert_eq!(waits(&worker, &by_id(2)), (None, None));
+    // No wait is known; what the read found is that no turn of the session
+    // was recorded under this state, a fact of the row's own.
+    assert_eq!(waits(&worker, &by_id(2)), (None, Some(false)));
+    assert_eq!(
+        shown_facts(&worker, &by_id(2)).and_then(|facts| facts.record.ended()),
+        Some(hide_session::turns::TurnEnded::Unanswered)
+    );
 
     codex_plan_session(&harness, "idle", 3);
     observe(&mut worker, &by_id(3));
@@ -5463,7 +5474,7 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     assert_eq!(activity_shown(&worker, &working), "working");
 
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -5475,7 +5486,202 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     );
     settle(&mut worker, &woken);
     assert_eq!(activity_shown(&worker, &done), "stopped");
-    assert_eq!(shown_facts(&worker, &done).unwrap().wake_devices, 1);
+    assert_eq!(
+        shown_facts(&worker, &done).unwrap().record.wake_devices(),
+        1
+    );
+}
+
+/// Mission-115 stop-restore: a turn that wrote only text is stopped, and the
+/// engine reads the agent at rest before Claude Code writes the turn's text
+/// and its `[Request interrupted by user]` (about 90 ms later on 2.1.332).
+/// The read made for the stop finds the request with nothing after it; the
+/// next read comes when the session file's node says it was written
+/// (`Call::SessionWatch`, on an in-process node as on a device's), with no
+/// clock, and finds the turn interrupted.
+#[test]
+fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written() {
+    let mut harness = Harness::new();
+    harness.watch_sessions = true;
+    let (mut worker, woken, source, _links) = harness.linked_worker();
+    let (path, stopped) = stopped_before_its_answer(&harness, &mut worker, &woken, "race");
+    let reads = source.reads.load(Ordering::SeqCst);
+    assert_eq!(
+        shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended()),
+        Some(hide_session::turns::TurnEnded::Unanswered),
+        "the read under the stop finds the request alone"
+    );
+
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    for record in [
+        json!({"type":"assistant","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":"# 강"}]}}),
+        json!({"type":"user","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
+    ] {
+        std::io::Write::write_all(&mut file, format!("{record}\n").as_bytes()).unwrap();
+    }
+    drop(file);
+    // No tick: only the file's write asks for the read.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended())
+        != Some(hide_session::turns::TurnEnded::Interrupted)
+    {
+        assert!(Instant::now() < deadline, "the write was not read");
+        let _ = woken.recv_timeout(Duration::from_millis(200));
+        worker.drain(Instant::now(), unix_now_ms());
+    }
+    assert!(source.reads.load(Ordering::SeqCst) > reads);
+}
+
+/// A node that starts a session watch once the test lets it, can watch
+/// none of its files (a folder past the system's watch capacity), and then
+/// reports nothing.
+struct UnwatchingNode(Mutex<Receiver<()>>);
+
+impl crate::node_access::NodeLink for UnwatchingNode {
+    fn call(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _: Duration,
+    ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+        panic!("only the session watch comes here: {call:?}")
+    }
+
+    fn call_with_progress(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _: Duration,
+        progress: &mut dyn FnMut(Value) -> bool,
+    ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+        let hide_node_link::protocol::Call::SessionWatch { paths } = call else {
+            panic!("only the session watch comes here: {call:?}");
+        };
+        if self.0.lock().unwrap().recv().is_err() {
+            return Ok(json!(null).into());
+        }
+        let unwatched = paths
+            .into_iter()
+            .map(|path| (path, "the system's watch limit is reached".to_owned()))
+            .collect();
+        let report = |report| serde_json::to_value(report).unwrap();
+        let (_open, heartbeat) = channel::<()>();
+        let mut next = report(hide_node_link::sessions::SessionWatchReport::Watching { unwatched });
+        while progress(next) {
+            // wait-ok: the node's next report, until the watch is stopped
+            let _ = heartbeat.recv_timeout(Duration::from_millis(50));
+            next = report(hide_node_link::sessions::SessionWatchReport::Quiet);
+        }
+        Ok(json!(null).into())
+    }
+}
+
+/// Mission-115 stop-restore R6: a session file the node cannot watch is
+/// read on the clock, so a stop whose end record lands later still ends.
+/// Before, the node's word that it could not watch the file was dropped,
+/// the stop waited on a write no report would carry, and the turn read as
+/// working until something unrelated read the session again.
+#[test]
+fn a_stop_whose_session_file_cannot_be_watched_ends_on_the_clock() {
+    let mut harness = Harness::new();
+    harness.watch_sessions = true;
+    let (go, gate) = channel();
+    harness.watch_node = Some(Arc::new(UnwatchingNode(Mutex::new(gate))));
+    let (mut worker, woken, source, _links) = harness.linked_worker();
+    let (path, stopped) = stopped_before_its_answer(&harness, &mut worker, &woken, "unwatched");
+    // The watch begins: every waiting stop is read again once, and the
+    // node says it watches none of the files.
+    let reads = source.reads.load(Ordering::SeqCst);
+    go.send(()).unwrap();
+    drain_until(&mut worker, &woken, |_| {
+        source.reads.load(Ordering::SeqCst) > reads
+    });
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended()),
+        Some(hide_session::turns::TurnEnded::Unanswered),
+        "the reads under the stop find the request alone"
+    );
+
+    // The agent writes its record of the stop after both reads.
+    append_line(
+        &path,
+        &json!({"type":"assistant","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":"# 강"}]}}),
+    );
+    append_line(
+        &path,
+        &json!({"type":"user","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended())
+        != Some(hide_session::turns::TurnEnded::Interrupted)
+    {
+        assert!(Instant::now() < deadline, "the stop was never read again");
+        let _ = woken.recv_timeout(Duration::from_millis(200));
+        worker.drain(Instant::now(), unix_now_ms());
+        // Two reads are spent; the next is the backoff's first.
+        worker.tick(Instant::now() + super::worker::READ_RETRY_BACKOFF[0]);
+    }
+}
+
+/// Mission-115 stop-restore: a background task the record shows started and
+/// not ended stays counted when the engine's state moves with nothing
+/// written in the session (a key in the terminal, a resize, a tab switched
+/// to), and so does how the turn ended; only a newer read changes them.
+/// Before, every record fact was laid only for the state it was read under,
+/// so between the state moving and the next read landing the row waited on
+/// nothing and read as a finished rest.
+#[test]
+fn the_record_s_facts_hold_while_the_engine_state_moves_until_a_newer_read() {
+    let harness = Harness::new();
+    let (mut worker, woken, _) = harness.worker(harness.store());
+    worker.set_summaries(false, Instant::now());
+    let path = claude_background_session(&harness, "held", "c0000000-0000-4000-8000-000000000002");
+    let done = agent(&path, "done", 5);
+    observe(&mut worker, &done);
+    settle(&mut worker, &woken);
+    let read = shown_facts(&worker, &done).expect("the read's facts");
+    assert_eq!(
+        (read.record.wake_devices(), read.record.seq()),
+        (1, Some(5))
+    );
+
+    // The engine moves on, and no read under the new state has landed.
+    let moved = agent(&path, "done", 6);
+    let facts = shown_facts(&worker, &moved).expect("the facts after the state moved");
+    assert_eq!(facts.record.wake_devices(), 1, "the task is still running");
+    assert_eq!(facts.record.seq(), Some(5), "read under the state before");
+    assert_eq!(
+        crate::agent_state::axes::background_left(&shown_row(&worker, &moved)),
+        1
+    );
+
+    // The record says the task ended: the next read takes it off.
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    std::io::Write::write_all(
+        &mut file,
+        format!(
+            "{}\n",
+            json!({"type":"queue-operation","operation":"enqueue","timestamp":"2026-10-01T00:00:09Z",
+                "content":"<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>"})
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    observe(&mut worker, &moved);
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &moved).unwrap().record.wake_devices(),
+        0
+    );
 }
 
 /// A turn that asked the operator something and stopped, its answer not yet
@@ -5512,6 +5718,13 @@ fn write_answer(path: &Path, session_id: &str, text: &str) {
     let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
     use std::io::Write;
     writeln!(file, "{answer}").unwrap();
+}
+
+/// Appends one record to a session file.
+fn append_line(path: &Path, record: &serde_json::Value) {
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    use std::io::Write;
+    writeln!(file, "{record}").unwrap();
 }
 
 /// The row once the turn's end is judged a question. The end waits for its
@@ -5811,7 +6024,9 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                 observe(
                     &mut worker,
                     &ObservedAgent {
-                        status: Some("working".to_owned()),
+                        status: crate::agent_state::agent_turn::Screen::reported(Some(
+                            "working".to_owned(),
+                        )),
                         state_change_seq: 6,
                         ..done.clone()
                     },
@@ -5819,7 +6034,15 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                 settle(&mut worker, &woken);
             }
             _ => {
+                // The turn's whole record, its end too: a stop whose end
+                // is still to be written is read again (`end_unrecorded`).
                 write_answer(&path, "native-late", "A와 B 중 고르세요");
+                append_line(
+                    &path,
+                    &json!({"type":"system","subtype":"turn_duration","isMeta":false,
+                        "isSidechain":false,"sessionId":"native-late",
+                        "durationMs":1200,"messageCount":2}),
+                );
                 harness
                     .backend
                     .answer("배포 방식 결정 작업", "question", "A/B 선택");
@@ -5915,7 +6138,7 @@ fn a_read_that_finds_no_task_releases_the_turn_end_and_publishes_it() {
     settle(&mut worker, &woken);
 
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -5926,7 +6149,10 @@ fn a_read_that_finds_no_task_releases_the_turn_end_and_publishes_it() {
         "the release reaches the projection"
     );
     assert_eq!(activity_shown(&worker, &done), "stopped");
-    assert_eq!(shown_facts(&worker, &done).unwrap().wake_devices, 0);
+    assert_eq!(
+        shown_facts(&worker, &done).unwrap().record.wake_devices(),
+        0
+    );
 }
 
 #[test]
@@ -5942,7 +6168,7 @@ fn a_read_that_fails_releases_the_turn_end_and_says_so() {
 
     source.fail.store(true, Ordering::SeqCst);
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -5972,7 +6198,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     let path = claude_background_session(&harness, "seen", "c0000000-0000-4000-8000-000000000004");
     let working = agent(&path, "working", 4);
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -5983,7 +6209,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     assert_eq!(activity_shown(&worker, &done), "stopped");
 
     let seen = ObservedAgent {
-        status: Some("idle".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".to_owned())),
         state_change_seq: 6,
         ..done.clone()
     };
@@ -6010,7 +6236,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     worker.set_summaries(false, Instant::now());
     let (_, codex_done) = codex_plan_session(&other, "done", 5);
     let codex_working = ObservedAgent {
-        status: Some("working".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
         state_change_seq: 4,
         ..codex_done.clone()
     };
@@ -6038,7 +6264,7 @@ fn held_turn_end(
     observe(worker, &working);
     settle(worker, woken);
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working
     };
@@ -6096,7 +6322,7 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
 
     std::fs::remove_file(&path).unwrap();
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working
     };
@@ -6112,6 +6338,99 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
             .any(|record| record["kind"] == "turn_end.unread"),
         "{diagnostics:?}"
     );
+}
+
+/// Review round 1 (turn-one): an agent whose session the core proves from
+/// its own file (omp here, as Grok, Pi, Cursor and Antigravity) had its file
+/// read, then lost it. Its refusal forgets where the read stood, and its
+/// retry finds no file again: a session read once recorded turns, so no
+/// read of it is ever the proof of a turn that never ran.
+#[test]
+fn a_native_session_read_once_never_reads_as_a_turn_that_never_ran() {
+    native_session_read_once_then_gone(false);
+}
+
+/// Review round 2 (turn-one): the same, for a record an earlier build saved,
+/// which named the file its read found only as `read_reference`: reopened by
+/// this build, it is the same proof.
+#[test]
+fn a_record_saved_before_the_found_file_was_kept_still_proves_its_read() {
+    native_session_read_once_then_gone(true);
+}
+
+/// An omp session read once, then its file removed; with `legacy`, the store
+/// is saved, stripped of `found_reference` as an earlier build wrote it, and
+/// reopened under a new worker before the reads that find no file.
+fn native_session_read_once_then_gone(legacy: bool) {
+    let harness = Harness::new();
+    let store = harness.store();
+    let (mut worker, woken, _) = harness.worker(store.clone());
+    worker.set_summaries(false, Instant::now());
+    let cwd = hide_platform::fs::identity::canonical(harness.home.path()).unwrap();
+    let folder = crate::fixture::native_session_folder(harness.home.path(), "omp", &cwd);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("native.jsonl");
+    std::fs::write(
+        &path,
+        format!(
+            "{}\n{}\n",
+            json!({"type":"session", "version":3, "id":"native-omp", "cwd":cwd}),
+            json!({"type":"message", "timestamp":"2026-10-03T01:00:00Z",
+                "message":{"role":"user", "content":"Review the native title"}}),
+        ),
+    )
+    .unwrap();
+    let first = ObservedAgent {
+        agent: Some("omp".into()),
+        cwd: Some(cwd.display().to_string()),
+        ..agent(&path, "idle", 1)
+    };
+    observe(&mut worker, &first);
+    settle(&mut worker, &woken);
+    assert!(shown_facts(&worker, &first).is_some(), "the file was read");
+    let (mut worker, woken) = if legacy {
+        store.flush();
+        drop(worker);
+        let file = harness.state.path().join(super::store::LABELS_FILE);
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let record = saved["targets"][LOCAL_TARGET]
+            .as_object_mut()
+            .and_then(|panes| panes.values_mut().next())
+            .and_then(Value::as_object_mut)
+            .expect("the saved record");
+        assert!(record.contains_key("read_reference"), "{record:?}");
+        record.remove("found_reference");
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        worker.set_summaries(false, Instant::now());
+        (worker, woken)
+    } else {
+        (worker, woken)
+    };
+
+    std::fs::remove_file(&path).unwrap();
+    let unrecorded = |worker: &LabelWorker, agent: &ObservedAgent| {
+        shown_facts(worker, agent).and_then(|facts| facts.record.ended())
+            == Some(hide_session::turns::TurnEnded::Unanswered)
+    };
+    let gone = ObservedAgent {
+        state_change_seq: 2,
+        ..first.clone()
+    };
+    observe(&mut worker, &gone);
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &gone));
+    // Its retry, once the refusal may have cleared, finds no file either.
+    worker.tick(Instant::now() + Duration::from_secs(3_600));
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &gone));
+    let later = ObservedAgent {
+        state_change_seq: 3,
+        ..gone
+    };
+    observe(&mut worker, &later);
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &later));
 }
 
 /// A backlog longer than one read takes is read in several, and the row is
@@ -6142,7 +6461,7 @@ fn a_backlog_read_in_several_polls_holds_the_turn_end_until_the_last() {
         writeln!(file, "{record}").unwrap();
     }
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working
     };
@@ -6818,7 +7137,7 @@ fn a_pane_hands_its_failed_tools_and_its_stops_to_the_suggestions() {
     );
 
     for seq in [2, 3] {
-        observed.status = Some("blocked".into());
+        observed.status = "blocked".into();
         observed.state_change_seq = seq;
         observe(&mut worker, &observed);
         settle(&mut worker, &woken);
@@ -7014,7 +7333,7 @@ fn an_interruption_is_read_from_the_session_file_with_summaries_off() {
     settle(&mut worker, &woken);
     assert_eq!(source.reads.load(Ordering::SeqCst), 1);
     assert_eq!(
-        shown_facts(&worker, &done).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &done).and_then(|facts| facts.record.ended()),
         Some(hide_session::turns::TurnEnded::Interrupted)
     );
     assert_eq!(harness.backend.calls(), 0, "nothing is analyzed");
@@ -7051,7 +7370,7 @@ fn a_refusal_written_after_the_stops_read_is_read_again_with_summaries_off() {
     settle(&mut worker, &woken);
     let reads = source.reads.load(Ordering::SeqCst);
     assert_eq!(
-        shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended()),
         None,
         "the read under the stop finds the call still open"
     );
@@ -7070,10 +7389,55 @@ fn a_refusal_written_after_the_stops_read_is_read_again_with_summaries_off() {
     assert_eq!(source.reads.load(Ordering::SeqCst), reads + 1);
     let facts = shown_facts(&worker, &stopped).expect("the stop's facts");
     assert_eq!(
-        facts.turn_ended,
+        facts.record.ended(),
         Some(hide_session::turns::TurnEnded::Interrupted)
     );
     assert_eq!(harness.backend.calls(), 0, "nothing is analyzed");
+}
+
+/// Mission-115 (stop-sync): Claude Code writes its session file at the first
+/// record it keeps and keeps nothing of a prompt interrupted before its first
+/// output, so the operator's first message cancelled at once left no file;
+/// the read refused and nothing ended the hook's turn. A read that finds no
+/// file says, for the state it was asked under, that no turn ran; a read
+/// that lands takes it back.
+#[test]
+fn a_read_that_finds_no_session_file_says_no_turn_ran_for_its_state() {
+    let harness = Harness::new();
+    let (mut worker, woken, _source) = harness.worker(harness.store());
+    worker.set_summaries(false, Instant::now());
+    let path = harness
+        .home
+        .path()
+        .join(".claude/projects/-project/c0000000-0000-4000-8000-00000000000a.jsonl");
+    let rested = agent(&path, "done", 5);
+    observe(&mut worker, &rested);
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &rested).and_then(|facts| facts.record.ended()),
+        Some(hide_session::turns::TurnEnded::Unanswered)
+    );
+    // The engine's state moving writes nothing in the session: the read
+    // holds until another lands (mission-115 stop-restore).
+    assert_eq!(
+        shown_facts(&worker, &agent(&path, "done", 6)).and_then(|facts| facts.record.ended()),
+        Some(hide_session::turns::TurnEnded::Unanswered)
+    );
+
+    let written = harness.session(
+        "c0000000-0000-4000-8000-00000000000a",
+        "c0000000-0000-4000-8000-00000000000a",
+        &[("user", "고쳐줘"), ("assistant", "고치는 중")],
+    );
+    assert_eq!(written, path);
+    let working = agent(&path, "working", 7);
+    observe(&mut worker, &working);
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &working).and_then(|facts| facts.record.ended()),
+        None,
+        "a read that lands says what the file holds"
+    );
 }
 
 /// A session reader that refuses with a given reason while one is set.

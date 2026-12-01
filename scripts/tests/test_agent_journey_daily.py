@@ -151,6 +151,31 @@ class Summary(unittest.TestCase):
         for private in PRIVATE.split():
             self.assertNotIn(private, stream.getvalue())
 
+    def test_a_signed_out_agy_reads_as_login_needed_and_gets_no_prompt(self):
+        # agy 1.5.20 signed out answers a prompt (`-p`) by opening the account's browser on its Google
+        # sign-in; its model list says so and starts nothing, so the prompt is never sent.
+        signed_out = daily.Tail(daily.OUTPUT_TAIL)
+        signed_out.data += (b"Fetching available models...\nError: Please sign in to view available models. "
+                            b"Launch the CLI without arguments to sign in.\n")
+        listed = daily.Tail(daily.OUTPUT_TAIL)
+        listed.data += b"Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+        answered = daily.Tail(daily.OUTPUT_TAIL)
+        answered.data += b"ok\n"
+        for code, models, expected, prompted in ((1, signed_out, "login needed", False), (0, listed, "answers", True)):
+            asked = []
+
+            def step(owner, name, argv, stream, env, seconds, cwd=None, code=code, models=models):
+                asked.append(argv[1:])
+                return (code, models) if argv[1:] == ["models"] else (0, answered)
+            with tempfile.TemporaryDirectory() as root, \
+                    mock.patch.object(daily, "journey_root", return_value=Path(root)), \
+                    mock.patch.object(daily, "step", side_effect=step):
+                (Path(root) / "bin").mkdir()
+                (Path(root) / "bin/agy").write_text("")
+                self.assertEqual(daily.check_outside(None, "agy", io.StringIO(), {}), expected)
+            self.assertEqual(asked[0], ["models"])
+            self.assertEqual(any("-p" in args for args in asked), prompted)
+
     def test_what_an_agent_said_reads_as_its_kind(self):
         for said, kind in (("Claude AI usage limit reached|1764000000", "usage limit"),
                            ("You've hit your usage limit. Upgrade to Pro", "usage limit"),

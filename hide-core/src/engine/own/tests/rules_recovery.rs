@@ -69,7 +69,13 @@ fn recovered_rules_wait_for_the_owner_and_keep_the_latest_including_none() {
     expected.sort();
     assert_eq!(given, expected);
     holders.say(&panes[0], &running("gemini", ScreenState::Blocked));
-    assert_eq!(next.agent_state(WAIT, &panes[0]).unwrap().status, "blocked");
+    assert_eq!(
+        next.agent_state(WAIT, &panes[0])
+            .unwrap()
+            .status
+            .to_string(),
+        "blocked"
+    );
     // Admission stays open for an agent first recognized after recovery.
     holders.say(&panes[1], &running("claude", ScreenState::Working));
     assert_eq!(

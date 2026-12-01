@@ -28,7 +28,7 @@
 //! device has another host now is refused: a page one host's key loaded
 //! never reaches a host that took the same device id after it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -113,6 +113,28 @@ impl Seat {
             .get(&(self.key, self.viewer.view.clone()))
             .cloned()
     }
+
+    /// This view holds the keyboard drawing `keyboard`, or lets go of it
+    /// with none (`window_focus` from its page). The keyboard is kept on the
+    /// seat, so the core hears it as this view's and it ends with the seat:
+    /// a newer view of the same guest starts with none, and a view that ends
+    /// takes it along (`docs/adr/0063-a-paired-view-is-the-operator.md`). A
+    /// view whose place a newer one took says nothing more.
+    pub fn hold_keyboard(&self, keyboard: Option<crate::demand::FocusScreen>) {
+        let mut seats = lock(&self.screens.seats);
+        let Some(held) = seats.get_mut(&self.key).filter(|held| held.id == self.id) else {
+            return;
+        };
+        if held.keyboard == keyboard {
+            return;
+        }
+        held.keyboard = keyboard;
+        hide_core::diagnostic!(json!({
+            "component": "remote_screen", "kind": "view.keyboard",
+            "device": self.viewer.device, "draws": keyboard.map(crate::demand::FocusScreen::as_str),
+        }));
+        self.screens.tell_core(&seats);
+    }
 }
 
 impl Drop for Seat {
@@ -128,12 +150,14 @@ impl Drop for Seat {
 }
 
 /// A guest's view seated now: the one view its machine admitted, under the
-/// grant's generation it attached with.
+/// grant's generation it attached with, and what it draws while it holds the
+/// keyboard.
 struct Seated {
     id: u64,
     taken: Arc<Notify>,
     view: String,
     generation: u64,
+    keyboard: Option<crate::demand::FocusScreen>,
 }
 
 /// Why a view was not seated.
@@ -285,26 +309,33 @@ impl RemoteScreens {
         let _ = self.state.set(state);
     }
 
-    /// The machines whose view is seated now, by key, sorted: what the core
-    /// is told of them (`remote_views`).
-    fn showing(seats: &HashMap<PeerKey, Seated>) -> Vec<String> {
+    /// The machines whose view is seated now, by key, sorted, and what each
+    /// that holds the keyboard draws: what the core is told of them
+    /// (`remote_views`).
+    fn showing(seats: &HashMap<PeerKey, Seated>) -> (Vec<String>, BTreeMap<String, &'static str>) {
         let mut machines = seats.keys().map(PeerKey::to_hex).collect::<Vec<_>>();
         machines.sort();
-        machines
+        let keyboards = seats
+            .iter()
+            .filter_map(|(key, seated)| Some((key.to_hex(), seated.keyboard?.as_str())))
+            .collect();
+        (machines, keyboards)
     }
 
     /// Tells the core which machines show this one now, a look chosen in a
     /// view counting only while its machine does (`docs/status-model.md`,
-    /// Hide owns the read axis). Called under the seats' lock, so two changes
-    /// reach the core in the order they happened; before the daemon's state
-    /// is built there is no view and no core to tell.
+    /// Hide owns the read axis), and which of them hold the keyboard, the
+    /// View in front of them then seen. Called under the seats' lock, so two
+    /// changes reach the core in the order they happened; before the
+    /// daemon's state is built there is no view and no core to tell.
     fn tell_core(&self, seats: &HashMap<PeerKey, Seated>) {
         let Some(state) = self.state.get() else {
             return;
         };
+        let (machines, keyboards) = Self::showing(seats);
         let event = json!({
             "schema_version": hide_core::SCHEMA_VERSION, "kind": "remote_views",
-            "payload": {"machines": Self::showing(seats)},
+            "payload": {"machines": machines, "keyboards": keyboards},
         });
         if let Err(error) = state.core.dispatch(event.to_string().into_bytes()) {
             hide_core::diagnostic!(json!({
@@ -324,7 +355,11 @@ impl RemoteScreens {
             }
             return Err(SeatRefused::Full);
         }
-        let shown = replacing.is_none();
+        // Its machine shows this one again, or the view it replaces held the
+        // keyboard, which the new view does not hold yet.
+        let told = replacing
+            .as_ref()
+            .is_none_or(|replaced| replaced.keyboard.is_some());
         if let Some(replaced) = replacing {
             replaced.taken.notify_one();
         }
@@ -337,12 +372,14 @@ impl RemoteScreens {
                 taken: Arc::clone(&taken),
                 view: viewer.view.clone(),
                 generation: viewer.generation,
+                keyboard: None,
             },
         );
         self.views.fetch_add(1, Ordering::SeqCst);
         // Its machine shows this one again: a look chosen there counts again.
-        // A view taking its own machine's earlier place changes nothing.
-        if shown {
+        // A view taking its own machine's earlier place changes nothing but
+        // the keyboard the earlier one held.
+        if told {
             self.tell_core(&seats);
         }
         Ok(Seat {
@@ -473,13 +510,42 @@ async fn page_route(headers: HeaderMap, State(route): State<ViewRoute>, body: By
         .screens
         .admitted(&guest, &view, route.viewer.generation)
         .map(|seat| crate::browser_routes::Owner::Screen { guest, seat });
+    let device_proxy = headers
+        .get("hide-device-proxy")
+        .is_some_and(|value| value == "1");
     answer_page_route(owner.is_some(), &body, move |ask| async move {
         let owner = owner.ok_or("view_unavailable")?;
-        routes
-            .resolve_for_screen(ask.device, ask.checkout, ask.view, ask.load, owner)
-            .await
+        let answer = routes
+            .resolve_for_screen(
+                ask.device.clone(),
+                ask.checkout.clone(),
+                ask.view.clone(),
+                ask.load,
+                owner.clone(),
+            )
+            .await?;
+        if let Err(reason) = route_capability(device_proxy, &answer.0) {
+            routes
+                .release_for_screen(&ask.device, &ask.checkout, &ask.view, ask.load, owner)
+                .await;
+            return Err(reason);
+        }
+        Ok(answer)
     })
     .await
+}
+
+/// A guest must announce that it can apply the device proxy before the
+/// host hands it an address whose direct load would use the wrong network.
+fn route_capability(
+    device_proxy: bool,
+    route: &crate::browser_routes::Resolved,
+) -> Result<(), &'static str> {
+    if route.proxy_port.is_some() && !device_proxy {
+        Err("remote_update_here")
+    } else {
+        Ok(())
+    }
 }
 
 /// `DELETE /page-route`: the guest closed a page of its view, whose route
@@ -538,10 +604,16 @@ where
     };
     match resolve(ask).await {
         Ok((resolved, own)) => {
+            // `device` names whose page it is, which the guest keeps a
+            // device's routed pages apart by; an older guest ignores it.
             let mut answer = json!({
                 "url": resolved.url, "source_url": resolved.source_url,
-                "load": resolved.load, "own": own,
+                "load": resolved.load, "own": own, "device": resolved.device,
             });
+            if let (Some(port), Some(secret)) = (resolved.proxy_port, resolved.proxy_secret) {
+                answer["proxy_port"] = json!(port);
+                answer["proxy_secret"] = json!(secret);
+            }
             if let Some(root) = resolved.root {
                 answer["root"] = json!(root);
             }
@@ -552,14 +624,17 @@ where
             )
                 .into_response()
         }
+        Err("unsupported_there") => refusal(StatusCode::CONFLICT, "unsupported_there"),
+        Err("remote_update_here") => refusal(StatusCode::CONFLICT, "remote_update_here"),
         Err("view_unavailable") => refusal(StatusCode::GONE, "view_unavailable"),
-        Err("remote_device_page_unavailable") => {
-            refusal(StatusCode::FORBIDDEN, "remote_device_page_unavailable")
-        }
         Err("browser_route_limit") => refusal(StatusCode::TOO_MANY_REQUESTS, "browser_route_limit"),
+        Err("browser_device_limit") => {
+            refusal(StatusCode::TOO_MANY_REQUESTS, "browser_device_limit")
+        }
         // Every guest's builds are under way: a passing state, not a full view.
         Err("browser_route_build_limit") => refusal(StatusCode::SERVICE_UNAVAILABLE, "route_busy"),
         Err("core_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable"),
+        Err("host_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "host_unavailable"),
         Err(reason) => {
             hide_core::diagnostic!(json!({
                 "component": "remote_screen", "kind": "page_route.refused", "reason": reason,
@@ -990,7 +1065,10 @@ pub async fn guest_page_route(
     };
     let release = method == axum::http::Method::DELETE;
     let screens = Arc::clone(&state.remote_screens);
-    let Some(view) = lock(&screens.open_views).get(&(device, host)).cloned() else {
+    let Some(view) = lock(&screens.open_views)
+        .get(&(device.clone(), host))
+        .cloned()
+    else {
         return if release {
             StatusCode::NO_CONTENT.into_response()
         } else {
@@ -1005,6 +1083,51 @@ pub async fn guest_page_route(
         Err(reason) => return unavailable(reason),
     };
     match ask(io, method, "/page-route", &view, body).await {
+        Ok((status, answer)) if !release && status.is_success() => {
+            let Ok(mut route) = serde_json::from_slice::<serde_json::Value>(&answer) else {
+                return unavailable("not_connected");
+            };
+            if let (Some(port), Some(secret), Some(page)) = (
+                route["proxy_port"]
+                    .as_u64()
+                    .and_then(|port| u16::try_from(port).ok())
+                    .filter(|port| *port != 0),
+                route["proxy_secret"].as_str(),
+                route["device"].as_str(),
+            ) {
+                let Some(owner) = query_value(query.as_deref(), "owner")
+                    .and_then(|pid| pid.parse::<i32>().ok())
+                    .filter(|pid| *pid > 0)
+                else {
+                    return StatusCode::BAD_REQUEST.into_response();
+                };
+                match state
+                    .screen_net
+                    .ensure_page(
+                        &device,
+                        host,
+                        owner,
+                        Some((page.to_owned(), port, secret.to_owned())),
+                    )
+                    .await
+                {
+                    Ok(listener) => {
+                        route["proxy_port"] = json!(listener.port);
+                        route["proxy_secret"] = json!(listener.secret);
+                    }
+                    Err(reason) => return unavailable(reason),
+                }
+            } else if route["own"] == false
+                && !route["source_url"]
+                    .as_str()
+                    .is_some_and(hide_platform::path::is_file_url)
+            {
+                // A host from before device proxies rewrites loopback and
+                // passes LAN addresses. Neither answer authorizes a dial.
+                return unavailable("unsupported_there");
+            }
+            json_answer(status, Bytes::from(route.to_string()))
+        }
         Ok((status, answer)) => json_answer(status, answer),
         Err(()) => unavailable("not_connected"),
     }
@@ -1030,7 +1153,17 @@ pub async fn guest_net(
         return StatusCode::BAD_REQUEST.into_response();
     };
     if method == axum::http::Method::DELETE {
-        state.screen_net.release(&device, key, owner);
+        let page = query_value(query.as_deref(), "page")
+            .and_then(|page| {
+                percent_encoding::percent_decode_str(page)
+                    .decode_utf8()
+                    .ok()
+            })
+            .map(|page| page.into_owned());
+        let port = query_value(query.as_deref(), "port").and_then(|port| port.parse::<u16>().ok());
+        state
+            .screen_net
+            .release_page(&device, key, owner, page, port);
         return StatusCode::NO_CONTENT.into_response();
     }
     match state.screen_net.ensure(&device, key, owner).await {
@@ -1076,6 +1209,7 @@ where
         .header(header::HOST, "hide")
         .header(header::CONTENT_TYPE, "application/json")
         .header(VIEW_HEADER, view)
+        .header("hide-device-proxy", "1")
         .body(Full::new(body))
         .map_err(drop)?;
     let response = tokio::time::timeout(OPEN_WITHIN, sender.send_request(request))
@@ -1169,6 +1303,9 @@ mod tests {
             source_url: "file:///srv/host/report.html".to_owned(),
             load: 7,
             root: Some("/srv/host".to_owned()),
+            device: "host".to_owned(),
+            proxy_port: None,
+            proxy_secret: None,
         };
         let (status, body) = answered(Ok((file, true))).await;
         assert_eq!(status, StatusCode::OK);
@@ -1176,30 +1313,67 @@ mod tests {
             body,
             json!({"url": "http://127.0.0.1:5000/secret/report.html",
                 "source_url": "file:///srv/host/report.html", "load": 7, "own": true,
-                "root": "/srv/host"})
+                "device": "host", "root": "/srv/host"})
         );
         let web = crate::browser_routes::Resolved {
             url: "https://example.com/".to_owned(),
             source_url: "https://example.com/".to_owned(),
             load: 7,
             root: None,
+            device: "host".to_owned(),
+            proxy_port: None,
+            proxy_secret: None,
         };
         let (status, body) = answered(Ok((web, false))).await;
+        assert_eq!(body["device"], "host");
+        let device_page = crate::browser_routes::Resolved {
+            url: "http://printer.local/".to_owned(),
+            source_url: "http://printer.local/".to_owned(),
+            load: 7,
+            root: None,
+            device: "device-c".to_owned(),
+            proxy_port: Some(5001),
+            proxy_secret: Some("ab".repeat(16)),
+        };
+        assert_eq!(
+            route_capability(false, &device_page),
+            Err("remote_update_here")
+        );
+        assert_eq!(route_capability(true, &device_page), Ok(()));
+        let (_, routed) = answered(Ok((device_page, false))).await;
+        assert_eq!(
+            routed,
+            json!({
+                "url": "http://printer.local/", "source_url": "http://printer.local/",
+                "load": 7, "device": "device-c", "own": false,
+                "proxy_port": 5001, "proxy_secret": "ab".repeat(16),
+            })
+        );
         assert_eq!(
             (status, body["own"].as_bool(), body.get("root")),
             (StatusCode::OK, Some(false), None)
         );
         for (outcome, status, reason) in [
-            ("view_unavailable", StatusCode::GONE, "view_unavailable"),
             (
-                "remote_device_page_unavailable",
-                StatusCode::FORBIDDEN,
-                "remote_device_page_unavailable",
+                "remote_update_here",
+                StatusCode::CONFLICT,
+                "remote_update_here",
             ),
+            (
+                "unsupported_there",
+                StatusCode::CONFLICT,
+                "unsupported_there",
+            ),
+            ("view_unavailable", StatusCode::GONE, "view_unavailable"),
             (
                 "browser_route_limit",
                 StatusCode::TOO_MANY_REQUESTS,
                 "browser_route_limit",
+            ),
+            (
+                "browser_device_limit",
+                StatusCode::TOO_MANY_REQUESTS,
+                "browser_device_limit",
             ),
             (
                 "browser_route_build_limit",
@@ -1218,8 +1392,8 @@ mod tests {
             ),
             (
                 "host_unavailable",
-                StatusCode::CONFLICT,
-                "route_unavailable",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "host_unavailable",
             ),
         ] {
             let (answer, body) = answered(Err(outcome)).await;
@@ -1294,23 +1468,63 @@ mod tests {
     /// The machines the core is told show this one (`remote_views`) are the
     /// guests seated now: a guest's view that takes its own earlier place
     /// keeps it showing, the earlier view's end does not take it away, and
-    /// its last view's end does.
+    /// its last view's end does. Each view's keyboard is told with it and
+    /// is that view's alone: a newer view of the same guest starts with
+    /// none, the view it replaced can no longer move it, and the seat's end
+    /// takes it along (ADR 0063).
     #[tokio::test]
-    async fn the_machines_showing_this_one_are_the_guests_seated_now() {
+    async fn the_machines_showing_this_one_are_the_guests_seated_now_each_with_its_own_keyboard() {
+        use crate::demand::FocusScreen::{Desk, Workspace};
         let screens = RemoteScreens::new();
         let showing = || RemoteScreens::showing(&lock(&screens.seats));
         let key = |byte: u8| PeerKey::from_bytes([byte; 32]).to_hex();
-        assert!(showing().is_empty());
+        let none = BTreeMap::new;
+        assert_eq!(showing(), (vec![], none()));
         let first = screens.seat(viewer(2)).unwrap();
         let other = screens.seat(viewer(1)).unwrap();
-        assert_eq!(showing(), vec![key(1), key(2)], "by key, sorted");
+        assert_eq!(showing(), (vec![key(1), key(2)], none()), "by key, sorted");
+        first.hold_keyboard(Some(Workspace));
+        other.hold_keyboard(Some(Desk));
+        other.hold_keyboard(None);
+        assert_eq!(
+            showing(),
+            (
+                vec![key(1), key(2)],
+                BTreeMap::from([(key(2), "workspace")])
+            ),
+            "each view's own keyboard"
+        );
         let second = screens.seat(viewer(2)).unwrap();
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], none()),
+            "a newer view of the same guest holds no keyboard yet"
+        );
+        first.hold_keyboard(Some(Desk));
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], none()),
+            "the replaced view moves nothing"
+        );
         drop(first);
-        assert_eq!(showing(), vec![key(1), key(2)], "the replaced view's end");
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], none()),
+            "the replaced view's end"
+        );
+        second.hold_keyboard(Some(Desk));
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], BTreeMap::from([(key(2), "desk")]))
+        );
         drop(second);
-        assert_eq!(showing(), vec![key(1)], "its last view's end");
+        assert_eq!(
+            showing(),
+            (vec![key(1)], none()),
+            "its last view's end takes its keyboard along"
+        );
         drop(other);
-        assert!(showing().is_empty());
+        assert_eq!(showing(), (vec![], none()));
     }
 
     fn asset(host: u8, build: &str, path: &str) -> AssetKey {

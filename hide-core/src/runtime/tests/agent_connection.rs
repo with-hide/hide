@@ -80,6 +80,7 @@ pub(super) fn hook_reported(
         account: None,
         refused: None,
         asked: None,
+        background: None,
     };
     runtime
         .ingest_hook_status(crate::node::TEST_NODE, pane, &report)
@@ -125,6 +126,7 @@ pub(super) fn kit_rows(runtime: &mut Runtime, codex_daemon_on: Option<bool>) {
                 state: hide_kit::ComponentState::Installed,
                 why: None,
                 location: None,
+                repairs: false,
             };
             crate::model::KitAgentSnapshot {
                 id: adapter.id.to_owned(),
@@ -1161,6 +1163,7 @@ fn a_waiting_hook_report_reaches_the_row_as_an_approval_until_the_turn_runs_agai
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1197,6 +1200,74 @@ fn a_waiting_hook_report_reaches_the_row_as_an_approval_until_the_turn_runs_agai
     assert_eq!(row(&runtime), ("none".into(), "working".into()));
 }
 
+/// mission-115: a second message showed the last turn's time until the session
+/// read landed. The row's time is the running turn's start, dated in the
+/// publish that shows the row working, here by the hook alone while the
+/// engine still reads the pane idle.
+#[test]
+fn a_hook_started_turn_dates_the_row_in_the_publish_that_shows_it_working() {
+    use hide_node_link::panes::HookTurn;
+    let mut runtime = runtime();
+    runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
+    let idle = session(&[("w1:p1", "claude", false)]);
+    let publish = |runtime: &mut Runtime| {
+        runtime.ingest_session(Ok(
+            crate::sidebar::owned_label_fixture(idle.clone()).expect("session payload")
+        ));
+    };
+    let turn = |runtime: &mut Runtime, turn| {
+        let report = hide_node_link::panes::HookStatusReport {
+            runtime: "claude-code".to_owned(),
+            version: hide_agent_hooks::HOOK_VERSION,
+            session: Some("session-w1:p1".to_owned()),
+            turn: Some(turn),
+            counts: None,
+            subagents: None,
+            session_start: false,
+            waiting: None,
+            account: None,
+            refused: None,
+            asked: None,
+            background: None,
+        };
+        runtime
+            .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
+            .expect("the report is recorded");
+    };
+    let row = |runtime: &Runtime| {
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == "w1:p1")
+            .expect("the agent is a row");
+        (row.activity.clone(), row.last_prompt_at_unix_ms)
+    };
+    publish(&mut runtime);
+    assert_eq!(row(&runtime), ("stopped".into(), None));
+
+    turn(&mut runtime, HookTurn::Working);
+    let before = crate::links::now_ms();
+    publish(&mut runtime);
+    let after = crate::links::now_ms();
+    let (activity, started) = row(&runtime);
+    assert_eq!(activity, "working");
+    assert!(
+        started.is_some_and(|at| (before..=after).contains(&at)),
+        "{started:?} not in {before}..={after}"
+    );
+    // A later publish of the same turn keeps its start.
+    publish(&mut runtime);
+    assert_eq!(row(&runtime).1, started);
+
+    // At rest the row counts from the turn it rested from (mission-115
+    // turn-readers, the one rule for every agent and screen).
+    turn(&mut runtime, HookTurn::Done);
+    publish(&mut runtime);
+    assert_eq!(row(&runtime), ("stopped".into(), started));
+}
+
 /// D-10: an approval is a call's, not the turn's. A background subagent's
 /// dialog stays in Needs You through the main session's `Stop` (Claude Code
 /// 2.1.314 runs the Agent in the background) and leaves it when the hook
@@ -1228,6 +1299,7 @@ fn an_open_approval_outlives_the_main_turns_end_and_closes_with_its_call() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1291,6 +1363,7 @@ fn an_approval_leaves_needs_you_once_the_screen_shows_its_dialog_answered() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1366,6 +1439,7 @@ fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1433,6 +1507,7 @@ fn a_wait_on_the_question_dialog_stays_a_question_until_its_call_ends() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1508,6 +1583,7 @@ fn an_agent_started_again_in_its_pane_follows_its_hook_over_the_engine_s_earlier
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1628,6 +1704,7 @@ fn turns_a_hook_reports_ask_for_one_read_of_each_open_pane() {
         account: None,
         refused: None,
         asked: None,
+        background: None,
     };
     let ingest = |runtime: &mut Runtime, pane: &str, turn| {
         runtime

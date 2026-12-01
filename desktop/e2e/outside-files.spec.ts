@@ -293,9 +293,9 @@ test("hide file open and hide browser open of outside files open External tabs b
   await expect.poll(() => pageEval<string>("Outside report", "document.querySelector('h1').textContent"), { timeout: 20_000 }).toBe("Report");
 
   // What Hide cannot show is refused with a reason, and nothing went to the system.
-  expect(await shellHide(["file", "open", path.join(scratch!, "missing.png")])).toMatchObject({ ok: false, reason: "file_missing" });
-  expect(await shellHide(["file", "open", path.join(scratch!, "folder")])).toMatchObject({ ok: false, reason: "unsupported_kind" });
-  expect(await shellHide(["browser", "open", shot])).toMatchObject({ ok: false, reason: "not_html" });
+  expect(await shellHide(["file", "open", path.join(scratch!, "missing.png")])).toMatchObject({ ok: false, error: { code: "file_missing" } });
+  expect(await shellHide(["file", "open", path.join(scratch!, "folder")])).toMatchObject({ ok: false, error: { code: "unsupported_kind" } });
+  expect(await shellHide(["browser", "open", shot])).toMatchObject({ ok: false, error: { code: "not_html" } });
   expect(await opened()).toEqual([]);
 
   // No path or file name reached the shell's frames or the host's log (D-05, B22).
@@ -327,7 +327,7 @@ test("an agent's outside file is its open: it waits in Needs You, view list name
   const chip = row.locator("[data-look-chip]");
   await expect(chip).toContainText("agent-shot.png");
   // `hide view list` names who opened it and nothing of the file.
-  const listed = (await hide(["view", "list"])).result as { views: { kind: string; target: string; unseen: boolean; openers: { here: boolean }[] }[] };
+  const listed = (await hide(["view", "list"])).value as { views: { kind: string; target: string; unseen: boolean; openers: { here: boolean }[] }[] };
   expect(listed.views.filter((view) => view.kind === "external")).toEqual([
     expect.objectContaining({ target: "", unseen: true, openers: [expect.objectContaining({ here: true })] }),
   ]);
@@ -362,7 +362,7 @@ test("an agent's outside file is its open: it waits in Needs You, view list name
   await expect(outsideTab(page, "report.html")).toHaveAttribute("data-external", "held", { timeout: 20_000 });
   await screenshot(page, "agent-outside-external");
   // The agent that opened it drives it with the page commands; another pane's shell is told it did not open it.
-  const view = (shown.result as { view_id: string }).view_id;
+  const view = (shown.value as { view_id: string }).view_id;
   expect((await agent(["browser", "snapshot", view])).out).toContain("# Agent report");
-  expect(await shellHide(["browser", "snapshot", view], other)).toMatchObject({ ok: false, reason: "outside_page_not_opened" });
+  expect(await shellHide(["browser", "snapshot", view], other)).toMatchObject({ ok: false, error: { code: "outside_page_not_opened" } });
 });

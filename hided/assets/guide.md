@@ -1,7 +1,7 @@
 # hide
 
 Hide is the operator's workspace for coding agents, and this guide is for an agent running in one of its panes.
-Outside Hide, or in a pane Hide does not know, the commands below are refused with a `reason` and a `next_action`; if you cannot get past that, this guide does not apply to the session.
+Outside Hide, or in a pane Hide does not know, the commands below are refused with an `error` whose `code` says why and whose `message` says what to do; if you cannot get past that, this guide does not apply to the session.
 Hide runs the terminals: each pane, its split, its working folder, the agent in it and its terminal.
 Hide draws them and keeps the rest: which tab and pane the operator sees, the letters and watches between agents, who started whom, Project Memory, the Views each Agent tab keeps in the right lane, the browser displays, and a Conductor's missions.
 You change Hide only through the `hide` commands below; what you print in your own pane is read by the operator, not by Hide.
@@ -17,7 +17,7 @@ Every pane, agent and letter command here is a `hide` command; there is no other
 - Your session's start note from Hide, when there is one, names your checkout and points at the commands you need most; when the note and this guide differ, the note is right for this pane.
 - `hide checkout show` answers the same for this checkout now: the Workspace, the checkout, the device id and the commands available.
 - `hide --help` lists the topics by group, and `hide <topic> --help`, or `hide help <topic>`, prints one topic's commands; `hide agent spawn --help` explains spawning, and `hide browser help`, `hide mission help` and `hide wait help` are the guides to their topics.
-- The agent, letter and Workspace commands print one JSON line, `{"ok":true,...}` or `{"ok":false,"reason":...,"next_action":...}`; follow `next_action`, and after a timeout read the state before you run the command again.
+- The agent, letter and Workspace commands print one JSON line, `{"ok":true,"value":...}` or `{"ok":false,"error":{"code":...,"message":...}}`; follow `error.message`, and after a timeout read the state before you run the command again.
 
 ## Letters
 
@@ -45,11 +45,11 @@ hide inbox
 ## Agents
 
 ```
-hide agent spawn [--parent <here|id>] [--machine <device id>] [--beside] [--profile <name>] --name <name> --intent <key> --kind <kind> --repo <path> --branch <branch> [--path <path>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>]
+hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] [--profile <name>] --name <name> --intent <key> --kind <kind> --repo <path> --branch <branch> [--path <path>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>]
 hide ps [--all] [--here] [--json]
-hide agent list
+hide agent list [--all]
 hide agent show <id|here|spawn id|intent>
-hide agent catalog [--machine <device id>]
+hide agent catalog [--device <device id>]
 hide agent sleep <id> [--actor <id>]
 hide agent archive <id> [--actor <id>]
 hide agent end <id> [--actor <id>] [--keep-pane]
@@ -58,16 +58,16 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 - Delegate work you will supervise with `hide agent spawn --parent here …`: it records that you answer for the child and starts an automatic watch on it. Hand independent work the operator will handle to `hide agent spawn …` without `--parent`: it becomes an operator-owned root with no automatic watch. Both record you as origin and leave the operator's screen and keyboard focus unchanged.
 - Without `--beside`, `hide agent spawn` opens the agent in a tab of its own. `hide agent spawn --beside …` starts it in a pane beside yours, in your own checkout only; it is the operator's to watch, so it takes no `--parent`.
 - Never start an agent with `hide pane open` or by typing its program into a pane: that agent has no parent, letters or watch.
-- From the machine that runs Hide, start the agent on a connected device by adding `--machine <device id>` (the `device_id` `hide checkout show` shows, the `machine` `hide agent list` shows for agents there); `--repo` and `--path` are then that device's paths. An agent on a device cannot use `--machine`: it is refused with `machine_not_permitted`.
+- From the machine that runs Hide, start the agent on a connected device by adding `--device <device id>` (the `device_id` `hide checkout show` shows, and `hide agent list` shows for agents there); `--repo` and `--path` are then that device's paths. An agent on a device cannot use `--device`: it is refused with `device_not_permitted`.
 - See current panes and agents with `hide ps`: one tree of the live panes and the agents in them; `--here` keeps this project, `--all` adds ended registrations, `--json` gives the flat list.
-- `hide agent list` shows the agents Hide knows, with their machine and their `runtime`: `running`, `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it), or `ended`; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.
+- `hide agent list` shows the live agents Hide knows, with their machine and their `runtime`: `running`, or `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it); `--all` adds the `ended` ones; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.
 - `hide agent show <id>` adds `state`, what the agent is doing now as the sidebar reads it: `activity` (`working`, `stopped` or `unknown`; a state Hide cannot read now is `unknown`, never ready), `waiting` (null when it waits on nothing; otherwise its `cause`, such as `question`, `approval`, `blocked`, `input_unconfirmed` or `human_turn` (with `human`: its kind, place and time), and `on`, `operator` or the agent id that should answer) and `pending_inputs` (a brief or letter Hide typed that the agent has not recorded, with its `attempts` and `phase`).
-- A child that never registered is still yours to look at: a spawn that stopped partway answers its code with `spawn` (`id` and `pane`), and `hide agent show <spawn id>`, or the intent you spawned it under, shows that spawn, its pane and its state. Running the same spawn again never starts a second child.
+- A child that never registered is still yours to look at: a spawn that stopped partway answers its code with `spawn` (`id` and `pane`), and `hide agent show <spawn id>`, or the intent you spawned it under, shows that spawn, its pane and its state; `error.spawn.cause` says what it waits on, and `hide agent end <spawn id>` gives it up, closing its pane unless another conversation runs there now. Running the same spawn again never starts a second child.
 - A stuck child: read its screen with `hide pane read <pane>`, then answer it with `hide pane send <pane> --key <name>`; Hide types an unconfirmed brief again once the screen is answered. You may answer a trust or approval screen for it when that is within your work: Hide does not check consent, and the operator sets how much agents may approve in Settings > Agents. A sign-in or a permission is the operator's: the agent at it declares it, as below.
 - A step only a person can take: run `hide agent ask-human auth <where>` for a sign-in, a re-authentication or an unlock, or `hide agent ask-human permission <where>` for an app connection or an OS permission, then stop and end your turn. `<where>` is where the person acts, such as `hide agent ask-human auth https://github.com/login` or `hide agent ask-human permission "System Settings > Privacy & Security > Camera"`; it is shown to the operator as you wrote it, a query or a code included, until the step is done. Your lineage's top row stands in the operator's Needs You with a key and they are told; when they have done it and press Done you get a letter that says so, and a message they type to you ends it too. `hide agent ask-human --clear` takes it down if you got past the step yourself. Anything else, a decision included, goes to your parent with `hide letter send`. A command that waits for a person's approval, such as `op read`, needs a timeout of its own, so you can declare and stop rather than hang.
 - A question you asked the operator waits in their Needs You until it is answered. Your prompt lists the ones still waiting, each once, with its id; when one no longer needs the operator (you decided or did it, someone else answered it, the work moved past it), fold it with `hide session fold-ask <id> --reason "<what settled it>"`. It moves under Cleaned up with your reason, and the operator can open it again; one they opened again is theirs, and the command refuses it with `ask_reopened`. Leave a question that still needs the operator.
 - `hide agent catalog` lists the agent items here, each agent's built-in default and each of its profiles a start can take, with the `--profile` value that starts it (`profile`, `default` for the built-in), its models, efforts and its account's weekly usage, so you can choose `--kind`, `--profile`, `--model` and `--effort`. A model is passed as listed; `model_labels` gives the name the agent shows for it, and `models_from_default` says a profile's own list could not be read and its agent's is listed instead.
-- The same answer's `candidates` is the operator's list of agents to hand work to (Settings › Models by purpose): each row's `agent`, `profile`, `model`, `effort` and `purpose`. Read it before you start an agent, and take the row whose `purpose` fits the work, passing its `agent` as `--kind` with its `profile`, and its `model` and `effort` where it names them. It is a reference, not a limit: what the operator names wins, and you may choose outside it when no row fits. A row with `profile_gone` names a profile this machine no longer has. The `profile` values are those of the machine that runs Hide, so for `--machine` take one only if that machine's items list it. An empty list leaves the choice to you.
+- The same answer's `candidates` is the operator's list of agents to hand work to (Settings › Models by purpose): each row's `agent`, `profile`, `model`, `effort` and `purpose`. Read it before you start an agent, and take the row whose `purpose` fits the work, passing its `agent` as `--kind` with its `profile`, and its `model` and `effort` where it names them. It is a reference, not a limit: what the operator names wins, and you may choose outside it when no row fits. A row with `profile_gone` names a profile this machine no longer has. The `profile` values are those of the machine that runs Hide, so for `--device` take one only if that machine's items list it. An empty list leaves the choice to you.
 - A child of yours belongs to you: answer its letters, and tell the operator only what they have to decide.
 - `hide agent sleep <id>` puts a resting child of yours (or yourself) to sleep: its process ends, its conversation is kept, and a `request` or `block` letter wakes it; it answers `{"state":"ending"}`, or `asleep` when asked again, and refuses with a reason while the agent works, waits for the operator or is on the operator's screen.
   `hide agent end <id>` instead ends its registration and closes its pane, which ends the agent and every program it started; its conversation waits under Archived, where Resume brings it back, and `--keep-pane` ends only the registration.
@@ -90,16 +90,16 @@ hide wait list        hide wait cancel <wait-id>        hide wait help
 ## Agent profiles
 
 ```
-hide agent profile list [--kind <kind>] [--machine <device id>]
-hide agent profile add <kind> <name> [--account <folder|name>] [--program <program>] [--env KEY=VALUE]... [--default] [--machine <device id>]
-hide agent profile edit <kind> <name> [--rename <name>] [--program <program> | --no-program] [--env KEY=VALUE]... [--unset-env KEY]... [--machine <device id>]
-hide agent profile default <kind> <name> [--machine <device id>]
-hide agent profile remove <kind> <name> [--machine <device id>]
-hide agent profile reinstall <kind> <name> [--machine <device id>]
+hide agent profile list [--kind <kind>] [--device <device id>]
+hide agent profile add <kind> <name> [--account <folder|name>] [--program <program>] [--env KEY=VALUE]... [--default] [--device <device id>]
+hide agent profile edit <kind> <name> [--rename <name>] [--program <program> | --no-program] [--env KEY=VALUE]... [--unset-env KEY]... [--device <device id>]
+hide agent profile default <kind> <name> [--device <device id>]
+hide agent profile remove <kind> <name> [--device <device id>]
+hide agent profile reinstall <kind> <name> [--device <device id>]
 ```
 
 - A profile is one way to start an agent on a machine: its own account folder (an omp profile name for omp), a program to run instead, and extra environment variables. Settings › Agents shows the same list and makes the same checks. Every agent also has the built-in `default` profile, its own folder, which is never edited or removed.
-- A start takes `--profile <name>` first, then the profile of a parent of the same kind, then the project's choice (Project settings › Working style › Agent accounts), then the agent's default (`hide agent profile default`). `--profile default` starts the built-in one; `--machine` looks the name up on that device.
+- A start takes `--profile <name>` first, then the profile of a parent of the same kind, then the project's choice (Project settings › Working style › Agent accounts), then the agent's default (`hide agent profile default`). `--profile default` starts the built-in one; `--device` looks the name up on that device.
 - Moving the operator's aliases, when they ask for it: read their shell's startup files (`~/.zshrc`, `~/.bashrc`, `~/.config/fish/config.fish`, PowerShell's `$PROFILE`) for an alias or function that starts an agent with another account, such as `alias claude-b='CLAUDE_CONFIG_DIR=~/.claude-b claude'`. Register each one: its account folder goes in `--account` (`hide agent profile add claude b --account ~/.claude-b`), its other variables in `--env`, and a wrapper it runs in `--program`. The variable that moves the account is never an `--env`: the account field sets it, and `--env` refuses it. Then run `hide agent profile list` and report what you registered; leave the alias where it is unless the operator asks you to remove it.
 - Connecting a new account: `hide agent profile add <kind> <name> --account <new folder>` (Hide makes the folder, readable by the operator only, and installs its hooks there), then `hide agent spawn --parent here --profile <name> …`, and tell the operator to sign in in that pane: a new folder starts signed out. `hide agent profile list` shows whether the install succeeded.
 - Keep secrets out of `--env`: Hide stores those values as settings. A key belongs in the program run instead.
@@ -174,11 +174,11 @@ hide device retry <device> [--wait] [--json]
 hide device switch <device> [--install] [--json]
 ```
 
-- Add, connect or remove a device only when the operator asked for it, and only from the machine that runs Hide; on a device these are refused with `machine_not_permitted`.
+- Add, connect or remove a device only when the operator asked for it, and only from the machine that runs Hide; on a device these are refused with `device_not_permitted`.
 - Connecting another computer that runs Hide (`share`, `add <link>`, `allow`, `resume`, `request`, `address`, `switch`, `update`) is the operator's, from a terminal outside Hide's panes; in a pane these are refused with `device_from_pane`, so tell the operator the command or the place in Settings › Devices instead.
 - `add` takes a `Host` name from `~/.ssh/config`; in a pane it registers the device without Hide's helper, so tell the operator what its answer says: they open Settings › Devices and choose Allow and install on its row, and until then its files, Git and terminals wait.
   At the operator's own terminal the same command connects the machine as a server where it can be one, starting Hide there when it runs none, and `--ssh` adds it over SSH alone.
-- `list` gives each device's id, its machine's own id once it has connected, and its SSH alias; `--machine`, `remove` and `retry` take either, an alias two devices share being refused with their ids. It also gives its `state` (`connected`, `connecting`, `operator_turn`, `failed`), what it `waits_on` from the operator (`allow_and_install`, `sign_in` with its `input`, `host_key`, `browser` with its `url`, or nothing), its `failure` (`action` `sign_in`, `check_host_key`, `reopen_hide` when an update replaced the running Hide and only quitting and opening it again connects, or `retry`, the finer `cause`, and for a retry ssh's last line as `detail`) and its `next_action`.
+- `list` gives each device's id, its machine's own id once it has connected, and its SSH alias; `--device`, `remove` and `retry` take either, an alias two devices share being refused with their ids. It also gives its `state` (`connected`, `connecting`, `operator_turn`, `failed`), what it `waits_on` from the operator (`allow_and_install`, `sign_in` with its `input`, `host_key`, `browser` with its `url`, or nothing), its `failure` (`action` `sign_in`, `check_host_key`, `reopen_hide` when an update replaced the running Hide and only quitting and opening it again connects, or `retry`, the finer `cause`, and for a retry ssh's last line as `detail`) and its `next_action`.
 - `retry` starts the attempt the row's Retry starts, which may ask the operator; with `--wait` it answers once the device is connected, it is the operator's turn, the attempt failed, or five minutes passed (`device_wait_timeout`). A device that is connected, connecting or waiting on the operator gets no new attempt; the answer says where it is.
 - When it is the operator's turn, ask them for what `next_action` names. No command answers what ssh asks, trusts a server key or allows the helper: those are the operator's, on the device's row, and you never see what they type.
 - `remove` forgets a device, takes Hide's kit off it when its helper was allowed, and leaves its panes, agents and files running there.
@@ -186,22 +186,22 @@ hide device switch <device> [--install] [--json]
 ## Bots
 
 ```
-hide access join <code> [--json]
-hide access request --name <name> [--no-wait] [--json]
-hide access status [--json]
-hide access leave [--json]
-hide access list [--json]
+hide bot join <code> [--json]
+hide bot request --name <name> [--no-wait] [--json]
+hide bot status [--json]
+hide bot leave [--json]
+hide bot list [--json]
 ```
 
-- A bot is a program outside Hide's panes, on the machine where Hide's core runs, such as a scheduler or another assistant, that the operator lets use `hide`; an agent in a Hide pane acts as itself and is refused with `access_from_pane`.
-- `join` takes a bot the operator already made in Settings › Bots, with the one-time code the operator gives you (`K7Q4-MZ2P-X3RD`): the bot's name and mode are the ones the operator chose, and a code joins once, within ten minutes of being shown (`access_code_invalid` otherwise: ask for a new code). The key is kept before it is sent, so a join whose answer was lost finishes when you run the same command again; a home finishes one join at a time (`access_join_pending`), and a join never replaces another key of the bot's name in this home (`access_key_exists`).
+- A bot is a program outside Hide's panes, on the machine where Hide's core runs, such as a scheduler or another assistant, that the operator lets use `hide`; an agent in a Hide pane acts as itself and is refused with `bot_from_pane`.
+- `join` takes a bot the operator already made in Settings › Bots, with the one-time code the operator gives you (`K7Q4-MZ2P-X3RD`): the bot's name and mode are the ones the operator chose, and a code joins once, within ten minutes of being shown (`bot_code_invalid` otherwise: ask for a new code). The key is kept before it is sent, so a join whose answer was lost finishes when you run the same command again; a home finishes one join at a time (`bot_join_pending`), and a join never replaces another key of the bot's name in this home (`bot_key_exists`).
 - `request` asks the operator, who approves it in Settings › Bots in one of two modes, and waits up to ten minutes for the answer (`--no-wait` answers at once); a request whose wait ended is picked up by the next `hide` command once approved, with no second `request`. Once joined or approved it writes the bot's key, private to its account, in `~/.hide/access` of its own home, and every later `hide` command of that home runs as the bot, without `HIDE_CAP_REF` or a pane; `status` says which mode it runs in.
-- Own space (`own`): the bot works only on its own work, the agents it starts with `hide agent spawn` (never `--parent`), the agents those start and the missions they conduct. It reads them, writes them letters, types into their panes, ends them and puts them to sleep, and `hide agent list`, `hide ps` and `hide mission list` show only them; anything else, the operator's agents, Views, devices, automations and `hide access list` included, is refused with `access_not_own_work`.
+- Own space (`own`): the bot works only on its own work, the agents it starts with `hide agent spawn` (never `--parent`), the agents those start and the missions they conduct. It reads them, writes them letters, types into their panes, ends them and puts them to sleep, and `hide agent list`, `hide ps` and `hide mission list` show only them; anything else, the operator's agents, Views, devices, automations and `hide bot list` included, is refused with `bot_not_own_work`.
 - Full (`all`): the bot works as the operator on every agent, pane and mission on every connected device, opens files, diffs and pages on the operator's screen (`--repo <path>` when it runs outside a checkout), lists devices and bots, and makes and runs automations with `hide automation`; what it starts is the operator's work, marked with the bot's name.
-- In either mode, adding, removing, pausing or resuming a device is refused with `access_operator_only`, only the operator's window approves bots or changes their mode, and what only an agent in a pane can mean (mission and task commands, `--beside`, `agent ask-human`, `agent show here`) is refused with `access_needs_agent`: start an agent and ask it in a letter instead.
+- In either mode, adding, removing, pausing or resuming a device is refused with `bot_operator_only`, only the operator's window approves bots or changes their mode, and what only an agent in a pane can mean (mission and task commands, `--beside`, `agent ask-human`, `agent show here`) is refused with `bot_needs_agent`: start an agent and ask it in a letter instead.
 - Replies never come to a bot on their own: no agent writes to a bot first, so read the answers to your letters and your watches' warnings with `hide inbox`, take each with its `ack_command`, and check again every few seconds while you wait.
-- A home with several bots' keys chooses one with `HIDE_ACCESS=<name>`. Each refusal names its code and what to do; the operator can disconnect a bot or change its mode at any time, which reaches its next command, and `leave` disconnects it from the bot's side.
-- A key file that cannot be read refuses each command with `access_key_unreadable`; run `request` again, which replaces it and asks anew, and while the old connection of that name stands the operator disconnects it first (`access_name_taken`).
+- A home with several bots' keys chooses one with `HIDE_BOT=<name>`. Each refusal names its code and what to do; the operator can disconnect a bot or change its mode at any time, which reaches its next command, and `leave` disconnects it from the bot's side.
+- A key file that cannot be read refuses each command with `bot_key_unreadable`; run `request` again, which replaces it and asks anew, and while the old connection of that name stands the operator disconnects it first (`bot_name_taken`).
 - Any program running as the same account can read the key file and act as that bot, and a program of another account cannot reach Hide at all. Ask for own space unless the operator wants you on their own work, give each bot its own name, and `leave` when it is no longer used.
 
 ## The operator's screen

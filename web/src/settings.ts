@@ -9,7 +9,7 @@ import type { DaemonInfo } from "./store";
 import type { MessageKey } from "./i18n/catalogs";
 import type { AccentName } from "./theme";
 import { kitWhyText } from "./kitWhy";
-import type { AgentRow, CoreDiagnostic, Device, DeviceHost, DeviceProblem, EnvironmentStatus, GithubFailureCategory, GithubStatus, HostDeclaration, EngineStatus, KitComponent, KitRefusal, RemoteStatus, TaskSource, Workspace } from "./snapshot";
+import type { AgentRow, CoreDiagnostic, Device, DeviceHost, DeviceProblem, EnvironmentStatus, GithubFailureCategory, GithubStatus, HostDeclaration, EngineStatus, KitComponent, KitProblem, KitRefusal, RemoteStatus, TaskSource, Workspace } from "./snapshot";
 import { readsHere } from "./devices";
 import { GH_REFUSAL_KEY, isGhRefusal } from "./githubFailure";
 import { registeredName } from "./screenMachine";
@@ -245,7 +245,14 @@ export function deviceState(device: Device, remote: RemoteStatus | undefined): {
   // An attempt that stopped on a reason is not connected, whatever the
   // link's own status still says: one state at a time.
   if (device.problem != null && device.sign_in == null) return { state: "unavailable", tone: "warn" };
-  if (remote?.state === "not_connected" || remote?.state === "connecting") return { state: "connecting", tone: "pending" };
+  // A link not connected is waited on only while an attempt runs: the
+  // helper's link is being made, or it is made and the session has not
+  // answered. One whose attempt ended is not connected, with Retry, as the
+  // core answers `hide device list` (`device_command::connection`); a core
+  // that says nothing of the helper is read as before.
+  const host = device.host?.state;
+  const waiting = remote?.state === "not_connected" || remote?.state === "connecting";
+  if (host === "connecting" || (waiting && (host === "ready" || host === undefined))) return { state: "connecting", tone: "pending" };
   return { state: "unavailable", tone: "warn" };
 }
 
@@ -426,16 +433,6 @@ export function kitPartLine(part: Pick<KitComponent, "state">, t: Translate): { 
   }
 }
 
-/** Whether Reinstall would change this part: the same four states the core repairs (B8). */
-/**
- * Whether Reinstall repairs a part in this state. A part refused because the agent's copy is older than Hide's minimum
- * (`update_agent`) would be refused again; updating the agent installs it, so its row shows the update instead.
- */
-export function kitPartNeedsReinstall(part: Pick<KitComponent, "state"> & { why?: KitComponent["why"] }): boolean {
-  if (part.why?.cause === "update_agent") return false;
-  return part.state === "outdated" || part.state === "not_installed" || part.state === "removed" || part.state === "failed";
-}
-
 /**
  * A part as the details list words it: its state, and why when the reason says
  * something the state does not. A part that is not on the machine because its
@@ -449,14 +446,12 @@ export function kitPartText(part: Pick<KitComponent, "state" | "why">, t: Transl
 }
 
 /**
- * The parts of a machine's kit that need the operator, which are the only ones
- * a device row mentions (B54): the four states Reinstall repairs. A healthy kit,
- * a part whose agent is not on the machine and one the operator switched off
- * are not problems and say nothing.
+ * What the core says Reinstall repairs on a machine (B54), the only things a
+ * device row mentions; none for a machine whose kit does not run.
  */
-export function kitProblems(kit: Device["kit"]): KitComponent[] {
+export function kitProblems(kit: Device["kit"]): KitProblem[] {
   if (!kit || kit.unavailable) return [];
-  return kit.components.filter((part) => kitPartNeedsReinstall(part));
+  return kit.problems;
 }
 
 /**
@@ -492,7 +487,17 @@ export function kitRefusalLine(refusal: KitRefusal, t: Translate): string {
  * the terminal check as its one action: a retry before it is refused again.
  */
 export function canRetryDevice(device: Device, remote: RemoteStatus | undefined): boolean {
-  return device.kind === "remote" && device.state !== "ready" && device.sign_in == null && retryCanHelp(device.problem) && deviceState(device, remote).tone !== "pending";
+  return device.kind === "remote" && device.state !== "ready" && device.sign_in == null && retryCanHelp(device.problem) && deviceState(device, remote).tone !== "pending" && !helperRetries(device);
+}
+
+/**
+ * Whether the row's one retry is its helper's (`Retry helper`): a helper
+ * that failed under granted consent, with no ssh problem or sign-in, is
+ * started again by itself, and the device's Retry does not stand beside it.
+ */
+export function helperRetries(device: Device): boolean {
+  const host = device.host;
+  return device.kind === "remote" && device.dials_in !== true && host?.state === "unavailable" && host.consent === "granted" && device.problem == null && device.sign_in == null;
 }
 
 /**

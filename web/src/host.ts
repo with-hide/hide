@@ -316,6 +316,11 @@ export type WhatsNewBridge = {
  */
 export type WindowChrome = { trafficLights: boolean; fullscreen: boolean };
 
+/** Whether the window's buttons stand over the top row's left end now: the one rule this window's row and a shown computer's row both follow. */
+export function buttonsShow(chrome: WindowChrome): boolean {
+  return chrome.trafficLights && !chrome.fullscreen;
+}
+
 /**
  * The app-menu commands the desktop host alone has, outside the shortcut
  * registry, so neither a browser tab's palette nor Settings > Shortcuts

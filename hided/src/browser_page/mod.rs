@@ -60,6 +60,8 @@ pub enum Command {
         interactive: bool,
         diff: bool,
         grep: Option<String>,
+        /// `--json`: the text as the one shape's answer.
+        json: bool,
     },
     Click {
         display: String,
@@ -117,9 +119,11 @@ pub enum Command {
     },
     Console {
         display: String,
+        json: bool,
     },
     Network {
         display: String,
+        json: bool,
     },
 }
 
@@ -149,7 +153,9 @@ const MAX_WAIT_MS: u64 = 60_000;
 /// The usage line of a page command, as `hide browser --help` lists it.
 pub fn line(verb: &str) -> &'static str {
     match verb {
-        "snapshot" => "hide browser snapshot <display> [--interactive] [--diff | --grep <pattern>]",
+        "snapshot" => {
+            "hide browser snapshot <display> [--interactive] [--diff | --grep <pattern>] [--json]"
+        }
         "click" => {
             "hide browser click <display> (@ref | --text <label> | --xy <x> <y> [--space css|image]) [--verify <ms> | --no-verify]"
         }
@@ -170,8 +176,8 @@ pub fn line(verb: &str) -> &'static str {
         }
         "screenshot" => "hide browser screenshot <display> <path> [--ref @ref]",
         "eval" => "hide browser eval <display> <expression>",
-        "console" => "hide browser console <display>",
-        "network" => "hide browser network <display>",
+        "console" => "hide browser console <display> [--json]",
+        "network" => "hide browser network <display> [--json]",
         _ => "hide browser help",
     }
 }
@@ -234,6 +240,7 @@ pub fn parse<'a>(verb: &str, args: impl Iterator<Item = &'a String>) -> Result<C
     let mut gone = false;
     let mut timeout = None;
     let mut reference = None;
+    let mut json = false;
     let mut index = 0;
     while index < rest.len() {
         let word = rest[index];
@@ -243,6 +250,7 @@ pub fn parse<'a>(verb: &str, args: impl Iterator<Item = &'a String>) -> Result<C
         };
         match word {
             "--interactive" if verb == "snapshot" && !interactive => interactive = true,
+            "--json" if matches!(verb, "snapshot" | "console" | "network") && !json => json = true,
             "--diff" if verb == "snapshot" && !diff => diff = true,
             "--grep" if verb == "snapshot" && grep.is_none() => {
                 grep = Some(value(&mut index)?.to_owned())
@@ -328,6 +336,7 @@ pub fn parse<'a>(verb: &str, args: impl Iterator<Item = &'a String>) -> Result<C
             interactive,
             diff,
             grep,
+            json,
         },
         ("click", [word]) if text.is_none() && xy.is_none() && image.is_none() => Command::Click {
             display,
@@ -415,8 +424,8 @@ pub fn parse<'a>(verb: &str, args: impl Iterator<Item = &'a String>) -> Result<C
             display,
             expression: (*expression).to_owned(),
         },
-        ("console", []) => Command::Console { display },
-        ("network", []) => Command::Network { display },
+        ("console", []) => Command::Console { display, json },
+        ("network", []) => Command::Network { display, json },
         _ => return Err(fail()),
     };
     Ok(command)
@@ -543,11 +552,19 @@ fn printable(text: &str) -> String {
 }
 
 pub fn run(env: &Env, command: Command) -> Result<(), String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "runtime_unavailable".to_owned())?;
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "runtime_unavailable".to_owned())?,
+    );
     let display = display_of(&command).to_owned();
+    let json = matches!(
+        command,
+        Command::Snapshot { json: true, .. }
+            | Command::Console { json: true, .. }
+            | Command::Network { json: true, .. }
+    );
     // A read of the page, unlike an action on it, is how an ancestor takes
     // in what its child opened (PRD unseen-agent-views D-22).
     let read = matches!(
@@ -567,7 +584,7 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
         crate::workspace_cli::note_view_read(env, &display);
     }
     match outcome {
-        Ok(Output::Text(text)) => {
+        Ok(Output::Text(text)) if !json => {
             let text = printable(&text);
             print!("{text}");
             if !text.ends_with('\n') {
@@ -575,8 +592,20 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
             }
             Ok(())
         }
+        // A record, or the text asked for with `--json`, leaves through the
+        // edge, which prints it as the one shape's value (`cli_answer`).
+        Ok(Output::Text(text)) => {
+            println!(
+                "{}",
+                printable(&crate::cli_answer::printed(Value::String(text)).to_string())
+            );
+            Ok(())
+        }
         Ok(Output::Json(value)) => {
-            println!("{}", printable(&value.to_string()));
+            println!(
+                "{}",
+                printable(&crate::cli_answer::printed(value).to_string())
+            );
             Ok(())
         }
         Err(failure) => {
@@ -590,7 +619,10 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
             if let Some(detail) = failure.detail {
                 answer["detail"] = json!(detail);
             }
-            println!("{}", printable(&answer.to_string()));
+            println!(
+                "{}",
+                printable(&crate::cli_answer::printed(answer).to_string())
+            );
             Err(printable(&reason))
         }
     }
@@ -609,11 +641,13 @@ fn display_of(command: &Command) -> &str {
         | Command::Wait { display, .. }
         | Command::Screenshot { display, .. }
         | Command::Eval { display, .. }
-        | Command::Console { display }
-        | Command::Network { display } => display,
+        | Command::Console { display, .. }
+        | Command::Network { display, .. } => display,
     }
 }
 
+/// What a page command answers: text, or its record (`{"ok":true,"clicked":…}`,
+/// `eval`'s `{"ok":true,"value":…}`), which `cli_answer` prints as the value.
 pub enum Output {
     Text(String),
     Json(Value),
@@ -694,6 +728,19 @@ mod tests {
         }
     }
 
+    /// `--json` is a switch of the three text commands only.
+    #[test]
+    fn the_text_commands_take_json_and_the_actions_do_not() {
+        assert_eq!(
+            parsed(&["console", "browser-1", "--json"]).unwrap(),
+            Command::Console {
+                display: "browser-1".into(),
+                json: true,
+            }
+        );
+        assert!(parsed(&["click", "browser-1", "@1", "--json"]).is_err());
+    }
+
     #[test]
     fn each_command_reads_its_documented_forms() {
         assert_eq!(
@@ -702,7 +749,8 @@ mod tests {
                 display: "browser-1".into(),
                 interactive: true,
                 diff: true,
-                grep: None
+                grep: None,
+                json: false,
             }
         );
         assert_eq!(

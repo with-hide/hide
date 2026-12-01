@@ -168,7 +168,7 @@ enum AfterAnswer {
 /// No daemon listens where the reference points, before anything was sent:
 /// the daemon that issued it stopped without removing it. Reported as
 /// `hide_unavailable`, the reason a caller already acts on, except by a
-/// hook's request ([`request_hook`]), whose reasons name the step that failed.
+/// hook request (`hook_request`), whose reasons name the step that failed.
 const UNREACHABLE: &str = "hide_unreachable";
 
 fn reported(reason: String) -> String {
@@ -268,7 +268,7 @@ fn bootstrap_tool(state_dir: &Path, key: String) -> Result<PathBuf, String> {
     read_bootstrap_answer(&mut stream, None)
 }
 
-/// `hide access request|status|leave`: one ask on the bootstrap socket of the
+/// `hide bot request|status|leave`: one ask on the bootstrap socket of the
 /// daemon in `state_dir`, answered with the core's `access` value, or a
 /// refusal's code and the daemon's next action when it gave one.
 pub fn access_bootstrap(
@@ -1035,10 +1035,12 @@ fn request_with_token(
             origin_port: port,
         },
     };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "request_unavailable".to_owned())?;
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "request_unavailable".to_owned())?,
+    );
     runtime.block_on(async {
         tokio::time::timeout(within, async {
             let mut socket = connect(&reference).await.map_err(reported)?;
@@ -1073,7 +1075,7 @@ fn request_with_token(
     })
 }
 
-/// `hide access list`: read by a connected tool from what the core holds.
+/// `hide bot list`: read by a connected tool from what the core holds.
 pub fn request_access_list(credential: &mut Credential) -> Result<Value, String> {
     credential.run(|path, after| {
         let reference = read_reference(path)?;
@@ -1219,59 +1221,6 @@ pub fn request_delivery(
     })
 }
 
-/// How long `hide workspace memory` waits for the core's answer, inside the
-/// 1,250 ms a hook gives Memory (`hide_agent_hooks::memory::MEMORY_BUDGET`).
-const MEMORY_WITHIN: Duration = Duration::from_millis(1_200);
-/// The prompt a hook piped in: at most
-/// `hide_core::memory_hook::PROMPT_LIMIT_BYTES`, its valid UTF-8 start.
-pub fn read_memory_prompt(input: impl std::io::Read) -> Result<String, String> {
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    input
-        .take(hide_core::memory_hook::PROMPT_LIMIT_BYTES as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "prompt_unreadable".to_owned())?;
-    Ok(match String::from_utf8(bytes) {
-        Ok(prompt) => prompt,
-        Err(error) => {
-            let valid = error.utf8_error().valid_up_to();
-            let mut bytes = error.into_bytes();
-            bytes.truncate(valid);
-            String::from_utf8(bytes).map_err(|_| "prompt_unreadable".to_owned())?
-        }
-    })
-}
-
-/// A hook's Project Memory from the core (`hide workspace memory`). A prompt
-/// whose escaping would carry the request past what the daemon reads is cut
-/// until it fits.
-pub fn request_memory_hook(env: &Env, mut ask: Value) -> Result<Value, String> {
-    ask["kind"] = json!("memory");
-    let command = serde_json::from_value(ask).map_err(|_| "invalid_request".to_owned())?;
-    request_hook(env, command)
-}
-
-/// A hook's read through the bootstrap service
-/// (`hide_agent_hooks::hook_request::send`, which the hook itself also
-/// speaks), with the request's deadline. A step that failed is written to the
-/// diagnostic log as `hook.request_failed` with the system's error kind.
-pub fn request_hook(
-    env: &Env,
-    command: hide_node_link::panes::HookCommand,
-) -> Result<Value, String> {
-    let within = if matches!(command, hide_node_link::panes::HookCommand::Memory { .. }) {
-        MEMORY_WITHIN
-    } else {
-        TIMEOUT
-    };
-    hook_request(
-        env,
-        std::env::var(crate::env::HIDE_CAP_REF).ok(),
-        command,
-        Instant::now() + within,
-    )
-}
-
 /// How long `hide agent exec` waits for its node to answer a report: the
 /// agent waits on it, and a `Ready` that is not answered starts nothing.
 const AGENT_EXEC_WITHIN: Duration = Duration::from_secs(10);
@@ -1294,8 +1243,11 @@ pub fn report_agent_exec(
     )
 }
 
-/// [`request_hook`] with the reference `HIDE_CAP_REF` names, if any, and the
-/// request's deadline.
+/// A hook request through the bootstrap service
+/// (`hide_agent_hooks::hook_request::send`, which the hook itself also
+/// speaks), with the reference `HIDE_CAP_REF` names, if any, and the
+/// request's deadline. A step that failed is written to the diagnostic log
+/// as `hook.request_failed` with the system's error kind.
 fn hook_request(
     env: &Env,
     named: Option<String>,
@@ -1525,10 +1477,12 @@ fn run_exchange_within(
     timeout: Duration,
     after: AfterAnswer,
 ) -> Result<Value, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "request_unavailable".to_owned())?;
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "request_unavailable".to_owned())?,
+    );
     let (value, mut socket) = runtime.block_on(async {
         tokio::time::timeout(timeout, exchange_response(reference, payload, request_id))
             .await

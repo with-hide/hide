@@ -455,3 +455,35 @@ it("says a command runs by the clock from its start, never by what it runs", asy
     await unmount();
   }
 });
+
+// Before, the phone's owl counted from the agent's last word or state change, while the desktop's counted from the turn's
+// start, so the two screens of one turn read different times; now both read the turn's one start, whatever call runs.
+it("counts the owl's time from the turn's start the row carries, as the desktop's line does", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-23T09:00:00Z") });
+  const started = Date.now() - 90_000;
+  const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", changed_at_unix_ms: Date.now() - 2_000, turn: { phase: "working", started_at_unix_ms: started, left: { background: 0, children: 0, subagents: 0 } } }));
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: Date.now() - 5_000 }], before: null, running: null });
+    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·1m$/u);
+    // A command that began a second ago in the same turn names what runs, and the time stays the turn's.
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "command", since_ms: Date.now() - 1_000 } });
+    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/·1m$/u);
+  } finally {
+    await unmount();
+  }
+});
+
+// A Mac that predates the turn sends only its row's working value: the owl stays, timed as it was, from the command's
+// start or the agent's last word.
+it("times the owl as before for a Mac that sends no turn", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-23T09:00:00Z") });
+  const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", working: true, changed_at_unix_ms: Date.now() - 2_000 }));
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: Date.now() - 5_000 }], before: null, running: null });
+    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·2s$/u);
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "command", since_ms: Date.now() - 42_000 } });
+    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/·42s$/u);
+  } finally {
+    await unmount();
+  }
+});

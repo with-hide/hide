@@ -30,14 +30,14 @@ import { fileURLToPath } from "node:url";
 import type { BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { hostChord, isCycleCommand, keySystemOf, matchHost, releaseModifier, systemRegistry, type Command, type CommandId } from "../../../web/src/shortcuts";
 import { BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
-import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
 import { isLoopbackHost } from "../../../web/src/loopbackHost";
 import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
 import type { CdpPage, CdpPurpose, CdpRetirement, CdpScope } from "./browserCdp";
 import { accelerator } from "./menu";
 import { errorCode, externalPartition, type ExternalFiles } from "./externalFiles";
-import { egressWords } from "./remoteEgress";
+import { egressWords, prepareDeviceProxy, type Listener } from "./remoteEgress";
 
 
 /** Page state reports coalesce to one per view in this window, so a title ticking every frame costs one event. */
@@ -191,7 +191,7 @@ const MAX_HOST_VERDICTS = 64;
  * file, even when another checkout's Workspace shows it: a local page loads
  * its files from there alone, and a route's addresses are read against it.
  */
-export type ResolvedPage = { url: string; source_url: string; load: number; root?: string };
+export type ResolvedPage = { url: string; source_url: string; load: number; root?: string; device?: string; proxy_port?: number; proxy_secret?: string };
 
 /** Why a page closes: a CDP retirement, or `idle` for one unloaded past `IDLE_UNLOAD_MS` (retired as `evicted`). */
 type Closing = CdpRetirement["reason"] | "idle";
@@ -213,7 +213,7 @@ type Popup = { window: BrowserWindow; owner: Page };
  * core answers (`/page-route`): its address and whether it is that
  * computer's own page, or why it does not load here.
  */
-export type RemoteRoute = { url: string; source_url: string; load: number; own: boolean; root?: string } | { refused: string };
+export type RemoteRoute = (ResolvedPage & { own: boolean }) | { refused: string };
 
 /**
  * Another computer's screen in this window, as its pages need it
@@ -238,6 +238,10 @@ export type RemoteSource = {
   partition(): string | null;
   /** The partition its file pages load in now (`remoteFilePartition`); null before its proxy's first answer. */
   filePartition(): string | null;
+  /** The partition the web pages of its device `page` load in (`remoteDevicePartition`), proxied before it is answered, or why none. */
+  devicePartition(page: string, listener: Listener): Promise<string | { refused: string }>;
+  /** Whether `partition` is one of its own now: its logins', its file pages' or one of its devices'. */
+  holds(partition: string): boolean;
   /** Whether its login storage may hold pages now; `waiting` until it can be judged, `unrecorded` when its row could not be written. */
   storage(): "live" | "clearing" | "full" | "waiting" | "unrecorded";
   route(workspace: string, id: string, load: number): Promise<RemoteRoute>;
@@ -280,10 +284,16 @@ type Source = {
   readonly refusals: Set<string>;
   /** The screen hid or failed: its popups are hidden until it shows again. */
   hidden: boolean;
+  /**
+   * What a remote screen's page was last told of its tile's keyboard
+   * (`window-focus`), or null before its document was told, so the next
+   * report reaches it.
+   */
+  toldKeyboard: boolean | null;
 };
 
 function newSource(id: string, remote: RemoteSource | null): Source {
-  return { id, remote, node: null, newestLoad: null, latest: null, syncTimer: null, syncedAt: 0, created: [], createTimer: null, capturing: false, captured: [], commanded: [], commandsRefused: false, popupAt: 0, egressAsked: false, refusals: new Set(), hidden: false };
+  return { id, remote, node: null, newestLoad: null, latest: null, syncTimer: null, syncedAt: 0, created: [], createTimer: null, capturing: false, captured: [], commanded: [], commandsRefused: false, popupAt: 0, egressAsked: false, refusals: new Set(), hidden: false, toldKeyboard: null };
 }
 
 /** A remote source's id, from its machine and key. */
@@ -346,11 +356,42 @@ export class BrowserViews {
   /** The page a blur cancelled a hold on, owed the keyboard once the window is back and the page shown. */
   private returnTo: Page | null = null;
   private reportedWindowFocus: boolean | null = null;
+  /**
+   * This window's shell hears whether the window holds the keyboard; each
+   * remote screen's page hears whether its own tile does (`tileHasKeyboard`).
+   */
   private reportWindowFocus(focused: boolean): void {
-    if (this.reportedWindowFocus === focused) return;
-    this.reportedWindowFocus = focused;
-    this.emit(this.local, { kind: "window-focus", focused });
-    for (const source of this.sources.values()) this.emit(source, { kind: "window-focus", focused });
+    if (this.reportedWindowFocus !== focused) {
+      this.reportedWindowFocus = focused;
+      this.emit(this.local, { kind: "window-focus", focused });
+    }
+    this.reportTileKeyboards(focused);
+  }
+
+  /**
+   * Whether a remote screen's tile holds the keyboard: the window is
+   * focused and what took the keyboard in it last is that screen's own view
+   * or a page it placed, the tile's own focus, as its clipboard asks
+   * (`remoteScreens.ts`). Its page says that to its machine as that view's
+   * keyboard, never as a window of that machine's
+   * (`docs/adr/0063-a-paired-view-is-the-operator.md`), so a window in the
+   * background, or the keyboard in this window's own shell, holds none for it.
+   */
+  private tileHasKeyboard(source: Source, windowFocused: boolean): boolean {
+    const keyboard = this.keyboard;
+    if (!source.remote || !windowFocused || keyboard === null) return false;
+    for (const page of this.pages.values()) if (page === keyboard) return page.source === source;
+    return keyboard === source.remote.contents();
+  }
+
+  /** Tells each remote screen's page its tile's keyboard when that moved or the page has not heard it. */
+  private reportTileKeyboards(windowFocused = this.window?.isFocused() ?? false): void {
+    for (const source of this.sources.values()) {
+      const focused = this.tileHasKeyboard(source, windowFocused);
+      if (!source.remote || source.toldKeyboard === focused) continue;
+      source.toldKeyboard = focused;
+      this.emit(source, { kind: "window-focus", focused });
+    }
   }
   /**
    * Whether the window has had its `focus` event since its last `blur`. On
@@ -561,14 +602,11 @@ export class BrowserViews {
     else if (command === "forward" && contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
     else if (command === "stop") contents.stop();
     else if (command === "reload") {
-      // A page that failed to load has nothing to reload; its address loads
-      // again. A remote screen's page asks that computer's core again for the
-      // display's address as the screen last named it, not a link that
-      // failed in it nor the address its first route answered; a file page
-      // of that computer always does, since its route may have ended with
-      // the screen's view.
-      const remoteFile = source.remote && page.route && isFileAddress(page.route.source_url);
-      if (page.state.failure || remoteFile) this.load(page, source.remote ? (page.address ?? page.state.url) : page.state.url);
+      // A failed or routed page asks its owning core again, in either
+      // window: a device link or display may have ended since its route
+      // answered. A screen uses the display address it last named.
+      const rerouted = page.route && (routed(page.route) || page.route.proxy_port !== undefined);
+      if (page.state.failure || rerouted) this.load(page, source.remote ? (page.address ?? page.state.url) : page.state.url);
       else contents.reload();
     }
   }
@@ -586,6 +624,20 @@ export class BrowserViews {
     if (earlier?.remote) this.removeRemote(earlier.remote);
     const source = newSource(id, remote);
     this.sources.set(id, source);
+    // A new screen holds no keyboard until its tile takes it.
+    this.reportTileKeyboards();
+  }
+
+  /**
+   * A remote screen's page has a new document, which has heard nothing: it
+   * is told its tile's keyboard now, which its preload keeps for the page's
+   * listener (`desktop/src/preload/remote.ts`).
+   */
+  remoteDocumentReady(remote: RemoteSource): void {
+    const source = this.sourceOf(remote);
+    if (!source) return;
+    source.toldKeyboard = null;
+    this.reportTileKeyboards();
   }
 
   /** The screen is gone (trimmed, another key, unpaired, every screen closed): its pages and popups close with it. */
@@ -624,12 +676,18 @@ export class BrowserViews {
     if (source) this.applyRemote(source);
   }
 
-  /** The remote source whose pages keep their logins, or load their files, in `partition` now; none for an ended pairing's. */
+  /** The remote source whose pages keep their logins, load their files or a device's pages in `partition` now; none for an ended pairing's. */
   private remoteSourceOf(partition: string): Source | null {
     for (const source of this.sources.values()) {
-      if (source.remote && (source.remote.partition() === partition || source.remote.filePartition() === partition)) return source;
+      if (source.remote?.holds(partition)) return source;
     }
     return null;
+  }
+
+  /** Whether a page lives in `partition` now; a remote screen's device storage no page uses may be dropped. */
+  partitionInUse(partition: string): boolean {
+    for (const page of this.pages.values()) if (page.partition === partition) return true;
+    return false;
   }
 
   private sourceOf(remote: RemoteSource): Source | null {
@@ -718,6 +776,7 @@ export class BrowserViews {
   /** A remote screen's view took the keyboard: a page's navigation gives it back there. */
   viewFocused(contents: WebContents): void {
     this.keyboard = contents;
+    this.reportTileKeyboards();
   }
 
   /**
@@ -867,23 +926,34 @@ export class BrowserViews {
     // pages' focus, blur and visibility after `browser.window_return`, says what took it.
     window.webContents.on("focus", () => {
       this.keyboard = null;
+      this.reportTileKeyboards();
       this.log.event("browser.shell_focus", { window_focused: window.isFocused(), owed: this.returnTo !== null });
     });
     // macOS reports the window hidden while nothing of it is drawn (covered,
     // or ordered out), and the shell then draws no frame, so it sends no sync.
     window.on("show", () => this.log.event("browser.window_visible", { visible: true, owed: this.returnTo !== null }));
     window.on("hide", () => this.log.event("browser.window_visible", { visible: false, owed: this.returnTo !== null }));
-    window.on("closed", () => {
-      this.cancelCycle();
-      for (const page of [...this.pages.values()]) this.destroy(page, "window_closed");
-      if (this.window === window) {
+    // Electron marks the window destroyed before it emits `closed`, so the
+    // window, and the remote screens drawn in it, are let go of first, before
+    // any page closes and before the host's own `closed` listeners close those
+    // screens: what runs while they close finds no window, so no keyboard, and
+    // no screen to tell. A screen's view ends with the window, and its machine
+    // drops that view's keyboard with its connection
+    // (`docs/adr/0063-a-paired-view-is-the-operator.md`).
+    window.prependListener("closed", () => {
+      const current = this.window === window;
+      if (current) {
         this.window = null;
-        this.unloaded.clear();
-        this.local.newestLoad = null;
         for (const source of this.sources.values()) this.forgetSource(source);
         this.sources.clear();
         if (this.idleTimer) clearInterval(this.idleTimer);
         this.idleTimer = null;
+      }
+      this.cancelCycle();
+      for (const page of [...this.pages.values()]) this.destroy(page, "window_closed");
+      if (current) {
+        this.unloaded.clear();
+        this.local.newestLoad = null;
       }
     });
   }
@@ -1104,7 +1174,7 @@ export class BrowserViews {
   private refresh(source: Source, window: BrowserWindow, workspace: string, display: BrowserPlacement): { page: Page; changed: boolean } {
     const page = this.pages.get(pageKey(source, workspace, display.id));
     if (!page) return { page: this.create(source, window, workspace, display), changed: true };
-    if (page.partition !== this.partitionOf(source, workspace, display)) {
+    if (page.partition !== this.partitionOf(source, workspace, display, page)) {
       this.destroy(page, "replaced");
       return { page: this.create(source, window, workspace, display), changed: true };
     }
@@ -1119,12 +1189,13 @@ export class BrowserViews {
    * An outside file's own session, kept in memory and shared with no other
    * page (B4); every other page's from its address (`browserPartition`).
    */
-  private partitionOf(source: Source, workspace: string, display: BrowserPlacement): string {
-    // A remote screen's web pages keep that machine's login storage; its
-    // file pages load apart from it, so a checkout's HTML reads no login.
-    // None is made before its proxy's answer named one (`ready`); were one
-    // asked for, its session belongs to no source and refuses every request.
+  private partitionOf(source: Source, workspace: string, display: BrowserPlacement, page?: Page): string {
+    // A screen's files and each device's web pages keep separate storage.
+    // The route answer names the device session; page-owned navigation
+    // keeps it until the next authoritative answer. No session loads
+    // before its proxy is ready.
     if (source.remote) {
+      if (page?.partition.startsWith(REMOTE_DEVICE_PARTITION) && !isFileAddress(display.url) && source.remote.holds(page.partition)) return page.partition;
       return isFileAddress(display.url)
         ? (source.remote.filePartition() ?? `${REMOTE_FILE_PARTITION}unproxied`)
         : (source.remote.partition() ?? `${REMOTE_PAGE_PARTITION}unproxied`);
@@ -1233,15 +1304,35 @@ export class BrowserViews {
    */
   private closedItself(page: Page): void {
     this.log.event("browser.page_closed_itself", { id: page.id, contents: page.contentsId });
-    this.destroy(page, "closed");
+    const fresh = this.madeAgain(page, page.partition, page.state.url, "closed");
+    if (fresh) this.update(fresh, { url: page.state.url, title: page.state.title, loading: false, failure: this.words()("native.browser.closedItself") });
+  }
+
+  /**
+   * `page` closed and a page made in its place in `partition` for `url`:
+   * where it stands, what it shows and when it was last used carry over, so
+   * a field a page keeps across it is carried here once. Nothing loads; null
+   * when the window is gone.
+   */
+  private madeAgain(page: Page, partition: string, url: string, reason: "closed" | "replaced"): Page | null {
     const window = this.window;
-    if (!window || window.isDestroyed()) return;
-    const fresh = this.construct(page.source, window, page.workspace, { id: page.id, url: page.state.url, load: page.applied, grant: page.grant }, page.partition);
+    this.destroy(page, window && !window.isDestroyed() ? reason : "closed");
+    if (!window || window.isDestroyed()) return null;
+    const fresh = this.construct(page.source, window, page.workspace, { id: page.id, url, load: page.applied, grant: page.grant }, partition);
     Object.assign(fresh, { placed: page.placed, shownAt: page.shownAt, idleSince: page.idleSince, device: page.device, bounds: page.bounds, address: page.address });
     if (fresh.bounds) fresh.view.setBounds(fresh.bounds);
     this.emulate(fresh);
     this.show(fresh, page.visible);
-    this.update(fresh, { url: page.state.url, title: page.state.title, loading: false, failure: this.words()("native.browser.closedItself") });
+    return fresh;
+  }
+
+  /** Credentials of a live device route, including a known session's workers. */
+  proxyCredentials(host: string, port: number): { username: string; password: string } | null {
+    if (host !== "127.0.0.1") return null;
+    for (const page of this.pages.values()) {
+      if (!page.source.remote && page.route?.proxy_port === port && page.route.proxy_secret) return { username: "hide", password: page.route.proxy_secret };
+    }
+    return null;
   }
 
   private sessionFor(partition: string): Session {
@@ -1249,7 +1340,7 @@ export class BrowserViews {
     if (this.configuredSessions.has(partition)) return pageSession;
     this.configuredSessions.add(partition);
     // A remote screen's login or file page storage, whichever screen of its machine uses it now.
-    const remote = partition.startsWith(REMOTE_PAGE_PARTITION) || partition.startsWith(REMOTE_FILE_PARTITION);
+    const remote = partition.startsWith(REMOTE_PAGE_PARTITION) || partition.startsWith(REMOTE_FILE_PARTITION) || partition.startsWith(REMOTE_DEVICE_PARTITION);
     pageSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       // A link to another app that no navigation guard saw (a frame's, say)
       // reaches Chromium's external protocol handler, which asks here. The
@@ -1292,6 +1383,21 @@ export class BrowserViews {
     pageSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
       const page = this.ownerOf(details.webContentsId);
       if (remote) return callback(this.remoteRequest(partition, page, details));
+      const devicePartition = partition.startsWith("persist:hide-browser-loopback-");
+      const live = page?.route?.proxy_port !== undefined || (!page && devicePartition && [...this.pages.values()].some((held) => held.partition === partition && held.route?.proxy_port !== undefined));
+      if (live || (!page && devicePartition)) {
+        const mainFrame = details.resourceType === "mainFrame";
+        const allowed = live && !isFileAddress(details.url) && localNetworkReach(details.url, mainFrame ? null : this.topOf(details.webContentsId), mainFrame);
+        if (!allowed) {
+          const reason = live ? "remote_local_network" : "remote_no_page";
+          const seen = page?.remoteRefusals ?? this.local.refusals;
+          if (!seen?.has(reason)) {
+            seen?.add(reason);
+            this.log.event("browser.request_refused", { reason, scheme: protocolOf(details.url) });
+          }
+        }
+        return callback({ cancel: !allowed });
+      }
       if (page?.fileRestricted && isFileAddress(details.url)) {
         this.fileRefused(page, "request", details.resourceType);
         callback({ cancel: true });
@@ -1316,26 +1422,33 @@ export class BrowserViews {
    * to that computer: none before the proxy is set or once its source is
    * gone, none in a file page's session that no page of it owns, no file of
    * this computer, nothing but its own route from a page that loads from
-   * one (a file page of that computer: its own route's origin alone), nothing on that computer's loopback from a page its
+   * one (a file page of that computer: its own route's origin alone; a
+   * device's page: its route, which its own site's address is sent to),
+   * nothing on that computer's loopback from a page its
    * route did not call its own, and nothing on a local network from a
    * public document (`localNetworkReach`). Each refusal is logged once per
    * page and reason, with its scheme alone.
    */
-  private remoteRequest(partition: string, page: Page | undefined, details: Electron.OnBeforeRequestListenerDetails): { cancel: boolean } {
+  private remoteRequest(partition: string, page: Page | undefined, details: Electron.OnBeforeRequestListenerDetails): { cancel: boolean } | { redirectURL: string } {
     const source = this.remoteSourceOf(partition);
     const mainFrame = details.resourceType === "mainFrame";
     let host: string | null = null;
     try { host = new URL(details.url).hostname; } catch { /* refused below */ }
     const route = page?.route && routed(page.route) ? page.route : null;
     const onRoute = route ? remoteRequest(route, details.url) : null;
-    // A file page's session answers only its pages' own routes: a request
-    // no page of it owns (a worker's, an unknown contents') has none.
+    // A file page's or a device's session answers only its pages' own
+    // routes: a request no page of it owns (a worker's, an unknown
+    // contents') has none.
+    const devicePage = partition.startsWith(REMOTE_DEVICE_PARTITION);
     const filePage = partition.startsWith(REMOTE_FILE_PARTITION);
-    const reason = !source?.remote?.ready() || (page && page.source !== source) ? "not_ready"
+    // A device web page preserves its address through its proxy; a file
+    // page's route remains restricted to its own origin.
+    const reason = !source?.remote?.ready() || (page && (page.source !== source || !page.route)) ? "not_ready"
+      : devicePage && ![...this.pages.values()].some((held) => held.partition === partition && held.route?.proxy_port !== undefined) ? "no_page"
       : filePage && !route ? "no_page"
       : isFileAddress(details.url) || host === null ? "file"
       : onRoute ? (onRoute.cancel || onRoute.redirectURL ? "off_route" : null)
-      : page?.own === false && isLoopbackHost(host) ? "not_own"
+      : page?.own === false && page.route?.proxy_port === undefined && isLoopbackHost(host) ? "not_own"
       : !localNetworkReach(details.url, mainFrame ? null : this.topOf(details.webContentsId), mainFrame) ? "local_network"
       : null;
     if (reason === null) return { cancel: false };
@@ -1436,7 +1549,9 @@ export class BrowserViews {
     const resolved = page.grant ? Promise.resolve<ResolvedPage>({ url, source_url: url, load: stamp })
       : page.source.remote ? this.remoteRoute(page, page.source.remote, url, stamp)
       : this.resolve(page.workspace, page.id, stamp);
-    void resolved.then((route) => {
+    let answered: ResolvedPage | undefined;
+    void resolved.then(async (route) => {
+      answered = route;
       // The core can canonicalize a checked file address while the loading
       // report is in flight. The load stamp binds this answer to its intent;
       // spelling changes within that generation must not strand the load.
@@ -1444,10 +1559,25 @@ export class BrowserViews {
         this.abandoned(page, route);
         return;
       }
+      // A remote screen's page in another storage than its answer names (a
+      // device's web page, or one that no longer is) is made again there.
+      if (!validPageProxy(route) || isFileAddress(url) !== isFileAddress(route.source_url)) throw new Error("Invalid page route answer");
+      const wanted = page.source.remote ? this.remotePartition(page, url, route)
+        : page.grant ? page.partition : browserPartition(page.workspace, route.source_url, this.local.node, route);
+      if (wanted !== page.partition) {
+        this.remake(page, wanted, url);
+        return;
+      }
       if (!loadable(route.url)) throw new Error("Resolved page address cannot be loaded");
-      if (!page.grant && !page.source.remote && browserPartition(page.workspace, route.source_url, this.local.node) !== page.partition) throw new Error("Resolved page requires a different browser partition");
+      if (!page.grant && !page.source.remote && browserPartition(page.workspace, route.source_url, this.local.node, route) !== page.partition) throw new Error("Resolved page requires a different browser partition");
       if (page.source.remote) page.own = (route as ResolvedPage & { own?: boolean }).own === true;
+      if (route.proxy_port !== undefined && route.proxy_secret !== undefined && !page.source.remote
+        && ![...this.pages.values()].some((held) => held.partition === page.partition && held.route?.proxy_port === route.proxy_port && held.route?.proxy_secret === route.proxy_secret)) {
+        await prepareDeviceProxy(this.sessionFor(page.partition), { port: route.proxy_port, secret: route.proxy_secret });
+        if (this.pages.get(page.key) !== page || page.applied !== stamp) { this.abandoned(page, route); return; }
+      }
       page.route = route;
+      if (!page.source.remote && route.proxy_port !== undefined) page.view.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
       page.checkoutRoot = undefined;
       this.loadStage(page, owned, "browser.load_routed");
       owned.native = true;
@@ -1472,11 +1602,12 @@ export class BrowserViews {
         if (page.loading === owned) page.loading = null;
       });
     }).catch((error: unknown) => {
+      if (answered && page.route !== answered) this.abandoned(page, answered);
       if (page.loading === owned) page.loading = null;
       if (this.pages.get(page.key) !== page || page.applied !== stamp) return;
-      const words = error instanceof RemoteRefusal ? error.words : "routeUnavailable";
-      this.log.event("browser.route_failed", { detail: error instanceof RemoteRefusal ? error.reason : String(error) });
-      this.update(page, { url, loading: false, failure: this.words()(`native.browser.${words}`) });
+      const words = error instanceof PageRouteRefusal ? routeWords(error.reason) : "native.browser.routeUnavailable";
+      this.log.event("browser.route_failed", { detail: error instanceof PageRouteRefusal ? error.reason : String(error) });
+      this.update(page, { url, loading: false, failure: this.words()(words) });
     });
   }
 
@@ -1489,10 +1620,11 @@ export class BrowserViews {
    */
   private abandoned(page: Page, route: ResolvedPage): void {
     const remote = page.source.remote;
-    if (!remote || !routed(route)) return;
+    if (!routed(route) && route.proxy_port === undefined) return;
     const current = this.pages.get(page.key);
     if (current && current !== page && current.applied === route.load) return;
-    remote.release(page.workspace, page.id, route.load);
+    if (remote) remote.release(page.workspace, page.id, route.load);
+    else this.release(page.workspace, page.id, route.load);
   }
 
   /**
@@ -1503,18 +1635,49 @@ export class BrowserViews {
    * loopback, which the proxy carries there (`remoteRouteAddress`, TF1);
    * nothing loads before the answer, and a refusal loads nothing.
    */
-  private async remoteRoute(page: Page, remote: RemoteSource, url: string, stamp: number): Promise<ResolvedPage & { own: boolean }> {
+  private async remoteRoute(page: Page, remote: RemoteSource, url: string, stamp: number): Promise<ResolvedPage & { own: boolean; partition?: string }> {
     if (url === "about:blank") return { url, source_url: url, load: stamp, own: false };
     const state = await remote.ensure();
-    if (state !== "ready") throw new RemoteRefusal(state, egressWords(state));
+    if (state !== "ready") throw new PageRouteRefusal(state);
     const route = await remote.route(page.workspace, page.id, stamp);
-    if ("refused" in route) throw new RemoteRefusal(route.refused, routeWords(route.refused));
-    // A file page's answer names the same file (its query and fragment are
-    // the core's, whose report of a move can land after the question); a
-    // web page's, the same address.
-    const same = isFileAddress(url) ? sameFileAddress(route.source_url, url) : route.source_url === url;
-    if (route.load !== stamp || !same || !remoteRouteAddress(route)) throw new RemoteRefusal("remote_route_invalid", "routeUnavailable");
-    return route;
+    if ("refused" in route) throw new PageRouteRefusal(route.refused);
+    try {
+      // A file page's answer names the same file (its query and fragment are
+      // the core's, whose report of a move can land after the question); a
+      // web page's, the same address.
+      const same = isFileAddress(url) ? sameFileAddress(route.source_url, url) : route.source_url === url;
+      if (route.load !== stamp || !same || !remoteRouteAddress(route)
+        || (!route.own && !isFileAddress(route.source_url) && route.proxy_port === undefined)) throw new PageRouteRefusal("remote_route_invalid");
+      // A device web page loads in that device's own storage, proxied before
+      // its first load; the core's answer supplies its authoritative device.
+      if (route.proxy_port !== undefined && route.proxy_secret !== undefined) {
+        if (!route.device) throw new PageRouteRefusal("remote_route_invalid");
+        const partition = await remote.devicePartition(route.device, { port: route.proxy_port, secret: route.proxy_secret });
+        if (typeof partition !== "string") throw new PageRouteRefusal(partition.refused);
+        return { ...route, partition };
+      }
+      return route;
+    } catch (error) {
+      this.abandoned(page, route);
+      throw error;
+    }
+  }
+
+  /** The storage a remote screen's page loads `url` in, by its route's answer: a device's own for a device's page, else its address's. */
+  private remotePartition(page: Page, url: string, route: ResolvedPage & { partition?: string }): string {
+    if (route.partition) return route.partition;
+    if (!page.partition.startsWith(REMOTE_DEVICE_PARTITION)) return page.partition;
+    return this.partitionOf(page.source, page.workspace, { id: page.id, url, load: page.applied, ...(page.grant ? { grant: page.grant } : {}) } as BrowserPlacement);
+  }
+
+  /**
+   * A remote screen's page made again in `partition`, in its place, loading
+   * `url` there: its route is asked again, which that computer answers with
+   * the route it made for this load.
+   */
+  private remake(page: Page, partition: string, url: string): void {
+    const fresh = this.madeAgain(page, partition, url, "replaced");
+    if (fresh) this.load(fresh, url);
   }
 
   /**
@@ -1778,6 +1941,7 @@ export class BrowserViews {
   private adopt(owner: Page, window: BrowserWindow, focus: boolean): void {
     const id = window.webContents.id;
     this.popups.set(id, { window, owner });
+    if (owner.source.remote || owner.route?.proxy_port !== undefined) window.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     if (owner.source.remote) {
       // Its page moves or sizes nothing: only the operator's own drag takes it out of its tile.
       let logged = false;
@@ -1786,7 +1950,6 @@ export class BrowserViews {
         if (!logged) this.log.event("browser.popup_move_refused", {});
         logged = true;
       });
-      window.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
       window.webContents.on("input-event", (_event, input) => {
         if (PRESSES.has(input.type)) owner.pressedAt = this.idle.now();
       });
@@ -1987,6 +2150,7 @@ export class BrowserViews {
 
   private tookKeyboard(page: Page): void {
     this.keyboard = page;
+    this.reportTileKeyboards();
     // Another page holding the keyboard settles the debt: it is not the page the hold began on.
     if (this.returnTo && this.returnTo !== page) this.returnTo = null;
     if (page.visible) this.emit(page.source, { kind: "focus", workspace: page.workspace, id: page.id });
@@ -2191,12 +2355,17 @@ export class BrowserViews {
     if (this.returnTo === page) this.returnTo = null;
     if (this.keyboard === page) this.keyboard = null;
     this.pages.delete(page.key);
+    if (this.keyboard === null) this.reportTileKeyboards();
     // A remote screen's page was never a CDP target.
     if (!page.source.remote) this.publishCdp({ contentsId: page.contentsId, reason: reason === "idle" ? "evicted" : reason });
     // An outside file's page resolved no route, so the daemon has none to let
     // go; a remote screen's page that loaded from a route lets that computer's go.
-    if (!page.grant && !page.source.remote) this.release(page.workspace, page.id, page.applied);
-    if (page.source.remote && page.route && routed(page.route)) page.source.remote.release(page.workspace, page.id, page.route.load);
+    // Replacing the renderer keeps the same live display and load. Its new
+    // renderer takes the route; an asynchronous DELETE here could end it.
+    if (reason !== "replaced") {
+      if (!page.grant && !page.source.remote) this.release(page.workspace, page.id, page.applied);
+      if (page.source.remote && page.route && (routed(page.route) || page.route.proxy_port !== undefined)) page.source.remote.release(page.workspace, page.id, page.route.load);
+    }
     if (page.report) clearTimeout(page.report);
     const window = this.window;
     if (window && !window.isDestroyed()) window.contentView.removeChildView(page.view);
@@ -2245,9 +2414,9 @@ function isFileAddress(url: string): boolean {
 /** The session of a page whose grant is gone, which loads nothing and shares nothing (a grant's own come from `ExternalFiles.partition`). */
 const GONE_GRANT_PARTITION = "hide-browser-external-gone";
 
-/** Why a remote screen's page does not load, with the words (`native.browser.*`) its slot shows. */
-class RemoteRefusal extends Error {
-  constructor(readonly reason: string, readonly words: string) {
+/** The core's refusal of a page route, shared by this window and a screen. */
+export class PageRouteRefusal extends Error {
+  constructor(readonly reason: string) {
     super(reason);
   }
 }
@@ -2255,19 +2424,27 @@ class RemoteRefusal extends Error {
 /** The words of a refused route answer. */
 function routeWords(reason: string): string {
   switch (reason) {
+    case "remote_update_here":
+      return "native.browser.remoteUpdateHere";
     case "remote_device_page_unavailable":
-      return "remoteDevicePage";
+      return "native.browser.remoteDevicePage";
     // Only an older Hide there refuses its own files.
     case "remote_file_unavailable":
+    case "unsupported_there":
     case "remote_update_there":
-      return "remoteUpdateThere";
+      return "native.browser.remoteUpdateThere";
     case "browser_route_limit":
-      return "remotePageLimit";
+      return "native.browser.remotePageLimit";
+    case "browser_device_limit":
+      return "native.browser.devicePageLimit";
+    case "host_unavailable":
+      return "coreError.deviceNotConnected";
+    case "remote_route_invalid":
     case "view_unavailable":
     case "route_unavailable":
     case "route_busy":
-      return "routeUnavailable";
+      return "native.browser.routeUnavailable";
     default:
-      return egressWords(reason);
+      return `native.browser.${egressWords(reason)}`;
   }
 }

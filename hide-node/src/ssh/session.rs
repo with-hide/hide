@@ -534,19 +534,6 @@ impl SshTarget {
         self
     }
 
-    /// This target, its `ssh` forwarding nothing of the account's
-    /// ([`SshProgram::forwarding_nothing`]): the carrier of a connection two
-    /// Hides keep.
-    pub fn forwarding_nothing(mut self) -> Self {
-        self.program = self.program.forwarding_nothing();
-        self
-    }
-
-    /// Whether its `ssh` forwards nothing of the account's.
-    pub fn forwards_nothing(&self) -> bool {
-        self.program.forwards_nothing()
-    }
-
     pub fn alias(&self) -> &str {
         &self.alias
     }

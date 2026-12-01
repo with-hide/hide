@@ -45,10 +45,15 @@ use tokio::time::Instant;
 use crate::owned_task::AbortOnDrop;
 use crate::peer_host::{Incoming, Link, PeerHost};
 
-/// Listeners one daemon holds at once; one more ask is refused, never
-/// answered by closing a listener a page still points at.
+/// Live listeners one daemon holds in each group: screens and device
+/// pages. Ended owners go before admission; with eight live listeners in
+/// a group, only a ninth ask in that group is refused. A device page never
+/// takes a screen's place or closes a listener another page still uses.
 pub const MAX_LISTENERS: usize = 8;
 /// Tunnels a pair carries at once: the `page` stream's cap on the host.
+/// A full owner reclaims its quietest idle tunnel; otherwise at most
+/// MAX_WAITING asks wait PLACE_WITHIN before receiving busy. The same
+/// policy serves a pair and each admitted device-route owner separately.
 pub const PLACES: usize = hide_peer::limits::max_streams_of(StreamKind::Page);
 /// Connections waiting for a place, and how long each waits.
 const MAX_WAITING: usize = 64;
@@ -134,10 +139,15 @@ struct Owner {
     device: String,
     key: PeerKey,
     pid: i32,
+    /// A host device's page, or the host's own screen session.
+    page: Option<String>,
 }
 
 struct Listener {
     owner: Owner,
+    /// A device endpoint answered by the host's authoritative page route.
+    /// It is reached inside the existing pair proxy, never on this machine.
+    target: Option<(u16, String)>,
     started: u64,
     port: u16,
     secret: String,
@@ -198,9 +208,11 @@ struct PlacesHeld {
     waiting: usize,
 }
 
-/// A pair's places for tunnels.
+/// Sixteen live tunnels per pair, or per device route owner. A full owner
+/// reclaims its quietest tunnel after QUIET_FOR; otherwise at most
+/// MAX_WAITING requests wait PLACE_WITHIN, then receive busy.
 #[derive(Default)]
-struct Places {
+pub(crate) struct Places {
     inner: Mutex<PlacesHeld>,
     freed: Notify,
 }
@@ -480,6 +492,18 @@ impl ScreenNet {
         key: PeerKey,
         pid: i32,
     ) -> Result<Ensured, &'static str> {
+        self.ensure_page(device, key, pid, None).await
+    }
+
+    /// A device-bound listener shares the pair's stream and tunnel budget,
+    /// while its credential and target belong only to this device's pages.
+    pub async fn ensure_page(
+        self: &Arc<Self>,
+        device: &str,
+        key: PeerKey,
+        pid: i32,
+        page: Option<(String, u16, String)>,
+    ) -> Result<Ensured, &'static str> {
         let started =
             hide_node::pane_proof::process_start(pid).ok_or("browser_owner_unavailable")?;
         let now = self.reach.link(device, &key);
@@ -491,10 +515,17 @@ impl ScreenNet {
             device: device.to_owned(),
             key,
             pid,
+            page: page.as_ref().map(|(device, _, _)| device.clone()),
         };
+        let target = page.map(|(_, port, secret)| (port, secret));
+        if let Some(held) = self.held(&owner, started)
+            && held.target != target
+        {
+            self.close(&held, "device_route_changed");
+        }
         let listener = match self.held(&owner, started) {
             Some(listener) => listener,
-            None => self.open(owner, started).await?,
+            None => self.open(owner, started, target).await?,
         };
         let unsupported = *lock(&listener.unsupported);
         let state = match now {
@@ -533,8 +564,26 @@ impl ScreenNet {
         self: &Arc<Self>,
         owner: Owner,
         started: u64,
+        target: Option<(u16, String)>,
     ) -> Result<Arc<Listener>, &'static str> {
-        if lock(&self.listeners).len() >= MAX_LISTENERS {
+        // Finished owners go before either cap is judged. The two groups
+        // each hold eight listeners: host screens and device sessions.
+        let stale: Vec<_> = lock(&self.listeners)
+            .values()
+            .filter(|listener| !self.holds(listener))
+            .cloned()
+            .collect();
+        for listener in stale {
+            self.close(&listener, "owner_or_pairing_gone");
+        }
+        let full = |listeners: &HashMap<Owner, Arc<Listener>>| {
+            listeners
+                .keys()
+                .filter(|held| held.page.is_some() == owner.page.is_some())
+                .count()
+                >= MAX_LISTENERS
+        };
+        if full(&lock(&self.listeners)) {
             return Err("net_limit");
         }
         let socket = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -545,6 +594,7 @@ impl ScreenNet {
         getrandom::getrandom(&mut secret).map_err(|_| "net_unavailable")?;
         let listener = Arc::new(Listener {
             owner: owner.clone(),
+            target,
             started,
             port,
             secret: hex::encode(secret),
@@ -564,7 +614,7 @@ impl ScreenNet {
             {
                 return Ok(Arc::clone(held));
             }
-            if listeners.len() >= MAX_LISTENERS {
+            if full(&listeners) {
                 return Err("net_limit");
             }
             listeners.insert(owner.clone(), Arc::clone(&listener));
@@ -580,12 +630,33 @@ impl ScreenNet {
 
     /// The desktop let go of its listener for `device` under `key`.
     pub fn release(&self, device: &str, key: PeerKey, pid: i32) -> bool {
+        self.release_page(device, key, pid, None, None)
+    }
+
+    pub fn release_page(
+        &self,
+        device: &str,
+        key: PeerKey,
+        pid: i32,
+        page: Option<String>,
+        port: Option<u16>,
+    ) -> bool {
         let owner = Owner {
             device: device.to_owned(),
             key,
             pid,
+            page,
         };
-        let removed = lock(&self.listeners).remove(&owner);
+        let mut listeners = lock(&self.listeners);
+        let removed = if listeners
+            .get(&owner)
+            .is_some_and(|held| port.is_none_or(|port| held.port == port))
+        {
+            listeners.remove(&owner)
+        } else {
+            None
+        };
+        drop(listeners);
         let released = removed.is_some_and(|listener| {
             lock(&listener.task).take();
             true
@@ -671,7 +742,7 @@ impl ScreenNet {
     /// grant judged now, then one `page` stream carrying its bytes both ways,
     /// the head first, all of them reserved on the relay.
     async fn carry(&self, listener: &Listener, mut local: TcpStream) {
-        let head = {
+        let mut head = {
             let Ok(_unproven) = Arc::clone(&listener.unproven).try_acquire_owned() else {
                 listener.refused("busy");
                 return;
@@ -705,7 +776,7 @@ impl ScreenNet {
             answer(&mut local, "503 Service Unavailable", Some("relay_budget")).await;
             return;
         }
-        let stream = match open_page(&link).await {
+        let mut stream = match open_page(&link).await {
             Ok(stream) => stream,
             Err(reason) => {
                 listener.refused(reason);
@@ -713,6 +784,46 @@ impl ScreenNet {
                 return;
             }
         };
+        if let Some((port, secret)) = &listener.target {
+            let connect =
+                format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+            // The same stream, grant generation and daily budget govern the
+            // additional host-loopback hop, including its handshake bytes.
+            let relay = self.on_relay(&link);
+            if relay && budget.spent() {
+                answer(&mut local, "503 Service Unavailable", Some("relay_budget")).await;
+                return;
+            }
+            if relay {
+                budget.add(connect.len() as u64);
+            }
+            if stream.send.write_all(connect.as_bytes()).await.is_err() {
+                answer(&mut local, "503 Service Unavailable", Some("not_connected")).await;
+                return;
+            }
+            let response =
+                match tokio::time::timeout(HEAD_WITHIN, read_head(&mut stream.recv)).await {
+                    Ok(Ok(response)) => response,
+                    _ => {
+                        answer(&mut local, "503 Service Unavailable", Some("not_connected")).await;
+                        return;
+                    }
+                };
+            if (relay && budget.spent()) || !response.starts_with(b"HTTP/1.1 200 ") {
+                answer(&mut local, "503 Service Unavailable", Some("not_connected")).await;
+                return;
+            }
+            if relay {
+                budget.add(response.len() as u64);
+            }
+            // Only the host endpoint's credential crosses the inner hop;
+            // the guest listener's credential cannot authorize host dials.
+            let Ok(request) = proxy_head(&head, Some(secret)) else {
+                answer(&mut local, "400 Bad Request", None).await;
+                return;
+            };
+            head = request;
+        }
         let link_id = link.id();
         let relay = || self.on_relay(&link);
         let (piped, back) = pipe(
@@ -742,6 +853,9 @@ impl ScreenNet {
                 if back == 0 {
                     answer(&mut local, "503 Service Unavailable", Some("relay_budget")).await;
                 }
+            }
+            Piped::Failed => {
+                let _ = local.set_zero_linger();
             }
             Piped::Done | Piped::Reclaimed => {}
         }
@@ -832,19 +946,149 @@ async fn next_connection(
     socket.accept().await
 }
 
+/// The device form of the existing listener: authenticate against its
+/// live display records on every connection, then carry a node proxy
+/// stream. The route owns this task and every child; no display means no
+/// listener. The same sixteen places and bounded unproven heads apply.
+pub(crate) async fn listen_device<F, R>(
+    socket: TcpListener,
+    link: hide_node::ssh::RemoteHost,
+    admitted: F,
+) where
+    F: Fn(Vec<u8>) -> R + Send + Sync + 'static,
+    R: std::future::Future<Output = Option<Arc<Places>>> + Send,
+{
+    let admitted = Arc::new(admitted);
+    let unproven = Arc::new(tokio::sync::Semaphore::new(MAX_UNPROVEN));
+    let budget = Arc::new(RelayBudget::new(RELAY_BUDGET));
+    let mut children = JoinSet::new();
+    let mut accept_failed = false;
+    loop {
+        let accepted = tokio::select! {
+            accepted = socket.accept() => accepted,
+            Some(_) = children.join_next(), if !children.is_empty() => continue,
+        };
+        let (mut near, _) = match accepted {
+            Ok(connection) => {
+                accept_failed = false;
+                connection
+            }
+            Err(error) => {
+                if !accept_failed {
+                    hide_core::diagnostic!(
+                        json!({"component":"screen_net", "kind":"device.accept_failed", "reason": format!("{:?}", error.kind())})
+                    );
+                    accept_failed = true;
+                }
+                tokio::time::sleep(ACCEPT_AGAIN).await;
+                continue;
+            }
+        };
+        let Ok(unproven) = Arc::clone(&unproven).try_acquire_owned() else {
+            answer(&mut near, "503 Service Unavailable", Some("busy")).await;
+            continue;
+        };
+        let link = link.clone();
+        let admitted = Arc::clone(&admitted);
+        let budget = Arc::clone(&budget);
+        children.spawn(async move {
+            let head = match tokio::time::timeout(HEAD_WITHIN, read_head(&mut near)).await {
+                Ok(Ok(head)) => head,
+                _ => return,
+            };
+            let Some(places) = admitted(head.clone()).await else {
+                hide_core::diagnostic!(json!({"component":"screen_net", "kind":"device.refused", "reason":"proxy_auth"}));
+                answer(&mut near, "407 Proxy Authentication Required", None).await;
+                return;
+            };
+            drop(unproven);
+            let Some(place) = places.take().await else {
+                answer(&mut near, "503 Service Unavailable", Some("busy")).await;
+                return;
+            };
+            if admitted(head.clone()).await.is_none() {
+                answer(&mut near, "407 Proxy Authentication Required", None).await;
+                return;
+            }
+            let stream = match tokio::task::spawn_blocking(move || link.page_proxy_stream()).await {
+                Ok(Ok(stream)) => stream,
+                _ => { answer(&mut near, "503 Service Unavailable", Some("not_connected")).await; return; }
+            };
+            let Ok(far) = crate::browser_relay::bridge(stream) else { return; };
+            let Ok(request) = proxy_head(&head, None) else { return; };
+            let (recv, send) = tokio::io::split(far);
+            // The guest hop already charges its pair's relay budget; a
+            // local node hop has no relay bytes to charge again.
+            let relay = || false;
+            let answered = || {};
+            let reset = {
+                let carried = pipe(&mut near, &request, recv, send, &budget, &relay, &place.slot, &answered);
+                tokio::pin!(carried);
+                let mut check = tokio::time::interval(CHECK_EVERY);
+                loop {
+                    tokio::select! {
+                        biased;
+                        (outcome, _) = &mut carried => break outcome == Piped::Failed,
+                        _ = check.tick() => if admitted(head.clone()).await.is_none() { break false; },
+                    }
+                }
+            };
+            if reset {
+                let _ = near.set_zero_linger();
+            }
+        });
+    }
+}
+
 /// One stream of the host's forward proxy, over any byte stream.
 async fn serve_proxy<IO>(io: IO, tunnel: u64, hosts: Arc<HashMap<String, IpAddr>>)
 where
     IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let children = Arc::new(Mutex::new(JoinSet::new()));
+    let requests = Arc::clone(&children);
     let service = hyper::service::service_fn(move |request: Request<Body>| {
         let hosts = Arc::clone(&hosts);
-        async move { Ok::<_, std::convert::Infallible>(forward(request, tunnel, &hosts).await) }
+        let children = Arc::clone(&requests);
+        async move {
+            Ok::<_, std::convert::Infallible>(forward(request, tunnel, &hosts, &children).await)
+        }
     });
     let _ = hyper::server::conn::http1::Builder::new()
         .serve_connection(hyper_util::rt::TokioIo::new(io), service)
         .with_upgrades()
         .await;
+    // An upgraded connection is still this stream's, and closes with it.
+    // The set's Drop aborts all children if this stream's owner cancels it.
+    let mut children = std::mem::take(&mut *lock(&children));
+    while children.join_next().await.is_some() {}
+}
+
+/// A node role serves the same proxy as a paired host. The link's request
+/// loop owns the runtime, and closing that loop cancels every proxy task.
+/// LinkBridge receives only local byte streams, never a destination to dial.
+pub(crate) fn with_node_proxy<T>(
+    serve: impl FnOnce(&hide_host::link_bridge::PageProxy) -> io::Result<T>,
+) -> io::Result<T> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let handle = runtime.handle().clone();
+    let tunnels = AtomicU64::new(0);
+    let proxy = move || {
+        let _entered = handle.enter();
+        let (near, far) = hide_platform::ipc::LocalStream::pair().map_err(|error| {
+            hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
+        })?;
+        let far = crate::browser_relay::bridge_local(far).map_err(|error| {
+            hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
+        })?;
+        let tunnel = tunnels.fetch_add(1, Ordering::Relaxed);
+        handle.spawn(serve_proxy(far, tunnel, Arc::new(HashMap::new())));
+        Ok(near)
+    };
+    serve(&proxy)
 }
 
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
@@ -867,6 +1111,7 @@ async fn forward(
     request: Request<Body>,
     tunnel: u64,
     hosts: &HashMap<String, IpAddr>,
+    children: &Mutex<JoinSet<()>>,
 ) -> Response<ProxyBody> {
     let Some(authority) = request.uri().authority().cloned() else {
         return status(StatusCode::BAD_REQUEST);
@@ -878,7 +1123,7 @@ async fn forward(
         let Ok(far) = dial(authority.host(), port, tunnel, hosts).await else {
             return status(StatusCode::BAD_GATEWAY);
         };
-        tokio::spawn(async move {
+        spawn_proxy(children, async move {
             if let Ok(upgraded) = hyper::upgrade::on(request).await {
                 let mut near = hyper_util::rt::TokioIo::new(upgraded);
                 let mut far = far;
@@ -900,8 +1145,8 @@ async fn forward(
     else {
         return status(StatusCode::BAD_GATEWAY);
     };
-    tokio::spawn(async move {
-        let _ = connection.await;
+    spawn_proxy(children, async move {
+        let _ = connection.with_upgrades().await;
     });
     let (mut parts, body) = request.into_parts();
     let origin_form = parts
@@ -921,10 +1166,22 @@ async fn forward(
         Ok(response) => {
             let (mut parts, body) = response.into_parts();
             strip_hop_by_hop(&mut parts.headers);
+            // This hop frames unknown lengths as chunks, so a downstream cut
+            // is not a clean close. Hyper downgrades for an HTTP/1.0 client.
+            parts.version = hyper::Version::HTTP_11;
             Response::from_parts(parts, body.boxed())
         }
         Err(_) => status(StatusCode::BAD_GATEWAY),
     }
+}
+
+fn spawn_proxy(
+    children: &Mutex<JoinSet<()>>,
+    task: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    let mut children = lock(children);
+    while children.try_join_next().is_some() {}
+    children.spawn(task);
 }
 
 /// The headers of one hop: the proxy's own credentials (which a guest's
@@ -966,8 +1223,16 @@ async fn dial(
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();
-    let addresses: Vec<SocketAddr> = match hosts.get(&name) {
-        Some(ip) => vec![SocketAddr::new(*ip, port)],
+    // Keep the existing meaning of unspecified numeric addresses on every
+    // system. Names still go to this node's resolver exactly once; only
+    // the resulting numeric addresses reach connect, so no second lookup
+    // can change the destination between the answer and the dial.
+    let numeric = name
+        .parse::<IpAddr>()
+        .ok()
+        .map(|address| crate::browser_cli::loopback_ip(&name).unwrap_or(address));
+    let addresses: Vec<SocketAddr> = match numeric.or_else(|| hosts.get(&name).copied()) {
+        Some(ip) => vec![SocketAddr::new(ip, port)],
         None => tokio::time::timeout(DIAL_WITHIN, tokio::net::lookup_host((name.as_str(), port)))
             .await
             .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??
@@ -981,7 +1246,7 @@ async fn dial(
         match tokio::time::timeout_at(until, TcpStream::connect(address)).await {
             Ok(Ok(stream)) => {
                 let _ = stream.set_nodelay(true);
-                hide_core::diagnostic!(json!({
+                hide_node::diagnostic!(json!({
                     "component": "screen_net", "kind": "screen_net.dialed", "tunnel": tunnel,
                     "local_port": stream.local_addr().map_or(0, |local| local.port()),
                 }));
@@ -1069,8 +1334,10 @@ impl<IO: AsyncWrite + Unpin> AsyncWrite for Counted<IO> {
 /// How a tunnel's two copies ended.
 #[derive(Debug, Eq, PartialEq)]
 enum Piped {
-    /// Both sides closed, or one failed.
+    /// Both sides closed.
     Done,
+    /// A read or write failed; the local browser socket must be reset.
+    Failed,
     /// The host closed before any byte came back while the page still
     /// waited: a build with no handler for the kind.
     Unanswered,
@@ -1205,13 +1472,13 @@ where
                 Copied::Closed => up_closed = true,
                 Copied::Budget => break Piped::Budget,
                 Copied::WriteFailed if unanswered(false) => break Piped::Unanswered,
-                Copied::WriteFailed | Copied::ReadFailed => break Piped::Done,
+                Copied::WriteFailed | Copied::ReadFailed => break Piped::Failed,
             },
             copied = &mut down, if !down_closed => match copied {
                 Copied::Closed if unanswered(up_closed) => break Piped::Unanswered,
                 Copied::Closed => down_closed = true,
                 Copied::Budget => break Piped::Budget,
-                Copied::WriteFailed | Copied::ReadFailed => break Piped::Done,
+                Copied::WriteFailed | Copied::ReadFailed => break Piped::Failed,
             },
         }
         if up_closed && down_closed {
@@ -1243,9 +1510,38 @@ async fn read_head<R: AsyncRead + Unpin>(local: &mut R) -> io::Result<Vec<u8>> {
     }
 }
 
+/// Replace only the proxy credential in an HTTP head. Bytes received with
+/// it after the first blank line are an opaque body, retained verbatim.
+fn proxy_head(head: &[u8], secret: Option<&str>) -> io::Result<Vec<u8>> {
+    let end = head
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let mut request = Vec::with_capacity(head.len());
+    for line in head[..end].split(|byte| *byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let auth = line
+            .split(|byte| *byte == b':')
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"proxy-authorization"));
+        if !auth {
+            request.extend_from_slice(line);
+            request.extend_from_slice(b"\r\n");
+        }
+    }
+    if let Some(secret) = secret {
+        let credential = base64::engine::general_purpose::STANDARD.encode(format!("hide:{secret}"));
+        request
+            .extend_from_slice(format!("Proxy-Authorization: Basic {credential}\r\n").as_bytes());
+    }
+    request.extend_from_slice(b"\r\n");
+    request.extend_from_slice(&head[end + 4..]);
+    Ok(request)
+}
+
 /// Whether a head's `Proxy-Authorization` is `hide` with `secret`, compared
 /// in constant time.
-fn authorized(head: &[u8], secret: &str) -> bool {
+pub(crate) fn authorized(head: &[u8], secret: &str) -> bool {
     let end = head
         .windows(4)
         .position(|window| window == b"\r\n\r\n")

@@ -1883,11 +1883,6 @@ pub struct Runtime {
     /// Whether a window draws the snapshot (`ui_attached`); a core no daemon
     /// told otherwise is drawn.
     ui_attached: bool,
-    /// The screen the window holding the keyboard draws, the Workspace or
-    /// Desk's desk, as the daemon summed every window's report
-    /// (`window_focus`); with none, nothing is in front of the operator (PRD
-    /// unseen-agent-views D-07).
-    window_focus: Option<unseen_views::FocusScreen>,
     /// The View store's generation the rows' unseen Views were last laid
     /// against (`settle_unseen_views`).
     unseen_laid_generation: u64,
@@ -1897,6 +1892,9 @@ pub struct Runtime {
     /// What each pane's agent hook last reported (`agent_hooks::facts`),
     /// shared with the device coordinators that lay it on their sessions.
     hook_facts: crate::agent_hooks::facts::SharedHookFacts,
+    /// Each pane's turn, kept between passes and laid with the hook facts
+    /// (`agent_state::agent_turn`, the one place a turn is made).
+    turns: crate::agent_state::agent_turn::Turns,
     /// The hook tokens the last local session laid, by pane, until the next
     /// session replaces them.
     local_hook_tokens: BTreeMap<String, crate::agent_hooks::PaneHookTokens>,
@@ -2770,10 +2768,10 @@ impl Runtime {
             restore_hint_pending: true,
             last_session_spaces: Vec::new(),
             ui_attached: true,
-            window_focus: None,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
             hook_facts: Default::default(),
+            turns: Default::default(),
             local_hook_tokens: BTreeMap::new(),
             label_services: None,
             pull_request_times: Default::default(),
@@ -2924,6 +2922,22 @@ impl Runtime {
     /// import record keeps, set once before the engine's first publish.
     pub(crate) fn hold_import_state(&mut self, held: crate::herdr_import::Held) {
         self.import_held = Arc::new(held);
+    }
+
+    /// Tells the shell that the start whose run holds the start line moved
+    /// (`coordination::executor::StartLine`), so a mission's view, which
+    /// counts that start under its cap, is made again on the next snapshot.
+    /// A run that let the line go answered for its start's wait until now:
+    /// the machine that start waits on (`released`) reads its session again,
+    /// so the wait is judged by lists read after the run whether or not
+    /// anything there moved (`identity_wait::plan`).
+    pub(crate) fn start_line_moved(&mut self, released: Option<&str>) {
+        if let Some(context) = self.worker_context.as_ref() {
+            context.notifier.notify();
+        }
+        if let Some(machine) = released {
+            self.read_machine_again(machine);
+        }
     }
 
     pub fn install_worker_context(

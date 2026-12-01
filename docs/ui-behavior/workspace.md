@@ -1,6 +1,6 @@
 # Web workspace, notices and the right lane
 
-- Code: `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/Overlays.tsx`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `desktop/src/main/windowChrome.ts`
+- Code: `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/ui.ts`, `web/src/computers.ts`, `web/src/Overlays.tsx`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `desktop/src/main/windowChrome.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Web Workspace
@@ -62,13 +62,15 @@ An area showing a delegated child still draws that tab's canvas even though the 
 
 ### The window's top row
 
-Web owner: `web/src/TitleRow.tsx`, `web/src/windowChrome.ts`, `WorkspaceTitle` in `web/src/WorkspaceScreen.tsx`; desktop owner: `desktop/src/main/windowChrome.ts`, `desktop/src/main/host.ts`, `desktop/static/status.html` (PRD sidebar-titlebar-refresh D-15 to D-18).
+Web owner: `web/src/TitleRow.tsx`, `web/src/windowChrome.ts`, `WorkspaceTitle` in `web/src/WorkspaceScreen.tsx`; desktop owner: `desktop/src/main/windowChrome.ts`, `desktop/src/main/host.ts`, `desktop/src/main/remoteScreens.ts`, `desktop/static/status.html` (PRD sidebar-titlebar-refresh D-15 to D-18).
 
 The macOS desktop app has no system title bar and no `hide` title: the window's first row, 32 high in the sidebar's fill over a hairline, is where macOS's title bar and the Workspace toolbar were, and the traffic lights sit in it, centered on its height.
 It opens with the sidebar's switch, the panel icon, which shows or hides the left sidebar as its chord does and names the chord in its tooltip (`사이드바 숨기기 ⌘B`, `사이드바 보기 ⌘B`); it stands at the same place whether the sidebar shows or not, so a hidden sidebar is one press away and a second press puts it back; like the chord, a click leaves the keyboard where it was, in a terminal above all, and Tab still reaches the switch.
-Over the rail and the sidebar, after the switch, it names the device in front, `This Mac` or the device's name, as the sidebar's top line did, with the `This Mac ⌄` menu while the rail is hidden; its right edge is the sidebar's edge, so the divider runs from the window's top.
+Over the rail and the sidebar, after the switch, it names the device in front, `This Mac` or the device's name, as the sidebar's top line did, with the `This Mac ⌄` menu while the rail is hidden; while another computer's screen is in front it names that computer, by the one name its tile, the stage, its Settings row and its own page give it (`computerName` in `web/src/computers.ts`: the device the core made of it, whose name a switched device keeps as the operator chose it, else its pairing's), and carries nothing over the center (with-hide/hide#3081); its right edge is the sidebar's edge, so the divider runs from the window's top.
+While that computer's view is drawn, this row keeps only its drag strip, with no switch or name in a normal window or in full screen; `drawnComputer` in `web/src/computers.ts` reads the stage's native-screen load report and placement, each kept once in the window's UI store.
 Over the center it carries the Workspace's path and icons while a Workspace is in front, and nothing on any other screen (Overview, a device that is not connected), whose own header stays under it as before.
 The switch's glyph starts a step after the traffic lights' space, where the device name used to; with the sidebar hidden the path follows the switch, and full screen, where macOS removes the lights, gives the space back so the row starts at its own inset.
+Another computer's screen draws its own top row in a view that starts after this window's rail, so the traffic lights cover only part of its left end; the window that shows it says how much, `--size-traffic-light-inset` less the view's left edge, none in full screen or on Windows and Linux (`buttonsCover` in `desktop/src/main/windowChrome.ts`, sent with what the window calls that machine, `RemoteScreens.sendViewer`), and that page starts its switch a step past it (`useButtonsCover` in `web/src/windowChrome.ts`), where This Mac's starts; the window says it again when the view's left edge or full screen changes it, and a page told nothing (a desktop app of an earlier build) starts at its own inset, as a page that does not know the width ignores it.
 Dragging any empty part of the row moves the window and a double-click does what macOS's "Double-click a window's title bar" setting says; the switch, the path, the icons and the device menu take a press instead of a drag.
 The desktop page's connecting and failure states keep a drag strip of the same height, so no screen draws under the traffic lights.
 The connection badge runs the window's width under the row, because while it shows the whole window waits on the core; every other notice stands in the window's lower right corner ([Notices](#notices)).
@@ -245,6 +247,7 @@ These commands do not move the keyboard target; a close that would lose the last
 Each of them, and `hide browser open` for a page, opens one View, or finds the same file, diff or address where it already is; an agent never splits the View areas, which only the operator does (PRD unseen-agent-views D-24).
 An open with `--beside` opens nothing and is refused with the next action to run it again without `--beside`.
 What an agent opens is unseen until the operator looks at it, and waits in Needs You as `볼 것` (To look at) on its row ([status-model.md](../status-model.md#a-view-to-look-at)).
+The operator looks at it on any screen that shows this machine with the keyboard there: this machine's own window, or a paired computer's tile showing this machine's screen ([ADR 0063](../adr/0063-a-paired-view-is-the-operator.md)).
 Where it lands follows Views per Agent tab below: only the pane the operator watches puts it on a desk, and any other agent's waits in its pane's Views list (PRD lane-desk-pair-view B1, B2, D-36).
 `hide view select` follows the same rule as an open; `close`, `list` and `show` work on any View of the checkout, on a desk or not.
 `hide view split` and `move` apply to a View on a desk only; one waiting in its pane's list is refused with `view_not_in_lane` and the next action to leave its layout to the operator (B33).

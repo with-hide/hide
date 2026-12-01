@@ -35,7 +35,7 @@ pub fn device_target(root: &Path, home: &Path, cli_dir: &Path, stop: Arc<AtomicB
         legacy: crate::legacy::device(home, root),
         stop,
         profiles: None,
-        hooks_only: false,
+        keeps: crate::Keeps::All,
     }
 }
 
@@ -76,7 +76,32 @@ pub fn guest_target(root: &Path, home: &Path, stop: Arc<AtomicBool>) -> KitTarge
         legacy: Vec::new(),
         stop,
         profiles: None,
-        hooks_only: true,
+        keeps: crate::Keeps::Hooks,
+    }
+}
+
+/// The kit target of a node whose panes name the account's own Hide, which
+/// keeps the hook entries that act in them: the folder a split left (PRD
+/// device-connect-iroh D-46). It keeps nothing ([`crate::Keeps::Nothing`]):
+/// its report reads every part as that Hide's and no pass of it writes.
+pub fn kept_elsewhere_target(home: &Path, stop: Arc<AtomicBool>) -> KitTarget {
+    let login_shell = crate::agents::login_shell();
+    KitTarget {
+        home: home.to_path_buf(),
+        // It names no installation of its own: it writes nothing.
+        install: String::new(),
+        kit_dir: PathBuf::new(),
+        cli_dir: home.join(".local").join("bin"),
+        owned_roots: Vec::new(),
+        codex: crate::agents::find(home, login_shell.as_deref(), &stop, "codex"),
+        login_shell,
+        legacy_coordination_home: None,
+        user_agents: crate::login_agents(home),
+        retirement_projects: Vec::new(),
+        legacy: Vec::new(),
+        stop,
+        profiles: None,
+        keeps: crate::Keeps::Nothing,
     }
 }
 
@@ -99,6 +124,6 @@ pub fn remove_guest(root: &Path, home: &Path) -> crate::RemoveReport {
         legacy: Vec::new(),
         stop: Arc::default(),
         profiles: None,
-        hooks_only: true,
+        keeps: crate::Keeps::Hooks,
     })
 }

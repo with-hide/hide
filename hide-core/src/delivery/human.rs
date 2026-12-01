@@ -23,8 +23,12 @@ pub(super) fn claim(ledger: &mut Ledger, now: u64) -> Vec<HumanNotice> {
         let Some(first) = watch.first_warning_at_unix_ms else {
             continue;
         };
+        // A waiting notice is its observer's to follow, never the
+        // operator's, while it stands: until the target moves, or the second
+        // warning an hour after its rest ended (`watch::waiting`).
         if watch.parent.code_owned()
             || watch.operator_notified
+            || super::watch::waiting(watch)
             || now.saturating_sub(first) < super::SECOND_WARNING_MS
             || observer_saw(ledger, watch, first)
             // Another observer of the same target and episode told it.
@@ -83,11 +87,11 @@ mod tests {
             state_change_seq: Some(activity),
             engine: None,
             status_changed_at_unix_ms: activity,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
+            rests: false,
         };
         watch::tick(ledger, &[reading], activity + INACTIVITY_MS).unwrap();
         started
@@ -145,11 +149,11 @@ mod tests {
             state_change_seq: Some(activity),
             engine: None,
             status_changed_at_unix_ms: activity,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
+            rests: false,
         };
         watch::tick(&mut ledger, &[reading(10)], due).unwrap();
         assert_eq!(ledger.watches[0].warning_count, 2);

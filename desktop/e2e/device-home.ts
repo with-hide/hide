@@ -33,6 +33,8 @@ function assertTestHome(home: string): void {
 
 /** The device's own state folder, where its node binds the socket a device pane's `hide` reaches the daemon through. */
 export const deviceState = (home: string) => path.join(home, ".hide", "state");
+/** The node keeps its own engine and holder records apart from the CLI bridge state. */
+export const deviceNodeState = (home: string) => path.join(home, ".hide", "device-node");
 /** The folder holding one `bridge-*` folder per daemon that has the device open. */
 export const deviceBridges = (home: string) => path.join(deviceState(home), "workspace-bridges");
 
