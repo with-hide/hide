@@ -151,6 +151,45 @@ fn claude_code_draws_each_end_where_it_hands_it_to_the_agent() {
     );
 }
 
+/// Codex CLI 0.172.0, a paginated rollout: a command started in one turn
+/// that ended, failed, after the agent rested and the next turn ran, and one
+/// from another turn that ended well. Each stands where its `item_completed`
+/// is written, carrying its command, exit code and length; the command that
+/// ended inside its own turn stays an ordinary call.
+#[test]
+fn codex_draws_a_command_that_ended_after_its_turn() {
+    let id = "01a22c7a-efbb-7cd1-81af-b797c635b21d";
+    let at = format!("sessions/2026/11/30/rollout-2026-11-30T21-43-04-{id}.jsonl");
+    let updates = Placed::new(&format!("codex-0.172.0/{at}"), &format!(".codex/{at}"), id)
+        .updates(Agent::Codex);
+    let lines = ends(&updates)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            json!(["bg:exec-f5a2aa17-1b21-4bcf-b107-8b9effef557d", "failed", {"kind": "command",
+                "result": "failed", "exit_code": -1, "duration_ms": 183_635,
+                "description": "python3 scripts/ci-watch.py --pr 3294 > ci-watch.log 2>&1"},
+                1796045412722_u64 /* 2026-11-30T13:30:12.722Z */, null]),
+            json!(["bg:exec-ffefae03-20bc-40c0-97f7-42e1bf0aa84a", "completed", {"kind": "command",
+                "result": "ended", "exit_code": 0, "duration_ms": 1_178_933,
+                "description": "python3 scripts/ci-watch.py --pr 3301 > ci-watch.log 2>&1"},
+                1796060184983_u64 /* 2026-11-30T17:36:24.983Z */, null]),
+        ]
+    );
+    let calls = updates
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "tool_call")
+        .map(|update| &update["toolCallId"])
+        .collect::<Vec<_>>();
+    assert!(
+        calls.contains(&&json!("exec-9f7aac7a-2b7e-4253-99bd-432d550e758b")),
+        "{calls:?}"
+    );
+}
+
 /// The definition files say which agents draw the line, and every agent
 /// that proves its devices (the wait on them) proves their ends too.
 #[test]
@@ -161,6 +200,7 @@ fn the_definition_files_say_which_agents_draw_the_line() {
         .filter(|format| format.reports_background_ends())
         .collect::<Vec<_>>();
     assert!(declared.contains(&hide_agent_adapter::SessionFormat::Claude));
+    assert!(declared.contains(&hide_agent_adapter::SessionFormat::Codex));
     // Every agent that proves its devices proves their ends.
     for adapter in ADAPTERS {
         if let Some(format) = adapter.session

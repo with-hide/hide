@@ -267,3 +267,9 @@ model_resets_effort = true
 # Esc interrupts a turn, as its working line says (`esc to interrupt`).
 [interrupt]
 keys = ["esc"]
+
+# A paginated rollout says where a command that outlived its turn ended: its
+# `item_completed` lands after the turn's `task_complete` or `turn_aborted`.
+# A legacy rollout writes no such end, so it draws nothing.
+[session]
+background_ends = true
