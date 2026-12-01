@@ -1870,6 +1870,7 @@ pub(super) enum Event {
     StrayHandOff(super::strays::StrayHandOffPayload),
     DeliverLettersNow(PaneTargetPayload),
     PlaceVisit(super::recent_places::PlaceVisitPayload),
+    PaneViewing(super::pane_viewing::PaneViewingPayload),
     AgentWake(AgentWakePayload),
     WakeSleepingSession(SleepingSessionPayload),
     CheckSleepingSession(SleepingSessionPayload),
@@ -2200,6 +2201,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "stray_hand_off" => decode!(super::strays::StrayHandOffPayload, StrayHandOff),
         "deliver_letters_now" => decode!(PaneTargetPayload, DeliverLettersNow),
         "place_visit" => decode!(super::recent_places::PlaceVisitPayload, PlaceVisit),
+        "pane_viewing" => decode!(super::pane_viewing::PaneViewingPayload, PaneViewing),
         "agent_wake" => decode!(AgentWakePayload, AgentWake),
         "wake_sleeping_session" => decode!(SleepingSessionPayload, WakeSleepingSession),
         "check_sleeping_session" => decode!(SleepingSessionPayload, CheckSleepingSession),
@@ -2744,6 +2746,7 @@ impl Runtime {
             }
             Event::DeliverLettersNow(payload) => self.deliver_letters_now(&payload.pane_id),
             Event::PlaceVisit(payload) => self.record_place_visit(payload.place),
+            Event::PaneViewing(payload) => self.view_pane(payload, crate::observed::now_unix_ms()),
             Event::AgentWake(payload) => self.request_agent_wake(payload),
             Event::WakeSleepingSession(payload) => self.request_dormant_wake(&payload.sleep_id),
             Event::CheckSleepingSession(payload) => self.request_dormant_status(&payload.sleep_id),

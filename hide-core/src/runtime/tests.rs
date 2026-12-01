@@ -151,6 +151,7 @@ mod own_devices;
 mod own_screen;
 mod pane_geometry;
 pub(super) mod pane_move;
+mod pane_viewing;
 #[path = "tests/phone_viewing.rs"]
 mod phone_viewing;
 mod plans;

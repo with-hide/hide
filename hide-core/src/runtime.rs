@@ -102,6 +102,7 @@ mod overview_graph;
 mod own_devices;
 mod pair_view;
 mod pane_command;
+mod pane_viewing;
 mod pane_floor;
 pub(crate) mod pane_move;
 mod pane_move_preview;
@@ -1644,6 +1645,8 @@ pub struct Runtime {
     /// Whether the diagnostic log last said the order is paused by the limit.
     usage_pause_announced: bool,
     recent_visible_tabs: Vec<String>,
+    /// Panes a window shows outside their tab (`pane_viewing.rs`).
+    pane_viewing: pane_viewing::PaneViewing,
     pending_tab_rename: Option<rename::PendingRename>,
     /// Panes Hide has asked the engine to close. The pane's PTY closes first, so the
     /// attach ends before the engine's session drops the pane and the pane
@@ -2668,6 +2671,7 @@ impl Runtime {
             device_connect_analytics: device_analytics::Attempts::default(),
             usage_pause_announced: false,
             recent_visible_tabs: Vec::new(),
+            pane_viewing: pane_viewing::PaneViewing::default(),
             pending_tab_rename: None,
             panes_closing: HashSet::new(),
             tree_closes: Vec::new(),
