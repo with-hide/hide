@@ -194,7 +194,7 @@ What makes them want to try it is seeing the feature itself work and trying it r
 All three are app code, so they must be merged before the release candidate is cut; the release itself only writes the version's words in `web/src/releases.json` and names the scene, the chapter and the measure there.
 `scripts/check-shell-structure.py` refuses the omission, reading `hide-core/src/product_analytics.rs` as text: a chapter whose id `PracticeChapter::of` does not name, and a highlight from 1.2.11 on with no `measure` or one `measures()` does not list.
 A feature merged without them ships with a practice card's move for its drawing and no `Try it`, and the release's draft says so.
-Check the scene in the gallery (`/gallery?scene=whats-new&version=<version>&state=dialog`) with the entry that names it, and put its capture in the pull request.
+Check the scene in the gallery (`/gallery?scene=whats-new&version=<version>&state=dialog`) with the entry that names it, and each of its beats with `state=scene&drawing=<name>&at=<ms>`, and put its capture in the pull request; `feed=draft` adds the version in `web/src/gallery/whatsNewDraft.ts`, for a window whose entry the releases file does not have yet.
 
 ### Waiting for CI
 
