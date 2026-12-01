@@ -12,8 +12,10 @@ import type { AgentChip, LineageStep, PaneFocusRequest, PaneRow, StatusTone } fr
  * The one focus the shell asked for by relationship, and where it was asked
  * from. `timedOut` is set when no answer arrived in time: a send the socket
  * dropped, or a refusal that wrote no receipt, must not leave it pending.
+ * `failure` is the core's failed answer, kept here once the receipt names
+ * this request (`settledRelation`).
  */
-export type Relation = { requestId: string; sourcePaneId: string; targetPaneId: string; label: string; timedOut?: boolean };
+export type Relation = { requestId: string; sourcePaneId: string; targetPaneId: string; label: string; timedOut?: boolean; failure?: { message: string | null; retryable: boolean } };
 
 /** How long a relationship focus waits for the core's answer before it reads as failed. */
 export const RELATION_ANSWER_TIMEOUT_MS = 15_000;
@@ -21,17 +23,31 @@ export const RELATION_ANSWER_TIMEOUT_MS = 15_000;
 export type RelationState = { phase: "pending" } | { phase: "failed"; message: string; retryable: boolean } | null;
 
 /**
- * Where the request stands by the core's receipt. Until the receipt names
- * this request it is still in flight; a succeeded one needs no mark.
+ * The relation with the core's answer taken onto it: a focus that landed
+ * needs no mark and is gone, a failed one keeps the core's reason and whether
+ * it can be retried, and one the receipt does not answer yet comes back as it
+ * is. The answer has to live on the relation because the receipt is one slot
+ * that the next focus, asked from any page, replaces; read from the slot
+ * alone, an answered focus would read as in flight again.
+ */
+export function settledRelation(relation: Relation, outcome: PaneFocusRequest | null | undefined): Relation | null {
+  if (relation.failure || outcome?.request_id !== relation.requestId || outcome.phase === "pending") return relation;
+  if (outcome.phase === "failed") return { ...relation, failure: { message: outcome.message, retryable: outcome.retryable } };
+  return null;
+}
+
+/**
+ * Where the request stands: the answer the relation keeps, else the core's
+ * receipt. Until either names this request it is still in flight; a
+ * succeeded one needs no mark.
  */
 export function relationState(relation: Relation | null, outcome: PaneFocusRequest | null | undefined, t: TFunction<"translation">): RelationState {
-  if (!relation) return null;
-  const answered = outcome && outcome.request_id === relation.requestId ? outcome : null;
-  if (answered?.phase === "failed") {
-    return { phase: "failed", message: answered.message ?? t("agents.relation.openFailed", { name: relation.label }), retryable: answered.retryable };
+  const settled = relation && settledRelation(relation, outcome);
+  if (!settled) return null;
+  if (settled.failure) {
+    return { phase: "failed", message: settled.failure.message ?? t("agents.relation.openFailed", { name: settled.label }), retryable: settled.failure.retryable };
   }
-  if (answered && answered.phase !== "pending") return null;
-  if (relation.timedOut) return { phase: "failed", message: t("agents.relation.timeout", { name: relation.label }), retryable: true };
+  if (settled.timedOut) return { phase: "failed", message: t("agents.relation.timeout", { name: settled.label }), retryable: true };
   return { phase: "pending" };
 }
 
