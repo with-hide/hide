@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hide_ai::{
-    AiBackend, AiError, AiRequest, Availability, CancelToken, GrokCliBackend, ModelCatalog,
+    AiBackend, AiError, AiRequest, Availability, CancelToken, GrokCliBackend, Model, ModelCatalog,
     OutputLanguage, PiCliBackend, RequestId, TextCliConfig,
 };
 use serde_json::{Value, json};
@@ -712,7 +712,10 @@ fn agy_is_ready_from_its_model_list_and_its_usage_is_the_whole_frame() {
     assert_eq!(backend.availability(), Availability::Ready);
     assert_eq!(
         backend.models(),
-        ModelCatalog::plain(["gemini-3.8-flash-high"])
+        ModelCatalog::Offered(vec![Model {
+            id: "gemini-3.8-flash-high".to_owned(),
+            label: Some("Gemini 3.8 Flash (High)".to_owned()),
+        }])
     );
     let text = backend.usage_text(&CancelToken::new()).unwrap();
     assert_eq!(
