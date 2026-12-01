@@ -136,6 +136,13 @@ impl std::fmt::Display for ProgramReplaced {
 #[cfg(target_os = "macos")]
 impl std::error::Error for ProgramReplaced {}
 
+/// Writes one diagnostic line where this process's standard error goes
+/// without ever blocking, dropping what does not fit at once: the fallback of
+/// a record on a path that must never block (`diagnostic::emit_never_blocking`).
+pub(crate) fn diagnose(line: &str) {
+    sys::diagnose(line);
+}
+
 /// Whether `error`, from [`OwnedChild::spawn_tied`], says that this
 /// program's file was replaced since it started (macOS, after an app
 /// update): nothing but starting this program again lets it start a tied
@@ -867,9 +874,9 @@ impl OwnedChild {
         }
         let pid = self.child.id();
         if let Some(error) = unconfirmed {
-            sys::diagnose(&format!(
-                "process.tied_end_unconfirmed_at_drop pid={pid} error={error}\n"
-            ));
+            crate::diagnostic::emit_never_blocking(
+                serde_json::json!({"component": "platform", "kind": "process.tied_end_unconfirmed_at_drop", "pid": pid, "error": error.to_string()}),
+            );
         }
         if !reaped {
             sys::reap_later(pid);
@@ -3680,7 +3687,9 @@ mod sys {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.waiting.len() >= cap {
             drop(state);
-            diagnose(&format!("process.tied_reaper_full pid={pid} cap={cap}\n"));
+            crate::diagnostic::emit_never_blocking(
+                serde_json::json!({"component": "platform", "kind": "process.tied_reaper_full", "pid": pid, "cap": cap}),
+            );
             return;
         }
         if !state.running {
@@ -3689,9 +3698,9 @@ mod sys {
                 .spawn(move || reap_waiting(reaping));
             if let Err(error) = started {
                 drop(state);
-                diagnose(&format!(
-                    "process.tied_reaper_unstarted pid={pid} error={error}\n"
-                ));
+                crate::diagnostic::emit_never_blocking(
+                    serde_json::json!({"component": "platform", "kind": "process.tied_reaper_unstarted", "pid": pid, "error": error.to_string()}),
+                );
                 return;
             }
             state.running = true;
@@ -3699,7 +3708,9 @@ mod sys {
         state.waiting.push(pid);
         drop(state);
         reaping.more.notify_one();
-        diagnose(&format!("process.tied_child_left_to_reaper pid={pid}\n"));
+        crate::diagnostic::emit_never_blocking(
+            serde_json::json!({"component": "platform", "kind": "process.tied_child_left_to_reaper", "pid": pid}),
+        );
     }
 
     fn reap_waiting(reaping: &'static Reaping) {
@@ -6357,12 +6368,16 @@ mod sys {
             if registry.down.is_some() {
                 return;
             }
-            diagnose(&format!("process.job_notices_down reason={reason}\n"));
+            crate::diagnostic::emit_never_blocking(
+                serde_json::json!({"component": "platform", "kind": "process.job_notices_down", "reason": reason.to_string()}),
+            );
             for followed in registry.jobs.values() {
                 let mut followed = lock(followed);
                 followed.lose(format!("job notices stopped: {reason}"));
                 if let Err(error) = associate(&followed.job, std::ptr::null_mut(), 0) {
-                    diagnose(&format!("process.job_notices_left_set error={error}\n"));
+                    crate::diagnostic::emit_never_blocking(
+                        serde_json::json!({"component": "platform", "kind": "process.job_notices_left_set", "error": error.to_string()}),
+                    );
                 }
             }
             registry.down = Some(reason);
@@ -6560,7 +6575,9 @@ mod sys {
         /// The first reason a process could not be followed; it stays.
         fn lose(&mut self, reason: String) {
             if self.lost.is_none() {
-                diagnose(&format!("process.job_follow_lost reason={reason}\n"));
+                crate::diagnostic::emit_never_blocking(
+                    serde_json::json!({"component": "platform", "kind": "process.job_follow_lost", "reason": reason.to_string()}),
+                );
                 self.lost = Some(reason);
             }
         }
@@ -6811,9 +6828,7 @@ mod sys {
         match open_waitable(pid, 0) {
             Ok(process) => ended(&process).map_or_else(
                 |error| {
-                    diagnose(&format!(
-                        "process.alive_unconfirmed pid={pid} error={error}\n"
-                    ));
+                    crate::diagnostic::emit_never_blocking(serde_json::json!({"component": "platform", "kind": "process.alive_unconfirmed", "pid": pid, "error": error.to_string()}));
                     true
                 },
                 |ended| !ended,
