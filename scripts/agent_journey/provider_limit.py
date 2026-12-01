@@ -14,6 +14,12 @@ cell's 3-minute wait ended with no answer.
 Each row names the conversation it belongs to (`thread_id`, the session id
 the journey knows the agent by), so only the agent's own conversation is
 read, and only rows written since the step began (`cursor`).
+
+An account near its limit is still answered, but Codex then opens its own
+offer of a cheaper model after a turn, once per process
+(`codex_limit_offer`): Hide reads it as the agent asking
+(with-hide/hide#3346), and the journey answers it as the operator does
+(journey.py, `answer_limit_offer`).
 """
 
 import contextlib
@@ -25,6 +31,13 @@ RETRY_TARGET = "codex_core::responses_retry"
 TOO_MANY_REQUESTS = "429 Too Many Requests"
 LOGS = re.compile(r"logs_(\d+)\.sqlite")
 RETRY = re.compile(r"retrying sampling request \((\d+)/(\d+) in ([\d.]+)(ms|s)\)")
+
+
+# The offer's heading and footer as codex-cli 0.163.0 and 0.172.0 draw them
+# (hide-agent-adapter/tests/fixtures/screens/codex/blocked-rate-limit-picker.txt).
+LIMIT_OFFER_HEADING = "Approaching rate limits"
+LIMIT_OFFER_FOOTER = "enter select · esc back"
+CHOICE = re.compile(r"› [0-9]+\. ")
 
 
 class Unreadable(Exception):
@@ -87,3 +100,15 @@ def codex_refusal(codex_home, mark, thread):
         seconds = float(retry.group(3)) / (1000 if retry.group(4) == "ms" else 1)
         wait = f", retry {retry.group(1)} of {retry.group(2)} in {seconds:.0f} s"
     return f"provider rate limit: Codex's sampling request was refused with {TOO_MANY_REQUESTS}{wait}"
+
+
+def codex_limit_offer(screen):
+    """Whether the bottom of Codex's `screen` is its offer of a cheaper model
+    as drawn: the heading on a line of its own, the selected choice `› N. `
+    below it and the picker's footer last. A reply that quotes the words has
+    the composer, not the footer, last."""
+    lines = [line.strip() for line in screen.rstrip().splitlines()]
+    if not lines or lines[-1] != LIMIT_OFFER_FOOTER:
+        return False
+    headings = [at for at, line in enumerate(lines) if line == LIMIT_OFFER_HEADING]
+    return bool(headings) and any(CHOICE.match(line) for line in lines[headings[-1]:])
