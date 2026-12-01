@@ -690,9 +690,10 @@ fn no_agy_child_starts_while_its_log_file_cannot_be_emptied() {
         matches!(&models, Availability::Unavailable { reason } if reason.starts_with("antigravity_models_log_unavailable:")),
         "{models:?}"
     );
+    // The usage read stops at its model list, which it asks first.
     let usage = backend.usage_text(&CancelToken::new());
     assert!(
-        matches!(&usage, Err(hide_ai::UsageError::Failed(code)) if code.starts_with("antigravity_usage_log_unavailable:")),
+        matches!(&usage, Err(hide_ai::UsageError::Failed(code)) if code.starts_with("antigravity_models_log_unavailable:")),
         "{usage:?}"
     );
     assert!(fake.starts().is_empty(), "no agy child was started");

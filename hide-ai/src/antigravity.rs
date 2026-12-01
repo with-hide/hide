@@ -352,7 +352,9 @@ impl AntigravityCliBackend {
             ModelsOutcome::Models(_) => {}
             ModelsOutcome::NotAuthenticated => return Err(UsageError::NotAuthenticated),
             ModelsOutcome::Unreadable => {
-                return Err(UsageError::Failed("antigravity_models_unreadable".to_owned()));
+                return Err(UsageError::Failed(
+                    "antigravity_models_unreadable".to_owned(),
+                ));
             }
         }
         let run = self
