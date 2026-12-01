@@ -52,7 +52,7 @@ function rows(now: number): DeskThreadRow[] {
     row(41, now, "release 노트 초안 써 줘", { replies: 2, sessions: 1, preview: { kind: "text", text: "초안을 notes.md에 썼어요. 표현만 한 번 봐 주세요." } }),
     row(42, now, "mention 버튼 정리하고 PR까지 올려 줘", { replies: 3, sessions: 2, state: "working", preview: { kind: "job", job_id: "mention" } }),
     row(43, now, "갤러리 캡처 라이트·다크로 비교해 줘", { replies: 4, sessions: 1, state: "asking", preview: { kind: "text", text: "다크 모드도 찍을까요, 라이트만 볼까요?" } }),
-    row(44, now, "어제 머지된 PR 요약해 줘", { replies: 1, sessions: 0, unread: true, preview: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Desk 화면 정리예요." } }),
+    row(44, now, "어제 머지된 PR 요약해 줘", { replies: 1, sessions: 0, unread: true, preview: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
     row(45, now, "record-now 다시 돌려 봐", { agent: "codex", state: "thinking" }),
     row(46, now, "reel 자막 타이밍 맞춰 줘", { state: "waiting", wait: 1 }),
   ];

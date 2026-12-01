@@ -78,8 +78,8 @@ export type PendingViewsClose = {
  * `null` until the first snapshot decides where the page starts (D-11).
  * `main` is one device's all-projects Overview, the screen its Home row opens
  * (PRD home-device-rail D-13): `deviceId` names the device, and without one it
- * is the device in front. `desk` is Desk's room (PRD Desk 1차 B1), which
- * the sidebar's `◆ Desk` row opens. `missions` is one device's mission
+ * is the device in front. `desk` is Hide Bot's room, the code's Desk (PRD
+ * hide-bot-threads), which the sidebar's Hide Bot row opens. `missions` is one device's mission
  * screen (PRD mission-screen D-01), which the sidebar's `미션` row and every
  * mission entry open; where it stands is `MissionPlace`.
  */

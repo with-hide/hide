@@ -29,13 +29,6 @@ import { sentAttachment } from "../../deskComposer";
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed" };
 
-/**
- * Reads thread `thread` and again each time `rev` moves (its row changed) or
- * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
- * loaded in front of the newest page; a thread no longer kept answers
- * `thread_not_found` (B45). A read that answers after the thread changed is
- * dropped.
- */
 /** The page of the thread shown at the right, which one window draws at a time: ⌘P reads the project it named last. */
 let shown: { thread: number; items: readonly DeskItem[] } | null = null;
 
@@ -50,6 +43,13 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
   return shown !== null && shown.thread === thread ? shown.items : [];
 }
 
+/**
+ * Reads thread `thread` and again each time `rev` moves (its row changed) or
+ * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
+ * loaded in front of the newest page; a thread no longer kept answers
+ * `thread_not_found` (B45). A read that answers after the thread changed is
+ * dropped.
+ */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
   // The page as drawn now, read by a re-read: once earlier replies were loaded, every item older than the new page

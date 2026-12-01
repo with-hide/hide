@@ -1,11 +1,12 @@
-// Desk's room on screen (PRD session-docs-and-assistant, Desk 1차; PRD
-// desk-2-ui): the `desk`, `desk_live`, `desk_jobs` and `desk_mentions`
-// sections drawn with the Desk parts, each press sent as one `desk_*` event,
-// and at the chat's right the session opened beside Desk with Desk's own desk
-// floating at its left edge (`DeskRoom`, PRD desk-own-desk). The core decides
-// every state, the desk's tabs included; this screen keeps what the operator
-// is writing, where the `@` menu is, and the room's window state
-// (`deskRoom.ts`), which the core keeps only the widths of.
+// Hide Bot's room on screen, the code's Desk (PRD hide-bot-threads; PRD
+// desk-2-ui, desk-own-desk): the center list of posts from `desk_threads`, a
+// thread at the right read with `desk_thread_call` and written live through
+// `desk_live.threads`, its sessions as tabs, and a session opened beside Hide
+// Bot with its own desk floating at its left edge (`DeskRoom`). The core
+// decides every state, the desk's tabs included; this screen keeps what the
+// operator is writing in each box, where the `@` menu is, the pages it read,
+// and the room's window state (`deskRoom.ts`), which the core keeps only the
+// widths of.
 
 import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -66,7 +67,7 @@ import { pageLooked } from "./viewFocus";
 
 const NO_JOBS: DeskJob[] = [];
 
-/** Settings › Labs › Desk (B4, B19, B21). */
+/** Settings › Labs › Hide Bot (B4, B19, B21; hide-bot-threads B27). */
 export function DeskSettingsPage({ actions }: { actions: Actions }) {
   const desk = useShellStore((s) => s.desk);
   if (!desk) return null;
@@ -346,7 +347,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       // The post comes back into the box as it was written, after anything the box holds now.
       const now = useUiStore.getState().deskDraft;
       setDraft(now.text.trim() === "" ? { text: answer.value.text, mentions: answer.value.mentions } : { text: `${now.text}\n${answer.value.text}`, mentions: [...now.mentions, ...answer.value.mentions] });
-      setKept([...kept, ...answer.value.kept]);
+      setKept((now) => [...now, ...answer.value.kept]);
     });
   };
   const loadOlder = () => {
@@ -649,8 +650,11 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const tabs = useMemo(() => sessionTabs(read.page, cards), [read.page, cards]);
   const gone = read.state === "gone";
   useEffect(() => {
-    if (gone) actions.deskCloseSession();
-  }, [gone, actions]);
+    if (!gone) return;
+    actions.deskCloseSession();
+    // A swept thread takes no more replies, so its unsent words go with it.
+    useUiStore.getState().setDeskThreadDraft(thread, EMPTY_DRAFT);
+  }, [gone, actions, thread]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   const onMention = (mention: DeskMention) => threadMention(actions, thread, tabs, mention);

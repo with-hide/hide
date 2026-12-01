@@ -633,9 +633,9 @@ const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
 /**
- * The empty Desk (D-68, B2, D-75): what Desk does in a line, three examples
- * as plain rows a press sends, and while threads run their real marks and
- * counts with the way to them. ◆ stays in the sidebar (D-38).
+ * Hide Bot with no thread yet (D-68, B2, D-75; hide-bot-threads B5): what it
+ * does in a line, three examples as plain rows a press posts, and while
+ * sessions run their real marks and counts with the way to them.
  */
 export function DeskEmpty({ working, asking, onExample }: { working: number; asking: number; onExample: (text: string) => void }) {
   const { t } = useInterfaceTranslation();
