@@ -471,6 +471,8 @@ type UiStore = {
   devicesRequest: DevicesRequest | null;
   /** The `hide skill` / `hide mcp` confirm 확인하기 opened, which Settings › 스킬·MCP shows until it is answered or gone. */
   storeAskRequested: string | null;
+  /** A profile Settings › Agents opens for editing once it lists it: a settings copy's follow-up asked for its empty keys (mission-121). */
+  profileRequested: { agent: string; name: string } | null;
   pendingClose: PendingClose | null;
   /** The working session whose Archive session waits for Stop work and archive (PRD session-archive B6). */
   pendingArchive: { paneId: string } | null;
@@ -553,6 +555,7 @@ type UiStore = {
   closeOverlay: (overlay?: Overlay) => void;
   openStoreAsk: (id: string) => void;
   clearStoreAsk: () => void;
+  requestProfile: (profile: { agent: string; name: string } | null) => void;
   openSettings: (tab: SettingsTab) => void;
   openProjectSettings: (target: ProjectSettingsTarget, returnFocus?: HTMLElement | null, focus?: "name") => void;
   /** Opens Settings on Devices with the Add device dialog in front, asking computer or phone unless `kind` names a computer. */
@@ -697,6 +700,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   settingsTab: "general",
   devicesRequest: null,
   storeAskRequested: null,
+  profileRequested: null,
   switchedDevices: [],
   devicesOpen: [],
   switchOutcomes: {},
@@ -792,6 +796,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   clearDevicesRequest: () => set({ devicesRequest: null }),
   openStoreAsk: (id) => set({ overlay: "settings", settingsTab: "skills", storeAskRequested: id }),
   clearStoreAsk: () => set({ storeAskRequested: null }),
+  requestProfile: (profileRequested) => set({ profileRequested }),
   markSwitched: (deviceId) => set((state) => (state.switchedDevices.includes(deviceId) ? state : { switchedDevices: [...state.switchedDevices, deviceId] })),
   clearSwitched: (deviceId) => set((state) => (state.switchedDevices.includes(deviceId) ? { switchedDevices: state.switchedDevices.filter((id) => id !== deviceId) } : state)),
   toggleDeviceOpen: (deviceId) => set((state) => ({ devicesOpen: state.devicesOpen.includes(deviceId) ? state.devicesOpen.filter((id) => id !== deviceId) : [...state.devicesOpen, deviceId] })),

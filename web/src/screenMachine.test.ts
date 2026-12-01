@@ -144,6 +144,8 @@ describe("a screen another computer's window shows of this one", () => {
     expect(fresh.machineName(told, "pc", t)).toBe("window");
     // Another machine keeps its own name.
     expect(fresh.machineName(pc, "box", t)).toBe("build-box");
+    // The operator sits at the showing window's computer, so a login the core keeps is fixed on this one, by name.
+    expect(fresh.coreMachineAway(pc, t)).toBe("window");
     stop();
   });
 });

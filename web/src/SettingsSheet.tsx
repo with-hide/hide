@@ -30,6 +30,7 @@ import { UsageTab } from "./settings/UsageTab";
 import { NotificationsTab } from "./settings/NotificationsTab";
 import { ShortcutsTab } from "./settings/ShortcutsTab";
 import { PrivacyTab } from "./settings/PrivacyTab";
+import { SettingsCopyButton } from "./settings/SettingsCopy";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { ProjectSettingsSheet } from "./ProjectSettingsSheet";
@@ -122,6 +123,15 @@ function SettingsSheet({ actions }: { actions: Actions }) {
                   </Hint>
                 ) : null}
               </div>
+              {/* On another computer's screen: copy this window's computer's settings there, once (mission-121). */}
+              <SettingsCopyButton
+                actions={actions}
+                server={ownName}
+                onOpenProfile={(agent, name) => {
+                  useUiStore.getState().requestProfile({ agent, name });
+                  setTab("agents");
+                }}
+              />
               <Hint label={t("settings.close")} shortcut="Esc">
                 <Button variant="ghost" size="icon-sm" aria-label={t("settings.close")} onClick={close} data-settings-close="true">
                   <XIcon />
