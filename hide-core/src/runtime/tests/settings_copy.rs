@@ -257,7 +257,14 @@ fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
             purpose: "review".to_owned(),
         }];
         listed(&mut mac, vec![profile("work", &[])]);
-        kit_agents(&mut mac, &[("codex", true, true), ("pi", true, true)]);
+        kit_agents(
+            &mut mac,
+            &[
+                ("codex", true, true),
+                ("opencode", true, false),
+                ("pi", true, true),
+            ],
+        );
     }
     let (closes_instruction, rail_counts) = {
         let mac = pair.mac.runtime.lock().unwrap();
@@ -271,7 +278,14 @@ fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
         let mut work = profile("work", &[]);
         work.id = "mini-work".to_owned();
         listed(&mut mini, vec![work]);
-        kit_agents(&mut mini, &[("codex", true, false), ("pi", false, false)]);
+        kit_agents(
+            &mut mini,
+            &[
+                ("codex", true, false),
+                ("opencode", true, true),
+                ("pi", false, false),
+            ],
+        );
     }
 
     let offered = previewed(&pair, &announced);
@@ -317,11 +331,12 @@ fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
         ui.conductor_settings.candidates[0].profile,
         Some(hide_agent_adapter::ProfileId("mini-work".to_owned()))
     );
-    // Codex is switched on through the Mac mini's kit, which finishes it;
-    // pi is not installed here, so nothing is asked of it.
+    // Codex is switched on and OpenCode off through the Mac mini's kit,
+    // which finishes them; pi is not installed here, so nothing is asked of it.
     let pending = mini.local_kit_pending.as_ref().unwrap();
     assert!(pending.agent_on.contains("codex"));
-    assert!(!pending.agent_on.contains("pi"));
+    assert!(pending.agent_off.contains("opencode"));
+    assert!(!pending.agent_on.contains("pi") && !pending.agent_off.contains("pi"));
 }
 
 /// Labs is written only where Desk runs: a machine without Desk fails the
