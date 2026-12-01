@@ -1298,7 +1298,10 @@ impl From<hide_desk::permission::Step> for DeskStepKind {
 pub enum DeskTurnLine {
     /// A tool call in the shape a session's thread keeps it: an ACP
     /// `tool_call` update with every update of it merged in, cut to what a
-    /// line shows (`crate::desk::kept_call`).
+    /// line shows (`crate::desk::kept_call`). Or where the agent's
+    /// background work started or ended, as its own record says it: the
+    /// session reader's `bg:<task>` update, which no ACP stream carries
+    /// (`crate::desk::kept_background`).
     Tool { at: usize, call: serde_json::Value },
     /// A thought the agent showed, its pieces joined and cut at
     /// `crate::desk::MAX_THOUGHT_BYTES`.

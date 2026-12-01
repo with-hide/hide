@@ -5,7 +5,7 @@
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
 import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
-import { chipMention, handedSession, letterKindOf, threadLines, type AcpSessionUpdate } from "../../desk";
+import { chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
 import type { DeskCompaction } from "../../snapshot";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
@@ -71,12 +71,32 @@ function placedIds(sources: readonly DeskTurnSource[]): Set<number> {
   return ids;
 }
 
+/** Each call line of Desk's turns as the thread rule reads it. */
+type ReadCalls = ReadonlyMap<DeskTurnLine, ThreadLine>;
+
+/**
+ * Every call line of Desk's turns, in the order they came, read together by the one thread rule (`threadLines`), so
+ * where background work ended joins where it started, the command and how long it ran, whichever turn started it, as a
+ * session's conversation joins them over every page it holds. A start draws nothing.
+ */
+function readCalls(sources: readonly DeskTurnSource[]): ReadCalls {
+  const calls = sources.flatMap((source) => source.lines.filter((line): line is Extract<DeskTurnLine, { kind: "tool" }> => line.kind === "tool"));
+  const read = threadLines(calls.map((line) => line.call as unknown as AcpSessionUpdate), {}, undefined, calls.map((_, index) => String(index)));
+  const byPlace = new Map(calls.map((line, index) => [lineIdOf(String(index)), line]));
+  const lines = new Map<DeskTurnLine, ThreadLine>();
+  for (const line of read) {
+    const call = "at" in line ? byPlace.get(line.at) : undefined;
+    if (call) lines.set(call, line);
+  }
+  return lines;
+}
+
 /**
  * A turn's words and lines as lines of the rule, cut into segments wherever one of Desk's own items that the rule does
  * not draw (an approval card, a notice) came: words between two `at`s are one piece, a call is its thread line, a
  * session Desk started a part, a letter it sent a letter.
  */
-function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>, items: DeskRowItems): (ThreadLine[] | DeskItem)[] {
+function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>, items: DeskRowItems, calls: ReadCalls): (ThreadLine[] | DeskItem)[] {
   const bytes = encoder.encode(source.text);
   const pieces: (ThreadLine[] | DeskItem)[] = [];
   let segment: ThreadLine[] = [];
@@ -91,7 +111,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
     words(line.at);
     switch (line.kind) {
       case "tool": {
-        const [read] = threadLines([line.call as unknown as AcpSessionUpdate]);
+        const read = calls.get(line);
         if (!read) return;
         // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
         const id = `${source.key}~${read.id}`;
@@ -145,11 +165,13 @@ export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
     sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, live: false, stopped: item.state === "stopped" && !failed, compaction: item.compaction ?? null });
   });
-  const placed = placedIds([...sources.values(), ...(live ? [live] : [])]);
+  const turns = [...sources.values(), ...(live ? [live] : [])];
+  const placed = placedIds(turns);
+  const calls = readCalls(turns);
   const partItems: DeskRowItems = new WeakMap();
   const rows: DeskRow[] = [];
   const turn = (source: DeskTurnSource, foot: boolean) => {
-    const pieces = turnPieces(source, byId, partItems);
+    const pieces = turnPieces(source, byId, partItems, calls);
     if (foot && !Array.isArray(pieces.at(-1))) pieces.push([]);
     const start = rows.length;
     let firstRun: string | null = null;

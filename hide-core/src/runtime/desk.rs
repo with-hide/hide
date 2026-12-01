@@ -19,6 +19,7 @@ pub(super) mod jobs;
 mod lists;
 mod named;
 mod opens;
+mod record;
 pub(super) mod thread_cards;
 pub(super) mod views;
 mod worker;
@@ -63,6 +64,12 @@ pub(super) struct Desk {
     host: Host,
     /// The turn under way: its tag and the reply written so far.
     turn: Option<Turn>,
+    /// The last turns that ended, as many as a mark of the agent's record
+    /// may belong to (`record::TURNS`), each by its tag, the reply it left,
+    /// if any, and when each piece of its words began: a read taken as one
+    /// closed, or the next turn's read after the agent rested, may still
+    /// bring where its background work ended (`record.rs`); never stored.
+    ended: std::collections::VecDeque<Ended>,
     next_tag: u64,
     approvals: Vec<Approval>,
     /// The operator's last refusal in the turn under way, told to the agent
@@ -171,6 +178,14 @@ struct Host {
     detail: Option<String>,
     /// A session is open in the Desk process.
     open: bool,
+}
+
+/// The last turn that ended, for a read of the agent's record that lands
+/// after it (`Desk::ended`).
+struct Ended {
+    tag: u64,
+    reply: Option<u64>,
+    words: std::collections::VecDeque<(u64, usize)>,
 }
 
 struct Turn {
@@ -958,7 +973,7 @@ impl Runtime {
                 format!("{quoted}{sent}")
             }
         };
-        let node = (!files.is_empty()).then(|| self.own_node());
+        let node = self.own_node();
         let carried = (!self.desk.host.open)
             .then(|| self.desk.stored.conversation.carried())
             .flatten();
@@ -1455,6 +1470,14 @@ impl Runtime {
         let Some(turn) = self.desk.turn.take() else {
             return;
         };
+        if self.desk.ended.len() == record::TURNS {
+            self.desk.ended.pop_front();
+        }
+        self.desk.ended.push_back(Ended {
+            tag: turn.tag,
+            reply: None,
+            words: turn.lines.word_starts(),
+        });
         let finished_command = state == DeskReplyState::Done
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
@@ -1466,6 +1489,9 @@ impl Runtime {
             || turn.lines.worked()
         {
             let id = self.desk.stored.conversation.next_id();
+            if let Some(ended) = self.desk.ended.back_mut() {
+                ended.reply = Some(id);
+            }
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
             let text = turn.answer.text().to_owned();
             let mentions = session_chips(&turn.answer);
@@ -1672,6 +1698,11 @@ impl Runtime {
                 if turn.cut {
                     return false;
                 }
+                turn.lines.words(
+                    crate::links::now_ms(),
+                    turn.answer.settled(),
+                    text.starts_with('\n'),
+                );
                 let room = MAX_REPLY_BYTES.saturating_sub(turn.answer.written());
                 if text.len() > room {
                     let mut end = room;
@@ -1707,6 +1738,29 @@ impl Runtime {
                 }
                 self.compose_desk_live();
                 return true;
+            }
+            Report::Background { tag, line } => {
+                if let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) {
+                    if !turn.lines.background(line, turn.answer.settled()) {
+                        return false;
+                    }
+                    self.compose_desk_live();
+                    return true;
+                }
+                // A read that lands after the turn closed goes to the reply it left.
+                let Some((reply, words)) = self
+                    .desk
+                    .ended
+                    .iter()
+                    .find(|ended| ended.tag == tag)
+                    .and_then(|ended| Some((ended.reply?, ended.words.clone())))
+                else {
+                    return false;
+                };
+                if !self.desk.stored.conversation.background(reply, words, line) {
+                    return false;
+                }
+                self.save_desk();
             }
             Report::Thought { tag, text } => {
                 let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
@@ -2969,6 +3023,63 @@ mod tests {
             tag,
             text: text.into(),
         });
+    }
+
+    /// Claude Code wakes on its own when background work ends while Desk's
+    /// agent rests, and Desk shows nothing of it (seen in a real Desk turn,
+    /// mission-115 desk-bg-end); the next turn's read of the record brings
+    /// the end once that turn closed, and it lands at the end of the reply
+    /// the turn it was written in left; one for a turn Desk no longer
+    /// remembers lands nowhere.
+    #[test]
+    fn an_end_written_while_the_agent_rested_lands_in_the_reply_before_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, one) = talking(root.path());
+        said(&mut runtime, one, "started");
+        runtime.desk_report(Report::TurnEnded {
+            tag: one,
+            outcome: TurnOutcome::Done,
+        });
+        event(&mut runtime, "desk_send", json!({"text": "did it end?"}));
+        let two = sent(&received).tag;
+        said(&mut runtime, two, "Yes.");
+        runtime.desk_report(Report::TurnEnded {
+            tag: two,
+            outcome: TurnOutcome::Done,
+        });
+        let end = |task: &str| {
+            crate::desk::kept_background(&json!({"sessionUpdate": "tool_call",
+                "toolCallId": format!("bg:{task}"), "title": "", "status": "completed",
+                "_meta": {"hide": {"at_ms": crate::links::now_ms(),
+                    "background_end": {"result": "ended", "kind": "command"}}}}))
+            .unwrap()
+        };
+        runtime.desk_report(Report::Background {
+            tag: one,
+            line: end("b1"),
+        });
+        runtime.desk_report(Report::Background {
+            tag: two + 1,
+            line: end("b2"),
+        });
+        let replies: Vec<Vec<(usize, String)>> = items(&runtime)
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::Reply { lines, .. } => Some(
+                    lines
+                        .iter()
+                        .filter_map(|line| match line {
+                            crate::model::DeskTurnLine::Tool { at, call } => {
+                                Some((*at, call["toolCallId"].as_str()?.to_owned()))
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies, [vec![(7, "bg:b1".to_owned())], vec![]]);
     }
 
     #[test]
