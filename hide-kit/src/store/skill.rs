@@ -220,8 +220,13 @@ impl Applier for SkillApplier {
         Ok(())
     }
 
+    /// A skill from a repository goes by its source, which the other
+    /// machine fetches with its own git; any other skill goes by its files.
     fn export(&self, ctx: &Ctx<'_>, item: &StoreItem) -> Result<Carried, StoreRefusal> {
         use base64::Engine;
+        if matches!(item.source, Source::Git { .. }) {
+            return Ok(Carried::Repository);
+        }
         let root = ctx.item_files(&item.id);
         let files = walk(&root)?
             .files

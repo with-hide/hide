@@ -1143,6 +1143,158 @@ fn a_copy_carries_each_skill_with_its_files_to_another_machines_store_once() {
 mod mcp;
 
 #[test]
+fn a_repository_skill_is_carried_by_its_source_and_fetched_with_the_other_machines_git() {
+    let here = every_agent();
+    let (repo, url) = repository(&here);
+    let commit = git(&here, &repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    install(
+        &here,
+        SourceSpec::Git { url: url.clone() },
+        &["archify"],
+    );
+    let folder = here.root.join("mine/writer");
+    write(&folder.join("SKILL.md"), &skill_md("writer", "Write."));
+    install(
+        &here,
+        SourceSpec::Folder {
+            path: folder.display().to_string(),
+        },
+        &["writer"],
+    );
+    let mine = store(&here, Vec::new());
+
+    let export = crate::export_store(&here.target);
+    assert_eq!(export.refused, None);
+    let archify = export
+        .items
+        .iter()
+        .find(|item| item.name == "archify")
+        .unwrap();
+    assert_eq!(archify.content, Carried::Repository, "no file of it crosses");
+
+    // A repository the other machine's git cannot read fails that skill
+    // alone, with the store's own reason, and the folder skill still lands.
+    let there = every_agent();
+    let mut unreadable = archify.clone();
+    let Source::Git { url: address, .. } = &mut unreadable.source else {
+        unreachable!()
+    };
+    *address = url.replace("upstream", "nowhere");
+    let writer = export
+        .items
+        .iter()
+        .find(|item| item.name == "writer")
+        .unwrap();
+    let report = crate::apply_store(
+        &there.target,
+        vec![
+            StoreChange::Receive {
+                item: Box::new(unreadable),
+            },
+            StoreChange::Receive {
+                item: Box::new(writer.clone()),
+            },
+        ],
+    );
+    assert_eq!(
+        report.outcomes[0].refused.as_ref().map(|refusal| refusal.cause),
+        Some(StoreRefusalCause::NoAccess)
+    );
+    assert_eq!(report.outcomes[1].refused, None);
+    assert!(report.items.iter().any(|item| item.id == "skill:writer"));
+    assert!(!report.items.iter().any(|item| item.id == "skill:archify"));
+
+    // Readable, it lands at the same commit, keeps its repository as its
+    // source so it updates from there, and reads as the same skill.
+    let report = store(
+        &there,
+        vec![StoreChange::Receive {
+            item: Box::new(archify.clone()),
+        }],
+    );
+    let row = |report: &StoreReport| {
+        report
+            .items
+            .iter()
+            .find(|item| item.id == "skill:archify")
+            .cloned()
+            .unwrap()
+    };
+    let theirs = row(&report);
+    assert!(
+        matches!(&theirs.source, Source::Git { url: address, commit: at, .. }
+            if *address == url && *at == commit),
+        "{:?}",
+        theirs.source
+    );
+    assert_eq!(theirs.digest, row(&mine).digest);
+    for skills in &folders(&there)[..2] {
+        assert_eq!(
+            std::fs::read_to_string(skills.join("archify/SKILL.md")).unwrap(),
+            skill_md("archify", "Draw it.")
+        );
+    }
+    let staging = there.home().join(".hide/store/staging");
+    assert_eq!(
+        std::fs::read_dir(&staging)
+            .map(|entries| entries.count())
+            .unwrap_or(0),
+        0,
+        "the fetch goes with its pass"
+    );
+}
+
+#[test]
+fn a_skill_past_what_one_copy_carries_is_left_out_alone_as_too_large() {
+    // No agent, so the large skill is written once into the store alone.
+    let here = Fixture::new();
+    let large = here.root.join("mine/large");
+    write(&large.join("SKILL.md"), &skill_md("large", "Big."));
+    // Base64 makes a third more of it, past the 30 MiB one copy carries.
+    let bytes = vec![b'x'; usize::try_from(crate::store::COPY_BYTE_LIMIT * 3 / 4 + 1024).unwrap()];
+    std::fs::write(large.join("data.bin"), bytes).unwrap();
+    let small = here.root.join("mine/small");
+    write(&small.join("SKILL.md"), &skill_md("small", "Small."));
+    for (folder, name) in [(&large, "large"), (&small, "small")] {
+        install(
+            &here,
+            SourceSpec::Folder {
+                path: folder.display().to_string(),
+            },
+            &[name],
+        );
+    }
+
+    let export = crate::export_store(&here.target);
+    assert_eq!(export.refused, None);
+    let names: Vec<&str> = export.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, ["small"]);
+    assert_eq!(export.left_out.len(), 1);
+    assert_eq!(export.left_out[0].name, "large");
+    assert_eq!(export.left_out[0].refusal.cause, StoreRefusalCause::TooLarge);
+    assert!(serde_json::to_vec(&export).unwrap().len() as u64 <= crate::store::COPY_BYTE_LIMIT);
+}
+
+#[test]
+fn a_copy_carries_no_credential_a_repository_address_held() {
+    let here = every_agent();
+    let (_, url) = repository(&here);
+    install(&here, SourceSpec::Git { url }, &["notes"]);
+    let path = crate::layout::store_dir(here.home()).join("store.json");
+    let kept = std::fs::read_to_string(&path).unwrap();
+    let mut record: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    record["items"][0]["source"]["url"] =
+        "https://someone:ghp_t0ken-in-url@example.com/owner/skills.git".into();
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let export = crate::export_store(&here.target);
+    let bytes = serde_json::to_string(&export).unwrap();
+    assert!(!bytes.contains("ghp_t0ken-in-url"), "{bytes}");
+    assert!(!bytes.contains("someone"), "{bytes}");
+    assert!(bytes.contains("https://example.com/owner/skills.git"), "{bytes}");
+}
+
+#[test]
 fn a_take_over_refuses_skill_content_or_executable_changes_until_confirmed_again() {
     use crate::store::AdoptConfirmation;
     for permission_only in [false, true] {
