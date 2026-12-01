@@ -227,7 +227,7 @@ fn an_idle_holder_does_not_wake_attached_or_not() {
     drop(watch);
     quiet(holder.process.pid);
     let alone = watched(holder.process.pid);
-    eprintln!("the idle holder ran {attached} attached and {alone} alone over {WATCHED:?} each");
+    println!("the idle holder ran {attached} attached and {alone} alone over {WATCHED:?} each");
     assert_eq!(attached, 0, "the holder woke while attached and idle");
     assert_eq!(alone, 0, "the holder woke while idle with nothing attached");
     assert!(holder.process.is_running());

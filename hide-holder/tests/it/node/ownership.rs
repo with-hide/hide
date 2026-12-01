@@ -111,7 +111,7 @@ impl Drop for DelayedStart {
         let drained = record::lock(&layout::pane_owner_lock(&self.state), HANG_LIMIT);
         if !matches!(drained, Ok(Some(_))) {
             if thread::panicking() {
-                eprintln!("the delayed node worker did not drain: {drained:?}");
+                println!("the delayed node worker did not drain: {drained:?}");
             } else {
                 panic!("the delayed node worker did not drain: {drained:?}");
             }

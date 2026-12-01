@@ -239,6 +239,10 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
 /// The helper's mode (`console_input.rs`): attached to the console `pid`
 /// runs in, it answers on its standard streams until its input ends.
 #[cfg(windows)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the helper answers on its standard streams, and the writes' results are ignored, so a stderr that cannot be written loses the line and never unwinds it"
+)]
 fn console_input_helper(pid: Option<std::ffi::OsString>) -> ExitCode {
     let Some(pid) = pid.and_then(|pid| pid.to_str()?.parse::<u32>().ok()) else {
         let _ = writeln!(std::io::stderr(), "--console-input needs a process id");
@@ -289,6 +293,10 @@ fn answer_for_itself() -> Option<Answering> {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a holder started by hand has no report pipe and says so on its standard error, whose writes' results are ignored or handled by the report that writes to it"
+)]
 fn main() -> ExitCode {
     let begun = std::time::Instant::now();
     #[cfg(windows)]
