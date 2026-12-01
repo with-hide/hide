@@ -225,7 +225,8 @@ it("copies the store as one row, names each item that did not arrive, and opens 
   expect(view.events.at(-1)).toMatchObject({ kind: "settings_copy_apply", payload: { items: ["appearance", "mission", "labs", "skills", "agents", "profiles"] } });
   const ended = (skills: SettingsCopy["rows"][number]): SettingsCopy => ({ ...withStore, state: "applied", rows: withStore.rows.map((one) => (one.item === "skills" ? skills : { ...one, outcome: one.same ? null : "copied" })) });
   await view.copy({ ...ended({ item: "skills", same: false, outcome: "failed", not_copied: [{ kind: "skill", name: "archify", cause: "no_access" }] }), follow_ups: [{ kind: "mcp_key", server: "github", key: "GITHUB_TOKEN" }] });
-  expect(view.q("[data-settings-copy-failed-why='skills']")?.textContent).toBe("archify · 읽을 수 없어요. 비공개일 수 있어요");
+  // Each item that did not arrive on its own line, then what of the store did.
+  expect([...view.q("[data-settings-copy-failed-why='skills']")!.children].map((line) => line.textContent)).toEqual(["archify · 읽을 수 없어요. 비공개일 수 있어요", "나머지도 복사했어요 · 스킬 1개 · MCP 1개"]);
   expect(view.q("[data-settings-copy-todo='mcp_key']")?.textContent).toContain("MCP github 키 비어 있음GITHUB_TOKEN");
   await view.copy(ended({ item: "skills", same: false, outcome: "failed", failure: "connection_ended" }));
   expect(view.q("[data-settings-copy-failed-why='skills']")?.textContent).toBe("Mac mini에 연결이 끊겨서 못 했어요");

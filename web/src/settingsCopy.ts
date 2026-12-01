@@ -140,14 +140,26 @@ export function followUpLines(
 }
 
 /**
- * Why a chosen item failed, in its result line: for `skills`, each item that
- * did not arrive with the store's own reason ("foo · 저장소를 읽지 못했어요"), or a
- * connection that ended; anything else the one line every failed item has.
+ * Why a chosen item failed, one line each: for `skills`, each item that did
+ * not arrive with the store's own reason ("foo · 저장소를 읽지 못했어요") and then
+ * what of the store did arrive, or a connection that ended; anything else
+ * the one line every failed item has.
  */
-export function failedWords(row: SettingsCopyRow, server: string, t: Translate): string {
-  if (row.failure === "connection_ended") return t("settingsCopy.connectionEnded", { machine: server });
-  if (row.not_copied && row.not_copied.length > 0) return nameList(row.not_copied.map((item) => `${item.name} · ${refusalText(item.cause, t)}`), t);
-  return t("settingsCopy.itemFailed");
+export function failedWords(row: SettingsCopyRow, from: CopiedSettings | null, server: string, t: Translate): string[] {
+  if (row.failure === "connection_ended") return [t("settingsCopy.connectionEnded", { machine: server })];
+  const missing = row.not_copied ?? [];
+  if (missing.length === 0) return [t("settingsCopy.itemFailed")];
+  const arrived = (from?.skills ?? []).filter((item) => !missing.some((left) => left.kind === item.kind && left.name === item.name));
+  const rest = storeCounts(arrived, t);
+  return [...missing.map((item) => `${item.name} · ${refusalText(item.cause, t)}`), ...(rest ? [t("settingsCopy.skills.rest", { counts: rest })] : [])];
+}
+
+/** How many skills and MCP servers `items` holds ("스킬 12개 · MCP 3개"), or null for none. */
+function storeCounts(items: readonly { kind: "skill" | "mcp" }[], t: Translate): string | null {
+  const skills = items.filter((row) => row.kind === "skill").length;
+  const mcps = items.length - skills;
+  const counts = [skills > 0 ? t("settingsCopy.skills.skills", { count: skills }) : null, mcps > 0 ? t("settingsCopy.skills.mcps", { count: mcps }) : null].filter(Boolean);
+  return counts.length === 0 ? null : counts.join(" · ");
 }
 
 /** An item's name in the preview and the result. */
@@ -224,13 +236,8 @@ export function rowWords(item: SettingsCopyItem, from: CopiedSettings, t: Transl
       return `${t("issueSettings.closesInstruction")} · ${on(from.issue_link?.closes_instruction ?? false)}`;
     case "labs":
       return `Desk · ${on(from.labs?.desk ?? false)}`;
-    case "skills": {
-      const items = from.skills ?? [];
-      const skills = items.filter((row) => row.kind === "skill").length;
-      const mcps = items.length - skills;
-      const counts = [skills > 0 ? t("settingsCopy.skills.skills", { count: skills }) : null, mcps > 0 ? t("settingsCopy.skills.mcps", { count: mcps }) : null].filter(Boolean);
-      return counts.length === 0 ? t("settingsCopy.none") : counts.join(" · ");
-    }
+    case "skills":
+      return storeCounts(from.skills ?? [], t) ?? t("settingsCopy.none");
     case "agents": {
       const turnedOn = (from.agents ?? []).filter((row) => row.on).map((row) => agentProductName(row.agent));
       return turnedOn.length === 0 ? t("settingsCopy.agents.noneOn") : t("settingsCopy.agents.on", { agents: nameList(turnedOn, t) });

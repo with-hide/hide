@@ -226,8 +226,10 @@ function CopyResult({ copy, server, actions, onClose, onOpenFollowUp }: { copy: 
             <div key={item} className="flex items-center gap-sm" data-settings-copy-failed-item={item}>
               <span className="flex min-w-0 flex-1 flex-col gap-xxs">
                 <Status tone="error">{itemLabel(item, t)}</Status>
-                <span className="break-keep pl-lg text-caption text-muted-foreground" data-settings-copy-failed-why={item}>
-                  {failedWords(copy.rows.find((row) => row.item === item)!, server, t)}
+                <span className="flex flex-col break-keep pl-lg text-caption text-muted-foreground" data-settings-copy-failed-why={item}>
+                  {failedWords(copy.rows.find((row) => row.item === item)!, copy.from, server, t).map((line) => (
+                    <span key={line}>{line}</span>
+                  ))}
                 </span>
               </span>
               <Button variant="secondary" size="sm" disabled={applying} onClick={() => actions.applySettingsCopy([item])} data-settings-copy-retry={item}>
