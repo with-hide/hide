@@ -242,7 +242,7 @@ impl Patience {
 /// first what the terminal may no longer hold as read is let go, then each
 /// pane whose stopped turn rests is read off the lock, at most `budget` of
 /// them this pass. Returns the engine calls made.
-fn leftovers(owner: &Mutex<Runtime>, stop: &AtomicBool, budget: usize) -> usize {
+pub(crate) fn leftovers(owner: &Mutex<Runtime>, stop: &AtomicBool, budget: usize) -> usize {
     let Some(due) = owner.lock().ok().map(|mut guard| {
         guard.follow_leftovers();
         guard.leftover_reads_due()
@@ -764,6 +764,9 @@ impl Doorbell {
         stop: &AtomicBool,
         now: u64,
     ) {
+        // The strips over the conversation boxes owe nothing to the letters:
+        // read before a pass that ends early on its ledger.
+        let strips = leftovers(owner, stop, WORK_PER_PASS);
         let Some(ledger) = owner
             .lock()
             .ok()
@@ -823,7 +826,7 @@ impl Doorbell {
                 || answers.iter().any(|work| work.conductor.pane_id == pane)
                 || line_drafts.iter().any(|actor| actor.pane_id == pane)
         });
-        let mut count = asked;
+        let mut count = asked + strips;
         // A draft that holds the operator's line is read as a letter's is,
         // and the next pass sends the line once it reads empty.
         for actor in &line_drafts {
@@ -833,7 +836,6 @@ impl Doorbell {
             let release = self.composer.release(owner, actor, now);
             count += usize::from(release.read);
         }
-        count += leftovers(owner, stop, WORK_PER_PASS.saturating_sub(count));
         // Whether each pane read for its draft this pass showed no composer.
         let mut drafts = HashMap::<String, bool>::new();
         for &letter in &pending {

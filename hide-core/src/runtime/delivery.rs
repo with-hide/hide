@@ -1576,16 +1576,39 @@ impl Runtime {
             return None;
         }
         let episode = observation.input_generation;
-        let read = self
-            .composer_read(observation, observation.last_input_at_unix_ms)
-            .and_then(
-                |read| match self.composer_check(read.agent, &read.version) {
-                    Some(check) if check.passed => Ok(read),
-                    Some(_) => Err("version_unconfirmed"),
-                    None => Err("version_unchecked"),
-                },
-            );
+        let read = self.trusted_composer_read(observation, observation.last_input_at_unix_ms);
         Some((episode, read))
+    }
+
+    /// The composer read of `observation`'s pane where Hide trusts it: its
+    /// agent declares a composer, and its version, this machine's or the
+    /// device's, passed its check (a screen read empty when the composer was
+    /// known to be). The one answer every reader of a terminal's input asks:
+    /// letters before they release a draft, and a send before it types
+    /// (`Runtime::composer_trusted`).
+    fn trusted_composer_read(
+        &self,
+        observation: &Observation,
+        input_at_unix_ms: u64,
+    ) -> Result<crate::delivery::composer::Read, &'static str> {
+        let read = self.composer_read(observation, input_at_unix_ms)?;
+        match self.composer_check(read.agent, &read.version) {
+            Some(check) if check.passed => Ok(read),
+            Some(_) => Err("version_unconfirmed"),
+            None => Err("version_unchecked"),
+        }
+    }
+
+    /// Whether `pane`'s composer is read as its declaration says, by the
+    /// answer letters ask ([`Self::trusted_composer_read`]): the agent's
+    /// kind, or why it is not read.
+    pub(crate) fn composer_trusted(&self, pane: &str) -> Result<String, &'static str> {
+        let observation = self
+            .delivery_observations
+            .get(pane)
+            .ok_or("pane_unobserved")?;
+        self.trusted_composer_read(observation, observation.last_input_at_unix_ms)
+            .map(|_| observation.actor.kind.clone())
     }
 
     /// The doorbell read `actor`'s composer for the draft that the input at
@@ -6781,7 +6804,7 @@ pub(crate) mod tests {
     }
 
     /// The hook diagnosis of a machine whose Claude Code is `version`.
-    fn claude_at(version: &str) -> hide_agent_hooks::Diagnosis {
+    pub(crate) fn claude_at(version: &str) -> hide_agent_hooks::Diagnosis {
         use hide_agent_hooks::{
             AgentRuntime, Diagnosis, HOOK_ENTRY_VERSION, HookStatus, MemoryCompatibility,
             RuntimeDiagnosis,
@@ -6802,6 +6825,14 @@ pub(crate) mod tests {
             last_report_failure: None,
             records_error: None,
         }
+    }
+
+    /// This machine's Claude Code at `version`, whose composer check passed:
+    /// Hide reads its panes' terminal input (`Runtime::composer_trusted`).
+    pub(crate) fn trust_claude(runtime: &mut Runtime, version: &str) {
+        runtime.hook_diagnosis = Some(claude_at(version));
+        let agent = hide_agent_adapter::adapter("claude").unwrap().id;
+        runtime.record_composer_check(agent, version, None, unix_milliseconds());
     }
 
     /// A Claude Code pane on `device` whose composer may hold a draft: a key
@@ -6832,7 +6863,8 @@ pub(crate) mod tests {
     /// (`ingest_device_hook_diagnosis`): never this machine's, and never
     /// another device's. Without a version the draft such a pane may hold is
     /// never read, so a letter for it waits out its 60 minutes
-    /// (docs/delivery.md, Catching an agent's screen change).
+    /// (docs/delivery.md, Catching an agent's screen change), for a letter
+    /// and for a send's read of the terminal's input alike.
     #[test]
     fn a_device_pane_is_read_by_the_version_its_own_machine_reported() {
         let root = tempfile::tempdir().unwrap();
@@ -6859,15 +6891,29 @@ pub(crate) mod tests {
         // The device's own: known, then checked on a screen that read empty.
         assert!(runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.319")));
         assert_eq!(due(&runtime), Some(Err("version_unchecked")));
+        // A send to the device's pane reads its terminal input first only
+        // from here on, by the same answer (words-back).
+        assert_eq!(
+            runtime.composer_trusted(&actor.pane_id),
+            Err("version_unchecked")
+        );
         let agent = hide_agent_adapter::adapter("claude").unwrap().id;
         runtime.record_composer_check(agent, "2.1.319", None, now);
         assert_eq!(due(&runtime), Some(Ok("2.1.319".to_owned())));
+        assert_eq!(
+            runtime.composer_trusted(&actor.pane_id),
+            Ok("claude".to_owned())
+        );
 
         // The same answer read again is no change, and an update is a new
         // version to check.
         assert!(!runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.319")));
         assert!(runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.320")));
         assert_eq!(due(&runtime), Some(Err("version_unchecked")));
+        assert_eq!(
+            runtime.composer_trusted(&actor.pane_id),
+            Err("version_unchecked")
+        );
     }
 
     /// What a device reported is kept only for a registered device and goes

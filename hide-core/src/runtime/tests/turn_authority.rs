@@ -726,14 +726,17 @@ fn a_stop_the_screen_refused_at_rest_ends_the_turn_the_row_showed_working() {
     );
 }
 
-/// One more sync pass over `witnesses` at the engine's state `seq`.
 /// mission-115 words-back: Claude Code gives a stopped turn's words back to
-/// its terminal input. A turn stopped by a key that rests is read once for
-/// what that input holds, which the strip shows; a key typed into the pane
-/// lets the strip go without another read for the same stop, and a turn
-/// that finished is not read at all (`runtime/leftover.rs`).
+/// its terminal input. The doorbell's step reads a turn stopped by a key
+/// that rests, off the lock and once per stop, for what that input holds,
+/// which the strip shows; only for an agent version whose composer check
+/// passed, as letters read it; a key typed into the pane lets the strip go
+/// without another read for the same stop, and a turn that finished is not
+/// read at all (`runtime/leftover.rs`).
 #[test]
 fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go() {
+    const TYPED: &str =
+        include_str!("../../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
     let stopped = Witnesses {
         kind: "claude",
         engine_status: "idle",
@@ -741,35 +744,46 @@ fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go
         session: &[Read::Interrupted],
     };
     let (mut runtime, _) = synced(&stopped);
-    let due = runtime.leftover_reads_due();
+    let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+        "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+            text: TYPED.to_owned(),
+            truncated: false,
+        }),
+        other => panic!("only a screen read, got {other}"),
+    });
+    crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+    let owner = std::sync::Mutex::new(runtime);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let step = || crate::delivery::doorbell::leftovers(&owner, &stop, 8);
+
+    assert_eq!(step(), 0, "a version not seen read empty is not read");
+    assert!(fake.calls_of("read_screen").is_empty());
+    crate::runtime::delivery::tests::trust_claude(&mut owner.lock().unwrap(), "2.1.0");
+    assert_eq!(step(), 1);
     assert_eq!(
-        due.iter()
-            .map(|due| due.pane_id.as_str())
-            .collect::<Vec<_>>(),
-        [PANE]
-    );
-    runtime.note_leftover_read(&due[0], Ok(Some("로그인 버그 고쳐줘".to_owned())));
-    assert_eq!(
-        runtime.leftover_snapshot(PANE),
+        owner.lock().unwrap().leftover_snapshot(PANE),
         Some(crate::model::ThreadLeftover {
-            text: "로그인 버그 고쳐줘".to_owned(),
+            text: "hello 안녕하세요".to_owned(),
             refused: false,
         })
     );
-    runtime.follow_leftovers();
+    assert_eq!(step(), 0, "read once per stop");
     assert!(
-        runtime.leftover_reads_due().is_empty(),
-        "read once per stop"
+        owner.lock().unwrap().leftover_snapshot(PANE).is_some(),
+        "nothing moved"
     );
-    assert!(runtime.leftover_snapshot(PANE).is_some(), "nothing moved");
 
-    runtime.note_delivery_key_at(PANE, unix_milliseconds());
-    runtime.follow_leftovers();
-    assert_eq!(runtime.leftover_snapshot(PANE), None, "a key lets it go");
-    assert!(
-        runtime.leftover_reads_due().is_empty(),
-        "and the same stop is not read again"
+    owner
+        .lock()
+        .unwrap()
+        .note_delivery_key_at(PANE, unix_milliseconds());
+    assert_eq!(step(), 0, "the same stop is not read again");
+    assert_eq!(
+        owner.lock().unwrap().leftover_snapshot(PANE),
+        None,
+        "a key lets it go"
     );
+    assert_eq!(fake.calls_of("read_screen").len(), 1);
 
     let finished = Witnesses {
         kind: "claude",
@@ -777,7 +791,8 @@ fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go
         hook: Some(HookTurn::Done),
         session: &[Read::Finished],
     };
-    let (runtime, _) = synced(&finished);
+    let (mut runtime, _) = synced(&finished);
+    crate::runtime::delivery::tests::trust_claude(&mut runtime, "2.1.0");
     assert!(runtime.leftover_reads_due().is_empty(), "a finished turn");
 }
 
@@ -807,6 +822,7 @@ fn a_send_refused_for_words_left_shows_them_until_the_agents_state_moves() {
     assert_eq!(runtime.leftover_snapshot(PANE), None);
 }
 
+/// One more sync pass over `witnesses` at the engine's state `seq`.
 fn ingest_at(runtime: &mut Runtime, witnesses: &Witnesses, seq: u64, unrecorded: bool) {
     let (payload, overlay) = sync_inputs_at(witnesses, seq, unrecorded);
     let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));

@@ -804,7 +804,7 @@ impl Runtime {
         let raw_pane = observation.raw_pane_id.clone();
         let actor = observation.actor.clone();
         let line_id = line.id;
-        let kind = actor.kind.clone();
+        let kind = self.composer_kind(&actor.pane_id);
         let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Typing {
             // Off the lock: nothing is typed before the file says the line
             // is on its way; a save that failed types nothing.
@@ -881,12 +881,12 @@ impl Runtime {
         (sent, held): Typing,
         seq: Option<u64>,
     ) -> bool {
-        match (&sent, held) {
+        let strip = match (&sent, held) {
             (Sent::Taken, _) => self.note_leftover(pane, None, false),
             (Sent::Held, words @ Some(_)) => self.note_leftover(pane, words, true),
-            _ => {}
-        }
-        self.ingest_queued_line(pane, id, sent, seq)
+            _ => false,
+        };
+        self.ingest_queued_line(pane, id, sent, seq) | strip
     }
 
     /// How the line `id` typed into `pane` under the engine's sequence `seq`

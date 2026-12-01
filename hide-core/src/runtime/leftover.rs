@@ -4,8 +4,9 @@
 //! (`docs/delivery.md`, Words left in the terminal's input).
 //!
 //! Hide never erases, moves or edits those words. It reads them by the
-//! composer reader letters use (`crate::delivery::composer::left`) at two
-//! moments only: right before the operator's words are typed
+//! composer reader letters use (`crate::delivery::composer::left`), and only
+//! for an agent version that reader trusts ([`Runtime::composer_kind`]), at
+//! two moments only: right before the operator's words are typed
 //! (`operator_input::Typed::Words`, which types nothing over them), and once
 //! when a turn stopped by a key (■ or the terminal's own) rests
 //! (`Runtime::leftover_reads_due`, read on the doorbell's thread). A strip
@@ -54,12 +55,39 @@ impl Runtime {
         })
     }
 
+    /// The agent kind whose terminal input Hide reads in `pane`: one whose
+    /// definition declares its composer and whose version passed the check
+    /// letters ask before they trust that read (`composer_release_due`). An
+    /// agent with no declaration, or a version not yet seen read empty, is
+    /// not read: its words are typed as before, and a version Hide could not
+    /// trust says so in the log. The empty kind is "not read".
+    pub(crate) fn composer_kind(&self, pane: &str) -> String {
+        match self.composer_trusted(pane) {
+            Ok(kind) => kind,
+            Err(reason) => {
+                if reason != "kind_undeclared" && reason != "pane_unobserved" {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "leftover", "kind": "leftover.composer_untrusted",
+                        "pane_id": pane, "reason": reason,
+                    }));
+                }
+                String::new()
+            }
+        }
+    }
+
     /// `pane`'s terminal input read now to hold `words` (`None`: empty, or
     /// not read), at the agent's state and input generation of this moment;
-    /// `refused` when a send was refused for them.
-    pub(crate) fn note_leftover(&mut self, pane: &str, words: Option<String>, refused: bool) {
+    /// `refused` when a send was refused for them. Whether the open
+    /// conversation's strip changed, for its caller to announce.
+    pub(crate) fn note_leftover(
+        &mut self,
+        pane: &str,
+        words: Option<String>,
+        refused: bool,
+    ) -> bool {
         let Some(observation) = self.delivery_observations.get(pane) else {
-            return;
+            return false;
         };
         let read = Read {
             seq: observation.state_change_seq,
@@ -67,15 +95,17 @@ impl Runtime {
             refused: refused && words.is_some(),
             words,
         };
-        if self.leftovers.get(pane) != Some(&read) {
-            self.leftovers.insert(pane.to_owned(), read);
-            self.leftover_changed(pane);
+        if self.leftovers.get(pane) == Some(&read) {
+            return false;
         }
+        self.leftovers.insert(pane.to_owned(), read);
+        self.leftover_changed(pane)
     }
 
     /// The panes whose turn a key stopped and that rest now, each read once
     /// for that state (`TurnProjection::interrupted`, the core's one turn
-    /// answer, from the agent's hook or its record, whoever stopped it).
+    /// answer, from the agent's hook or its record, whoever stopped it), and
+    /// only where Hide trusts its agent version's read.
     pub(crate) fn leftover_reads_due(&self) -> Vec<Due> {
         self.delivery_observations
             .iter()
@@ -88,19 +118,22 @@ impl Runtime {
                     .get(*pane)
                     .is_none_or(|read| read.seq != observation.state_change_seq)
             })
-            .map(|(pane, observation)| Due {
-                pane_id: pane.clone(),
-                raw_pane_id: observation.raw_pane_id.clone(),
-                device_id: observation.actor.device_id.clone(),
-                kind: observation.actor.kind.clone(),
-                seq: observation.state_change_seq,
+            .filter_map(|(pane, observation)| {
+                Some(Due {
+                    pane_id: pane.clone(),
+                    raw_pane_id: observation.raw_pane_id.clone(),
+                    device_id: observation.actor.device_id.clone(),
+                    kind: self.composer_trusted(pane).ok()?,
+                    seq: observation.state_change_seq,
+                })
             })
             .collect()
     }
 
     /// The read `due` asked for came back: kept only while the pane is still
     /// at the state it was read for. A failed read keeps nothing to show and
-    /// is not made again for that state.
+    /// is not made again for that state. The read's verdict is logged, never
+    /// its words, so a live run tells a read that found nothing from none.
     pub(crate) fn note_leftover_read(&mut self, due: &Due, words: Result<Option<String>, &str>) {
         if self
             .delivery_observations
@@ -109,13 +142,18 @@ impl Runtime {
         {
             return;
         }
-        if let Err(reason) = words {
-            crate::diagnostic!(serde_json::json!({
-                "component": "leftover", "kind": "leftover.not_read",
-                "pane_id": due.pane_id, "agent": due.kind, "reason": reason,
-            }));
+        let verdict = match &words {
+            Ok(Some(_)) => "holds",
+            Ok(None) => "empty",
+            Err(reason) => reason,
+        };
+        crate::diagnostic!(serde_json::json!({
+            "component": "leftover", "kind": "leftover.read",
+            "pane_id": due.pane_id, "agent": due.kind, "seq": due.seq, "verdict": verdict,
+        }));
+        if self.note_leftover(&due.pane_id, words.unwrap_or(None), false) {
+            self.announce_leftover();
         }
-        self.note_leftover(&due.pane_id, words.unwrap_or(None), false);
     }
 
     /// Lets go of what the terminal may no longer hold as read: a pane gone,
@@ -142,17 +180,31 @@ impl Runtime {
             }
             true
         });
+        let mut shown = false;
         for pane in changed {
-            self.leftover_changed(&pane);
+            shown |= self.leftover_changed(&pane);
+        }
+        if shown {
+            self.announce_leftover();
         }
     }
 
-    /// The strip of `pane` changed: the open conversation's is redrawn; a
-    /// phone's detail reads it on its next look (`Core::leftover`).
-    fn leftover_changed(&mut self, pane: &str) {
-        if self.session_thread_pane() == Some(pane) {
-            let snapshot = self.leftover_snapshot(pane);
-            self.set_session_thread(|thread| thread.leftover = snapshot);
+    /// The strip of `pane` changed: the open conversation's is redrawn, and
+    /// whether it was is returned for the caller to announce; a phone's
+    /// detail reads it on its next look (`Core::leftover`).
+    fn leftover_changed(&mut self, pane: &str) -> bool {
+        if self.session_thread_pane() != Some(pane) {
+            return false;
+        }
+        let snapshot = self.leftover_snapshot(pane);
+        self.set_session_thread(|thread| thread.leftover = snapshot)
+    }
+
+    /// A strip moved on the doorbell's pass, which no event answers for: the
+    /// shell pulls a snapshot only when the notifier announces.
+    fn announce_leftover(&self) {
+        if let Some(context) = &self.worker_context {
+            context.notifier.notify();
         }
     }
 }

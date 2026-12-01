@@ -1545,6 +1545,16 @@ impl Core {
             .and_then(|snapshot| serde_json::to_value(snapshot).ok())
     }
 
+    /// The agent kind whose terminal input a write to `pane_id` reads before
+    /// it types (`operator_input::Typed::Words`): one whose composer Hide
+    /// trusts there, as letters do; empty where it reads none.
+    pub fn composer_kind(&self, pane_id: &str) -> String {
+        if !check_owner_thread(self, "composer_kind") {
+            return String::new();
+        }
+        lock_recover(&self.runtime).composer_kind(pane_id)
+    }
+
     /// Whether the operator's words to `pane_id` wait in its line now rather
     /// than being typed (PRD desk-queue D-01): its agent works, or words wait
     /// ahead of them. A phone's reply asks before it types.

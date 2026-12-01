@@ -2723,14 +2723,14 @@ impl Runtime {
             Event::ArchiveResume(payload) => self.request_archive_resume(payload),
             Event::ArchiveDelete(payload) => self.request_archive_delete(payload),
             Event::ArchiveCheck(payload) => self.check_archive_status(payload),
-            // The phone's reply reached the pane; nothing on screen moves.
+            // The phone's reply reached the pane; only the strip over an open
+            // conversation of it moves.
             Event::PaneInputSubmitted(payload) => {
                 self.note_delivery_reply(&payload.pane_id, "phone_reply");
                 self.record_operator_submit(&payload.pane_id);
                 // Typed only over a terminal input read empty, or submitted
                 // where it held them: the strip has nothing left to show.
-                self.note_leftover(&payload.pane_id, None, false);
-                false
+                self.note_leftover(&payload.pane_id, None, false)
             }
             // A phone key or reply is about to be written to the pane: a draft
             // may grow there, which the doorbell must not type over.
@@ -2753,11 +2753,10 @@ impl Runtime {
             }
             Event::PaneInputUnsent(payload) => {
                 self.turns.untyped(&payload.pane_id);
-                if let Some(held) = payload.held {
+                payload.held.is_some_and(|held| {
                     let words = (!held.is_empty()).then_some(held);
-                    self.note_leftover(&payload.pane_id, words, true);
-                }
-                false
+                    self.note_leftover(&payload.pane_id, words, true)
+                })
             }
             Event::DeliverLettersNow(payload) => self.deliver_letters_now(&payload.pane_id),
             Event::PlaceVisit(payload) => self.record_place_visit(payload.place),
