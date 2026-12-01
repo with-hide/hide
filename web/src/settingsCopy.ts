@@ -119,6 +119,11 @@ export function nameList(names: readonly string[], t: Translate): string {
   return names.join(t("settingsCopy.separator"));
 }
 
+/** The footer's line of what the preview left out as already the same: their names while there are two at most, else their count. */
+export function sameNote(same: readonly string[], t: Translate): string {
+  return same.length <= 2 ? t("settingsCopy.sameNote", { items: nameList(same, t) }) : t("settingsCopy.sameCount", { count: same.length });
+}
+
 /** An agent named as the start panel names it, with its profile and model after it when it has them: "Claude Code · work · opus". */
 function agentWords(agent: string, profile: string | null | undefined, model: string | null | undefined): string {
   return [agentProductName(agent), profile, model].filter((part): part is string => Boolean(part)).join(" · ");

@@ -24,6 +24,7 @@ import {
   itemLabel,
   nameList,
   rowFollowUp,
+  sameNote,
   rowWords,
   type CopiedSettings,
   type SettingsCopy as Copy,
@@ -119,7 +120,7 @@ function CopyPreview({ copy, from, server, onAsk, onCancel, onCopy }: { copy: Co
       <DialogFooter>
         {same.length > 0 ? (
           <span className="min-w-0 flex-1 text-caption text-muted-foreground" data-settings-copy-same-note="true">
-            {t("settingsCopy.sameNote", { items: nameList(same, t) })}
+            {sameNote(same, t)}
           </span>
         ) : null}
         <Button variant="ghost" onClick={onCancel}>
@@ -177,11 +178,11 @@ function PreviewRow({ row, from, server, checked, onToggle }: { row: SettingsCop
         {itemLabel(row.item, t)}
       </label>
       <span className="flex min-w-0 flex-col gap-xxs">
-        <span className="break-words text-body text-subtle-foreground">
+        <span className="break-words break-keep text-body text-subtle-foreground">
           {rowWords(row.item, from, t)}
           {row.same ? <span className="text-muted-foreground">{` · ${t("settingsCopy.same")}`}</span> : null}
         </span>
-        {followUp ? <span className="text-caption text-warning" data-settings-copy-follow-up={row.item}>{followUp}</span> : null}
+        {followUp ? <span className="break-keep text-caption text-warning" data-settings-copy-follow-up={row.item}>{followUp}</span> : null}
       </span>
     </div>
   );

@@ -72,3 +72,19 @@ describe("the result", () => {
     ]);
   });
 });
+
+describe("the footer", () => {
+  it("names what was left out as the same while there are two at most, and counts them past that", async () => {
+    const { clientI18n } = await import("./i18n/translator");
+    const { sameNote } = await import("./settingsCopy");
+    const language = clientI18n.language;
+    await clientI18n.changeLanguage("ko");
+    try {
+      expect(sameNote(["잠들기"], clientI18n.t)).toBe("잠들기: 이미 같아서 빠졌어요");
+      expect(sameNote(["잠들기", "Labs"], clientI18n.t)).toBe("잠들기, Labs: 이미 같아서 빠졌어요");
+      expect(sameNote(["화면", "잠들기", "Labs"], clientI18n.t)).toBe("3개는 이미 같아서 빠졌어요");
+    } finally {
+      await clientI18n.changeLanguage(language);
+    }
+  });
+});
