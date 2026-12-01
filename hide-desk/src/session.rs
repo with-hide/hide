@@ -543,10 +543,7 @@ impl TurnReader {
             None => (!rest.is_empty()).then_some(rest),
         };
         self.calls.clear();
-        Some(Answered {
-            failed,
-            rest,
-        })
+        Some(Answered { failed, rest })
     }
 }
 

@@ -249,12 +249,7 @@ impl SessionFormat {
     pub const fn reports_turns(self) -> bool {
         matches!(
             self,
-            Self::Claude
-                | Self::Codex
-                | Self::Grok
-                | Self::Pi
-                | Self::Omp
-                | Self::Antigravity
+            Self::Claude | Self::Codex | Self::Grok | Self::Pi | Self::Omp | Self::Antigravity
         )
     }
     /// Whether the agent's screen keeps reading `working` while it waits for

@@ -121,11 +121,7 @@ fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_an
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
     let listed = ids(&catalog);
     assert_eq!(listed.len(), builtins().len() + 1);
-    assert_eq!(
-        &listed[..6],
-        SIX,
-        "the six keep their order and come first"
-    );
+    assert_eq!(&listed[..6], SIX, "the six keep their order and come first");
     assert!(listed.contains(&"gemini".to_owned()) && listed.contains(&"mypi".to_owned()));
 
     let gemini = row(&catalog, "gemini");

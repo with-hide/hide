@@ -276,14 +276,7 @@ mod tests {
         let labels: Vec<_> = PROVIDERS.iter().map(|provider| provider.label()).collect();
         assert_eq!(
             labels,
-            [
-                "Claude Code",
-                "Codex",
-                "Grok",
-                "Pi",
-                "omp",
-                "Antigravity"
-            ]
+            ["Claude Code", "Codex", "Grok", "Pi", "omp", "Antigravity"]
         );
     }
 

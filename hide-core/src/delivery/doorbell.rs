@@ -2384,11 +2384,7 @@ mod tests {
     fn each_missing_condition_alone_holds_the_letter_for_its_own_reason() {
         type Change = fn(&mut Observation);
         let cases: [(&str, Change, Hold); 9] = [
-            (
-                "kind",
-                |pane| pane.actor.kind = "pi".into(),
-                Hold::Kind,
-            ),
+            ("kind", |pane| pane.actor.kind = "pi".into(), Hold::Kind),
             ("session", |pane| pane.actor.session = None, Hold::Session),
             (
                 "working",

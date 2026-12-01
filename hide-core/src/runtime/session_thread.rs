@@ -2431,14 +2431,7 @@ mod tests {
     #[test]
     fn reader_capability_and_identity_follow_the_reported_session() {
         use crate::model::ThreadCapability::{None, Pending, Ready};
-        for name in [
-            "claude",
-            "codex",
-            "pi",
-            "omp",
-            "grok",
-            "antigravity",
-        ] {
+        for name in ["claude", "codex", "pi", "omp", "grok", "antigravity"] {
             let mut agent: crate::sidebar::SessionAgentPayload =
                 serde_json::from_value(json!({"id":"worker", "pane_id":"w1:p1", "agent":name}))
                     .unwrap();

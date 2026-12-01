@@ -123,7 +123,12 @@ const RETIRED: [Retired; 16] = [
     retired("cline", "Cline", Skills::Own(".cline"), None),
     retired("kilo-code", "Kilo Code", Skills::Shared, None),
     retired("crush", "Crush", Skills::Shared, None),
-    retired("junie", "Junie", Skills::Shared, Some(Hook::Guidance(GuidanceAgent::Junie))),
+    retired(
+        "junie",
+        "Junie",
+        Skills::Shared,
+        Some(Hook::Guidance(GuidanceAgent::Junie)),
+    ),
     retired(
         "augment",
         "Augment",
@@ -165,9 +170,10 @@ pub(crate) fn release_target(target: &KitTarget, known: &TargetRecord) -> Result
             _ => None,
         });
     match (plugin, &known.account) {
-        (Some(plugin), AccountRef::Folder(folder)) => {
-            plugin.remove(&plugin.profile_folder(Path::new(folder)), Some(&target.install))
-        }
+        (Some(plugin), AccountRef::Folder(folder)) => plugin.remove(
+            &plugin.profile_folder(Path::new(folder)),
+            Some(&target.install),
+        ),
         (None, _) | (_, AccountRef::Name(_)) => Ok(false),
     }
 }

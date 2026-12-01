@@ -134,7 +134,10 @@ fn days_counted_for_an_agent_hide_no_longer_reads_are_left_out_of_the_daily_read
     let daily = store.daily().unwrap();
 
     assert_eq!(
-        daily.iter().map(|row| row.agent.as_str()).collect::<Vec<_>>(),
+        daily
+            .iter()
+            .map(|row| row.agent.as_str())
+            .collect::<Vec<_>>(),
         ["pi"]
     );
     let projected = crate::usage_ledger::query::prepare(

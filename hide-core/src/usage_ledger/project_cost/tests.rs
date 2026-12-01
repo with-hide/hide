@@ -125,14 +125,7 @@ fn a_project_s_cost_sums_its_checkouts_calls_of_the_last_seven_days() {
             Some(7_000_000),
         ),
         call("claude", "2026-10-23", "s5", None, "opus", Some(7_000_000)),
-        call(
-            "pi",
-            "2026-10-21",
-            "s6",
-            Some("/work/hide"),
-            "glm",
-            None,
-        ),
+        call("pi", "2026-10-21", "s6", Some("/work/hide"), "glm", None),
     ];
     let costs = prepare(&calls, false, &projects(), None, today(), 0).unwrap();
     let hide = costs.iter().find(|c| c.workspace_id == "hide").unwrap();
@@ -209,14 +202,7 @@ fn an_agent_with_priced_and_unpriced_models_stays_named_apart() {
             "sonnet",
             Some(2_000_000),
         ),
-        call(
-            "pi",
-            "2026-10-23",
-            "s1",
-            Some("/work/hide"),
-            "glm",
-            None,
-        ),
+        call("pi", "2026-10-23", "s1", Some("/work/hide"), "glm", None),
     ];
     let costs = prepare(&calls, false, &projects(), None, today(), 0).unwrap();
     let hide = costs.iter().find(|c| c.workspace_id == "hide").unwrap();

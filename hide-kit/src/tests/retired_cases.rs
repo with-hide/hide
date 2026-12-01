@@ -608,9 +608,14 @@ fn opencodes_plugin_goes_from_every_account_and_the_operators_files_stay() {
     assert_eq!(hides_opencode_files_left(&fixture), Vec::<PathBuf>::new());
     assert_eq!(opencode_own_files(&fixture), own);
     let removed = &report.legacy_retirement.removed;
-    assert!(removed.iter().any(|what| what == "OpenCode hook"), "{removed:?}");
     assert!(
-        removed.iter().any(|what| what == "OpenCode hook in a profile"),
+        removed.iter().any(|what| what == "OpenCode hook"),
+        "{removed:?}"
+    );
+    assert!(
+        removed
+            .iter()
+            .any(|what| what == "OpenCode hook in a profile"),
         "{removed:?}"
     );
     assert!(report.legacy_retirement.failures.is_empty(), "{report:?}");

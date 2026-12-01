@@ -557,25 +557,23 @@ pub(crate) fn session_account(
                 "agent": kind,
                 "reason": error.to_string(),
             }));
-            Err(
-                if reason == Some(hide_session::session_account::UNPROVEN) {
-                    refused(
-                        SESSION_ACCOUNT_UNPROVEN,
-                        format!(
-                            "{} was not resumed: it keeps more than one account on this machine, and the session names no file",
-                            label(kind)
-                        ),
-                    )
-                } else {
-                    refused(
-                        SESSION_ACCOUNT_UNANSWERED,
-                        format!(
-                            "{} was not resumed: its machine did not say which account holds the session",
-                            label(kind)
-                        ),
-                    )
-                },
-            )
+            Err(if reason == Some(hide_session::session_account::UNPROVEN) {
+                refused(
+                    SESSION_ACCOUNT_UNPROVEN,
+                    format!(
+                        "{} was not resumed: it keeps more than one account on this machine, and the session names no file",
+                        label(kind)
+                    ),
+                )
+            } else {
+                refused(
+                    SESSION_ACCOUNT_UNANSWERED,
+                    format!(
+                        "{} was not resumed: its machine did not say which account holds the session",
+                        label(kind)
+                    ),
+                )
+            })
         }
     }
 }

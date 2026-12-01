@@ -2189,16 +2189,9 @@ mod tests {
             LoadDisposition::Unrecognized(vec![UnrecognizedField::AgentPermissions])
         );
         let asks = |permissions: &crate::agent_permission::AgentPermissions| {
-            [
-                "claude-code",
-                "codex",
-                "grok",
-                "omp",
-                "antigravity",
-                "pi",
-            ]
-            .into_iter()
-            .all(|agent| permissions.get(agent) == Some(&AgentPermission::Ask))
+            ["claude-code", "codex", "grok", "omp", "antigravity", "pi"]
+                .into_iter()
+                .all(|agent| permissions.get(agent) == Some(&AgentPermission::Ask))
         };
         assert!(
             asks(&state.agent_permissions),

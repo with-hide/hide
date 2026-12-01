@@ -3246,13 +3246,7 @@ mod tests {
         // Switched off in Settings › Agents: Grok is left out.
         kit_on(
             &mut runtime,
-            &[
-                "claude-code",
-                "codex",
-                "pi",
-                "omp",
-                "antigravity",
-            ],
+            &["claude-code", "codex", "pi", "omp", "antigravity"],
         );
         runtime.ingest_background_ai(read(&[
             ("claude-code", "ready", true),
@@ -4881,12 +4875,7 @@ mod tests {
             (runtime, received)
         };
         let (mut runtime, _received) = start(root.path());
-        read_ahead(
-            &mut runtime,
-            AdapterId::PI,
-            &["init", "review"],
-            "pi 1.0.4",
-        );
+        read_ahead(&mut runtime, AdapterId::PI, &["init", "review"], "pi 1.0.4");
         drop(runtime);
         let (mut runtime, received) = start(root.path());
         assert_eq!(
@@ -4910,12 +4899,7 @@ mod tests {
         );
 
         // The same list read again under a new version keeps the new mark.
-        read_ahead(
-            &mut runtime,
-            AdapterId::PI,
-            &["init", "review"],
-            "pi 1.0.5",
-        );
+        read_ahead(&mut runtime, AdapterId::PI, &["init", "review"], "pi 1.0.5");
         drop(runtime);
         let saved = crate::agent_commands::AgentCommandsStore::new(path).restore();
         assert_eq!(

@@ -656,14 +656,7 @@ fn the_snapshot_carries_the_choice_the_providers_and_their_models() {
             .iter()
             .map(|provider| provider.id.as_str())
             .collect::<Vec<_>>(),
-        vec![
-            "claude",
-            "codex",
-            "grok",
-            "pi",
-            "omp",
-            "antigravity"
-        ],
+        vec!["claude", "codex", "grok", "pi", "omp", "antigravity"],
         "every registered provider is a row, in the registry order"
     );
     assert!(

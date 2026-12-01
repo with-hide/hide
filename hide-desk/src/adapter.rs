@@ -325,10 +325,7 @@ mod tests {
     #[test]
     fn desk_speaks_with_every_agent_the_catalog_can_start_by_its_engine_kind() {
         let names: Vec<&str> = AdapterId::all().map(AdapterId::as_str).collect();
-        assert_eq!(
-            names,
-            ["claude", "codex", "grok", "pi", "omp", "agy"]
-        );
+        assert_eq!(names, ["claude", "codex", "grok", "pi", "omp", "agy"]);
         for adapter in AdapterId::all() {
             assert!(!adapter.login_command().is_empty());
             assert_eq!(AdapterId::parse(adapter.as_str()), Some(adapter));

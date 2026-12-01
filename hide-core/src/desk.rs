@@ -973,8 +973,11 @@ fn encode(stored: &Stored) -> Result<Vec<u8>, String> {
 /// Answers how many values it left out.
 fn leave_out_unknown_agents(file: &mut serde_json::Value) -> usize {
     use serde_json::Value;
-    let unknown =
-        |value: Option<&Value>| value.and_then(Value::as_str).is_some_and(|id| AdapterId::parse(id).is_none());
+    let unknown = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .is_some_and(|id| AdapterId::parse(id).is_none())
+    };
     let mut left_out = 0;
     for (section, key) in [("selection", "agent"), ("settings", "default_agent")] {
         if let Some(section) = file.get_mut(section).and_then(Value::as_object_mut)
@@ -1203,7 +1206,9 @@ mod tests {
         let mut stored = Stored::default();
         stored.conversation.push(user(1, "kept"));
         stored.conversation.push(reply(2, Vec::new()));
-        stored.sessions.push((AdapterId::CLAUDE, "claude-session".into()));
+        stored
+            .sessions
+            .push((AdapterId::CLAUDE, "claude-session".into()));
         let mut value: serde_json::Value =
             serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
         value["selection"]["agent"] = "opencode".into();
@@ -1234,7 +1239,10 @@ mod tests {
             [(AdapterId::CLAUDE, "claude-session".to_owned())]
         );
         assert!(read.choices.is_empty());
-        assert_eq!(read.conversation.items, [user(1, "kept"), reply(2, Vec::new())]);
+        assert_eq!(
+            read.conversation.items,
+            [user(1, "kept"), reply(2, Vec::new())]
+        );
     }
 
     /// PRD desk-own-desk B28, D-10: a saved tree past the 32 Views closes the

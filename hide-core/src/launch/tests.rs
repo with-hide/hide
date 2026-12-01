@@ -526,7 +526,10 @@ fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
     };
     let work = AccountKey::Folder("/accounts/work".into());
     let node = Node::answering(Ok(serde_json::to_value(&work).unwrap()));
-    assert_eq!(session_account(&node, "codex", &reference), Ok(work.clone()));
+    assert_eq!(
+        session_account(&node, "codex", &reference),
+        Ok(work.clone())
+    );
     assert_eq!(
         *node.calls.lock().unwrap(),
         [Call::SessionAccount {
@@ -571,7 +574,10 @@ fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
             .code,
         SESSION_ACCOUNT_UNANSWERED
     );
-    assert!(retired.calls.lock().unwrap().is_empty(), "no machine is asked");
+    assert!(
+        retired.calls.lock().unwrap().is_empty(),
+        "no machine is asked"
+    );
     // A Claude Code id with no file on a machine that keeps another account
     // for it is refused there, and the refusal is never the default account.
     let unproven = Node {

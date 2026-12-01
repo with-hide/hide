@@ -314,7 +314,8 @@ fn a_file_with_a_built_in_id_replaces_only_its_screen_rules() {
 fn a_starts_ready_rule_is_an_idle_rule_of_the_screen_rules_the_agent_ends_up_with() {
     let claude = builtin("claude-code").unwrap();
     assert_eq!(claude.start_ready.as_deref(), Some("live_prompt_box"));
-    let prompt_box = "\n[[screen.rules]]\nid = \"live_prompt_box\"\nstate = \"idle\"\ncontains = [\"❯\"]\n";
+    let prompt_box =
+        "\n[[screen.rules]]\nid = \"live_prompt_box\"\nstate = \"idle\"\ncontains = [\"❯\"]\n";
     let busy = "\n[[screen.rules]]\nid = \"busy\"\nstate = \"working\"\ncontains = [\"busy\"]\n";
     let new_agent =
         "schema = 1\nid = \"mine\"\nname = \"Mine\"\nexecutables = [\"mine\"]\nhooks = \"none\"\n";

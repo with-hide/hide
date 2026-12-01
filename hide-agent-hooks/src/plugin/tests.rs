@@ -439,13 +439,21 @@ fn each_installation_keeps_its_own_plugin_files() {
 /// the hash of the rest.
 fn old_opencode_file(path: &Path, source_name: &str, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("// {source_name}@7 sha256={}\n{body}", digest(body))).unwrap();
+    fs::write(
+        path,
+        format!("// {source_name}@7 sha256={}\n{body}", digest(body)),
+    )
+    .unwrap();
 }
 
 /// OpenCode's plugin folder as an earlier build of the app left it, beside
 /// a plugin of the operator's and OpenCode's own configuration.
 fn opencode_as_an_earlier_build_left_it(folder: &Path) {
-    old_opencode_file(&folder.join("hide.js"), "hide-opencode-plugin", "export const v1 = 1;\n");
+    old_opencode_file(
+        &folder.join("hide.js"),
+        "hide-opencode-plugin",
+        "export const v1 = 1;\n",
+    );
     old_opencode_file(
         &folder.join("hide-opencode/server.js"),
         "hide-opencode-server",
@@ -457,7 +465,11 @@ fn opencode_as_an_earlier_build_left_it(folder: &Path) {
         "export const tui = 1;\n",
     );
     fs::write(folder.join("mine.js"), "export default {};\n").unwrap();
-    fs::write(folder.parent().unwrap().join("opencode.json"), r#"{"model":"mine"}"#).unwrap();
+    fs::write(
+        folder.parent().unwrap().join("opencode.json"),
+        r#"{"model":"mine"}"#,
+    )
+    .unwrap();
 }
 
 /// The retirement takes out exactly Hide's three unedited files and the
@@ -503,7 +515,10 @@ fn an_edited_or_foreign_opencode_file_keeps_what_the_operator_has() {
     let folder = RETIRED_OPENCODE.default_folder(home.path());
     opencode_as_an_earlier_build_left_it(&folder);
     let tui = folder.join("hide-opencode/tui.js");
-    let edited = format!("{}// the operator's line\n", fs::read_to_string(&tui).unwrap());
+    let edited = format!(
+        "{}// the operator's line\n",
+        fs::read_to_string(&tui).unwrap()
+    );
     fs::write(&tui, &edited).unwrap();
 
     assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(false));
@@ -532,7 +547,11 @@ fn each_installation_retires_only_its_own_opencode_files() {
     assert_eq!(folder, account.path().join("config/opencode/plugins"));
     let device = "root:/helper-root";
     let mark = crate::route::mark(device).expect("a device installation carries a mark");
-    old_opencode_file(&folder.join("hide.js"), "hide-opencode-plugin", "export const app = 1;\n");
+    old_opencode_file(
+        &folder.join("hide.js"),
+        "hide-opencode-plugin",
+        "export const app = 1;\n",
+    );
     old_opencode_file(
         &folder.join(format!("hide-{mark}.js")),
         "hide-opencode-plugin",
@@ -547,7 +566,10 @@ fn each_installation_retires_only_its_own_opencode_files() {
     assert_eq!(RETIRED_OPENCODE.remove(&folder, Some(device)), Ok(true));
     assert!(!folder.join(format!("hide-{mark}.js")).exists());
     assert!(!folder.join(format!("hide-opencode-{mark}")).exists());
-    assert!(folder.join("hide.js").is_file(), "the app's file is the app's");
+    assert!(
+        folder.join("hide.js").is_file(),
+        "the app's file is the app's"
+    );
 
     assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(true));
     assert!(!folder.join("hide.js").exists());
