@@ -1726,8 +1726,8 @@ impl Runtime {
             glance,
         );
         self.compose_desk_mentions();
-        if letters_read || self.desk_chips_moved(&moved) {
-            self.compose_desk_moved(Some(&moved));
+        if letters_read {
+            self.compose_desk();
         }
     }
 
@@ -1843,27 +1843,15 @@ impl Runtime {
 
     /// Fills the session chips of the newest conversation lines with each
     /// row's mark and agent as the sidebar draws them now; an older line's
-    /// chip shows none. `moved` is the refresh's pairs when it read them,
-    /// else they are read here once there is a chip to fill.
-    pub(super) fn desk_fill_chips(
-        &self,
-        items: &mut [crate::model::DeskItem],
-        moved: Option<&[(String, String)]>,
-    ) {
+    /// chip shows none.
+    pub(super) fn desk_fill_chips(&self, items: &mut [crate::model::DeskItem]) {
         use crate::model::DeskItem;
         let followed = || items.iter().rev().take(FOLLOWED_CHIPS);
         if !followed().any(has_chips) {
             return;
         }
-        let read;
-        let moved = match moved {
-            Some(moved) => moved,
-            None => {
-                read = self.desk_moved();
-                &read
-            }
-        };
-        let rows = self.desk_chip_rows(moved);
+        let moved = self.desk_moved();
+        let rows = self.desk_chip_rows(&moved);
         for item in items.iter_mut().rev().take(FOLLOWED_CHIPS) {
             match item {
                 DeskItem::Handed { pane_id, mark, .. } => {
@@ -1879,27 +1867,6 @@ impl Runtime {
                 _ => {}
             }
         }
-    }
-
-    /// Whether a chip the published conversation shows has another mark now.
-    fn desk_chips_moved(&self, moved: &[(String, String)]) -> bool {
-        use crate::model::DeskItem;
-        let Some(desk) = &self.snapshot.desk else {
-            return false;
-        };
-        let followed = || desk.conversation.items.iter().rev().take(FOLLOWED_CHIPS);
-        if !followed().any(has_chips) {
-            return false;
-        }
-        let rows = self.desk_chip_rows(moved);
-        let now = |pane: &str| rows.get(pane).map(|row| row.mark);
-        followed().any(|item| match item {
-            DeskItem::Handed { pane_id, mark, .. } => now(pane_id) != *mark,
-            DeskItem::Reply { mentions, .. } => {
-                mentions.iter().any(|chip| now(&chip.pane_id) != chip.mark)
-            }
-            _ => false,
-        })
     }
 
     /// Marks Desk's letter lines read once their recipient took them in.
@@ -2652,8 +2619,9 @@ mod tests {
             compaction: None,
         });
         runtime.compose_desk();
+        // Each chip as the window reads it: its row's mark now.
         let chips = |runtime: &Runtime| {
-            let items = &runtime.snapshot.desk.as_ref().unwrap().conversation.items;
+            let items = super::super::tests::items(runtime);
             let handed = items.iter().find_map(|item| match item {
                 DeskItem::Handed { mark, .. } => Some(*mark),
                 _ => None,
@@ -3016,12 +2984,14 @@ mod tests {
         use crate::model::DeskTurnLine;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::super::tests::runtime(root.path());
-        for (kind, payload) in [
-            ("desk_select", json!({"agent": "claude"})),
-            ("desk_send", json!({"text": "start two"})),
-        ] {
-            assert!(runtime.desk_event(DeskEvent::decode(kind, payload).unwrap()));
-        }
+        assert!(
+            runtime
+                .desk_event(DeskEvent::decode("desk_select", json!({"agent": "claude"})).unwrap())
+        );
+        assert!(super::super::tests::say(
+            &mut runtime,
+            json!({"text": "start two"})
+        ));
         let tag = std::iter::from_fn(|| received.try_recv().ok())
             .find_map(|order| match order {
                 Order::Send(send) => Some(send.tag),

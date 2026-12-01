@@ -142,7 +142,6 @@
   "device_sign_in_kind": ["secret", "host_key", "confirm", "touch", "browser"],
   "desk_agent": ["claude", "codex", "grok", "opencode", "pi", "omp", "agy"],
   "desk_agent_state": ["checking", "ready", "preparing", "install_failed", "node_missing", "cli_missing", "off"],
-  "desk_host_state": ["idle", "starting", "ready", "thinking", "stopped"],
   "desk_reply_state": ["done", "stopped"],
   "desk_card_kind": ["command", "edit", "read", "other"],
   "desk_approval_state": ["waiting", "allowed", "rejected", "closed"],
