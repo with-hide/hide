@@ -1876,6 +1876,12 @@ mod tests {
     }
 
     impl crate::node_access::NodeLink for RecordNode {
+        fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+            static READERS: std::sync::LazyLock<hide_node_link::sessions::ReaderFeatures> =
+                std::sync::LazyLock::new(hide_node_link::sessions::ReaderFeatures::implemented);
+            Some(&READERS)
+        }
+
         fn call(
             &self,
             call: hide_node_link::protocol::Call,
