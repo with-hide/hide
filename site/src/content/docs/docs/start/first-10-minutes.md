@@ -39,7 +39,7 @@ If your terminal does not find `hide`, see the install page for your system, or 
 The first project you add ends the setup and opens the start panel once on that project, with the cursor in the text box.
 
 **Step 3.**
-The start panel's agent menu lists Claude Code, Codex, Grok, OpenCode, Pi, omp and Antigravity.
+The start panel's agent menu lists Claude Code, Codex, Grok, Pi, omp and Antigravity.
 Next to it, `! Not signed in` means the CLI is not signed in yet; sign in to it in a terminal first.
 **Start on a new branch…** makes a new worktree for that agent, so the three agents do not edit the same files.
 The branch menu shows for a Git project.

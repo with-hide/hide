@@ -20,7 +20,7 @@ const READ_ATTRIBUTES = ["aria-label", "aria-description", "aria-roledescription
 const WORDS_EXCLUDE = [
   /^[^\p{L}]*$/u,
   /^(Esc|Enter|Tab|Shift|Ctrl|Alt|Cmd|Space)$/,
-  /^(Claude|Codex|OpenCode|GitHub|Herdr|Hide|Tailscale|Git)$/,
+  /^(Claude|Codex|GitHub|Herdr|Hide|Tailscale|Git)$/,
   /^[…\s]*(B|KB|MB|GB|TB)$/,
   /^(~\/|https?:\/\/)/,
   /^[a-z0-9._-]+(\/[a-z0-9._-]+)*$/,

@@ -237,12 +237,6 @@ pub(super) enum Report {
         adapter: AdapterId,
         why: crate::model::DeskCommandsUnread,
     },
-    /// The turn compacted the conversation, or failed to, as its adapter
-    /// told outside the reply; sent just before the turn ends.
-    Compacted {
-        tag: u64,
-        compaction: hide_desk::adapter::Compaction,
-    },
     /// The process ended: `unexpected` when nobody asked it to. `turn` is
     /// the turn that ends with it and how, told here and nowhere else, so
     /// no order between two reports decides whether the next queued message
@@ -905,11 +899,7 @@ impl Worker {
                 credential,
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
-                turn: session::TurnReader::new(
-                    opened.prelude,
-                    adapter.failed_turn_mark(),
-                    adapter.compaction_mark(),
-                ),
+                turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark()),
                 guide: hide_desk::Guide::resumed(),
                 record,
                 node: None,
@@ -1065,9 +1055,6 @@ impl Worker {
                     // ended, come before the turn closes.
                     if let Some(text) = answered.rest {
                         self.report(Report::Text { tag, text });
-                    }
-                    if let Some(compaction) = answered.compaction {
-                        self.report(Report::Compacted { tag, compaction });
                     }
                 }
                 let outcome = match result {
@@ -1549,8 +1536,7 @@ mod tests {
         };
         let arrivals = session::Arrivals::default();
         let host = Host::start(&launch, arrivals.sink(|_, _| {})).unwrap();
-        let mut turn =
-            session::TurnReader::new(None, adapter.failed_turn_mark(), adapter.compaction_mark());
+        let mut turn = session::TurnReader::new(None, adapter.failed_turn_mark());
         turn.start(tag, arrivals.next());
         let (orders, _) = mpsc::channel();
         Worker {
@@ -2250,14 +2236,12 @@ mod tests {
 
     #[test]
     fn desk_turned_on_installs_every_adapter_not_in_place_at_once() {
-        let ready = Look::State(DeskAgentState::Ready, None);
         assert_eq!(
             looked(Ok(()), &[], &[]),
             [
                 ("claude", Look::Install),
                 ("codex", Look::Install),
                 ("grok", Look::State(DeskAgentState::Ready, None)),
-                ("opencode", ready),
                 ("pi", Look::Install),
                 ("omp", Look::State(DeskAgentState::Ready, None)),
                 ("agy", Look::State(DeskAgentState::Ready, None)),
@@ -2278,14 +2262,14 @@ mod tests {
             ("codex", Look::State(DeskAgentState::NodeMissing, None))
         );
         assert_eq!(
-            looked[4],
+            looked[3],
             (
                 "pi",
                 Look::State(DeskAgentState::CliMissing, Some("pi".into()))
             )
         );
         assert_eq!(
-            looked[5],
+            looked[4],
             (
                 "omp",
                 Look::State(DeskAgentState::CliMissing, Some("omp".into()))

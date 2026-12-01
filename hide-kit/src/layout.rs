@@ -308,7 +308,7 @@ pub fn desk_store(state_dir: &Path) -> PathBuf {
     desk_dir(state_dir).join("desk.json")
 }
 
-/// Hide Bot's threads (ADR 0065): one file per thread and an index, beside
+/// Hide Bot's threads (ADR 0066): one file per thread and an index, beside
 /// `desk.json` and outside it, so an older Hide neither reads nor removes
 /// them; its owner is the core's thread store.
 pub fn desk_threads_dir(state_dir: &Path) -> PathBuf {

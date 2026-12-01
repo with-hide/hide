@@ -36,13 +36,12 @@ A definition's `[account]` table says how its accounts are told apart and where 
 The definition reader checks it with every other field (`src/definition/file.rs`), so a built-in file with a missing, unknown or malformed place fails the build: every place is named, a template names only declared variables and plain folder names, `{account}` appears only on a profile's side, and no variable is `HOME`, `USERPROFILE` or `HIDE_*`.
 An operator's file for a new agent may carry its own `[account]`; a `based_on` copy keeps the copied agent's, and a file that replaces a built-in agent's screen rules cannot set one.
 
-The seven agents' accounts (Cursor is retired and keeps none):
+The six agents' accounts (Cursor is retired and keeps none):
 
 | Agent | by | Variables, default to profile | Forbidden |
 | --- | --- | --- | --- |
 | Claude Code | folder | `CLAUDE_CONFIG_DIR`: `~/.claude` to `{account}`; its global config (`folder_trust`, `login`) is `~/.claude.json` for the default and moves into the folder for another account | none |
 | Codex | folder | `CODEX_HOME`: `~/.codex` to `{account}` | `CODEX_SQLITE_HOME` |
-| OpenCode | folder | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`: their defaults to `{account}/config`, `/data`, `/state` | `OPENCODE_CONFIG_DIR`, `OPENCODE_DB` |
 | pi | folder | `PI_CODING_AGENT_DIR`: `~/.pi/agent` to `{account}` | `PI_CODING_AGENT_SESSION_DIR` |
 | omp | name | `OMP_PROFILE`: unset to the name; its places move from `~/.omp/agent` to `~/.omp/profiles/<name>/agent` | `PI_CODING_AGENT_DIR`, `PI_PROFILE`, `PI_CONFIG_DIR` |
 | Grok | folder | `GROK_HOME`: `~/.grok` to `{account}` | none |
@@ -77,7 +76,7 @@ A built-in agent's account is asked through its adapter (`AgentAdapter::resolve`
 | `hide-host` (the node) | owns its machine's profile file, checks a profile when it is added and makes its account's folder ([The node's profile file](#the-nodes-profile-file)) | judge whether an agent runs with a profile |
 | `hide-session`, `hide-host`, `hide-ai`, `hide-desk`, `hide-core` | read sessions, sign-ins and usage at the account's places; an agent's own module handles what only that agent does there | compute a place |
 
-Installs ask the account of a node that honours no variable, so hooks, plugins, skills and folder trust go to each agent's default folders whatever the launching shell exported (`AgentAdapter::account_in`), and to the account of each profile the node's profile file holds ([agent-hooks.md](../agent-hooks.md#profile-accounts)); the readers that followed a variable before still do, by handing it in: Codex's sign-in for usage, Hide AI and Desk follows `CODEX_HOME`, and OpenCode's database follows the node's `XDG_DATA_HOME`.
+Installs ask the account of a node that honours no variable, so hooks, plugins, skills and folder trust go to each agent's default folders whatever the launching shell exported (`AgentAdapter::account_in`), and to the account of each profile the node's profile file holds ([agent-hooks.md](../agent-hooks.md#profile-accounts)); the readers that followed a variable before still do, by handing it in: Codex's sign-in for usage, Hide AI and Desk follows `CODEX_HOME`.
 A session reader reads only in the accounts its node registered (`hide_session::Accounts`): each agent's default account under the node's home and the account of every profile the node's profile file holds, one being removed included, which `hide_host::profiles::session_accounts` answers and keeps until the file's stamp moves, so a read costs one stat of the file (PRD agent-profiles D-36).
 A path a hook, a request or another machine names is read only when it lies in one of those accounts' `sessions` places, and belongs to the innermost account that holds it (`Accounts::account_of`); a request that names an account the node did not register is refused as `ACCOUNT_UNREGISTERED`, and a path never becomes a root of its own (B31).
 A path in a profile's account is proven down from the account's folder with no link and no `..` on the way, as Pi's, omp's and Grok's readers prove every account's (`hide_session::inside_session_root`), and a listing walks a profile's `sessions` place only once it is proven so (`session_roots`): a link under a profile's folder never makes an account the node did not register readable.
@@ -87,7 +86,7 @@ A read of one agent's session names the account its start ran in (`LabelTranscri
 A listing that has no one session to name (the session links a resume list reads, usage, the catalog) walks each registered account on its own reader thread.
 The phone's conversation asks the core for its pane's account and opens the session in that account alone, for both paths and ids (`hided/src/mobile/conversation.rs`).
 A resume whose record kept the profile it ran with (an archive's, a feedback opener's) runs with it, and a record kept before profiles with the built-in default (D-27).
-A resume of a session line or record names no account, so before its tab is made the start asks the machine that holds the session which of its registered accounts holds it (`Call::SessionAccount`, `hide_session::session_account::read`, by the file its line names, or OpenCode's id in each account's database, one database read once however many accounts name it) and runs with that account's profile (`Runtime::settle_session_profile`): the built-in default for the default account, else that agent's profile of the account, its default among several first, then the list's order (B19).
+A resume of a session line or record names no account, so before its tab is made the start asks the machine that holds the session which of its registered accounts holds it (`Call::SessionAccount`, `hide_session::session_account::read`, by the file its line names; agy's sessions stay in its default account) and runs with that account's profile (`Runtime::settle_session_profile`): the built-in default for the default account, else that agent's profile of the account, its default among several first, then the list's order (B19).
 An account no profile names now, an id two accounts' databases hold, or a machine that keeps profiles and does not answer starts nothing, never the default account in its place; a node on the older protocol the core still admits keeps no profile, so its sessions are the default account's.
 A mission keeps the profile its Conductor started with (`Conductor::profile`), and a take-over that names the Conductor's session by id alone resumes with it: no profile kept, as a mission recorded before profiles is read, is the built-in default, and two missions that name the session with different profiles start nothing.
 A Conductor no launch record describes (one started by hand) keeps its profile as unknown (`Conductor::profile_unknown`), and its take-over asks the session's machine as a resume by id alone does.
@@ -102,8 +101,8 @@ An explicit start still validates its chosen profile when it starts.
 A profile agent keeps the title its agent has on the built-in default; its row carries the profile's name (`SidebarAgentSnapshot::profile`, absent for the default profile), which the screens show as a mark beside its logo, and `hide agent list` and `show` name it after its agent, `Claude · a` (`AgentView::profile`, `null` for the default profile, `launch::shown`).
 agy's module keeps only what lies inside its default account's `sessions` place and beside it, the transcript's form and the index's name.
 
-`scripts/check-agent-folders.sh` keeps it that way: production Rust that names an agent's account folder (`.claude`, `.codex`, `.pi/agent`, `.omp`, `.grok`, agy's `.gemini` folders, OpenCode's folders and database) outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
-`hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the seven agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.
+`scripts/check-agent-folders.sh` keeps it that way: production Rust that names an agent's account folder (`.claude`, `.codex`, `.pi/agent`, `.omp`, `.grok`, agy's `.gemini` folders) outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
+`hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the six agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.
 
 Decided in #2271.
 
@@ -213,7 +212,6 @@ After `ready`, a start with no outcome by its caller's deadline (the shell wait'
 A program that ends before any read sees it can read as unconfirmed too; nothing ever counts it as started or as not started without a read.
 A profile's resume after a restart is an attempt too, watched by a thread of its own (`Restore::observe_resume`): one whose program cannot start is named not resumed with the executor's sentence, and one unconfirmed is only logged (`agent.resume_unconfirmed`), leaving the pane to what its facts show.
 The built-in default makes no attempt and waits for none.
-An OpenCode fork whose session OpenCode's server makes (`Call::OpenCodeFork`) answers its profile first, so a refused profile ends the fork before OpenCode makes anything, and runs that OpenCode with the profile's variables and program, as its agent will start.
 
 A start the machine does not answer for types nothing and is refused with a code its caller words:
 
@@ -241,7 +239,7 @@ Limits are read on the core's own machine, so a device's profiles show none.
 A machine's node lists each profile's sign-in with the list (`ListedProfile::login`, B10): signed in, signed out, or unknown when the place that says so did not answer, by the agent's own check (`hide_host::login`: Claude Code's keychain item, asked whether it is there and never read, or its credentials file; the sign-in file Codex, Pi and Grok write).
 A file-based judgment checks the agent's required credential values through `hide_host::credentials`, shared with usage parsing: Codex's API key or access and refresh tokens, Claude Code's OAuth access or refresh token, Pi's provider key or OAuth tokens, and Grok's scope tokens.
 Empty or cleared credentials say signed out; unreadable, oversized or malformed files say unknown, without logging their contents.
-A profile that runs a program of its own, one in the agent's default account, and an agent whose sign-in Hide has no way to look at (omp's database, OpenCode, agy) show none.
+A profile that runs a program of its own, one in the agent's default account, and an agent whose sign-in Hide has no way to look at (omp's database, agy) show none.
 Each answer stands for 30 seconds (`login::LOGIN_TTL`), so a list asked as Settings opens and after each change starts at most one `/usr/bin/security` per profile in that time; no session sync or usage read asks for one.
 
 A hook's session-start report carries the account variables its agent runs with (`HookStatusReport::account`, `hide_agent_hooks::account::reported_variables`; an empty list is the default account), and the node lists the variables each profile's start sets (`ListedProfile::account_variables`), both exactly as set, so the core compares the two strings and never looks at a path, which may be a device's (`runtime/account_reports.rs`, D-03).

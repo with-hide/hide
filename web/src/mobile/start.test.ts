@@ -72,9 +72,9 @@ describe("selectionOf", () => {
     expect(selectionOf(catalog, { ...NO_CHOICE, target: "rc1" }).project?.label).toBe("contong");
   });
 
-  it("sends no model for an agent whose start takes none, even one remembered for it", () => {
-    const opencode: StartCatalog = { ...catalog, remembered: { kind: "opencode", models: { opencode: "gpt-5" } } };
-    expect(selectionOf(opencode, NO_CHOICE)).toMatchObject({ kind: "opencode", model: "" });
+  it("sends no model for a kind whose start takes none, even one remembered for it", () => {
+    const unknown: StartCatalog = { ...catalog, remembered: { kind: "aider", models: { aider: "gpt-5" } } };
+    expect(selectionOf(unknown, NO_CHOICE)).toMatchObject({ kind: "aider", model: "" });
   });
 
   it("follows the operator's changes over the remembered choice", () => {

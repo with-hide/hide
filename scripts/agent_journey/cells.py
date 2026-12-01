@@ -569,25 +569,19 @@ def profile_verdict(measured, paths, folder):
     """The profile cell: every cell of PROFILE_CELLS the adapter declares
     passed in the profile's journey (`measured`, its table row), and each
     session file Hide's reader read for it lies in the profile's account
-    `folder`. OpenCode's sessions are rows of the account's database, which
-    the reader reads in that account alone, and have no path to compare."""
+    `folder`."""
     for name in PROFILE_CELLS:
         current = measured[name]
         if current["status"] in (PASS, NA):
             continue
         status = FAIL if current["status"] == FAIL else NOT_MEASURED
         return status, f"the profile's {name}: {current['status']}: {current['reason']}"
-    files = [path for path in paths if not path.startswith(OPENCODE_SESSION)]
     if not paths:
         return FAIL, "Hide's reader read no session of the profile"
-    outside = [path for path in files if not inside(path, folder)]
+    outside = [path for path in paths if not inside(path, folder)]
     if outside:
         return FAIL, f"Hide read the profile's session {outside[0]} outside its account {folder}"
     return PASS, f"started, answered a letter and woke in {folder}"
-
-
-# How Hide's reader names an OpenCode session (hide_session::links::OPENCODE_PREFIX).
-OPENCODE_SESSION = "opencode/"
 
 
 def inside(path, folder):

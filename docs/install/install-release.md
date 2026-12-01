@@ -10,7 +10,7 @@
 - For source builds only: a current stable Rust toolchain with Rust 2024 edition support, Node.js 22, and pnpm 10.
 - For source builds on Windows only: the Rust MSVC toolchain with the Visual Studio C++ build tools, Git for Windows, and Python 3 (it fetches the pane holder's pinned ConPTY runtime); run the build from Git Bash, so `bash` is Git's and not the WSL launcher in `System32`.
 - For source builds only: network access for the pinned Rust crates, the npm packages, the Electron runtime download, and the terminal parser's pinned inputs (the Zig compiler and its sources, [BUILD.md](../BUILD.md#the-terminal-parser-and-zig)).
-- An agent CLI Hide supports (Claude Code, Codex, Grok, OpenCode, Pi, omp or Antigravity), installed and signed in, only if you want hide to launch that agent.
+- An agent CLI Hide supports (Claude Code, Codex, Grok, Pi, omp or Antigravity), installed and signed in, only if you want hide to launch that agent.
 - GitHub's CLI `gh` 2.72.0 or later, signed in, only if you want pull requests and GitHub issues; an older `gh` lacks fields Hide asks for, so Hide reads nothing with it and its GitHub row says to update it (`hide_node_link::gh::MINIMUM_VERSION`).
 - gitlab.com's CLI `glab` 1.78.0 or later, signed in to gitlab.com (`glab auth login --hostname gitlab.com`), only if you want a gitlab.com project's merge requests; 1.78.0 is the oldest release whose flags every line Hide runs parses on (`glab api --hostname`, `glab auth status --hostname`, and `glab mr merge`'s `--sha` and `--auto-merge`), on macOS, Linux and Windows alike, and an older `glab` reads nothing and its row says to update it (`hide_node_link::glab::MINIMUM_VERSION`).
 
@@ -116,7 +116,7 @@ The new app starts its own daemon at its next launch and brings that Herdr's sav
 - Closing the last window quits the app on Windows and Linux, as other apps there do; on macOS the app keeps running with no window until you quit it.
   Either way `hided` keeps running after the app is gone, as [First launch](first-launch.md#first-launch) describes.
 - The app's profile is `%APPDATA%\hide-desktop` on Windows and `~/.config/hide-desktop` on Linux, instead of `~/Library/Application Support/hide-desktop`.
-- First launch installs the `hide` command and, once the first-run wizard's agent choice is answered, each chosen agent's hook, plugin or extension and skill, as on macOS ([What the first launch installs](first-launch.md#what-the-first-launch-installs)).
+- First launch installs the `hide` command and, once the first-run wizard's agent choice is answered, each chosen agent's hook or extension and skill, as on macOS ([What the first launch installs](first-launch.md#what-the-first-launch-installs)).
   Settings > Devices shows their installation results on this computer's row.
 - Linux also installs `~/.local/bin/hide` as a link to the package's `resources/hide`, beside the package's own `/usr/bin/hide`.
   Windows installs `%USERPROFILE%\.local\bin\hide.cmd`, which runs the runtime copy's `hide.exe` by a relative path and makes no link, because an ssh session refuses a junction no administrator made; neither Administrator access nor Developer Mode is needed.

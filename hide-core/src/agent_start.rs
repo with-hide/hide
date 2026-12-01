@@ -902,7 +902,7 @@ mod tests {
     #[test]
     fn every_fork_kind_uses_delivery_readiness_and_checks_its_owner_after_the_read() {
         use crate::fork::ForkableAgent::*;
-        for agent in [Claude, Codex, Grok, Pi, Omp, OpenCode, Antigravity] {
+        for agent in [Claude, Codex, Grok, Pi, Omp, Antigravity] {
             for reported in [true, false] {
                 for owner_ends in [true, false] {
                     let reads = Arc::new(AtomicUsize::new(0));

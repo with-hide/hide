@@ -1762,7 +1762,7 @@ mod tests {
                 reason: None
             })
         );
-        for kind in ["pi", "omp", "grok", "opencode"] {
+        for kind in ["pi", "omp", "grok"] {
             let mut closes = remote.clone();
             closes.agent_kind = kind.into();
             assert_eq!(

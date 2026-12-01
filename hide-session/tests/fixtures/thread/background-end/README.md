@@ -16,5 +16,4 @@ Every sample is cut from a real record and redacted the same way:
 | `codex-0.172.0` | Codex CLI 0.172.0, a paginated rollout | two turns of one rollout and the end of another | a command that failed after its turn ended, one that ended well, one that ended inside its turn (not background work) |
 | `antigravity-cli` | Antigravity CLI, transcripts of 2026-10-16 and 2026-11-28 | two conversations | a background command that finished, one the agent killed |
 | `grok-1.0.92` | Grok 1.0.92 | two headless runs made for this sample in a home of their own | two background commands (one failing), a subagent the agent did not wait on, a command the agent killed, a subagent it waited on (not background work) |
-| `opencode-2.0.29` | OpenCode 2.0.29 | the root session of a headless run made for this sample, as SQL beside the 2.0.29 schema of `opencode-2.0.29/opencode.sql` | two background shell commands (one failing) and a background subagent |
 | `omp-18.7.0` | omp 18.7.0 | a headless run made for this sample | two commands run as background jobs (one failing) and a subagent job, delivered in one message |

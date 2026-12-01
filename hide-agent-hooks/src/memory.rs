@@ -10,7 +10,7 @@
 //! Project's other sessions), so a start that missed some of it leaves that
 //! owed ([`StartOwed`]) in the pane's record of the session, and the
 //! session's next prompts ask for it again until it is given
-//! ([`prompt_memory_until`]), as OpenCode's, Pi's and omp's script keeps
+//! ([`prompt_memory_until`]), as Pi's and omp's script keeps
 //! asking with each prompt.
 
 use crate::counters::{self, Reporter};
@@ -152,7 +152,7 @@ pub fn hook_output(
 /// What one hook asks Project Memory for, whatever runtime's payload it came in.
 pub struct MemoryRequest<'a> {
     /// The provider id Memory keys sessions and receipts by: `claude`,
-    /// `codex`, `opencode`, `pi` or `omp`.
+    /// `codex`, `pi` or `omp`.
     pub runtime_id: &'a str,
     /// `SessionStart` for a session's first context, `UserPromptSubmit` for a
     /// later prompt; any other event asks for nothing.

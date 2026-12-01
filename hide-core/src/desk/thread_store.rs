@@ -1,4 +1,4 @@
-//! Hide Bot's threads on disk (ADR 0065, PRD hide-bot-threads D-17, D-18):
+//! Hide Bot's threads on disk (ADR 0066, PRD hide-bot-threads D-17, D-18):
 //! `desk/threads/index.json` holds the next number, the mark of the move
 //! from `desk.json`'s one conversation, and one line per thread, which
 //! carries every fact a thread's state, counts and unread are read from;

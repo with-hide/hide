@@ -9,7 +9,6 @@ mod conversation_cursor;
 mod cursor;
 mod environment;
 mod links;
-mod opencode_2;
 mod session_account;
 mod source;
 mod thread;

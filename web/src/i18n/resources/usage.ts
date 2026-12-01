@@ -85,7 +85,6 @@ export const usageEnglish = {
   "usage.noLimits": "No limit reading",
   "usage.reason.notBuilt": "Hide doesn’t read {{agent}}’s weekly limit yet.",
   "usage.reason.account": "No limit of its own; it counts toward the account it signs in with.",
-  "usage.reason.opencode": "Go plan limits need an OpenCode API key, which Hide doesn’t hold.",
   "usage.signedOut": "Signed out · run {{command}} to sign in",
   "usage.notInstalled": "{{command}} is not installed"
 } as const;
@@ -174,7 +173,6 @@ const ko: Catalog<typeof usageEnglish> = {
   "usage.noLimits": "한도 읽기 미지원",
   "usage.reason.notBuilt": "아직 {{agent}}의 주간 한도는 읽지 못해요.",
   "usage.reason.account": "자체 한도가 없어요. 로그인한 계정의 사용량에 합산돼요.",
-  "usage.reason.opencode": "Go 플랜 한도를 읽으려면 OpenCode API 키가 필요한데, Hide에는 이 키가 없어요.",
   "usage.signedOut": "로그아웃됨 · 로그인하려면 {{command}} 명령을 실행하세요",
   "usage.notInstalled": "{{command}} 명령이 설치돼 있지 않아요"
 };
@@ -263,7 +261,6 @@ const ja: Catalog<typeof usageEnglish> = {
   "usage.noLimits": "上限の読み取り未対応",
   "usage.reason.notBuilt": "Hideはまだ{{agent}}の週間上限を読み取れません。",
   "usage.reason.account": "独自の上限はなく、ログインしたアカウントの使用量に加算されます。",
-  "usage.reason.opencode": "Goプランの上限にはOpenCode APIキーが必要ですが、Hideは保持しません。",
   "usage.signedOut": "ログアウト中 · {{command}}を実行してログインしてください",
   "usage.notInstalled": "{{command}}がインストールされていません"
 };
@@ -352,7 +349,6 @@ const zhCN: Catalog<typeof usageEnglish> = {
   "usage.noLimits": "不支持读取限额",
   "usage.reason.notBuilt": "Hide尚未读取{{agent}}的每周限额。",
   "usage.reason.account": "没有独立限额，用量计入登录的账户。",
-  "usage.reason.opencode": "Go套餐限额需要OpenCode API密钥，Hide不持有该密钥。",
   "usage.signedOut": "已退出登录 · 运行{{command}}登录",
   "usage.notInstalled": "未安装{{command}}"
 };

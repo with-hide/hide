@@ -1,6 +1,6 @@
 //! What the kit does for each agent the operator switched on: the skill stub
 //! and, for an agent with a guidance hook, that hook (issue #517), and for
-//! OpenCode, Pi and omp, the script file of Hide's in their own folder.
+//! Pi and omp, the script file of Hide's in their own folder.
 //!
 //! It follows the rules every other part follows (`crate` docs): what
 //! another tool wrote is never touched, a piece that failed does not stop
@@ -313,7 +313,7 @@ fn remove_guidance(
     }
 }
 
-// --- OpenCode's plugin, Pi's and omp's extension ---------------------------------
+// --- Pi's and omp's extension ------------------------------------------------------
 
 /// Takes the plugin out, with the folder trust Hide recorded for the
 /// worktrees it started the agent in (Pi's, `Plugin::trust`), as switching
@@ -908,8 +908,8 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
         }
     }
 
-    // OpenCode's plugin, Pi's and omp's extension: a file of Hide's own,
-    // kept like the skill stub.
+    // Pi's and omp's extension: a file of Hide's own, kept like the skill
+    // stub.
     for adapter in ADAPTERS {
         let HookSupport::Plugin(dialect) = adapter.hook else {
             continue;

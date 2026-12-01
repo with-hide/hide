@@ -14,7 +14,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [Providers and the text-mode CLIs](ai-providers/providers.md) | `hide-ai/src/registry.rs`, `hide-ai/src/program.rs`, `hide-ai/src/runner.rs`, `hide-ai/src/claude.rs`, `hide-ai/src/codex_home.rs`, `hide-ai/src/omp.rs`, `hide-ai/src/antigravity.rs`, `hide-ai/src/text_cli.rs`, `hide-ai/tests/it/text_clis.rs` |
 | [The operator's choice and process ownership](ai-providers/choice-and-process.md) | `hide-ai/src/settings.rs`, `hide-ai/src/process.rs`, `hide-ai/src/item.rs`, `web/src/settings/HideAiTab.tsx`, `web/src/hideAi.ts`, `hide-core/src/model.rs`, `hided/src/demand.rs` |
 | [Usage: declarations, limits, history and Hide AI's own count](ai-providers/usage.md) | `hide-agent-adapter/src/usage.rs`, `hide-core/src/usage.rs`, `hide-core/src/usage/limits/`, `hide-core/src/usage_ledger/ai_usage.rs`, `hide-host/src/usage.rs`, `hide-session/tests/it/usage.rs` |
-| [Selection, fallback, retries, logging and known gaps](ai-providers/selection-and-gaps.md) | `hide-ai/src/router.rs`, `hide-ai/src/usage_limit.rs`, `hide-ai/src/log.rs`, `hide-ai/src/unproven.rs` |
+| [Selection, fallback, retries, logging and known gaps](ai-providers/selection-and-gaps.md) | `hide-ai/src/router.rs`, `hide-ai/src/usage_limit.rs`, `hide-ai/src/log.rs` |
 
 ## Ownership split
 

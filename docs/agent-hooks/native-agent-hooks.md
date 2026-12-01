@@ -12,7 +12,7 @@ Its `UserPromptSubmit` and `Stop` of the main session name the session too, so a
 
 Grok's file is Hide's own, `~/.grok/hooks/hide.json`, beside other tools' files in that folder (`{"hooks": {"<Event>": [{"matcher"?, "hooks": [{"type": "command", "command", "timeout"}]}]}}`, seconds); a switch-off deletes the file and nothing else there.
 The folder `~/.grok/hooks` is created when `~/.grok` exists, and nothing is created when it does not: the row says Grok has not made its folder yet.
-An older build's entries are replaced by the next pass; entries the operator edited read Outdated and stay until Reinstall, as OpenCode's edited plugin does.
+An older build's entries are replaced by the next pass; entries the operator edited read Outdated and stay until Reinstall, as an edited Pi or omp extension does.
 
 The helper (`src/bin/hide-agent-hooks.rs`, `run_basic_hook`; the payload and answer shapes in `src/basic.rs`) reads Grok's documented payload:
 
@@ -46,7 +46,7 @@ A failure goes to the guard's log, never to the agent (B5).
 The count is the same per-pane record and the same report to the core as Claude Code's (above), changed under an exclusive lock on `panes.lock` in the hooks' records folder (private to the account), so subagents started in parallel are all counted, and a lock not taken within one second is written down as the pane's last report failure.
 A subagent start adds one working, a subagent stop moves one from working to done.
 Grok's `Stop` from inside a subagent leaves the count alone, and the main session's `Stop` sets working to the number of `subagent` entries in `backgroundTasks`, so a background subagent stays counted past the turn and its own `SubagentStop` ends it (D-06); a payload that is cut off or unreadable leaves the count alone.
-The core judges a Grok pane instrumented by that agent's hook piece in the kit (`hide_core::agent_hooks::kit_hook_status` for the agent's `HookDialect`, as for OpenCode's plugin), not by a Claude Code or Codex component.
+The core judges a Grok pane instrumented by that agent's hook piece in the kit (`hide_core::agent_hooks::kit_hook_status` for the agent's `HookDialect`, as for Pi's and omp's extension), not by a Claude Code or Codex component.
 
 
 `hide-agent-hooks/tests/it/grok_cursor_hooks.rs` runs the built helper with Grok's documented payloads and historical Cursor payloads beside a stand-in `hide` that keeps the status reports.

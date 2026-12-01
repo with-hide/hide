@@ -114,7 +114,7 @@ async function withStartStack(page: Page, kind: string, executable: string, star
 // fixture agent's (with-hide/hide-private#516, #522).
 for (const [kind, executable] of [
   ["claude", "claude"], ["codex", "codex"], ["grok", "grok"],
-  ["opencode", "opencode"], ["pi", "pi"], ["omp", "omp"], ["agy", "agy"],
+  ["pi", "pi"], ["omp", "omp"], ["agy", "agy"],
 ] as const) {
   test(`${kind} starts through spawn with a visible state`, { tag: "@platform" }, async ({ page }) => {
     await withStartStack(page, kind, executable, (fixture, daemon) => spawnStart(page, fixture, daemon, kind));

@@ -1254,8 +1254,6 @@ mod tests {
         );
         assert!(choices("grok", Ask::Permission).is_empty());
         // Their keys count from a highlight shown by colour alone.
-        assert!(choices("opencode", Ask::Permission).is_empty());
-        assert!(choices("opencode", Ask::Question(2)).is_empty());
         assert!(choices("grok", Ask::Question(2)).is_empty());
         assert!(choices("pi", Ask::Question(2)).is_empty());
         assert!(choices("not-an-agent", Ask::Permission).is_empty());

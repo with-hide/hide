@@ -34,8 +34,7 @@ pub fn syntax_on(dialect: HookDialect, tool: &str, windows: bool) -> Syntax {
         {
             Syntax::PowerShell
         }
-        // OpenCode's, Pi's and omp's bash tool runs a POSIX shell, Git Bash on
-        // Windows.
+        // Pi's and omp's bash tool runs a POSIX shell, Git Bash on Windows.
         _ => Syntax::Posix,
     }
 }
@@ -93,7 +92,6 @@ mod tests {
                 Syntax::Posix,
                 Syntax::PowerShell,
             ),
-            (OpenCode, "bash", Syntax::Posix, Syntax::Posix),
             (Pi, "bash", Syntax::Posix, Syntax::Posix),
             (Omp, "bash", Syntax::Posix, Syntax::Posix),
         ];

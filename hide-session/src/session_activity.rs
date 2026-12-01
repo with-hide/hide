@@ -42,19 +42,16 @@ pub struct SessionActivityRequest {
 /// its conversation" is [`SessionActivity::wrote_since`], and only that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionActivity {
-    /// When the session last changed: the file's modified time, or for
-    /// OpenCode its newest row's write.
+    /// When the session last changed: the file's modified time.
     pub modified_at_unix_ms: u64,
     /// How far the session reaches, in its maker's unit: a session file's
-    /// length, OpenCode's message count (the unit its conversation read and
-    /// Project Memory count in), the size of Cursor's store.
+    /// length, the size of Cursor's store.
     pub bytes: u64,
     /// A mark that moves on each write to the conversation and on nothing
     /// else, compared only for equality. It is made from the conversation's
     /// own content and never from a file's time, which a touch or a rewrite
     /// in place moves: an append-only session file's length, which is where
-    /// its last record ends; OpenCode's newest row write, a time the agent
-    /// writes into its own rows; Cursor's newest root (`latestRootBlobId`), a
+    /// its last record ends; Cursor's newest root (`latestRootBlobId`), a
     /// new one on every write to its graph. An older node leaves it out, and
     /// [`SessionActivity::mark`] reads `bytes` in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,9 +65,7 @@ impl SessionActivity {
     /// place, which adds no record (Claude Code moves a resting session's
     /// time with nothing new at its end), so it is not activity. No file
     /// time is compared, so a device whose clock is behind this machine's
-    /// hides no write; only OpenCode's mark is a time, one its agent writes
-    /// into its rows, so a clock stepped back on its machine hides its writes
-    /// until it passes the newest one, as before.
+    /// hides no write.
     pub fn wrote_since(&self, mark: u64) -> bool {
         self.mark() != mark
     }
@@ -97,9 +92,6 @@ pub fn read(
     request: &SessionActivityRequest,
 ) -> Result<SessionActivity, ReadRefusal> {
     let reading = &accounts.reading(request.agent, &request.account)?;
-    if request.agent == Agent::OpenCode {
-        return crate::opencode::activity(reading, request);
-    }
     let plain =
         request.agent != Agent::Cursor && !request.exact_route && request.expected_id.is_none();
     if !plain {
@@ -329,12 +321,7 @@ mod tests {
         let root = match agent {
             Agent::Claude => home.join(".claude/projects/project"),
             Agent::Codex => home.join(".codex/sessions/2026/01/01"),
-            Agent::Grok
-            | Agent::Pi
-            | Agent::Omp
-            | Agent::OpenCode
-            | Agent::Cursor
-            | Agent::Antigravity => {
+            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
                 unreachable!("legacy metadata fixtures")
             }
         };
@@ -343,12 +330,7 @@ mod tests {
         let header = match agent {
             Agent::Claude => serde_json::json!({"type":"user","sessionId":"native-a"}),
             Agent::Codex => serde_json::json!({"type":"session_meta","payload":{"id":"native-a"}}),
-            Agent::Grok
-            | Agent::Pi
-            | Agent::Omp
-            | Agent::OpenCode
-            | Agent::Cursor
-            | Agent::Antigravity => {
+            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
                 unreachable!("legacy metadata fixtures")
             }
         };

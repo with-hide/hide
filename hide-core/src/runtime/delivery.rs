@@ -83,7 +83,7 @@ pub(crate) struct Observation {
     pub hide_typed_at_unix_ms: u64,
     pub session: Option<hide_session::session_activity::SessionActivityRequest>,
     /// The session a thread of this pane reads, for every agent with a
-    /// thread reader, OpenCode's database included.
+    /// thread reader.
     pub thread: Option<super::session_thread::ThreadReference>,
     pub host_scope: Option<String>,
     pub turn: Turn,
@@ -2068,9 +2068,9 @@ impl Runtime {
         // A prompt hook's digest is the agent's own record of the prompt it
         // took, and confirms a brief a spawn typed into this pane. It is also
         // the agent's first turn, which ends a task start's waiting prompt's
-        // mark. Judged before the native identity: Codex, OpenCode 2 and agy
-        // report their session on that very turn, and the engine may not
-        // show it yet.
+        // mark. Judged before the native identity: Codex and agy report
+        // their session on that very turn, and the engine may not show it
+        // yet.
         if let Command::Pull {
             prompt_digest: Some(digest),
             point: hide_node_link::panes::PullPoint::Prompt,
@@ -4309,11 +4309,6 @@ pub(crate) mod tests {
             "a supported question reader must finish before the bell rings"
         );
         assert_eq!(
-            observe(&mut guard, "opencode", 2, "recipient-native", None),
-            (Turn::Unread, false),
-            "OpenCode's question reader finishes before a bell too"
-        );
-        assert_eq!(
             observe(&mut guard, "grok", 2, "recipient-native", None),
             (Turn::Unread, false),
             "Grok's question and plan reader finishes before a bell too"
@@ -5174,7 +5169,7 @@ pub(crate) mod tests {
         let own = crate::engine::tokens::session_digest("hook-session");
         let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
             {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
-            {"id":"recipient","pane_id":"recipient","agent":"opencode","agent_status":"working","state_change_seq":2,"lineage_session":own},
+            {"id":"recipient","pane_id":"recipient","agent":"pi","agent_status":"working","state_change_seq":2,"lineage_session":own},
         ]})).unwrap();
         guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
         let recipient = guard.delivery_observations["recipient"].actor.clone();

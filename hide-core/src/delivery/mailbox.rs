@@ -887,16 +887,16 @@ pub struct Intake {
 
 /// Whether the kind's installed prompt hook can hand letters to the agent.
 /// Any other agent reads them with `hide inbox` and acknowledges them, and a
-/// Claude Code hook that runs inside one (Grok, OpenCode) must not count as
-/// that agent having read anything.
+/// Claude Code hook that runs inside one (Grok) must not count as that agent
+/// having read anything.
 pub(crate) fn prompt_hook(kind: &str) -> bool {
     hide_agent_adapter::adapter(kind)
         .is_some_and(|row| row.prompt_hook.is_some_and(|hook| hook.context))
 }
 
 /// Whether the kind's prompt hook hands letters over on any prompt: it has one
-/// and is never belled (OpenCode, whose plugin confirms them only after
-/// OpenCode stored the prompt that carries them).
+/// and is never belled (Pi and omp, whose extension confirms them only after
+/// the agent stored the prompt that carries them).
 pub(crate) fn next_prompt_letters(kind: &str) -> bool {
     prompt_hook(kind) && !super::doorbell::bell_target(kind)
 }
@@ -2691,7 +2691,7 @@ mod tests {
     #[test]
     fn a_tool_event_hands_a_working_agent_letters_only_when_its_adapter_takes_them() {
         let wait = super::super::doorbell::MID_TURN_WAIT_MS;
-        for kind in ["opencode", "pi", "omp", "grok", "antigravity"] {
+        for kind in ["pi", "omp", "grok", "antigravity"] {
             assert!(tool_letters(kind), "{kind}");
             let mut ledger = Ledger::default();
             let mut recipient = actor("recipient");
@@ -2751,7 +2751,7 @@ mod tests {
         // the worker answers it with the pane's own observation.
         let mut ledger = Ledger::default();
         let mut recipient = actor("recipient");
-        recipient.kind = "opencode".into();
+        recipient.kind = "pi".into();
         pending_for(&mut ledger, &recipient, 1);
         ledger.letters[0].immediate = true;
         let answer = apply(
@@ -2774,7 +2774,7 @@ mod tests {
     fn an_agent_no_bell_rings_for_gets_its_letters_on_any_prompt_and_confirms_them_later() {
         let mut ledger = Ledger::default();
         let mut recipient = actor("recipient");
-        recipient.kind = "opencode".into();
+        recipient.kind = "pi".into();
         let ids = pending_for(&mut ledger, &recipient, 2);
         for prompt in ["operator", LINE] {
             let intake = pull_for(&mut ledger, &recipient, prompt);
@@ -2782,7 +2782,7 @@ mod tests {
             assert!(intake.context.contains("body-0") && intake.context.contains("body-1"));
             assert!(!intake.context.contains("letters waiting"));
         }
-        // A pull is not a receipt: the plugin confirms after OpenCode stored
+        // A pull is not a receipt: the extension confirms after Pi stored
         // the prompt, and a prompt lost before that leaves them pending.
         assert!(
             ledger

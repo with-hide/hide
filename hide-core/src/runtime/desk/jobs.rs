@@ -2616,7 +2616,6 @@ mod tests {
                 mark: None,
             }],
             missions: Vec::new(),
-            compaction: None,
         });
         runtime.compose_desk();
         // Each chip as the window reads it: its row's mark now.
@@ -2692,7 +2691,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
-            compaction: None,
         });
         runtime.compose_desk_jobs();
 

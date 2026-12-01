@@ -1568,27 +1568,6 @@ mod tests {
                         folder.join("updates.jsonl"),
                     )
                 }
-                Agent::OpenCode => {
-                    let script = session.home.join("opencode.sql");
-                    install(
-                        &fixtures.join("opencode-2.0.29/opencode.sql"),
-                        &script,
-                        &session.cwd,
-                    );
-                    let folder = session.home.join(".local/share/opencode");
-                    std::fs::create_dir_all(&folder).unwrap();
-                    let database = folder.join("opencode.db");
-                    rusqlite::Connection::open(&database)
-                        .unwrap()
-                        .execute_batch(&std::fs::read_to_string(&script).unwrap())
-                        .unwrap();
-                    return Self {
-                        agent,
-                        id: Some("ses_e734b9580ffek8rvRhfLo6NEsw".to_owned()),
-                        path: database,
-                        ..session
-                    };
-                }
                 Agent::Antigravity => {
                     let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
                     let transcript = hide_session::antigravity::transcript(&session.home, id);
@@ -2076,7 +2055,6 @@ mod tests {
             Agent::Pi,
             Agent::Omp,
             Agent::Grok,
-            Agent::OpenCode,
             Agent::Antigravity,
         ] {
             let session = Session::real(agent);

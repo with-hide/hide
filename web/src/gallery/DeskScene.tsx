@@ -87,7 +87,7 @@ export const DESK_SCENES = [
   { state: "command-waiting", label: "/ 메뉴: 세션이 열리는 중, 목록을 받는 중" },
   { state: "command-unread", label: "/ 메뉴: 로그인이 필요해 목록을 못 읽음" },
   { state: "command-not-installed", label: "/ 메뉴: 이 컴퓨터에 설치되지 않음" },
-  { state: "command-answers", label: "명령 답: OpenCode 압축 한 줄, Desk가 보내지 않는 명령" },
+  { state: "command-answers", label: "명령 답: 말 없이 끝난 명령 한 줄, Desk가 보내지 않는 명령" },
   { state: "composer-chips", label: "입력창 칩 · 보낸 말 칩 (B49)" },
   { state: "attachments", label: "첨부: 입력칸 타일, 20MB 넘는 파일, 올리는 중, 보낸 말 (desk-2-ui B41, B42)" },
   { state: "parts", label: "스레드 속 Hide 부품 (B26)" },
@@ -233,12 +233,12 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
     <ThreadView
       job={job} running={job.activity === "working"} lines={lines} reading={reading} failure={failure} startedByDesk
       composer={{ value: text, tray: sceneTray(files), focused, onChange: setText, onSend: noop, bar: (
-        // The session's bar (mission-106): the agent fixed, its model a menu, and an effort Hide cannot change for OpenCode-like agents yet.
+        // The session's bar (mission-106): the agent fixed, its model and effort menus.
         <SessionAgentBar
           agent={{ kind: job.agent_kind ?? "claude", label: "Claude" }}
           model={{ value: "opus", label: "Opus 5.5", choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], missing: null, fixed: null }}
-          effort={{ value: null, label: null, choices: [], missing: null, fixed: "OpenCode: Hide cannot change the effort here yet: change it in the terminal" }}
-          switchHint={{ model: "/model", effort: null }}
+          effort={{ value: "high", label: "high", choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+          switchHint={{ model: "/model", effort: "/effort" }}
           onModel={noop}
           onEffort={noop}
         />
@@ -492,10 +492,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     }
     case "command-answers": {
       const items: DeskItem[] = [
-        { kind: "user", id: 91, text: "/compact", at_ms: now - 120_000, mentions: [] },
-        { kind: "reply", id: 92, agent: "opencode", text: "", at_ms: now - 118_000, state: "done", thought_ms: null, mentions: [], missions: [], compaction: { done: false, reason: "Nothing to compact yet" } },
         { kind: "user", id: 93, text: "/compact", at_ms: now - 60_000, mentions: [] },
-        { kind: "reply", id: 94, agent: "opencode", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [], compaction: { done: true, reason: null } },
+        { kind: "reply", id: 94, agent: "claude", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [] },
         { kind: "user", id: 95, text: "/logout", at_ms: now - 10_000, mentions: [] },
         { kind: "notice", id: 96, notice: "command_left_out", agent: "codex", detail: null },
       ];

@@ -1,8 +1,8 @@
 // Settings > Hide AI on an isolated engine and hided (PRD settings-cleanup B33 to B39, B64):
 // the Use Hide AI switch and what it stores, Runs on from the agent the fixture shim answers for, and the
-// fallback list built with Add agent from stand-in `grok`, `pi` and `opencode` programs (the machine has
-// none of them): selectable agents are offered, an installed agent Hide AI cannot use is dimmed with its
-// reason, the list keeps the order agents were added in, and every change is what ends up in `ai.json`.
+// fallback list built with Add agent from stand-in `grok` and `pi` programs (the machine has none of them):
+// selectable agents are offered, an installed CLI Hide no longer supports (Gemini CLI, OpenCode) is neither
+// offered nor run, the list keeps the order agents were added in, and every change is what ends up in `ai.json`.
 // How a state reads (who is answering, signed out, paused) is the component test's, on invented snapshots.
 
 import { expect, test, type Page } from "@playwright/test";
@@ -25,16 +25,22 @@ function standIns(engine: AgentFixture): string {
   fixtureProgram(dir, "grok", `const args = process.argv.slice(2);\nif (args[0] === "models") { console.log("* grok-fixture (default)\\n- grok-fixture-mini"); process.exit(0); }\nprocess.exit(1);\n`);
   // `pi --list-models` lists `provider/model` references; a Pi that lists any has a provider set up.
   fixtureProgram(dir, "pi", `if (process.argv.includes("--list-models")) { console.log("xai/pi-fixture\\nxai/pi-fixture-mini"); process.exit(0); }\nprocess.exit(1);\n`);
-  // OpenCode can be named but not yet used (no way to keep its call read-only): it only has to exist.
-  fixtureProgram(dir, "opencode", "process.exit(0);\n");
   // A retired CLI can still be installed. Finding it must never probe or run it.
-  fixtureProgram(dir, "gemini", `require("node:fs").writeFileSync(${JSON.stringify(path.join(engine.root, "gemini-invoked"))}, "unexpected invocation"); process.exit(1);\n`);
+  for (const retired of ["gemini", "opencode"]) fixtureProgram(dir, retired, `require("node:fs").writeFileSync(${JSON.stringify(path.join(engine.root, "retired-invoked"))}, "${retired}"); process.exit(1);\n`);
   return dir;
 }
 
-async function start(label: string, agents: boolean) {
+/** A `grok` that is installed but answers nothing, so Hide AI lists it and cannot use it. */
+function unusableStandIn(engine: AgentFixture): string {
+  const dir = path.join(engine.root, "unusable-stand-in");
+  fixtureProgram(dir, "grok", "process.exit(1);\n");
+  return dir;
+}
+
+async function start(label: string, agents: boolean | "unusable") {
   const engine = await startFixture();
-  const extra = agents ? { PATH: `${standIns(engine)}${path.delimiter}${engine.fixturePath}` } : {};
+  const dir = agents === "unusable" ? unusableStandIn(engine) : agents ? standIns(engine) : undefined;
+  const extra = dir ? { PATH: `${dir}${path.delimiter}${engine.fixturePath}` } : {};
   const daemon = await startHided(engine, label, undefined, extra);
   return { engine, daemon };
 }
@@ -49,7 +55,7 @@ async function openHideAi(page: Page, daemon: Daemon) {
 }
 
 test("Use Hide AI dims the rest and keeps its values, and Runs on shows the signed-in agent with its models", async ({ page }) => {
-  const { engine, daemon } = await start("hide-ai-use", false);
+  const { engine, daemon } = await start("hide-ai-use", "unusable");
   try {
     const tab = await openHideAi(page, daemon);
     const runsOn = tab.locator('[data-settings-group="hide-ai-runs-on"]');
@@ -61,11 +67,12 @@ test("Use Hide AI dims the rest and keeps its values, and Runs on shows the sign
     await runsOn.locator("[data-ai-model]").click();
     await expect(page.getByRole("option", { name: "sonnet" })).toBeVisible();
     await page.keyboard.press("Escape");
-    // B35 and B38: no other agent can answer here, so Add agent offers none to choose. A daemon that
-    // does not run from an installed app has no kit answer, so the agents Hide AI cannot use yet are
-    // still listed dimmed and the button opens; what it must never hold is a choosable agent.
+    // B35 and B38: no other agent can answer here, so Add agent offers none to choose. An installed
+    // agent Hide AI cannot use yet (a `grok` that answers nothing) is listed dimmed and the button
+    // opens; what it must never hold is a choosable agent.
     await tab.locator("[data-ai-add-agent]").click();
     await expect(page.locator("[data-ai-add-menu]")).toBeVisible();
+    await expect(page.locator("[data-ai-unusable-item='grok']")).toBeVisible();
     await expect(page.locator("[data-ai-add-item]")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
@@ -99,7 +106,7 @@ test("Use Hide AI dims the rest and keeps its values, and Runs on shows the sign
   }
 });
 
-test("Add agent offers the agents Hide AI can use, dims the one it cannot, and the list keeps the order they were added in", async ({ page }) => {
+test("Add agent offers the agents Hide AI can use, never a retired one, and the list keeps the order they were added in", async ({ page }) => {
   const { engine, daemon } = await start("hide-ai-fallback", true);
   try {
     const tab = await openHideAi(page, daemon);
@@ -111,17 +118,14 @@ test("Add agent offers the agents Hide AI can use, dims the one it cannot, and t
     await expect(group).toContainText("your usage limit");
     await expect(group.getByRole("switch")).toHaveCount(0);
 
-    // B38: Grok and Pi are choosable, OpenCode is installed but dimmed under its heading with the reason.
+    // B38: Grok and Pi are choosable; the installed retired CLIs are neither offered nor dimmed.
     await group.locator("[data-ai-add-agent]").click();
     const menu = page.locator("[data-ai-add-menu]");
     await expect(menu.locator("[data-ai-add-item]")).toHaveCount(2);
     await expect(menu.locator("[data-ai-add-item='grok']")).toBeVisible();
     await expect(menu.locator("[data-ai-add-item='pi']")).toBeVisible();
     await expect(menu).not.toContainText("Gemini");
-    await expect(menu).toContainText("Hide AI can't use these yet");
-    const dimmed = menu.locator("[data-ai-unusable-item='opencode']");
-    await expect(dimmed).toHaveAttribute("data-disabled", "");
-    await expect(dimmed).toContainText("Can't guarantee read-only");
+    await expect(menu).not.toContainText("OpenCode");
     await screenshot(page, "hide-ai-add-menu");
 
     // B39: added in the order chosen, numbered, each with its own model and a remove.
@@ -164,15 +168,15 @@ test("Add agent offers the agents Hide AI can use, dims the one it cannot, and t
   }
 });
 
-test("a saved retired Gemini choice stays unchosen, preserves model data and never invokes its installed CLI", async ({ page }) => {
+test("a saved retired Gemini or OpenCode choice stays unchosen, preserves model data and never invokes its installed CLI", async ({ page }) => {
   const engine = await startFixture();
   const home = path.join(engine.root, "retired-ai-home");
   const settings = aiSettingsFile(home);
   fs.mkdirSync(path.dirname(settings), { recursive: true });
   fs.writeFileSync(settings, JSON.stringify({
-    provider: "gemini-cli",
-    models: { "gemini-cli": "saved-gemini", antigravity: "gemini-3.8-flash-high" },
-    fallback: [{ provider: "gemini-cli" }, { provider: "grok", model: "grok-fixture-mini" }],
+    provider: "opencode",
+    models: { "gemini-cli": "saved-gemini", opencode: "saved-opencode", antigravity: "gemini-3.8-flash-high" },
+    fallback: [{ provider: "gemini-cli" }, { provider: "opencode" }, { provider: "grok", model: "grok-fixture-mini" }],
   }));
   const daemon = await startHided(engine, "hide-ai-retired", home, { PATH: `${standIns(engine)}${path.delimiter}${engine.fixturePath}` });
   try {
@@ -182,16 +186,16 @@ test("a saved retired Gemini choice stays unchosen, preserves model data and nev
     await expect(tab.locator('[data-settings-group="hide-ai-fallback"]')).toHaveCount(0);
     await tab.locator("[data-ai-provider]").click();
     await expect(page.getByRole("option", { name: /Grok/ })).toBeVisible();
-    await expect(page.getByRole("option", { name: /Gemini/ })).toHaveCount(0);
+    await expect(page.getByRole("option", { name: /Gemini|OpenCode/ })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    expect(fs.existsSync(path.join(engine.root, "gemini-invoked"))).toBe(false);
+    expect(fs.existsSync(path.join(engine.root, "retired-invoked"))).toBe(false);
 
     // A settings write must not persist the internal default as a choice or erase the retired model.
     await tab.locator("[data-ai-use]").click();
     await expect.poll(() => stored(daemon).enabled).toBe(false);
     expect(stored(daemon).provider).toBeUndefined();
     expect(stored(daemon).fallback).toEqual([{ provider: "grok", model: "grok-fixture-mini" }]);
-    expect(stored(daemon).models).toMatchObject({ "gemini-cli": "saved-gemini", antigravity: "gemini-3.8-flash-high" });
+    expect(stored(daemon).models).toMatchObject({ "gemini-cli": "saved-gemini", opencode: "saved-opencode", antigravity: "gemini-3.8-flash-high" });
     await screenshot(page, "hide-ai-retired-gemini");
     await tab.locator("[data-ai-use]").click();
     await tab.locator("[data-ai-provider]").click();
@@ -199,7 +203,7 @@ test("a saved retired Gemini choice stays unchosen, preserves model data and nev
     await expect.poll(() => stored(daemon).provider).toBe("grok");
     await expect(tab.locator("[data-ai-provider]")).toContainText("Grok");
     expect(stored(daemon).fallback).toEqual([]);
-    expect(fs.existsSync(path.join(engine.root, "gemini-invoked"))).toBe(false);
+    expect(fs.existsSync(path.join(engine.root, "retired-invoked"))).toBe(false);
   } finally {
     daemon.stop();
     engine.stop();

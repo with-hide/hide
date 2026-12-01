@@ -8,7 +8,7 @@ from agent_live_check.protection import MAX_CONFIG_FILES, ProtectionError, share
 from . import claude_watch, database_watch
 from .watch_markers import MAX_SCAN_BYTES, Markers
 
-WATCH = (".claude", ".codex", ".gemini", ".grok", ".omp", ".pi", ".local/share/opencode")
+WATCH = (".claude", ".codex", ".gemini", ".grok", ".omp", ".pi")
 LINK = ".local/bin/claude"
 # Configuration and login bytes, never session/history append records.
 # Sources and the exact list are kept in docs/VERIFICATION.md.
@@ -20,8 +20,6 @@ CONFIGURATION = (
     ".pi/agent/oauth.json", ".pi/agent/mcp-auth.json", ".pi/agent/keybindings.json", ".pi/agent/trust.json", ".pi/agent/mcp.json",
     ".omp/agent/config.yml", ".omp/agent/config.yaml", ".omp/agent/models.yml",
     ".omp/agent/settings.json", ".omp/agent/secrets.yml", ".omp/agent/secret-placeholder.key",
-    ".config/opencode/opencode.json", ".config/opencode/opencode.jsonc",
-    ".config/opencode/tui.json", ".config/opencode/cli.json", ".config/opencode/service.json",
 )
 
 

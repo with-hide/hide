@@ -110,18 +110,14 @@
       ]
     },
     {
-      "name": "opencode-pi",
-      "title": "OpenCode and Pi: Hide's plugin and extension",
+      "name": "pi-omp",
+      "title": "Pi and omp: Hide's extension",
       "code": [
-        "hide-agent-hooks/src/opencode.rs",
         "hide-agent-hooks/src/plugin.rs",
-        "hide-agent-hooks/src/opencode/plugin.js",
         "hide-agent-hooks/src/pi_extension.rs",
         "hide-agent-hooks/src/pi_extension/extension.js"
       ],
       "sections": [
-        "OpenCode: Hide's plugin",
-        "OpenCode 2",
         "Pi and omp: Hide's extension"
       ]
     },
@@ -187,7 +183,6 @@
       "title": "Testing the hooks",
       "code": [
         "hide-agent-hooks/src/plugin/tests.rs",
-        "web/e2e/opencode-plugin.spec.ts",
         "web/e2e/pi-omp-extension.spec.ts",
         "scripts/agent_journey/routes.py",
         "scripts/agent_journey/hook_records.py"

@@ -487,7 +487,7 @@ describe("the Hide AI tool", () => {
   });
 
   it("sets how many, how fixes are applied, where it reads and the skipped lines in ⚙ (B5, B13, B16, B19)", async () => {
-    const project = suggestionsProject({ ai: "cannot_investigate" });
+    const project = suggestionsProject({ ai: "not_ready" });
     // Not on GitHub, with Memory and the turn-end analysis off: GitHub reads nothing, the session records read all but corrections and improvements.
     project.settings.signals = project.settings.signals.map((row) => (
       row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false, unavailable: "no_github" as const }
@@ -498,7 +498,7 @@ describe("the Hide AI tool", () => {
     await render(project);
     await press("[data-hide-ai-settings-open]");
     const sheet = q("[data-hide-ai-settings]");
-    expect(sheet?.querySelector("[data-hide-ai-cannot-investigate]")?.textContent).toBe("This AI can't investigate");
+    expect(sheet?.querySelector("[data-hide-ai-provider]")?.textContent).toContain("Hide AI is off or signed out");
     expect(sheet?.querySelector("[data-hide-ai-provider-order]")?.textContent).toBe("Follows the order in Settings › Hide AI. At a usage limit, the next AI");
     expect(sheet?.querySelector('[data-hide-ai-choice="quantity"]')?.getAttribute("data-hide-ai-choice-value")).toBe("normal");
     expect(sheet?.textContent).toContain("Pressing the button fixes it on a branch or opens an issue");

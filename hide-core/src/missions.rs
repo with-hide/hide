@@ -7685,7 +7685,7 @@ pub(crate) mod tests {
         assert!(settings.validate().is_err());
         settings.concurrency = 4;
         settings.candidates.push(Candidate {
-            agent: "opencode".into(),
+            agent: "pi".into(),
             profile: None,
             model: None,
             effort: Some("high".into()),

@@ -1,4 +1,4 @@
-//! Hide Bot's seats (ADR 0065, PRD hide-bot-threads D-06..D-09): a seat is
+//! Hide Bot's seats (ADR 0066, PRD hide-bot-threads D-06..D-09): a seat is
 //! one agent process a thread sits in, and the seat line is the threads
 //! that wait for one. This build runs one seat (`runnable`); the rules that
 //! grant, take and order seats are written for any number, so more seats

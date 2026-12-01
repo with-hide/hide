@@ -937,7 +937,7 @@ it("names the call still running whatever it was: a command under any input word
     await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "pnpm test", ...shape });
     expect(live()).toBe("pnpm test");
   }
-  // A search whose reader titles it by the tool alone keeps its term from the input (Pi, OpenCode).
+  // A search whose reader titles it by the tool alone keeps its term from the input (Pi).
   await running({ sessionUpdate: "tool_call", toolCallId: "g", kind: "search", title: "grep", rawInput: { pattern: "needle", path: "src" } });
   expect(live()).toBe("grep needle");
   // A read shows its file alone, whether its place names it or its title does too (Claude Code's "Read app.ts"):
@@ -1556,11 +1556,12 @@ it("says why the model menu has no list instead of opening it empty, and lists a
 
 it("keeps a slot Hide cannot change in a running session read-only, and says so", async () => {
   const { container } = await mount();
-  await act(async () => useShellStore.setState({ sessionThread: section(), agents: [{ pane_id: "w1:p2", agent_kind: "opencode", state: { working: false, asking: false } } as AgentRow] }));
+  // omp changes its model only in its own picker, and its effort by a line.
+  await act(async () => useShellStore.setState({ sessionThread: section(), agents: [{ pane_id: "w1:p2", agent_kind: "omp", state: { working: false, asking: false } } as AgentRow] }));
   const model = container.querySelector<HTMLElement>('[data-session-bar="model"]')!;
   expect(model.dataset.sessionBarFixed).toBe("true");
   expect(model.getAttribute("aria-label")).toContain("cannot change the model here yet");
-  expect(container.querySelector('[data-session-bar="effort"]')?.getAttribute("data-session-bar-fixed")).toBe("true");
+  expect(container.querySelector('[data-session-bar="effort"]')?.getAttribute("data-session-bar-fixed")).toBeNull();
 });
 
 // Operator request 2026-11-27 (mission-109): a session's input keeps what was written in it per pane, as Desk's own

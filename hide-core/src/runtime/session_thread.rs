@@ -2504,15 +2504,7 @@ mod tests {
     #[test]
     fn reader_capability_and_identity_follow_the_reported_session() {
         use crate::model::ThreadCapability::{None, Pending, Ready};
-        for name in [
-            "claude",
-            "codex",
-            "opencode",
-            "pi",
-            "omp",
-            "grok",
-            "antigravity",
-        ] {
+        for name in ["claude", "codex", "pi", "omp", "grok", "antigravity"] {
             let mut agent: crate::sidebar::SessionAgentPayload =
                 serde_json::from_value(json!({"id":"worker", "pane_id":"w1:p1", "agent":name}))
                     .unwrap();
@@ -3966,13 +3958,13 @@ mod tests {
         );
     }
 
-    /// An agent whose model is changed only in a menu of its own (OpenCode)
-    /// is refused before anything is typed.
+    /// An agent whose definition writes no `[switch]` line (one whose model
+    /// is changed only in a menu of its own) is refused before anything is
+    /// typed.
     #[test]
     fn an_agent_with_no_switch_line_types_nothing() {
-        let opencode = hide_agent_adapter::definition::builtin("opencode").unwrap();
         assert_eq!(
-            opencode.switch.line(
+            hide_agent_adapter::definition::Switch::default().line(
                 hide_agent_adapter::definition::SwitchTo::Model("gpt"),
                 &hide_agent_adapter::LaunchChoice::default()
             ),

@@ -73,7 +73,7 @@ CAPS = {"target": 30 * 1024 ** 3, "cargo-home": 4 * 1024 ** 3, "build-cache": 2 
 # The agents' own stores in the account's home, which their prompts and the
 # journey's sessions grow: past STORES_CAP before or after a run, fail and
 # ask the operator to clear space. Never remove anything from these stores.
-STORES = (".claude", ".codex", ".local/share/opencode", ".pi", ".omp", ".grok", ".gemini")
+STORES = (".claude", ".codex", ".pi", ".omp", ".grok", ".gemini")
 STORES_CAP = 8 * 1024 ** 3
 LOCK_WAIT_SECONDS = 3 * 3600
 BUILD_SECONDS = 90 * 60
@@ -98,8 +98,6 @@ ONE_SHOT = {
     # The four that can answer without keeping a session do.
     "claude": ["-p", "--no-session-persistence", CHECK_PROMPT],
     "codex": ["exec", "--ephemeral", "--skip-git-repo-check", CHECK_PROMPT],
-    # A private server, which ends with the prompt, not the background one.
-    "opencode": ["run", "--standalone", CHECK_PROMPT],
     "pi": ["-p", "--no-session", CHECK_PROMPT],
     "omp": ["-p", "--no-session", CHECK_PROMPT],
     "grok": ["-p", CHECK_PROMPT],

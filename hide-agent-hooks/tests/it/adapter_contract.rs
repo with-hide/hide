@@ -1,4 +1,4 @@
-use hide_agent_adapter::{ADAPTERS, HookInstall, PluginDialect};
+use hide_agent_adapter::{ADAPTERS, HookInstall};
 use hide_agent_hooks::{AgentRuntime, guidance::GuidanceAgent};
 use serde_json::Value;
 
@@ -147,7 +147,7 @@ fn every_installed_hook_dialect_resolves_through_the_shared_adapter() {
                     }
                     assert!(AgentRuntime::parse(&spelling).is_none());
                 }
-                // OpenCode's, Pi's and omp's hook is a script file of Hide's: no
+                // Pi's and omp's hook is a script file of Hide's: no
                 // settings-file runtime or guidance hook answers for it, and the
                 // file names this build's helper.
                 HookInstall::Plugin(dialect) => {
@@ -181,15 +181,7 @@ fn every_installed_plugin_runs_its_host_contract() {
         let HookInstall::Plugin(dialect) = row.hook else {
             continue;
         };
-        match dialect {
-            PluginDialect::OpenCode => {
-                crate::opencode_plugin::the_plugin_behaves_as_opencode_runs_it();
-                crate::opencode_plugin::the_plugin_behaves_as_opencode_2_runs_it();
-            }
-            PluginDialect::Pi | PluginDialect::Omp => {
-                let file = hide_agent_hooks::plugin::of(dialect).entry();
-                crate::pi_extension::behaves_as_the_host_runs_it(file, row.id);
-            }
-        }
+        let file = hide_agent_hooks::plugin::of(dialect).entry();
+        crate::pi_extension::behaves_as_the_host_runs_it(file, row.id);
     }
 }

@@ -324,8 +324,9 @@ fn a_request_hide_can_tell_little_of_is_still_a_card_named_as_the_agent_named_it
 
 #[test]
 fn each_agent_s_own_request_for_a_command_or_an_edit_becomes_a_card() {
-    // The requests OpenCode 2.0.29, omp 18.7.0 and agy 1.4.12 sent for
-    // `touch x` and for writing notes.txt, measured on 2026-10-31.
+    // The requests ACP adapters sent for `touch x` and for writing
+    // notes.txt, measured on 2026-10-31 (omp 18.7.0, agy 1.4.12, and an
+    // adapter that adds the folder it runs in).
     let options = json!([{"optionId": "once", "kind": "allow_once"},
                          {"optionId": "reject", "kind": "reject_once"}]);
     let card_of = |call: Value| {

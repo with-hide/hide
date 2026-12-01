@@ -275,13 +275,6 @@ pub fn accepts(format: McpFormat, transport: Transport) -> bool {
     shape(format).transports.contains(&transport)
 }
 
-/// Whether `format` can hold a server named `name` in the table Hide
-/// writes: OpenCode reads a server named `servers` there as its second
-/// shape's table.
-pub fn takes_name(format: McpFormat, name: &str) -> bool {
-    valid_name(name) && !shape(format).reserved.contains(&name)
-}
-
 /// The version a local server's command runs, for the short version beside
 /// its name (B36).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -456,7 +449,7 @@ pub fn entry(file: &McpFile, name: &str) -> Result<Option<Found>, InstallFailure
 /// written.
 pub fn write(file: &McpFile, server: &Server, keys: &Keys) -> Result<Written, InstallFailure> {
     let shape = shape(file.format);
-    if !accepts(file.format, server.reach.transport()) || !takes_name(file.format, &server.name) {
+    if !accepts(file.format, server.reach.transport()) || !valid_name(&server.name) {
         return Ok(Written::Unsupported);
     }
     let wanted: Keys = server
@@ -679,9 +672,6 @@ impl Document {
                         continue;
                     };
                     for (name, entry) in servers {
-                        if table == 0 && shape.reserved.contains(&name.as_str()) {
-                            continue;
-                        }
                         let server = format::json_server(shape, name, entry);
                         let whole = server.is_some() && format::json_whole(shape, entry);
                         entries.push((table, name.clone(), server, whole));
@@ -692,9 +682,6 @@ impl Document {
                         continue;
                     };
                     for (name, entry) in servers.iter() {
-                        if table == 0 && shape.reserved.contains(&name) {
-                            continue;
-                        }
                         let server = format::toml_server(shape, name, entry);
                         let whole = server.is_some() && format::toml_whole(shape, entry);
                         entries.push((table, name.to_owned(), server, whole));

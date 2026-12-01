@@ -240,6 +240,14 @@ pub struct LocalFiles<'a> {
     pub present: &'a FilesHeld<'a>,
 }
 
+/// Whether a session row's path names a file its device can be asked about:
+/// an absolute path, in either system's spelling. Builds before 1.3.0
+/// recorded an OpenCode session, which lived in OpenCode's database, as
+/// `opencode/<id>`, which names none.
+fn names_file(path: &str) -> bool {
+    hide_platform::path::is_wire_absolute(&path.replace('\\', "/"))
+}
+
 impl LinkStore {
     /// Moves whenever a row of the file changes, through this connection or
     /// another, so a reader can tell that an answer it derived still stands.
@@ -1272,14 +1280,13 @@ impl LinkStore {
                 .and_then(|index| days(&projects[*index].key))
                 .unwrap_or(90)
         };
-        // An OpenCode session lives in OpenCode's database, not a file: its
-        // read marks it gone when the database drops it. This machine's other
-        // files are asked about once, together.
+        // This machine's files are asked about once, together; a path that
+        // names no file ([`names_file`]) keeps what was last read of it.
         fn checked<'a>(session: &'a SessionRow, local_device: &str) -> Option<&'a str> {
-            session.path.as_deref().filter(|path| {
-                session.key.device == local_device
-                    && !path.starts_with(hide_session::links::OPENCODE_PREFIX)
-            })
+            session
+                .path
+                .as_deref()
+                .filter(|path| session.key.device == local_device && names_file(path))
         }
         let asked = sessions
             .iter()
@@ -2171,13 +2178,11 @@ impl LinkStore {
             group.sort_by_key(|(session, _, _, _)| session.started_at.unwrap_or(0));
         }
         // This machine's files are asked about once, together, through its
-        // node; an OpenCode session lives in OpenCode's database, not a file.
+        // node; a path that names no file ([`names_file`]) is not asked.
         let held = |session: &SessionRow| -> Option<String> {
             let local = local?;
             session.path.clone().filter(|path| {
-                session.key.device == local.device
-                    && !session.file_gone
-                    && !path.starts_with(hide_session::links::OPENCODE_PREFIX)
+                session.key.device == local.device && !session.file_gone && names_file(path)
             })
         };
         let asked = groups
@@ -2232,10 +2237,7 @@ impl LinkStore {
                 request,
                 started_at_unix_ms: group.iter().filter_map(|(s, _, _, _)| s.started_at).min(),
                 ended_at_unix_ms: group.iter().filter_map(|(s, _, _, _)| s.ended_at).max(),
-                path: last
-                    .path
-                    .clone()
-                    .filter(|path| !path.starts_with("opencode/")),
+                path: last.path.clone().filter(|path| names_file(path)),
                 cwd: last.cwd.clone(),
                 file,
                 parent,

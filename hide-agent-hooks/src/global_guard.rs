@@ -146,8 +146,8 @@ enum StateFolder {
 
 /// Every state folder the core of this account can have: the folder the kit
 /// installed the hook for, `HIDE_STATE_DIR`, `$XDG_STATE_HOME/hide` and
-/// `~/.hide/state`. The helper's guard ([`files`]) and the OpenCode, Pi and
-/// omp prefilter ([`prefilter_constants`]) both read this list.
+/// `~/.hide/state`. The helper's guard ([`files`]) and the Pi and omp
+/// prefilter ([`prefilter_constants`]) both read this list.
 const STATE_FOLDERS: [StateFolder; 4] = [
     StateFolder::Installed,
     StateFolder::Variable("HIDE_STATE_DIR", &[]),
@@ -179,7 +179,7 @@ fn files(home: &Path) -> Vec<PathBuf> {
     named.into_iter().chain(targets).collect()
 }
 
-/// The prefilter Hide's OpenCode plugin and Pi and omp extension run before
+/// The prefilter Hide's Pi and omp extension runs before
 /// they ask the helper (`crate::plugin`): the placeholders each of their
 /// templates carries and the JavaScript each becomes. It is made from this
 /// guard's own file name and [`STATE_FOLDERS`], and `namesGlobal` tests the

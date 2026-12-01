@@ -3992,8 +3992,8 @@ pub struct PaneChildrenSnapshot {
     pub chips: Vec<AgentChipSnapshot>,
     /// Whether Hide hears this pane's session, for the pane header's "Not
     /// connected" chip (PRD settings-cleanup B26 to B31). `None` on an agent
-    /// whose session Hide cannot reopen to connect it (Grok, OpenCode, Pi,
-    /// omp, Cursor: B19) and on one whose hook is switched off or whose machine
+    /// whose session Hide cannot reopen to connect it (Grok, Pi, omp,
+    /// Cursor: B19) and on one whose hook is switched off or whose machine
     /// the core has not read yet. Derived from the same observation as
     /// `instrumented` above, never a second detector.
     pub connection: Option<PaneConnectionSnapshot>,
@@ -8954,7 +8954,7 @@ pub struct BackgroundAiProviderSnapshot {
     pub device_id: Option<String>,
     pub label: String,
     /// The id the Agents tab and the logos key the same agent by: the kit's
-    /// adapter id (`claude-code`, `codex`, `grok`, `opencode`, `pi`,
+    /// adapter id (`claude-code`, `codex`, `grok`, `pi`, `omp`,
     /// `antigravity`).
     pub agent: String,
     /// The availability class the provider layer reported: `ready`,
@@ -8965,7 +8965,7 @@ pub struct BackgroundAiProviderSnapshot {
     /// view builds a sentence out of `state`.
     pub headline: String,
     /// The provider layer's own reason code, when its state carries one
-    /// (`cannot_guarantee_read_only`, `model_not_offered:<model>`).
+    /// (`antigravity_read_only_missing`, `model_not_offered:<model>`).
     pub message: Option<String>,
     /// Whether the agent's program was found; false only for
     /// `not_installed`.
@@ -12195,16 +12195,10 @@ mod wire_enum_tests {
         assert_wire(&contract, "suggestions_status", &statuses);
         checked.insert("suggestions_status");
 
-        let ai = [
-            SuggestionsAi::Ready,
-            SuggestionsAi::NotReady,
-            SuggestionsAi::CannotInvestigate,
-        ];
+        let ai = [SuggestionsAi::Ready, SuggestionsAi::NotReady];
         for variant in ai {
             match variant {
-                SuggestionsAi::Ready
-                | SuggestionsAi::NotReady
-                | SuggestionsAi::CannotInvestigate => {}
+                SuggestionsAi::Ready | SuggestionsAi::NotReady => {}
             }
         }
         assert_wire(&contract, "suggestions_ai", &ai);

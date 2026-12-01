@@ -720,7 +720,6 @@ fn agent_name(agent: hide_session::Agent) -> &'static str {
         hide_session::Agent::Pi => "pi",
         hide_session::Agent::Omp => "omp",
         hide_session::Agent::Cursor => "cursor",
-        hide_session::Agent::OpenCode => "opencode",
         hide_session::Agent::Antigravity => "antigravity",
     }
 }

@@ -36,7 +36,7 @@ type Agent = "a" | "b" | "c";
 const AGENTS = [
   { id: "a", kind: "claude", lines: ["a1", "a2", "a3"] },
   { id: "b", kind: "codex", lines: ["b1", "b2", "b3"] },
-  { id: "c", kind: "opencode", lines: ["c1", "c2"] },
+  { id: "c", kind: "pi", lines: ["c1", "c2"] },
 ] as const satisfies readonly { id: Agent; kind: string; lines: readonly string[] }[];
 /** Where each pane stands, in percent of the body: the tab's own layout, and the left half of pair view under the strip. */
 const GRID: Record<Agent, Rect> = { a: { l: 0, t: 0, w: 50, h: 100 }, b: { l: 50, t: 0, w: 50, h: 50 }, c: { l: 50, t: 50, w: 50, h: 50 } };

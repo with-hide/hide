@@ -1,4 +1,4 @@
-//! Hide Bot's threads in the runtime (ADR 0065, PRD hide-bot-threads D-02,
+//! Hide Bot's threads in the runtime (ADR 0066, PRD hide-bot-threads D-02,
 //! D-09, D-11, D-16, D-18): every thread's line, the bodies held in memory,
 //! the one place that decides what goes to an agent next
 //! ([`Runtime::desk_dispatch`]), and the rules every row, count, list and

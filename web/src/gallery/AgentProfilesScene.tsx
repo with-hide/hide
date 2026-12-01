@@ -161,13 +161,13 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     case "start-none": {
       const none = state === "start-none";
       const list = none
-        ? ["claude", "codex", "grok", "opencode", "pi", "omp", "agy"].map((kind) => ({ kind, profile: "default", name: null, version: null, left: null }))
+        ? ["claude", "codex", "grok", "pi", "omp", "agy"].map((kind) => ({ kind, profile: "default", name: null, version: null, left: null }))
         : [
             { kind: "claude", profile: "default", name: null, version: null, left: 62 },
             { kind: "claude", profile: "work", name: "work", version: 1, left: 15 },
             { kind: "claude", profile: "gateway", name: "opengateway", version: 1, left: null },
             { kind: "codex", profile: "default", name: null, version: null, left: 88 },
-            { kind: "opencode", profile: "default", name: null, version: null, left: null },
+            { kind: "pi", profile: "default", name: null, version: null, left: null },
           ];
       return (
         <div className="flex w-(--size-search-sheet-w) max-w-full flex-col overflow-hidden rounded-lg border border-border bg-dialog text-body text-popover-foreground shadow-modal" data-start-panel-mock="true">

@@ -79,8 +79,7 @@
       "code": [
         "hide-ai/src/router.rs",
         "hide-ai/src/usage_limit.rs",
-        "hide-ai/src/log.rs",
-        "hide-ai/src/unproven.rs"
+        "hide-ai/src/log.rs"
       ],
       "sections": [
         "Selection and fallback",

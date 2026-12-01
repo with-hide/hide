@@ -1,4 +1,4 @@
-//! The calls on Hide Bot's threads (ADR 0065, PRD hide-bot-threads D-02,
+//! The calls on Hide Bot's threads (ADR 0066, PRD hide-bot-threads D-02,
 //! D-05, D-18, B15, B24, B46): a window's `desk_thread_call` and an agent's
 //! `hide thread list|read`, answered here under the lock. A body the call
 //! needs and memory does not hold was read off the lock first

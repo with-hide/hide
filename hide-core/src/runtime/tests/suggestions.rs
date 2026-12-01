@@ -141,7 +141,7 @@ fn the_tab_shows_the_workers_read_with_hide_ai_and_github_laid_on_it() {
     assert!(read.rows.iter().all(|row| row.hold.is_none()));
 
     runtime.ai_settings = Some(hide_ai::AiSettings {
-        runs_on: hide_ai::ProviderId::OPENCODE.into(),
+        runs_on: hide_ai::ProviderId::CODEX.into(),
         chosen: true,
         enabled: true,
         ..hide_ai::AiSettings::default()
@@ -158,7 +158,7 @@ fn the_tab_shows_the_workers_read_with_hide_ai_and_github_laid_on_it() {
             ..Default::default()
         });
     let read = tab(&mut runtime);
-    assert_eq!(read.ai, SuggestionsAi::CannotInvestigate);
+    assert_eq!(read.ai, SuggestionsAi::Ready);
     assert_eq!(read.github, SuggestionsGithub::Missing);
     let holds = read
         .rows
@@ -771,9 +771,8 @@ fn a_watched_line_asks_github_whether_each_head_has_the_merge() {
     assert_eq!(gh.calls("api --jq .merge_commit_sha").len(), 1);
 }
 
-/// A day's run investigates only while Hide AI can (B19, D-39, D-49): with
-/// no agent chosen, with OpenCode or with the worker's gate shut, it groups
-/// by tag.
+/// A day's run investigates only while Hide AI can (B19, D-49): with no
+/// agent chosen or with the worker's gate shut, it groups by tag.
 #[test]
 fn a_run_investigates_only_while_hide_ai_can() {
     use crate::suggestions::analysis::StopFlag;
@@ -805,8 +804,6 @@ fn a_run_investigates_only_while_hide_ai_can() {
     runtime.lock().unwrap().ai_settings = Some(settings(hide_ai::ProviderId::CLAUDE));
     assert_eq!(chosen(true), "investigation");
     assert_eq!(chosen(false), "tag_grouping", "the gate shut");
-    runtime.lock().unwrap().ai_settings = Some(settings(hide_ai::ProviderId::OPENCODE));
-    assert_eq!(chosen(true), "tag_grouping", "OpenCode cannot investigate");
 }
 
 /// Runs git in `repo` and answers its trimmed stdout.

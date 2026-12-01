@@ -87,10 +87,10 @@ class FakeModel(unittest.TestCase):
         self.assertEqual(lane.judge(report(self.table(), [], fake_model=True), "fake"), (True, []))
 
     def test_no_agent_cell_may_record_an_exclusion(self):
-        # Pi, OpenCode, and the Codex, Antigravity and OMP fork and wake
-        # cells waited for the own engine's first-input fix; every one of
-        # them is required now.
-        cells_of = {"pi": lane.CELLS, "opencode": lane.CELLS, "codex": ("fork",), "antigravity": ("fork",),
+        # Pi, and the Codex, Antigravity and OMP fork and wake cells waited
+        # for the own engine's first-input fix; every one of them is
+        # required now.
+        cells_of = {"pi": lane.CELLS, "codex": ("fork",), "antigravity": ("fork",),
                     "omp": ("sleep_wake", "resume", "fork", "title")}
         for agent, names in cells_of.items():
             for name in names:

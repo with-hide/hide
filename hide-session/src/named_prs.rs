@@ -53,7 +53,7 @@ pub struct NamedPr {
 const SUBSTITUTION_DEPTH: usize = 2;
 
 /// The keys a shell tool carries its command under: Claude Code's, Codex's,
-/// Grok's, Pi's, omp's and OpenCode's `command` (a string, or Codex's argv),
+/// Grok's, Pi's and omp's `command` (a string, or Codex's argv),
 /// Codex's `cmd`, and agy's `CommandLine`.
 const COMMAND_KEYS: [&str; 3] = ["command", "cmd", "CommandLine"];
 

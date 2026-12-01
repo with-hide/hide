@@ -57,11 +57,9 @@ impl ReaderFeatures {
                 features.insert(Usage);
             }
             // Memory reads a session through its conversation reader
-            // (`Call::SessionConversation`): a JSONL file's, or OpenCode's
-            // database read by id. Cursor's graph has none for Memory.
-            if (agent.is_jsonl() || agent == hide_session::Agent::OpenCode)
-                && row.conversation.is_some()
-            {
+            // (`Call::SessionConversation`), a JSONL file's. Cursor's graph
+            // has none for Memory.
+            if agent.is_jsonl() && row.conversation.is_some() {
                 features.insert(Memory);
             }
             if agent.reports_activity() {
@@ -84,8 +82,8 @@ impl ReaderFeatures {
         result
     }
 
-    /// The audited protocol24 contract, including its partial OpenCode
-    /// label/link reader. This transition contract deliberately never grows
+    /// The audited protocol24 contract, Claude's and Codex's readers as that
+    /// helper had them. This transition contract deliberately never grows
     /// when another reader is added to the current build. It has no Memory
     /// reader: Memory reads through `Call::SessionConversation`, which came
     /// with protocol 26, and the line read a protocol24 node answered for it
@@ -110,7 +108,6 @@ impl ReaderFeatures {
                         Turns,
                     ],
                 ),
-                ("opencode", vec![Identity, Labels, Titles, Links]),
             ]
             .into_iter()
             .map(|(provider, features)| (provider.to_owned(), features.into_iter().collect()))
@@ -245,15 +242,15 @@ mod reader_tests {
                 {"provider":"claude","features":["labels","conversation"]},
                 {"provider":"codex","features":["labels","labels"]},
                 {"provider":"future","features":["memory"]},
-                {"provider":"opencode","features":["labels","future_feature"]}
+                {"provider":"pi","features":["labels","future_feature"]}
             ]"#,
         )
         .unwrap();
         assert!(facts.supports("claude", ReaderFeature::Conversation));
-        assert!(facts.supports("opencode", ReaderFeature::Labels));
+        assert!(facts.supports("pi", ReaderFeature::Labels));
         assert!(!facts.supports("codex", ReaderFeature::Labels));
         assert!(!facts.supports("future", ReaderFeature::Memory));
-        assert!(!facts.supports("opencode", ReaderFeature::Memory));
+        assert!(!facts.supports("pi", ReaderFeature::Memory));
         assert_eq!(facts.diagnostics().count(), 3);
     }
 
@@ -317,8 +314,6 @@ mod reader_tests {
             );
         }
         assert!(facts.supports("codex", ReaderFeature::Turns));
-        assert!(facts.supports("opencode", ReaderFeature::Links));
-        assert!(!facts.supports("opencode", ReaderFeature::Conversation));
         assert!(!facts.supports("claude", ReaderFeature::Turns));
         assert!(!facts.supports("codex", ReaderFeature::UserTurnContent));
         for provider in ["pi", "omp", "grok", "cursor"] {
@@ -427,35 +422,6 @@ mod reader_tests {
         .unwrap();
         assert!(earlier.supports("omp", ReaderFeature::Identity));
         assert!(!earlier.supports("grok", ReaderFeature::Identity));
-    }
-
-    #[test]
-    fn opencode_has_its_complete_database_reader_while_protocol24_keeps_its_partial_one() {
-        let facts = ReaderFeatures::implemented();
-        for feature in [
-            ReaderFeature::Identity,
-            ReaderFeature::Labels,
-            ReaderFeature::Titles,
-            ReaderFeature::Conversation,
-            ReaderFeature::Memory,
-            ReaderFeature::Links,
-            ReaderFeature::Activity,
-            ReaderFeature::Turns,
-            ReaderFeature::UserTurnContent,
-        ] {
-            assert!(facts.supports("opencode", feature), "{feature:?}");
-        }
-        let retained = ReaderFeatures::protocol24();
-        for feature in [
-            ReaderFeature::Conversation,
-            ReaderFeature::Memory,
-            ReaderFeature::Activity,
-            ReaderFeature::Turns,
-            ReaderFeature::UserTurnContent,
-        ] {
-            assert!(!retained.supports("opencode", feature), "{feature:?}");
-        }
-        assert!(retained.supports("opencode", ReaderFeature::Titles));
     }
 }
 

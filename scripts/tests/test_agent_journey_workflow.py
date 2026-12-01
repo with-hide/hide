@@ -60,8 +60,8 @@ class JourneyCap(unittest.TestCase):
                           len(ci.FIXTURE_AGENTS) if fixture else len(active_rows(cli.load_contract(ROOT))))
                 # CI runs no provider (operator decision, 2026-10-27): every lane is keyless.
                 self.assertTrue(fixture or "--fake-model" in step["run"])
-                # The OpenCode stop's teardown window, then the runtime close's.
-                needed = cli.run_seconds(True, agents) + 2 * TEARDOWN_SECONDS
+                # The runtime close's teardown window after the run's deadline.
+                needed = cli.run_seconds(True, agents) + TEARDOWN_SECONDS
                 self.assertLessEqual(needed, step["timeout-minutes"] * 60)
 
     def test_the_full_fake_journey_has_no_hand_written_agent_selection(self):
