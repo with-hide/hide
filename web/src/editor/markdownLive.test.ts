@@ -65,7 +65,7 @@ describe("markdown live plan", () => {
   it("draws a bare address and an autolink as links, and keeps the words of a link whose words are its address", () => {
     const address = "https://mail.naver.com/v2/read/0/108577";
     expect(shown(`${AWAY}see ${address} now`)).toEqual([`link:${address}`]);
-    expect(shown(`${AWAY}see <${address}> now`)).toEqual([`link:${address}`]);
+    expect(shown(`${AWAY}see <${address}> now`)).toEqual(["autolinkMark:<", `link:${address}`, "autolinkMark:>"]);
     expect(shown(`${AWAY}see [${address}](${address}) now`)).toEqual(["hide:[", `link:${address}`, "hide:]", "hide:(", `hide:${address}`, "hide:)"]);
   });
 

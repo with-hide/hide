@@ -593,8 +593,9 @@ function element(tag: Tag, children: ReactNode[], key: number): ReactNode {
 }
 
 /** A link that leaves for the operator's browser: the desktop host and the browser both open a new window's address outside the shell. */
+/** A web link, drawn as the desktop's Live link is (`--file-blue`, underlined): a phone has no hover to reveal it. */
 function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
-  return <a href={href} title={title} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline" data-markdown-html="a">{children}</a>;
+  return <a href={href} title={title} target="_blank" rel="noopener noreferrer" className="text-file-blue underline underline-offset-2" data-markdown-html="a">{children}</a>;
 }
 
 /** A picture, which reads its description where it cannot be read (B19). */

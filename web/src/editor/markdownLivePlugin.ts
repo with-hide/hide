@@ -521,6 +521,10 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
       case "hide":
         ranges.push(Decoration.replace({}).range(range.from, range.to));
         break;
+      case "autolinkMark":
+        // A read-only text draws an autolink as its address alone, as the phone does; the editor keeps `<` and `>`.
+        if (!reveal) ranges.push(Decoration.replace({}).range(range.from, range.to));
+        break;
       case "bullet":
         // A read-only text draws the bullet as its item's lead (`listItem`).
         if (reveal) ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(range.from, range.to));

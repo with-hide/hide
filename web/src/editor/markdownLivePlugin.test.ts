@@ -138,6 +138,11 @@ describe("markdown live links", () => {
     }
   });
 
+  it("draws an autolink as its address alone in a read-only text, and keeps its `<` and `>` in an editor", () => {
+    expect(text(forms.angle, true).view.contentDOM.textContent).toContain(`링크: ${address} (`);
+    expect(text(`intro\n\n${forms.angle}`, false).view.contentDOM.textContent).toContain(`<${address}>`);
+  });
+
   it("gives a read-only text's links the hand pointer and an editor's none", () => {
     expect(text(forms.bare, true).view.contentDOM.querySelectorAll(".cm-md-link.cm-md-link-opens")).toHaveLength(1);
     const editor = text(`intro\n\n${forms.bare}`, false).view;

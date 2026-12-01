@@ -21,7 +21,7 @@ import type { SyntaxNode, Tree } from "@lezer/common";
 import type { Text } from "@codemirror/state";
 import { isMermaidInfo } from "../markdownMermaid";
 
-export type LiveKind = "hide" | "bullet" | "listItem" | "checkbox" | "heading" | "codeHead" | "codeBlock" | "fenceLine" | "quote" | "link" | "plain" | "codeInline" | "html" | "image" | "mermaid" | "table";
+export type LiveKind = "hide" | "autolinkMark" | "bullet" | "listItem" | "checkbox" | "heading" | "codeHead" | "codeBlock" | "fenceLine" | "quote" | "link" | "plain" | "codeInline" | "html" | "image" | "mermaid" | "table";
 
 export type LiveRange = {
   from: number;
@@ -278,6 +278,12 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
       if (name === "Link") {
         if (linkAddress(node)) drawLink(node);
         else unaddressed.push(node);
+        return;
+      }
+
+      if (name === "LinkMark" && parent === "Autolink") {
+        // An autolink's `<` and `>`, which a read-only text leaves out and an editor keeps as written.
+        ranges.push({ from: node.from, to: node.to, kind: "autolinkMark" });
         return;
       }
 
