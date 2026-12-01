@@ -18,7 +18,7 @@ import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, liveP
 import { deskOpener, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
 import { listRows, nextThread, threadRow } from "./deskThreads";
 import { callDeskThreads } from "./deskThreadCall";
-import { DeskThreadList } from "./components/desk/desk-thread-list";
+import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { DeskThreadTop, QueuedBubble, ThreadTabStrip, sessionTabs, useDeskThreadPage, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
@@ -271,6 +271,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // Older threads this window loaded with `이전 스레드 더 보기` (B46); another window's list is its own.
   const [older, setOlder] = useState<{ rows: DeskThreadRow[]; more: boolean } | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // A refused 취소 or a failed `이전 스레드 더 보기`, said where it was pressed until the next press.
+  const [listFailure, setListFailure] = useState<ListFailure | null>(null);
   const sweep = threads?.sweep_rev ?? 0;
   // A sweep can take a loaded row away: the window reads its list from the newest again.
   useEffect(() => setOlder(null), [sweep]);
@@ -311,8 +313,12 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     post.send(words);
   };
   const cancel = (thread: number) => {
+    setListFailure(null);
     void callDeskThreads({ cancel: { thread } }).then((answer) => {
-      if (!answer.ok) return useShellStore.getState().noteDiagnostic(`desk thread cancel: ${answer.code}`);
+      if (!answer.ok) {
+        setListFailure({ kind: "cancel", thread });
+        return useShellStore.getState().noteDiagnostic(`desk thread cancel: ${answer.code}`);
+      }
       // The post comes back into the box as it was written, after anything the box holds now.
       const now = useUiStore.getState().deskDraft;
       setDraft(now.text.trim() === "" ? { text: answer.value.text, mentions: answer.value.mentions } : { text: `${now.text}\n${answer.value.text}`, mentions: [...now.mentions, ...answer.value.mentions] });
@@ -323,9 +329,13 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     const first = rows[0]?.number;
     if (first === undefined || loadingOlder) return;
     setLoadingOlder(true);
+    setListFailure(null);
     void callDeskThreads({ list: { before: first } }).then((answer) => {
       setLoadingOlder(false);
-      if (!answer.ok) return useShellStore.getState().noteDiagnostic(`desk thread list: ${answer.code}`);
+      if (!answer.ok) {
+        setListFailure({ kind: "read" });
+        return useShellStore.getState().noteDiagnostic(`desk thread list: ${answer.code}`);
+      }
       // Reading older rows keeps the operator where they read: the rows grow above the foot.
       stick.current = false;
       setOlder((now) => ({ rows: [...answer.value.rows, ...(now?.rows ?? [])], more: answer.value.more }));
@@ -413,6 +423,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 rows={rows}
                 more={more}
                 loading={loadingOlder}
+                failure={listFailure}
                 open={open}
                 jobs={byId}
                 empty={<DeskEmpty working={working} asking={askingCount(jobs)} onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />}

@@ -54,7 +54,7 @@ export function ThreadStateWord({ row, className }: { row: Pick<DeskThreadRow, "
  * One post (Doop ThreadRoot): a press opens its thread at the right; `selected` is the thread open there (the hover
  * fill and the primary edge). A post still waiting for a seat carries `취소`, which takes it back into the box (B24).
  */
-export function DeskThreadRowView({ row, selected, jobs, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; onOpen: () => void; onCancel?: () => void }) {
+export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; cancelFailed?: boolean; onOpen: () => void; onCancel?: () => void }) {
   const { t } = useInterfaceTranslation();
   const preview = row.state === "thinking" || row.state === "waiting" ? null : previewText(row, jobs, t);
   const counted = row.state !== "thinking" && row.state !== "waiting";
@@ -89,6 +89,7 @@ export function DeskThreadRowView({ row, selected, jobs, onOpen, onCancel }: { r
           {row.state === "waiting" && onCancel ? (
             <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>
           ) : null}
+          {cancelFailed ? <span className="text-warning" data-desk-thread-cancel-failed={row.number}>{t("desk.list.cancelFailed")}</span> : null}
         </div>
       </div>
     </div>
@@ -111,10 +112,14 @@ function DayCaption({ at }: { at: number }) {
  * The center list (B5-B8, B46): the posts oldest first under their day's caption, `이전 스레드 더 보기` at the top
  * while older threads exist, and the room's empty face (`empty`) while there is none.
  */
-export function DeskThreadList({ rows, more, loading = false, open, jobs, empty, onMore, onOpen, onCancel }: {
+/** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
+export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
+
+export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, empty, onMore, onOpen, onCancel }: {
   rows: readonly DeskThreadRow[];
   more: boolean;
   loading?: boolean;
+  failure?: ListFailure | null;
   open: number | null;
   jobs: Readonly<Record<string, DeskJob>>;
   empty: ReactNode;
@@ -127,14 +132,15 @@ export function DeskThreadList({ rows, more, loading = false, open, jobs, empty,
   return (
     <div className="flex min-w-0 flex-col pb-md" aria-label={t("desk.list.label")} data-desk-thread-list={rows.length}>
       {more ? (
-        <div className="flex justify-center px-xl pt-lg">
+        <div className="flex flex-col items-center gap-xs px-xl pt-lg">
           <Button variant="outline" size="sm" className="rounded-full" disabled={loading} data-desk-thread-more="true" onClick={onMore}>{t("desk.list.more")}</Button>
+          {failure?.kind === "read" ? <p className="text-caption text-warning" data-desk-thread-more-failed="true">{t("desk.list.readFailed")}</p> : null}
         </div>
       ) : null}
       {rows.map((row, index) => (
         <Fragment key={row.number}>
           {index === 0 || !sameDay(rows[index - 1]!.at_unix_ms, row.at_unix_ms) ? <DayCaption at={row.at_unix_ms} /> : null}
-          <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} />
+          <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} />
         </Fragment>
       ))}
     </div>

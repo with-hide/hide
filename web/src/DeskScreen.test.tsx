@@ -986,6 +986,13 @@ describe("Hide Bot's room", () => {
     });
   });
 
+  it("says where 취소 was pressed when the core refuses it, the post having already started (B24)", async () => {
+    await render(desk(), undefined, thread([], { state: "waiting" }));
+    await press("[data-desk-thread-cancel='1']");
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-cancel-failed='1']")?.textContent).toBe("It already started and can no longer be taken back");
+  });
+
   describe("permissions (D-92)", () => {
     /** Claude's own answers to a shell command, as its ACP adapter names them. */
     const claudeOptions: DeskOption[] = [
