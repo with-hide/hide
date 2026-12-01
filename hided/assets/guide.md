@@ -248,6 +248,8 @@ hide session list [--since <n>m|h|d] [--limit <n>] [--json]
 hide session show <id> [--json]
 hide session read <id> --request <n> | --from <n> [--events <n>] [--json]
 hide session fold-ask <id> --reason <text> [--json]
+hide thread list [--limit <n>] [--json]
+hide thread read <n> [--before <item>] [--json]
 ```
 
 - When the operator asks you to look through past work, narrow it in three steps instead of opening session files: `list` to scan one line per session (the last 7 days and 50 sessions unless you ask for more, 200 at most), `show` to read the one you picked as its session record shows it, and `read` only for the few requests whose exact words or tool output you need.
@@ -256,6 +258,9 @@ hide session fold-ask <id> --reason <text> [--json]
 - Every line says where its words come from: `[AI summary]` is Hide AI's summary, `[original]` what was sent or recorded as it was; check a summary against `read` before you rely on it.
 - `read` masks credentials, refuses a session file whose path looks like a credential file (`credential_path_refused`) and a disconnected device (`device_unavailable`); read the record instead. `list`, `show` and `read` change nothing on the operator's screen.
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
+- Every post to Hide Bot is a thread with its own conversation: `hide thread list` prints the newest threads first (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
+- `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
+- Who may run `hide thread` is who may run `hide session`, refused the same way, and it changes nothing either.
 
 ## Where to go next
 
