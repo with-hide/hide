@@ -221,6 +221,7 @@ Every child gets the login variables, `AGY_CLI_DISABLE_AUTO_UPDATE=1`, and a `PA
 A signed-out agy in print mode (`-p`, a request or `/usage`) starts its interactive Google sign-in: it opens the default browser on the sign-in page and waits for a one-time code that nobody can paste, because Hide's child is ended at its deadline (B32).
 agy 1.5.20 has no switch that keeps print mode from doing so: `--help` names none, and `NO_BROWSER`, `AGY_CLI_NONINTERACTIVE_HEADLESS`, `AGY_CLI_INTERACTIVE_HEADLESS`, `CI` and a child with no controlling terminal all still started it (measured 2026-12-01 in a scratch HOME against a stand-in `open` that only recorded its call).
 `agy models` is agy's own answer to whether it is signed in that starts none: signed out it prints `Please sign in to view available models` and exits within seconds, and `agy acp` answers `session/new` with `Authentication required`.
+Signed in, it prints a line per model, the id a start passes and the name agy shows split by a tab (`gemini-4-neon-high`, `Gemini 4 Neon (High)`), and the list keeps both, so a menu shows agy's name (`Model::label`).
 So Hide starts agy in print mode only after `agy models` listed a model: the `/usage` read asks it first, and a request runs only on the router's `Ready`, which is the same read; a missing opener on `PATH` (`open`, `xdg-open`, `rundll32`, which differ per system) is not what keeps a check from signing in.
 An agy the operator starts in a pane signs in as it always does.
 
