@@ -6,7 +6,7 @@ import { recordWords, lineParts, lineText, lineTone, markTone, rowDimmed, treeLi
 import { RowLineText } from "./row-line-text";
 import { deviceConnected, localDeviceId } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
-import { relationState } from "../lineage";
+import { relationPending } from "../lineage";
 import { cn } from "../lib/utils";
 import type { AgentRow, RaisedAsk } from "../snapshot";
 import { statusText } from "../agentStatus";
@@ -101,9 +101,7 @@ export function AgentTreePopover({
   const [finishedShown, setFinishedShown] = useState<Set<string>>(() => new Set());
   const shownLimit = useShellStore((state) => siblingsShown(state.rest));
   const relation = useUiStore((state) => state.relation);
-  const outcome = useShellStore((state) => state.rest?.status?.pane_focus_request);
-  const tracked = relation?.sourcePaneId === parent.pane_id && relation.targetPaneId === opening ? relation : null;
-  const progress = relationState(tracked, outcome, t);
+  const pending = relationPending(relation, parent.pane_id, opening);
   const list = useRef<HTMLDivElement>(null);
   const afterClose = useRef<(() => void) | null>(null);
   const directs = childrenOf(root, byPane);
@@ -135,12 +133,13 @@ export function AgentTreePopover({
   useEffect(() => {
     if (open && empty) setOpen(false);
   }, [open, empty]);
+  // The move asked from here ended: it landed, or the corner says why it did not.
   useEffect(() => {
-    if (opening && tracked && !progress) {
+    if (opening && !pending) {
       setOpen(false);
       setOpening(null);
     }
-  }, [opening, tracked, progress]);
+  }, [opening, pending]);
 
   const lines: Line[] = [];
   const walk = (of: AgentRow, depth: number) => {
@@ -254,7 +253,7 @@ export function AgentTreePopover({
                     line={line}
                     place={places[index]!}
                     ask={asks.get(line.agent.pane_id) ?? null}
-                    pending={progress?.phase === "pending"}
+                    pending={pending}
                     actions={actions}
                     onToggle={() => (line.depth >= 2 ? setRootId(line.agent.pane_id) : toggle(line.agent.pane_id))}
                     onOpen={() => openChild(line.agent)}
@@ -299,14 +298,9 @@ export function AgentTreePopover({
               </>
             ) : null}
           </CommandList>
-          {progress ? (
-            <div className="flex items-center gap-xs border-t border-border px-md py-sm text-caption" role={progress.phase === "failed" ? "alert" : "status"} data-child-navigation={progress.phase}>
-              <span className={cn("min-w-0 flex-1 truncate", progress.phase === "failed" ? "text-destructive" : "text-muted-foreground")}>{progress.phase === "pending" ? t("panes.relation.opening", { name: tracked!.label }) : progress.message}</span>
-              {progress.phase === "failed" && progress.retryable ? (
-                <button type="button" onClick={() => onOpenChild(opening!, tracked!.label)} className="shrink-0 rounded-xs px-xs outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                  {t("common.retry")}
-                </button>
-              ) : null}
+          {pending ? (
+            <div className="flex items-center gap-xs border-t border-border px-md py-sm text-caption" role="status" data-child-navigation="pending">
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">{t("panes.relation.opening", { name: relation!.label })}</span>
             </div>
           ) : null}
         </Command>

@@ -280,15 +280,14 @@ test("a delegated child is reached from its parent's chip and left by its Return
     await expect.poll(() => last.get("focus_pane")?.pane_id).toBe(child);
     expect(last.get("focus_pane")?.request_id).toEqual(expect.any(String));
     await expect(page.locator(`[data-pane-view="${child}"]`)).toHaveAttribute("data-focused", "true", { timeout: 15_000 });
-    // The engine's layout confirms the move, and the in-flight line goes away.
-    await expect(page.locator("[data-relation-status]")).toHaveCount(0, { timeout: 15_000 });
+    // The engine's layout confirms the move, and the popover it was asked from closes.
+    await expect(page.locator(`[data-agent-tree="${parent}"]`)).toHaveCount(0, { timeout: 15_000 });
     const back = page.locator(`[data-pane-view="${child}"] [data-pane-return="${parent}"]`);
     await expect(back).toBeVisible();
     await screenshot(page, "s6-child-return");
     await back.click();
     await expect.poll(() => last.get("focus_pane")?.pane_id).toBe(parent);
     await expect(page.locator(`[data-pane-view="${parent}"]`)).toHaveAttribute("data-focused", "true", { timeout: 15_000 });
-    await expect(page.locator("[data-relation-status]")).toHaveCount(0, { timeout: 15_000 });
 
     // The pane menu leaves the pane's own children to its tree button, and
     // opening it moves no focus (B16, B18).

@@ -396,8 +396,9 @@ export function ConfirmTrash({ actions }: { actions: Actions }) {
 
 /**
  * The notices the operator can act on, in the window's corner: the refreshable
- * one offers `refresh_status`, and a view whose unsaved work this page cannot
- * save offers Don't save, the only close that drops it (S7 B5). An info notice
+ * one offers `refresh_status`, a view whose unsaved work this page cannot
+ * save offers Don't save, the only close that drops it (S7 B5), and a
+ * relationship focus that failed and can be asked again offers Retry. An info notice
  * leaves on its own; an important one stays until it is dismissed (design 13).
  */
 export function NoticeToasts({ actions }: { actions: Actions }) {
@@ -407,7 +408,8 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
   return notices.map((notice) => {
     const dontSave = notice.dontSave;
     const storeAsk = notice.storeAsk;
-    const offers = notice.refreshable || dontSave || storeAsk;
+    const retryFocus = notice.retryFocus;
+    const offers = notice.refreshable || dontSave || storeAsk || retryFocus;
     return (
       <Toast
         key={notice.id}
@@ -434,6 +436,19 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
                 }}
               >
                 {t("agents.human.confirm")}
+              </Button>
+            ) : null}
+            {retryFocus ? (
+              <Button
+                variant="text"
+                size="inline"
+                data-notice-retry-focus={retryFocus.targetPaneId}
+                onClick={() => {
+                  dismiss(notice.id);
+                  actions.followRelation(retryFocus.sourcePaneId, retryFocus.targetPaneId, retryFocus.label);
+                }}
+              >
+                {t("common.retry")}
               </Button>
             ) : null}
             {dontSave ? (

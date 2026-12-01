@@ -228,12 +228,12 @@ Web owner: `web/src/close.ts` (which sheet, which panes and descendants, and the
 
 ## Pane header lineage and ownership
 
-Web owner: `web/src/PaneRelations.tsx`, `web/src/lineage.ts`, and the [Agent panes and the Agents explorer](agent-panes.md#agent-panes-and-the-agents-explorer) subsection of Web Workspace above; the [agent workflow contract](../../design/agent-workflow-review.md) is the authoritative lineage/ownership document.
+Web owner: `web/src/PaneRelations.tsx`, `web/src/lineage.ts`, `web/src/relationAnswer.ts`, and the [Agent panes and the Agents explorer](agent-panes.md#agent-panes-and-the-agents-explorer) subsection of Web Workspace above; the [agent workflow contract](../../design/agent-workflow-review.md) is the authoritative lineage/ownership document.
 
 The header identity, the second row, the body's notices and shared badge follow [Agent panes and the Agents explorer](agent-panes.md#agent-panes-and-the-agents-explorer).
-A relationship Open or ancestor step publishes one request-scoped pending state; repeats are ignored until it settles and Retry starts a new request.
-Once the core answers, the shell keeps that answer on the request (`web/src/relationAnswer.ts`): a focus that landed leaves no line, and a failed one keeps its reason and Retry, even after the next open from any page replaces the core's one focus receipt.
-Target retirement, refusal, timeout or remote failure preserves pane geometry and topology and retains the scoped reason, retryability and Dismiss outcome.
+A relationship Open, ancestor step, fork mark or child popover row publishes one request-scoped pending state on the control that asked; repeats are ignored until the core's receipt names that request, which is taken the moment it arrives because the next focus from any page replaces that one receipt.
+A focus that landed leaves nothing, and the child popover it was asked from closes.
+Target retirement, refusal, timeout or remote failure preserves pane geometry and topology and is said once as an info corner notice with the core's scoped reason, which leaves on its own and, when the core says it can be retried, offers Retry, asking again as a new request; a new ask takes the notice away, as does the core landing a move it was said to have not answered in time, and nothing above the panes or on the control says the failure.
 The shell never infers success from an old layout, sends a rollback focus or attributes an unrelated global error to the control.
 A root has no Return control; a child on another device carries that device's real name in the popover.
 Ordinary delegated rows stay subdued, while a child raised by the core receives operator attention under [status-model.md](../status-model.md#task-identity).

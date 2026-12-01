@@ -35,9 +35,8 @@ import { createCatalogObserver, type AgentKind, type ProviderKind } from "./agen
 import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./close";
 import { draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
-import { RELATION_ANSWER_TIMEOUT_MS, relationState } from "./lineage";
-// Keeps each relationship focus's answer once the core gives it (relationAnswer.ts).
-import "./relationAnswer";
+import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
+import { failRelation, RELATION_NOTICE } from "./relationAnswer";
 import { frontDeviceId, localDeviceId, railShown } from "./devices";
 import { machineName, windowDeviceId } from "./screenMachine";
 import { allAgents, boardProjects } from "./navigation";
@@ -469,14 +468,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const followRelation = (sourcePaneId: string, targetPaneId: string, label: string) => {
     // This computer's work on a paired machine opens in that machine's tile, as every open of it does (D-55).
     if (showOwnWorkThere(targetPaneId)) return;
-    const current = ui().relation;
-    if (current?.targetPaneId === targetPaneId && relationState(current, rest()?.status?.pane_focus_request, translate)?.phase === "pending") return;
+    if (ui().relation?.targetPaneId === targetPaneId) return;
     const requestId = remoteRequestId();
+    // A new ask makes an earlier one's failure in the corner moot.
+    ui().dismissNotices((notice) => notice.key === RELATION_NOTICE);
     ui().setRelation({ requestId, sourcePaneId, targetPaneId, label });
     setTimeout(() => {
       const asked = ui().relation;
-      if (asked?.requestId !== requestId || relationState(asked, rest()?.status?.pane_focus_request, translate)?.phase !== "pending") return;
-      ui().setRelation({ ...asked, timedOut: true });
+      if (asked?.requestId === requestId) failRelation(asked, translate("agents.relation.timeout", { name: label }), true);
     }, RELATION_ANSWER_TIMEOUT_MS);
     ui().setScreen({ kind: "workspace" });
     dispatch(openPaneEvent(targetPaneId, { requestId, report: true }).event);
@@ -2162,16 +2161,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     followRelation,
-
-    /** Asks for the failed relationship focus again, as a new request. */
-    retryRelation() {
-      const relation = ui().relation;
-      if (relation) followRelation(relation.sourcePaneId, relation.targetPaneId, relation.label);
-    },
-
-    dismissRelation() {
-      ui().setRelation(null);
-    },
 
     dismissOpening() {
       ui().setOpening(null);
