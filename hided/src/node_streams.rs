@@ -43,6 +43,9 @@ pub(crate) fn serve<T>(
         .enable_all()
         .build()?;
     let tunnels = AtomicU64::new(0);
+    // Written once a link: the core can open such a stream as often as it
+    // likes.
+    let told = std::sync::Once::new();
     let ends = Arc::new(move |end: LinkEnd, stream: LinkStream| match end {
         LinkEnd::PageProxy => {
             let tunnel = tunnels.fetch_add(1, Ordering::Relaxed);
@@ -57,10 +60,12 @@ pub(crate) fn serve<T>(
                 tokio::spawn(carry_relay(stream, address));
             }
             // Dropped unread: the core's stream ends.
-            None => hide_node::diagnostics::emit(json!({
-                "component": "node_streams",
-                "kind": "link_stream.no_relay",
-            })),
+            None => told.call_once(|| {
+                hide_node::diagnostics::emit(json!({
+                    "component": "node_streams",
+                    "kind": "link_stream.no_relay",
+                }));
+            }),
         },
     });
     hide_node::streams::serve(read, write, end, runtime.handle(), ends, serve)
