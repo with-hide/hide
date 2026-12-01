@@ -14,7 +14,7 @@ import { clientI18n } from "./i18n/translator";
 import type { DeskAttachment, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, InputQueueCleared, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { DESK_ROOM_CLOSED, openThread } from "./deskRoom";
+import { DESK_ROOM_CLOSED, openSession, openThread } from "./deskRoom";
 import type { DeskThreadCall } from "./deskThreadCall";
 import { keepSent } from "./deskComposer";
 import { emptyScope } from "../test/legacyAgentScope";
@@ -86,6 +86,8 @@ type Thread = {
   blocked: DeskThreadBlocked | null;
   /** The threads the page names that the core no longer keeps. */
   gone?: number[];
+  /** The records of the thread's gone sessions, which the page carries past the snapshot's 256 (D-28). */
+  records?: DeskRecord[];
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
@@ -108,7 +110,7 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
       const card = cards.find((one) => one.id === id) ?? null;
       return { job_id: id, pane_id: card?.pane_id ?? null, card };
     }),
-    cards: [], records: [], gone_threads: body.gone ?? [],
+    cards: [], records: body.records ?? [], gone_threads: body.gone ?? [],
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
@@ -1287,6 +1289,23 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-session-record-foot]")?.getAttribute("data-desk-session-record-foot")).toBe("blocked");
     expect(document.body.querySelector("[data-desk-session-resume-blocked]")?.textContent).toBe("The worktree was cleaned up, so this session can't resume");
     expect(document.body.querySelector("[data-desk-session-panel] [data-desk-composer-input]")).toBeNull();
+  });
+
+  // Review round 1 (second reviewer), D-28 and B13: an ended session the
+  // snapshot no longer keeps a record of still opens on the thread's tab from
+  // the record its page carries.
+  it("opens a thread's ended session tab from the page's record when the snapshot keeps none (D-28, B13)", async () => {
+    const record: DeskRecord = {
+      pane_id: "w1:p9", session: { device_id: "local", agent: "codex", session_id: "s-9" }, agent_kind: "codex", title: "1.3.0 후보 빌드 만들기",
+      started_at_unix_ms: 1, ended_at_unix_ms: 2, line: null, pull_requests: [], cwd: "/gone/worktree", path: "/sessions/s-9.jsonl", project: "/repo", thread: true,
+    };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { records: [record] }));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openSession(now, "w1:p9", { thread: 1 })));
+    const head = document.body.querySelector(`${OPEN} [data-desk-session-head]`);
+    expect(head?.getAttribute("data-desk-session-head")).toBe("ended");
+    // Read from its record: in `이어서 하기`'s place the app's one line why its gone worktree cannot resume.
+    expect(document.body.querySelector(`${OPEN} [data-desk-session-record-foot]`)?.getAttribute("data-desk-session-record-foot")).toBe("blocked");
   });
 
   // Expected answers are frame K 다 (`이어서 하기`, the record row's resume) and the room's rule that a session Desk opens stands beside it.

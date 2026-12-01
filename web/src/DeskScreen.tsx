@@ -649,6 +649,8 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     return all;
   }, [read.page, live]);
   const tabs = useMemo(() => sessionTabs(read.page, cards), [read.page, cards]);
+  // A session tab past the snapshot's cards and records is drawn from the page's (D-28, B13).
+  const threadSessions = useMemo<ThreadSessions>(() => ({ cards: Object.values(cards), records: read.page?.records ?? NO_RECORDS }), [cards, read.page?.records]);
   const gone = read.state === "gone";
   // A thread no longer kept is dimmed wherever this thread names it, its first post too (B20).
   const goneThreads = useMemo<ReadonlySet<number>>(() => new Set(read.page?.gone_threads ?? []), [read.page?.gone_threads]);
@@ -672,7 +674,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
         tabs={<ThreadTabStrip replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} />}
       />
       {session !== null ? (
-        <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} inThread />
+        <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
         <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} />
       )}
@@ -882,6 +884,7 @@ const NO_ITEMS: readonly DeskItem[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
 const NO_KEPT: readonly DeskAttachment[] = [];
 const EMPTY_DRAFT: DeskDraft = { text: "", mentions: [] };
+const NO_RECORDS: readonly DeskRecord[] = [];
 
 /** The box's words as the store holds them now: the center box's, or a thread's reply box's. */
 function currentDraft(thread: number | null): DeskDraft {
@@ -969,10 +972,14 @@ const NO_WIDTHS: import("./snapshot").DeskLane = { view_width: null, session_wid
  * and its input box; while it sleeps, its conversation dimmed with the sleep
  * card in its middle and no box (`ThreadPanel`).
  */
-function DeskSessionPanel({ paneId, actions, deskActions, room, inThread = false }: { paneId: string; actions: Actions; deskActions: Actions; room: RoomActions; /** A Hide Bot thread's session tab: its tab names it, so no `‹ 한눈에` line and a one-line head (PRD hide-bot-threads B13). */ inThread?: boolean }) {
+/** The sessions a Hide Bot thread started, as its page carries them: their cards and the records of the gone ones (D-28). */
+type ThreadSessions = { cards: readonly DeskJob[]; records: readonly DeskRecord[] };
+
+function DeskSessionPanel({ paneId, actions, deskActions, room, thread = null }: { paneId: string; actions: Actions; deskActions: Actions; room: RoomActions; /** A Hide Bot thread's session tab: its tab names it, so no `‹ 한눈에` line and a one-line head (PRD hide-bot-threads B13), and the thread's page knows it past the snapshot's caps. */ thread?: ThreadSessions | null }) {
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
   const checkoutPath = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
-  const record = useShellStore((s) => (row ? null : ((s.deskJobs?.records ?? []).find((one) => one.pane_id === paneId) ?? null)));
+  const kept = useShellStore((s) => (row ? null : ((s.deskJobs?.records ?? []).find((one) => one.pane_id === paneId) ?? null)));
+  const record = kept ?? (row ? null : (thread?.records.find((one) => one.pane_id === paneId) ?? null));
   // Who the session is, kept while its row is listed: a session that sleeps or whose pane closes loses its row and its
   // card, and the panel still names it and finds it among the sleeping sessions (B6, B43); one opened after its row
   // went is named by the record the core kept of it.
@@ -986,8 +993,8 @@ function DeskSessionPanel({ paneId, actions, deskActions, room, inThread = false
   // A session whose sleep closed its pane (Grok, Pi, omp) also has the record the core keeps of a gone pane: asleep,
   // it is a sleeping session to wake, not an ended one to resume.
   return record && !asleep
-    ? <DeskRecordPanel record={record} actions={actions} deskActions={deskActions} room={room} inThread={inThread} />
-    : <DeskLivePanel inThread={inThread} paneId={paneId} identity={identity ?? (record && asleep ? { title: asleep.identity_label, node: asleep.node_id, checkout: asleep.checkout_path, session: asleep.session_id ?? null } : null)} asleep={asleep} actions={actions} deskActions={deskActions} room={room} />;
+    ? <DeskRecordPanel record={record} actions={actions} deskActions={deskActions} room={room} thread={thread} />
+    : <DeskLivePanel thread={thread} paneId={paneId} identity={identity ?? (record && asleep ? { title: asleep.identity_label, node: asleep.node_id, checkout: asleep.checkout_path, session: asleep.session_id ?? null } : null)} asleep={asleep} actions={actions} deskActions={deskActions} room={room} />;
 }
 
 /** The way back to 한눈에 above the session beside Desk, naming it as its head does: each panel hands it the title it gives its head. */
@@ -1003,10 +1010,12 @@ function SessionCrumb({ title, kind, actions }: { title: string; kind: string | 
  * `이어서 하기`, which resumes it as that row does, or the one line the app
  * gives why it cannot.
  */
-function DeskRecordPanel({ record, actions, deskActions, room, inThread }: { record: DeskRecord; actions: Actions; deskActions: Actions; room: RoomActions; inThread: boolean }) {
+function DeskRecordPanel({ record, actions, deskActions, room, thread }: { record: DeskRecord; actions: Actions; deskActions: Actions; room: RoomActions; thread: ThreadSessions | null }) {
   const { t } = useInterfaceTranslation();
+  const inThread = thread !== null;
   const job = useMemo(() => recordCard(record), [record]);
-  const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === record.pane_id) ?? false);
+  // A thread's session tab is a session Hide Bot started, whether the snapshot still lists it or only the page does.
+  const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === record.pane_id) ?? false) || inThread;
   const node = useShellStore((s) => localDeviceId(s.rest));
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const workspaces = useShellStore((s) => s.rest?.navigator?.workspaces);
@@ -1025,7 +1034,8 @@ function DeskRecordPanel({ record, actions, deskActions, room, inThread }: { rec
   const blocked = resumeBlock({ agent: record.session.agent, file: record.path ? "present" : "missing", device_id: device }, checkout, devices, node);
   const reason = resumeReason(blocked, live, t);
   // The resumed session opens beside Desk, as any session Desk opens does, not in its own tab.
-  const { resume, start } = useSessionResume((pane) => actions.openDeskSession(pane));
+  // In a thread it opens on that thread's tab strip, which the operator stays in.
+  const { resume, start } = useSessionResume((pane) => actions.openDeskSession(pane, { thread: useUiStore.getState().deskRoom.thread ?? undefined }));
   const resumeNow = () => {
     const send = reason ? null : resumeRequest(actions.startAgent, { ...record.session, path: record.path }, checkout, node);
     if (send) start(send);
@@ -1081,10 +1091,12 @@ function DeskRecordPanel({ record, actions, deskActions, room, inThread }: { rec
 }
 
 /** The session beside Desk while its pane is there, or was, with no record to read in its place. */
-function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, inThread }: { paneId: string; identity: SessionIdentity | null; asleep: SleepingSession | null; actions: Actions; deskActions: Actions; room: RoomActions; inThread: boolean }) {
+function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, thread }: { paneId: string; identity: SessionIdentity | null; asleep: SleepingSession | null; actions: Actions; deskActions: Actions; room: RoomActions; thread: ThreadSessions | null }) {
   const { t } = useInterfaceTranslation();
-  const job = useShellStore((s) => (s.deskJobs ? laneCards(s.deskJobs).find((one) => one.pane_id === paneId) ?? null : null));
-  const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === paneId) ?? false);
+  const inThread = thread !== null;
+  const listed = useShellStore((s) => (s.deskJobs ? laneCards(s.deskJobs).find((one) => one.pane_id === paneId) ?? null : null));
+  const job = listed ?? thread?.cards.find((one) => one.pane_id === paneId) ?? null;
+  const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === paneId) ?? false) || (thread?.cards.some((one) => one.pane_id === paneId) ?? false);
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
   const pane = useShellStore((s) => paneRowOf(s.rest, paneId));
   const checkoutPath = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
@@ -1222,7 +1234,8 @@ function useWakeFollow(waking: SessionIdentity | null, oldPane: string, done: ()
       );
       if (!woke) return;
       end.current();
-      if (useUiStore.getState().deskRoom.session === oldPane) useUiStore.getState().setDeskRoom((now) => openSession(now, woke.pane_id));
+      // The woken session opens where the old one stood, a thread's tab staying in its thread.
+      if (useUiStore.getState().deskRoom.session === oldPane) useUiStore.getState().setDeskRoom((now) => openSession(now, woke.pane_id, { thread: now.thread ?? undefined }));
     };
     const unsubscribe = useShellStore.subscribe(check);
     const limit = window.setTimeout(() => end.current(), WAKE_FOLLOW_MS);
