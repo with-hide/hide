@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { markdown } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,8 +10,8 @@ import { markdownLive } from "./markdownLivePlugin";
 const views: EditorView[] = [];
 afterEach(() => views.splice(0).forEach((view) => view.destroy()));
 
-function open(doc: string, options: Parameters<typeof markdownLive>[0] = {}): EditorView {
-  const state = EditorState.create({ doc, extensions: [markdown({ extensions: [GFM] }), markdownLive(options)] });
+function open(doc: string, options: Parameters<typeof markdownLive>[0] = {}, more: Extension = []): EditorView {
+  const state = EditorState.create({ doc, extensions: [markdown({ extensions: [GFM] }), markdownLive(options), more] });
   ensureSyntaxTree(state, doc.length, 5000);
   const view = new EditorView({ state, parent: document.body });
   views.push(view);
@@ -65,6 +65,78 @@ describe("markdown live widgets", () => {
   });
 });
 
+describe("markdown live links", () => {
+  const address = "https://mail.naver.com/v2/read/0/108577";
+  const forms = { bare: `- 링크: ${address} (열면 읽음)`, angle: `- 링크: <${address}> (열면 읽음)`, words: `- 링크: [${address}](${address}) (열면 읽음)` };
+  afterEach(() => document.getSelection()?.removeAllRanges());
+
+  /** A text as a conversation draws it (`MarkdownText`): read-only, never revealing; or an editor's. */
+  const text = (doc: string, readOnly: boolean) => {
+    const opened: string[] = [];
+    const files = { base: () => null, openUrl: (url: string) => opened.push(url), openPath: () => {} };
+    const view = readOnly ? open(doc, { reveal: false, files }, [EditorState.readOnly.of(true), EditorView.editable.of(false)]) : open(doc, { files });
+    // jsdom lays nothing out: every press lands on the address's letters.
+    vi.spyOn(view, "posAtCoords").mockReturnValue(doc.indexOf("mail.naver") + 2);
+    return { view, opened };
+  };
+  const press = (view: EditorView, type: "mousedown" | "click", init: MouseEventInit = {}) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 1, ...init });
+    view.contentDOM.querySelector(".cm-line")!.dispatchEvent(event);
+    return event;
+  };
+
+  it("opens every form of link on a plain click in a read-only text, through its one opener, and keeps a link's words", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = text(doc, true);
+      press(view, "mousedown");
+      expect(opened).toEqual([]);
+      expect(press(view, "click").defaultPrevented).toBe(true);
+      expect(opened).toEqual([address]);
+      expect(view.contentDOM.querySelector(".cm-md-link")?.textContent).toBe(address);
+    }
+  });
+
+  it("opens the link's own target when its words hold another address", () => {
+    const { view, opened } = text("[https://mail.naver.com/a](https://example.com/b)", true);
+    press(view, "click");
+    expect(opened).toEqual(["https://example.com/b"]);
+  });
+
+  it("opens nothing on a click that ends a drag-select, on a double-click's second click, or on a shift-click", () => {
+    const { view, opened } = text(forms.bare, true);
+    document.getSelection()!.selectAllChildren(view.contentDOM);
+    press(view, "click");
+    document.getSelection()!.removeAllRanges();
+    press(view, "click", { detail: 2 });
+    press(view, "click", { shiftKey: true });
+    expect(opened).toEqual([]);
+  });
+
+  it("opens a link once on a modifier-click: on the press, not again on the click", () => {
+    const { view, opened } = text(forms.words, true);
+    press(view, "mousedown", { metaKey: true });
+    press(view, "click", { metaKey: true });
+    expect(opened).toEqual([address]);
+  });
+
+  it("keeps the editor's rule: a plain click opens nothing, a modifier-press opens every form, a bare address too", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = text(doc, false);
+      press(view, "click");
+      expect(opened).toEqual([]);
+      press(view, "mousedown", { ctrlKey: true });
+      expect(opened).toEqual([address]);
+    }
+  });
+
+  it("gives a read-only text's links the hand pointer and an editor's none", () => {
+    expect(text(forms.bare, true).view.contentDOM.querySelectorAll(".cm-md-link.cm-md-link-opens")).toHaveLength(1);
+    const editor = text(`intro\n\n${forms.bare}`, false).view;
+    expect(editor.contentDOM.querySelectorAll(".cm-md-link")).toHaveLength(1);
+    expect(editor.contentDOM.querySelectorAll(".cm-md-link-opens")).toHaveLength(0);
+  });
+});
+
 describe("markdown live tables", () => {
   const table = "| 장치 | 질문 |\n|:---|---:|\n| 70년 | 왜 [지금](https://example.com/now)? |";
   const doc = `intro\n\n${table}\n\nend`;
@@ -99,8 +171,19 @@ describe("markdown live tables", () => {
     link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true }));
     expect(opened).toEqual(["https://example.com/now"]);
     expect(view.state.selection.main.head).toBe(0);
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 });
     link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(opened).toEqual(["https://example.com/now"]);
+  });
+
+  it("opens a link in a read-only text's cell on a plain click, never navigating the page", async () => {
+    const opened: string[] = [];
+    const view = open(doc, { reveal: false, files: { base: () => null, openUrl: (url) => opened.push(url), openPath: () => {} } });
+    const link = (await drawn(view)).querySelector("a")!;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 });
+    link.dispatchEvent(click);
+    expect(opened).toEqual(["https://example.com/now"]);
     expect(click.defaultPrevented).toBe(true);
   });
 

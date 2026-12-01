@@ -1,8 +1,10 @@
 // An agent's message on the phone drawn as Markdown: parsed once per message
 // with the grammar the editor's Markdown view uses (@lezer/markdown with GFM)
 // and drawn as plain elements, never an editor, so a page of messages costs a
-// few milliseconds. Nothing on the page navigates: a link is its text and an
-// image its description, as the terminal rows keep OSC 8 links as text. A
+// few milliseconds. A link to the web (`[words](address)`, `<address>` or a
+// bare address) is one: a tap opens it outside the page, in a new tab or, in
+// the app, through the app's one outside-link rule; any other address stays
+// its text, and an image is its description unless `html` is on. A
 // code block is the desktop's (`CodeBlock`, Doop N 1 나): its head row names
 // the fence's language, its long lines scroll inside it, without highlighting.
 //
@@ -10,7 +12,7 @@
 // record-card-readability D-11, B19, B20): the HTML GitHub draws in a body
 // (folded details, pictures, line breaks, emphasis, code, keys, sub and
 // superscript, links to http and https) becomes those elements, and so do
-// Markdown's own links and pictures. Each tag is read on its own against an
+// Markdown's own pictures. Each tag is read on its own against an
 // allow-list and built as a React element, never inserted as markup; a tag
 // that is not on the list, or carries an attribute or an address that is not,
 // stays as the text it was, and an HTML comment is not drawn.
@@ -28,7 +30,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { GFM, parser } from "@lezer/markdown";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { CodeBlock, INLINE_CODE } from "../components/code-block";
-import { fenceLanguage } from "../editor/markdownLive";
+import { fenceLanguage, linkAddress } from "../editor/markdownLive";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { drawMermaid, isMermaidInfo, showMermaidSvg, watchPalette, type MermaidDrawing } from "../markdownMermaid";
 import { appHost } from "./appHost";
@@ -309,8 +311,11 @@ function inline(node: SyntaxNode, source: Source, skip: ReadonlySet<string> = MA
   const words = (from: number, to: number) => {
     for (const part of parts.length ? withParts(text.slice(from, to), from, parts) : [text.slice(from, to)]) add(part);
   };
+  // A link's words keep a bare address they hold (`[address](address)`): it is their text, not a link inside a link.
+  const target = node.name === "Link" ? linkAddress(node) : null;
   let at = node.from;
   for (const child of childrenOf(node)) {
+    if (node.name === "Link" && child.name === "URL" && child.from !== target?.from) continue;
     if (child.from > at) words(at, child.from);
     if (tree && (child.name === "HTMLTag" || child.name === "Comment")) tree.html(text.slice(child.from, child.to), false);
     else if (!skip.has(child.name) && !MARKS.has(child.name)) add(span(child, source, tree ? tree.key() : out.length));
@@ -346,8 +351,9 @@ function span(node: SyntaxNode, source: Source, key: number): ReactNode {
     }
     case "Link":
     case "Image": {
-      const url = node.getChild("URL");
-      const href = source.html && url ? (node.name === "Image" ? imageAddress : source.link)(text.slice(url.from, url.to)) : null;
+      // A picture is drawn only with HTML on (a pull request's body); a link wherever its address passes the rule.
+      const url = node.name === "Link" ? linkAddress(node) : node.getChild("URL");
+      const href = url && (node.name === "Link" || source.html) ? (node.name === "Image" ? imageAddress : source.link)(text.slice(url.from, url.to)) : null;
       const words = inline(node, source, LINK_PARTS);
       if (href && node.name === "Image") return <Picture key={key} src={href} alt={words.map((part) => (typeof part === "string" ? part : "")).join("")} />;
       if (href) return <WebLink key={key} href={href}>{words}</WebLink>;
@@ -355,13 +361,16 @@ function span(node: SyntaxNode, source: Source, key: number): ReactNode {
     }
     case "Autolink":
       return <span key={key}>{inline(node, source)}</span>;
-    case "URL":
-      // A bare address, which a table cell lets break anywhere.
+    case "URL": {
+      // A bare address, or an autolink's between its `<` and `>`, which a table cell lets break anywhere.
+      const href = source.link(text.slice(node.from, node.to));
+      if (href) return <WebLink key={key} href={href}>{text.slice(node.from, node.to)}</WebLink>;
       return (
         <span key={key} data-markdown-url="true">
           {text.slice(node.from, node.to)}
         </span>
       );
+    }
     case "HardBreak":
       return <br key={key} />;
     case "Escape":

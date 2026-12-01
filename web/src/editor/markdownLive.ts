@@ -82,12 +82,15 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
   const unaddressed: SyntaxNode[] = [];
   const drawLink = (node: SyntaxNode) => {
     if (overlaps(node.from, node.to)) return;
+    // The words keep a bare address they hold (`[address](address)`); only the
+    // marks, the target and the title hide.
+    const text = linkText(node);
     for (let child = node.firstChild; child; child = child.nextSibling) {
-      if (child.name === "LinkMark" || child.name === "URL" || child.name === "LinkTitle") {
+      const words = text !== null && child.from >= text.from && child.to <= text.to;
+      if (child.name === "LinkMark" || child.name === "LinkTitle" || (child.name === "URL" && !words)) {
         ranges.push({ from: child.from, to: child.to, kind: "hide" });
       }
     }
-    const text = linkText(node);
     if (text) ranges.push({ from: text.from, to: text.to, kind: "link" });
   };
 
@@ -273,8 +276,15 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
       }
 
       if (name === "Link") {
-        if (node.getChild("URL")) drawLink(node);
+        if (linkAddress(node)) drawLink(node);
         else unaddressed.push(node);
+        return;
+      }
+
+      if (name === "URL" && parent !== "Link") {
+        // A bare address, or the one between an autolink's `<` and `>`: a link
+        // whose words are its address.
+        ranges.push({ from: node.from, to: node.to, kind: "link" });
         return;
       }
     },
@@ -374,6 +384,23 @@ function referenceLabel(node: SyntaxNode, doc: Text): string {
   if (own) return own;
   const text = linkText(node);
   return text ? normalLabel(doc.sliceString(text.from, text.to)) : "";
+}
+
+/**
+ * The address a link opens, as its node in the parse: a link's target after
+ * its words (never a bare address inside the words), an autolink's address
+ * between `<` and `>`, or a bare address itself; null for a link with no
+ * address (a reference) and for any other node.
+ */
+export function linkAddress(node: SyntaxNode): SyntaxNode | null {
+  if (node.name === "URL") return node;
+  if (node.name === "Autolink") return node.getChild("URL");
+  if (node.name !== "Link") return null;
+  const text = linkText(node);
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.name === "URL" && (!text || child.from >= text.to)) return child;
+  }
+  return null;
 }
 
 /** The link's visible text: the range between `[` and `]`, the first two of

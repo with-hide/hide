@@ -62,6 +62,13 @@ describe("markdown live plan", () => {
     ]);
   });
 
+  it("draws a bare address and an autolink as links, and keeps the words of a link whose words are its address", () => {
+    const address = "https://mail.naver.com/v2/read/0/108577";
+    expect(shown(`${AWAY}see ${address} now`)).toEqual([`link:${address}`]);
+    expect(shown(`${AWAY}see <${address}> now`)).toEqual([`link:${address}`]);
+    expect(shown(`${AWAY}see [${address}](${address}) now`)).toEqual(["hide:[", `link:${address}`, "hide:]", "hide:(", `hide:${address}`, "hide:)"]);
+  });
+
   it("leaves words in brackets as written unless they have an address or a definition", () => {
     // omp's `/context` bars (letter-48464): no link, the brackets stay.
     expect(shown(`${AWAY}System  [░░░░] 0%`)).toEqual(["plain:[░░░░]"]);

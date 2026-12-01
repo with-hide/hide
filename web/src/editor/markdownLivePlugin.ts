@@ -18,7 +18,7 @@ import { translate } from "../i18n/client";
 import { useShellStore } from "../store";
 import { hasVisibleHtml, imageTarget, liveLinkAddress, resolveInCheckout, sanitizeHtml, type ImageBase } from "./liveHtml";
 import { LiveImages, readImageFile } from "./liveImages";
-import { markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
+import { linkAddress, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
 import { drawMermaid, showMermaidSvg, watchPalette } from "../markdownMermaid";
 import { renderMarkdown, type InlinePart } from "../mobile/markdown";
 import { CodeBlockHead, INLINE_CODE } from "../components/code-block";
@@ -27,8 +27,8 @@ import type { CopyText } from "../components/human-turn-copy";
 
 /**
  * What a Live text can reach outside itself: where its relative paths start
- * (null for a text that is not a file, such as an issue body) and what a
- * modifier-click on a link does.
+ * (null for a text that is not a file, such as an issue body) and what
+ * opening a link does.
  */
 export type LiveFiles = {
   base: () => (ImageBase & { source: FileSource }) | null;
@@ -49,8 +49,11 @@ const NO_PARTS: readonly InlinePart[] = [];
 /** How long an image may stay pending before it falls back to its alt text. */
 const IMAGE_TIMEOUT_MS = 8_000;
 
-/** What a widget draws with: the view's image cache, the files it may name, the parts its words carry and the clipboard a code block's `복사` writes to. */
-type Drawing = { images: LiveImages; files: LiveFiles; parts: readonly InlinePart[]; copy: CopyText | undefined };
+/**
+ * What a widget draws with: the view's image cache, the files it may name, the parts its words carry, the clipboard a
+ * code block's `복사` writes to, and whether a plain click opens a link (a read-only text, `clickOpens`).
+ */
+type Drawing = { images: LiveImages; files: LiveFiles; parts: readonly InlinePart[]; copy: CopyText | undefined; plainClick: boolean };
 
 class BulletWidget extends WidgetType {
   toDOM(): HTMLElement {
@@ -162,7 +165,7 @@ function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: E
   });
 }
 
-/** A link's target: http(s) and mailto in the browser, a relative file inside the checkout as a tab, anything else a diagnostic. A plain click only places the caret; a modifier-click opens it. */
+/** A link's target: http(s) and mailto in the browser, a relative file inside the checkout as a tab, anything else a diagnostic. An editor opens it on a modifier-click, a plain click placing the caret; a read-only text on a plain click too (`clickOpens`). */
 function openLink(href: string, files: LiveFiles): void {
   if (href === "" || href.startsWith("#")) return;
   if (/^(?:https?|mailto):/i.test(href)) {
@@ -210,10 +213,14 @@ class HtmlWidget extends WidgetType {
       event.stopPropagation();
       openLink(anchor.getAttribute("href") ?? "", this.drawing.files);
     });
-    // A link never navigates the page itself, whichever button pressed it.
+    // A link never navigates the page itself, whichever button pressed it; a
+    // read-only text opens it on a plain click.
     for (const type of ["click", "auxclick"]) {
       root.addEventListener(type, (event) => {
-        if (anchorOf(event)) event.preventDefault();
+        const anchor = anchorOf(event);
+        if (!anchor) return;
+        event.preventDefault();
+        if (this.drawing.plainClick && clickOpens(event as MouseEvent, view)) openLink(anchor.getAttribute("href") ?? "", this.drawing.files);
       });
     }
     return root;
@@ -329,15 +336,17 @@ function Drawn({ drawn, children }: { drawn: () => void; children: ReactNode }):
 /**
  * A top-level GFM table drawn by the renderer the phone and the pull request
  * card use (`mobile/markdown.tsx`, its HTML on), read-only. Its links keep
- * Live's addresses, a relative file among them, and open on modifier-click
- * like a drawn HTML block's, never navigating the page; any other press puts
- * the caret at the table's start, which shows its source.
+ * Live's addresses, a relative file among them, and open like a drawn HTML
+ * block's (a modifier-click, and a plain click in a read-only text), never
+ * navigating the page; any other press puts the caret at the table's start,
+ * which shows its source.
  */
 class TableWidget extends WidgetType {
   constructor(
     readonly source: string,
     private readonly files: LiveFiles,
     private readonly parts: readonly InlinePart[],
+    private readonly plainClick: boolean,
   ) {
     super();
   }
@@ -366,7 +375,10 @@ class TableWidget extends WidgetType {
     });
     for (const type of ["click", "auxclick"]) {
       root.addEventListener(type, (event) => {
-        if (anchorOf(event)) event.preventDefault();
+        const anchor = anchorOf(event);
+        if (!anchor) return;
+        event.preventDefault();
+        if (this.plainClick && clickOpens(event as MouseEvent, view)) openLink(anchor.getAttribute("href") ?? "", this.files);
       });
     }
     return root;
@@ -454,6 +466,35 @@ const engaged = StateField.define<boolean>({
   },
 });
 
+/** A link's words; in a read-only text a plain click opens it, so the pointer over it is a hand. */
+const LINK = Decoration.mark({ class: "cm-md-link" });
+const OPENING_LINK = Decoration.mark({ class: "cm-md-link cm-md-link-opens" });
+
+/**
+ * Whether a click opens the link under it in a read-only text: the primary
+ * button's single click with no modifier (a modifier-press opened it already)
+ * and nothing selected, so a drag that selects words, the second click of a
+ * double-click and a click that extends a selection open nothing. A click
+ * the keyboard makes (detail 0) opens too.
+ */
+function clickOpens(event: MouseEvent, view: EditorView): boolean {
+  if (event.button !== 0 || event.detail > 1 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  const page = view.dom.ownerDocument.getSelection();
+  return view.state.selection.main.empty && (!page || page.isCollapsed);
+}
+
+/** The address of the link at `pos`, from the parse: a link's target, an autolink's or a bare address; null where no link stands. */
+function addressAt(state: EditorState, pos: number): string | null {
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+    if (node.name !== "Link" && node.name !== "Autolink" && node.name !== "URL") continue;
+    // A bare address inside a link's words opens the link's own target.
+    if (node.name === "URL" && node.parent?.name === "Link") continue;
+    const url = linkAddress(node);
+    return url ? state.sliceDoc(url.from, url.to) : null;
+  }
+  return null;
+}
+
 /** No selection anywhere in the document, so no mark is revealed. */
 const NOWHERE = { from: -1, to: -1 };
 
@@ -507,7 +548,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         ranges.push(Decoration.line({ class: "cm-md-quote" }).range(range.from));
         break;
       case "link":
-        ranges.push(Decoration.mark({ class: "cm-md-link" }).range(range.from, range.to));
+        ranges.push((reveal ? LINK : OPENING_LINK).range(range.from, range.to));
         break;
       case "plain":
         ranges.push(Decoration.mark({ class: "cm-md-plain" }).range(range.from, range.to));
@@ -528,7 +569,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         ranges.push(Decoration.replace({ widget: new MermaidWidget(range.source ?? ""), block: true }).range(range.from, range.to));
         break;
       case "table":
-        ranges.push(Decoration.replace({ widget: new TableWidget(range.source ?? "", drawing.files, drawing.parts), block: true }).range(range.from, range.to));
+        ranges.push(Decoration.replace({ widget: new TableWidget(range.source ?? "", drawing.files, drawing.parts, drawing.plainClick), block: true }).range(range.from, range.to));
         break;
       case "image":
         ranges.push(
@@ -542,8 +583,9 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
 
 /**
  * `reveal` shows the marks of the lines the selection touches, as an editor
- * does; a read-only text (an issue's body) has no caret to edit at, so it
- * never reveals them. `files` says where a document's relative images and
+ * does; a read-only text (an issue's body, a conversation) has no caret to
+ * edit at, so it never reveals them, and a plain click on a link opens it
+ * there, where an editor's places the caret. `files` says where a document's relative images and
  * links start; a text with none loads web images only. `parts` are tokens
  * of the text drawn as parts (a read-only text's chips), which a table's
  * cells, drawn apart from the text's lines, draw too. `copy` is the
@@ -556,7 +598,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
  * an edit outside an HTML block neither redraws it nor reads its images again.
  */
 export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS, copy }: { reveal?: boolean; files?: LiveFiles; parts?: readonly InlinePart[]; copy?: CopyText } = {}): Extension {
-  const drawing: Drawing = { images: new LiveImages(readImageFile, (message) => useShellStore.getState().noteDiagnostic(message)), files, parts, copy };
+  const drawing: Drawing = { images: new LiveImages(readImageFile, (message) => useShellStore.getState().noteDiagnostic(message)), files, parts, copy, plainClick: !reveal };
   const field = StateField.define<DecorationSet>({
     create: (state) => build(state, reveal, drawing),
     update(value, tr) {
@@ -596,21 +638,24 @@ export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS,
       },
     };
   });
+  const open = (event: MouseEvent, view: EditorView): boolean => {
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    const href = pos === null ? null : addressAt(view.state, pos);
+    if (href === null) return false;
+    openLink(href, drawing.files);
+    return true;
+  };
   const links = EditorView.domEventHandlers({
-    // A Markdown link opens on modifier-click only; a plain click places the caret.
+    // A link opens on a modifier-press, before the editor places a caret or a
+    // second selection range for it; a plain press places the caret.
     mousedown(event, view) {
       if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false;
-      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-      if (pos === null) return false;
-      for (let node: SyntaxNode | null = syntaxTree(view.state).resolveInner(pos, 1); node; node = node.parent) {
-        if (node.name !== "Link" && node.name !== "Autolink") continue;
-        const url = node.getChild("URL");
-        if (!url) return false;
-        event.preventDefault();
-        openLink(view.state.sliceDoc(url.from, url.to), drawing.files);
-        return true;
-      }
-      return false;
+      return open(event, view);
+    },
+    // A read-only text opens it on a plain click too, once the press has ended
+    // without selecting anything (`clickOpens`).
+    click(event, view) {
+      return drawing.plainClick && clickOpens(event, view) && open(event, view);
     },
   });
   return [engaged, field, owner, links];

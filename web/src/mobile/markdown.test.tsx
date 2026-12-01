@@ -1,6 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "./markdown";
+
+// Whether the page is inside the iOS or the Android app, which opens only https outside (`webAddress`).
+const app = vi.hoisted(() => ({ inside: false }));
+vi.mock("./appHost", () => ({ appHost: () => app.inside }));
 
 const html = (text: string) => renderToStaticMarkup(<>{renderMarkdown(text)}</>);
 const html2 = (text: string) => renderToStaticMarkup(<>{renderMarkdown(text, { html: true })}</>);
@@ -28,15 +32,42 @@ describe("renderMarkdown", () => {
     expect(out).not.toContain("data-copy-words");
   });
 
-  it("keeps a link and an image as text and never a target", () => {
-    const out = html("[문서](https://example.com/docs) ![그림](a.png) <https://example.com/auto> https://example.com/bare");
-    expect(out).toContain("<span>문서</span>");
+  it("draws a web link of every form as a link opened outside the page, its words kept, and an image as its description", () => {
+    const out = html("[문서](https://example.com/docs) ![그림](https://example.com/a.png) <https://example.com/auto> https://example.com/bare");
+    expect(out).toMatch(/<a href="https:\/\/example.com\/docs" target="_blank" rel="noopener noreferrer"[^>]*>문서<\/a>/);
+    expect(out).toMatch(/<a href="https:\/\/example.com\/auto" target="_blank"[^>]*>https:\/\/example.com\/auto<\/a>/);
+    expect(out).toMatch(/<a href="https:\/\/example.com\/bare" target="_blank"[^>]*>https:\/\/example.com\/bare<\/a>/);
+    expect(out).not.toContain("&lt;");
     expect(out).toContain("<span>그림</span>");
-    expect(out).toContain("https://example.com/auto");
-    expect(out).toContain("https://example.com/bare");
-    expect(out).not.toContain("example.com/docs");
-    expect(out).not.toContain("<a");
     expect(out).not.toContain("<img");
+  });
+
+  it("keeps the words of a link whose words are its address, and opens the link's own target", () => {
+    const address = "https://mail.naver.com/v2/read/0/108577";
+    expect(html(`링크: [${address}](${address})`)).toBe(`<p class="whitespace-pre-line">링크: <a href="${address}" target="_blank" rel="noopener noreferrer" class="text-primary underline-offset-2 hover:underline" data-markdown-html="a">${address}</a></p>`);
+    expect(html("[https://a.example](https://b.example/)")).toMatch(/<a href="https:\/\/b.example\/"[^>]*>https:\/\/a.example<\/a>/);
+  });
+
+  it("keeps an http link as its text inside the app, which opens only https outside, and as a link on the browser page", () => {
+    const text = "[문서](http://example.com/docs) http://example.com/bare https://example.com/s";
+    expect(html(text)).toMatch(/<a href="http:\/\/example.com\/docs"[^>]*>문서<\/a>/);
+    app.inside = true;
+    try {
+      const out = html(text);
+      expect(out).not.toContain("http://example.com/docs");
+      expect(out).toContain("<span>문서</span>");
+      expect(out).toContain('<span data-markdown-url="true">http://example.com/bare</span>');
+      expect(out).toMatch(/<a href="https:\/\/example.com\/s"[^>]*>https:\/\/example.com\/s<\/a>/);
+    } finally {
+      app.inside = false;
+    }
+  });
+
+  it("keeps an address that is no web page as its text", () => {
+    const out = html("[스크립트](javascript:alert(1)) [파일](notes.md) <mailto:a@example.com>");
+    expect(out).not.toContain("<a");
+    expect(out).toContain("<span>스크립트</span>");
+    expect(out).toContain("<span>파일</span>");
   });
 
   it("draws a table as rows of cells and escapes raw HTML", () => {
