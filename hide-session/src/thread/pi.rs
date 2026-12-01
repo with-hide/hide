@@ -30,10 +30,28 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         async_results(record, thread);
         return;
     }
+    // A change of the model or the thinking level is written when it is
+    // made, before any reply runs with it.
+    match record["type"].as_str() {
+        Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
+        Some("thinking_level_change") => {
+            if let Some(level) = record["thinkingLevel"].as_str() {
+                thread.named_effort(level);
+            }
+        }
+        _ => {}
+    }
     if record["type"] != "message" {
         return;
     }
     let message = &record["message"];
+    // Each reply names the model that wrote it and its thinking level.
+    if message["role"] == "assistant" {
+        name_model(&message["provider"], &message["model"], thread);
+        if let Some(level) = message["thinkingLevel"].as_str() {
+            thread.named_effort(level);
+        }
+    }
     let id = record["id"].as_str();
     let cwd = session.header["cwd"].as_str().unwrap_or_default();
     match (message["role"].as_str(), &message["content"]) {
@@ -72,6 +90,16 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
 /// The section mark omp writes before each job's result:
 /// `── Job <id> (<label>) ──`.
 const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
+
+/// The model Pi names as `provider/model`, the name its `/model` takes and
+/// its model list gives; a model with no provider is named alone.
+fn name_model(provider: &Value, model: &Value, thread: &mut Thread) {
+    let Some(model) = model.as_str() else { return };
+    match provider.as_str().filter(|provider| !provider.is_empty()) {
+        Some(provider) => thread.named_model(&format!("{provider}/{model}")),
+        None => thread.named_model(model),
+    }
+}
 
 /// omp's delivery of background jobs that ended: `details.jobs` names each
 /// one (`jobId`, `type` `bash` or `task`, `label`, `durationMs`) and the

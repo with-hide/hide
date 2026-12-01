@@ -330,6 +330,8 @@ pub(crate) struct Thread {
     /// a command is written when the command ends: one that ends after its
     /// turn did ran on in the background (Codex's).
     ended_turns: BTreeSet<String>,
+    /// The model and the effort this page's records last named.
+    choice: hide_agent_adapter::LaunchChoice,
     /// Whether a record that should hold conversation could not be read.
     unreadable: bool,
     /// When the record being read was written, in Unix milliseconds: a
@@ -350,6 +352,26 @@ impl Thread {
 
     pub fn into_parts(self) -> (Vec<SessionUpdate>, BTreeMap<&'static str, usize>) {
         (self.updates, self.skipped)
+    }
+
+    /// The model and the effort the page's records last named.
+    pub fn choice(&self) -> &hide_agent_adapter::LaunchChoice {
+        &self.choice
+    }
+
+    /// The model the record read now says the session runs with; a later
+    /// record's replaces it.
+    pub fn named_model(&mut self, model: &str) {
+        if let Some(model) = super::choice_value(model) {
+            self.choice.model = Some(model);
+        }
+    }
+
+    /// The effort the record read now says the session runs with.
+    pub fn named_effort(&mut self, effort: &str) {
+        if let Some(effort) = super::choice_value(effort) {
+            self.choice.effort = Some(effort);
+        }
     }
 
     /// The time of the record read next, `None` when it names none.

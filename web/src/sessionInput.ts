@@ -53,6 +53,16 @@ export function agentSwitch(kind: string | null) {
 }
 
 /**
+ * The listed model `model` names: itself, or the listed model whose name the
+ * agent shows is `model`, since agy's settings, which say the model its
+ * sessions run, name it as agy shows it (`Gemini 4 Neon (Medium)`).
+ */
+function listedModel(catalog: ModelCatalog | null, model: string | null): string | null {
+  if (model === null || catalog?.state !== "ready" || catalog.models.includes(model)) return model;
+  return catalog.models.find((id) => catalog.labels?.[id] === model) ?? model;
+}
+
+/**
  * Why the model menu has no list to offer (`SessionBarSlot.missing`): the
  * agent's list is still being read, it could not be read because the agent
  * is signed out (`signedOut`, Hide AI's one read of its sign-in), or it could
@@ -74,7 +84,7 @@ function listMissing(catalog: ModelCatalog | null, signedOut: boolean): SessionB
 export function sessionBarSlots(kind: string, choice: SessionThreadSection["choice"], catalog: ModelCatalog | null, signedOut: boolean, t: TFunction<"translation">): { model: SessionBarSlot; effort: SessionBarSlot } {
   const agent = agentAdapter(kind)?.picker_label ?? kind;
   const can = agentSwitch(kind);
-  const model = choice.model ?? null;
+  const model = listedModel(catalog, choice.model ?? null);
   const effort = choice.effort ?? null;
   const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const listed = catalog?.state === "ready" ? catalog.models : [];

@@ -43,6 +43,20 @@ fn record(record: &Value, thread: &mut Thread) {
         return;
     }
     let message = &record["message"];
+    // Each reply names the model that wrote it and the effort it ran at; a
+    // reply Claude Code writes itself (an error, a cancel) names
+    // `<synthetic>`, which is no model.
+    if role == "assistant" {
+        if let Some(model) = message["model"]
+            .as_str()
+            .filter(|model| *model != "<synthetic>")
+        {
+            thread.named_model(model);
+        }
+        if let Some(effort) = record["effort"].as_str() {
+            thread.named_effort(effort);
+        }
+    }
     let cwd = record["cwd"].as_str().unwrap_or_default();
     match (role, &message["content"]) {
         ("user", Value::String(text)) if image_note(text) => thread.skip("claude_image_note"),

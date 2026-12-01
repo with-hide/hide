@@ -28,7 +28,7 @@ use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
-use hide_agent_adapter::SessionFormat;
+use hide_agent_adapter::{LaunchChoice, SessionFormat};
 use serde_json::Value;
 
 use crate::{Agent, ReadRefusal, SessionReadScope};
@@ -98,6 +98,19 @@ impl ThreadCursor {
     }
 }
 
+/// The longest model or effort name kept; a longer one is no name.
+const CHOICE_LIMIT_CHARS: usize = 128;
+
+/// A model or effort name as an agent wrote it, kept only when it is one: a
+/// non-empty word of at most [`CHOICE_LIMIT_CHARS`] with no line break.
+fn choice_value(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()
+        && value.chars().count() <= CHOICE_LIMIT_CHARS
+        && !value.contains(['\n', '\r']))
+    .then(|| value.to_owned())
+}
+
 /// One page of a session's thread.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ThreadPage {
@@ -118,6 +131,14 @@ pub struct ThreadPage {
     /// the page cap (`line_capacity`) or one whose shape the converter does
     /// not know.
     pub skipped: BTreeMap<String, usize>,
+    /// The model and the effort the session runs with as its agent wrote
+    /// them down: in the page's records (Claude Code's replies, Codex's turn
+    /// context, Pi's replies and changes), or, for an agent whose records
+    /// name neither, in the file it keeps them in (Grok's session summary,
+    /// agy's settings); each `None` where nothing named it, and both on an
+    /// older page, whose records say what the session ran with then.
+    #[serde(default, skip_serializing_if = "LaunchChoice::is_default")]
+    pub choice: LaunchChoice,
 }
 
 /// Which page of a session a read asks for.
@@ -308,6 +329,56 @@ fn read_page(
     scope: &SessionReadScope,
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
+    let mut page = read_records(accounts, agent, path, scope, read)?;
+    match read {
+        // An older page's records say what the session ran with then.
+        ThreadRead::Before(_) => page.choice = LaunchChoice::default(),
+        ThreadRead::Newest | ThreadRead::From(_) => kept_beside(accounts, agent, path, &mut page),
+    }
+    Ok(page)
+}
+
+/// The choice an agent keeps outside its conversation records, which says
+/// what the session runs with now in place of what the records named:
+/// Grok's session summary and agy's settings. One that cannot be read is
+/// counted on the page as `choice_unreadable`, and the records' choice
+/// stands.
+fn kept_beside(accounts: &Accounts, agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
+    let kept = match agent.format() {
+        SessionFormat::Grok => path.map(|path| {
+            crate::grok::summary(path, &mut 0).map(|summary| (summary.model, summary.effort))
+        }),
+        SessionFormat::Antigravity => accounts
+            .place(agent, hide_agent_adapter::AccountPath::FolderTrust)
+            .map(|settings| crate::antigravity::chosen_model(settings).map(|model| (model, None))),
+        _ => None,
+    };
+    match kept {
+        None => {}
+        Some(Ok((model, effort))) => {
+            if let Some(model) = model.as_deref().and_then(choice_value) {
+                page.choice.model = Some(model);
+            }
+            if let Some(effort) = effort.as_deref().and_then(choice_value) {
+                page.choice.effort = Some(effort);
+            }
+        }
+        Some(Err(_)) => {
+            *page
+                .skipped
+                .entry("choice_unreadable".to_owned())
+                .or_default() += 1
+        }
+    }
+}
+
+fn read_records(
+    accounts: &Accounts,
+    agent: Agent,
+    path: Option<&Path>,
+    scope: &SessionReadScope,
+    read: &ThreadRead,
+) -> Result<ThreadPage, ReadRefusal> {
     let ends = agent.reports_background_ends();
     match reader(agent.format()) {
         Reader::Unsupported => Err(ReadRefusal::from("thread_unsupported")),
@@ -418,6 +489,7 @@ fn read_lines(
 
 /// The page a converted run of records makes.
 fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -> ThreadPage {
+    let choice = thread.choice().clone();
     let (updates, skipped) = thread.into_parts();
     ThreadPage {
         updates,
@@ -429,6 +501,7 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
             .into_iter()
             .map(|(reason, count)| (reason.to_owned(), count))
             .collect(),
+        choice,
     }
 }
 
