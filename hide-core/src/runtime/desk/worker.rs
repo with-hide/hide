@@ -33,6 +33,9 @@ const MAX_QUEUED_INCOMING: usize = 4096;
 /// Tool calls remembered per session for the permission request that may
 /// follow one; the oldest is forgotten first.
 const MAX_ANNOUNCED: usize = 256;
+/// The one seat this worker runs; its reports are that seat's. Node
+/// `seats` runs one process per seat and routes each report by its seat.
+pub(super) const SEAT: usize = 0;
 
 pub(super) enum Order {
     /// Look at every agent (its adapter, Node, its own CLI), install every
@@ -111,6 +114,9 @@ pub(super) enum Order {
 
 pub(super) struct Send {
     pub tag: u64,
+    /// The thread the message is in: a process runs one thread's session,
+    /// so a message of another thread ends it first (D-08).
+    pub thread: u64,
     pub adapter: AdapterId,
     pub text: String,
     /// The conversation so far, for a session that starts new.
@@ -358,6 +364,8 @@ struct Worker {
 struct Running {
     host: Host,
     adapter: AdapterId,
+    /// The thread whose session runs.
+    thread: u64,
     session_id: String,
     credential: DeskCredential,
     /// The tool calls the session announced, by id.
@@ -690,10 +698,12 @@ impl Worker {
             });
             return;
         }
+        // A process runs one thread's session of one agent; it never
+        // deletes a session, so the thread it leaves loads it again (D-08).
         if self
             .running
             .as_ref()
-            .is_some_and(|running| running.adapter != send.adapter)
+            .is_some_and(|running| running.adapter != send.adapter || running.thread != send.thread)
         {
             self.end_process(false);
         }
@@ -841,6 +851,7 @@ impl Worker {
             Running {
                 host,
                 adapter,
+                thread: send.thread,
                 session_id: opened.session_id,
                 credential,
                 announced: HashMap::new(),
@@ -1506,6 +1517,7 @@ mod tests {
             running: Some(Running {
                 host,
                 adapter,
+                thread: 1,
                 session_id: "s1".into(),
                 credential: DeskCredential {
                     reference: PathBuf::new(),
@@ -1548,9 +1560,9 @@ mod tests {
     fn after(runtime: &Arc<Mutex<Runtime>>) -> (bool, usize, Option<DeskHostState>) {
         let runtime = runtime.lock().unwrap();
         (
-            runtime.desk.turn.is_some(),
-            runtime.desk.stored.queued.len(),
-            runtime.desk.host.state,
+            runtime.desk.test_seat().turn.is_some(),
+            runtime.desk.test_queued(),
+            runtime.desk.test_seat().host.state,
         )
     }
 
@@ -2014,6 +2026,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .desk
+                .test_seat()
                 .turn
                 .as_ref()
                 .is_none_or(|turn| turn.tag != tag)

@@ -3084,11 +3084,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_approval", payload: text ? { id, option, text } : { id, option } });
     },
 
-    /** `＋ 새 대화` (B10). */
-    deskNewConversation() {
-      dispatch({ schema_version: 2, kind: "desk_new_conversation", payload: {} });
-    },
-
     /** `다시 시작` after Desk's agent stopped (B13). */
     deskRestart() {
       dispatch({ schema_version: 2, kind: "desk_restart", payload: {} });

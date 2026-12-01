@@ -181,6 +181,11 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "serialize_optional_shared")]
     pub desk_live: Option<Arc<DeskLiveSnapshot>>,
+    /// Hide Bot's thread rows, counts and Needs You rows, its own section so
+    /// a row's change never resends a conversation (PRD hide-bot-threads).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_optional_shared")]
+    pub desk_threads: Option<Arc<DeskThreadsSection>>,
     /// The sessions Desk started, its own section so a card's change never
     /// resends the conversation.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9479,6 +9484,7 @@ impl Snapshot {
             suggestions: None,
             desk: None,
             desk_live: None,
+            desk_threads: None,
             desk_jobs: None,
             desk_mentions: None,
             session_cards: None,
@@ -9543,6 +9549,7 @@ pub struct SnapshotDeltaPayload {
     pub suggestions: Option<Arc<SuggestionsSnapshot>>,
     pub desk: Option<Arc<DeskSnapshot>>,
     pub desk_live: Option<Arc<DeskLiveSnapshot>>,
+    pub desk_threads: Option<Arc<DeskThreadsSection>>,
     pub desk_jobs: Option<Arc<DeskJobsSnapshot>>,
     pub desk_mentions: Option<Arc<DeskMentionsSnapshot>>,
     pub session_cards: Option<Arc<SessionCardsSnapshot>>,
@@ -9605,6 +9612,8 @@ pub struct SnapshotDeltaWire<'a> {
     pub desk: Option<&'a DeskSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desk_live: Option<&'a DeskLiveSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desk_threads: Option<&'a DeskThreadsSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desk_jobs: Option<&'a DeskJobsSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9679,6 +9688,7 @@ impl<'a> SnapshotDeltaWire<'a> {
             desk_live: payload.desk_live.as_deref(),
             desk_jobs: payload.desk_jobs.as_deref(),
             desk_mentions: payload.desk_mentions.as_deref(),
+            desk_threads: payload.desk_threads.as_deref(),
             session_cards: payload.session_cards.as_deref(),
             desk_commands: payload.desk_commands.as_deref(),
             access: payload.access.as_deref(),
@@ -12514,12 +12524,6 @@ mod wire_enum_tests {
             &[DeskMentionKind::Session, DeskMentionKind::Project],
         );
         checked.insert("desk_mention_kind");
-        assert_wire(
-            &contract,
-            "desk_carried",
-            &[DeskCarried::All, DeskCarried::Trimmed, DeskCarried::None],
-        );
-        checked.insert("desk_carried");
         assert_wire(
             &contract,
             "desk_job_state",

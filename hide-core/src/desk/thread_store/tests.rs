@@ -1,0 +1,264 @@
+use super::*;
+use crate::model::{DeskReplyState, DeskTurnLine};
+
+fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
+    DeskItem::User {
+        id,
+        text: text.into(),
+        at_ms,
+        mentions: Vec::new(),
+        attachments: Vec::new(),
+    }
+}
+
+fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
+    DeskItem::Reply {
+        id,
+        agent: AdapterId::CODEX,
+        text: text.into(),
+        at_ms: 100 + id,
+        state: DeskReplyState::Done,
+        thought_ms: None,
+        lines,
+        lines_cut: 0,
+        steps: crate::model::OldSteps,
+        mentions: Vec::new(),
+        missions: Vec::new(),
+        compaction: None,
+    }
+}
+
+fn queued(id: u64, text: &str) -> DeskQueuedMessage {
+    DeskQueuedMessage {
+        id,
+        text: text.into(),
+        at_ms: 500,
+        mentions: Vec::new(),
+        attachments: Vec::new(),
+    }
+}
+
+/// A state folder whose `desk.json` an earlier Desk wrote: one
+/// conversation of two turns and a session card, one message waiting, and
+/// the agent switch Desk then kept (D-21), with the old store's raw bytes.
+fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
+    let desk = root.join("desk");
+    std::fs::create_dir_all(&desk).unwrap();
+    let mut stored = Stored::default();
+    stored.selection.agent = Some(AdapterId::CLAUDE);
+    stored.settings.enabled = true;
+    stored.settings.cap = 3;
+    for item in [
+        user(1, "로그인 폴더 정리해줘", 10),
+        reply(2, "세션을 띄웠어요", vec![DeskTurnLine::Item { at: 0, id: 3 }]),
+        DeskItem::Job {
+            id: 3,
+            job_id: "intent-a".into(),
+        },
+        user(4, "고마워", 20),
+        reply(5, "", vec![DeskTurnLine::Item { at: 0, id: 3 }]),
+    ] {
+        stored.conversation.items.push(item);
+    }
+    stored.conversation.next_id = 6;
+    stored.conversation.generation = 2;
+    stored.queued.push(queued(6, "하나 더"));
+    stored.queued_paused = true;
+    stored
+        .sessions
+        .push((AdapterId::CLAUDE, "acp-session-1".into()));
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&super::super::encode(&stored).unwrap()).unwrap();
+    value["conversation"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .insert(
+            2,
+            serde_json::json!({"kind": "switch", "id": 9, "from": null, "to": "claude", "carried": "all"}),
+        );
+    let bytes = serde_json::to_vec(&value).unwrap();
+    let file = desk.join("desk.json");
+    std::fs::write(&file, &bytes).unwrap();
+    (desk.join("threads"), file, bytes)
+}
+
+fn start(threads: &Path, file: &Path) -> (ThreadsRestored, Stored) {
+    let mut stored = super::super::DeskStore::new(file.to_owned()).restore();
+    let restored = restore(threads, file, &backup_of(file), &mut stored);
+    (restored, stored)
+}
+
+fn backup_of(file: &Path) -> PathBuf {
+    file.with_file_name("desk.json.pre-threads.bak")
+}
+
+#[test]
+fn an_earlier_conversation_becomes_thread_1_with_one_owner_only_copy_and_its_mark() {
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, before) = earlier_desk(root.path());
+    let (restored, stored) = start(&threads, &file);
+
+    assert!(restored.unreadable.is_none());
+    let index = &restored.index;
+    assert_eq!(index.next_number, 2, "the next post is thread 2");
+    assert_eq!(index.lines.len(), 1);
+    let line = &index.lines[0];
+    assert_eq!((line.number, line.text.as_str()), (1, EARLIER_TITLE));
+    assert_eq!(line.agent, Some(AdapterId::CLAUDE), "the agent Desk chose");
+    assert_eq!(line.session.as_deref(), Some("acp-session-1"));
+    assert_eq!(line.replies, 4, "every message and reply is a reply");
+    assert_eq!(line.last_reply, Some(5));
+    assert!(!line.unread(), "an upgrade lights no dot");
+    assert_eq!((line.queued, line.paused), (1, true));
+    assert_eq!(
+        line.spawned.iter().map(|spawned| spawned.intent.as_str()).collect::<Vec<_>>(),
+        ["intent-a"],
+        "its session card stays a tab"
+    );
+    assert_eq!(
+        line.preview,
+        Some(ThreadPreview::Job {
+            job_id: "intent-a".into()
+        }),
+        "a reply with no words previews its session card"
+    );
+
+    // Its body waits on a message, so it is in memory; the switch is gone.
+    let body = &restored.bodies[&1];
+    let ids: Vec<u64> = body.conversation.items.iter().map(DeskItem::id).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5], "the agent switch is read and dropped");
+    assert_eq!(body.queued.len(), 1);
+    assert_eq!(read_body(&threads, 1).unwrap(), *body);
+
+    // desk.json keeps its settings and loses only what moved.
+    assert!(stored.conversation.items.is_empty() && stored.queued.is_empty());
+    assert_eq!(stored.settings.cap, 3);
+    let written = super::super::DeskStore::new(file.clone()).restore();
+    assert_eq!(written.settings, stored.settings);
+    assert!(written.conversation.items.is_empty() && written.sessions.is_empty());
+
+    // The copy is the file as the earlier Desk left it, the owner's alone.
+    let backup = backup_of(&file);
+    assert_eq!(std::fs::read(&backup).unwrap(), before);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&backup).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "only its owner reads the copy");
+    }
+}
+
+#[test]
+fn a_second_start_moves_nothing_again_and_keeps_the_first_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, before) = earlier_desk(root.path());
+    let (first, _) = start(&threads, &file);
+    let (second, _) = start(&threads, &file);
+    assert_eq!(second.index, first.index, "one 이전 대화, as it was");
+    assert_eq!(std::fs::read(backup_of(&file)).unwrap(), before);
+}
+
+#[test]
+fn a_start_that_ended_before_desk_json_was_written_moves_nothing_twice() {
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, before) = earlier_desk(root.path());
+    let (first, _) = start(&threads, &file);
+    // The process ended after the index's write and before desk.json's.
+    std::fs::write(&file, &before).unwrap();
+    let (second, stored) = start(&threads, &file);
+    assert_eq!(second.index, first.index, "no second thread");
+    assert!(stored.conversation.items.is_empty(), "desk.json is written again");
+    let written = super::super::DeskStore::new(file.clone()).restore();
+    assert!(written.conversation.items.is_empty());
+}
+
+#[test]
+fn what_an_older_hide_wrote_after_a_downgrade_becomes_one_more_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, _) = earlier_desk(root.path());
+    start(&threads, &file);
+
+    // An older Hide reads the new desk.json, talks, and saves it again.
+    let mut older = super::super::DeskStore::new(file.clone()).restore();
+    older.conversation.items.push(user(1, "옛 Hide에서 한 말", 900));
+    older.conversation.next_id = 1;
+    std::fs::write(&file, super::super::encode(&older).unwrap()).unwrap();
+
+    let (upgraded, stored) = start(&threads, &file);
+    let numbers: Vec<u64> = upgraded.index.lines.iter().map(|line| line.number).collect();
+    assert_eq!(numbers, [1, 2], "thread 1 stays one, the new words are thread 2");
+    assert_eq!(upgraded.index.next_number, 3);
+    let body = read_body(&threads, 2).unwrap();
+    assert_eq!(body.conversation.items.len(), 1);
+    assert!(stored.conversation.items.is_empty());
+    let (again, _) = start(&threads, &file);
+    assert_eq!(again.index, upgraded.index, "and moves nothing twice");
+}
+
+#[test]
+fn an_older_hide_reads_the_desk_json_this_build_writes() {
+    // The fields Desk before threads requires, with no default of theirs.
+    #[derive(Deserialize)]
+    #[allow(dead_code)]
+    struct OlderConversation {
+        generation: u64,
+        items: Vec<serde_json::Value>,
+        dropped: u64,
+        next_id: u64,
+    }
+    #[derive(Deserialize)]
+    #[allow(dead_code)]
+    struct OlderStored {
+        schema_version: u32,
+        selection: crate::model::DeskSelection,
+        settings: crate::model::DeskSettings,
+        conversation: OlderConversation,
+        sessions: Vec<(AdapterId, String)>,
+        choices: Vec<serde_json::Value>,
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, _) = earlier_desk(root.path());
+    start(&threads, &file);
+    let older: OlderStored = serde_json::from_slice(&std::fs::read(&file).unwrap())
+        .expect("an older Hide reads the store and its settings");
+    assert_eq!(older.settings.cap, 3);
+    assert!(older.settings.enabled);
+}
+
+#[test]
+fn an_index_this_build_cannot_read_moves_nothing_and_writes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, before) = earlier_desk(root.path());
+    std::fs::create_dir_all(&threads).unwrap();
+    let index = hide_kit::layout::desk_threads_index(&threads);
+    std::fs::write(&index, br#"{"schema_version": 2, "next_number": 9}"#).unwrap();
+    let (restored, stored) = start(&threads, &file);
+    assert!(restored.unreadable.is_some(), "posts are refused");
+    assert!(restored.index.lines.is_empty());
+    assert_eq!(stored.conversation.items.len(), 5, "nothing moved");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert!(!backup_of(&file).exists());
+}
+
+#[test]
+fn a_thread_file_no_line_names_is_removed_at_the_start() {
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, _) = earlier_desk(root.path());
+    start(&threads, &file);
+    let orphan = hide_kit::layout::desk_thread_file(&threads, 7);
+    std::fs::copy(hide_kit::layout::desk_thread_file(&threads, 1), &orphan).unwrap();
+    start(&threads, &file);
+    assert!(!orphan.exists());
+    assert!(hide_kit::layout::desk_thread_file(&threads, 1).exists());
+}
+
+#[test]
+fn a_new_folder_with_no_conversation_is_empty_and_writes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    let mut stored = Stored::default();
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+    assert_eq!(restored.index, ThreadIndex::default());
+    assert!(!threads.exists() && !file.exists());
+}

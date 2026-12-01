@@ -59,13 +59,7 @@ impl Runtime {
     fn desk_chip_panes(&self) -> Vec<&str> {
         let mut seen = HashSet::new();
         let mut panes = Vec::new();
-        for item in self
-            .desk
-            .stored
-            .conversation
-            .items
-            .iter()
-            .rev()
+        for item in self.desk_newest_items()
             .take(FOLLOWED_CHIPS)
         {
             let named: Vec<&str> = match item {
@@ -428,8 +422,9 @@ mod tests {
     }
 
     fn reply_naming(runtime: &mut Runtime, panes: &[&str]) {
-        let id = runtime.desk.stored.conversation.next_id();
-        runtime.desk.stored.conversation.push(DeskItem::Reply {
+        let conversation = runtime.test_conversation();
+        let id = conversation.next_id();
+        conversation.push(DeskItem::Reply {
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: String::new(),

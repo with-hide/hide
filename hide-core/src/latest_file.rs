@@ -227,6 +227,172 @@ fn write_latest<T>(
     }
 }
 
+/// [`LatestFile`] for many files of one owner: one save thread writes each
+/// path's newest value, in the order the paths were first handed, and
+/// removes a path handed for removal after every write handed before it.
+/// So an owner that hands a file before the index naming it, and the
+/// index without a line before that line's file goes, finds the disk in
+/// the same order (the thread store, ADR 0065).
+pub(crate) struct LatestFiles<T: Send + 'static> {
+    thread: &'static str,
+    component: &'static str,
+    subject: &'static str,
+    encode: fn(&T) -> Result<Vec<u8>, String>,
+    shared: Arc<Mutex<Keyed<T>>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct Keyed<T> {
+    /// What waits, in the order it is written.
+    queue: std::collections::VecDeque<(PathBuf, Option<T>)>,
+    /// The path being written now.
+    writing: Option<PathBuf>,
+    active: bool,
+}
+
+impl<T: Send + 'static> LatestFiles<T> {
+    pub(crate) fn new(
+        thread: &'static str,
+        component: &'static str,
+        subject: &'static str,
+        encode: fn(&T) -> Result<Vec<u8>, String>,
+    ) -> Self {
+        Self {
+            thread,
+            component,
+            subject,
+            encode,
+            shared: Arc::new(Mutex::new(Keyed {
+                queue: std::collections::VecDeque::new(),
+                writing: None,
+                active: false,
+            })),
+            worker: Mutex::new(None),
+        }
+    }
+
+    /// Queues `value` to replace `path`: a value of the same path still
+    /// waiting is replaced where it stands.
+    pub(crate) fn save(&self, path: PathBuf, value: T) {
+        self.hand(path, Some(value));
+    }
+
+    /// Queues `path`'s removal after everything handed before it.
+    pub(crate) fn remove(&self, path: PathBuf) {
+        self.hand(path, None);
+    }
+
+    /// Whether a value of `path` waits or is being written, so the file on
+    /// disk may still be older than what its owner handed.
+    pub(crate) fn pending(&self, path: &Path) -> bool {
+        let keyed = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        keyed.writing.as_deref() == Some(path)
+            || keyed.queue.iter().any(|(queued, _)| queued == path)
+    }
+
+    fn hand(&self, path: PathBuf, value: Option<T>) {
+        let mut keyed = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let waiting = keyed.queue.iter().position(|(queued, _)| *queued == path);
+        match (waiting, value) {
+            (Some(at), Some(value)) if keyed.queue[at].1.is_some() => {
+                keyed.queue[at].1 = Some(value);
+            }
+            (waiting, value) => {
+                if let Some(at) = waiting {
+                    keyed.queue.remove(at);
+                }
+                keyed.queue.push_back((path, value));
+            }
+        }
+        if keyed.active {
+            return;
+        }
+        let mut worker = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(finished) = worker.take() {
+            let _ = finished.join();
+        }
+        let shared = Arc::clone(&self.shared);
+        let (component, subject, encode) = (self.component, self.subject, self.encode);
+        match std::thread::Builder::new()
+            .name(self.thread.to_owned())
+            .spawn(move || write_each(&shared, component, subject, encode))
+        {
+            Ok(handle) => {
+                keyed.active = true;
+                *worker = Some(handle);
+            }
+            Err(error) => {
+                keyed.queue.clear();
+                crate::diagnostic!(serde_json::json!({
+                    "component": self.component,
+                    "kind": format!("{}.save_failed", self.subject),
+                    "message": format!("worker could not start: {error}"),
+                }));
+            }
+        }
+    }
+}
+
+impl<T: Send + 'static> Drop for LatestFiles<T> {
+    /// Every file handed before quitting reaches the disk first.
+    fn drop(&mut self) {
+        let worker = self
+            .worker
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(worker) = worker
+            && worker.join().is_err()
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component": self.component,
+                "kind": format!("{}.save_join_failed", self.subject),
+            }));
+        }
+    }
+}
+
+fn write_each<T>(
+    shared: &Mutex<Keyed<T>>,
+    component: &str,
+    subject: &str,
+    encode: fn(&T) -> Result<Vec<u8>, String>,
+) {
+    loop {
+        let (path, value) = {
+            let mut keyed = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            match keyed.queue.pop_front() {
+                Some((path, value)) => {
+                    keyed.writing = Some(path.clone());
+                    (path, value)
+                }
+                None => {
+                    keyed.writing = None;
+                    keyed.active = false;
+                    return;
+                }
+            }
+        };
+        let done = match &value {
+            Some(value) => write(&path, value, encode),
+            None => match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(format!("could not be removed: {error}"))
+                }
+                _ => Ok(()),
+            },
+        };
+        if let Err(reason) = done {
+            crate::diagnostic!(serde_json::json!({
+                "component": component,
+                "kind": format!("{subject}.save_failed"),
+                "path": path.to_string_lossy(),
+                "message": reason,
+            }));
+        }
+    }
+}
+
 fn write<T>(
     path: &Path,
     value: &T,
@@ -308,6 +474,44 @@ mod tests {
         let written = file.save_written("second".to_owned());
         assert_eq!(written.wait(Duration::from_secs(10)), Ok(()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+    }
+
+    #[test]
+    fn many_files_reach_the_disk_newest_value_each_and_a_removal_after_what_came_before() {
+        let root = tempfile::tempdir().unwrap();
+        let (body, index) = (root.path().join("1.json"), root.path().join("index.json"));
+        let files = LatestFiles::new("test-save", "test", "test", encode);
+        files.save(body.clone(), "body".to_owned());
+        files.save(index.clone(), "index with 1".to_owned());
+        files.save(body.clone(), "body again".to_owned());
+        drop(files);
+        assert_eq!(std::fs::read_to_string(&body).unwrap(), "body again");
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), "index with 1");
+
+        // A removal handed while the body still waits goes after the index
+        // that no longer names it, never before.
+        let files = LatestFiles::new("test-save", "test", "test", encode);
+        files.save(body.clone(), "body last".to_owned());
+        files.save(index.clone(), "index without 1".to_owned());
+        files.remove(body.clone());
+        drop(files);
+        assert!(!body.exists());
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), "index without 1");
+    }
+
+    #[test]
+    fn a_path_is_pending_until_its_newest_value_is_written() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("1.json");
+        let files = LatestFiles::new("test-save", "test", "test", encode);
+        files.save(path.clone(), "value".to_owned());
+        let waited = std::time::Instant::now();
+        while files.pending(&path) {
+            assert!(waited.elapsed() < Duration::from_secs(30), "the write ends");
+            std::thread::yield_now();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "value");
+        assert!(!files.pending(&root.path().join("2.json")));
     }
 
     #[test]
