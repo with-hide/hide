@@ -992,6 +992,7 @@ impl Runtime {
             .session_thread
             .open
             .as_ref()
+            .filter(|open| open.pane_id == payload.pane_id)
             .map(|open| open.recorded.clone())
             .unwrap_or_default();
         let after = Switched {
@@ -3407,9 +3408,6 @@ mod tests {
         );
     }
 
-    /// A change of model or effort is typed as the line the agent's
-    /// definition names, and the session's choice is what it made; a value
-    /// the line could not carry types nothing.
     /// Operator request 2026-12-01: a session Hide started without a model
     /// showed `기본` while its agent wrote down which one it runs. The thread
     /// shows what the agent wrote for a field Hide gave nothing; what Hide
@@ -3465,6 +3463,9 @@ mod tests {
         );
     }
 
+    /// A change of model or effort is typed as the line the agent's
+    /// definition names, and the session's choice is what it made; a value
+    /// the line could not carry types nothing.
     #[test]
     fn a_switch_types_the_agents_own_line_and_the_thread_shows_the_choice_it_made() {
         let node = Arc::new(ScriptedNode::default());
