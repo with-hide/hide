@@ -59,6 +59,13 @@ pub const ASK_NOT_SHOWN: &str = "ask_not_shown";
 /// Why a key write typed nothing: another key write to the pane is under way.
 pub const IN_FLIGHT: &str = "in_flight";
 
+/// Why words typed nothing: the terminal's input holds words already
+/// ([`Unwritten::Holds`]).
+pub const HOLDS: &str = "terminal_holds";
+
+/// Why `그대로 보내기` typed nothing: the terminal's input holds nothing now.
+pub const LEFT_GONE: &str = "terminal_empty";
+
 /// How many times a key reads the screen for the row it expects after a
 /// down this write typed, [`KEY_GAP`] apart, so a program still drawing the
 /// move is not read as a moved highlight.
@@ -162,14 +169,16 @@ impl Attach {
 /// What one write types.
 pub enum Typed<'a> {
     /// The operator's words, submitted with Enter: they may answer the
-    /// question on screen, so the agent's state never holds them.
-    Words(&'a str),
+    /// question on screen, so the agent's state never holds them. Typed
+    /// only while the composer of `agent`'s kind holds nothing ([`left`]).
+    Words { text: &'a str, agent: &'a str },
     /// Words typed only while the agent is at rest and asks nothing, as a
     /// letter is, submitted with Enter, so the Enter never answers a
     /// permission or lands in a turn: a session bar's switch of model or
     /// effort, and the operator's words that waited for the agent's rest
-    /// (PRD desk-queue D-14).
-    AtRest(&'a str),
+    /// (PRD desk-queue D-14). Typed only while the composer holds nothing,
+    /// as [`Typed::Words`].
+    AtRest { text: &'a str, agent: &'a str },
     /// Keys in order, each an engine key name (`down`, `enter`, `esc`) or
     /// one character typed as a key press, never pasted.
     Keys(&'a [&'a str]),
@@ -177,6 +186,11 @@ pub enum Typed<'a> {
     /// it types them (PRD desk-queue D-24): refused, typing nothing, once
     /// the agent asks or rests.
     Interrupt(&'a [&'a str]),
+    /// `그대로 보내기`: one Enter that submits the words the terminal's input
+    /// holds, typed only while the composer of `agent`'s kind still shows
+    /// `words`, as the strip showed them ([`left`]); nothing is erased or
+    /// added to them.
+    Left { words: &'a str, agent: &'a str },
     /// A choice's keys, each typed only while the screen shows what `screen`
     /// expects there.
     Choice {
@@ -191,17 +205,23 @@ impl Typed<'_> {
     /// [`KEY_BYTES`] a key.
     fn reserved(&self) -> usize {
         match self {
-            Self::Words(text) | Self::AtRest(text) => text.len() + 1,
+            Self::Words { text, .. } | Self::AtRest { text, .. } => text.len() + 1,
             Self::Keys(keys) | Self::Interrupt(keys) | Self::Choice { keys, .. } => {
                 keys.len() * KEY_BYTES
             }
+            Self::Left { .. } => KEY_BYTES,
         }
     }
 }
 
 /// Why a write typed nothing, or may have typed something.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Unwritten {
+    /// The terminal's input holds these words, left there by the operator
+    /// or given back by the agent at a stop, so words typed now would join
+    /// them: nothing was typed, and nothing of them was touched
+    /// (`docs/delivery.md`, Words left in the terminal's input).
+    Holds(String),
     /// The pane's agent is ending, asleep or waking.
     Asleep,
     /// The node or the engine refused the input before typing anything.
@@ -223,8 +243,9 @@ pub enum Unwritten {
 
 impl Unwritten {
     /// The reason every surface names the outcome by.
-    pub fn reason(self) -> &'static str {
+    pub fn reason(&self) -> &'static str {
         match self {
+            Self::Holds(_) => HOLDS,
             Self::Asleep => "asleep",
             Self::Refused => "input_refused",
             Self::Gone => "pane_gone",
@@ -235,7 +256,7 @@ impl Unwritten {
     }
 
     /// Whether nothing reached the pane, so the same input may be sent again.
-    pub fn certain(self) -> bool {
+    pub fn certain(&self) -> bool {
         !matches!(self, Self::Uncertain)
     }
 
@@ -286,25 +307,67 @@ pub fn write(
     // One key write in a pane at a time, so two screens' keys never
     // interleave between a row read and the key after it.
     let _keys = match typed {
-        Typed::Words(_) | Typed::AtRest(_) => None,
-        Typed::Keys(_) | Typed::Interrupt(_) | Typed::Choice { .. } => Some(
+        Typed::Words { .. } | Typed::AtRest { .. } => None,
+        Typed::Keys(_) | Typed::Interrupt(_) | Typed::Left { .. } | Typed::Choice { .. } => Some(
             gate.hold_keys(core_pane)
                 .ok_or(Unwritten::Unready(IN_FLIGHT))?,
         ),
     };
     let engine = ready().map_err(Unwritten::Unready)?;
     match typed {
-        Typed::Words(text) => engine
-            .prompt_agent(raw_pane, text, PromptBy::Operator, STEP_TIMEOUT)
-            .map_err(|error| Unwritten::of(&error)),
-        Typed::AtRest(text) => engine
-            .prompt_agent(raw_pane, text, PromptBy::Letter, STEP_TIMEOUT)
-            .map_err(|error| Unwritten::of(&error)),
+        Typed::Words { text, agent } => {
+            left(&engine, raw_pane, agent)?;
+            engine
+                .prompt_agent(raw_pane, text, PromptBy::Operator, STEP_TIMEOUT)
+                .map_err(|error| Unwritten::of(&error))
+        }
+        Typed::AtRest { text, agent } => {
+            left(&engine, raw_pane, agent)?;
+            engine
+                .prompt_agent(raw_pane, text, PromptBy::Letter, STEP_TIMEOUT)
+                .map_err(|error| Unwritten::of(&error))
+        }
         Typed::Keys(keys) => press(&engine, raw_pane, keys, None),
         Typed::Interrupt(keys) => engine
             .interrupt_agent(raw_pane, keys, STEP_TIMEOUT)
             .map_err(|error| Unwritten::of(&error)),
         Typed::Choice { keys, screen } => press(&engine, raw_pane, keys, Some(screen)),
+        Typed::Left { words, agent } => {
+            match crate::delivery::composer::left(engine.shared().as_ref(), raw_pane, agent) {
+                Ok(Some(shown)) if shown == words => press(&engine, raw_pane, &["enter"], None),
+                // The terminal's words changed since the strip read them:
+                // the strip shows them as they are now, and nothing is typed.
+                Ok(Some(shown)) => Err(Unwritten::Holds(shown)),
+                Ok(None) => Err(Unwritten::Unready(LEFT_GONE)),
+                Err(reason) => Err(Unwritten::Unready(reason)),
+            }
+        }
+    }
+}
+
+/// The read before words are typed: `raw_pane`'s composer judged by the
+/// declaration of `agent`'s kind, the one letters are held by
+/// (`crate::delivery::composer`). Words the terminal's input holds refuse
+/// the write with them ([`Unwritten::Holds`]), and nothing is typed or
+/// erased. Only that positive verdict refuses: a screen with no composer
+/// where it is declared, or a read that failed, says nothing the operator
+/// could act on, so the words go as they did, and the read is logged. The
+/// empty kind is the caller's "not read" (no declaration, or a version
+/// whose check has not passed, which the caller logged): nothing is read.
+fn left(engine: &EngineHandle, raw_pane: &str, agent: &str) -> Result<(), Unwritten> {
+    if agent.is_empty() {
+        return Ok(());
+    }
+    match crate::delivery::composer::left(engine.shared().as_ref(), raw_pane, agent) {
+        Ok(None) => Ok(()),
+        Ok(Some(words)) => Err(Unwritten::Holds(words)),
+        Err(reason) => {
+            crate::diagnostic!(serde_json::json!({
+                "component": "operator_input", "kind": "operator_input.composer_not_read",
+                "pane_id": raw_pane, "agent": agent, "reason": reason,
+            }));
+            Ok(())
+        }
     }
 }
 
@@ -941,7 +1004,17 @@ mod tests {
         let gate = Arc::new(PaneInputGate::default());
         let open = node(None);
         let words = "first line\nsecond\tline";
-        let written = write(&open, &gate, "w1:p1", "p1", Typed::Words(words), &ready);
+        let written = write(
+            &open,
+            &gate,
+            "w1:p1",
+            "p1",
+            Typed::Words {
+                text: words,
+                agent: "",
+            },
+            &ready,
+        );
         assert_eq!(written, Ok(()));
         assert_eq!(*open.asked.lock().unwrap(), [words.len() + 1]);
         assert_eq!(
@@ -965,11 +1038,31 @@ mod tests {
         let asleep = node(Some(InputPermitError::Asleep));
         let moved = || Err("stale");
         assert_eq!(
-            write(&refused, &gate, "w1:p1", "p1", Typed::Words("yes"), &ready),
+            write(
+                &refused,
+                &gate,
+                "w1:p1",
+                "p1",
+                Typed::Words {
+                    text: "yes",
+                    agent: ""
+                },
+                &ready
+            ),
             Err(Unwritten::Refused)
         );
         assert_eq!(
-            write(&asleep, &gate, "w1:p1", "p1", Typed::Words("yes"), &ready),
+            write(
+                &asleep,
+                &gate,
+                "w1:p1",
+                "p1",
+                Typed::Words {
+                    text: "yes",
+                    agent: ""
+                },
+                &ready
+            ),
             Err(Unwritten::Asleep)
         );
         assert_eq!(
@@ -978,10 +1071,151 @@ mod tests {
         );
         gate.close("w1:p1");
         assert_eq!(
-            write(&open, &gate, "w1:p1", "p1", Typed::Words("yes"), &ready),
+            write(
+                &open,
+                &gate,
+                "w1:p1",
+                "p1",
+                Typed::Words {
+                    text: "yes",
+                    agent: ""
+                },
+                &ready
+            ),
             Err(Unwritten::Asleep)
         );
         assert_eq!(fake.methods(), ["prompt_agent", "send_keys", "send_keys"]);
+    }
+
+    /// Claude Code's composer holding typed words, and the same screen empty
+    /// (`hide-agent-adapter`'s `tests/fixtures/composer`, 2026-10-21).
+    const CLAUDE_TYPED: &str =
+        include_str!("../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+    const CLAUDE_EMPTY: &str =
+        include_str!("../../hide-agent-adapter/tests/fixtures/composer/claude-0-empty.ansi");
+
+    fn showing(screen: &'static str) -> Arc<FakeEngine<'static>> {
+        FakeEngine::start(move |method, _| match method {
+            "read_screen" => reply(crate::engine::PaneText {
+                text: screen.to_owned(),
+                truncated: false,
+            }),
+            _ => reply(()),
+        })
+    }
+
+    /// Words are never typed over words the terminal's input holds: the
+    /// write reads the composer by the agent's declaration first, types
+    /// nothing and erases nothing when it holds words, and gives them back
+    /// for the strip; an empty composer takes the words, and one with no
+    /// declaration or no screen to read is typed into as before
+    /// (`docs/delivery.md`, Words left in the terminal's input).
+    #[test]
+    fn words_are_never_typed_over_words_the_terminal_holds() {
+        let gate = Arc::new(PaneInputGate::default());
+        let open = node(None);
+        for typed in [
+            Typed::Words {
+                text: "회원가입도 봐줘",
+                agent: "claude",
+            },
+            Typed::AtRest {
+                text: "회원가입도 봐줘",
+                agent: "claude",
+            },
+        ] {
+            let held = showing(CLAUDE_TYPED);
+            let engine = EngineHandle::new(held.engine());
+            assert_eq!(
+                write(&open, &gate, "w1:p1", "p1", typed, &|| Ok(engine.clone())),
+                Err(Unwritten::Holds("hello 안녕하세요".to_owned()))
+            );
+            assert_eq!(
+                held.methods(),
+                ["read_screen"],
+                "nothing typed, nothing erased"
+            );
+        }
+        assert_eq!(Unwritten::Holds(String::new()).reason(), HOLDS);
+        assert!(Unwritten::Holds(String::new()).certain());
+
+        let empty = showing(CLAUDE_EMPTY);
+        let engine = EngineHandle::new(empty.engine());
+        let words = Typed::Words {
+            text: "회원가입도 봐줘",
+            agent: "claude",
+        };
+        assert_eq!(
+            write(&open, &gate, "w1:p1", "p1", words, &|| Ok(engine.clone())),
+            Ok(())
+        );
+        assert_eq!(empty.methods(), ["read_screen", "prompt_agent"]);
+
+        let unread = FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::refused("pane_not_found", "no screen"),
+            _ => reply(()),
+        });
+        let engine = EngineHandle::new(unread.engine());
+        let words = Typed::Words {
+            text: "회원가입도 봐줘",
+            agent: "claude",
+        };
+        assert_eq!(
+            write(&open, &gate, "w1:p1", "p1", words, &|| Ok(engine.clone())),
+            Ok(())
+        );
+        assert_eq!(
+            unread.methods(),
+            ["read_screen", "prompt_agent"],
+            "unread: sent as before"
+        );
+    }
+
+    /// `그대로 보내기` is one Enter, typed only while the terminal's input
+    /// still shows the words the strip showed: other words come back for
+    /// the strip and an empty input says so, each with nothing typed.
+    #[test]
+    fn send_as_is_is_one_enter_only_while_the_terminal_shows_the_strips_words() {
+        let gate = Arc::new(PaneInputGate::default());
+        let open = node(None);
+        let held = showing(CLAUDE_TYPED);
+        let engine = EngineHandle::new(held.engine());
+        let left = Typed::Left {
+            words: "hello 안녕하세요",
+            agent: "claude",
+        };
+        assert_eq!(
+            write(&open, &gate, "w1:p1", "p1", left, &|| Ok(engine.clone())),
+            Ok(())
+        );
+        assert_eq!(
+            held.calls_of("send_keys"),
+            [serde_json::json!({"pane": "p1", "keys": ["enter"]})]
+        );
+        assert_eq!(*open.asked.lock().unwrap(), [KEY_BYTES]);
+
+        let changed = showing(CLAUDE_TYPED);
+        let engine = EngineHandle::new(changed.engine());
+        let left = Typed::Left {
+            words: "hello",
+            agent: "claude",
+        };
+        assert_eq!(
+            write(&open, &gate, "w1:p1", "p1", left, &|| Ok(engine.clone())),
+            Err(Unwritten::Holds("hello 안녕하세요".to_owned()))
+        );
+        let gone = showing(CLAUDE_EMPTY);
+        let engine = EngineHandle::new(gone.engine());
+        let left = Typed::Left {
+            words: "hello 안녕하세요",
+            agent: "claude",
+        };
+        assert_eq!(
+            write(&open, &gate, "w1:p1", "p1", left, &|| Ok(engine.clone())),
+            Err(Unwritten::Unready(LEFT_GONE))
+        );
+        assert_eq!(changed.methods(), ["read_screen"]);
+        assert_eq!(gone.methods(), ["read_screen"]);
     }
 
     /// A choice is typed as the keys the agent's own screen takes for it,
@@ -1534,7 +1768,17 @@ mod tests {
         );
         // Words are no key write, and another pane is not held.
         assert_eq!(
-            write(&open, &gate, "w1:p1", "p1", Typed::Words("yes"), &ready),
+            write(
+                &open,
+                &gate,
+                "w1:p1",
+                "p1",
+                Typed::Words {
+                    text: "yes",
+                    agent: ""
+                },
+                &ready
+            ),
             Ok(())
         );
         assert_eq!(

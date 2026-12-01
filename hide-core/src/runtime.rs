@@ -74,6 +74,7 @@ mod issues;
 mod kit;
 mod kit_store;
 mod ledger_walk;
+pub(crate) mod leftover;
 pub(crate) mod links;
 pub(crate) mod look;
 mod machine_profiles;
@@ -1778,6 +1779,9 @@ pub struct Runtime {
     /// The operator's words held for each pane's agent until it rests, and
     /// their file (`runtime/input_queue.rs`, PRD desk-queue).
     input_queue: input_queue::InputQueueWork,
+    /// Words each pane's terminal input was last read to hold, which the
+    /// strip above its conversation box shows (`runtime/leftover.rs`).
+    leftovers: leftover::Leftovers,
     backlog_work: backlog::BacklogWork,
     issue_detail_work: issues::IssueDetailWork,
     /// The minute the PRs tool's list was last judged against the clock
@@ -2715,6 +2719,7 @@ impl Runtime {
             session_thread: session_thread::ThreadWork::default(),
             thread_cards: desk::thread_cards::ThreadCards::default(),
             input_queue: input_queue::InputQueueWork::default(),
+            leftovers: leftover::Leftovers::default(),
             backlog_work: backlog::BacklogWork::default(),
             issue_detail_work: issues::IssueDetailWork::default(),
             work_clock_minute: 0,

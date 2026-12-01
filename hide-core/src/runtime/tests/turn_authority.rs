@@ -726,6 +726,140 @@ fn a_stop_the_screen_refused_at_rest_ends_the_turn_the_row_showed_working() {
     );
 }
 
+/// mission-115 words-back: Claude Code gives a stopped turn's words back to
+/// its terminal input. The doorbell's step reads a turn stopped by a key
+/// that rests, off the lock and once per stop, for what that input holds,
+/// which the strip shows; only for an agent version whose composer check
+/// passed, as letters read it; a key typed into the pane lets the strip go
+/// without another read for the same stop, and a turn that finished is not
+/// read at all (`runtime/leftover.rs`).
+#[test]
+fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go() {
+    const TYPED: &str =
+        include_str!("../../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+    let stopped = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Idle),
+        session: &[Read::Interrupted],
+    };
+    let (mut runtime, _) = synced(&stopped);
+    let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+        "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+            text: TYPED.to_owned(),
+            truncated: false,
+        }),
+        other => panic!("only a screen read, got {other}"),
+    });
+    crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+    let owner = std::sync::Mutex::new(runtime);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let step = || crate::delivery::doorbell::leftovers(&owner, &stop, 8);
+
+    assert_eq!(step(), 0, "a version not seen read empty is not read");
+    assert!(fake.calls_of("read_screen").is_empty());
+    crate::runtime::delivery::tests::trust_claude(&mut owner.lock().unwrap(), "2.1.0");
+    assert_eq!(step(), 1);
+    assert_eq!(
+        owner.lock().unwrap().leftover_snapshot(PANE),
+        Some(crate::model::ThreadLeftover {
+            text: "hello 안녕하세요".to_owned(),
+            refused: false,
+        })
+    );
+    assert_eq!(step(), 0, "read once per stop");
+    assert!(
+        owner.lock().unwrap().leftover_snapshot(PANE).is_some(),
+        "nothing moved"
+    );
+
+    owner
+        .lock()
+        .unwrap()
+        .note_delivery_key_at(PANE, unix_milliseconds());
+    assert_eq!(step(), 0, "the same stop is not read again");
+    assert_eq!(
+        owner.lock().unwrap().leftover_snapshot(PANE),
+        None,
+        "a key lets it go"
+    );
+    assert_eq!(fake.calls_of("read_screen").len(), 1);
+
+    let finished = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let (mut runtime, _) = synced(&finished);
+    crate::runtime::delivery::tests::trust_claude(&mut runtime, "2.1.0");
+    assert!(runtime.leftover_reads_due().is_empty(), "a finished turn");
+}
+
+/// Review round 2 (words-back R2-3): a phone reply the write refused tells
+/// the core what the terminal's input held (`pane_input_unsent` with
+/// `held`): its words make the strip, refused; an empty string, which
+/// `그대로 보내기` meeting an empty input sends, lets it go; a refusal that
+/// says nothing of the input leaves it as it was.
+#[test]
+fn a_phone_reply_refused_for_words_left_sets_the_strip_and_an_empty_input_lets_it_go() {
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    let unsent = |runtime: &mut Runtime, held: serde_json::Value| {
+        runtime.dispatch_json(
+            &serde_json::to_vec(&serde_json::json!({"schema_version": SCHEMA_VERSION,
+                "kind": "pane_input_unsent", "payload": {"pane_id": PANE, "held": held}}))
+            .unwrap(),
+        )
+    };
+    unsent(&mut runtime, serde_json::json!("로그인 버그 고쳐줘"));
+    assert_eq!(
+        runtime.leftover_snapshot(PANE),
+        Some(crate::model::ThreadLeftover {
+            text: "로그인 버그 고쳐줘".to_owned(),
+            refused: true,
+        })
+    );
+    unsent(&mut runtime, serde_json::Value::Null);
+    assert!(
+        runtime.leftover_snapshot(PANE).is_some(),
+        "said nothing of the input"
+    );
+    unsent(&mut runtime, serde_json::json!(""));
+    assert_eq!(runtime.leftover_snapshot(PANE), None);
+}
+
+/// A send refused for words the terminal's input holds shows them refused
+/// until the agent's state moves, which a submission does.
+#[test]
+fn a_send_refused_for_words_left_shows_them_until_the_agents_state_moves() {
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    runtime.note_leftover(PANE, Some("로그인 버그 고쳐줘".to_owned()), true);
+    assert_eq!(
+        runtime.leftover_snapshot(PANE).map(|left| left.refused),
+        Some(true)
+    );
+    let working = Witnesses {
+        engine_status: "working",
+        session: &[Read::Begun],
+        ..witnesses
+    };
+    ingest_at(&mut runtime, &working, 9, false);
+    runtime.follow_leftovers();
+    assert_eq!(runtime.leftover_snapshot(PANE), None);
+}
+
 /// One more sync pass over `witnesses` at the engine's state `seq`.
 fn ingest_at(runtime: &mut Runtime, witnesses: &Witnesses, seq: u64, unrecorded: bool) {
     let (payload, overlay) = sync_inputs_at(witnesses, seq, unrecorded);

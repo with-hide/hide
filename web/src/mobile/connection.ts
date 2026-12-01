@@ -449,7 +449,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   const view: DetailView = "conversation";
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFiles();
-  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null }, inputError: null, pendingInput: null });
+  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null }, inputError: null, pendingInput: null });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true });
 }
@@ -785,6 +785,16 @@ export function sendInterrupt(): void {
   patch(sent ? { pendingInput: { requestId, kind: "interrupt" }, inputError: null } : { inputError: inputFailure("offline") });
 }
 
+/** `그대로 보내기` on the strip over the reply: one Enter where the terminal's input still holds the words it shows; the reply's own words stay. */
+export function sendLeftover(text: string): void {
+  const state = usePhone.getState();
+  const detail = state.detail;
+  if (!detail || state.pendingInput) return;
+  const requestId = newRequestId();
+  const sent = send({ type: "input", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, leftover: text });
+  patch(sent ? { pendingInput: { requestId, kind: "key" }, inputError: null } : { inputError: inputFailure("offline") });
+}
+
 /** A press on the open detail's waiting words (PRD desk-queue B32): ✕ or `보내기` on line `id`, or the whole line's moves. */
 export function sendQueue(action: QueueAction, id?: number): void {
   const state = usePhone.getState();
@@ -884,7 +894,10 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   const { pendingInput: pending } = usePhone.getState();
   // A result for a reply or key no longer waited on (its detail closed) is not this one's.
   if (!pending || pending.kind === "choice" || (requestId !== undefined && pending.requestId !== requestId)) return;
-  patch({ pendingInput: null, inputError: ok ? null : inputFailure(reason, usePhone.getState().answer) });
+  // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
+  // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
+  const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
+  patch({ pendingInput: null, inputError: ok || strip ? null : inputFailure(reason, usePhone.getState().answer) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
     if (ok && detail && lastReply) filesSent(detail.key, lastReply.files);

@@ -4349,6 +4349,9 @@ fn handle_thread_input(
             "text": text,
             "paths": paths,
             "bytes": bytes,
+            // `그대로 보내기`: the words the strip shows, submitted where the
+            // terminal holds them (`ThreadInputPayload::leftover`).
+            "leftover": event.pointer("/payload/leftover") == Some(&Value::Bool(true)),
     });
     if let Err(error) =
         state

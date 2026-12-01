@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadPart, ThreadSession } from "../snapshot";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate } from "../desk";
 import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionDelivery, MissionNodeBrief, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
@@ -481,6 +481,8 @@ export type ServerFrame =
   | { type: "input_result"; request_id?: string; ok: boolean; reason: string | null; queued?: boolean }
   /** The open detail's waiting words, sent when they change; null once none wait (PRD desk-queue D-11). */
   | { type: "queue"; device_id: string; pane_id: string; queue: InputQueue | null }
+  /** The words the open detail's terminal input holds, sent when they change; null once it holds none. A computer before the strip sends none. */
+  | { type: "leftover"; device_id: string; pane_id: string; leftover: ThreadLeftover | null }
   /** A press on them was handed to the core, or why not; what it did comes back in the next `queue` frame. */
   | { type: "queue_result"; request_id?: string; ok: boolean; reason: string | null }
   /** An upload frame taken (hided/src/mobile/uploads.rs): a chunk on disk (`seq`), every byte in (`done`), or refused with why (`failed`). */
@@ -519,7 +521,8 @@ export type PhoneMessage =
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
   /** A reply's `stages` are the files uploaded for it (`uploads.ts`), typed as their paths before its words. */
   /** `interrupt`: ■, the keys the agent's definition stops its turn with, typed while it works (PRD desk-queue B33). */
-  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { key: QuickKey } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true }))
+  /** `leftover`: `그대로 보내기`, the words the strip shows, submitted with one Enter where the terminal's input still holds them. */
+  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { key: QuickKey } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true } | { leftover: string }))
   /** ✕ or `보내기` on line `id` of the open detail's waiting words, or `▶ 이어 보내기`, `모두 지우기` and `되돌리기` on all of them; answered by a `queue_result`. */
   | { type: "queue"; request_id: string; device_id: string; pane_id: string; action: QueueAction; id?: number }
   /** A file attached to the reply being written, uploaded one phone message at a time; only to a computer whose hello says `attachments`. */
@@ -571,8 +574,8 @@ type LimitKey = "mobile.input.tooLong" | "mobile.start.tooLong" | "mobile.refusa
 /** The other input, refusal, row and start sentences carry no value. */
 type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
 
-/** The waiting line's refusals and ■'s, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
-type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported";
+/** The waiting line's refusals and ■'s, and a reply held back for words left in the terminal's input, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
+type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported" | "desk.leftover.refused" | "desk.thread.input.composer_unreadable";
 
 /** A sentence the phone shows, kept as its catalog key so it follows a language change. */
 export type Notice = { key: PlainKey } | { key: LimitKey; limit: number };
@@ -716,6 +719,13 @@ export function inputFailure(reason: string | null, lines = false): Notice {
       return { key: "mobile.input.stale" };
     case "screen_differs":
       return { key: "mobile.input.screenDiffers" };
+    // Until the strip that names the words arrives, a moment later.
+    case "terminal_holds":
+      return { key: "desk.leftover.refused" };
+    // `그대로 보내기` where the terminal's input cannot be read now.
+    case "composer_unreadable":
+    case "composer_unconfirmed":
+      return { key: "desk.thread.input.composer_unreadable" };
     case "ask_not_shown":
       return { key: "mobile.input.askNotShown" };
     case "answers_full":

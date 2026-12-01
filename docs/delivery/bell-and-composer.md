@@ -1,6 +1,6 @@
 # The bell line, the composer and the menu read as a stop
 
-- Code: `hide-session/src/bell_line.rs`, `hide-core/src/delivery/bell.rs`, `hide-core/src/delivery/composer.rs`, `hide-agent-adapter/src/composer.rs`, `hide-core/src/composer_checks.rs`, `hide-core/src/runtime/unreadable_letters.rs`, `hide-agent-adapter/agents/codex.toml`
+- Code: `hide-session/src/bell_line.rs`, `hide-core/src/delivery/bell.rs`, `hide-core/src/delivery/composer.rs`, `hide-agent-adapter/src/composer.rs`, `hide-core/src/runtime/leftover.rs`, `hide-core/src/operator_input.rs`, `hide-core/src/composer_checks.rs`, `hide-core/src/runtime/unreadable_letters.rs`, `hide-agent-adapter/agents/codex.toml`
 - Index: [delivery.md](../delivery.md)
 
 ## The bell line
@@ -151,6 +151,27 @@ Each check is logged as `composer.version_checked` with the agent, version, verd
 A file an earlier build wrote, whose failed checks were final, reads as those versions not yet confirmed, checked at the next moment; a missing, damaged or other-version file is ignored with a `composer_checks.discarded` diagnostic, and every version is checked again.
 The version is the installed program's, so a pane still running the program from before an update is judged by the newer version's check until it restarts.
 The agent journey's `composer` cell checks every declaration nightly on each system lane ([VERIFICATION.md](../VERIFICATION.md#agent-journey)).
+
+### Words left in the terminal's input
+
+Words can stand in an agent's terminal input that no conversation box shows: the operator typed them in terminal mode and switched to the conversation, or Claude Code (and newer Codex) gave a turn's words back there when ■ stopped it before it did anything.
+Typed after them, the operator's next words from a conversation box would go out joined to them (`로그인 버그 고쳐줘회원가입도 봐줘`).
+Hide never erases, moves or edits those words; it reads them by the same declaration letters are held by, and only for an agent version letters trust that read for (`Runtime::trusted_composer_read`: a version whose check passed, this machine's or the device's), and does two things only.
+
+- A send never types over them.
+  `operator_input::write`, the one write a session's conversation box (beside Desk and in a pane's conversation mode), a phone's reply and the operator's waiting line share, reads the pane's composer right before it types words (`Typed::Words`, `Typed::AtRest`) and types nothing while it holds text: the write answers `terminal_holds` with the words read (`Composer::shown`, the declaration's own lines that are no placeholder, as the screen draws them), the box keeps its words unsent, and a waiting line stays at the head, paused as ■ leaves it.
+  Only that positive verdict refuses: an agent with no declaration, a version whose check has not passed (logged `leftover.composer_untrusted`), a screen with no composer where it is declared, or a read that failed types the words as before (logged `operator_input.composer_not_read`), since a misread there would refuse every send with nothing in the terminal to fix; letters still hold on those screens.
+  A phone's reply asks the core for that answer before it writes (`Core::composer_kind`).
+- One strip over every conversation box shows them: `터미널 입력칸에 남은 말 · <the words>`, after a refused send `터미널 입력칸에 남은 말이 있어 안 보냈어요 · <the words>`, with `그대로 보내기` and `터미널에서 고치기` (`LeftoverStrip`, the desktop's session conversation and the phone's detail alike).
+  The core keeps one value per pane (`runtime/leftover.rs`): the words, whether a send was refused for them, and the agent's state sequence and the pane's input generation they were read at.
+  A refused send sets it, a send typed over an empty composer clears it, and the doorbell's pass, before it looks at the letters, reads once, off the lock and within its eight engine calls, a pane whose turn a key stopped and that rests (`TurnProjection::interrupted`, from the agent's hook or its record, ■ or the terminal's own Esc), so the strip stands right after ■ too; each read logs its verdict (`leftover.read`: holds, empty or why not), never the words.
+  The same pass lets the words go once the state sequence moves (a submission, a new turn, a question) or a key reaches the pane (the input generation), without another read for the same stop; the next send reads again, so the strip never shows words the terminal does not hold.
+  A change of the open conversation's strip is announced like any change of the snapshot: from the event or the write's answer that made it, and by the pass itself for the ones it makes.
+  Trust is per agent version, so the blind spot of the check above is this read's too, and here a misread refuses rather than waits: a pane still running the program from before an update, or a theme that moves a placeholder's colour for an agent whose declaration names it by colour, can read its empty input as holding words, and every conversation send to that pane is then refused with the placeholder as the strip's words until the operator types in terminal mode (a known limit).
+
+`그대로 보내기` sends the strip's words (`thread_input` with `leftover`, a phone's `input` with `leftover`) as one Enter, typed only while the composer still shows exactly those words (`Typed::Left`); other words come back as `terminal_holds` and the strip shows them, an empty composer answers `terminal_empty` and the strip goes, and nothing is ever erased.
+`터미널에서 고치기` shows the pane's terminal: the desktop's terminal mode, the phone's 터미널 tab.
+A phone gets the open detail's value in a `leftover` frame when it changes ([files-and-input.md](../adr/0059-mobile-companion/files-and-input.md)); Desk's own conversation has no terminal and no strip.
 
 ## A menu the engine reads as a stop
 
