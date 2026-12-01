@@ -1684,12 +1684,26 @@ pub struct DeskThreadListPage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeskThreadCommand {
-    /// The newest threads first, at most `limit`, cut to
+    /// The newest threads first, at most `limit`, from 1 to
     /// [`DESK_THREAD_LIST_MAX`]; [`DESK_THREAD_LIST_DEFAULT`] when none.
     List { limit: Option<u32> },
     /// A thread's first post and its newest replies within
     /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given.
     Read { thread: u64, before: Option<u64> },
+}
+
+impl DeskThreadCommand {
+    /// Whether the command is one a caller could have meant: a limit past
+    /// its range or thread 0 is refused, not shortened, as `hide session`
+    /// refuses its own.
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::List { limit } => {
+                limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
+            }
+            Self::Read { thread, .. } => *thread > 0,
+        }
+    }
 }
 
 /// Threads `hide thread list` shows when it names no `--limit`.

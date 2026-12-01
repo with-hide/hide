@@ -58,7 +58,7 @@ A thread that asks the operator is one Needs You line (`agent_scope.desk_asks`, 
 
 The snapshot section `desk_threads` carries the newest 50 rows, the live rows past them that still have work (at most 200), the counts, the asks and a sweep mark; a body never rides the snapshot.
 A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them.
-`hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item>]` (the first post, then replies newest first up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is (D-05).
+`hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item>]` (the first post, then replies newest first up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
 A read names a chip by its name, never its hidden form, and carries no guide.
 A new session is told, before its first ordinary message, the newest 20 other threads, one line each, cleaned of control characters and cut to 120 characters (D-04), and reads one with `hide thread read` when it needs it.
 

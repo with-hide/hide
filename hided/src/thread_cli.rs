@@ -115,6 +115,7 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
 /// What to do after the core refused a `hide thread` command.
 pub fn next_action(code: &str) -> &'static str {
     match code {
+        "invalid_request" => "Check hide thread arguments: --limit 1-100, a thread number above 0",
         "thread_not_found" => "Run hide thread list for the threads there are",
         "item_not_found" => "Run hide thread read <n> without --before",
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
