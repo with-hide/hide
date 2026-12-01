@@ -41,7 +41,7 @@ impl Placed {
     /// replaced), the first being the session read, for the session `id`.
     fn files(files: &[(&str, &str)], id: &str, group: impl Fn(&Path) -> String) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
         let cwd = root.join("app");
         std::fs::create_dir(&cwd).unwrap();
         let native = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
@@ -639,7 +639,7 @@ fn omp_draws_each_job_of_its_async_result() {
     let id = "01a22ef3-18da-72a9-b70f-9e1980351a44";
     let at = format!(".omp/agent/sessions/{{group}}/2026-12-01T00-13-33-274Z_{id}.jsonl");
     let placed = Placed::files(&[("omp-18.7.0/session.jsonl", &at)], id, |cwd| {
-        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
         let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap().to_owned();
         format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"))
     });
