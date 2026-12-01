@@ -748,6 +748,19 @@ fn a_job_that_ends_nothing_on_close_keeps_the_resident() {
     assert!(resident.is_running(), "the resident ended with the job");
 }
 
+/// The job a core started through WMI runs in lets a process leave and ends
+/// none when it closes (with-hide/hide#2912): the resident starts there, in
+/// the job or out of it, and outlives the starter.
+#[cfg(windows)]
+#[test]
+fn a_job_that_lets_processes_leave_and_ends_none_accepts_the_resident() {
+    let (mut starter, line) = run_starter("job nokill breakaway silent exit");
+    assert!(line.starts_with("STARTED "), "{line}");
+    let resident = Started::new(field(&line, "pid").parse().unwrap());
+    starter.0.wait().unwrap();
+    assert!(resident.is_running(), "the resident ended with the job");
+}
+
 #[cfg(windows)]
 #[test]
 fn a_start_inside_a_job_that_keeps_its_processes_is_refused() {
