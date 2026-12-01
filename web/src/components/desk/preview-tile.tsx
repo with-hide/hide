@@ -21,12 +21,13 @@ import { UnseenMark } from "./desk-job-card";
 /**
  * A file or page a tile shows: an output's (`tileOf`), or a path an answer
  * named. `device` and `root` say where the file is read; a page has its
- * `url` and no path.
+ * `url` and no path. `thumb` is a picture the output already carries
+ * (`DeskOutput.thumb`), drawn as it is with nothing read.
  */
-export type TileFile = { id: string; label: string; path: string | null; url: string | null; device: string | null; root: string | null };
+export type TileFile = { id: string; label: string; path: string | null; url: string | null; device: string | null; root: string | null; thumb?: string | null };
 
 export function tileOf(output: DeskOutput): TileFile {
-  return { id: output.id, label: output.label, path: output.path, url: output.url, device: output.device_id, root: output.checkout };
+  return { id: output.id, label: output.label, path: output.path, url: output.url, device: output.device_id, root: output.checkout, thumb: output.thumb };
 }
 
 /** The preview `file` shows now: made once in this window (`filePreview.ts`), a page's still, or why there is none. */
@@ -39,7 +40,7 @@ function usePreview(file: TileFile): { preview: Preview; retry: () => void } {
   const [made, setMade] = useState<Preview>({ state: "reading" });
   // A page's still taken after the tile appeared redraws it.
   useBrowserStore((s) => (file.url ? s.stills[file.id] : null));
-  const path = offline ? null : file.path;
+  const path = offline || file.thumb ? null : file.path;
   useEffect(() => {
     if (path === null) return undefined;
     const watch = watchPreview(key, path, source, setMade);
@@ -51,6 +52,7 @@ function usePreview(file: TileFile): { preview: Preview; retry: () => void } {
     forgetPreview(key);
     setAttempt((now) => now + 1);
   };
+  if (file.thumb) return { preview: { state: "picture", picture: file.thumb, pages: null, seconds: null }, retry };
   if (offline) return { preview: { state: "offline" }, retry };
   if (file.path) return { preview: made, retry };
   const still = file.url ? browserStillOf(file.id, file.url) : null;

@@ -432,6 +432,9 @@
   --size-icon-sm: 12px;
   --size-icon-lg: 20px;
   --size-onboarding-dialog-w: 640px;
+  --size-whats-new-dialog-w: 1180px;
+  --size-whats-new-stage-w: 760px;
+  --size-whats-new-chrome-h: 176px;
   --size-onboarding-tile: 112px;
   --size-agent-logo: 40px;
   --size-overview-panel-breakpoint: 1280px;
