@@ -920,32 +920,20 @@ impl Core {
         lock_recover(&self.runtime).core_settings(key)
     }
 
-    /// This machine's store of skills and MCP servers for machine `key` to
-    /// take in (mission-121), as the JSON that crosses: answered only to a
-    /// machine this one holds an active grant to open, read on this
-    /// machine's own kit worker, and waited for here off the lock at most
-    /// `within`. Nothing of it is logged.
-    pub fn core_store(&self, key: &str, within: std::time::Duration) -> Result<Vec<u8>, String> {
+    /// Machine `key` asks for this machine's store of skills and MCP
+    /// servers to take in (mission-121): answered only to a machine this
+    /// one holds an active grant to open, and read on this machine's own kit
+    /// worker; the caller waits for it off this thread
+    /// ([`crate::core_calls::StoreRead::run`]).
+    pub fn core_store(&self, key: &str) -> Result<crate::core_calls::StoreRead, String> {
         if !check_owner_thread(self, "core_calls.store") {
             return Err("delivery_unavailable".into());
         }
         let answered = lock_recover(&self.runtime).ask_store_export(key)?;
-        let export = match answered.recv_timeout(within) {
-            Ok(export) => export?,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err("store_timeout".into()),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err("store_unavailable".into());
-            }
-        };
-        crate::diagnostic!(serde_json::json!({
-            "component": "settings_copy",
-            "kind": "settings_copy.store_handed",
-            "peer": key.get(..16).unwrap_or(key),
-            "items": export.items.len(),
-            "left_out": export.left_out.len(),
-            "refused": export.refused.as_ref().map(|refusal| refusal.cause),
-        }));
-        serde_json::to_vec(&export).map_err(|_| "invalid_response".to_owned())
+        Ok(crate::core_calls::StoreRead {
+            key: key.to_owned(),
+            answered,
+        })
     }
 
     /// One call hided makes for an external tool (PRD

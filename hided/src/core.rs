@@ -578,6 +578,14 @@ impl CoreHandle {
         self.on_owner(move |core| core.core_settings(&key))?
     }
 
+    /// This machine's store for machine `key` to take in, as the JSON that
+    /// crosses (`Core::core_store`): asked on the core's thread, waited for
+    /// at most `within` on the caller's.
+    pub fn core_store(&self, key: &str, within: std::time::Duration) -> Result<Vec<u8>, String> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_store(&key))??.run(within)
+    }
+
     /// A letter a guest's node kept while this core was away, as the
     /// command its sender would have run (`Core::prepare_kept_letter`).
     pub fn prepare_kept_letter(

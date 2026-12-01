@@ -121,6 +121,38 @@ pub trait CoreLink: Send + Sync {
     fn outbox_moved(&self);
 }
 
+/// A copy of this machine's store another machine asked for, read on this
+/// machine's kit worker: [`StoreRead::run`] waits for it off the core's
+/// thread and lock.
+pub struct StoreRead {
+    pub(crate) key: String,
+    pub(crate) answered:
+        std::sync::mpsc::Receiver<Result<hide_kit::store::StoreExport, String>>,
+}
+
+impl StoreRead {
+    /// The store as the JSON that crosses, once the kit worker read it, at
+    /// most `within`. Nothing of it is logged but how many items it holds.
+    pub fn run(self, within: Duration) -> Result<Vec<u8>, String> {
+        let export = match self.answered.recv_timeout(within) {
+            Ok(export) => export?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err("store_timeout".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("store_unavailable".into());
+            }
+        };
+        crate::diagnostic!(serde_json::json!({
+            "component": "settings_copy",
+            "kind": "settings_copy.store_handed",
+            "peer": self.key.get(..16).unwrap_or(&self.key),
+            "items": export.items.len(),
+            "left_out": export.left_out.len(),
+            "refused": export.refused.as_ref().map(|refusal| refusal.cause),
+        }));
+        serde_json::to_vec(&export).map_err(|_| "invalid_response".to_owned())
+    }
+}
+
 /// A failure of this core's own letter store, which says nothing about the
 /// letter: the sending core keeps it and sends it again.
 pub(crate) fn passes(code: &str) -> bool {
