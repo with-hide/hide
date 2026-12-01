@@ -9,20 +9,11 @@
 import { expect, type ElectronApplication } from "@playwright/test";
 import { WebSocket } from "ws";
 import { FakeTailscale } from "../../web/e2e/fake-tailscale";
-import { pairCandidates } from "./device-lan-fixture";
-import { connectHome, isolate, launch, screenshot, test, type Isolated } from "./fixture";
+import { onLoopback, pairCandidates } from "./device-lan-fixture";
+import { connectHome, isolate, launch, screenshot, test } from "./fixture";
 import { finishNative } from "./native-teardown";
 
 test.describe.configure({ timeout: 120_000 }); // wait-ok: two candidates start, pair and load a screen
-
-/** A candidate that pairs by link on loopback only. */
-function candidate(label: string, machine: string): Isolated {
-  const run = isolate({}, label);
-  run.env.HIDE_MACHINE_ID = machine;
-  run.env.HIDE_PEER_DIRECT = "127.0.0.1:0";
-  run.env.HIDE_RELAY_URL = "ws://127.0.0.1:9/ws";
-  return run;
-}
 
 /** The host's `mobile` frames, as a window of the host that never opens Settings › Devices receives them. */
 async function hostMobile(host: { origin: string; token: string }): Promise<{ qr: () => string | null | undefined; close: () => void }> {
@@ -42,9 +33,9 @@ test("another computer's screen turns its phones on and shows the QR, and the co
   const tailscale = new FakeTailscale();
   tailscale.install();
   tailscale.ready();
-  const host = candidate("phones-host", "phones-host");
+  const host = onLoopback(isolate({}, "phones-host"), "phones-host");
   host.env.HIDE_TAILSCALE_BIN = tailscale.bin;
-  const guest = candidate("phones-guest", "phones-guest");
+  const guest = onLoopback(isolate({}, "phones-guest"), "phones-guest");
   guest.env.HIDE_DESKTOP_SYSTEM_LANGUAGE = "ko-KR";
   let app: ElectronApplication | null = null;
   let mobile: Awaited<ReturnType<typeof hostMobile>> | null = null;

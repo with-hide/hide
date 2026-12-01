@@ -655,7 +655,8 @@ mod tests {
             );
         }
         // This machine's phones are turned on, paired, renamed and removed
-        // from any window, a paired machine's view included (D-70, D-76).
+        // from any window, a paired machine's view and a linked node's
+        // relayed screen (a `Window` here) included (D-70, D-76).
         for kind in [
             "mobile_observe",
             "mobile_enable",
@@ -667,6 +668,11 @@ mod tests {
             "mobile_retry",
             "mobile_push_mode",
         ] {
+            assert_eq!(
+                admit(kind, Client::Window { desktop: false }),
+                Ok(()),
+                "{kind}"
+            );
             assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
             assert_eq!(admit(kind, Client::Tool), Err(Refused::NotHere), "{kind}");
         }

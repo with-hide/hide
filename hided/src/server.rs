@@ -998,18 +998,11 @@ pub(crate) async fn remote_client_loop(
     screen_loop(socket, state, connection, handshake, None, Some(seat)).await;
 }
 
-/// The `mobile` frame for a screen. A window of this machine and a paired
-/// machine's view of it (`with_code`) get the whole frame, the live pairing
-/// code included, since either may pair a phone (D-70, D-76); a linked
-/// node's screen, which the old node role relays through another machine's
-/// daemon, lists the phones without the code (PRD device-connect-iroh D-53).
-/// The frame is never logged: its QR lets a phone in.
-fn mobile_frame(payload: &Value, with_code: bool) -> Value {
-    let mut payload = payload.clone();
-    if !with_code && let Some(fields) = payload.as_object_mut() {
-        fields.insert("qr".to_owned(), Value::Null);
-        fields.insert("code_expires_at_ms".to_owned(), Value::Null);
-    }
+/// The `mobile` frame, whole, for every screen: any window of this machine,
+/// a linked node's relayed screen and a paired machine's view may pair a
+/// phone, so each sees the live code (D-70, D-76). The frame is never
+/// logged: its QR lets a phone in.
+fn mobile_frame(payload: &Value) -> Value {
     json!({"type": "mobile", "payload": payload})
 }
 
@@ -1124,15 +1117,12 @@ async fn screen_loop(
     // A linked node's screen and another machine's view are both a screen
     // another machine shows of this one (D-53, D-70).
     let own_screen = relay.is_none() && !remote;
-    // Every screen that may pair a phone sees its code: this machine's
-    // windows and a paired machine's view, not a linked node's screen.
-    let phone_code = relay.is_none();
     // Where this screen's choices of the operator's look are made: a view's
     // count only while its machine shows it (`remote_screen`, the core's
     // `remote_views`), and a tool's are no choice.
     let look_screen = client.look_screen(seat.as_ref().map(|seat| seat.viewer.key.to_hex()));
     if renderer {
-        let frame = mobile_frame(&mobile_frames.borrow_and_update(), phone_code);
+        let frame = mobile_frame(&mobile_frames.borrow_and_update());
         if socket
             .send(Message::Text(frame.to_string().into()))
             .await
@@ -1353,7 +1343,7 @@ async fn screen_loop(
                 if changed.is_err() {
                     break;
                 }
-                let frame = mobile_frame(&mobile_frames.borrow_and_update(), phone_code);
+                let frame = mobile_frame(&mobile_frames.borrow_and_update());
                 if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
                     break;
                 }
@@ -8123,20 +8113,6 @@ mod tests {
                 &hide_platform::fs::identity::canonical(&app).unwrap()
             )
         );
-    }
-
-    /// A window of this machine and a paired machine's view of it get the
-    /// live pairing code, since either may pair a phone; a linked node's
-    /// screen, relayed through another machine's daemon, lists the phones
-    /// without it (D-53, D-70, D-76).
-    #[test]
-    fn only_a_screen_that_may_pair_a_phone_gets_its_code() {
-        let payload = json!({"qr": "https://app.withhide.dev/#pair=x", "code_expires_at_ms": 9, "phones": [{"id": "a"}]});
-        assert_eq!(mobile_frame(&payload, true)["payload"], payload);
-        let relayed = mobile_frame(&payload, false);
-        assert_eq!(relayed["payload"]["qr"], Value::Null);
-        assert_eq!(relayed["payload"]["code_expires_at_ms"], Value::Null);
-        assert_eq!(relayed["payload"]["phones"], payload["phones"]);
     }
 
     /// Add a project's folder list words a node's refusal by the code the

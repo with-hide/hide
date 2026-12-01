@@ -365,10 +365,11 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_paired_view_pairs_a_phone_and_its_dropped_connection_ends_the_code() {
     let root = crate::fixtures::fixture_root("hq");
-    let tailscale = crate::support::fake_tailscale::FakeTailscale::new(root.path());
-    tailscale.ready();
+    // Phones go through a relay on this loopback listener, as on every
+    // system; the peer link keeps its direct address and never dials it.
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let running = hided::start_daemon(hided::env::Env {
-        tailscale_bin: Some(tailscale.bin.clone()),
+        relay_url: format!("ws://127.0.0.1:{}/ws", relay.local_addr().unwrap().port()),
         ..host_env(root.path())
     })
     .await
@@ -401,12 +402,13 @@ async fn a_paired_view_pairs_a_phone_and_its_dropped_connection_ends_the_code() 
     // The view turns phones on and asks for a code, as the host's own window
     // does; the host's window watching too sees the same QR.
     send(&mut view, "mobile_observe", json!({"observing": true})).await;
-    send(&mut view, "mobile_method", json!({"method": "tailscale"})).await;
+    send(&mut view, "mobile_method", json!({"method": "relay"})).await;
     send(&mut view, "mobile_enable", json!({"enabled": true})).await;
+    let _device = crate::mobile_relay::accept(&relay).await;
     until(
         &mut view,
         "phones on",
-        mobile(|p| p["exposure"] == "exposed"),
+        mobile(|p| p["relay"]["state"] == "connected"),
     )
     .await;
     send(&mut view, "mobile_show_code", json!({})).await;
