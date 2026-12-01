@@ -3,6 +3,7 @@
 // what a row's one switch sends and how a version reads. Every value is
 // the store report's; nothing here decides what an agent supports.
 
+import type { TFunction } from "i18next";
 import { agentAdapter } from "../agentAdapters";
 import type { KitAgent, McpServer, StoreAnswer, StoreCell, StoreCellFailure, StoreCellState, StoreChange, StoreColumn, StoreItem, StoreItemKind, StorePreview, StoreRefusalCause, StoreReport, StoreSource, StoreVersion } from "../snapshot";
 import { agentInstalled } from "./agentRows";
@@ -329,4 +330,9 @@ export function openableSource(item: StoreItem, local: boolean): { kind: "url"; 
   }
   if (item.source.kind === "folder" && local) return { kind: "folder", path: item.source.path };
   return null;
+}
+
+/** A refused store change in the operator's words; the kit's sentence stays in the log. */
+export function refusalText(cause: StoreRefusalCause | "unavailable", t: TFunction<"translation">): string {
+  return t(`store.refused.${cause}`);
 }

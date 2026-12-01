@@ -36,10 +36,14 @@ pub enum StreamKind {
     /// everything else, so neither a page load nor a file read holds a
     /// key's echo (D-67).
     ScreenBulk,
+    /// One machine's store of skills and MCP servers, handed to a machine
+    /// it opens that asked for it (`core::Ask::Store`, mission-121): opened
+    /// by the side that holds the grant, behind everything else.
+    Store,
 }
 
 impl StreamKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Hello,
         Self::Pairing,
         Self::Revoke,
@@ -52,6 +56,7 @@ impl StreamKind {
         Self::Screen,
         Self::Core,
         Self::ScreenBulk,
+        Self::Store,
     ];
 
     pub const fn tag(self) -> u8 {
@@ -68,6 +73,7 @@ impl StreamKind {
             Self::Screen => 10,
             Self::Core => 11,
             Self::ScreenBulk => 12,
+            Self::Store => 13,
         }
     }
 
@@ -89,6 +95,7 @@ impl StreamKind {
             Self::Screen => "screen",
             Self::Core => "core",
             Self::ScreenBulk => "screen_bulk",
+            Self::Store => "store",
         }
     }
 
@@ -102,7 +109,7 @@ impl StreamKind {
             Self::Hello | Self::Pairing | Self::Revoke | Self::Management | Self::Core => 75,
             Self::NodeLink => 50,
             Self::Terminal | Self::Screen => 0,
-            Self::File | Self::Page | Self::ScreenBulk => -100,
+            Self::File | Self::Page | Self::ScreenBulk | Self::Store => -100,
         }
     }
 
@@ -202,7 +209,7 @@ mod tests {
             }
             if !matches!(
                 kind,
-                StreamKind::File | StreamKind::Page | StreamKind::ScreenBulk
+                StreamKind::File | StreamKind::Page | StreamKind::ScreenBulk | StreamKind::Store
             ) {
                 assert!(kind.priority() > StreamKind::File.priority(), "{kind:?}");
             }

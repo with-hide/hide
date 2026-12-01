@@ -924,51 +924,104 @@ fn a_paste_fills_the_fields_and_its_values_stay_in_the_store() {
 }
 
 #[test]
-fn a_copy_carries_the_server_and_its_key_and_a_new_key_alone_reaches_the_other_machine() {
+fn a_copy_carries_the_server_without_its_key_and_the_other_machine_types_and_keeps_its_own() {
     let here = mcp_agents();
     add(&here, github(), &[("GITHUB_TOKEN", KEY)]);
     let export = crate::export_store(&here.target);
     assert_eq!(export.refused, None);
+    assert!(
+        !serde_json::to_string(&export).unwrap().contains(KEY),
+        "no key value leaves this machine"
+    );
 
+    // The server arrives with its key empty: it is in the store, as the
+    // other machine had it, and in no agent's file until the key is typed.
     let there = mcp_agents();
     let received = StoreChange::Receive {
         item: Box::new(export.items[0].clone()),
     };
-    let report = store(&there, vec![received]);
-    assert_eq!(cells(&report, "mcp:github"), every(CellState::On));
-    assert_eq!(
-        key_of(&held(&there, "codex", "github").unwrap(), "GITHUB_TOKEN"),
-        KEY
-    );
-    assert!(
-        !serde_json::to_string(&report).unwrap().contains(KEY),
-        "the outcome holds the carried change with no key"
-    );
+    let report = store(&there, vec![received.clone()]);
+    let row = report
+        .items
+        .iter()
+        .find(|item| item.id == "mcp:github")
+        .unwrap();
+    assert_eq!(row.empty_keys, ["GITHUB_TOKEN"]);
+    assert!(row.on);
+    assert_eq!(cells(&report, "mcp:github"), every(CellState::Failed));
+    for (agent, _) in FILES {
+        assert!(held(&there, agent, "github").is_none(), "{agent}");
+    }
 
-    // The key changes here, and the next copy gives the other machine's
-    // agents the new one.
+    // Typed there, it reaches every agent; the same copy again keeps it.
+    store(
+        &there,
+        vec![StoreChange::SetMcp {
+            item: "mcp:github".to_owned(),
+            server: github(),
+            keys: sent(&[("GITHUB_TOKEN", "ghp_there")]),
+        }],
+    );
+    let again = store(&there, vec![received]);
+    assert!(
+        again.trash.is_empty(),
+        "the same item again changes nothing"
+    );
+    let row = again
+        .items
+        .iter()
+        .find(|item| item.id == "mcp:github")
+        .unwrap();
+    assert!(row.empty_keys.is_empty());
+    assert_eq!(cells(&again, "mcp:github"), every(CellState::On));
+
+    // The server changes here: the next copy replaces it there and keeps the
+    // value that machine typed for the key it still names.
+    let mut changed = github();
+    let Reach::Local { args, .. } = &mut changed.reach else {
+        unreachable!()
+    };
+    args.push("--read-only".to_owned());
     store(
         &here,
         vec![StoreChange::SetMcp {
             item: "mcp:github".to_owned(),
-            server: github(),
-            keys: sent(&[("GITHUB_TOKEN", "ghp_new")]),
+            server: changed.clone(),
+            keys: SentKeys::new(),
         }],
     );
     let export = crate::export_store(&here.target);
-    store(
+    let replaced = store(
         &there,
         vec![StoreChange::Receive {
             item: Box::new(export.items[0].clone()),
         }],
     );
+    assert_eq!(cells(&replaced, "mcp:github"), every(CellState::On));
     for (agent, _) in FILES {
-        assert_eq!(
-            key_of(&held(&there, agent, "github").unwrap(), "GITHUB_TOKEN"),
-            "ghp_new",
-            "{agent}"
-        );
+        let held = held(&there, agent, "github").unwrap();
+        assert_eq!(held.0, changed, "{agent}");
+        assert_eq!(key_of(&held, "GITHUB_TOKEN"), "ghp_there", "{agent}");
     }
+}
+
+#[test]
+fn the_digest_another_machine_compares_holds_no_key_value() {
+    let here = mcp_agents();
+    let there = mcp_agents();
+    let digest = |report: &StoreReport| {
+        report
+            .items
+            .iter()
+            .find(|item| item.id == "mcp:github")
+            .unwrap()
+            .digest
+            .clone()
+    };
+    let mine = add(&here, github(), &[("GITHUB_TOKEN", KEY)]);
+    let theirs = add(&there, github(), &[("GITHUB_TOKEN", "ghp_other")]);
+    assert_eq!(digest(&mine), digest(&theirs));
+    assert!(!digest(&mine).is_empty());
 }
 
 #[test]

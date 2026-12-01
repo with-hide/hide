@@ -325,7 +325,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("kit_check", Screen),
     ("kit_reinstall", Screen),
     ("kit_store", Screen),
-    ("kit_store_copy", Local),
     ("links_close", Screen),
     ("links_open", Screen),
     ("local_issue_update", Screen),

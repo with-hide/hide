@@ -157,11 +157,12 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     send({ op: "values", id: profile.id });
   };
   // A settings copy's follow-up asked for this profile (its keys are empty here): its edit opens once this machine lists it.
-  const requested = useUiStore((s) => s.profileRequested);
+  const asked = useUiStore((s) => s.followUpRequested);
+  const requested = asked?.kind === "profile" ? asked : null;
   const requestedProfile = requested && machine === "live" ? (view(requested.agent)?.profiles.find((row) => !row.builtIn && row.name === requested.name) ?? null) : null;
   useEffect(() => {
     if (!requested || !requestedProfile) return;
-    useUiStore.getState().requestProfile(null);
+    useUiStore.getState().requestFollowUp(null);
     openEdit(requested.agent, requestedProfile);
   }, [requested, requestedProfile?.id]);
   const commit = (id: string, saved: ProfileDraft | null, draft: ProfileDraft) => {

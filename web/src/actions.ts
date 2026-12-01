@@ -1939,11 +1939,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "kit_store", payload: { device_id: deviceId, request_id: requestId, changes } });
     },
 
-    /** [이 Mac에서 복사] for a device (B28): this Mac's store goes to that device's; the answer lands under `requestId`. */
-    copyStore(deviceId: string, requestId: string) {
-      dispatch({ schema_version: 2, kind: "kit_store_copy", payload: { device_id: deviceId, request_id: requestId } });
-    },
-
     /**
      * The operator's answer to an install or update an agent asked for (B32):
      * `confirm` false declines it; an MCP's key values typed on the confirm

@@ -51,17 +51,34 @@ pub struct Agent {
 /// What a [`CoreMessage::Call`] asks for: an agent command (list, show, a
 /// start with no parent) or a pane command (a read), as the asking core's
 /// CLI contract spells it, or the answering machine's settings a person may
-/// copy onto the asking one (mission-121), which no agent asks and which
-/// takes no command.
+/// copy onto the asking one (mission-121), or its store of skills and MCP
+/// servers to install there, neither of which an agent asks and neither of
+/// which takes a command.
 ///
 /// `settings` is sent only to a machine whose hello named
 /// [`crate::hello::SETTINGS_COPY`]: a build before it cannot read the kind.
+/// `store` is sent only to a machine whose `settings` answer listed its
+/// store: a build before it lists none. Its answer is not a
+/// [`CoreMessage::CallAnswer`] but a [`crate::StreamKind::Store`] stream the
+/// answering machine opens, which begins with a [`StoreHead`]; a refusal is
+/// still a `CallAnswer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
     Delivery,
     Pane,
     Settings,
+    Store,
+}
+
+/// The first message of a [`crate::StreamKind::Store`] stream: the
+/// [`Ask::Store`] call it answers, and how many bytes of the store's JSON
+/// follow it, raw, after which the stream ends. The receiving machine reads
+/// no more than the most one copy carries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreHead {
+    pub call: u64,
+    pub bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

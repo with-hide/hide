@@ -50,7 +50,8 @@
     "asks": [
       "delivery",
       "pane",
-      "settings"
+      "settings",
+      "store"
     ],
     "items": [
       "agent",
@@ -173,6 +174,10 @@
       "id",
       "item",
       "name"
+    ],
+    "store_head_fields": [
+      "bytes",
+      "call"
     ],
     "work_fields": [
       "agent",
@@ -692,6 +697,13 @@
         "priority": -100,
         "since": 1,
         "tag": 12
+      },
+      {
+        "name": "store",
+        "needs_grant": true,
+        "priority": -100,
+        "since": 1,
+        "tag": 13
       }
     ],
     "message": {

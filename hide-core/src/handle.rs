@@ -920,6 +920,22 @@ impl Core {
         lock_recover(&self.runtime).core_settings(key)
     }
 
+    /// Machine `key` asks for this machine's store of skills and MCP
+    /// servers to take in (mission-121): answered only to a machine this
+    /// one holds an active grant to open, and read on this machine's own kit
+    /// worker; the caller waits for it off this thread
+    /// ([`crate::core_calls::StoreRead::run`]).
+    pub fn core_store(&self, key: &str) -> Result<crate::core_calls::StoreRead, String> {
+        if !check_owner_thread(self, "core_calls.store") {
+            return Err("delivery_unavailable".into());
+        }
+        let answered = lock_recover(&self.runtime).ask_store_export(key)?;
+        Ok(crate::core_calls::StoreRead {
+            key: key.to_owned(),
+            answered,
+        })
+    }
+
     /// One call hided makes for an external tool (PRD
     /// hide-external-control): its request, status, leave, its key's proof
     /// or a command's check, under one short lock; the list is saved by its

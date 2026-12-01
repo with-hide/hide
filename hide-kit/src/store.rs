@@ -26,7 +26,7 @@
 mod avatar;
 mod mcp;
 mod skill;
-mod source;
+pub(crate) mod source;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -106,6 +106,40 @@ pub enum Source {
     Copy { from: String },
     /// An MCP the operator pasted; the spec is the item's body.
     Pasted,
+}
+
+impl Source {
+    /// The source as it crosses to another machine: a repository's address
+    /// without anything a URL may hold before its host (a user, a token),
+    /// so no git credential leaves this machine; the other machine reaches
+    /// the repository with its own git login.
+    pub fn carried(&self) -> Source {
+        match self {
+            Source::Git {
+                url,
+                path,
+                reference,
+                commit,
+                tag,
+            } => Source::Git {
+                url: source::without_credentials(url),
+                path: path.clone(),
+                reference: reference.clone(),
+                commit: commit.clone(),
+                tag: tag.clone(),
+            },
+            Source::Folder { .. } | Source::Copy { .. } | Source::Pasted => self.clone(),
+        }
+    }
+
+    /// The source an item carried from another machine keeps here: a folder
+    /// this machine cannot follow arrives as a copy of it.
+    pub fn received(&self) -> Source {
+        match self {
+            Source::Folder { path } => Source::Copy { from: path.clone() },
+            other => other.clone(),
+        }
+    }
 }
 
 /// The short version a row shows beside the name (B36).
@@ -438,7 +472,7 @@ pub enum StoreChange {
     /// Take the update a preview showed, at that commit (B23).
     Update { item: String, commit: String },
     /// Take in an item another machine's store carried, with its content
-    /// (B28, D-15): only the core's copy job makes it, never the screen.
+    /// (B28, D-15): only the settings copy makes it, never the screen.
     Receive { item: Box<CarriedItem> },
     /// Read what the operator pasted into the MCP add field (B8): its
     /// servers land in [`StoreReport::mcp_previews`] with the names of their
@@ -533,24 +567,25 @@ impl CarriedItem {
 }
 
 /// What a kind carries of an item between machines, written and read by its
-/// [`Applier::export`] and [`Applier::import`].
+/// [`Applier::export`] and [`Applier::import`]. No key value and no git
+/// credential is ever in it: the receiving machine types its own keys and
+/// reaches a repository with its own git.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Carried {
     /// A skill's files.
     Skill { files: Vec<CarriedFile> },
-    /// An MCP server's spec and its key values; the MCP half names the keys'
-    /// type and how they are emptied.
-    Mcp {
-        body: McpBody,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        keys: mcp::SentKeys,
-    },
+    /// A skill from a git repository, by its source alone: the receiving
+    /// store fetches it at the source's commit with its own git, so its copy
+    /// follows that source and updates from it.
+    Repository,
+    /// An MCP server's spec, without its key values.
+    Mcp { body: McpBody },
 }
 
 impl Carried {
-    /// The content with every value emptied: a skill's files keep their
-    /// paths and no bytes, an MCP server keeps its spec and no key values.
+    /// The content with every byte emptied: a skill's files keep their paths
+    /// and no bytes.
     fn emptied(&self) -> Self {
         match self {
             Carried::Skill { files } => Carried::Skill {
@@ -562,21 +597,7 @@ impl Carried {
                     })
                     .collect(),
             },
-            Carried::Mcp { body, keys } => Carried::Mcp {
-                body: body.clone(),
-                keys: mcp::emptied(keys),
-            },
-        }
-    }
-
-    /// The bytes it carries, which a copy is capped by.
-    fn size(&self) -> u64 {
-        match self {
-            Carried::Skill { files } => files.iter().map(|file| file.data.len() as u64).sum(),
-            Carried::Mcp { keys, .. } => keys
-                .iter()
-                .map(|(name, value)| (name.len() + value.len()) as u64)
-                .sum(),
+            Carried::Repository | Carried::Mcp { .. } => self.clone(),
         }
     }
 }
@@ -592,17 +613,33 @@ pub struct CarriedFile {
     pub data: String,
 }
 
-/// This machine's store as a copy carries it to another (B28), or why it
-/// could not be read.
+/// This machine's store as a copy carries it to another (B28): the items
+/// that fit, the ones left out with why, or why the store could not be read
+/// at all.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StoreExport {
     pub items: Vec<CarriedItem>,
+    /// Items that could not be carried, each alone: past
+    /// [`COPY_BYTE_LIMIT`], or unreadable. The rest still go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<LeftOut>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<StoreRefusal>,
 }
 
-/// The most a copy carries in encoded bytes: one device call holds it whole
-/// under the helper's request limit.
+/// An item a copy left out, and why.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LeftOut {
+    pub kind: ItemKind,
+    pub name: String,
+    pub refusal: StoreRefusal,
+}
+
+/// The most one copy carries: its export as JSON, the bytes that cross the
+/// connection between two Hides and that the receiving machine's kit then
+/// takes in one pass, one request to its node under that node's 40 MiB
+/// request limit. An item that would pass it is left out alone, as too
+/// large, and the rest go.
 pub const COPY_BYTE_LIMIT: u64 = 30 * 1024 * 1024;
 
 /// Why a change was refused. Most changes refuse before anything is done;
@@ -834,6 +871,15 @@ pub struct ItemReport {
     /// the names of its keys, never a value (B12, D-34).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Server>,
+    /// The names of the MCP server's keys that hold no value here, as a copy
+    /// from another machine leaves them until they are typed (B28).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty_keys: Vec<String>,
+    /// What the agents' copies are compared with: a skill's files, or an MCP
+    /// server's spec (never a key value). Another machine compares its own
+    /// item with it, so a copy offers only what differs.
+    #[serde(default)]
+    pub digest: String,
     pub cells: Vec<Cell>,
 }
 
@@ -1051,7 +1097,8 @@ pub(crate) trait Applier {
     /// its files goes (an MCP's keys, D-11).
     fn purge(&self, ctx: &Ctx<'_>, item: &StoreItem) -> Result<(), String>;
     /// What a copy to another machine carries of `item` (B28): a skill's
-    /// files, an MCP server's spec with its key values.
+    /// files or its repository's address, an MCP server's spec without its
+    /// key values.
     fn export(&self, ctx: &Ctx<'_>, item: &StoreItem) -> Result<Carried, StoreRefusal>;
     /// Writes what another machine carried into the store folder `into`,
     /// which does not exist yet, and answers the item's body (B28).
@@ -1727,7 +1774,7 @@ fn change_one(
         StoreChange::SetMcp { item, server, keys } => {
             mcp::set(ctx, store, item, server, keys).map(nothing)
         }
-        StoreChange::Receive { item } => receive(ctx, store, item).map(nothing),
+        StoreChange::Receive { item } => receive(ctx, store, item, fetched).map(nothing),
     }
 }
 
@@ -1939,14 +1986,18 @@ fn delete(ctx: &Ctx<'_>, store: &mut StoreRecord, id: &str) -> Result<(), StoreR
 }
 
 /// Takes in an item another machine's store carried (B28). Its content is
-/// written beside the store first; it replaces an item of the same id only
-/// when they differ, the old one going to the undo list, and the same item
-/// again changes nothing (engineering rule 11). A folder source arrives as a
-/// copy, since this machine cannot follow another's folder.
+/// written beside the store first: a skill's files, a git skill as this
+/// machine's own git fetched it (`fetched`), an MCP server's spec with this
+/// machine's own values for the keys it names. It replaces an item of the
+/// same id only when they differ, the old one going to the undo list, and
+/// the same item again changes nothing (engineering rule 11). A folder
+/// source arrives as a copy, since this machine cannot follow another's
+/// folder.
 fn receive(
     ctx: &Ctx<'_>,
     store: &mut StoreRecord,
     carried: &CarriedItem,
+    fetched: &source::Fetched,
 ) -> Result<(), StoreRefusal> {
     if hides_own(&carried.name) || !valid_name(&carried.name) {
         return Err(StoreRefusal::new(
@@ -1955,21 +2006,33 @@ fn receive(
         ));
     }
     let id = StoreItem::id_of(carried.kind, &carried.name);
+    // A git skill held at the commit it arrives at is that skill already:
+    // only its switches follow the other machine's, and nothing is fetched.
+    if matches!(carried.content, Carried::Repository)
+        && let Some(held) = store.item_mut(&id)
+        && held.source == carried.source.received()
+    {
+        held.on = carried.on;
+        held.off_for.clone_from(&carried.off_for);
+        return Ok(());
+    }
     room_for(store, usize::from(store.item(&id).is_none()))?;
     let staged = ctx.staging().join(source::fresh_id("received-"));
-    let body = applier(carried.kind)
-        .import(ctx, &carried.name, &carried.content, &staged)
-        .inspect_err(|_| {
-            let _ = std::fs::remove_dir_all(&staged);
-        })?;
+    let body = match &carried.content {
+        Carried::Repository => fetched
+            .received_of(&carried.source)
+            .and_then(|folder| skill::take_in(&folder, &staged))
+            .map(ItemBody::Skill),
+        content => applier(carried.kind).import(ctx, &carried.name, content, &staged),
+    }
+    .inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&staged);
+    })?;
     let item = StoreItem {
         id: id.clone(),
         kind: carried.kind,
         name: carried.name.clone(),
-        source: match &carried.source {
-            Source::Folder { path } => Source::Copy { from: path.clone() },
-            other => other.clone(),
-        },
+        source: carried.source.received(),
         on: carried.on,
         off_for: carried.off_for.clone(),
         added_at_unix_ms: now_unix_ms(),
@@ -1985,14 +2048,8 @@ fn receive(
             && existing.on == item.on
             && existing.off_for == item.off_for
         {
-            // An MCP's digest holds no key value, so the keys it carried are
-            // compared on their own.
-            let keys = match carried.kind {
-                ItemKind::Mcp => mcp::take_carried_keys(ctx, store, &id, &staged).map(drop),
-                ItemKind::Skill => Ok(()),
-            };
             let _ = std::fs::remove_dir_all(&staged);
-            return keys;
+            return Ok(());
         }
         delete(ctx, store, &id).inspect_err(|_| {
             let _ = std::fs::remove_dir_all(&staged);
@@ -2004,8 +2061,9 @@ fn receive(
 }
 
 /// This machine's store as a copy carries it to another (B28): every item
-/// with its kind's content, refused whole past [`COPY_BYTE_LIMIT`] or when an
-/// item cannot be carried, before anything is sent.
+/// with its kind's content and its source as it may cross
+/// ([`Source::carried`]). An item that cannot be carried, or that would take
+/// the export past [`COPY_BYTE_LIMIT`], is left out alone and the rest go.
 pub(crate) fn export(
     target: &KitTarget,
     record: &Record,
@@ -2015,8 +2073,8 @@ pub(crate) fn export(
     let refused = |refusal: StoreRefusal| {
         log("store.export_refused", None, &refusal.reason);
         StoreExport {
-            items: Vec::new(),
             refused: Some(refusal),
+            ..StoreExport::default()
         }
     };
     let dir = match store_dir(&target.home, false) {
@@ -2039,37 +2097,85 @@ pub(crate) fn export(
         fresh: true,
         secret: None,
     };
-    let mut items = Vec::new();
-    let mut size = 0;
+    let mut export = StoreExport::default();
+    // The export's own JSON around its items, which a few bytes bound.
+    let mut size = 64u64;
     for item in &store.items {
-        let content = match applier(item.kind).export(&ctx, item) {
-            Ok(content) => content,
-            Err(refusal) => return refused(refusal),
-        };
-        size += content.size();
-        if size > COPY_BYTE_LIMIT {
-            return refused(StoreRefusal::new(
-                StoreRefusalCause::TooLarge,
-                format!(
-                    "the store holds more than {} MiB to copy",
-                    COPY_BYTE_LIMIT / 1024 / 1024
-                ),
-            ));
+        let carried = applier(item.kind).export(&ctx, item).and_then(|content| {
+            let carried = CarriedItem {
+                kind: item.kind,
+                name: item.name.clone(),
+                source: item.source.carried(),
+                on: item.on,
+                off_for: item.off_for.clone(),
+                latest: item.latest.clone(),
+                content,
+            };
+            let bytes = serde_json::to_vec(&carried)
+                .map_err(|error| failed(error.to_string()))?
+                .len() as u64
+                + 1;
+            if size + bytes > COPY_BYTE_LIMIT {
+                return Err(StoreRefusal::new(
+                    StoreRefusalCause::TooLarge,
+                    format!(
+                        "{} does not fit in the {} MiB one copy carries",
+                        item.name,
+                        COPY_BYTE_LIMIT / 1024 / 1024
+                    ),
+                ));
+            }
+            size += bytes;
+            Ok(carried)
+        });
+        match carried {
+            Ok(carried) => export.items.push(carried),
+            Err(refusal) => {
+                log("store.export_left_out", Some(&item.id), &refusal.reason);
+                export.left_out.push(LeftOut {
+                    kind: item.kind,
+                    name: item.name.clone(),
+                    refusal,
+                });
+            }
         }
-        items.push(CarriedItem {
+    }
+    hold_to(&mut export, COPY_BYTE_LIMIT);
+    export
+}
+
+/// Holds `export` to `limit` bytes as it crosses, the entries of what was
+/// left out included, since the other machine refuses a stream past it:
+/// the largest item kept goes out alone, as too large, until it fits.
+pub(crate) fn hold_to(export: &mut StoreExport, limit: u64) {
+    while exported_bytes(export) > limit {
+        let Some(largest) = (0..export.items.len()).max_by_key(|&index| {
+            serde_json::to_vec(&export.items[index]).map_or(0, |bytes| bytes.len())
+        }) else {
+            return;
+        };
+        let item = export.items.remove(largest);
+        let reason = format!(
+            "{} does not fit in the {} MiB one copy carries",
+            item.name,
+            COPY_BYTE_LIMIT / 1024 / 1024
+        );
+        log(
+            "store.export_left_out",
+            Some(&StoreItem::id_of(item.kind, &item.name)),
+            &reason,
+        );
+        export.left_out.push(LeftOut {
             kind: item.kind,
-            name: item.name.clone(),
-            source: item.source.clone(),
-            on: item.on,
-            off_for: item.off_for.clone(),
-            latest: item.latest.clone(),
-            content,
+            name: item.name,
+            refusal: StoreRefusal::new(StoreRefusalCause::TooLarge, reason),
         });
     }
-    StoreExport {
-        items,
-        refused: None,
-    }
+}
+
+/// The bytes `export` is as JSON, as the copy hands it to the other machine.
+fn exported_bytes(export: &StoreExport) -> u64 {
+    serde_json::to_vec(export).map_or(u64::MAX, |bytes| bytes.len() as u64)
 }
 
 fn push_trash(ctx: &Ctx<'_>, store: &mut StoreRecord, entry: TrashEntry) {
@@ -2815,6 +2921,11 @@ fn item_report(
             ItemBody::Mcp(body) => Some(body.server.clone()),
             ItemBody::Skill(_) => None,
         },
+        empty_keys: match &item.body {
+            ItemBody::Mcp(body) => mcp::empty_keys(ctx, item, &body.server),
+            ItemBody::Skill(_) => Vec::new(),
+        },
+        digest,
         cells,
     }
 }
