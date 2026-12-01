@@ -14,11 +14,11 @@ use super::threads::{self, Facts};
 use super::{DeskCleared, refused};
 use crate::desk::thread_store::ThreadLine;
 use crate::model::{
-    DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_LIST_MAX,
-    DESK_THREAD_PAGE_BYTES, DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS,
-    DeskAttachment, DeskItem, DeskMentionKind, DeskThreadCall, DeskThreadCancelled,
-    DeskThreadCommand, DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadNewest,
-    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
+    DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
+    DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem,
+    DeskMentionKind, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
+    DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadNewest, DeskThreadPage, DeskThreadRead,
+    DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
 };
 
 /// The files of a cancelled post, held for the box that took it back.
@@ -251,14 +251,15 @@ impl Runtime {
     /// newest threads first and a page of at most 64 KiB; Hide Bot switched
     /// off still answers with the threads it left (D-05, B42).
     pub(crate) fn desk_thread_command(&self, command: &DeskThreadCommand) -> Result<Value, String> {
+        if !command.valid() {
+            return Err("invalid_request".into());
+        }
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable".into());
         }
         let value = match command {
             DeskThreadCommand::List { limit } => {
-                let limit = limit
-                    .unwrap_or(DESK_THREAD_LIST_DEFAULT)
-                    .clamp(1, DESK_THREAD_LIST_MAX) as usize;
+                let limit = limit.unwrap_or(DESK_THREAD_LIST_DEFAULT) as usize;
                 let facts = self.desk_all_thread_facts();
                 let none = Facts::default();
                 let lines: Vec<&ThreadLine> = self.desk.threads.lines().collect();
@@ -480,6 +481,7 @@ mod tests {
     use super::super::worker::{Order, Report, TurnOutcome};
     use crate::desk::thread_store::{self, ThreadStore};
     use crate::desk::{AdapterId, DeskStore};
+    use crate::model::DeskThreadCommand;
     use crate::runtime::Runtime;
     use hide_kit::layout;
 
@@ -649,5 +651,37 @@ mod tests {
         let page = call(&mut runtime, json!({"read": {"thread": 3}})).unwrap();
         assert_eq!(page["head"]["attachments"], json!([file]));
         assert_eq!(call(&mut runtime, kept), Err("attachments".into()));
+    }
+
+    /// D-05, B40: `hide thread list|read` refuses a limit past its range and
+    /// thread 0 as `hide session` refuses its own, and never shortens one.
+    #[test]
+    fn a_thread_command_past_its_range_is_refused_not_shortened() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "하나"}})).unwrap();
+        for wrong in [
+            DeskThreadCommand::List { limit: Some(0) },
+            DeskThreadCommand::List {
+                limit: Some(crate::model::DESK_THREAD_LIST_MAX + 1),
+            },
+            DeskThreadCommand::Read {
+                thread: 0,
+                before: None,
+            },
+        ] {
+            assert_eq!(
+                runtime.desk_thread_command(&wrong),
+                Err("invalid_request".into()),
+                "{wrong:?}"
+            );
+        }
+        let most = DeskThreadCommand::List {
+            limit: Some(crate::model::DESK_THREAD_LIST_MAX),
+        };
+        assert_eq!(
+            runtime.desk_thread_command(&most).unwrap()["threads"][0]["number"],
+            1
+        );
     }
 }
