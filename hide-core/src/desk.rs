@@ -113,8 +113,17 @@ pub(crate) const MAX_TURN_LINE_BYTES: usize = 128 * 1024;
 /// words staying.
 pub(crate) const MAX_RECORD_LINES: usize = 1000;
 pub(crate) const MAX_RECORD_LINE_BYTES: usize = 1024 * 1024;
-/// A letter Desk sent, as its band opens to it; a longer one is cut with `…`.
+/// A letter Desk sent or a thread received, as its band opens to it; a
+/// longer one is cut with `…`.
 pub(crate) const MAX_LETTER_BYTES: usize = 4 * 1024;
+/// What a thread's agent typed into a session's prompt, as its line keeps
+/// it (PRD Hide Bot 2 B17); a longer one is cut with `…`.
+pub(crate) const MAX_ANSWERED_BYTES: usize = 512;
+/// A bot's ask: its question and each choice, cut with `…`, and at most
+/// this many choices (PRD Hide Bot 2 B18).
+pub(crate) const MAX_ASK_BYTES: usize = 2 * 1024;
+pub(crate) const MAX_ASK_CHOICES: usize = 6;
+pub(crate) const MAX_ASK_CHOICE_BYTES: usize = 200;
 /// One thought's words; a longer thought is cut with `…`.
 pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// One line at most, whatever its kind, so the turn's byte cap always has a

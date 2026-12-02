@@ -2766,7 +2766,10 @@ impl Runtime {
         let previous = self.delivery_ledger.as_ref().ok().map(Arc::clone);
         self.note_reports(previous.as_deref(), &ledger);
         self.note_core_outbox(&ledger);
-        self.delivery_ledger = Ok(ledger);
+        self.delivery_ledger = Ok(Arc::clone(&ledger));
+        // A Hide Bot thread's letters wake it, read with the ledger it is
+        // to read them from (PRD Hide Bot 2 D-33).
+        let desk_letters = self.desk_note_letters(&ledger);
         if succeeded {
             self.follow_successors();
         }
@@ -2793,6 +2796,7 @@ impl Runtime {
             | graph_changed
             | reopened
             | feedback
+            | desk_letters
             | continued
             | lineage
             | plans

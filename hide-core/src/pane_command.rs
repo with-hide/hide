@@ -245,6 +245,7 @@ pub fn next_action(code: &str) -> Option<&'static str> {
             "Name the agent by its registration id or its pane, both shown by hide ps"
         }
         "pane_required" => "Run the command in a pane of Hide",
+        crate::access::DESK_NOT_OWN_PANE => crate::access::DESK_NOT_OWN_PANE_NEXT,
         "caller_context_changed" => "Run hide checkout show and retry from the checkout you are in",
         "purpose_no_workspace" => "Open the checkout in Hide and retry",
         "purpose_checkout_unlisted" => {
@@ -398,6 +399,25 @@ pub struct Prepared {
     /// person's draft right before the write; none for a pane with no agent.
     pub(crate) agent_kind: Option<String>,
     pub(crate) runtime: std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
+    /// The Hide Bot thread whose agent sends, and the registration of its
+    /// work the pane runs: a send that landed leaves its line in the thread
+    /// (PRD Hide Bot 2 B17).
+    pub(crate) thread_answer: Option<(u64, String)>,
+}
+
+/// What a send typed, as a Hide Bot thread's line keeps it: the text, then
+/// each key by its name.
+fn answered_words(text: Option<&str>, keys: &[crate::engine::keys::PaneKey], enter: bool) -> String {
+    let mut words: Vec<String> = text
+        .filter(|text| !text.is_empty())
+        .map(|text| text.to_owned())
+        .into_iter()
+        .collect();
+    words.extend(keys.iter().map(|key| format!("[{}]", key.name())));
+    if enter {
+        words.push("[enter]".to_owned());
+    }
+    words.join(" ")
 }
 
 impl Prepared {
@@ -412,6 +432,7 @@ impl Prepared {
             gate,
             agent_kind,
             runtime,
+            thread_answer,
         } = self;
         let step = match step {
             Step::GuestSend {
@@ -477,12 +498,22 @@ impl Prepared {
                     "outcome":outcome.as_ref().err().map_or("sent", |(code, _)| code.as_str()),
                     "text_landed":landed.text,"keys_landed":landed.keys})
                 );
+                let typed = answered_words(text.as_deref(), &keys, enter);
                 let sent = PaneSent {
                     pane,
                     text_sent: landed.text,
                     keys_sent: if landed.keys { keys } else { Vec::new() },
                     enter_sent: landed.keys && enter,
                 };
+                if outcome.is_ok()
+                    && let (Some((thread, agent)), Some(pane), Some(runtime)) =
+                        (thread_answer, noted.as_deref(), runtime.upgrade())
+                {
+                    let mut runtime = runtime
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    runtime.desk_answered_line(thread, &agent, pane, &typed);
+                }
                 match outcome {
                     Ok(_) => serde_json::to_value(sent),
                     // What landed of a send that stopped partway is a field

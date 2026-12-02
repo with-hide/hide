@@ -894,6 +894,11 @@ pub enum Need {
 
 /// An own-mode bot reached past its own work.
 pub const NOT_OWN_WORK: &str = "access_not_own_work";
+/// A Hide Bot thread typed into a pane that is not one of the sessions it
+/// started under itself or theirs (PRD Hide Bot 2 D-34).
+pub const DESK_NOT_OWN_PANE: &str = "desk_pane_not_own";
+/// What a thread refused [`DESK_NOT_OWN_PANE`] is told.
+pub const DESK_NOT_OWN_PANE_NEXT: &str = "Hide Bot answers the prompts of the sessions its thread started with --parent here and of those under them only; for any other pane, ask the operator with hide thread ask";
 /// What only the operator does, such as adding or removing a device.
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a bot refused [`NOT_OWN_WORK`] is told, by the core's refusals and

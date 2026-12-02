@@ -2046,6 +2046,7 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["pane_sent"],
         refusals: &[
             "pane_required",
+            "desk_pane_not_own",
             "nothing_to_send",
             "text_empty",
             "text_invalid",

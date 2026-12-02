@@ -77,6 +77,24 @@ pub(crate) struct ToolWork {
     pub(crate) ended: bool,
 }
 
+/// One registration a Hide Bot thread's work holds (PRD Hide Bot 2 D-26,
+/// D-33): a session the thread started under itself, whose parent seat is
+/// the thread (`ParentSeat::Thread`), or one started under such a session
+/// with `--parent`, however deep. A session the thread only handed off (a
+/// Conductor, D-39) has no parent and is never here. Ended ones are left
+/// out: an ended registration keeps no row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BotWork {
+    pub(crate) thread: u64,
+    pub(crate) agent_id: String,
+    /// Its responsibility parent, the thread's registration for a root of
+    /// the work, so a reader walks a branch without the ledger.
+    pub(crate) parent: String,
+    pub(crate) pane_id: String,
+    pub(crate) session: Option<String>,
+    pub(crate) machine: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HideStarted {
     pub(crate) agents: Vec<StartedAgent>,
@@ -89,13 +107,20 @@ pub(crate) struct HideStarted {
     /// Every registration of the tools' work, their starts' descendants
     /// included (`ToolWork`), which decides whose a row and a mission are.
     pub(crate) tool_work: Vec<ToolWork>,
+    /// Every live registration of the Hide Bot threads' work (`BotWork`),
+    /// which decides which rows a thread keeps out of the operator's lists
+    /// and answers first.
+    pub(crate) bot_work: Vec<BotWork>,
 }
 
 /// The agents and checkouts Hide started, in ledger order. Compared by value
 /// with the previous answer, so a ledger change that moves neither (a letter,
 /// a watch) publishes nothing.
 pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
-    let mut started = HideStarted::default();
+    let mut started = HideStarted {
+        bot_work: bot_work(ledger),
+        ..HideStarted::default()
+    };
     // Hide's own identities are a few records, found once; the ledger's
     // spawns are then filtered by a parent in that short list, so a publish
     // with no Hide AI start costs one pass over the agents and one over the spawns.
@@ -203,27 +228,11 @@ pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
 /// registration whose responsibility parent (`AgentRecord::parent`, set only
 /// by a delegation) is already one. A child registers after its parent, so
 /// one pass finds them all; a pass repeats only while it still adds one.
-fn tool_work<'a>(
-    ledger: &'a Ledger,
-    mut owner: HashMap<&'a str, (&'a str, &'a str)>,
-) -> Vec<ToolWork> {
+fn tool_work<'a>(ledger: &'a Ledger, owner: HashMap<&'a str, (&'a str, &'a str)>) -> Vec<ToolWork> {
     if owner.is_empty() {
         return Vec::new();
     }
-    loop {
-        let before = owner.len();
-        for agent in &ledger.agents {
-            if owner.contains_key(agent.id.as_str()) {
-                continue;
-            }
-            if let Some(&tool) = agent.parent.as_deref().and_then(|parent| owner.get(parent)) {
-                owner.insert(agent.id.as_str(), tool);
-            }
-        }
-        if owner.len() == before {
-            break;
-        }
-    }
+    let owner = below(ledger, owner);
     ledger
         .agents
         .iter()
@@ -236,6 +245,70 @@ fn tool_work<'a>(
                 pane_id: agent.actor.pane_id.clone(),
                 session: agent.actor.session.clone(),
                 ended: agent.ended,
+            })
+        })
+        .collect()
+}
+
+/// `owner` spread to every registration whose responsibility parent
+/// (`AgentRecord::parent`, set only by a delegation) already holds an
+/// owner, however deep. A child registers after its parent, so one pass
+/// finds them all; a pass repeats only while it still adds one.
+fn below<'a, T: Copy>(ledger: &'a Ledger, mut owner: HashMap<&'a str, T>) -> HashMap<&'a str, T> {
+    loop {
+        let before = owner.len();
+        for agent in &ledger.agents {
+            if owner.contains_key(agent.id.as_str()) {
+                continue;
+            }
+            if let Some(&held) = agent.parent.as_deref().and_then(|parent| owner.get(parent)) {
+                owner.insert(agent.id.as_str(), held);
+            }
+        }
+        if owner.len() == before {
+            return owner;
+        }
+    }
+}
+
+/// Every live registration the Hide Bot threads' work holds: the sessions
+/// whose parent seat is a thread, and what they delegated (D-26, D-33).
+fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
+    let threads: HashMap<&str, u64> = ledger
+        .agents
+        .iter()
+        .filter_map(|agent| match super::ParentSeat::of(agent) {
+            super::ParentSeat::Thread(thread) => Some((agent.id.as_str(), thread)),
+            super::ParentSeat::Agent(_) => None,
+        })
+        .collect();
+    if threads.is_empty() {
+        return Vec::new();
+    }
+    let roots: HashMap<&str, u64> = ledger
+        .agents
+        .iter()
+        .filter_map(|agent| {
+            let thread = *threads.get(agent.parent.as_deref()?)?;
+            Some((agent.id.as_str(), thread))
+        })
+        .collect();
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    let owner = below(ledger, roots);
+    ledger
+        .agents
+        .iter()
+        .filter(|agent| !agent.ended)
+        .filter_map(|agent| {
+            Some(BotWork {
+                thread: *owner.get(agent.id.as_str())?,
+                agent_id: agent.id.clone(),
+                parent: agent.parent.clone()?,
+                pane_id: agent.actor.pane_id.clone(),
+                session: agent.actor.session.clone(),
+                machine: agent.machine.clone(),
             })
         })
         .collect()
@@ -457,7 +530,33 @@ pub(crate) mod tests {
             here("w2:p1"),
         )
         .unwrap();
-        assert_eq!(hide_started(&ledger), HideStarted::default());
+        let started = hide_started(&ledger);
+        assert_eq!(
+            HideStarted {
+                bot_work: Vec::new(),
+                ..started.clone()
+            },
+            HideStarted::default(),
+            "neither is Hide AI's or a tool's work"
+        );
+        let child = |name: &str| {
+            ledger
+                .agents
+                .iter()
+                .find(|record| record.name.as_deref() == Some(name))
+                .unwrap()
+                .id
+                .clone()
+        };
+        assert_eq!(
+            started
+                .bot_work
+                .iter()
+                .map(|work| (work.thread, work.agent_id.clone(), work.parent.clone()))
+                .collect::<Vec<_>>(),
+            vec![(7, child("child-bot/fix"), origin.clone())],
+            "only the session under the thread is the thread's work, not the Conductor"
+        );
         let parent = |name: &str| {
             ledger
                 .agents

@@ -1103,6 +1103,20 @@ fn pull_in(
     Ok(render(pending, language, bundling))
 }
 
+/// The letters a Hide Bot thread's next turn reads (PRD Hide Bot 2 D-33,
+/// B16): every letter to the thread's identity awaiting intake, in the
+/// envelope a hook hands a pane agent, bundled per sender; the turn that
+/// read them confirms `ids` once it ended (`Command::Confirm`). A thread
+/// has no hook, so the kind's own prompt hook is not asked.
+pub(crate) fn thread_intake(ledger: &Ledger, thread: &Actor, language: InterfaceLanguage) -> Intake {
+    let pending: Vec<_> = ledger
+        .letters
+        .iter()
+        .filter(|letter| letter.recipient.same_identity(thread) && letter.awaiting_intake())
+        .collect();
+    render(pending, language, Bundling::PerSender)
+}
+
 /// How a handover gives a caller its letters: as one bundle per sender, or,
 /// for a `hide` older than bundles (a connected device whose kit is not yet
 /// this build's), as it did before them: oldest first, none folded, at most

@@ -22,6 +22,7 @@ pub(super) mod jobs;
 mod lists;
 mod named;
 mod opens;
+mod parent;
 mod record;
 mod seat;
 mod seats;
@@ -79,6 +80,9 @@ pub(super) struct Desk {
     /// What the catalog said of each agent when the bar was last composed.
     catalog: Vec<CatalogAgent>,
     threads: threads::Threads,
+    /// What each thread owes the sessions it started (`parent.rs`); never
+    /// stored.
+    parent: parent::Parent,
     seats: seats::Seats,
     /// The last turns that ended, as many as a mark of an agent's record
     /// may belong to in every seat ([`ENDED_TURNS`]), each by its tag, its
@@ -213,6 +217,9 @@ struct Turn {
     now: Option<crate::model::DeskStepKind>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
+    /// The letters of its sessions it read, confirmed once it ends done
+    /// (`parent.rs`).
+    letters: Vec<String>,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
@@ -1237,6 +1244,7 @@ impl Runtime {
         agent: AdapterId,
         message: Option<DeskQueuedMessage>,
         sent: Option<String>,
+        letters: Vec<String>,
     ) {
         let attachments = message
             .as_ref()
@@ -1318,6 +1326,7 @@ impl Runtime {
             lines: Default::default(),
             now: None,
             kind,
+            letters,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -1757,6 +1766,11 @@ impl Runtime {
         }
         if enabled != before.enabled {
             self.compose_agent_commands();
+            // A thread's sessions are its work only while Hide Bot runs:
+            // off, their questions are the operator's (PRD Hide Bot 2 D-35).
+            if !self.hide_started.bot_work.is_empty() {
+                self.refresh_agent_lineage();
+            }
             if enabled {
                 // Every adapter is installed now, not when it is chosen
                 // (D-80), and the sign-ins are read (D-81).
@@ -1869,6 +1883,11 @@ impl Runtime {
         };
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
+        // The letters it read are its thread's intake once it ended done
+        // (`parent.rs`).
+        if state == DeskReplyState::Done {
+            self.desk_confirm_letters(thread, turn.letters.clone());
+        }
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();
         }

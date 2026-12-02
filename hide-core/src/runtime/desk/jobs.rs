@@ -670,7 +670,7 @@ fn has_chips(item: &crate::model::DeskItem) -> bool {
 }
 
 /// A letter's first line, as its conversation line shows it.
-fn first_line(body: &str) -> String {
+pub(super) fn first_line(body: &str) -> String {
     const MAX: usize = 200;
     let line = body
         .lines()
@@ -1812,6 +1812,8 @@ impl Runtime {
             glance,
         );
         self.desk_take_thread_sessions(thread_sessions);
+        // What the sessions a thread keeps ask moves with the rows.
+        self.desk_note_session_asks();
         self.compose_desk_mentions();
         if letters_read {
             self.compose_desk();
