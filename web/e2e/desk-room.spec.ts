@@ -216,7 +216,7 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
     await screenshot(page, "desk-session-conversation");
     await expect(panel.locator("[data-desk-composer-input]")).toHaveValue("kept words");
     await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveCount(1);
-    await expect(panel.locator("[data-desk-attachment]")).toContainText("shot.png");
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveAttribute("data-desk-attachment-kind", "image");
 
     // ↗ is the way to the session's own tab, where the same chord toggles the pane's conversation in place.
     await page.locator("[data-desk-session-own-tab]").click();
