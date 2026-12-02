@@ -1288,12 +1288,13 @@ async fn handle(
     }
     match kind {
         "open" => {
-            let Some(key) = key_of(message).filter(|key| projection.find(key).is_some()) else {
+            let asked = key_of(message);
+            let Some(key) = asked.clone().filter(|key| projection.find(key).is_some()) else {
                 refusal_logged("scope.refused", Some(phone_id), "not_an_agent");
                 // The agent left the list but the Views its pane opened may
                 // still be open: the phone is told them once, so its 볼 것
                 // list and a read of one agree (`look_scope`).
-                if let Some(key) = key_of(message)
+                if let Some(key) = asked
                     && let Some(frame) = looks_step(mobile, &key, &mut None).await
                 {
                     let _ = frames.send(frame).await;
@@ -1620,11 +1621,10 @@ fn look_refused(message: &Value, state: &str) -> Value {
     })
 }
 
-/// Why a `look_*` request was turned away: the `state` its answer carries and
-/// the `reason` `scope.refused` records.
+/// Why a `look_*` request was turned away before the core is asked: the
+/// `reason` `scope.refused` records. Its answer is always `refused`.
 #[derive(Debug, Eq, PartialEq)]
 struct LookRefusal {
-    state: &'static str,
     reason: String,
 }
 
@@ -1642,16 +1642,13 @@ struct LookRefusal {
 fn look_scope(message: &Value) -> Result<(AgentKey, looks::Request<'_>), LookRefusal> {
     let request = looks::request(message).map_err(|error| match error {
         looks::Malformed::Beyond(field) => LookRefusal {
-            state: "refused",
             reason: format!("look_field:{field}"),
         },
         looks::Malformed::Invalid => LookRefusal {
-            state: "refused",
             reason: "look_request".to_owned(),
         },
     })?;
     let key = key_of(message).ok_or_else(|| LookRefusal {
-        state: "refused",
         reason: "look_request".to_owned(),
     })?;
     Ok((key, request))
@@ -1671,7 +1668,7 @@ async fn look_target(
         Ok(scope) => scope,
         Err(refusal) => {
             refusal_logged("scope.refused", Some(phone_id), &refusal.reason);
-            return Err(look_refused(message, refusal.state));
+            return Err(look_refused(message, "refused"));
         }
     };
     if mobile.still_admitted(phone_id).is_err() {
@@ -2914,7 +2911,6 @@ mod tests {
             assert_eq!(
                 refused(&ask(Some(field), "w1:p1")),
                 Some(LookRefusal {
-                    state: "refused",
                     reason: format!("look_field:{field}")
                 })
             );
@@ -2934,7 +2930,6 @@ mod tests {
         assert_eq!(
             refused(&no_pane),
             Some(LookRefusal {
-                state: "refused",
                 reason: "look_request".to_owned()
             })
         );

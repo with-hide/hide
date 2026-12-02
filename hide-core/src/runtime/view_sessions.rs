@@ -434,13 +434,23 @@ impl Runtime {
         };
         // The phone has no tool's cell, where the Views an agent a tool
         // keeps opened are listed, so none of them reach it (PRD
-        // hide-external-control D-52).
+        // hide-external-control D-52). The phone reads a pane whose agent
+        // left the list too, so once the row is gone the tool's record of
+        // the work it started there decides, which outlives its agent
+        // (D-36), with the tool's connection as it stands now.
         let device = crate::address::pane_device(pane_id).unwrap_or(self.node.as_str());
-        if self
-            .machine_agents(device)
-            .iter()
-            .any(|agent| agent.pane_id == pane_id && crate::agent_state::tool_keeps(agent))
-        {
+        let tool_keeps =
+            match self
+                .machine_agents(device)
+                .iter()
+                .find(|agent| agent.pane_id == pane_id)
+            {
+                Some(agent) => crate::agent_state::tool_keeps(agent),
+                None => self.hide_started.tool_work.iter().any(|work| {
+                    work.pane_id == pane_id && self.access_keeps_work(&work.connection)
+                }),
+            };
+        if tool_keeps {
             return crate::model::LookViews::default();
         }
         let mut found: Vec<(WorkspaceKey, &Display)> = Vec::new();

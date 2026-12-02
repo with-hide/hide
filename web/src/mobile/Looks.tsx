@@ -184,13 +184,15 @@ export function LookViewer({ row, content, refreshing }: { row: LookRow; content
     case "refused": {
       // Why it cannot be read, and no retry: reading it again would only fail again.
       const { Icon, title, reason } = FILE_REASON[content.state];
+      // Updating the computer helps only an older Hide's refusal; this build's own has no line to add.
+      const why = content.state === "refused" && !content.update ? null : reason;
       return (
         <Centered state={content.state}>
           <Icon aria-hidden="true" className="size-(--size-icon-lg) text-muted-foreground" />
           <p role="status" className="text-title text-foreground">
             {t(title)}
           </p>
-          <p className="text-body text-muted-foreground">{t(reason)}</p>
+          {why ? <p className="text-body text-muted-foreground">{t(why)}</p> : null}
         </Centered>
       );
     }

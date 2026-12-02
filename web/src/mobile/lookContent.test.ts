@@ -89,8 +89,10 @@ describe("the states that are not content", () => {
     for (const state of ["other", "too_large", "closed", "device_unreachable", "not_found", "outside_roots", "grant_expired", "file_replaced", "no_window"] as const) expect(resultContent(state, undefined)).toEqual({ state });
     // A state a newer computer sends that this bundle does not know is a read that failed, as an older bundle shows the two above.
     expect(resultContent("a_later_reason" as LookResultState, undefined)).toEqual({ state: "failed" });
-    // A refusal, and an older computer's answer for an agent that left its list, is refused: why, with nothing to retry.
-    for (const state of ["refused", "gone"] as const) expect(resultContent(state, undefined)).toEqual({ state: "refused" });
+    // A refusal, and an older computer's answer for an agent that left its list, is refused: why, with nothing to retry; only the
+    // older computer's is one updating it can fix.
+    expect(resultContent("refused", undefined)).toEqual({ state: "refused", update: false });
+    expect(resultContent("gone", undefined)).toEqual({ state: "refused", update: true });
     // A read that was cut off or that the computer could not answer now is the one failed read, with 다시.
     for (const state of ["failed", "unavailable"] as const) expect(resultContent(state, undefined)).toEqual({ state: "failed" });
   });

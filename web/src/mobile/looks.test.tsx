@@ -253,14 +253,14 @@ it("says a View is not open any more, and a failed read starts over under a new 
   }
 });
 
-it("over 볼 것 and a View, an agent that left the list is said to have ended, quietly, its View still reads, and the terminal keeps its words", async () => {
+it("over 볼 것 and a View, an agent that left the list is said to be no longer listed, quietly, its View still reads, and the terminal keeps its words", async () => {
   const { container, serve, last, press, unmount } = await openLooks();
   try {
     // The agent ended: the list no longer holds it, while its Views stay open on the computer.
     await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
     const line = () => container.querySelector<HTMLElement>('[role="status"][data-phone-rows-state]');
-    expect(line()!.textContent).toBe("This agent has ended. Replies can't be sent.");
-    expect(line()!.dataset.phoneAgentEnded).toBe("true");
+    expect(line()!.textContent).toBe("This agent is no longer in the list. Replies can't be sent.");
+    expect(line()!.dataset.phoneAgentUnlisted).toBe("true");
     expect(line()!.className).toContain("text-muted-foreground");
 
     await press('[data-phone-look="v1"]');
@@ -270,7 +270,7 @@ it("over 볼 것 and a View, an agent that left the list is said to have ended, 
     await serve({ type: "look_chunk", request_id, seq: 0, data: base64(text) });
     await serve({ type: "look_end", request_id, view_id: "v1" });
     expect(container.querySelector('[data-phone-look-state="text"]')!.textContent).toContain(text);
-    expect(line()!.textContent).toBe("This agent has ended. Replies can't be sent.");
+    expect(line()!.textContent).toBe("This agent is no longer in the list. Replies can't be sent.");
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(true);
 
     // The terminal says what became of the terminal.
@@ -279,21 +279,21 @@ it("over 볼 것 and a View, an agent that left the list is said to have ended, 
     await act(async () => container.querySelector('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
     expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
     expect(line()!.textContent).toBe("This pane is no longer open.");
-    expect(line()!.dataset.phoneAgentEnded).toBeUndefined();
+    expect(line()!.dataset.phoneAgentUnlisted).toBeUndefined();
   } finally {
     await unmount();
   }
 });
 
-it("says a computer that turned a read away should be updated, with nothing to retry, for its refusal and an older one's gone agent", async () => {
+it("says a computer turned a read away with nothing to retry, and that updating it helps only an older one's gone agent", async () => {
   const { container, serve, last, press, socket, unmount } = await openLooks();
   try {
-    for (const state of ["refused", "gone"] as const) {
+    for (const [state, update] of [["gone", true], ["refused", false]] as const) {
       await press('[data-phone-look="v1"]');
       await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state });
       const body = container.querySelector('[data-phone-look-state="refused"]')!;
-      expect(body.querySelector('[role="status"]')!.textContent).toBe("This computer won't open it here");
-      expect(body.textContent).toContain("Update Hide on the computer to open it on the phone");
+      expect(body.querySelector('[role="status"]')!.textContent).toBe("This computer won't open it on the phone");
+      expect(body.textContent!.includes("Update Hide on the computer to open it on the phone")).toBe(update);
       expect(container.querySelector("[data-phone-look-retry]")).toBeNull();
       await press('[data-phone-back="looks"]');
     }

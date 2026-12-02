@@ -47,7 +47,7 @@ import {
   inputFailure,
   noticeText,
   rowsProblem,
-  AGENT_ENDED,
+  AGENT_UNLISTED,
   type Conversation,
   type ConversationMessage,
   type PhoneAsk,
@@ -117,12 +117,12 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const gone = rows?.state === "gone" || (groups !== null && !agent);
   // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place and nothing can be sent.
   const sleep = agent?.sleep ?? null;
-  // The terminal says what became of the terminal; over the conversation, 볼 것 and a View, a gone agent is an agent that ended,
-  // said quietly, since the Views it opened can still be read (B28).
+  // The terminal says what became of the terminal; over the conversation, 볼 것 and a View, a gone agent is one no longer in the
+  // list, said quietly, since the Views it opened can still be read (B28).
   const onTerminal = tab !== "looks" && !showsConversation;
   const rowsNote = onTerminal && rows ? rowsProblem(rows.state) : null;
-  const ended = gone && !onTerminal;
-  const note = rowsNote ?? (ended ? AGENT_ENDED : gone && !rows ? rowsProblem("gone") : null);
+  const unlisted = gone && !onTerminal;
+  const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
   const offline = unreachable && !connected;
   return (
     <main className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
@@ -173,9 +173,9 @@ export function Detail({ onBack }: { onBack: () => void }) {
       {note ? (
         <p
           role="status"
-          className={cn("shrink-0 px-lg py-sm text-subhead", ended ? "text-muted-foreground" : "text-warning")}
+          className={cn("shrink-0 px-lg py-sm text-subhead", unlisted ? "text-muted-foreground" : "text-warning")}
           data-phone-rows-state={rowsNote ? rows?.state : "gone"}
-          data-phone-agent-ended={ended ? "true" : undefined}
+          data-phone-agent-unlisted={unlisted ? "true" : undefined}
         >
           {noticeText(t, note)}
         </p>

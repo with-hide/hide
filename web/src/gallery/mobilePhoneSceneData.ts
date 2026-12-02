@@ -231,7 +231,7 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
   "phone-look-failed": { id: "v1", content: { state: "failed" } },
   "phone-look-closed": { id: "v1", content: { state: "closed" } },
   // An older computer turned the read away: why, and what to do about it, with no retry.
-  "phone-look-refused": { id: "v1", content: { state: "refused" } },
+  "phone-look-refused": { id: "v1", content: { state: "refused", update: true } },
   // The agent ended and left the list while its View stays open: the View reads, under the quiet line that it ended.
   "phone-look-ended": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },

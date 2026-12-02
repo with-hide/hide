@@ -35,9 +35,10 @@ export type LookContent =
   | { state: "grant_expired" }
   | { state: "file_replaced" }
   | { state: "no_window" }
-  /** The computer turned the read away and asking again cannot change that: an older Hide there reads only the Views of an agent
-   * still in its list, so its reason is to update Hide on that computer (no retry). */
-  | { state: "refused" }
+  /** The computer turned the read away and asking again cannot change that (no retry). `update`: an older Hide there reads only
+   * the Views of an agent still in its list (`gone`), so its reason is to update Hide on that computer; this build's own refusal
+   * (a phone no longer let in, a request it cannot take) has no such reason. */
+  | { state: "refused"; update: boolean }
   /** A read that was cut off or that the computer could not answer now: the one state with a retry (B23). */
   | { state: "failed" };
 
@@ -64,8 +65,9 @@ export function resultContent(state: LookResultState, url: string | undefined, r
     case "no_window":
       return { state };
     case "refused":
+      return { state: "refused", update: false };
     case "gone":
-      return { state: "refused" };
+      return { state: "refused", update: true };
     default:
       return { state: "failed" };
   }

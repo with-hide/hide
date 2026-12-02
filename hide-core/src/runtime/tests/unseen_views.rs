@@ -688,6 +688,16 @@ fn a_view_a_tools_agent_opened_is_the_eye_on_its_row_in_the_tools_cell_only() {
     );
     let phone = guard.phone_looks("recipient");
     assert!(phone.views.is_empty() && phone.omitted == 0);
+    // The tool's agent ends and its row leaves while the pane lives: its
+    // work stays the tool's, so its Views still do not reach the phone.
+    guard.hide_started.tool_work[0].ended = true;
+    guard
+        .snapshot
+        .navigator
+        .agents
+        .retain(|agent| agent.pane_id != "recipient");
+    let phone = guard.phone_looks("recipient");
+    assert!(phone.views.is_empty() && phone.omitted == 0);
 }
 
 /// PRD hide-external-control D-55 (operator decision, session based): a View

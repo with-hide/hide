@@ -1000,7 +1000,9 @@ test("the phone's mission page ends each step in the desktop's line to the missi
   }
 });
 
-test("a View still open after its agent ended reads on the phone under the line that the agent ended", async ({ browser, page }) => {
+// Only this flow has a real agent open a View, end while its pane lives, and the phone read that View through hided: the scope
+// is hided's, the list the core's and the line the phone's, so no lower layer sees them together.
+test("a View still open after its agent ended reads on the phone, under the line that the agent is no longer listed", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
   fs.writeFileSync(path.join(fixture.root, "fixture", "metrics.html"), "<!doctype html><title>Metrics</title><h1 id=\"heading\">Usage metrics</h1>\n");
@@ -1022,6 +1024,8 @@ test("a View still open after its agent ended reads on the phone under the line 
     const context = await phoneContext(browser);
     contexts.push(context);
     const phone = await context.newPage();
+    const frames: string[] = [];
+    phone.on("websocket", (socket) => socket.on("framereceived", (frame) => frames.push(String(frame.payload))));
     await phone.goto(await shownPairingUrl(page, live));
     await phone.locator('[data-phone-pair="true"]').tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
@@ -1033,16 +1037,25 @@ test("a View still open after its agent ended reads on the phone under the line 
     // The agent ends and leaves the list; its pane and the View it opened stay open on the computer.
     await withControl(live, (control) => sendKeys(control, pane!, "\x03"));
     await withControl(live, (control) => control.until((rest) => (agentIn(rest, pane!) ? undefined : true), "the agent leaving the list", 20_000));
-    const ended = phone.locator("[data-phone-agent-ended]");
-    await expect(ended).toHaveText("This agent has ended. Replies can't be sent.");
+    const line = phone.locator("[data-phone-agent-unlisted]");
+    await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
     await expect(phone.locator('[data-phone-reply="true"]')).toBeDisabled();
 
     // The View still reads, by what the pane opened, with no refusal and no 다시.
     await phone.locator("[data-phone-look]").first().tap();
     await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the View's read crosses hided and the phone's sandboxed frame
-    await expect(ended).toHaveText("This agent has ended. Replies can't be sent.");
+    await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
     await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);
     await screenshot(phone, "mobile-phone-look-after-agent-ended");
+
+    // Reconnected, the phone opens the detail again; hided refuses it as gone and tells it the pane's Views once, so the list it
+    // shows is the computer's and a read of it still works.
+    await phone.locator('[data-phone-back="looks"]').tap();
+    frames.length = 0;
+    daemon = await live.restart();
+    await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects to the restarted hided and opens its detail again
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the reconnect
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();
