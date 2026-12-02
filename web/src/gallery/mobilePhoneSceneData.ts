@@ -5,7 +5,7 @@
 import { ADD_HINTS_KEY } from "../mobile/addHint";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
-import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession } from "../mobile/protocol";
+import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate } from "../mobile/protocol";
 import type { Presence } from "../mobile/presence";
 import type { Detail } from "../mobile/store";
 
@@ -233,6 +233,28 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },
   "phone-look-loading": { id: "v2", content: { state: "loading" } },
 };
+
+/**
+ * A conversation the phone draws with the desktop's parts, in the scene's language: the agent's words led by ●, a run's
+ * gray line and a background failure, so each leading mark's place on its first line can be looked at and measured.
+ */
+export function phoneConversationDetail(language: string): Detail {
+  const at = Date.now() - 4 * MINUTE;
+  const ko = language === "ko";
+  const meta = (offset: number) => ({ hide: { at_ms: at + offset } });
+  const words = (id: number, text: string, offset: number, who: "agent_message_chunk" | "user_message_chunk" = "agent_message_chunk") => ({ id, update: { sessionUpdate: who, content: { type: "text", text }, messageId: `m${id}`, _meta: meta(offset) } });
+  const call = (id: number, toolCallId: string, kind: string, title: string) => ({ id, update: { sessionUpdate: "tool_call", toolCallId, kind, title, status: "completed", _meta: meta(id * 1000) } });
+  const updates = [
+    words(1, ko ? "로그인 버그 고쳐줘" : "Fix the login bug", 0, "user_message_chunk"),
+    words(2, ko ? "원인을 찾았어요. 세션 만료 시간을 잘못 읽고 있었어요." : "Found it. The session expiry was read in the wrong unit.", 2000),
+    call(3, "c1", "execute", "pnpm test auth"),
+    call(4, "c2", "read", "Read web/src/auth.ts"),
+    call(5, "c3", "edit", "Edit web/src/auth.ts"),
+    words(6, ko ? "고쳤고 테스트도 통과했어요. PR을 열게요." : "Fixed, and the tests pass. Opening the PR now.", 9000),
+  ] as PhoneThreadUpdate[];
+  const base = phoneLookDetail("phone-looks");
+  return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
+}
 
 /** The detail of a stopped turn whose words went back to the terminal's input, after a send refused for them: the strip over the box (words-back option D). */
 export function phoneLeftoverDetail(): Detail {

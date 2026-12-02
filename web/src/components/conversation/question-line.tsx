@@ -5,6 +5,7 @@
 import { CornerDownRightIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import type { QuestionLine } from "./rows";
+import { LeadMark } from "./lead-mark";
 import { ToolMarkIcon } from "./tool-lines";
 
 /** Each question in a gray line under its mark, and its answer under it: the operator's words, else that it waits or was not answered. */
@@ -15,12 +16,12 @@ export function QuestionLineView({ line }: { line: QuestionLine }) {
     <div className="flex min-w-0 flex-col gap-xs text-body" data-conversation-question={line.status}>
       {line.questions.map((question, at) => (
         <div key={at} className="flex min-w-0 flex-col gap-xxs">
-          <p className="flex min-w-0 items-start gap-xs text-muted-foreground">
-            <span className="flex h-lh shrink-0 items-center"><ToolMarkIcon mark="question" /></span>
+          <p className="flex min-w-0 items-baseline gap-xs text-muted-foreground">
+            <LeadMark><ToolMarkIcon mark="question" /></LeadMark>
             <span className="min-w-0 whitespace-pre-wrap break-keep text-subtle-foreground [overflow-wrap:anywhere]">{question.text}</span>
           </p>
-          <p className="flex min-w-0 items-start gap-xs pl-(--size-icon-sm) ml-xs" data-question-answer={question.answer === null ? "none" : "answered"}>
-            <span className="flex h-lh shrink-0 items-center"><CornerDownRightIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></span>
+          <p className="flex min-w-0 items-baseline gap-xs pl-(--size-icon-sm) ml-xs" data-question-answer={question.answer === null ? "none" : "answered"}>
+            <LeadMark><CornerDownRightIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></LeadMark>
             {question.answer !== null ? (
               <span className="min-w-0 whitespace-pre-wrap break-keep text-foreground [overflow-wrap:anywhere]">{question.answer}</span>
             ) : (
