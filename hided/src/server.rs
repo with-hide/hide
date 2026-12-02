@@ -6774,8 +6774,10 @@ mod tests {
 
     /// Desk is judged at the command boundary as a bot of the whole Hide is:
     /// it reads, and what is the operator's alone or means an agent in a pane
-    /// is refused with the table's codes. A capability that is no bot's or
-    /// Desk's has no mode and is judged by the core.
+    /// is refused with the table's codes. A spawn under a parent passes, since
+    /// a seat's thread is the parent of the sessions it starts (Hide Bot 2
+    /// D-33), where a bot of the whole Hide is refused it. A capability that
+    /// is no bot's or Desk's has no mode and is judged by the core.
     #[test]
     fn desk_is_judged_at_the_command_boundary_as_a_bot_of_the_whole_hide() {
         use super::{ScopedRequest, admit_command};
@@ -6826,6 +6828,36 @@ mod tests {
         assert_eq!(
             admit_command(&desk, &memory).unwrap_err().0,
             "access_needs_agent"
+        );
+        let under = ScopedRequest::Delivery(
+            Box::new(hide_core::delivery::Command::Agents {
+                command: hide_core::coordination::Command::Spawn {
+                    mission: None,
+                    plan_node: None,
+                    plan: None,
+                    pick: None,
+                    brief: None,
+                    parent: Some(hide_core::coordination::HERE.into()),
+                    machine: None,
+                    name: "fix".into(),
+                    intent: "fix".into(),
+                    kind: "claude".into(),
+                    repo: Some("/srv/repo".into()),
+                    branch: Some("topic".into()),
+                    path: None,
+                    args: Vec::new(),
+                    launch: Default::default(),
+                    task: None,
+                    beside: false,
+                    profile: None,
+                },
+            }),
+            None,
+        );
+        assert_eq!(admit_command(&desk, &under), Ok(()));
+        assert_eq!(
+            hide_core::access::admit(hide_core::access::Mode::All, under.access_need()),
+            Err(hide_core::access::SPAWN_PARENT)
         );
     }
 
