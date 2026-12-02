@@ -3319,7 +3319,7 @@ pub const COMMANDS: &[Spec] = &[
         options: &[clearing("--clear", &["name"]), switch("--json")],
         rest: None,
         answers: &[],
-        refusals: &["name_too_long", "name_invalid"],
+        refusals: &["name_too_long", "name_invalid", "names_full"],
     },
     spec(
         &["thread", "list"],

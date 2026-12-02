@@ -113,8 +113,8 @@ impl SessionCommand {
                     && events.is_none_or(|n| (1..=READ_EVENTS_MAX).contains(&n))
             }
             // The name is judged where it is kept (`session_names::typed`),
-            // so its refusal names what is wrong with it.
-            Self::Rename { id, name } => valid_id(id) && name.len() <= 4 * 1024,
+            // so its refusal names what is wrong with it, a long one too.
+            Self::Rename { id, .. } => valid_id(id),
         }
     }
 
@@ -293,6 +293,10 @@ fn answer(
                     "session_name_invalid" => no(
                         "name_invalid",
                         "Give the name on one line, or --clear to go back to the automatic name",
+                    ),
+                    "session_names_full" => no(
+                        "names_full",
+                        "Clear the name of a session you no longer use (hide session rename <session> --clear), then retry",
                     ),
                     "core_unavailable" => core_gone(),
                     _ => no(
@@ -1557,6 +1561,7 @@ mod tests {
         );
         let refused = |id: &str, name: &str| rename(id, name).unwrap_err().0;
         assert_eq!(refused("s-app", &"가".repeat(81)), "name_too_long");
+        assert_eq!(refused("s-app", &"가".repeat(5_000)), "name_too_long");
         assert_eq!(refused("s-app", "한 줄\n두 줄"), "name_invalid");
         assert_eq!(refused("s-lib", "이름"), "other_project");
         assert_eq!(host.renamed.borrow().len(), 2);

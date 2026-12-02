@@ -9,7 +9,7 @@ use serde_json::json;
 use super::Runtime;
 use crate::links::ledger::{LedgerAnswer, LedgerCall, LedgerUpdate, SessionIdentity};
 use crate::model::SessionRenameSnapshot;
-use crate::session_names::{HideName, Load, typed};
+use crate::session_names::{HideName, Load, RESTORE_RETRY_MS, typed};
 use crate::sidebar::SessionSnapshotPayload;
 
 /// `session_rename`: a person named a row's session, or cleared its name
@@ -23,7 +23,8 @@ pub(super) struct SessionRenamePayload {
 }
 
 impl Runtime {
-    /// Reads the saved names once the link worker is there.
+    /// Reads the saved names once the link worker is there, and again after
+    /// a failed read (`lay_session_names`).
     pub(super) fn restore_session_names(&mut self) {
         if self.session_names.load != Load::Idle {
             return;
@@ -38,11 +39,22 @@ impl Runtime {
             |runtime, answer| runtime.ingest_session_names(answer),
         );
         if let Err(code) = spawned {
-            self.session_names.load = Load::Idle;
-            crate::diagnostic!(
-                json!({"component":"session_names","kind":"names.restore_failed","code":code})
-            );
+            self.restore_failed(Some(code));
         }
+    }
+
+    /// A read of the saved names that failed is tried again by the first
+    /// publish after [`RESTORE_RETRY_MS`]; until then the rows show only the
+    /// names given since the start.
+    fn restore_failed(&mut self, code: Option<String>) {
+        self.session_names.load = Load::Idle;
+        self.session_names.retry_at_ms = super::memory::now_ms() + RESTORE_RETRY_MS;
+        crate::diagnostic!(json!({
+            "component": "session_names",
+            "kind": "names.restore_failed",
+            "code": code,
+            "retry_in_ms": RESTORE_RETRY_MS,
+        }));
     }
 
     pub(super) fn ingest_session_names(&mut self, answer: Result<LedgerAnswer, String>) -> bool {
@@ -62,12 +74,7 @@ impl Runtime {
                 false
             }
             Ok(_) | Err(_) => {
-                self.session_names.load = Load::Idle;
-                crate::diagnostic!(json!({
-                    "component": "session_names",
-                    "kind": "names.restore_failed",
-                    "code": answer.err(),
-                }));
+                self.restore_failed(answer.err());
                 false
             }
         }
@@ -131,9 +138,17 @@ impl Runtime {
             .ok_or("session_unknown")?;
         let name = name.map(|name| HideName { name, over });
         let client = self.links_work.client.clone().ok_or("links_unavailable")?;
-        // Saved first, so a name the link worker cannot take is refused
-        // rather than shown until the next start; a retry of the same name
-        // saves it again and converges.
+        let drawn = self.drawn_sessions();
+        let spare = match name {
+            Some(_) => self
+                .session_names
+                .room(&session, |held| drawn.contains(held))?,
+            None => None,
+        };
+        // Handed to the link worker first, so a name its mailbox cannot take
+        // is refused rather than shown until the next start; a write that
+        // fails in the worker after this is in its log, and a retry of the
+        // same name writes it again and converges.
         client
             .ledger(LedgerUpdate::Name {
                 session: session.clone(),
@@ -149,23 +164,26 @@ impl Runtime {
                 }));
                 "name_not_saved"
             })?;
-        let node = self.node.to_string();
-        let rows: std::collections::HashSet<(String, String)> = self
-            .agent_rows()
-            .filter_map(|row| {
-                let device = if row.device_id.0.is_empty() {
-                    node.clone()
-                } else {
-                    row.device_id.0.clone()
-                };
-                Some((device, row.session_id.clone()?))
-            })
-            .collect();
+        if let Some(spare) = &spare {
+            // The ledger lets go of the same name, so the two keep the same
+            // names; if this write is not taken, the next start's read, the
+            // newest sessions' first, leaves the oldest out too.
+            let cleared = client.ledger(LedgerUpdate::Name {
+                session: spare.clone(),
+                name: None,
+            });
+            crate::diagnostic!(json!({
+                "component": "session_names",
+                "kind": "names.let_go",
+                "device_id": spare.device_id,
+                "session_id": spare.session_id,
+                "limit": crate::session_names::NAME_LIMIT,
+                "code": cleared.err(),
+            }));
+        }
         let moved = self
             .session_names
-            .set(session.clone(), name.clone(), |held| {
-                rows.contains(&(held.device_id.clone(), held.session_id.clone()))
-            });
+            .set(session.clone(), name.clone(), spare.as_ref());
         crate::diagnostic!(json!({
             "component": "session_names",
             "kind": if name.is_some() { "name.given" } else { "name.cleared" },
@@ -176,6 +194,24 @@ impl Runtime {
             self.read_machine_again(&session.device_id);
         }
         Ok(name)
+    }
+
+    /// The sessions the rows draw now, as the ledger names them.
+    fn drawn_sessions(&self) -> std::collections::HashSet<SessionIdentity> {
+        let node = self.node.to_string();
+        self.agent_rows()
+            .filter_map(|row| {
+                Some(self.session_key(&SessionIdentity {
+                    device_id: if row.device_id.0.is_empty() {
+                        node.clone()
+                    } else {
+                        row.device_id.0.clone()
+                    },
+                    agent: row.agent_kind.clone(),
+                    session_id: row.session_id.clone()?,
+                }))
+            })
+            .collect()
     }
 
     /// The shell's rename, answered on `status.session_rename`.
@@ -198,8 +234,18 @@ impl Runtime {
     }
 
     /// Lays each row's Hide name on `payload`, the rows of `device`, after
-    /// its label overlay proved their sessions.
-    pub(super) fn lay_session_names(&self, device: &str, payload: &mut SessionSnapshotPayload) {
+    /// its label overlay proved their sessions: one map lookup per agent row
+    /// while a name is held, nothing otherwise. A read of the saved names
+    /// that failed is tried again here once its wait has passed.
+    pub(super) fn lay_session_names(&mut self, device: &str, payload: &mut SessionSnapshotPayload) {
+        if self.session_names.load == Load::Idle
+            && super::memory::now_ms() >= self.session_names.retry_at_ms
+        {
+            self.restore_session_names();
+        }
+        if self.session_names.is_empty() {
+            return;
+        }
         for agent in &mut payload.agents {
             agent.hide_name = crate::sidebar::row_session_id(agent).and_then(|session_id| {
                 let kind = agent.agent.as_deref().unwrap_or_default();
@@ -214,9 +260,12 @@ impl Runtime {
         }
     }
 
-    /// Forgets the names of sessions retention removed.
+    /// Forgets the names of sessions retention removed, and has each
+    /// machine whose rows drew one publish again.
     pub(super) fn drop_pruned_names(&mut self, sessions: &[SessionIdentity]) {
-        self.session_names.drop_pruned(sessions);
+        for machine in self.session_names.drop_pruned(sessions) {
+            self.read_machine_again(&machine);
+        }
     }
 
     /// Asks this machine's coordinator and every connected device's to

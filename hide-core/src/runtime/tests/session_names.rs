@@ -173,8 +173,8 @@ fn a_session_no_row_or_ledger_knows_is_refused_and_a_bad_name_too() {
         Err("session_name_invalid")
     );
     assert!(saved_names(&client).is_empty());
-    // A name the link worker cannot take is refused, not shown until the
-    // next start.
+    // A name the link worker's mailbox cannot take is refused, not shown
+    // until the next start.
     runtime.links_work.client = Some(LinkClient::full_mailbox_for_test());
     rename(&mut runtime, "r2", "저장 못 할 이름");
     assert_eq!(

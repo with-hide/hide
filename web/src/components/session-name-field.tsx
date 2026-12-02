@@ -12,9 +12,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
  * an agent pane's head, opened by that place's `Rename…`
  * (docs/ui-behavior/sidebar.md, agent-panes.md): Enter saves the one name
  * every screen calls the session by, an empty name goes back to the automatic
- * one, and Escape or leaving the field keeps the name as it was. A refusal
- * keeps the typed words with the line a tab's rename shows, and Enter tries
- * again.
+ * one, and Enter on the name it opened with, Escape or leaving the field
+ * keeps the name as it was. A refusal keeps the typed words with the line a
+ * tab's rename shows, and Enter tries again.
  */
 export function SessionNameField({
   session,
@@ -79,6 +79,11 @@ export function SessionNameField({
             }
             if (event.key === "Enter" && !sent.current) {
               event.preventDefault();
+              // The name it opened with is not one a person gave: sending it would fix an automatic title or a goal as the name.
+              if (value.trim() === name.trim()) {
+                onDone();
+                return;
+              }
               sent.current = true;
               const id = crypto.randomUUID();
               setRequestId(id);

@@ -81,3 +81,16 @@ it("leaves the name as it was on Escape", async () => {
     await view.unmount();
   }
 });
+
+it("closes without a rename on Enter when the name is the one it opened with", async () => {
+  const onDone = vi.fn();
+  const view = await field(onDone);
+  try {
+    await view.type(" 자동 제목 ");
+    await view.press("Enter");
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(view.events).toEqual([]);
+  } finally {
+    await view.unmount();
+  }
+});

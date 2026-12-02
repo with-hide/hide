@@ -12319,7 +12319,8 @@
             ],
             "refusals": [
                 "name_too_long",
-                "name_invalid"
+                "name_invalid",
+                "names_full"
             ],
             "repeats_at_most": null,
             "rest": null
