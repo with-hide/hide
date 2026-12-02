@@ -31,7 +31,7 @@ const PLAN = {
     { key: "cause", title: "재시도 잠금 원인 찾기", kind: "research", criteria: ["원인을 한 줄로 적는다"] },
     { key: "check", title: "합친 변경 검증", kind: "general", preset: "verify", criteria: ["일곱 항목을 돌린다"] },
     // A worker's model, the Conductor's steps and a reviewer: the card's worker row, steps bar and satellite, on both screens.
-    { key: "tidy", title: "사이트 문구 정리", kind: "general", criteria: ["세 곳을 고친다"], worker: { agent: "claude", model: "sonnet" }, steps: ["문구 모으기", "고치기"], checks: [{ as: "review", by: [{ agent: "codex" }] }] },
+    { key: "tidy", title: "사이트 문구 정리", kind: "general", criteria: ["세 곳을 고친다"], worker: { agent: "claude", model: "sonnet" }, steps: ["문구 모으기", "고치기"], checks: [{ as: "review", by: [{ agent: "claude", model: "opus" }] }] },
     // A deploy node asks before it starts, the preset's own gate since the plan names none (B3).
     { key: "ship", title: "1.2.8 배포", kind: "general", preset: "deploy", criteria: ["다운로드가 된다"], depends_on: ["cause"] },
     { key: "wait", title: "로그인 수정 기다림", kind: "external", external: { pr: 77 } },
@@ -131,7 +131,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     await expect(phoneTidy.locator("[data-run-planned]")).toBeVisible();
     await expect(phoneTidy.locator('[data-node-steps="plan"] [data-node-steps-waiting]')).toHaveText("2 planned steps · Not started");
     await expect(phoneTidy.locator("[data-node-satellite]")).toHaveAttribute("data-checker-state", "waiting");
-    await expect(phoneTidy.locator('[data-node-satellite="codex"]')).toHaveAttribute("aria-disabled", "true");
+    await expect(phoneTidy.locator('[data-node-satellite="claude"]')).toHaveAttribute("aria-disabled", "true");
     await expect(phone.locator('[data-mission-node="ship"] [data-node-gate="open"]')).toHaveText("whether to deploy");
     const phoneWait = phone.locator('[data-mission-node="wait"]');
     await expect(phoneWait.locator("[data-node-wait-state]")).toHaveAttribute("data-node-wait-state", /^(waiting|unread)$/);

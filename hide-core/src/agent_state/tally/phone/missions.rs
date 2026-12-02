@@ -24,6 +24,12 @@ pub const MAX_OPEN: usize = 24;
 pub const MAX_CLOSED: usize = 24;
 /// The longest title or name kept, in characters.
 const TEXT_CHARS: usize = 200;
+/// The longest text of a step card's one row kept, in characters: a model,
+/// the step being worked and a finished step's result line, each drawn on one
+/// row that ends in an ellipsis long before. Shorter than a title so a
+/// mission of the most steps, each carrying all of them, still fits the
+/// frame whole, since an open mission is never cut.
+const CARD_CHARS: usize = 80;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct PhoneMissions {
@@ -885,7 +891,7 @@ fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>) -> Option<PhoneStep
         if !tones.is_empty() {
             let now = current
                 .and_then(|key| plan.steps.iter().find(|step| step.key == key))
-                .map(|step| cut(&step.title));
+                .map(|step| cut_to(&step.title, CARD_CHARS));
             return Some(PhoneSteps {
                 source: "worker",
                 tones,
@@ -1099,20 +1105,26 @@ fn phone_mission(
             let here = |machine: &str| machine == node;
             let worker_model = source.worker.as_ref().and_then(|worker| {
                 let model = worker.model.clone()?;
-                Some(names.shown(
-                    here(&mission.device_id),
-                    &worker.agent,
-                    worker.profile.as_deref(),
-                    model,
+                Some(cut_to(
+                    &names.shown(
+                        here(&mission.device_id),
+                        &worker.agent,
+                        worker.profile.as_deref(),
+                        model,
+                    ),
+                    CARD_CHARS,
                 ))
             });
             let launched = source.launched.map(|launch| PhoneLaunch {
                 model: launch.model.map(|model| {
-                    names.shown(
-                        here(source.machine.as_deref().unwrap_or(&mission.device_id)),
-                        &launch.agent,
-                        launch.profile.as_ref().map(|profile| profile.id.as_str()),
-                        model,
+                    cut_to(
+                        &names.shown(
+                            here(source.machine.as_deref().unwrap_or(&mission.device_id)),
+                            &launch.agent,
+                            launch.profile.as_ref().map(|profile| profile.id.as_str()),
+                            model,
+                        ),
+                        CARD_CHARS,
                     )
                 }),
                 agent: launch.agent,
@@ -1213,7 +1225,11 @@ fn phone_mission(
                     })
                     .flatten()
                     .collect(),
-                line: result.then_some(source.line).flatten().as_deref().map(cut),
+                line: result
+                    .then_some(source.line)
+                    .flatten()
+                    .as_deref()
+                    .map(|line| cut_to(line, CARD_CHARS)),
                 verdict: result.then_some(source.verdict).flatten(),
                 checks: result.then_some(source.checks).flatten(),
             }
@@ -1273,7 +1289,11 @@ fn phone_mission(
 }
 
 fn cut(text: &str) -> String {
-    text.chars().take(TEXT_CHARS).collect()
+    cut_to(text, TEXT_CHARS)
+}
+
+fn cut_to(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
 }
 
 /// A device's name by id, as the desktop's device list gives it.
@@ -2228,6 +2248,66 @@ mod tests {
                 .all(|mission| mission.nodes.len() == 64),
             "an open mission keeps every step"
         );
+    }
+
+    /// One open mission of the most steps, each carrying everything its card
+    /// draws at its longest (models, a plan of the most steps, the most
+    /// checkers, a result line), still reaches the phone whole: what a card
+    /// adds stays inside the relay message an open mission is never cut from.
+    #[test]
+    fn an_open_mission_whose_steps_carry_every_card_field_at_its_longest_fits_whole() {
+        let long = "가".repeat(TEXT_CHARS * 2);
+        let plan = json!({
+            "pane_id": "w1:p2", "review": "approved", "ask": null,
+            "progress": {"current": "s0", "next": "s1", "done": 0, "total": crate::dag::NODE_LIMIT, "finished": false},
+            "steps": (0..crate::dag::NODE_LIMIT)
+                .map(|at| json!({"key": format!("s{at}"), "title": long, "depends_on": [], "status": "planned"}))
+                .collect::<Vec<_>>(),
+        });
+        let checkers: Vec<Value> = (0..crate::mission_criteria::CHECKER_LIMIT)
+            .map(|_| json!({"worker": {"agent": "codex"}, "agent_id": "agent-7", "state": "pass", "pane_id": "w1:p2"}))
+            .collect();
+        let nodes = (0..crate::dag::NODE_LIMIT)
+            .map(|at| {
+                node(
+                    &format!("n{at}"),
+                    json!({
+                        "title": long, "pane_id": "w1:p2", "kind": "general", "status": "done",
+                        "launched": {"agent": "claude", "model": long},
+                        "worker": {"agent": "claude", "model": long},
+                        "started_at_unix_ms": 1_790_000_000_000_u64, "finished_at_unix_ms": 1_790_000_600_000_u64,
+                        "plan": plan, "line": long, "verdict": "fail", "checks": {"passed": 11, "total": 12},
+                        "criteria": [
+                            {"key": "review", "kind": "review", "state": "open", "checkers": checkers},
+                            {"key": "verify", "kind": "verify", "state": "open", "checkers": checkers},
+                        ],
+                    }),
+                )
+            })
+            .collect();
+        let projected = projected(&rest(vec![mission("m1", 10, "running", nodes)], json!({})));
+        assert_eq!(projected.omitted, 0);
+        let sent = &projected.items[0];
+        assert_eq!(sent.nodes.len(), crate::dag::NODE_LIMIT);
+        let card = &sent.nodes[0];
+        assert!(
+            card.step_bar
+                .as_ref()
+                .is_some_and(|bar| bar.tones.len() == crate::dag::NODE_LIMIT)
+        );
+        assert_eq!(
+            card.checkers.len(),
+            2 * crate::mission_criteria::CHECKER_LIMIT
+        );
+        let chars = |text: Option<&str>| text.map(|text| text.chars().count());
+        assert_eq!(chars(card.line.as_deref()), Some(CARD_CHARS));
+        assert_eq!(chars(card.worker_model.as_deref()), Some(CARD_CHARS));
+        assert_eq!(
+            chars(card.step_bar.as_ref().and_then(|bar| bar.now.as_deref())),
+            Some(CARD_CHARS)
+        );
+        let bytes = wire_len(sent);
+        assert!(bytes <= LIST_BUDGET, "{bytes} bytes");
     }
 
     #[test]
