@@ -57,20 +57,6 @@ export function ThreadClock({ at, className }: { at: number; className?: string 
   return <time className={cn("shrink-0 text-micro text-muted-foreground", className)} dateTime={new Date(at).toISOString()}>{formatDateTime(requireInterfaceLanguage(i18n.language), at, { hour: "2-digit", minute: "2-digit", hour12: false })}</time>;
 }
 
-/** A thread's state as its footer says it (D-11, B8): its mark and word, in its colour. */
-export function ThreadStateWord({ row, className }: { row: Pick<DeskThreadRow, "state" | "wait" | "calling">; className?: string }) {
-  const { t } = useInterfaceTranslation();
-  const look = THREAD_STATE[row.state];
-  // A question whose ask has left Needs You (read, and not one that stays until answered) keeps its hue a step dimmer (D-30).
-  const dim = row.state === "asking" && !row.calling;
-  return (
-    <span className={cn("inline-flex items-center gap-xs", look.tone, dim && "opacity-(--opacity-read-status)", className)} data-desk-thread-state={row.state} data-desk-thread-calling={row.state === "asking" ? String(row.calling) : undefined}>
-      <StatusMark mark={look.mark} read={row.state === "done" || row.state === "waiting"} />
-      {threadStateWord(row.state, row.wait, t)}
-    </span>
-  );
-}
-
 /** A row's counts after its state (B8): `답글 n · 세션 n`, a zero count left out. */
 function countsText(row: Pick<DeskThreadRow, "replies" | "sessions">, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
   const counts = [row.replies > 0 ? t("desk.list.replies", { count: row.replies }) : null, row.sessions > 0 ? t("desk.list.sessions", { count: row.sessions }) : null].filter(Boolean);
@@ -78,19 +64,26 @@ function countsText(row: Pick<DeskThreadRow, "replies" | "sessions">, t: ReturnT
 }
 
 /**
- * One post (Doop ThreadRoot, mockup U1): a press opens its thread at the right; `selected` is the thread open there
- * (the hover fill and the primary edge). A thread with a reply no window read has a dot at its left edge, the
- * warning's for a question, with its words bold; no row has a fill of its own. Reading its replies takes the dot
- * and the bold away always, even while an approval or a native question still waits in Needs You. The reply line is a type step under the words and muted, read or not, over the counts at caption
- * size; a question whose ask has left Needs You draws its `물음` a step dimmer, and no row dims as a whole: a done
- * thread is told only by having no state (D-11, D-30, B8, B10). A post still waiting
- * for a seat carries `취소`, which takes it back into the box (B24).
+ * One post (Doop ThreadRoot, mockups U1, V1 and row-final): a press opens its thread at the right; `selected` is the
+ * thread open there (the hover fill and the primary edge). Its first line is who wrote it and when, then the post, bold
+ * while a reply is unread. Its second line is a sidebar task row's (D-30): the core's status mark for its state (a
+ * filled `!` while its ask stands in Needs You, a hollow one once a read question left it, the turning ring, the dashed
+ * ring for a seat, the resting ring), the agent, then Hide AI's line about the last reply, one type step under the post
+ * and muted. Unread is the dot at the row's left edge alone, the warning's for a question, gone once the replies are
+ * read even while a card or a native question still waits; no row has a fill or dims as a whole. The last line is
+ * `답글 n · 세션 n`, a stopped thread's red `멈춤` before it, and `취소` on a post still waiting for a seat (B8, B10, B24).
  */
 export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; cancelFailed?: boolean; onOpen: () => void; onCancel?: () => void }) {
   const { t } = useInterfaceTranslation();
   const preview = previewText(row, jobs, t);
   const counts = countsText(row, t);
   const asking = row.unread && row.state === "asking";
+  const stopped = row.state === "stopped";
+  // The second line (D-30, as a sidebar task row): the state's mark, the agent, then the reply's line, or the state's
+  // word while there is no reply yet (`대기 중 · 2번째`); a done or stopped thread with no reply has none.
+  const line = preview
+    ? { kind: preview.summary ? "summary" : "line", text: preview.text }
+    : row.state === "done" || stopped ? null : { kind: "state", text: threadStateWord(row.state, row.wait, t) };
   const shownFiles = row.attachments.length;
   return (
     <div
@@ -113,15 +106,16 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
-        {preview ? (
-          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-muted-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>
+        {line ? (
+          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-muted-foreground" data-desk-thread-preview={line.kind}>
+            <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
             {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex shrink-0"><AgentMark kind={row.agent} className="size-(--size-tree-mark)" /></span> : <HideBotFace className="size-(--size-tree-mark)" />}
-            <span className="min-w-0 truncate">{preview.text}</span>
+            <span className="min-w-0 truncate">{line.text}</span>
           </p>
         ) : null}
-        {row.state !== "done" || counts || cancelFailed ? (
+        {stopped || counts || cancelFailed || (row.state === "waiting" && onCancel) ? (
           <div className="mt-sm flex min-w-0 items-center gap-md text-caption text-muted-foreground">
-            {row.state !== "done" ? <ThreadStateWord row={row} className="font-medium" /> : null}
+            {stopped ? <span className={cn("font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
             {counts ? <span data-desk-thread-replies={row.replies} data-desk-thread-sessions={row.sessions}>{counts}</span> : null}
             {row.state === "waiting" && onCancel ? (
               <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>

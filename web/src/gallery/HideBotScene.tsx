@@ -41,7 +41,7 @@ const noop = () => undefined;
 function row(number: number, now: number, text: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow {
   return {
     number, opener: { kind: "operator" }, at_unix_ms: now - (60 - number) * MINUTE, last_at_unix_ms: now - (60 - number) * MINUTE, agent: "claude",
-    title: text.split("\n")[0]!, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, calling: false, blocked: null, rev: 1,
+    title: text.split("\n")[0]!, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
     ...extra,
   };
 }
@@ -51,13 +51,13 @@ function rows(now: number): DeskThreadRow[] {
   const file = (name: string, bytes: number) => ({ name, bytes, path: `/state/desk-attachments/${name}` });
   return [
     row(41, now, "release 노트 초안 써 줘", { replies: 2, sessions: 1, preview: { kind: "text", text: "초안을 notes.md에 썼어요. **표현**만 한 번 봐 주세요." }, summary: "notes.md에 초안을 씀 · 표현 검토 부탁" }),
-    row(42, now, "mention 버튼 정리하고 PR까지 올려 줘", { replies: 3, sessions: 2, state: "working", preview: { kind: "job", job_id: "mention" } }),
-    row(43, now, "갤러리 캡처 라이트·다크로 비교해 줘", { replies: 4, sessions: 1, state: "asking", unread: true, calling: true, preview: { kind: "text", text: "다크 모드도 찍을까요, 라이트만 볼까요?" }, summary: "다크 모드도 찍을지 정해 주세요" }),
+    row(42, now, "mention 버튼 정리하고 PR까지 올려 줘", { replies: 3, sessions: 2, state: "working", mark: "going", preview: { kind: "job", job_id: "mention" } }),
+    row(43, now, "갤러리 캡처 라이트·다크로 비교해 줘", { replies: 4, sessions: 1, state: "asking", unread: true, mark: "turn", preview: { kind: "text", text: "다크 모드도 찍을까요, 라이트만 볼까요?" }, summary: "다크 모드도 찍을지 정해 주세요" }),
     row(44, now, "어제 머지된 PR 요약해 줘", { replies: 1, sessions: 0, unread: true, agent: "codex", preview: { kind: "text", text: "## 어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
-    row(45, now, "record-now 다시 돌려 봐", { agent: "codex", state: "thinking" }),
-    row(46, now, "reel 자막 타이밍 맞춰 줘", { state: "waiting", wait: 1 }),
+    row(45, now, "record-now 다시 돌려 봐", { agent: "codex", state: "thinking", mark: "going" }),
+    row(46, now, "reel 자막 타이밍 맞춰 줘", { state: "waiting", wait: 1, mark: "waiting" }),
     row(47, now, "이게 뭔지 읽어봐", { replies: 1, files: 4, attachments: [file("IMG_2041.jpg", 482_113), file("계약서.pdf", 96_420), file("notes.md", 1_204)], preview: { kind: "text", text: "부동산 담보대출 준비서류 안내표예요." }, summary: "담보대출 준비서류 안내표를 읽어 정리함" }),
-    row(48, now, "온보딩 문구 두 안 비교해 줘", { replies: 2, state: "asking", preview: { kind: "text", text: "A안과 B안 중 어느 쪽으로 갈까요?" }, summary: "A안과 B안 중 고르기" }),
+    row(48, now, "온보딩 문구 두 안 비교해 줘", { replies: 2, state: "asking", mark: "turn", mark_read: true, preview: { kind: "text", text: "A안과 B안 중 어느 쪽으로 갈까요?" }, summary: "A안과 B안 중 고르기" }),
   ];
 }
 
@@ -111,7 +111,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   const list = useMemo(() => {
     const drawn = rows(now);
     if (state !== "blocked") return drawn;
-    return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, blocked: "signed_out" as const } : one));
+    return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, mark: "quiet" as const, blocked: "signed_out" as const } : one));
   }, [now, state]);
   const asks: DeskThreadAsk[] = useMemo(() => [
     { id: "desk:43:22", thread: 43, title: "갤러리 캡처 라이트·다크로 비교해 줘", since_unix_ms: now - 4 * MINUTE, ask: { kind: "approval", card: "command" } },

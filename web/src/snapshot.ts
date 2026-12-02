@@ -3889,8 +3889,10 @@ export type DeskThreadRow = {
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
   unread: boolean;
-  /** While `asking`, its ask stands in Needs You now; its `물음` is full while this holds, dimmed after (D-30). */
-  calling: boolean;
+  /** Its state as the sidebar's status mark draws a task row's (D-30); unread is never in it. */
+  mark: RowMark;
+  /** A `turn` drawn hollow: its ask has left Needs You (a read question Hide AI read). */
+  mark_read: boolean;
   blocked: DeskThreadBlocked | null;
   rev: number;
 };

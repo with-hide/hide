@@ -3486,7 +3486,7 @@ mod tests {
             let section = runtime.snapshot.desk_threads.as_deref().unwrap();
             (
                 row.state,
-                row.calling,
+                (row.mark, row.mark_read),
                 row.summary,
                 section
                     .asks
@@ -3506,7 +3506,7 @@ mod tests {
             read(&mut runtime),
             (
                 crate::model::DeskThreadState::Asking,
-                true,
+                (crate::agent_state::RowMark::Turn, false),
                 summary.clone(),
                 vec![format!("desk:{thread}:{reply}")],
                 vec![thread]
@@ -3521,7 +3521,7 @@ mod tests {
             read(&mut runtime),
             (
                 crate::model::DeskThreadState::Asking,
-                false,
+                (crate::agent_state::RowMark::Turn, true),
                 summary.clone(),
                 vec![],
                 vec![]
@@ -3534,7 +3534,7 @@ mod tests {
             read(&mut runtime),
             (
                 crate::model::DeskThreadState::Thinking,
-                false,
+                (crate::agent_state::RowMark::Going, false),
                 summary.clone(),
                 vec![],
                 vec![]
@@ -3549,7 +3549,7 @@ mod tests {
             read(&mut runtime),
             (
                 crate::model::DeskThreadState::Thinking,
-                false,
+                (crate::agent_state::RowMark::Going, false),
                 summary,
                 vec![],
                 vec![]

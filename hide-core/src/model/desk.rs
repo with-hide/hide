@@ -1415,11 +1415,17 @@ pub struct DeskThreadRow {
     pub wait: Option<u32>,
     /// Hide Bot replied since the operator last read its replies.
     pub unread: bool,
-    /// While `asking`, its ask stands in Needs You now (D-30): a card that
-    /// waits, a session it started asking from there, or a question Hide AI
-    /// read that the operator has not read. Its `물음` is drawn full while
-    /// this holds and dimmed once the ask has left Needs You.
-    pub calling: bool,
+    /// Its state as the sidebar's status mark draws a task row's (D-30):
+    /// `turn` while it asks, `going` while it thinks or a session works,
+    /// `waiting` while it waits for a seat, `quiet` otherwise (stopped is
+    /// a word on its last line). Unread is never in the mark: the row's left
+    /// dot carries it.
+    pub mark: crate::agent_state::RowMark,
+    /// A `turn` drawn hollow: the ask has left Needs You (a question Hide AI
+    /// read, once the operator read it). A waiting card, or a session it
+    /// started asking from Needs You (a native question, an approval), stays
+    /// filled until answered, read or not.
+    pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.

@@ -6,16 +6,16 @@
 // and how many session tabs fit before `+n`.
 
 import type { MessageKey } from "./i18n/catalogs";
-import type { DeskThreadRow, DeskThreadsSection, DeskThreadState, RowMark } from "./snapshot";
+import type { DeskThreadRow, DeskThreadsSection, DeskThreadState } from "./snapshot";
 
-/** How a thread's state reads (D-11): its mark, its colour and its word; only `done` dims the row (B8). */
-export const THREAD_STATE: Record<DeskThreadState, { mark: RowMark; tone: string; word: MessageKey }> = {
-  asking: { mark: "turn", tone: "text-warning", word: "desk.threadState.asking" },
-  thinking: { mark: "going", tone: "text-agent-working", word: "desk.threadState.thinking" },
-  waiting: { mark: "quiet", tone: "text-muted-foreground", word: "desk.threadState.waiting" },
-  stopped: { mark: "quiet", tone: "text-destructive", word: "desk.threadState.stopped" },
-  working: { mark: "going", tone: "text-agent-working", word: "desk.threadState.working" },
-  done: { mark: "quiet", tone: "text-muted-foreground", word: "desk.threadState.done" },
+/** How a thread's state reads in words (D-11): its colour and its word; its mark is the core's (`DeskThreadRow.mark`). */
+export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: MessageKey }> = {
+  asking: { tone: "text-warning", word: "desk.threadState.asking" },
+  thinking: { tone: "text-agent-working", word: "desk.threadState.thinking" },
+  waiting: { tone: "text-muted-foreground", word: "desk.threadState.waiting" },
+  stopped: { tone: "text-destructive", word: "desk.threadState.stopped" },
+  working: { tone: "text-agent-working", word: "desk.threadState.working" },
+  done: { tone: "text-muted-foreground", word: "desk.threadState.done" },
 };
 
 /** A state's word: a waiting thread names its place in line only when the core sent one. */

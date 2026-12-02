@@ -3229,9 +3229,9 @@ pub(super) mod tests {
         assert!(rested > asked);
     }
 
-    /// D-30: a thread whose session asks draws its `물음` full while that
-    /// ask stands in Needs You (a native question stays there after the
-    /// thread is read) and dimmed once it has left, its row moving each time.
+    /// D-30: a thread whose session asks draws a filled `!` while that ask
+    /// stands in Needs You (a native question stays there after the thread
+    /// is read) and a hollow one once it has left, its row moving each time.
     #[test]
     fn a_thread_s_question_is_full_while_its_session_asks_from_needs_you() {
         use crate::model::DeskThreadState;
@@ -3247,18 +3247,32 @@ pub(super) mod tests {
         };
         let read = |runtime: &Runtime| {
             let row = thread_row(runtime, thread);
-            (row.state, row.calling, row.rev)
+            (row.state, row.mark, row.mark_read, row.rev)
         };
 
         runtime.snapshot.navigator.agents = vec![asking("needs_you")];
         runtime.refresh_desk_jobs();
-        let (state, calling, full) = read(&runtime);
-        assert_eq!((state, calling), (DeskThreadState::Asking, true));
+        let (state, mark, hollow, full) = read(&runtime);
+        assert_eq!(
+            (state, mark, hollow),
+            (
+                DeskThreadState::Asking,
+                crate::agent_state::RowMark::Turn,
+                false
+            )
+        );
 
         runtime.snapshot.navigator.agents = vec![asking("seen")];
         runtime.refresh_desk_jobs();
-        let (state, calling, dim) = read(&runtime);
-        assert_eq!((state, calling), (DeskThreadState::Asking, false));
+        let (state, mark, hollow, dim) = read(&runtime);
+        assert_eq!(
+            (state, mark, hollow),
+            (
+                DeskThreadState::Asking,
+                crate::agent_state::RowMark::Turn,
+                true
+            )
+        );
         assert!(dim > full);
     }
 

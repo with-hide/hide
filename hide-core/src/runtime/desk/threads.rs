@@ -458,6 +458,18 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.stopped.is_some()
 }
 
+/// The status mark a thread's state draws (D-30), the sidebar's for a task
+/// row in the same state; a stopped thread says so in words instead.
+pub(super) fn thread_mark(state: DeskThreadState) -> crate::agent_state::RowMark {
+    use crate::agent_state::RowMark;
+    match state {
+        DeskThreadState::Asking => RowMark::Turn,
+        DeskThreadState::Thinking | DeskThreadState::Working => RowMark::Going,
+        DeskThreadState::Waiting => RowMark::Waiting,
+        DeskThreadState::Stopped | DeskThreadState::Done => RowMark::Quiet,
+    }
+}
+
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// stopped, working, done.
 pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
@@ -691,8 +703,9 @@ impl Runtime {
                 .then_some(facts.wait)
                 .flatten(),
             unread: line.unread(),
-            calling: state == DeskThreadState::Asking
-                && (facts.spawned_calling || self.desk_thread_ask(line, facts).is_some()),
+            mark: thread_mark(state),
+            mark_read: state == DeskThreadState::Asking
+                && !(facts.spawned_calling || self.desk_thread_ask(line, facts).is_some()),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
         }
@@ -1257,6 +1270,35 @@ mod tests {
         let mut long = line(1);
         long.text = "가".repeat(TITLE_CHARS + 5);
         assert_eq!(thread_title(&long).chars().count(), TITLE_CHARS);
+    }
+
+    /// D-30: a thread's state draws the sidebar's mark for a task row in the
+    /// same state; a stopped thread rests its mark and says so in words.
+    #[test]
+    fn a_thread_s_state_draws_the_sidebar_s_mark() {
+        use crate::agent_state::RowMark;
+        let marks: Vec<RowMark> = [
+            DeskThreadState::Asking,
+            DeskThreadState::Thinking,
+            DeskThreadState::Waiting,
+            DeskThreadState::Stopped,
+            DeskThreadState::Working,
+            DeskThreadState::Done,
+        ]
+        .into_iter()
+        .map(thread_mark)
+        .collect();
+        assert_eq!(
+            marks,
+            [
+                RowMark::Turn,
+                RowMark::Going,
+                RowMark::Waiting,
+                RowMark::Quiet,
+                RowMark::Going,
+                RowMark::Quiet
+            ]
+        );
     }
 
     #[test]
