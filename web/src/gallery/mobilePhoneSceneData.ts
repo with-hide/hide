@@ -147,9 +147,9 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
 }
 
 /** The scenes of the 볼 것 tab and its viewers (PRD mobile-companion-ui B10-B19, B23, B26, B27), in the order the board draws them. */
-export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-device" | "phone-look-loading";
+export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading";
 
-export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-device", "phone-look-loading"];
+export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading"];
 
 const LOOK_AGENT = "l1";
 
@@ -230,6 +230,10 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
   "phone-look-html-large": { id: "v7", content: { state: "too_large" } },
   "phone-look-failed": { id: "v1", content: { state: "failed" } },
   "phone-look-closed": { id: "v1", content: { state: "closed" } },
+  // An older computer turned the read away: why, and what to do about it, with no retry.
+  "phone-look-refused": { id: "v1", content: { state: "refused", update: true } },
+  // The agent ended and left the list while its View stays open: the View reads, under the quiet line that it ended.
+  "phone-look-ended": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },
   "phone-look-loading": { id: "v2", content: { state: "loading" } },
 };

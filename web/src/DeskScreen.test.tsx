@@ -88,13 +88,16 @@ type Thread = {
   gone?: number[];
   /** The records of the thread's gone sessions, which the page carries past the snapshot's 256 (D-28). */
   records?: DeskRecord[];
+  /** What the row says beyond what the body gives it: its preview, Hide AI's summary, unread. */
+  row?: Partial<DeskThreadRow>;
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
 });
 const threadRowOf = (body: Thread, rev: number): DeskThreadRow => ({
-  number: 1, opener: { kind: "operator" }, at_unix_ms: 0, last_at_unix_ms: 0, agent: "claude", title: body.head.text, text: body.head.text, text_cut: false, files: body.head.attachments.length,
-  preview: null, replies: body.items.filter((item) => item.kind === "reply").length, sessions: spawnedJobs(body).length, state: body.state, wait: null, unread: false, blocked: body.blocked, rev,
+  number: 1, opener: { kind: "operator" }, at_unix_ms: 0, last_at_unix_ms: 0, agent: "claude", title: body.head.text, text: body.head.text, text_cut: false, files: body.head.attachments.length, attachments: body.head.attachments.slice(0, 3),
+  preview: null, summary: null, replies: body.items.filter((item) => item.kind === "reply").length, sessions: spawnedJobs(body).length, state: body.state, wait: null, unread: false, mark: "quiet", mark_read: false, blocked: body.blocked, rev,
+  ...body.row,
 });
 const spawnedJobs = (body: Thread) => body.items.flatMap((item) => (item.kind === "job" ? [item.job_id] : []));
 const threadsOf = (body: Thread | null, rev: number): DeskThreadsSection => ({
@@ -236,12 +239,106 @@ describe("Hide Bot's room", () => {
   it("keeps a thinking thread's counts and agent mark once it has replies, and shows a new post's state alone", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
-    await render(desk(), undefined, thread([answered], { state: "thinking" }));
+    await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
     expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    expect(row().querySelector("[title='Claude Code']")).not.toBeNull();
+    // D-30: the agent's mark leads its last reply's line.
+    expect(row().querySelector("[data-desk-thread-preview] [title='Claude Code']")).not.toBeNull();
     await show(desk(), thread([], { state: "thinking" }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
+  });
+
+  // PRD D-30, B7, B8 (mockup row-polish-v2 U1): the reply line is Hide AI's summary after the agent's mark, else the
+  // reply's first line without Markdown marks; the footer is one state (none for done) and the counts, a zero left out,
+  // with no `새 답글` words.
+  it("draws a row's summary after the agent mark, else the first line without Markdown marks, and one state with the counts", async () => {
+    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
+    const line = () => row().querySelector("[data-desk-thread-preview]")!;
+    await render(desk(), undefined, thread([answered], { row: { preview: { kind: "text", text: "## **Tests** pass in `web`" } } }));
+    expect(line().getAttribute("data-desk-thread-preview")).toBe("line");
+    expect(line().textContent).toBe("Tests pass in web");
+    // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
+    await show(desk(), thread([answered], { row: { preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
+    expect(line().textContent).toBe("let x = 1;");
+    expect(line().querySelector("[title]")?.getAttribute("title")).toBe("Claude Code");
+    // A done thread says no state in words, and the sessions count it does not have is left out.
+    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-mark")).toBe("quiet");
+    expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
+    expect(row().textContent).not.toMatch(/new repl/i);
+
+    await show(desk(), thread([answered], { state: "working", row: { preview: { kind: "text", text: "## **Tests** pass" }, summary: "All three tests pass", sessions: 2 } }));
+    expect(line().getAttribute("data-desk-thread-preview")).toBe("summary");
+    expect(line().textContent).toBe("All three tests pass");
+    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("working");
+    expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply · 2 sessions");
+  });
+
+  // PRD D-30, B8, B10 (mockups U1, V1, row-final): an unread reply puts a dot at the row's left edge with its words
+  // bold, the warning's dot for a question; the second line leads with the core's status mark for the state, as a
+  // sidebar task row, then the reply's line a type step under the words and muted; reading takes the dot and bold away
+  // even while the ask still waits in Needs You, whose `!` stays filled, a read question's `!` is hollow, and no row
+  // has a fill or dims as a whole.
+  it("marks unread with a left dot and bold words alone, and the state with the core's status mark before the reply's line", async () => {
+    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
+    const dot = () => row().querySelector("[data-desk-thread-dot]");
+    const preview = { kind: "text" as const, text: "Which one?" };
+    const mark = () => row().querySelector("[data-desk-thread-preview] [data-desk-thread-state]")!;
+    const drawn = () => [mark().getAttribute("data-mark"), mark().getAttribute("data-mark-read")];
+    const plain = () => expect(row().className, "no row has a fill of its own or dims").not.toMatch(/bg-warning|opacity-/);
+    await render(desk(), undefined, thread([answered], { state: "asking", row: { preview, unread: true, mark: "turn" } }));
+    // The thread open at the right is the selected row, whose fill is the selection's; this one is not open.
+    await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
+    expect(row().getAttribute("data-desk-thread-unread")).toBe("asking");
+    expect(dot()?.querySelector("span")?.className).toContain("bg-warning");
+    expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
+    expect(row().querySelector("[data-desk-thread-preview]")?.className).toMatch(/text-body text-muted-foreground(?![\s\S]*font-semibold)/);
+    expect(drawn(), "a filled ! leads the reply's line").toEqual(["turn", null]);
+    expect(mark().nextElementSibling?.getAttribute("title"), "then the agent").toBe("Claude Code");
+    expect(row().textContent, "no state word on the last line").not.toMatch(/Asking/);
+    plain();
+
+    await show(desk(), thread([answered], { state: "done", row: { preview, unread: true } }));
+    expect(dot()?.querySelector("span")?.className).toContain("bg-foreground");
+    expect(drawn(), "unread is never in the mark").toEqual(["quiet", null]);
+    plain();
+
+    // Read: the dot and bold go; a question Hide AI read that left Needs You is a hollow !.
+    await show(desk(), thread([answered], { state: "asking", row: { preview, unread: false, mark: "turn", mark_read: true } }));
+    expect(dot()).toBeNull();
+    expect(row().querySelector("[data-desk-thread-text]")?.className).not.toContain("font-semibold");
+    expect(drawn()).toEqual(["turn", "true"]);
+    // A card or a session's native question stays in Needs You after the thread is read: its ! stays filled, the dot goes.
+    await show(desk(), thread([answered], { state: "asking", row: { preview, unread: false, mark: "turn", mark_read: false } }));
+    expect(dot()).toBeNull();
+    expect(drawn()).toEqual(["turn", null]);
+    plain();
+
+    // A stopped thread rests its mark and says so in red on the last line; a waiting post with no reply yet names its place.
+    await show(desk(), thread([answered], { state: "stopped", row: { preview, mark: "quiet" } }));
+    expect(row().querySelector("[data-desk-thread-stopped]")?.textContent).toBe("Stopped");
+    expect(row().querySelector("[data-desk-thread-stopped]")?.className).toContain("text-destructive");
+    await show(desk(), thread([], { state: "waiting", row: { preview: null, mark: "waiting", wait: 2 } }));
+    expect(row().querySelector("[data-desk-thread-preview]")?.getAttribute("data-desk-thread-preview")).toBe("state");
+    expect(drawn()).toEqual(["waiting", null]);
+    expect(row().querySelector("[data-desk-thread-preview]")?.textContent).toMatch(/2/);
+    expect(row().querySelector("[data-desk-thread-stopped]")).toBeNull();
+  });
+
+  // PRD D-31 (mockup row-files F1): a post's files stand under its words in the row, the first three and `+n`, and
+  // under the first post at the right while it is folded.
+  it("draws a post's files under its words in the row, three and +n, and in the folded head at the right", async () => {
+    const file = (name: string): DeskAttachment => ({ name, bytes: 10, path: `/state/desk-attachments/${name}` });
+    const files = ["a.pdf", "b.log", "c.txt", "d.md"].map(file);
+    await render(desk(), undefined, thread([], { head: { text: "what is this", mentions: [], attachments: files } }));
+    const listed = document.body.querySelector("[data-desk-thread-row='1'] [data-desk-thread-files]")!;
+    expect(listed.getAttribute("data-desk-thread-files")).toBe("4");
+    expect([...listed.querySelectorAll("[data-desk-attachment]")].map((tile) => tile.textContent?.slice(0, 5))).toEqual(["a.pdf", "b.log", "c.txt"]);
+    expect(listed.querySelector("[data-desk-sent-more]")?.textContent).toBe("+1");
+    const head = document.body.querySelector(`${OPEN} [data-desk-thread-head-files]`)!;
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-head]`)?.getAttribute("aria-expanded")).toBe("false");
+    expect(head.querySelectorAll("[data-desk-attachment]")).toHaveLength(4);
   });
 
   // Operator decision 2026-11-27 (mission-109): leaving is the sidebar's row and the recent-tab chord, and a new

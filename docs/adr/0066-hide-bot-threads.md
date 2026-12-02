@@ -79,7 +79,10 @@ A held file leaves its hold only once the message that names it is taken, so a r
 ### A thread's state
 
 The core decides one state per thread, read by every window and `hide thread list` alike (D-11), in this order: asking (a waiting card, a reply Hide AI read as a question, or a question of a session the thread started), thinking (its seat starts or writes), waiting in line, stopped, working (a session it started is working, starting, waiting, or open on a device that is not connected), done.
-Hide AI reads whether the last reply ends on a question on the label worker's path, asked off the lock: the turn's end queues one ask per thread, the worker submits it after it dropped the lock, and the answer is kept only while no turn runs in that thread, no reply of the operator's waits in it, and the reply is still its last; the next turn's start clears it.
+Hide AI reads each finished reply on the label worker's path, asked off the lock: the turn's end queues one ask per thread, the worker submits it after it dropped the lock, and its answer, one line and whether the reply ends on a question, is kept on the thread's index line while the reply is still its last.
+The line is the reply's summary on the thread's row (`summary`) and moves the row's `rev`, so every window reads it; the question counts only while no turn runs in that thread and no reply of the operator's waits in it, and the next turn's start ends the question while the line stays until a newer reply.
+A row carries the status mark the sidebar draws for a task row in the same state (`mark`, from the state alone) and, while it asks, whether that ask has left Needs You (`mark_read`, a hollow `!`), decided once in the core from the facts Needs You reads (the thread's own ask row, and whether a session it started has its row in the Needs You group), so the screen draws it without a rule of its own; unread is the row's own dot and never in the mark.
+A verdict written by a build that kept only questions reads as a question.
 What the sessions a thread started do is read once a pass, when the rows or Desk's queue move (`refresh_desk_jobs`, `compose_desk_jobs`), by intent through one card index and never from Desk's newest 64 cards; past the ledger's marks, or once its pane let it go, a session is found by its saved identity in whatever row runs it now.
 When that read moves for a thread, its row's `rev` moves and the section is composed again, so its state, the counts and a window's tabs follow; every other read takes the last pass's facts.
 A spawn is the thread's once Desk admits it, queued or started, and a session cancelled while it waited is not counted among the thread's sessions (D-16).
@@ -88,6 +91,7 @@ A thread that asks the operator is one Needs You line (`agent_scope.desk_asks`, 
 
 ### Reading threads
 
+A row carries the first post's first three files with the count of all of them, kept on the index line when the post is made, so the list draws them without a body.
 The snapshot section `desk_threads` carries the newest 50 rows, the live rows past them that still have work (at most 200), the counts, the asks and a sweep mark; a body never rides the snapshot.
 A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
 `hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item>]` (the first post, then replies newest first up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).

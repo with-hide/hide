@@ -876,6 +876,13 @@ export const REFUSAL_NOTICE: Record<Refusal, Notice> = {
 
 export const UNREACHABLE_NOTICE = REFUSAL_NOTICE.mobile_off;
 
+/**
+ * The detail's quiet line over the conversation, 볼 것 and a View once the agent left the list (B28): no longer listed, and no
+ * reply goes. Not "ended": a row Hide AI's home or a tool keeps leaves the list when it stops calling the operator, while its
+ * agent may still run.
+ */
+export const AGENT_UNLISTED: Notice = { key: "mobile.input.agentUnlisted" };
+
 /** The detail's line for a pane hided could not read (B28). */
 export function rowsProblem(state: RowsState): Notice | null {
   switch (state) {
