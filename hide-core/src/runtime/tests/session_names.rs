@@ -261,6 +261,44 @@ fn a_pruned_sessions_row_is_drawn_again_with_its_automatic_name() {
     assert!(!runtime.take_republish_request());
 }
 
+/// At the limit a session with no name is refused one and nothing a person
+/// named is let go of: a named session is renamed or cleared as before, and
+/// a ledger over the limit is read whole.
+#[test]
+fn a_name_past_the_limit_is_refused_and_every_given_name_stays() {
+    let (mut runtime, client) = started(titles(None, None));
+    let saved = |n: usize| SessionIdentity {
+        session_id: format!("saved-{n}"),
+        ..session(crate::node::TEST_NODE)
+    };
+    runtime.ingest_session_names(Ok(LedgerAnswer::SessionNames(
+        (0..=crate::session_names::NAME_LIMIT)
+            .map(|n| (saved(n), named("이름", None).unwrap()))
+            .collect(),
+    )));
+    assert!(
+        (0..=crate::session_names::NAME_LIMIT)
+            .all(|n| runtime.session_names.get(&saved(n)).is_some())
+    );
+    let row = session(crate::node::TEST_NODE);
+    let full = Err("session_names_full");
+    assert_eq!(runtime.rename_session(&row, "새 이름", None), full);
+    assert!(saved_names(&client).is_empty());
+    // A named session takes another name, and clearing names makes room.
+    let known = || Some(Settled::Unread);
+    assert!(
+        runtime
+            .rename_session(&saved(0), "다른 이름", known())
+            .is_ok()
+    );
+    for n in 1..=2 {
+        assert_eq!(runtime.rename_session(&row, "새 이름", None), full);
+        assert_eq!(runtime.rename_session(&saved(n), "", known()), Ok(None));
+    }
+    assert!(runtime.rename_session(&row, "새 이름", None).is_ok());
+    assert_eq!(title(&mut runtime, titles(None, None)), "새 이름");
+}
+
 /// A read of the saved names that failed is read again by the first publish
 /// after its wait, and the rows show what it brings.
 #[test]

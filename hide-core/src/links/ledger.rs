@@ -168,8 +168,8 @@ pub enum LedgerCall {
     Record(SessionIdentity),
     /// Every saved plan, read once when the worker starts (PRD hide-plan).
     Plans,
-    /// Every name a person gave a session in Hide, newest session first, at
-    /// most `session_names::NAME_LIMIT`, read once when the worker starts.
+    /// Every name a person gave a session in Hide, read once when the worker
+    /// starts.
     SessionNames,
     /// Display-only history. Never contains a turn, wait or control proof.
     Metadata(SessionIdentity),

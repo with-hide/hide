@@ -1691,21 +1691,19 @@ impl LinkStore {
         Ok(FoldAsk::Folded)
     }
 
-    /// Every Hide name, the newest session's first, at most
-    /// `session_names::NAME_LIMIT`.
+    /// Every Hide name; a rename past `session_names::NAME_LIMIT` is refused.
     pub fn ledger_session_names(
         &self,
     ) -> Result<Vec<(SessionIdentity, crate::session_names::HideName)>, String> {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT t.device,t.agent,t.id,t.hide_name,t.hide_over,t.hide_over_read FROM ledger_titles t \
-                 LEFT JOIN sessions s USING(device,agent,id) WHERE t.hide_name IS NOT NULL \
-                 ORDER BY COALESCE(s.last_request_at,s.ended_at,s.started_at,0) DESC LIMIT ?1",
+                "SELECT device,agent,id,hide_name,hide_over,hide_over_read FROM ledger_titles \
+                 WHERE hide_name IS NOT NULL",
             )
             .map_err(failed)?;
         statement
-            .query_map([crate::session_names::NAME_LIMIT as i64], |r| {
+            .query_map([], |r| {
                 Ok((
                     SessionIdentity {
                         device_id: r.get(0)?,

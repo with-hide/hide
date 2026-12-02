@@ -30,7 +30,7 @@ use crate::links::ledger::SessionIdentity;
 /// The most characters a name takes, as a row shows a title.
 pub const NAME_CHARS: usize = 80;
 
-/// The most names the runtime and the ledger hold.
+/// The most names: past it a rename of a session that has none is refused.
 pub(crate) const NAME_LIMIT: usize = 2_000;
 
 /// A name a person gave a session in Hide.
@@ -181,32 +181,20 @@ pub(crate) fn typed(name: &str) -> Result<Option<String>, &'static str> {
 /// ledger once its worker opens it, changed at once by a rename, and laid on
 /// each row's payload after the label overlay (`Runtime::lay_session_names`).
 ///
-/// It holds the same names as the ledger, at most [`NAME_LIMIT`]: a rename
-/// past the limit lets go of the oldest name no row draws, here and in the
-/// ledger alike (`Runtime::rename_session` writes its clear), so the two never
-/// differ and nothing has to be read back; with every held name drawn the
-/// rename is refused. When retention removes a session
+/// It holds the same names as the ledger, and neither lets go of one a person
+/// gave: at [`NAME_LIMIT`] a rename of a session that has none is refused
+/// ([`Self::full_for`]). When retention removes a session
 /// (`Runtime::ingest_link_pruned`), its name leaves with the session's other
 /// titles and its row shows its automatic name again.
 #[derive(Default)]
 pub(crate) struct SessionNames {
-    held: BTreeMap<SessionIdentity, Held>,
-    /// The `at` the next rename takes; the saved names take the ones below
-    /// zero, the least recently active session's lowest.
-    next_at: i64,
+    /// `None` is a name cleared before the saved names were read, so the
+    /// read cannot bring it back.
+    held: BTreeMap<SessionIdentity, Option<HideName>>,
     pub(crate) load: Load,
     /// After a failed read, the first session publish from this time on
     /// reads the saved names again (`Runtime::lay_session_names`).
     pub(crate) retry_at_ms: u64,
-}
-
-/// One held name and when it was given or read, so a full copy lets go of
-/// its oldest. `name: None` is a name cleared before the saved names were
-/// read, so the read cannot bring it back.
-#[derive(Debug)]
-struct Held {
-    name: Option<HideName>,
-    at: i64,
 }
 
 /// Whether the saved names have been read into the runtime.
@@ -225,7 +213,7 @@ pub(crate) const RESTORE_RETRY_MS: u64 = 30_000;
 
 impl SessionNames {
     pub(crate) fn get(&self, session: &SessionIdentity) -> Option<&HideName> {
-        self.held.get(session).and_then(|held| held.name.as_ref())
+        self.held.get(session)?.as_ref()
     }
 
     /// Whether no name is held, so a publish has none to lay.
@@ -233,81 +221,33 @@ impl SessionNames {
         self.held.is_empty()
     }
 
-    /// What naming `session` asks of a full copy: nothing (`Ok(None)`), the
-    /// oldest held name no row in `drawn` draws, to let go of first
-    /// (`Ok(Some)`), or a refusal when every held name is drawn.
-    pub(crate) fn room(
-        &self,
-        session: &SessionIdentity,
-        drawn: impl Fn(&SessionIdentity) -> bool,
-    ) -> Result<Option<SessionIdentity>, &'static str> {
-        if self.held.contains_key(session) || self.held.len() < NAME_LIMIT {
-            return Ok(None);
-        }
-        self.held
-            .iter()
-            .filter(|(held, _)| !drawn(held))
-            .min_by_key(|(_, held)| held.at)
-            .map(|(held, _)| Some(held.clone()))
-            .ok_or("session_names_full")
+    /// Whether a name for `session` would be one past [`NAME_LIMIT`]: the
+    /// copy is full and `session` has none to give another to.
+    pub(crate) fn full_for(&self, session: &SessionIdentity) -> bool {
+        self.get(session).is_none() && self.held.values().flatten().count() >= NAME_LIMIT
     }
 
-    /// Sets or clears `session`'s name, after [`Self::room`] let go of
-    /// `spare`; whether it moved.
-    pub(crate) fn set(
-        &mut self,
-        session: SessionIdentity,
-        name: Option<HideName>,
-        spare: Option<&SessionIdentity>,
-    ) -> bool {
-        if let Some(spare) = spare {
-            self.held.remove(spare);
-        }
-        if self.held.get(&session).map(|held| &held.name) == Some(&name) {
+    /// Sets or clears `session`'s name; whether it moved.
+    pub(crate) fn set(&mut self, session: SessionIdentity, name: Option<HideName>) -> bool {
+        if self.held.get(&session) == Some(&name) {
             return false;
         }
         if name.is_none() && self.load == Load::Ready {
-            return self
-                .held
-                .remove(&session)
-                .is_some_and(|held| held.name.is_some());
+            return self.held.remove(&session).is_some();
         }
-        let at = self.next_at;
-        self.next_at += 1;
-        self.held.insert(session, Held { name, at });
+        self.held.insert(session, name);
         true
     }
 
-    /// Takes what a complete read made of `session`'s name ([`settle`]),
-    /// keeping when it was given; whether it moved.
-    pub(crate) fn settled(&mut self, session: &SessionIdentity, name: Option<HideName>) -> bool {
-        let Some(held) = self.held.get_mut(session) else {
-            return false;
-        };
-        if held.name == name {
-            return false;
-        }
-        if name.is_none() && self.load == Load::Ready {
-            self.held.remove(session);
-        } else {
-            held.name = name;
-        }
-        true
-    }
-
-    /// Takes the saved names, the most recently active session's first,
-    /// under every rename made while they were read.
+    /// Takes every saved name, under every rename made while they were read.
+    /// The ledger holds more than [`NAME_LIMIT`] only when names were given
+    /// before it was read; all of them show, and no new one is taken until
+    /// fewer are left.
     pub(crate) fn restore(&mut self, saved: Vec<(SessionIdentity, HideName)>) {
-        for (at, (session, name)) in (1..).zip(saved.into_iter().take(NAME_LIMIT)) {
-            if self.held.len() >= NAME_LIMIT {
-                break;
-            }
-            self.held.entry(session).or_insert(Held {
-                name: Some(name),
-                at: -at,
-            });
+        for (session, name) in saved {
+            self.held.entry(session).or_insert(Some(name));
         }
-        self.held.retain(|_, held| held.name.is_some());
+        self.held.retain(|_, name| name.is_some());
         self.load = Load::Ready;
     }
 
@@ -316,11 +256,7 @@ impl SessionNames {
     pub(crate) fn drop_pruned(&mut self, sessions: &[SessionIdentity]) -> Vec<String> {
         let mut machines: Vec<String> = sessions
             .iter()
-            .filter(|session| {
-                self.held
-                    .remove(session)
-                    .is_some_and(|held| held.name.is_some())
-            })
+            .filter(|session| self.held.remove(session).flatten().is_some())
             .map(|session| session.device_id.clone())
             .collect();
         machines.sort();
@@ -421,16 +357,13 @@ mod tests {
     #[test]
     fn a_rename_made_while_the_saved_names_are_read_wins_over_them() {
         let mut names = SessionNames::default();
-        assert!(names.set(session("a"), Some(named("new", None)), None));
-        assert!(names.set(session("b"), None, None));
+        assert!(names.set(session("a"), Some(named("new", None))));
+        assert!(names.set(session("b"), None));
         names.restore(vec![
             (session("a"), named("saved", None)),
             (session("b"), named("cleared since", None)),
             (session("c"), named("kept", None)),
         ]);
-        // A complete read settles a held name in place.
-        assert!(names.settled(&session("c"), Some(named("kept", Some("t")))));
-        assert!(!names.settled(&session("c"), Some(named("kept", Some("t")))));
         assert_eq!(
             names.get(&session("a")).map(|n| n.name.as_str()),
             Some("new")
@@ -441,45 +374,8 @@ mod tests {
             Some("kept")
         );
         // Once read, a clear forgets the name.
-        assert!(names.set(session("c"), None, None));
-        assert!(!names.set(session("c"), None, None));
-    }
-
-    /// Full, a rename lets go of the oldest name no row draws (the saved
-    /// names, the least recently active session's first, are older than any
-    /// given since), and with every held name drawn it is refused.
-    #[test]
-    fn a_full_copy_lets_go_of_its_oldest_name_no_row_draws() {
-        let mut names = SessionNames::default();
-        names.restore(vec![
-            (session("newest saved"), named("이름", None)),
-            (session("oldest saved"), named("이름", None)),
-        ]);
-        for n in 0..NAME_LIMIT - 2 {
-            let given = session(&n.to_string());
-            assert_eq!(names.room(&given, |_| true), Ok(None));
-            assert!(names.set(given, Some(named("이름", None)), None));
-        }
-        let new = session("new");
-        let all_but = |id: &'static str| move |held: &SessionIdentity| held.session_id != id;
-        assert_eq!(
-            names.room(&new, |_| false),
-            Ok(Some(session("oldest saved")))
-        );
-        assert_eq!(names.room(&new, all_but("7")), Ok(Some(session("7"))));
-        assert_eq!(names.room(&new, |_| true), Err("session_names_full"));
-        // A held session is renamed in place.
-        assert_eq!(names.room(&session("7"), |_| true), Ok(None));
-        let spare = names.room(&new, |_| false).unwrap();
-        assert!(names.set(new.clone(), Some(named("새 이름", None)), spare.as_ref()));
-        assert_eq!(names.get(&session("oldest saved")), None);
-        assert_eq!(names.get(&new).map(|n| n.name.as_str()), Some("새 이름"));
-        assert_eq!(names.held.len(), NAME_LIMIT);
-        // The next one to go is the oldest left.
-        assert_eq!(
-            names.room(&session("newer"), |_| false),
-            Ok(Some(session("newest saved")))
-        );
+        assert!(names.set(session("c"), None));
+        assert!(!names.set(session("c"), None));
     }
 
     #[test]

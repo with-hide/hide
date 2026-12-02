@@ -60,14 +60,6 @@ impl Runtime {
     pub(super) fn ingest_session_names(&mut self, answer: Result<LedgerAnswer, String>) -> bool {
         match answer {
             Ok(LedgerAnswer::SessionNames(saved)) => {
-                if saved.len() >= crate::session_names::NAME_LIMIT {
-                    // The read took the newest sessions' names; the older
-                    // ones stay in the ledger and its own reads.
-                    crate::diagnostic!(json!({
-                        "component": "session_names", "kind": "names.restore_capped",
-                        "limit": crate::session_names::NAME_LIMIT,
-                    }));
-                }
                 self.session_names.restore(saved);
                 // The rows were drawn without them.
                 self.read_every_machine_again();
@@ -100,7 +92,7 @@ impl Runtime {
     /// refused. `stored` is the agent's manual title as the ledger holds it,
     /// for a session no row shows (`hide session rename`); a session neither
     /// a row nor the ledger knows is refused, as is one of an agent no
-    /// adapter knows.
+    /// adapter knows, and a name past `session_names::NAME_LIMIT`.
     pub(crate) fn rename_session(
         &mut self,
         session: &SessionIdentity,
@@ -117,13 +109,9 @@ impl Runtime {
             .ok_or("session_unknown")?;
         let name = name.map(|name| HideName { name, over });
         let client = self.links_work.client.clone().ok_or("links_unavailable")?;
-        let drawn = self.drawn_sessions();
-        let spare = match name {
-            Some(_) => self
-                .session_names
-                .room(&session, |held| drawn.contains(held))?,
-            None => None,
-        };
+        if name.is_some() && self.session_names.full_for(&session) {
+            return Err("session_names_full");
+        }
         // Handed to the link worker first, so a name its mailbox cannot take
         // is refused rather than shown until the next start; a write that
         // fails in the worker after this is in its log, and a retry of the
@@ -143,26 +131,7 @@ impl Runtime {
                 }));
                 "name_not_saved"
             })?;
-        if let Some(spare) = &spare {
-            // The ledger lets go of the same name, so the two keep the same
-            // names; if this write is not taken, the next start's read, the
-            // newest sessions' first, leaves the oldest out too.
-            let cleared = client.ledger(LedgerUpdate::Name {
-                session: spare.clone(),
-                name: None,
-            });
-            crate::diagnostic!(json!({
-                "component": "session_names",
-                "kind": "names.let_go",
-                "device_id": spare.device_id,
-                "session_id": spare.session_id,
-                "limit": crate::session_names::NAME_LIMIT,
-                "code": cleared.err(),
-            }));
-        }
-        let moved = self
-            .session_names
-            .set(session.clone(), name.clone(), spare.as_ref());
+        let moved = self.session_names.set(session.clone(), name.clone());
         crate::diagnostic!(json!({
             "component": "session_names",
             "kind": if name.is_some() { "name.given" } else { "name.cleared" },
@@ -173,13 +142,6 @@ impl Runtime {
             self.read_machine_again(&session.device_id);
         }
         Ok(name)
-    }
-
-    /// The sessions the rows draw now, as the ledger names them.
-    fn drawn_sessions(&self) -> std::collections::HashSet<SessionIdentity> {
-        self.agent_rows()
-            .filter_map(|row| self.row_session(row))
-            .collect()
     }
 
     /// The shell's rename, answered on `status.session_rename`.
@@ -260,7 +222,7 @@ impl Runtime {
                 "code": taken.as_ref().err(),
             }));
             if taken.is_ok() {
-                self.session_names.settled(&session, name);
+                self.session_names.set(session, name);
             }
         }
     }
