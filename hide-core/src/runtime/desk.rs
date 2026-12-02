@@ -52,9 +52,9 @@ use crate::model::{
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
-use seat::{SeatOrder, SeatReport, TurnEnd, TurnOutcome};
 #[cfg(test)]
 use seat::EndCause;
+use seat::{SeatOrder, SeatReport, TurnEnd, TurnOutcome};
 use worker::{Order, Report};
 
 /// A mention's id or name; a longer one is refused with its message.
@@ -1315,24 +1315,25 @@ impl Runtime {
         self.order(Order::Seat(
             seat,
             SeatOrder::Send(seat::Send {
-            tag,
-            thread,
-            adapter: agent,
-            text: sent,
-            carried,
-            recent,
-            resume,
-            model,
-            effort,
-            kind,
-            placement: match self.desk.stored.settings.location {
-                DeskLocation::Desk => hide_desk::Placement::PerTask,
-                DeskLocation::Worktree => hide_desk::Placement::Worktree,
-                DeskLocation::Checkout => hide_desk::Placement::Checkout,
-            },
-            files,
-            node,
-        })));
+                tag,
+                thread,
+                adapter: agent,
+                text: sent,
+                carried,
+                recent,
+                resume,
+                model,
+                effort,
+                kind,
+                placement: match self.desk.stored.settings.location {
+                    DeskLocation::Desk => hide_desk::Placement::PerTask,
+                    DeskLocation::Worktree => hide_desk::Placement::Worktree,
+                    DeskLocation::Checkout => hide_desk::Placement::Checkout,
+                },
+                files,
+                node,
+            }),
+        ));
         self.desk.threads.changed(thread);
         self.compose_desk_live();
     }
@@ -1608,11 +1609,12 @@ impl Runtime {
         if model == before_model && effort == before_effort {
             return false;
         }
-        let seated = self
-            .desk
-            .seats
-            .of(thread)
-            .filter(|seat| self.desk.seats.get(*seat).is_some_and(|held| held.host.open));
+        let seated = self.desk.seats.of(thread).filter(|seat| {
+            self.desk
+                .seats
+                .get(*seat)
+                .is_some_and(|held| held.host.open)
+        });
         if let Some(seat) = seated {
             let known = self.known_choices(agent);
             for (config, value, before) in [
@@ -1753,10 +1755,13 @@ impl Runtime {
                 // cards; the threads, their waiting messages, the seat line
                 // and the sessions they started stay, and on starts them
                 // again (D-19).
+                // An empty seat has no process: `Order::Off` below ends
+                // every runner the worker still holds.
                 let seats: Vec<(usize, bool)> = self
                     .desk
                     .seats
                     .iter()
+                    .filter(|(_, held)| held.thread.is_some())
                     .map(|(seat, held)| (seat, held.turn.is_some()))
                     .collect();
                 for (seat, turn) in seats {
@@ -3228,7 +3233,7 @@ mod tests {
     }
 
     /// claude-agent-acp 0.99.1's options for a Bash call, in its order.
-    fn claude_options() -> Vec<hide_desk::permission::Choice> {
+    pub(super) fn claude_options() -> Vec<hide_desk::permission::Choice> {
         serde_json::from_value(json!([
             {"id": "allow-once", "kind": "allow_once", "name": "Yes"},
             {"id": "allow-always", "kind": "allow_always",
@@ -3240,7 +3245,10 @@ mod tests {
 
     /// What Desk's worker reports when the agent asks to run `line` and
     /// offers `options`.
-    fn permission_with(line: &str, options: Vec<hide_desk::permission::Choice>) -> SeatReport {
+    pub(super) fn permission_with(
+        line: &str,
+        options: Vec<hide_desk::permission::Choice>,
+    ) -> SeatReport {
         let action = hide_desk::permission::Action::Command {
             command: line.into(),
             folder: None,
@@ -3763,7 +3771,11 @@ mod tests {
             json!({"id": id, "option": "reject-once", "text": "   "})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(!orders.iter().any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel))));
+        assert!(
+            !orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel)))
+        );
         // The agent says the refusal itself, as Claude Code, Pi and omp do.
         said(
             &mut runtime,
@@ -3796,7 +3808,11 @@ mod tests {
             json!({"id": id, "option": "reject-once"})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(!orders.iter().any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel))));
+        assert!(
+            !orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel)))
+        );
         let shown = items(&runtime).len();
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
@@ -4094,7 +4110,11 @@ mod tests {
             json!({"enabled": false})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(orders.iter().any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel))));
+        assert!(
+            orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel)))
+        );
         assert!(orders.iter().any(|order| matches!(order, Order::Off)));
         assert_eq!(
             runtime.desk_authority("test-node", grant),
@@ -4534,11 +4554,7 @@ mod tests {
             turn: Some(send.tag),
         });
         runtime.test_seat_report(SeatReport::Ended {
-            grant: runtime
-                .desk
-                .test_seat()
-                .grant
-                .expect("an open process"),
+            grant: runtime.desk.test_seat().grant.expect("an open process"),
             cause: EndCause::Asked,
             detail: None,
             turn: None,
@@ -5035,11 +5051,7 @@ mod tests {
         say(&mut runtime, json!({"text": "two"}));
         // The cap: the turn's end and the process's in one report.
         runtime.test_seat_report(SeatReport::Ended {
-            grant: runtime
-                .desk
-                .test_seat()
-                .grant
-                .expect("an open process"),
+            grant: runtime.desk.test_seat().grant.expect("an open process"),
             cause: EndCause::CapCrossed,
             detail: Some("the agent left 60 processes".into()),
             turn: Some(TurnEnd {
@@ -5057,11 +5069,7 @@ mod tests {
         say(&mut runtime, json!({"text": "three"}));
         // A crash under the turn ends it as stopped and sends nothing.
         runtime.test_seat_report(SeatReport::Ended {
-            grant: runtime
-                .desk
-                .test_seat()
-                .grant
-                .expect("an open process"),
+            grant: runtime.desk.test_seat().grant.expect("an open process"),
             cause: EndCause::Crashed,
             detail: Some("killed".into()),
             turn: Some(TurnEnd {
@@ -5347,11 +5355,7 @@ mod tests {
                 outcome: TurnOutcome::Ended,
             });
             runtime.test_seat_report(SeatReport::Ended {
-                grant: runtime
-                    .desk
-                    .test_seat()
-                    .grant
-                    .expect("an open process"),
+                grant: runtime.desk.test_seat().grant.expect("an open process"),
                 cause: EndCause::Crashed,
                 detail: Some("killed".into()),
                 turn,
@@ -5389,7 +5393,11 @@ mod tests {
 
         assert!(event(&mut runtime, "desk_restart", json!({})));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(orders.iter().any(|order| matches!(order, Order::Seat(_, SeatOrder::End))));
+        assert!(
+            orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::End)))
+        );
         assert!(
             orders
                 .iter()
@@ -6020,11 +6028,7 @@ mod tests {
     fn a_session_opened_on_a_command_is_loaded_again_only_once_told() {
         let ended = |runtime: &mut Runtime| {
             runtime.test_seat_report(SeatReport::Ended {
-                grant: runtime
-                    .desk
-                    .test_seat()
-                    .grant
-                    .expect("an open process"),
+                grant: runtime.desk.test_seat().grant.expect("an open process"),
                 cause: EndCause::Asked,
                 detail: None,
                 turn: None,

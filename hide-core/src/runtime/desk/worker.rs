@@ -588,9 +588,7 @@ impl Worker {
             }
         }
     }
-
 }
-
 
 /// How `adapter`'s process starts on this machine, with the agent's own
 /// CLI it found: what Desk's process and a read of its commands
@@ -648,7 +646,6 @@ enum Look {
     Install,
 }
 
-
 /// Looks at `adapter` with the account's Node (`node`), whether a CLI is on
 /// the account's `PATH` and whether an adapter is installed.
 fn look(
@@ -697,7 +694,6 @@ fn install_state(
 mod tests {
     use super::*;
 
-
     fn looked(
         node: Result<(), InstallError>,
         missing_cli: &[&str],
@@ -717,7 +713,6 @@ mod tests {
             })
             .collect()
     }
-
 
     #[test]
     fn desk_turned_on_installs_every_adapter_not_in_place_at_once() {

@@ -243,7 +243,11 @@ mod tests {
         let seats = seated(&[]);
         assert_eq!(seats.free(1, |_| true), Some(0), "an empty seat first");
         let seats = seated(&[(1, 30), (2, 10), (3, 10)]);
-        assert_eq!(seats.free(8, |_| true), Some(3), "under the cap, a new seat");
+        assert_eq!(
+            seats.free(8, |_| true),
+            Some(3),
+            "under the cap, a new seat"
+        );
         assert_eq!(
             seats.free(3, |_| false),
             Some(1),
@@ -257,7 +261,11 @@ mod tests {
         );
         let mut seats = seated(&[(1, 30), (2, 10)]);
         busy(&mut seats, 1);
-        assert_eq!(seats.free(2, |_| false), Some(0), "a busy seat is never taken");
+        assert_eq!(
+            seats.free(2, |_| false),
+            Some(0),
+            "a busy seat is never taken"
+        );
     }
 
     /// B27: a cap lowered under the seats in use closes the quietest first
@@ -285,7 +293,11 @@ mod tests {
             seats.get_mut(seat).unwrap().rss_bytes = Some(gib * GIB);
         }
         assert_eq!(seats.rss_total(), 8 * GIB);
-        assert_eq!(seats.to_close(8, |_| false), None, "at the total, nothing closes");
+        assert_eq!(
+            seats.to_close(8, |_| false),
+            None,
+            "at the total, nothing closes"
+        );
         assert_eq!(seats.free(8, |_| true), Some(3));
         seats.get_mut(2).unwrap().rss_bytes = Some(3 * GIB);
         assert_eq!(seats.to_close(8, |_| false), Some((1, Close::MemoryTotal)));

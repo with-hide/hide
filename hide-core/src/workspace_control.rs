@@ -666,5 +666,21 @@ mod tests {
             Caller::parse("gateway:k:relative"),
             Caller::Pane("gateway:k:relative")
         );
+        // A Hide Bot seat's process is `hide:desk:<grant>`, its grant only
+        // digits; Hide Bot's place key is no caller of its own.
+        assert_eq!(
+            Caller::parse(&super::desk_caller_id(7)),
+            Caller::Desk { grant: 7 }
+        );
+        for id in [
+            super::DESK_CALLER,
+            "hide:desk:",
+            "hide:desk:x",
+            "hide:desk:+1",
+            "hide:desk:1:2",
+            "hide:desk:18446744073709551616",
+        ] {
+            assert_eq!(Caller::parse(id), Caller::Pane(id), "{id}");
+        }
     }
 }

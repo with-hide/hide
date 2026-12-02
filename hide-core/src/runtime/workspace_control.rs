@@ -464,7 +464,8 @@ impl Runtime {
         material: Result<Option<ActionMaterial>, Refusal>,
     ) -> Result<ActionResult, Refusal> {
         if let Caller::Desk { grant } = Caller::parse(pane_id) {
-            return self.desk_commit_open(device_id, grant, expected, request_id, &action, material);
+            return self
+                .desk_commit_open(device_id, grant, expected, request_id, &action, material);
         }
         let (context, cached) =
             self.check_action_request(device_id, pane_id, expected, request_id, &action)?;

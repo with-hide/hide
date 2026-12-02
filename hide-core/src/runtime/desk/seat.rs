@@ -718,7 +718,9 @@ impl SeatWorker {
                             self.tell(SeatReport::Thought { tag, text });
                         }
                     }
-                    Update::Choices(choices) => self.reporter.report(Report::Choices { adapter, choices }),
+                    Update::Choices(choices) => {
+                        self.reporter.report(Report::Choices { adapter, choices })
+                    }
                     Update::Commands(update) => self.reporter.report(Report::Commands {
                         adapter,
                         commands: hide_desk::commands::read(adapter, &update),
@@ -1104,9 +1106,9 @@ mod tests {
 
     use super::*;
     use crate::desk::DeskPlaces;
-    use crate::runtime::Runtime;
     use crate::model::DeskHostState;
     use crate::model::{DeskItem, DeskNotice};
+    use crate::runtime::Runtime;
     use crate::runtime::desk::tests::{event, items, opened, runtime, say, sends, sent};
 
     /// The variable that puts this test binary in a waiting process's role.
@@ -1214,7 +1216,11 @@ mod tests {
     fn a_turn_and_one_waiting(
         root: &std::path::Path,
         adapter: AdapterId,
-    ) -> (Arc<Mutex<Runtime>>, Receiver<super::super::worker::Order>, u64) {
+    ) -> (
+        Arc<Mutex<Runtime>>,
+        Receiver<super::super::worker::Order>,
+        u64,
+    ) {
         let (mut runtime, received) = runtime(root);
         event(
             &mut runtime,

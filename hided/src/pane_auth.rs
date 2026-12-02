@@ -2287,7 +2287,9 @@ mod tests {
         let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let context = hide_core::desk::desk_context("local");
         let nonce = "0123456789abcdef0123456789abcdef";
-        let path = registry.issue_desk(3, nonce, 12345, context.clone()).unwrap();
+        let path = registry
+            .issue_desk(3, nonce, 12345, context.clone())
+            .unwrap();
         let reference: Reference = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let token = reference.token;
         // Bound to this process: it holds past any capability lifetime.

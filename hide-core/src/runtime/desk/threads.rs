@@ -338,11 +338,12 @@ impl Threads {
     }
 
     /// Lets go of the bodies `keep` does not hold, once each is on disk, so
-    /// a read never meets a stale or missing file.
+    /// a read never meets a stale or missing file; before a store is
+    /// installed none is on disk, so none goes.
     pub(super) fn evict(&mut self, keep: impl Fn(u64) -> bool) {
         let store = self.store.as_ref();
         self.bodies.retain(|number, _| {
-            keep(*number) || store.is_some_and(|store| store.body_pending(*number))
+            keep(*number) || store.is_none_or(|store| store.body_pending(*number))
         });
     }
 

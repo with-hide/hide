@@ -52,7 +52,9 @@ impl Runtime {
             broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
                 // Desk reads panes and types into none: its text would reach
                 // a shell with no card in front of it.
-                if matches!(broad, Caller::Desk { .. }) && matches!(command, PaneCommand::Send { .. }) {
+                if matches!(broad, Caller::Desk { .. })
+                    && matches!(command, PaneCommand::Send { .. })
+                {
                     return Err("pane_required".into());
                 }
                 self.broad_authority(device, broad, crate::access::pane_need(&command))?;
