@@ -159,3 +159,18 @@ it("moves a picture a row queued ahead of the other rows' when the conversation 
   await answer(reads[0]!);
   expect(reads.map((read) => read.path)).toEqual([sent(0).stored, sent(2).stored]);
 });
+
+it("moves the one live read of a picture let go of while it waited and asked for again, when the conversation asks for it", async () => {
+  await draw(Array.from({ length: KEPT_PICTURES - 1 }, (_, index) => sent(index)), null, { later: true });
+  const last = await draw([sent(KEPT_PICTURES - 1)], null, { later: true });
+  // The conversation's picture takes the room of the oldest row picture still waiting, `shot 1`.
+  await draw([sent(KEPT_PICTURES)]);
+  // The last row leaves the screen, and a row asks for `shot 1` again in the room it left.
+  await act(async () => last.root.unmount());
+  await draw([sent(1)], null, { later: true });
+  // Its thread opens: the conversation asks for `shot 1` too.
+  await draw([sent(1)]);
+  await answer(reads[0]!);
+  await answer(reads[1]!);
+  expect(reads.map((read) => read.path)).toEqual([sent(0).stored, sent(KEPT_PICTURES).stored, sent(1).stored]);
+});

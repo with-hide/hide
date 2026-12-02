@@ -74,6 +74,8 @@ function makeRoom(count: number, bytes: number, later: boolean): boolean {
         URL.revokeObjectURL(read.url);
         kept -= read.bytes;
       }
+      // A read still waiting its turn leaves the line with its room, so a later ask for it is the one job in line.
+      if (read.state === "reading") unqueue(key);
       reads.delete(key);
     }
   }
@@ -111,9 +113,16 @@ function queue(job: Job): void {
   else waiting.splice(behind, 0, job);
 }
 
+/** Takes the job waiting for `key` out of the line. */
+function unqueue(key: string): void {
+  const at = waiting.findIndex((one) => one.key === key);
+  if (at >= 0) waiting.splice(at, 1);
+}
+
 /** A picture a `later` caller queued that another caller now asks for moves ahead of the `later` reads. */
 function promote(key: string): void {
-  const at = waiting.findIndex((one) => one.key === key && one.later);
+  const reading = reads.get(key);
+  const at = waiting.findIndex((one) => one.key === key && one.reading === reading && one.later);
   if (at < 0) return;
   const [job] = waiting.splice(at, 1);
   queue({ ...job!, later: false });
