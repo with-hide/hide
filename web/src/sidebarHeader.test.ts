@@ -6,8 +6,8 @@ import { TooltipProvider } from "./components/ui/tooltip";
 
 const MENU = {
   devices: [
-    { id: "local", label: "This Mac", remote: false, connected: true },
-    { id: "mini", label: "mini", remote: true, connected: true },
+    { id: "local", label: "This Mac", link: null, connected: true },
+    { id: "mini", label: "mini", link: "ssh" as const, connected: true },
   ],
   frontId: "local",
   tools: [],

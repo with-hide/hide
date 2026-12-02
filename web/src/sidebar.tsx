@@ -21,7 +21,7 @@ import { PR_LOOK, rowPulls } from "./prMark";
 import { CheckoutCardHint, pullRequestOpenExternal } from "./components/pr-card";
 import { isRemoteView, readViewer, subscribeViewer } from "./remoteView";
 import { DeviceRail } from "./components/device-rail";
-import { frontDeviceId, frontTitle, railShown, readsHere, sidebarBody } from "./devices";
+import { directWay, frontDeviceId, frontTitle, railShown, readsHere, sidebarBody, type FrontTitle } from "./devices";
 import { directWords } from "./directDevice";
 import { asksOperator, badgeWords, sumMarks } from "./agentRow";
 import { Badge } from "./components/ui/badge";
@@ -265,7 +265,7 @@ export function useSidebarColumns(): CSSProperties {
 }
 
 /** The device in front as the top row names it, and the menu its name opens while the rail is hidden. */
-export function useDeviceTitle(actions: Actions): { title: { name: string; note: string | null }; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
+export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
   const { t } = useInterfaceTranslation();
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const frontId = useShellStore((s) => s.rest?.navigator?.focused_device_id);
@@ -278,7 +278,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
   // Shown in another machine's window, this machine's own title is the name that window calls it by, which can arrive after the first paint.
   const viewer = useSyncExternalStore(subscribeViewer, readViewer, () => null);
   // A tool's cell in front is named by the tool, an external tool (PRD hide-external-control B40).
-  const title = useMemo(() => {
+  const title = useMemo((): FrontTitle => {
     if (remoteScreen !== null) return { name: shown ? computerName(devices, shown, t) : "", note: null };
     if (tool) return { name: tool.name, note: t("devices.rail.tool") };
     return frontTitle(devices, frontId, t);
@@ -292,7 +292,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
       devices: list.map((device) => ({
         id: device.id,
         label: machineName(devices, device.id, t),
-        remote: device.id !== own,
+        link: device.id === own ? null : (directWay(device) ?? "server"),
         connected: device.id === localId || remoteStatus?.find((row) => row.target_id === device.id)?.state === "connected",
       })),
       frontId: frontId ?? localId,

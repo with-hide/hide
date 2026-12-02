@@ -180,7 +180,7 @@ describe("this PC's WSL distribution as a device (PRD wsl-device B5, B6)", () =>
     expect(frontTitle(devices, WSL)).toEqual({ name: "WSL Ubuntu", note: "This PC" });
     expect(frontTitleIn(devices, WSL, korean)).toEqual({ name: "WSL Ubuntu", note: "이 PC" });
     // An SSH device says how it is reached.
-    expect(frontTitle(devices, "mini")).toEqual({ name: "mini", note: "SSH" });
+    expect(frontTitle(devices, "mini")).toEqual({ name: "mini", note: "SSH", link: "ssh" });
     expect(tileMonogram("WSL Ubuntu")).toBe("WU");
     expect(wslPlace(devices, WSL, korean)).toBe("이 PC");
     expect(wslPlace(devices, "mini", korean)).toBeNull();

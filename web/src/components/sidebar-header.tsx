@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
-import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, ServerIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { BotFace } from "./bot-mark";
+import type { FrontTitle } from "../devices";
 import { cn } from "../lib/utils";
+import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { Badge } from "./ui/badge";
 import { Kbd } from "./ui/kbd";
 import { RowButton } from "./ui/row-button";
@@ -20,9 +22,9 @@ function rowHint(name: string, off: readonly string[] | null | undefined): { lab
   return off ? { label: [name, ...off].join(", "), content: <span className="whitespace-pre-line">{off.join("\n")}</span> } : { label: name };
 }
 
-/** A device the hidden rail's menu lists. */
+/** A device the hidden rail's menu lists; `link` is null for the window's own machine. */
 
-export type MenuDevice = { id: string; label: string; remote: boolean; connected: boolean };
+export type MenuDevice = { id: string; label: string; link: DeviceLink | null; connected: boolean };
 
 /** A tool the hidden rail's menu lists, with its grey number. */
 export type MenuTool = { connection: string; name: string; turn: number };
@@ -41,21 +43,32 @@ export type DeviceMenu = {
   onShowRail: (() => void) | null;
 };
 
+/** The smaller word after the device's name, with the rail mark's glyph when it says how the device is reached. */
+function TitleNote({ title }: { title: FrontTitle }) {
+  if (!title.note) return null;
+  return (
+    <span className="flex shrink-0 items-baseline gap-xxs text-caption text-muted-foreground">
+      {title.link ? <DeviceLinkGlyph link={title.link} className="size-(--size-icon-sm) self-center" /> : null}
+      {title.note}
+    </span>
+  );
+}
+
 /**
- * The device in front (`This Mac`, `mini Remote`) as the window's top row
+ * The device in front (`This Mac`, `mini SSH`) as the window's top row
  * draws it over the rail and the sidebar (PRD sidebar-titlebar-refresh B17,
  * B21). While the rail is hidden the name is a menu that lists the devices,
  * Add device and Show rail, since the rail is no longer the way to another
  * device.
  */
-export function DeviceTitle({ rail, title, deviceMenu }: { rail: boolean; title: { name: string; note: string | null }; deviceMenu: DeviceMenu }) {
+export function DeviceTitle({ rail, title, deviceMenu }: { rail: boolean; title: FrontTitle; deviceMenu: DeviceMenu }) {
   if (!rail) return <HiddenRailMenu title={title} menu={deviceMenu} />;
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-sm">
       <span className="min-w-0 truncate text-subhead font-semibold text-foreground" data-sidebar-title-name="true">
         {title.name}
       </span>
-      {title.note ? <span className="shrink-0 text-caption text-muted-foreground">{title.note}</span> : null}
+      <TitleNote title={title} />
     </span>
   );
 }
@@ -177,7 +190,7 @@ export function SidebarHeader({
 }
 
 /** The device name as a menu while the rail is hidden: every device, Add device, and the way to show the rail again. */
-export function HiddenRailMenu({ title, menu }: { title: { name: string; note: string | null }; menu: DeviceMenu }) {
+export function HiddenRailMenu({ title, menu }: { title: FrontTitle; menu: DeviceMenu }) {
   const { t } = useInterfaceTranslation();
   return (
     <DropdownMenu>
@@ -191,17 +204,16 @@ export function HiddenRailMenu({ title, menu }: { title: { name: string; note: s
           <span className="min-w-0 truncate text-subhead font-semibold text-foreground" data-sidebar-title-name="true">
             {title.name}
           </span>
-          {title.note ? <span className="shrink-0 text-caption text-muted-foreground">{title.note}</span> : null}
+          <TitleNote title={title} />
           <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 self-center text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" aria-label={t("sidebar.devices")} data-device-menu="true">
         <DropdownMenuRadioGroup value={menu.toolFront === null ? menu.frontId : ""} onValueChange={menu.onSelect}>
           {menu.devices.map((device) => {
-            const Icon = device.remote ? ServerIcon : LaptopIcon;
             return (
               <DropdownMenuRadioItem key={device.id} value={device.id} data-device-menu-item={device.id}>
-                <Icon aria-hidden="true" />
+                {device.link ? <DeviceLinkGlyph link={device.link} /> : <LaptopIcon aria-hidden="true" />}
                 <span className="min-w-0 flex-1 truncate">{device.label}</span>
                 {device.connected ? null : <span className="shrink-0 text-caption text-muted-foreground">{t("devices.state.unavailable")}</span>}
               </DropdownMenuRadioItem>

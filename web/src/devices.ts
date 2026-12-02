@@ -183,16 +183,22 @@ export function tileHint(label: string, connected: boolean, counts: TileCounts, 
   return [label, ...tileFacts(connected, counts, t)].join(" · ");
 }
 
+/** The sidebar's top line; `link` draws the rail mark's glyph before a note that says how the device is reached. */
+export type FrontTitle = { name: string; note: string | null; link?: "ssh" };
+
 /**
  * The name on the sidebar's top line and the smaller word after it: the
  * device in front, named as this window calls it, then SSH for a device
  * reached over SSH alone, where a WSL distribution is (`WSL Ubuntu This PC`,
  * PRD wsl-device B5), or Remote for any other machine.
  */
-export function frontTitle(devices: readonly Device[] | undefined, frontId: string | null | undefined, t: TFunction<"translation">): { name: string; note: string | null } {
+export function frontTitle(devices: readonly Device[] | undefined, frontId: string | null | undefined, t: TFunction<"translation">): FrontTitle {
   const own = windowDeviceId(devices);
   const id = (frontId ? devices?.find((row) => row.id === frontId)?.id : undefined) ?? devices?.find((row) => row.kind !== "remote")?.id ?? own;
-  return { name: machineName(devices, id, t), note: id === own ? null : (wslPlace(devices, id, t) ?? t(directDevice(devices, id) ? "devices.badge.ssh" : "devices.remote")) };
+  if (id === own) return { name: machineName(devices, id, t), note: null };
+  const place = wslPlace(devices, id, t);
+  const ssh = place === null && directDevice(devices, id) !== null;
+  return { name: machineName(devices, id, t), note: place ?? t(ssh ? "devices.badge.ssh" : "devices.remote"), ...(ssh ? { link: "ssh" } : {}) };
 }
 
 /** What the sidebar's list shows: the front device's Projects, or the way to reconnect a device that cannot be read. */
