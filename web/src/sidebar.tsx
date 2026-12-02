@@ -116,6 +116,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const overviewSelected = useUiStore((s) => s.overviewOpen || s.screen?.kind === "main");
   const missionsSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "missions");
   const missionsChord = useShellStore((s) => commandLabel("open_missions", s.rest?.ui_state));
+  const startChord = useShellStore((s) => commandLabel("start_agent", s.rest?.ui_state));
   const automationsSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "automations");
   // Hide Bot's row stands only while Settings › Labs › Hide Bot has it on (PRD hide-bot-threads B1, B10; desk-2-ui D-32).
   const deskShown = useShellStore((s) => deskOn(s.desk));
@@ -193,7 +194,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
             } : undefined}
             missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
             automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
-            addProject={{ chord: commandLabel("new_workspace") || null, onOpen: () => actions.openAddProject() }}
+            start={tool ? undefined : { chord: startChord || null, onOpen: () => actions.openStartPanel() }}
             searchChord={commandLabel("search") || null}
             onSearch={() => actions.openSearch()}
           />
@@ -600,7 +601,8 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
         {raised.map((row, stack) => (
           <ProjectRowView key={rowKey(row)} row={row} stack={stack} context={context} />
         ))}
-        {raised.length > 0 && listRows.length > 0 ? <li role="separator" className="my-xs -mx-sm border-t border-border" /> : null}
+        {/* A device's projects stand under their own head, whose + is the sidebar's one Add project; a tool's cell adds none. */}
+        {tool ? (raised.length > 0 && listRows.length > 0 ? <li role="separator" className="my-xs -mx-sm border-t border-border" /> : null) : <ProjectsHead actions={actions} />}
         {listRows.map((row, index) => (
           <ProjectRowView key={rowKey(row)} row={row} first={index === 0 || listRows[index - 1]?.kind === "divider"} context={context} />
         ))}
@@ -619,6 +621,26 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
 }
 
 const NO_IDS: string[] = [];
+
+/**
+ * The head of a device's projects, under its 내 차례 and 완료: their name and
+ * the `+` that adds a project, in the shape of the bot column's head (operator
+ * decision 2026-12-02); its hint names Add project with the chord as bound.
+ */
+function ProjectsHead({ actions }: { actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const chord = useShellStore((s) => commandLabel("new_workspace", s.rest?.ui_state));
+  return (
+    <li className="flex h-(--size-sidebar-section-header) items-center gap-xs pl-sm text-micro font-medium text-subtle-foreground" data-section="projects">
+      <span className="min-w-0 flex-1 truncate">{t("taskLens.lens.projects")}</span>
+      <Hint label={t("commands.new_workspace")} shortcut={chord || null}>
+        <Button variant="row-action" size="icon-xs" aria-label={t("commands.new_workspace")} data-sidebar-new-workspace="true" onClick={() => actions.openAddProject()}>
+          <PlusIcon aria-hidden="true" />
+        </Button>
+      </Hint>
+    </li>
+  );
+}
 
 /** What every row of the Projects list reads besides its own project. */
 /** What an opened tree reads from its list: a checkout's tree and Home's alike. */

@@ -6,6 +6,7 @@ import type { FrontTitle } from "../devices";
 import { cn } from "../lib/utils";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { RowButton } from "./ui/row-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -20,6 +21,20 @@ const OFF_ROW = "aria-disabled:opacity-(--opacity-disabled) aria-disabled:hover:
 /** The hint of a row of the sidebar's head: its name, or why it is off. */
 function rowHint(name: string, off: readonly string[] | null | undefined): { label: string; content?: ReactNode } {
   return off ? { label: [name, ...off].join(", "), content: <span className="whitespace-pre-line">{off.join("\n")}</span> } : { label: name };
+}
+
+/**
+ * A top-line half's words and keycap. Once both no longer fit, the keycap wraps
+ * onto a second line the half's height cuts off, so a narrow sidebar or large
+ * text loses the keycap before a letter of the words; the words then truncate.
+ */
+function HalfWords({ words, keycap }: { words: string; keycap: ReactNode }) {
+  return (
+    <span className="flex h-full min-w-0 flex-1 flex-wrap content-start items-center justify-between gap-x-xs overflow-hidden">
+      <span className="flex h-full min-w-0 items-center"><span className="truncate">{words}</span></span>
+      {keycap ? <span className="flex h-full items-center">{keycap}</span> : null}
+    </span>
+  );
 }
 
 /** A device the hidden rail's menu lists; `link` is null for the window's own machine. */
@@ -75,20 +90,20 @@ export function DeviceTitle({ rail, title, deviceMenu }: { rail: boolean; title:
 
 /**
  * The top of the sidebar under the window's top row (PRD
- * sidebar-titlebar-refresh D-08): a visible Search row with the ⌘K chord as
- * bound, then the shared Overview row and, where the host can pick a folder,
- * the `미션` row (PRD mission-screen B1) with the `자동화` row under it (PRD
- * automations B1), and, where the host can pick a folder, the Add project
- * row under them (PRD first-run-onboarding B51), with
- * the project tree directly below. Drawn from what the caller reads out of the
- * stores, so a test renders it without them.
+ * sidebar-titlebar-refresh D-08): one line of `새 에이전트`, the start panel
+ * with its chord, and Search with the ⌘K chord as bound, half each, then the
+ * shared Overview row and, where the host can pick a folder, the `미션` row
+ * (PRD mission-screen B1) with the `자동화` row under it (PRD automations B1),
+ * with the lists directly below. Add project is the `+` on the project list's
+ * own head, not a row here (operator decision 2026-12-02). Drawn from what the
+ * caller reads out of the stores, so a test renders it without them.
  */
 export function SidebarHeader({
   overview,
   desk,
   missions,
   automations,
-  addProject,
+  start,
   compact = false,
   searchChord,
   onSearch,
@@ -107,29 +122,37 @@ export function SidebarHeader({
   missions?: { selected: boolean; chord: string | null; off?: readonly string[] | null; onOpen: () => void };
   /** The automation screen's row (PRD automations B1): selected while the screen shows, its count the runs not looked at. */
   automations?: { selected: boolean; count: number; off?: readonly string[] | null; onOpen: () => void };
-  addProject?: { chord: string | null; onOpen: () => void };
+  /** The start panel's half of the top line, absent where no agent can be started (a tool's cell); Search then takes the line. */
+  start?: { chord: string | null; onOpen: () => void };
   searchChord: string | null;
   onSearch: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   return (
     <>
-      <div className="shrink-0 px-sm pt-sm pb-xs">
+      {/* Two halves of one line, each dropping its keycap before its words (`HalfWords`); where even
+          the words do not fit both, New agent keeps its words and Search gives way. */}
+      <div className="flex shrink-0 gap-xs px-sm pt-sm pb-xs" data-sidebar-top-line="true">
+        {start ? (
+          <Button variant="secondary" data-sidebar-start-agent="true" onClick={start.onOpen} className="h-(--size-sidebar-search) min-w-min flex-1 basis-0 justify-start px-sm">
+            <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+            <HalfWords words={t("taskLens.newAgent")} keycap={start.chord ? <Kbd data-sidebar-start-agent-chord={start.chord}>{start.chord}</Kbd> : null} />
+          </Button>
+        ) : null}
         <button
           type="button"
           data-sidebar-search="true"
           onClick={onSearch}
-          className="flex h-(--size-sidebar-search) w-full items-center gap-sm rounded-sm border border-border bg-background px-sm text-left text-body text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex h-(--size-sidebar-search) min-w-0 flex-1 basis-0 items-center gap-sm rounded-sm border border-border bg-background px-sm text-left text-body text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
         >
           <SearchIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{t("common.search")}</span>
-          {searchChord ? <Kbd data-sidebar-search-chord={searchChord}>{searchChord}</Kbd> : null}
+          <HalfWords words={t("common.search")} keycap={searchChord ? <Kbd data-sidebar-search-chord={searchChord}>{searchChord}</Kbd> : null} />
         </button>
       </div>
       {overview ? (
         <Hint label={t("overview.title")} shortcut={overview.chord}>
           <button type="button" aria-current={overview.selected ? "page" : undefined} data-sidebar-overview="true" onClick={overview.onOpen}
-            className={`flex h-(--size-tab-strip) shrink-0 items-center gap-sm px-md text-body outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${addProject || desk || missions || automations ? "" : "border-b border-border"} ${overview.selected ? "bg-selected text-foreground" : "text-subtle-foreground hover:bg-accent"}`}>
+            className={`flex h-(--size-tab-strip) shrink-0 items-center gap-sm px-md text-body outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${desk || missions || automations ? "" : "border-b border-border"} ${overview.selected ? "bg-selected text-foreground" : "text-subtle-foreground hover:bg-accent"}`}>
             <LayoutDashboardIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("overview.title")}</span>
             {overview.chord && !compact ? <Kbd className="sidebar-command-keycap">{overview.chord}</Kbd> : null}
@@ -156,7 +179,7 @@ export function SidebarHeader({
       {missions ? (
         <Hint {...rowHint(t("missionScreen.title"), missions.off)} shortcut={missions.off ? null : missions.chord}>
           <RowButton aria-current={missions.selected ? "page" : undefined} aria-disabled={missions.off ? true : undefined} data-sidebar-missions="true" onClick={missions.off ? undefined : missions.onOpen}
-            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && !automations && "border-b border-border", missions.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !automations && "border-b border-border", missions.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <WaypointsIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("missionScreen.title")}</span>
             {missions.chord && !compact ? <Kbd className="sidebar-command-keycap">{missions.chord}</Kbd> : null}
@@ -166,24 +189,12 @@ export function SidebarHeader({
       {automations ? (
         <Hint {...rowHint(automations.count > 0 && !automations.off ? t("automationScreen.rowHint", { count: automations.count }) : t("automationScreen.title"), automations.off)}>
           <RowButton aria-current={automations.selected ? "page" : undefined} aria-disabled={automations.off ? true : undefined} data-sidebar-automations="true" onClick={automations.off ? undefined : automations.onOpen}
-            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && "border-b border-border", automations.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body border-b border-border", automations.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("automationScreen.title")}</span>
             {automations.count > 0 && !automations.off ? <span data-automations-count={automations.count} className="text-caption tabular-nums text-subtle-foreground">{automations.count}</span> : null}
           </RowButton>
         </Hint>
-      ) : null}
-      {addProject ? (
-        <button
-          type="button"
-          data-sidebar-new-workspace="true"
-          onClick={addProject.onOpen}
-          className="flex h-(--size-tab-strip) shrink-0 items-center gap-sm border-b border-border px-md text-body text-subtle-foreground outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <PlusIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-left">{t("commands.new_workspace")}</span>
-          {addProject.chord && !compact ? <Kbd className="sidebar-command-keycap">{addProject.chord}</Kbd> : null}
-        </button>
       ) : null}
     </>
   );

@@ -81,6 +81,19 @@ test("the Search row and the Overview row under the device, with no Home row, an
       await screenshot(page, `sidebar-shell-search-${theme}`);
     }
 
+    // The top line's other half, New agent, opens the start panel, whose project menu ends in Add project (operator decision 2026-12-02).
+    const startAgent = page.locator("[data-sidebar-start-agent]");
+    expect((await startAgent.boundingBox())!.y).toBeCloseTo((await search.boundingBox())!.y, 0);
+    await startAgent.click();
+    const startPanel = page.locator("[data-start-panel]");
+    await expect(startPanel.locator("[data-start-text]")).toBeFocused();
+    await startPanel.locator("[data-start-project]").click();
+    await page.locator("[data-start-add-project-option]").click();
+    await expect(startPanel).toHaveCount(0);
+    await expect(page.locator("[data-add-project]")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-add-project]")).toHaveCount(0);
+
     // Over a Workspace the Overview row opens the device Overview as a layer, and Escape returns to the Workspace.
     await list.locator("[data-checkout]").first().click();
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
@@ -93,8 +106,8 @@ test("the Search row and the Overview row under the device, with no Home row, an
     await expect(modal).toHaveCount(0);
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
 
-    // B5: a browser tab has no folder picker and no chord for Add project (Chrome keeps ⇧⌘N), so the row
-    // under Overview carries no keycap and the desktop chord opens nothing; Browse folder opens the
+    // B5: a browser tab has no folder picker and no chord for Add project (Chrome keeps ⇧⌘N), so the +
+    // on the projects head carries no keycap and the desktop chord opens nothing; Browse folder opens the
     // dialog's own folder list of this machine (PRD device-add-project D-02), read by the daemon's node
     // from its home, and a typed `~/` folder registers the project (the desktop app's picker:
     // desktop/e2e/add-project.spec.ts).
