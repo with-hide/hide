@@ -3,6 +3,8 @@
 // the core, and the card only reads them off the snapshot and the phone's frame, drawn on both by the one card
 // (`MissionNodeCard`), so this crosses that command/socket boundary as the operator meets it. The card's own drawing of each state is MissionMap.test.tsx's.
 import { expect, test, type BrowserContext } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { FakeTailscale } from "./fake-tailscale";
@@ -137,6 +139,23 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     await expect(phoneWait.locator("[data-node-wait-state]")).toHaveAttribute("data-node-wait-state", /^(waiting|unread)$/);
     await expect(phoneWait.locator("[data-wait-condition]")).toHaveText("if #77 merges");
     await screenshot(phone, "mission-presets-asking-phone");
+    // A finished step's time is its stamps' on both screens.
+    const took = await map.locator('[data-mission-node="check"] [data-node-took="total"]').textContent();
+    await expect(phone.locator('[data-mission-node="check"] [data-node-took="total"]')).toHaveText(took ?? "");
+    // A worker at the step with its own plan: the bar is its steps' with the one being worked named, and a tap opens its conversation.
+    const worker = fixture.panes[1];
+    const listed = JSON.parse((await conductor(["agent", "list"])).out.trim().split("\n").at(-1)!) as { value: { items: { id: string; pane: string }[] } };
+    const workerId = listed.value.items.find((agent) => agent.pane === worker)!.id;
+    await mission(conductor, ["node", "tidy", "--status", "working", "--agent-id", workerId]);
+    const file = path.join(fixture.root, "tidy-plan.json");
+    fs.writeFileSync(file, JSON.stringify({ nodes: [{ key: "gather", title: "문구 모으기", depends_on: [], status: "working" }, { key: "edit", title: "고치기", depends_on: ["gather"], status: "planned" }] }));
+    const plan = await fixture.runAs(worker)(["task", "set", "--file", file]);
+    expect(plan.status, plan.out).toBe(0);
+    for (const card of [tidy, phoneTidy]) {
+      await expect(card.locator('[data-node-steps="worker"] [data-node-steps-now]')).toContainText("문구 모으기");
+    }
+    await phoneTidy.locator("[data-mission-node]").tap();
+    await expect(phone.locator(`[data-phone-detail$="|${worker}"]`)).toBeVisible();
   } finally {
     await phoneContext?.close();
     daemon?.stop();
