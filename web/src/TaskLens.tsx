@@ -568,8 +568,8 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
             onClick={(event) => { event.stopPropagation(); go(event); }}
             onKeyDown={(event) => rowKey(event, open, toggle, record)}
             className="flex min-w-0 flex-1 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50">
-            {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} automation={automationBadge(agent)} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} automation={automationBadge(agent)} className={markTone(agent)} />}
-            <AgentRowMark kind={agent.agent_kind} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
+            {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
+            <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
             <AgentRecordTitle agent={agent} className="text-caption font-medium" />
             <AgentForkMark agent={agent} />
             {starred(agent) && !starMark ? <RevisitStar className="group-hover/task:hidden group-focus-within/task:hidden hoverless:hidden" /> : null}

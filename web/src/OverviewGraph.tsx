@@ -12,7 +12,8 @@ import { RevisitStar, starred } from "./components/revisit-mark";
 import { KindIcon } from "./components/kind-mark";
 import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } from "./components/sidebar-mission-row";
 import { LookLine } from "./automationMarks";
-import { AutomationAskChoices, AutomationAskLine, AutomationLookAnswer, AutomationMark, useAutomationAsks, useAutomationLooks } from "./components/sidebar-automation-row";
+import { AutomationAskChoices, AutomationAskLine, AutomationLookAnswer, useAutomationAsks, useAutomationLooks } from "./components/sidebar-automation-row";
+import { AutomationMark } from "./components/automation-mark";
 import { automationOwnAsks, deskAskLine, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks, type AutomationAsk, type AutomationLook, type DeskAsk, type OwnAsk } from "./ownAsks";
 import { useDeskAsks } from "./components/sidebar-desk-ask-row";
 import { missionAskWhat, type MissionAsk } from "./missions";
@@ -567,17 +568,17 @@ function OverviewMissionAsk({ ask, actions }: { ask: MissionAsk; actions: Action
 function OverviewAutomationAsk({ ask, actions }: { ask: AutomationAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return <div className="og-ask" data-graph-automation-ask={ask.automation.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark className="size-(--size-agent-badge-compact)" /><span>{ask.automation.name}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark /><span>{ask.automation.name}</span></Button>
     <p><AutomationAskLine ask={ask} /></p>
     <AutomationAskChoices ask={ask} actions={actions} />
   </div>;
 }
 
-/** A once automation whose run ended, as the Overview lists it (mission-104 S-4): the clock badge, its name, how the run ended and its answer; it opens the run. */
+/** A once automation whose run ended, as the Overview lists it (mission-104 S-4): the turn mark and the clock, its name, how the run ended and its answer; it opens the run. */
 function OverviewAutomationLook({ look, actions }: { look: AutomationLook; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return <div className="og-ask" data-graph-automation-look={look.automation.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: look.automation.name })} onClick={() => actions.openAutomation(look.automation.id, look.automation.look_run ?? null)}><StatusMark mark="turn" automation="once" /><span>{look.automation.name}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: look.automation.name })} onClick={() => actions.openAutomation(look.automation.id, look.automation.look_run ?? null)}><StatusMark mark="turn" /><AutomationMark kind="once" /><span>{look.automation.name}</span></Button>
     <p className="flex min-w-0 flex-col"><LookLine run={look.run} /><AutomationLookAnswer look={look} /></p>
   </div>;
 }

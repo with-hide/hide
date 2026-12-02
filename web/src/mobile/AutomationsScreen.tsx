@@ -14,6 +14,7 @@ import { ClockIcon, Loader2Icon, RepeatIcon } from "lucide-react";
 import { doneLast } from "../automationGroups";
 import { LookLine } from "../automationMarks";
 import { nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
+import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
@@ -188,8 +189,8 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
             <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
               <span className="flex min-w-0 flex-1">
                 <TwoLineRow
-                  lead={<StatusMark mark="turn" automation="once" className="size-(--size-icon)" />}
-                  head={<span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span>}
+                  lead={<StatusMark mark="turn" className="size-(--size-icon)" />}
+                  head={<><AutomationMark kind="once" className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
                   line={
                     <span className="min-w-0 break-keep wrap-anywhere">
                       {computer ? <DeviceTag label={computer} computer /> : null}

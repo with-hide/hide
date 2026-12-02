@@ -71,12 +71,17 @@
  * Appearance's accent and theme where the row is drawn.
  */
 /*
- * The working ring (StatusMark, MissionNodeMark) turns once every
- * --motion-working-turn seconds, slower than Tailwind's one-second spin so a
- * list of working agents reads as busy rather than hurried.
+ * The working dot (StatusMark, MissionNodeMark) fades and comes back once
+ * every --motion-working-pulse seconds: the one motion a status mark has, so
+ * working reads apart from waiting, whose dot stands still.
  */
 @theme inline {
-  --animate-working-turn: spin calc(var(--motion-working-turn) * 1s) linear infinite;
+  --animate-working-pulse: working-pulse calc(var(--motion-working-pulse) * 1s) ease-in-out infinite;
+}
+@keyframes working-pulse {
+  50% {
+    opacity: var(--opacity-preview);
+  }
 }
 
 @theme inline {

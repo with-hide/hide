@@ -1,4 +1,3 @@
-import { RepeatIcon } from "lucide-react";
 import { useMemo } from "react";
 import type { Actions } from "../actions";
 import { useAgentLogosShown } from "../agentLogoMode";
@@ -9,6 +8,7 @@ import { AgentRowMark } from "../AgentRowMark";
 import { frontDeviceId } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
+import { AutomationMark } from "./automation-mark";
 import { automationAsks, automationLooks, everyDeviceLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
@@ -85,11 +85,6 @@ export function AutomationLookAnswer({ look, className }: { look: AutomationLook
 }
 
 
-/** The automation mark, where an agent's logo stands on the rows beside it. */
-export function AutomationMark({ className }: { className?: string }) {
-  return <RepeatIcon aria-hidden="true" className={cn("shrink-0 text-muted-foreground", className)} />;
-}
-
 /** The name of the machine that runs it while another is in front, for its row's chip. */
 function useRowDevice(deviceId: string): string | null {
   const { t } = useInterfaceTranslation();
@@ -127,7 +122,7 @@ export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: Au
         markClassName="pointer-events-none"
         mark={<>
           <StatusMark mark="turn" />
-          {logos ? <AutomationMark className="size-(--size-agent-badge-compact)" /> : null}
+          {logos ? <AutomationMark /> : null}
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.automation.name}</span>
@@ -177,8 +172,8 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, .
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
-          <StatusMark mark="turn" read={rest} automation={once ? "once" : "repeat"} />
-          <AgentRowMark kind={look.automation.agent.kind} />
+          <StatusMark mark="turn" read={rest} />
+          <AgentRowMark kind={look.automation.agent.kind} automation={once ? "once" : "repeat"} />
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{look.automation.name}</span>
