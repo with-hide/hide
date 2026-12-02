@@ -3,13 +3,12 @@ import type { TFunction } from "i18next";
 import { useMemo, type ReactNode } from "react";
 import { AgentMark } from "./AgentMark";
 import { DeviceChip } from "./components/device-chip";
-import { formatElapsed, formatSpan } from "./components/elapsed";
+import { formatSpan } from "./components/elapsed";
 import { MissionPrMark } from "./components/mission-pr";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
-import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
-import { checkerState, checkerWords, itemNames, launchSession, missionNumber, nodeSpans, nodeTook, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
+import { checkerState, checkerWords, itemNames, launchSession, missionNumber, nodeSpans, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { machineName, windowDeviceId } from "./screenMachine";
 import type { Mission, MissionChecker, MissionNode, MissionWorker } from "./snapshot";
@@ -88,15 +87,6 @@ export function lookWord(look: NodeLook, t: TFunction<"translation">): string {
 export function markWord(node: MissionNode, look: NodeLook, t: TFunction<"translation">): string {
   const word = look === "working" && node.work ? nodeWorkWords(node.work, t) : lookWord(look, t);
   return look === "working" && workerAsleep(node) && node.work?.state !== "asleep" ? `${word} · ${t("mission.worker.asleep")}` : word;
-}
-
-/** How long a node took (`nodeTook`, B28); nothing moves while its device does not answer (B35). */
-export function useNodeTimes(mission: Pick<Mission, "stale">, node: Parameters<typeof nodeTook>[0], end: number) {
-  const { i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  const times = nodeTook(node, end);
-  if (!times || (times.running && mission.stale)) return null;
-  return { took: times.took > 0 ? formatElapsed(language, times.took) : null, running: times.running };
 }
 
 /** Where a node's time went (`nodeSpans`) as one line, `작업 1.5h · 리뷰·CI 8.5h · 기다림 3h`, the words `hide mission show` prints; null when the record cannot split it, and while its device does not answer a running span says nothing (B35). */

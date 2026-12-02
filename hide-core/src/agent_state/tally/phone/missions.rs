@@ -26,9 +26,8 @@ pub const MAX_CLOSED: usize = 24;
 const TEXT_CHARS: usize = 200;
 /// The longest text of a step card's one row kept, in characters: a model,
 /// the step being worked and a finished step's result line, each drawn on one
-/// row that ends in an ellipsis long before. Shorter than a title so a
-/// mission of the most steps, each carrying all of them, still fits the
-/// frame whole, since an open mission is never cut.
+/// row that ends in an ellipsis long before. Shorter than a title, because
+/// an open mission is sent whole or not at all.
 const CARD_CHARS: usize = 80;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -340,16 +339,11 @@ pub struct PhoneNode {
     /// the card's `확인 못 함`; absent while it reads.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
-    /// What the step's current worker was proven launched with
-    /// (`NodeView::launched`), its agent and model alone, which the card's
-    /// worker row names as the desktop's does; absent until proven and from
-    /// a core before it, where the row names the worker's kind alone.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub launched: Option<PhoneLaunch>,
-    /// The model the plan asked of the step's worker (`Worker::model`), the
-    /// row's planned model before a launch is proven.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub worker_model: Option<String>,
+    /// The card's worker row, decided as the desktop's is (`useNodeRun`):
+    /// the launch Hide proved, else the plan's while the step is not
+    /// finished. Null is sent: a core before it sends no `run` at all, and
+    /// only then does the card name the worker's kind instead.
+    pub run: Option<PhoneRun>,
     /// When the step first went to work and when it last finished
     /// (`MissionNode::started_at_unix_ms`, `finished_at_unix_ms`): the card's
     /// `n분째` or `n 걸림`, as the desktop counts it (`nodeTook`).
@@ -365,8 +359,8 @@ pub struct PhoneNode {
     /// checkers in order: the card's satellites. Their answers stay on the Mac.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checkers: Vec<PhoneChecker>,
-    /// A finished general step's result line, verdict and checks
-    /// (`resultLine`); absent on any other step.
+    /// A finished general step's verdict and checks, or with no verdict its
+    /// result line (`resultLine`); absent on any other step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -375,13 +369,22 @@ pub struct PhoneNode {
     pub checks: Option<crate::missions::Checks>,
 }
 
-/// A step's proven launch as the card reads it (`NodeLaunch`): no
-/// registration, profile or effort.
+/// Who works a step as its card's worker row names them: the agent and its
+/// model by the name the Mac shows, never a registration, profile or effort.
+/// No model on a launch is the agent's own default.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PhoneLaunch {
+pub struct PhoneRun {
+    pub from: PhoneRunFrom,
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneRunFrom {
+    Launch,
+    Plan,
 }
 
 /// One cell of the steps bar (`StepTone` on the web): finished, being
@@ -748,6 +751,10 @@ struct WorkerIn {
     profile: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    effort_auto: bool,
 }
 
 #[derive(Deserialize)]
@@ -757,6 +764,67 @@ struct LaunchIn {
     profile: Option<ProfileRefIn>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+}
+
+/// The item an agent runs as: none for the built-in default.
+fn item(profile: Option<&str>) -> Option<&str> {
+    profile.filter(|id| *id != "default")
+}
+
+impl LaunchIn {
+    /// A pane Hide proved no choice for is recorded with none, so a launch
+    /// with neither profile, model nor effort says nothing (`runWords`).
+    fn chosen(&self) -> bool {
+        item(self.profile.as_ref().map(|profile| profile.id.as_str())).is_some()
+            || self.model.is_some()
+            || self.effort.is_some()
+    }
+}
+
+impl WorkerIn {
+    /// The plan names something to show of its worker (`runWords`).
+    fn chosen(&self) -> bool {
+        item(self.profile.as_deref()).is_some()
+            || self.model.is_some()
+            || self.effort.is_some()
+            || self.effort_auto
+    }
+}
+
+/// `useNodeRun`'s rule over the step's own facts; `planned` is whether the
+/// step is still to finish, after which a plan never reads as what ran.
+fn phone_run(
+    names: &ModelNames,
+    launched: Option<LaunchIn>,
+    launched_here: bool,
+    worker: Option<&WorkerIn>,
+    planned_here: bool,
+    planned: bool,
+) -> Option<PhoneRun> {
+    let shown = |here: bool, agent: &str, profile: Option<&str>, model: Option<String>| {
+        model.map(|model| cut_to(&names.shown(here, agent, profile, model), CARD_CHARS))
+    };
+    if let Some(launch) = launched.filter(LaunchIn::chosen) {
+        let profile = launch.profile.as_ref().map(|profile| profile.id.as_str());
+        return Some(PhoneRun {
+            from: PhoneRunFrom::Launch,
+            model: shown(launched_here, &launch.agent, profile, launch.model),
+            agent: launch.agent,
+        });
+    }
+    let worker = worker.filter(|worker| planned && worker.chosen())?;
+    Some(PhoneRun {
+        from: PhoneRunFrom::Plan,
+        agent: worker.agent.clone(),
+        model: shown(
+            planned_here,
+            &worker.agent,
+            worker.profile.as_deref(),
+            worker.model.clone(),
+        ),
+    })
 }
 
 #[derive(Deserialize)]
@@ -778,6 +846,9 @@ struct ModelNames {
 #[derive(Deserialize)]
 struct ProviderIn {
     agent: String,
+    /// A connected device's row; none is the core's own machine.
+    #[serde(default)]
+    device_id: Option<String>,
     #[serde(default)]
     model_labels: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -832,8 +903,11 @@ impl ModelNames {
 
     fn label(&self, agent: &str, profile: Option<&str>, model: &str) -> Option<String> {
         let adapter = hide_agent_adapter::adapter(agent)?;
-        let provider = self.providers.iter().find(|row| row.agent == adapter.id)?;
-        let item = match profile.filter(|id| *id != "default") {
+        let provider = self
+            .providers
+            .iter()
+            .find(|row| row.agent == adapter.id && row.device_id.is_none())?;
+        let item = match item(profile) {
             None => None,
             Some(id) => {
                 let listed = self
@@ -865,8 +939,9 @@ impl ModelNames {
 /// The steps bar as the desktop's `nodeSteps` draws it: the worker's plan
 /// in its checklist's order (by depth, then as listed: `orderByDependencies`),
 /// a dropped step left out, the current step of an unfinished plan worked;
-/// with no step left in it, the Conductor's steps, all planned.
-fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>) -> Option<PhoneSteps> {
+/// with no step left in it, the Conductor's steps, all planned. The step
+/// being worked is said only while its node is.
+fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>, worked: bool) -> Option<PhoneSteps> {
     if let Some(plan) = plan {
         let depths = crate::dag::depths(&plan.steps);
         let mut order: Vec<(usize, &PlanStepIn)> = plan.steps.iter().enumerate().collect();
@@ -890,6 +965,7 @@ fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>) -> Option<PhoneStep
             .collect();
         if !tones.is_empty() {
             let now = current
+                .filter(|_| worked)
                 .and_then(|key| plan.steps.iter().find(|step| step.key == key))
                 .map(|step| cut_to(&step.title, CARD_CHARS));
             return Some(PhoneSteps {
@@ -1103,32 +1179,15 @@ fn phone_mission(
             let result = source.kind == "general" && source.status == "done";
             // The model as the desktop's card names it, on the machine each runs on: the launch on its node's, the plan on the mission's.
             let here = |machine: &str| machine == node;
-            let worker_model = source.worker.as_ref().and_then(|worker| {
-                let model = worker.model.clone()?;
-                Some(cut_to(
-                    &names.shown(
-                        here(&mission.device_id),
-                        &worker.agent,
-                        worker.profile.as_deref(),
-                        model,
-                    ),
-                    CARD_CHARS,
-                ))
-            });
-            let launched = source.launched.map(|launch| PhoneLaunch {
-                model: launch.model.map(|model| {
-                    cut_to(
-                        &names.shown(
-                            here(source.machine.as_deref().unwrap_or(&mission.device_id)),
-                            &launch.agent,
-                            launch.profile.as_ref().map(|profile| profile.id.as_str()),
-                            model,
-                        ),
-                        CARD_CHARS,
-                    )
-                }),
-                agent: launch.agent,
-            });
+            let worked = source.status == "working";
+            let run = phone_run(
+                names,
+                source.launched,
+                here(source.machine.as_deref().unwrap_or(&mission.device_id)),
+                source.worker.as_ref(),
+                here(&mission.device_id),
+                source.status != "done" && source.status != "dropped",
+            );
             let escalation = pane.and_then(|pane| raw.get(pane)).and_then(|agent| {
                 Some(PhoneEscalation {
                     cause: agent.escalation?.to_owned(),
@@ -1203,11 +1262,10 @@ fn phone_mission(
                     .map(cut)
                     .collect(),
                 unread: source.unread,
-                launched,
-                worker_model,
+                run,
                 started_at_unix_ms: source.started_at_unix_ms,
                 finished_at_unix_ms: source.finished_at_unix_ms,
-                step_bar: phone_steps(source.plan, source.steps),
+                step_bar: phone_steps(source.plan, source.steps, worked),
                 checkers: source
                     .criteria
                     .into_iter()
@@ -1225,7 +1283,7 @@ fn phone_mission(
                     })
                     .flatten()
                     .collect(),
-                line: result
+                line: (result && source.verdict.is_none())
                     .then_some(source.line)
                     .flatten()
                     .as_deref()
@@ -1618,23 +1676,26 @@ mod tests {
         let [a, b, c] = &missions.items[0].nodes[..] else {
             panic!("three steps")
         };
+        let run = |from, agent: &str, model: Option<&str>| {
+            Some(PhoneRun {
+                from,
+                agent: agent.to_owned(),
+                model: model.map(str::to_owned),
+            })
+        };
         assert_eq!(
-            a.launched,
-            Some(PhoneLaunch {
-                agent: "claude".to_owned(),
-                model: Some("Sonnet 5.5".to_owned())
-            }),
-            "named as its profile's own list names it"
+            a.run,
+            run(PhoneRunFrom::Launch, "claude", Some("Sonnet 5.5")),
+            "the launch over the plan, named as its profile's own list names it"
         );
         assert_eq!(
-            a.worker_model.as_deref(),
-            Some("opus"),
-            "a model the list does not name stays as it is"
+            b.run,
+            run(PhoneRunFrom::Plan, "codex", Some("GPT X")),
+            "the plan's, by a profile's own list at its version"
         );
         assert_eq!(
-            b.worker_model.as_deref(),
-            Some("GPT X"),
-            "a profile's own list at its version"
+            c.run, None,
+            "a finished step never shows the plan as what ran"
         );
         assert_eq!(
             (a.started_at_unix_ms, a.finished_at_unix_ms),
@@ -1691,8 +1752,7 @@ mod tests {
             ),
             ("plan", &[PhoneStepTone::Plan; 2][..], None)
         );
-        assert_eq!(b.launched, None);
-        assert_eq!(c.line.as_deref(), Some("found it"));
+        assert_eq!(c.line, None, "its verdict is what the card draws");
         assert_eq!(c.verdict.as_deref(), Some("pass"));
         assert_eq!(
             c.checks,
@@ -2250,18 +2310,102 @@ mod tests {
         );
     }
 
-    /// One open mission of the most steps, each carrying everything its card
-    /// draws at its longest (models, a plan of the most steps, the most
-    /// checkers, a result line), still reaches the phone whole: what a card
-    /// adds stays inside the relay message an open mission is never cut from.
+    /// The worker row's rule, as the desktop's `useNodeRun` and `runWords`
+    /// decide it.
     #[test]
-    fn an_open_mission_whose_steps_carry_every_card_field_at_its_longest_fits_whole() {
+    fn a_step_names_the_launch_hide_proved_else_the_plan_it_has_yet_to_finish() {
+        let empty = json!({"agent_id": "agent-9", "agent": "claude", "profile": null, "model": null, "effort": null});
+        let with = |field: &str, value: Value| {
+            let mut launch = empty.clone();
+            launch[field] = value;
+            launch
+        };
+        let plan = json!({"agent": "codex", "model": "x"});
+        let run = |extra: Value| {
+            let rest = rest(
+                vec![mission("m1", 10, "running", vec![node("a", extra)])],
+                json!({}),
+            );
+            projected(&rest).items.remove(0).nodes.remove(0).run
+        };
+        let is = |from, agent: &str, model: Option<&str>| {
+            Some(PhoneRun {
+                from,
+                agent: agent.to_owned(),
+                model: model.map(str::to_owned),
+            })
+        };
+        let (launch, planned) = (PhoneRunFrom::Launch, PhoneRunFrom::Plan);
+        for (launched, expected) in [
+            (empty.clone(), is(planned, "codex", Some("x"))),
+            (
+                with("profile", json!({"id": "default", "name": "Default"})),
+                is(planned, "codex", Some("x")),
+            ),
+            (with("effort", json!("high")), is(launch, "claude", None)),
+            (
+                with("profile", json!({"id": "p1", "name": "Work"})),
+                is(launch, "claude", None),
+            ),
+            (
+                with("model", json!("opus")),
+                is(launch, "claude", Some("opus")),
+            ),
+        ] {
+            assert_eq!(
+                run(json!({"launched": launched, "worker": plan})),
+                expected,
+                "{launched}"
+            );
+        }
+        for (status, worker, expected) in [
+            (
+                "planned",
+                json!({"agent": "claude", "effort_auto": true}),
+                is(planned, "claude", None),
+            ),
+            ("planned", json!({"agent": "claude"}), None),
+            ("done", plan.clone(), None),
+            ("dropped", plan.clone(), None),
+        ] {
+            assert_eq!(
+                run(json!({"status": status, "worker": worker, "launched": empty})),
+                expected,
+                "{status} {worker}"
+            );
+        }
+        let sent = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![node("a", json!({"status": "done"}))],
+            )],
+            json!({}),
+        );
+        assert!(
+            serde_json::to_value(&projected(&sent).items[0].nodes[0]).unwrap()["run"].is_null()
+                && serde_json::to_value(&projected(&sent).items[0].nodes[0])
+                    .unwrap()
+                    .get("run")
+                    .is_some(),
+            "no worker to name is said, so it is not a core from before the field"
+        );
+    }
+
+    /// What a worked step's card adds to the frame, at its longest on every
+    /// step of an open mission (its model, a plan of the most steps with one
+    /// worked, the most checkers), beside titles at theirs, still reaches the
+    /// phone whole, since an open mission is never cut. The fields a step had
+    /// before (its gate, merge, wait and raise) are not all filled here.
+    #[test]
+    fn an_open_mission_whose_worked_steps_carry_the_longest_cards_fits_whole() {
         let long = "가".repeat(TEXT_CHARS * 2);
         let plan = json!({
             "pane_id": "w1:p2", "review": "approved", "ask": null,
             "progress": {"current": "s0", "next": "s1", "done": 0, "total": crate::dag::NODE_LIMIT, "finished": false},
             "steps": (0..crate::dag::NODE_LIMIT)
-                .map(|at| json!({"key": format!("s{at}"), "title": long, "depends_on": [], "status": "planned"}))
+                .map(|at| json!({"key": format!("s{at}"), "title": long, "depends_on": [], "status": "working"}))
                 .collect::<Vec<_>>(),
         });
         let checkers: Vec<Value> = (0..crate::mission_criteria::CHECKER_LIMIT)
@@ -2272,11 +2416,11 @@ mod tests {
                 node(
                     &format!("n{at}"),
                     json!({
-                        "title": long, "pane_id": "w1:p2", "kind": "general", "status": "done",
+                        "title": long, "pane_id": "w1:p2", "status": "working",
                         "launched": {"agent": "claude", "model": long},
                         "worker": {"agent": "claude", "model": long},
                         "started_at_unix_ms": 1_790_000_000_000_u64, "finished_at_unix_ms": 1_790_000_600_000_u64,
-                        "plan": plan, "line": long, "verdict": "fail", "checks": {"passed": 11, "total": 12},
+                        "plan": plan,
                         "criteria": [
                             {"key": "review", "kind": "review", "state": "open", "checkers": checkers},
                             {"key": "verify", "kind": "verify", "state": "open", "checkers": checkers},
@@ -2285,7 +2429,9 @@ mod tests {
                 )
             })
             .collect();
-        let projected = projected(&rest(vec![mission("m1", 10, "running", nodes)], json!({})));
+        let mut full = mission("m1", 10, "running", nodes);
+        full["title"] = json!(long);
+        let projected = projected(&rest(vec![full], json!({})));
         assert_eq!(projected.omitted, 0);
         let sent = &projected.items[0];
         assert_eq!(sent.nodes.len(), crate::dag::NODE_LIMIT);
@@ -2300,8 +2446,10 @@ mod tests {
             2 * crate::mission_criteria::CHECKER_LIMIT
         );
         let chars = |text: Option<&str>| text.map(|text| text.chars().count());
-        assert_eq!(chars(card.line.as_deref()), Some(CARD_CHARS));
-        assert_eq!(chars(card.worker_model.as_deref()), Some(CARD_CHARS));
+        assert_eq!(
+            chars(card.run.as_ref().and_then(|run| run.model.as_deref())),
+            Some(CARD_CHARS)
+        );
         assert_eq!(
             chars(card.step_bar.as_ref().and_then(|bar| bar.now.as_deref())),
             Some(CARD_CHARS)

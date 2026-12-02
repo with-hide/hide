@@ -704,15 +704,20 @@ const cardOf = (container: HTMLElement, key: string) => {
 // how long the step took, its steps bar with the step being worked, its checkers as satellites beside it, and a finished general
 // step's verdict. A tap on a satellite opens that checker's conversation while the phone lists its row; one not listed opens nothing.
 it("draws a step's model, time, steps bar and checkers as the desktop's card, and a checker's tap opens its conversation", async () => {
+  // The card counts whole minutes on the page's clock, which a run near a minute's end would move between the start's stamp and the reading.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-02T10:00:30Z"));
   const reviewer = { device_id: "local", pane_id: "w1:p7" };
   const page = mission("m-card", { nodes: [
     node("api", "working", {
-      launched: { agent: "claude", model: "Sonnet 5.5" }, worker_model: "opus", started_at_unix_ms: Math.floor(Date.now() / 60_000) * 60_000 - 42 * 60_000,
+      run: { from: "launch", agent: "claude", model: "Sonnet 5.5" }, started_at_unix_ms: Date.parse("2026-12-02T10:00:00Z") - 42 * 60_000,
       step_bar: { source: "worker", tones: ["done", "working", "plan"], now: "Wire the route" },
       checkers: [{ kind: "review", agent: "codex", state: "pass", bound: true, row: reviewer }, { kind: "verify", agent: "claude", state: "open" }],
     }),
-    node("plan", "planned", { worker_model: "opus", step_bar: { source: "plan", tones: ["plan", "plan"] } }),
-    node("audit", "done", { kind: "general", preset: "verify", delivery: null, verdict: "fail", checks: { passed: 3, total: 4 }, line: "two pages fail", started_at_unix_ms: 1_000, finished_at_unix_ms: 1_000 + 90 * 60_000 }),
+    node("plan", "planned", { run: { from: "plan", agent: "claude", model: "opus" }, step_bar: { source: "plan", tones: ["plan", "plan"] } }),
+    node("audit", "done", { run: null, kind: "general", preset: "verify", delivery: null, verdict: "fail", checks: { passed: 3, total: 4 }, started_at_unix_ms: 1_000, finished_at_unix_ms: 1_000 + 90 * 60_000 }),
+    node("auto", "planned", { run: { from: "plan", agent: "codex" } }),
+    node("bare", "working", { run: { from: "launch", agent: "codex" } }),
   ] });
   const { container, click, serve, store, unmount } = await connect([page]);
   try {
@@ -735,9 +740,18 @@ it("draws a step's model, time, steps bar and checkers as the desktop's card, an
     const planned = container.querySelector('[data-mission-node="plan"]')!;
     expect([planned.querySelector('[data-node-model="plan"]')?.textContent, planned.querySelector("[data-run-planned]") != null, planned.querySelector("[data-node-took]")]).toEqual(["opus", true, null]);
     expect(planned.querySelector("[data-node-steps-waiting]")?.textContent).toBe("2 planned steps · Not started");
+    // A plan that named no model has only its agent's mark and that it is planned; a launch that named none ran the agent's own default.
+    const worker = (key: string) => {
+      const card = container.querySelector(`[data-mission-node="${key}"]`)!;
+      return [card.querySelector("[data-node-run]")?.getAttribute("data-node-run"), card.querySelector("[data-node-worker-mark]") != null, card.querySelector("[data-node-model]")?.textContent ?? null, card.querySelector("[data-run-planned]") != null];
+    };
+    expect(worker("auto")).toEqual(["plan", true, null, true]);
+    expect(worker("bare")).toEqual(["launch", true, "Default model", false]);
+    // Finished with no launch proved, it names no worker: the plan is not what ran.
+    expect(worker("audit").slice(1)).toEqual([false, null, false]);
     // A finished check ends in its verdict, in the failure's colour.
     const audit = container.querySelector('[data-mission-node="audit"]')!;
-    expect(audit.querySelector('[data-node-took="total"]')?.textContent).toBe("· took 1h");
+    expect(audit.querySelector('[data-node-took="total"]')?.textContent).toBe("took 1h");
     expect([audit.getAttribute("aria-label")?.endsWith("Failed 3/4"), audit.getAttribute("data-node-look")]).toEqual([true, "done"]);
     // The checkers stand beside the card, a listed one opening its conversation, an unbound one waiting and opening nothing.
     const satellites = [...container.querySelectorAll<HTMLElement>('[data-dependency-node="api"] [data-node-satellite]')];
@@ -747,7 +761,10 @@ it("draws a step's model, time, steps bar and checkers as the desktop's card, an
     expect(store.usePhone.getState().detail).toBeNull();
     await act(async () => satellites[0]!.click());
     expect(store.usePhone.getState().detail?.key).toEqual(reviewer);
-  } finally { await unmount(); }
+  } finally {
+    await unmount();
+    vi.useRealTimers();
+  }
 });
 
 /** A waiting step's card as the map draws it: what it waits on, its icon, its sentence and its foot's state; null without one. */
@@ -822,7 +839,8 @@ it("draws the desktop's v4 rows from the Mac's fields, without the branch name t
     // A planned step says how it will go: `No PR` to the destination, faint.
     expect(cardOf(container, "tidy")).toMatchObject({ mark: "plan_direct", text: "No PR→feat/login" });
     // From a Mac before the model, the times, the steps and the checkers: the worker's name where its model goes, and no time, bar or satellite.
-    expect(container.querySelector("[data-node-steps], [data-node-took], [data-node-satellites]")).toBeNull();
+    expect(container.querySelector("[data-node-model], [data-node-steps], [data-node-took], [data-node-satellites]")).toBeNull();
+    expect(container.querySelector('[data-mission-node="look"] [data-node-worker-name]')?.closest("[data-node-run]")?.getAttribute("data-node-run")).toBe("worker");
   } finally { await unmount(); }
 });
 

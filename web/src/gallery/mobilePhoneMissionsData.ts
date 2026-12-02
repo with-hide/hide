@@ -26,7 +26,7 @@ const merged = (key: string, title: string, pr: number, worker: string, over: Pa
 
 /** What a Mac that sends the card's facts adds to a step (the model, the times, the steps bar, the checkers): the release and presets missions carry them, the others are drawn as a Mac before them sends a step. */
 const ran = (agent: string, model: string, startedAgo: number, tookMinutes: number | null) => ({
-  launched: { agent, model },
+  run: { from: "launch" as const, agent, model },
   started_at_unix_ms: Date.now() - startedAgo,
   finished_at_unix_ms: tookMinutes == null ? null : Date.now() - startedAgo + tookMinutes * MINUTE,
 });
@@ -71,7 +71,7 @@ function release(views: boolean): PhoneMission {
       step("rehearsal", "마이그레이션 리허설", "working", { depends_on: ["holder"], pr: 2093, pr_state: "pending", base_pr: 2091, worker_agent: "claude", stage: 1, agent: { device_id: "local", pane_id: "gallery-rehearsal" }, ...ran("claude", "Opus 5.5", 17 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "working", "plan", "plan"], now: "옛 상태 폴더 올려 보기" } }),
       // Its worker Hide put to sleep: the card says so, never a wait on it (letters-missions-simplify B23).
       step("sign", "Windows 서명 단계", "working", { depends_on: ["bump"], worker_agent: "claude", stage: 0, agent_runtime: "asleep", work: { state: "asleep" }, ...ran("claude", "Sonnet 5.5", 31 * MINUTE, null), step_bar: { source: "plan", tones: ["plan", "plan", "plan"] } }),
-      step("verify", "릴리스 빌드 확인", "planned", { kind: "general", preset: "verify", delivery: null, depends_on: ["rehearsal", "sign"], worker_agent: "claude", worker_model: "Sonnet 5.5", agent_runtime: null, step_bar: { source: "plan", tones: ["plan", "plan"] } }),
+      step("verify", "릴리스 빌드 확인", "planned", { kind: "general", preset: "verify", delivery: null, depends_on: ["rehearsal", "sign"], worker_agent: "claude", run: { from: "plan", agent: "claude", model: "Sonnet 5.5" }, agent_runtime: null, step_bar: { source: "plan", tones: ["plan", "plan"] } }),
     ],
   });
 }

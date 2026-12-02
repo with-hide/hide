@@ -24,12 +24,12 @@ import { markdownPlainText } from "./markdownPlain";
 import { useMapPick } from "./mapPick";
 import { MissionGraph } from "./MissionGraph";
 import { MissionGraphReport } from "./components/mission-graph-card";
-import { gateWords, MissionNodeBox, MissionNodeCard, TurnTag, type NodeCardFacts } from "./components/mission-node-card";
+import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, TurnTag, useNodeTimes, type NodeCardFacts } from "./components/mission-node-card";
 import { MissionMapCanvas } from "./MissionMapCanvas";
 import { MissionNodePanel } from "./MissionNodePanel";
 import { MissionTurn } from "./MissionTurn";
-import { markWord, MissionNumber, useMissionDeviceName, useNodeRun, useNodeTimes } from "./missionParts";
-import { branchLine, branchLineWords, lineNode, resultLine, resultLineWords, waitCard, waitCardWords } from "./missionLine";
+import { markWord, MissionNumber, useMissionDeviceName, useNodeRun } from "./missionParts";
+import { branchLine, lineNode, resultLine, waitCard } from "./missionLine";
 import { landsInDestination, missionOptions } from "./missionOptions";
 import { DEFAULT_CONDUCTOR } from "./conductorSettings";
 import { STATE_PILL } from "./missionList";
@@ -346,7 +346,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
   // How long it has been worked, `n째` while it runs and `n 걸림` once it ended (D-51, B58); a planned node has no time, and a waiting one has no worker to time.
   const times = useNodeTimes(mission, node, end);
   // A stopped node counts how long it has stood since it stopped, not how long it ran (operator decision 2026-11-13).
-  const took = node.kind === "wait" ? null : stopLine ? (stopLine.age ? t("mission.elapsed.stopped", { elapsed: stopLine.age }) : null) : times?.took ? t(times.running ? "mission.elapsed.running" : "mission.elapsed.total", { elapsed: times.took }) : null;
+  const took: NodeCardFacts["took"] = node.kind !== "wait" && stopLine ? (stopLine.age ? { text: t("mission.elapsed.stopped", { elapsed: stopLine.age }), state: "stopped" } : null) : nodeTimeWords(node, times, t);
   // How the node's work goes is one bar of cells under its title, from the worker's plan once it exists, else the Conductor's steps; its count is in the card's name, never a second number on the card.
   const work = nodeSteps(node);
   // Where its result goes (D-52), or for a node that changes no code what it found (D-54).
@@ -375,7 +375,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
   const facts: NodeCardFacts = {
     look, word, yours, pace, failed, gate, mergeDue,
     run: worker && run ? { agent: worker.agent, model: worker.model, profile: run.profile, mark: run.mark, from: run.from } : null,
-    took: took ? { text: took, state: stopLine ? "stopped" : times?.running ? "running" : "total" } : null,
+    took,
     doing: doingLine ? { text: doingLine, state: doing!.state, stopped: false } : stopLine ? { text: stopLine.why, full: stopLine.full, state: doing!.state, stopped: true } : null,
     wait: wait && waitLine ? { wait, words: waitLine } : null,
     human: humanLine,
@@ -396,12 +396,10 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
         ...(node.kind === "wait" && look !== "external" ? [t("mission.look.external")] : []),
         ...(run ? [run.text] : []),
         ...(device ? [device] : []),
-        ...(took ? [took] : []),
+        ...(took ? [took.text] : []),
         ...(work ? [node.plan ? t("plan.chip", { progress: planCount(node.plan) }) : t("mission.steps.planned", { count: work.steps.length })] : []),
         ...node.prs.map((pr) => t("mission.attention.pr", { pull: pullName(pr) })),
-        ...(branch ? [`${t("mission.foot.where")}: ${branchLineWords(branch, t)}`] : []),
-        ...(waits ? [waitCardWords(waits, t)] : []),
-        ...(result ? [resultLineWords(result, t)] : []),
+        ...footWords({ branch, waits, result }, t),
         ...(attention ? [`${t("mission.attention")} · ${attention.who} · ${attention.why}`] : []),
         ...(gate ? [gateWords(gate, long, t)] : []),
         ...(humanLine ? [`${t("agents.human.mark")} · ${humanLine}`] : []),
@@ -413,7 +411,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
     />
   );
   const hovered = (
-    <MissionNodeHover mission={mission} node={node} facts={{ look, word, pace, failed, doing: doingLine ?? stopLine?.why ?? null, took, worker: run ? { agent: worker?.agent ?? null, run, device } : null, work, branch, wait: waits, result, gate, mergeDue }}>
+    <MissionNodeHover mission={mission} node={node} facts={{ look, word, pace, failed, doing: doingLine ?? stopLine?.why ?? null, took: took?.text ?? null, worker: run ? { agent: worker?.agent ?? null, run, device } : null, work, branch, wait: waits, result, gate, mergeDue }}>
       {card}
     </MissionNodeHover>
   );

@@ -399,8 +399,6 @@ fn definition_fields(
     fields
 }
 
-/// The list the last read gave for `profile` at its version now, if it
-/// reached it.
 /// An agent's model lists as Hide AI last read them on the core's machine:
 /// its own and each profile's, by the profile's id and the version it was
 /// read for. The one rule for the name a model shows, which the core's
@@ -460,6 +458,8 @@ impl<'a> ModelLists<'a> {
     }
 }
 
+/// The list the last read gave for `profile` at its version now, if it
+/// reached it.
 fn read_for<'a>(
     provider: &'a BackgroundAiProviderSnapshot,
     profile: &ProfileSnapshot,

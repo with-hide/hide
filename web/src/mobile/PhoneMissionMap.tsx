@@ -5,14 +5,13 @@ import { agentMarkOf } from "../agentLogos";
 import { useMinuteClock } from "../components/elapsed";
 import { useWaitWords } from "../components/mission-hold";
 import { MissionGraphReport } from "../components/mission-graph-card";
-import { gateWords, MissionNodeBox, MissionNodeCard, TurnTag, type NodeCardFacts, type NodeCardRun } from "../components/mission-node-card";
-import { SatelliteGroup, SatelliteMark } from "../components/mission-satellites";
+import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, TurnTag, useNodeTimes, type NodeCardFacts, type NodeCardRun } from "../components/mission-node-card";
+import { SatelliteGroup, SatelliteMark } from "../components/mission-satellite-mark";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { MissionGraph } from "../MissionGraph";
 import { MissionMapCanvas } from "../MissionMapCanvas";
-import { branchLine, branchLineWords, resultLine, resultLineWords, waitCard, waitCardWords } from "../missionLine";
-import { useNodeTimes } from "../missionParts";
+import { branchLine, resultLine, waitCard } from "../missionLine";
 import { checkerState, checkerWords, failedVerdict, gateWaitedLong, holdReason } from "../missions";
 import type { MissionMapFlow } from "../snapshot";
 import { openDetail } from "./connection";
@@ -62,8 +61,7 @@ export function PhoneMissionMap({ mission }: { mission: PhoneMission }) {
  * opens the worker's conversation and a satellite's tap its checker's, while
  * the phone lists that row (no popover, D-38); what the desktop says on hover
  * is in the card's name; a passed gate says how it was passed under its band;
- * and with no model known the worker row names the agent, as from a Mac
- * before the model was sent.
+ * and from a Mac that sends no run the worker row names the agent.
  */
 function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissionNode }) {
   const { t } = useInterfaceTranslation();
@@ -80,7 +78,7 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   const waitLine = useWaitWords(node.wait);
   // The time as the desktop's card counts it (`nodeTook`); a stopped step's time since it stopped stays on the Mac (operator decision 2026-11-13).
   const times = useNodeTimes(mission, node, mission.closed_at_unix_ms ?? minute);
-  const took = node.kind === "wait" || stopped ? null : times?.took ? { text: t(times.running ? "mission.elapsed.running" : "mission.elapsed.total", { elapsed: times.took }), state: times.running ? "running" as const : "total" as const } : null;
+  const took = stopped ? null : nodeTimeWords(node, times, t);
   const run = phoneRun(node, t);
   const bar = node.step_bar ?? null;
   const done = bar ? bar.tones.filter((tone) => tone === "done").length : 0;
@@ -102,14 +100,11 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
       node={node} facts={facts}
       gateVia={gate?.state === "passed" && gate.via ? `${t(`mission.gate.via.${gate.via}`)}${gate.said ? ` · “${gate.said}”` : ""}` : null}
       aria-label={[
-        node.title, word, run ? [run.model, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
+        node.title, word, run ? [run.model ?? run.name, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
         bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${done}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
         bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
         asleep, detail, waitLine?.full ?? null,
-        // The lines are drawn for the eye, so their words and states are said here (B28).
-        branch ? `${t("mission.foot.where")}: ${branchLineWords(branch, t)}` : null,
-        waits ? waitCardWords(waits, t) : null,
-        result ? resultLineWords(result, t) : null,
+        ...footWords({ branch, waits, result }, t),
         gate ? gateWords(gate, long, t) : null,
         mergeDue && !branch?.person ? t("mission.merge.turn") : null,
       ].filter(Boolean).join(" · ")}
@@ -130,18 +125,14 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   );
 }
 
-/**
- * The worker row's run as the desktop's card names it (`useNodeRun`): the
- * proven launch's model, the CLI's default when the launch named none, else
- * the plan's marked planned while the step is not finished. With no model
- * known, the agent's name stands in its place, as the phone drew it before
- * the Mac sent the model.
- */
+/** The worker row's run, decided on the Mac as the desktop's is (`PhoneNode::run`); only a Mac before it sends none at all, and then the worker's agent names the row. */
 function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): NodeCardRun | null {
-  if (node.launched) return { agent: node.launched.agent, model: node.launched.model ?? t("conductor.defaultModel"), mark: null, from: "launch" };
-  if (!node.worker_agent) return null;
-  const planned = node.status !== "done" && node.status !== "dropped" && node.worker_model != null;
-  return { agent: node.worker_agent, model: (planned ? node.worker_model : null) ?? agentProductName(node.worker_agent), mark: planned ? t("mission.plannedMark") : null, from: "plan" };
+  const run = node.run;
+  if (run === undefined) return node.worker_agent ? { agent: node.worker_agent, model: null, name: agentProductName(node.worker_agent), mark: null, from: "worker" } : null;
+  if (run === null) return null;
+  return run.from === "launch"
+    ? { agent: run.agent, model: run.model ?? t("conductor.defaultModel"), mark: null, from: "launch" }
+    : { agent: run.agent, model: run.model ?? null, mark: t("mission.plannedMark"), from: "plan" };
 }
 
 /** A checker beside the card: its tap opens its conversation while the phone lists its row, as the card's tap opens the worker's. */

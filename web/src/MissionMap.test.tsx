@@ -951,6 +951,10 @@ it("lights a picked card and the cards one edge away and dims the rest, and the 
 });
 
 it("opens the picked node's panel: its head, where it is, what it made, its finish lines as one list, its connections that pick, its ways out and its folded events (B31-B33)", async () => {
+  // Held, as in the B28 test: the panel reads the clock again when it draws.
+  const minute = Math.floor(Date.now() / 60_000) * 60_000;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(minute);
   const plan = {
     pane_id: "p2", session: { device_id: "mac", agent: "codex", session_id: "worker-session" },
     steps: [{ key: "parse", title: "Command parser", depends_on: [], status: "working" as const, line: null, output: null, changed: false, change: null, waiting: false, delegate: false, evidence: null, delegation: null }],
@@ -966,10 +970,6 @@ it("opens the picked node's panel: its head, where it is, what it made, its fini
     }),
     node("verify", { title: "세 PR 함께 확인", kind: "general", preset: "verify", delivery: null, depends_on: ["engine"] }),
   ];
-  // Held, as in the B28 test: the panel reads the clock again when it draws.
-  const minute = Math.floor(Date.now() / 60_000) * 60_000;
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(minute);
   const events: MissionEvent[] = [{ at_unix_ms: minute - 60_000, kind: "node", node: "engine", status: "working" }, { at_unix_ms: minute - 30_000, kind: "pr_opened", node: "engine", pr: 1704 }];
   const map = await mount({ items: [mission({ nodes })] }, [], [], { mission_events: { mission: "mission-1", events, dropped: 0 } });
   try {

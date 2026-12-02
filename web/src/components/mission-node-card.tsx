@@ -2,19 +2,24 @@ import type { TFunction } from "i18next";
 import { KeyRoundIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
+import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import type { BranchLine, ResultLine, WaitCard } from "../missionLine";
-import { pacedSteps, type NodeLook, type NodePace, type StepTone } from "../missions";
-import type { MissionGate, MissionNode, MissionNodeWait } from "../snapshot";
+import { branchLineWords, resultLineWords, waitCardWords, type BranchLine, type ResultLine, type WaitCard } from "../missionLine";
+import { nodeTook, pacedSteps, type NodeLook, type NodePace, type StepTone } from "../missions";
+import type { Mission, MissionGate, MissionNode, MissionNodeWait } from "../snapshot";
+import { formatElapsed } from "./elapsed";
 import { OperatorBand } from "./mission-gate";
 import { MissionGraphCard } from "./mission-graph-card";
 import { NodeWaitLine, type WaitWords } from "./mission-hold";
 import { BranchLineView, ResultLineView, WaitCardLines, WaitStateMark } from "./mission-line";
 import { ProgressCells, STEP_FILL } from "./mission-tone";
 
-/** Who works a node as its card's worker row names them: the agent, the model alone, and the mark a planned run carries (D-51). */
-export type NodeCardRun = { agent: string | null; model: string | null; profile?: string | null; mark: string | null; from: "launch" | "plan" };
+/**
+ * Who works a node as its card's worker row names them: the agent, the model alone, and the mark a planned run carries (D-51). `name`
+ * stands where the model goes when all that is known is the worker's agent (`worker`: a phone whose Mac sends no run).
+ */
+export type NodeCardRun = { agent: string | null; model: string | null; name?: string | null; profile?: string | null; mark: string | null; from: "launch" | "plan" | "worker" };
 
 /** How a node's work goes, as its card's bar draws it: each step's tone, the step being worked, and a planned node's line before a worker starts. */
 export type NodeCardSteps = { source: "worker" | "plan"; tones: readonly StepTone[]; now: string | null; planned: string | null };
@@ -100,7 +105,7 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
       {run?.agent || run?.model || took ? (
         <span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-node-run={run?.from ?? "none"}>
           {run?.agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={run.agent} profile={run.profile ?? undefined} /></span> : null}
-          {run?.model ? <span className="min-w-0 truncate text-subtle-foreground" data-node-model={run.from}>{run.model}</span> : null}
+          {run?.model ? <span className="min-w-0 truncate text-subtle-foreground" data-node-model={run.from}>{run.model}</span> : run?.name ? <span className="min-w-0 truncate text-subtle-foreground" data-node-worker-name="true">{run.name}</span> : null}
           {run?.mark ? <span className="shrink-0" data-run-planned="true">{run.mark}</span> : null}
           {took ? <span className="shrink-0 whitespace-nowrap" data-node-took={took.state}>{run?.model || run?.agent ? "· " : ""}{took.text}</span> : null}
         </span>
@@ -122,9 +127,9 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
       {reason ? <span className="truncate text-caption text-muted-foreground" title={reason} data-node-reason="true">{reason}</span> : null}
       {steps ? (
         <span className="flex min-w-0 flex-col gap-xxs" data-node-steps={steps.source}>
-          <ProgressCells tones={pacedSteps(steps.tones, pace)} fill={STEP_FILL} size="head" className="h-(--size-mission-step-h) flex-none" />
+          <StepCells tones={steps.tones} pace={pace} className="flex-none" />
           {steps.now && node.status === "working" ? (
-            <span className="min-w-0 truncate text-caption text-subtle-foreground" data-node-steps-now={pace === "stopped" ? "stopped" : "true"}>{t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} <span className="font-medium text-foreground">{steps.now}</span></span>
+            <StepNow now={steps.now} pace={pace} className="min-w-0 truncate text-caption" data-node-steps-now={pace === "stopped" ? "stopped" : "true"} />
           ) : null}
           {steps.source === "plan" && node.status === "planned" ? (
             <span className="min-w-0 truncate text-caption text-muted-foreground" data-node-steps-waiting="true">{t("mission.steps.planned", { count: steps.tones.length })} · {steps.planned ?? t("mission.steps.notStarted")}</span>
@@ -144,6 +149,41 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
       ) : null}
     </MissionGraphCard>
   );
+}
+
+/** A node's steps as one bar of cells, on its card and in its hover. */
+export function StepCells({ tones, pace, className }: { tones: readonly StepTone[]; pace: NodePace | null; className?: string }) {
+  return <ProgressCells tones={pacedSteps(tones, pace)} fill={STEP_FILL} size="head" className={cn("h-(--size-mission-step-h)", className)} />;
+}
+
+/** The step being worked, or the one its worker stopped at. */
+export function StepNow({ now, pace, className, ...props }: { now: string; pace: NodePace | null } & ComponentProps<"span">) {
+  const { t } = useInterfaceTranslation();
+  return <span {...props} className={cn("text-subtle-foreground", className)}>{t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} <span className="font-medium text-foreground">{now}</span></span>;
+}
+
+/** How long a node took (`nodeTook`, B28); nothing moves while its device does not answer (B35). */
+export function useNodeTimes(mission: Pick<Mission, "stale">, node: Parameters<typeof nodeTook>[0], end: number) {
+  const { i18n } = useInterfaceTranslation();
+  const language = requireInterfaceLanguage(i18n.language);
+  const times = nodeTook(node, end);
+  if (!times || (times.running && mission.stale)) return null;
+  return { took: times.took > 0 ? formatElapsed(language, times.took) : null, running: times.running };
+}
+
+/** A node's time as its card says it (D-51, B58): `n분째` while it runs, `n 걸림` once it ended; a waiting node has no worker to time. */
+export function nodeTimeWords(node: Pick<MissionNode, "kind">, times: ReturnType<typeof useNodeTimes>, t: TFunction<"translation">): NodeCardFacts["took"] {
+  if (node.kind === "wait" || !times?.took) return null;
+  return { text: t(times.running ? "mission.elapsed.running" : "mission.elapsed.total", { elapsed: times.took }), state: times.running ? "running" : "total" };
+}
+
+/** A card's bottom line in words for its accessible name: the lines are drawn for the eye (B28). */
+export function footWords({ branch, waits, result }: Pick<NodeCardFacts, "branch" | "waits" | "result">, t: TFunction<"translation">): string[] {
+  return [
+    ...(branch ? [`${t("mission.foot.where")}: ${branchLineWords(branch, t)}`] : []),
+    ...(waits ? [waitCardWords(waits, t)] : []),
+    ...(result ? [resultLineWords(result, t)] : []),
+  ];
 }
 
 /** 내 차례 at the foot's end, with a long wait's words that give way first; the tag's own word never does (D-56). */

@@ -193,12 +193,11 @@ export type PhoneMissionNode = MissionNodeBrief & {
   agent: AgentKey | null;
   escalation: WorkerEscalation | null;
   /**
-   * What the card's worker row names, as the desktop's card does: the proven launch's agent and model, else the plan's model, each
-   * by the name its list gives while the Mac knows it. Absent until known and from a Mac before them, where the row names the
-   * worker's kind alone.
+   * The card's worker row, decided on the Mac by the desktop's rule (`useNodeRun`): the proven launch, else the plan's while the step
+   * is not finished, its model by the name the Mac shows. Null when there is none to name; a Mac before it sends no `run` at all,
+   * and only then the row names the worker's agent.
    */
-  launched?: { agent: string; model?: string | null } | null;
-  worker_model?: string | null;
+  run?: { from: "launch" | "plan"; agent: string; model?: string } | null;
   /** The step's first start and last finish: the card's `n분째` or `n 걸림` (`nodeTook`); absent from a Mac before them, where it shows no time. */
   started_at_unix_ms?: number | null;
   finished_at_unix_ms?: number | null;
@@ -206,7 +205,7 @@ export type PhoneMissionNode = MissionNodeBrief & {
   step_bar?: { source: "worker" | "plan"; tones: Exclude<StepTone, "stopped">[]; now?: string };
   /** The agents checking it, as its satellites draw them; absent with none and from a Mac before them, where the card has no satellites. */
   checkers?: PhoneChecker[];
-  /** A finished general step's result line, verdict and checks; absent on any other step and from a Mac before them. */
+  /** A finished general step's verdict and checks, or with no verdict its result line; absent on any other step and from a Mac before them. */
   line?: string | null;
   verdict?: MissionVerdict | null;
   checks?: { passed: number; total: number } | null;
