@@ -2,6 +2,256 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.3.1",
+      "date": "2026-12-02",
+      "highlights": [],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Start an agent from the button beside Search, and add a project with the plus above the project list.",
+            "ko": "검색 옆에서 새 에이전트를 시작하고, 프로젝트 목록 위의 +로 프로젝트를 추가해요.",
+            "zh-CN": "在搜索旁启动新智能体，用项目列表上方的加号添加项目。",
+            "ja": "検索の隣から新しいエージェントを起動し、プロジェクト一覧の上にある＋からプロジェクトを追加できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Rename a session from its row, pane header or tab, and the same name appears across Hide and stays after a restart.",
+            "ko": "세션 줄, 패널 머리, 탭 어디서든 세션 이름을 바꾸면 Hide 곳곳에 같은 이름이 뜨고 재시작해도 유지돼요.",
+            "zh-CN": "从会话行、窗格标题栏或标签页重命名会话后，Hide 各处都会显示同一个名字，重启后也会保留。",
+            "ja": "セッションの行、ペインの見出し、タブのどこから名前を変えても、Hide の各画面に同じ名前が表示され、再起動後も残ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Agent and mission status marks are consistent across Hide, with a glowing dot for active work and a steady ring for work waiting on something.",
+            "ko": "에이전트와 미션의 상태 표시가 Hide 곳곳에서 같아지고, 작업 중에는 빛나는 점, 작업이 대기 중이면 고리로 보여요.",
+            "zh-CN": "Hide 各处的智能体和任务都使用同一套状态标记，工作中是发光的圆点，等待中是静止的圆环。",
+            "ja": "Hide の各画面でエージェントとミッションの状態表示がそろい、作業中は光る点、待機中は静かな輪で表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Desk is now Hide Bot, where each post opens its own thread and questions appear in Needs You.",
+            "ko": "Desk가 Hide Bot으로 바뀌고, 글마다 대화가 따로 열리며 질문은 내 차례에 떠요.",
+            "zh-CN": "Desk 现在叫 Hide Bot，每条帖子都有独立的讨论串，提问会出现在“轮到你”里。",
+            "ja": "Desk は Hide Bot になり、投稿ごとにスレッドが開き、質問は「自分の番」に表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Hide Bot can work on several threads at once, so a quick question can get an answer while a longer job runs.",
+            "ko": "Hide Bot이 여러 대화를 동시에 진행해 긴 작업 중에도 짧은 질문에 답할 수 있어요.",
+            "zh-CN": "Hide Bot 可以同时处理多个讨论串，运行长任务时也能回答简短的问题。",
+            "ja": "Hide Bot は複数のスレッドを同時に進められるので、長い作業の途中でも短い質問に答えられます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Hide Bot shows reply summaries, unread dots and the files you posted right in its thread list.",
+            "ko": "Hide Bot 대화 목록에서 답글 요약, 안 읽은 표시, 글에 붙인 파일을 바로 봐요.",
+            "zh-CN": "Hide Bot 的讨论串列表会直接显示回复摘要、未读圆点和你附上的文件。",
+            "ja": "Hide Bot のスレッド一覧で、返信の要約、未読の点、投稿に添えたファイルをそのまま確認できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "An automation's runs sit beside its settings on a wide screen, and a long task folds on a narrow screen.",
+            "ko": "화면이 넓으면 자동화의 실행 기록이 설정 옆에 나오고, 화면이 좁으면 긴 작업 내용이 접혀요.",
+            "zh-CN": "宽屏上，自动化的运行记录和设置并排显示；窄屏上，较长的任务内容会折叠起来。",
+            "ja": "広い画面では自動化の実行履歴が設定の隣に並び、狭い画面では長い作業内容が折りたたまれます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Hide labels computers connected over SSH only and dims features such as Hide Bot and Automations that need a server connection.",
+            "ko": "SSH로만 연결한 컴퓨터에는 SSH 표시가 붙고, 서버 연결이 필요한 Hide Bot이나 자동화는 흐리게 보여요.",
+            "zh-CN": "只通过 SSH 连接的电脑会带有 SSH 标记，需要服务器连接的 Hide Bot 和自动化等功能会变灰。",
+            "ja": "SSH だけでつないだコンピュータには SSH の印が付き、サーバー接続が必要な Hide Bot や自動化などは薄く表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The mission card shows which step comes just before your review, on desktop and phone.",
+            "ko": "컴퓨터와 휴대폰의 미션 카드에서 어느 단계가 끝나면 직접 확인해야 하는지 보여요.",
+            "zh-CN": "电脑和手机的任务卡片都会标出哪一步结束后轮到你查看。",
+            "ja": "パソコンとスマートフォンのミッションカードで、どのステップのあとに自分で確認するかが分かります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A pane's Views list shows how long ago each item was last opened.",
+            "ko": "패널의 보기 목록에서 각 항목을 마지막으로 연 때가 얼마나 지났는지 보여요.",
+            "zh-CN": "窗格的“查看”列表会显示每一项上次打开距今多久。",
+            "ja": "ペインの「表示」一覧で、それぞれを最後に開いてからどれくらい経ったかが分かります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "In a pane conversation, the agent's questions sit on the reply box and are easier to read.",
+            "ko": "패널 대화에서 에이전트의 질문이 답장 칸 위에 붙고 문장도 읽기 쉬워졌어요.",
+            "zh-CN": "窗格对话中的智能体提问贴在回复框上方，文字也更容易读了。",
+            "ja": "ペインの会話では、エージェントの質問が返信欄の上にまとまり、文章も読みやすくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Draft attachments stay put when you switch views or sessions, including when you leave Hide Bot and come back.",
+            "ko": "터미널과 대화를 오가거나 다른 세션이나 화면을 열어도 쓰던 메시지에 붙인 파일이 남아요.",
+            "zh-CN": "在终端和对话之间切换、打开另一个会话或离开 Hide Bot 后，草稿里附上的文件仍会保留。",
+            "ja": "ターミナルと会話を切り替えたり、別のセッションを開いたり、Hide Bot を離れたりしても、下書きに添えたファイルが残ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Right-clicking a pane conversation opens the pane menu, and the find bar now appears inside the pane it searches.",
+            "ko": "패널 대화에서 우클릭하면 패널 메뉴가 열리고, 찾기 막대는 검색하는 패널 안에 떠요.",
+            "zh-CN": "右键点击窗格中的对话会打开窗格菜单，查找栏会显示在正在搜索的窗格内。",
+            "ja": "ペインの会話を右クリックするとペインのメニューが開き、検索バーは検索対象のペイン内に表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Conversation marks line up with the first line of text on desktop and phone.",
+            "ko": "컴퓨터와 휴대폰의 대화에서 문장 앞 표시가 첫 줄 글자와 나란히 맞아요.",
+            "zh-CN": "电脑和手机的对话里，文字前的标记都会对齐第一行。",
+            "ja": "パソコンとスマートフォンの会話で、文章の先頭に付く印が一行目の文字の高さにそろいます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "In a conversation, a page opened from an HTML file appears as a file you can reopen even after the View closes.",
+            "ko": "HTML 파일로 연 페이지는 대화에서 파일로 보이고, 보기를 닫은 뒤에도 다시 열 수 있어요.",
+            "zh-CN": "从 HTML 文件打开的页面会在对话中显示为文件，关闭“查看”后也能重新打开。",
+            "ja": "HTML ファイルから開いたページは会話でファイルとして表示され、「表示」を閉じたあとでも開き直せます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Links to images or documents in an HTML file open beside the page, keeping the original open.",
+            "ko": "HTML 파일로 연 페이지에서 이미지나 문서 링크를 누르면 원래 페이지 옆에 파일이 열려요.",
+            "zh-CN": "HTML 文件页面里的图片或文档链接会在页面旁打开，原页面会保留。",
+            "ja": "HTML ファイルのページにある画像や文書へのリンクを押すと、元のページを開いたまま隣にファイルが開きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Sessions on a connected computer keep their titles when the two computers run different operating systems.",
+            "ko": "운영체제가 다른 컴퓨터끼리 연결해도 연결한 컴퓨터의 세션 제목이 보여요.",
+            "zh-CN": "两台电脑使用不同的操作系统时，也能看到已连接电脑上的会话标题。",
+            "ja": "つないだコンピュータ同士の OS が違っても、接続先のセッション名が表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "When Codex asks whether to switch models near its usage limit, the choice appears in Needs You and messages wait until you answer.",
+            "ko": "Codex가 사용량 한도에 가까워져 모델을 바꿀지 물으면 내 차례에 뜨고, 답할 때까지 메시지 전달을 기다려요.",
+            "zh-CN": "Codex 接近用量上限并询问是否切换模型时，选择会出现在“轮到你”里，消息会等你回答后再送达。",
+            "ja": "Codex が利用上限に近づいてモデルを切り替えるか聞くと、「自分の番」に表示され、答えるまでメッセージの送信は待機します。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Over the relay, your phone opens a known computer faster and reconnects sooner when you return to the app.",
+            "ko": "휴대폰이 중계 연결로 이미 연결한 컴퓨터를 더 빨리 열고, 앱으로 돌아왔을 때도 더 빨리 다시 연결해요.",
+            "zh-CN": "手机通过中继打开已知电脑更快，从后台回到应用后也能更快重连。",
+            "ja": "スマートフォンで中継経由の接続先を開くのが速くなり、アプリに戻ったときもすばやくつなぎ直せます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Switching between computers that use the same phone version keeps the app's tabs in place and reloads just the list.",
+            "ko": "같은 휴대폰 화면 버전을 쓰는 컴퓨터끼리 바꿀 때 탭은 그대로 있고 목록만 새로 불러와요.",
+            "zh-CN": "在使用相同手机版本的电脑之间切换时，应用会保留标签栏，只重新加载列表。",
+            "ja": "同じスマートフォン向けバージョンを使うコンピュータを切り替えるときは、タブを表示したまま一覧だけを読み直します。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A View still open on the computer can be read on your phone after its agent leaves the list, and a failed read tells you why.",
+            "ko": "에이전트가 목록에서 사라져도 컴퓨터에 열린 보기는 휴대폰에서 계속 볼 수 있고, 읽지 못하면 이유가 나와요.",
+            "zh-CN": "只要电脑上的“查看”还开着，即使智能体离开列表，也能在手机上继续查看；读取失败时会显示原因。",
+            "ja": "コンピュータで開いている「表示」はエージェントが一覧から消えてもスマートフォンで読め、読み込めないときは理由が表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Mission cards on your phone show the model, progress and review results, and tapping a reviewer's mark opens their conversation.",
+            "ko": "휴대폰의 미션 카드에서 모델, 진행 상황, 검토 결과를 보고, 검토 표시를 눌러 검토자의 대화도 열어요.",
+            "zh-CN": "手机上的任务卡片会显示模型、进度和审核结果，点审核者的标记就能打开对话。",
+            "ja": "スマートフォンのミッションカードでモデル、進み具合、レビュー結果が分かり、レビュアーの印をタップするとその会話が開きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The phone's All tab shows every agent group across your paired computers, including agents still working.",
+            "ko": "휴대폰의 모두 탭에서 연결한 컴퓨터의 작업 중인 에이전트를 포함해 모든 상태의 에이전트를 봐요.",
+            "zh-CN": "手机的“全部”标签页会汇总已配对电脑上的所有智能体分组，包括仍在工作的智能体。",
+            "ja": "スマートフォンの「すべて」タブに、作業中も含め、ペアリングしたコンピュータのすべてのエージェントグループが表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Phone conversations show tool runs, letters and agent questions alongside the messages.",
+            "ko": "휴대폰 대화에서 메시지 사이에 도구 실행, 편지, 에이전트의 질문도 보여요.",
+            "zh-CN": "手机对话会在消息之间显示工具运行、来信和智能体的提问。",
+            "ja": "スマートフォンの会話では、メッセージの間にツールの実行、手紙、エージェントの質問も表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The reply box on your phone keeps its plain border while you type.",
+            "ko": "휴대폰에서 답장을 쓰는 동안에도 입력 칸 테두리가 그대로예요.",
+            "zh-CN": "在手机上输入回复时，回复框仍保留原来的边框。",
+            "ja": "スマートフォンで返信を書いている間も、入力欄の枠線はそのままです。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Tap a link in a phone conversation to open it in the browser.",
+            "ko": "휴대폰 대화에서 링크를 누르면 브라우저에서 열려요.",
+            "zh-CN": "点击手机对话里的链接即可在浏览器中打开。",
+            "ja": "スマートフォンの会話でリンクをタップするとブラウザで開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Phone conversations show when an agent's background work fails.",
+            "ko": "에이전트의 백그라운드 작업이 실패하면 휴대폰 대화에 표시돼요.",
+            "zh-CN": "智能体的后台工作失败时，手机对话里会显示提示。",
+            "ja": "エージェントのバックグラウンド作業が失敗すると、スマートフォンの会話に表示されます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.3.0",
       "date": "2026-12-01",
       "summary": {
