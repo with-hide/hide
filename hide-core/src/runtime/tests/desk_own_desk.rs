@@ -266,7 +266,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         .displays()
         .filter_map(|display| display.url.clone())
         .collect();
-    assert_eq!(urls, [url.clone()], "no page beside the first");
+    assert_eq!(urls, std::slice::from_ref(&url), "no page beside the first");
     // Naming this machine is the same as naming none.
     let node = runtime.node.as_str().to_owned();
     let named = serde_json::json!({"kind": "page", "device_id": node, "request_id": "page-5"});
