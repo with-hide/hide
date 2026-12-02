@@ -6,6 +6,7 @@
 import { letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
 import { missionCounts, missionTurn } from "./missions";
 import { heldBy } from "./components/mission-hold";
+import { uriTarget } from "./terminalLinks";
 import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadFindSection, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
 
 export type ThreadConversation = {
@@ -132,7 +133,7 @@ export function hidePart(part: ThreadPart, found: { session: (name: string) => D
       return { kind: "letter", peer, body: (part.body ?? "").trim(), letterKind: letterKindOf(part.letter_kind), target: `letter:${peer?.pane_id ?? part.to ?? part.reply_to ?? ""}` };
     }
     case "view": {
-      const output = viewOutput(part.view, part.target);
+      const output = viewOutput(part.view, part.target, part.view_id ?? null);
       // The View its answer named is the one thing opened, however its path was typed.
       return output ? { kind: "view", output, view_id: part.view_id ?? null, target: `view:${part.view_id ?? part.target}` } : null;
     }
@@ -147,16 +148,35 @@ export function hidePart(part: ThreadPart, found: { session: (name: string) => D
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
+/** A scheme before `:`, two letters or more, so a Windows drive (`C:/site`) is not one. */
+const SCHEME = /^[a-z][a-z0-9+.-]+:/iu;
+/** A host and its port with no scheme (`localhost:3000`), which `hide browser open` loads as a web address. */
+const HOST_PORT = /^[^/\\:\s]+:\d+(?:[/?#]|$)/u;
 
 /**
  * An opened View as 결과물 draws it (D-65): a page or a file by its target; a
  * diff is not an output. Whether the operator saw it is not in the record, so
- * it carries no unseen dot.
+ * it carries no unseen dot. A page's target is what the call typed, which
+ * `hide browser open` read as a web address when it names a scheme other than
+ * `file:` or a host and its port, and as a file otherwise: such a page is the
+ * file it shows, drawn and opened as a file is. `id` is the View the call's
+ * answer named, else the target.
  */
-function viewOutput(view: "browser" | "file" | "diff", target: string): DeskOutput | null {
+function viewOutput(view: "browser" | "file" | "diff", target: string, viewId: string | null): DeskOutput | null {
   if (view === "diff") return null;
-  const kind = view === "browser" ? "page" : IMAGE.test(target) ? "image" : "doc";
-  const label = view === "browser" ? target.replace(/^[a-z]+:\/\//i, "") : (target.split(/[\\/]/).filter(Boolean).at(-1) ?? target);
+  const output = { id: viewId ?? target, thumb: null, seen: true, pr_state: null, device_id: null, checkout: null };
+  const file = view === "file" ? target : fileOfPage(target);
   // Where the session's call named it: a page's address, or a file as typed, read on this machine (D-65, B31).
-  return { id: target, kind, label, thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: view === "browser" ? null : target, url: view === "browser" ? target : null };
+  if (file === null) return { ...output, kind: "page", label: target.replace(/^[a-z]+:\/\//i, ""), path: null, url: target };
+  const kind = view === "browser" ? "page" : IMAGE.test(file) ? "image" : "doc";
+  return { ...output, kind, label: file.split(/[\\/]/).filter(Boolean).at(-1) ?? file, path: file, url: null };
+}
+
+/** The file a page's typed target names, or null for a web address (or a `file:` address of another host). */
+function fileOfPage(target: string): string | null {
+  if (/^file:/iu.test(target)) {
+    const named = uriTarget(target);
+    return named?.kind === "path" ? named.path : null;
+  }
+  return HOST_PORT.test(target) || SCHEME.test(target) ? null : target;
 }

@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { requestFileBytesWithTotal } from "./fileBytes";
-import { CAP, clearPreviews, KEPT, MAKING, MAKE_WAIT_MS, TEXT_HEAD, textHead, watchPreview, type Preview } from "./filePreview";
+import { CAP, clearPreviews, htmlHead, KEPT, MAKING, MAKE_WAIT_MS, TEXT_HEAD, textHead, watchPreview, type Preview } from "./filePreview";
 import { drawPreview } from "./previewDraw";
 
 vi.mock("./fileBytes", () => ({ requestFileBytesWithTotal: vi.fn() }));
@@ -37,6 +38,18 @@ it("reads a text file's head only and shows its heading and the three lines afte
   reads[0]!.answer([...new TextEncoder().encode("---\ntitle: x\n---\n# 1.3.0 릴리스 노트\n\n- 기기 연결이 끊긴 뒤\n- Windows 설치\n> 다시 붙을 때\n네 번째 줄")], 9000);
   await settled();
   expect(notes.last()).toEqual({ state: "text", title: "1.3.0 릴리스 노트", lines: ["기기 연결이 끊긴 뒤", "Windows 설치", "다시 붙을 때"] });
+});
+
+it("reads an HTML file's head only and shows its title and its first three lines of words, else its words alone", async () => {
+  const page = watch("/repo/agents/runs/m/mockup.html");
+  expect(reads.map((read) => [read.path, read.length])).toEqual([["/repo/agents/runs/m/mockup.html", TEXT_HEAD]]);
+  reads[0]!.answer([...new TextEncoder().encode("<!doctype html><html><head><title> 대화 화면 목업 </title><style>p{color:red}</style><script>window.ran = 1</script></head><body><h1>선택지 A</h1>\n<p>점이 글자   가운데에</p><script>window.ran = 2</script><p>타일</p>\n<p>넷째</p></body></html>")], 9000);
+  await settled();
+  expect(page.last()).toEqual({ state: "text", title: "대화 화면 목업", lines: ["선택지 A", "점이 글자 가운데에", "타일"] });
+  // Read as inert text: none of its scripts ran.
+  expect((window as { ran?: number }).ran).toBeUndefined();
+  // With no title the tile names the file.
+  expect(htmlHead("<p>only words</p>")).toEqual({ title: "", lines: ["only words"] });
 });
 
 it("says a file past its kind's cap is too large with its size, reading only its first byte", async () => {

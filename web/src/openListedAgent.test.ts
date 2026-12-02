@@ -100,3 +100,27 @@ it("opens an automation run's View in the run's screen", () => {
   expect(events.some((event) => event.kind === "pair_view")).toBe(false);
   expect(useUiStore.getState().screen).toMatchObject({ kind: "automations" });
 });
+
+// mission-123 conv-marks: a page a session's conversation names, pressed, goes to that View while it is open, in focus
+// mode as its chip opens it; once closed, its HTML file opens as the page a terminal's click on it opens.
+it("opens a conversation's page in its View while it is open, and its HTML file as a page once it closed", () => {
+  const { events, actions } = open([{ pane_id: "w1:p1" }]);
+  const rest = useShellStore.getState().rest!;
+  useShellStore.setState({ rest: {
+    ...rest,
+    navigator: { ...rest.navigator!, workspaces: [{ id: "ws-1", device_id: "mac", path: "/repo", checkouts: [{ id: "c-1", path: "/repo", exists: true, tabs: [] }] }] },
+    browser_views: [{ device_id: "mac", path: "/repo", view_id: "v7", area_id: "a1", url: null, load: 0 }],
+  } as unknown as SnapshotRest });
+  expect(actions.openPageView("w1:p1", "v7")).toBe(true);
+  expect(events).toEqual([{ schema_version: 2, kind: "pair_view", payload: { pane_id: "w1:p1", display_id: "v7", bring_forward: true } }]);
+  expect(useUiStore.getState().viewFocusRequest).toMatchObject({ displayId: "v7" });
+  events.length = 0;
+  expect(actions.openPageView("w1:p1", "v8")).toBe(false);
+  expect(events).toEqual([]);
+  actions.openThreadFile({ kind: "project", path: "/repo/agents/runs/m/목업 1.html", device: "mac", root: "/repo" }, "w1:p1");
+  expect(events).toEqual([{ schema_version: 2, kind: "browser_open", payload: { url: "file:///repo/agents/runs/m/%EB%AA%A9%EC%97%85%201.html", workspace: { device_id: "mac", path: "/repo" }, reveal: true, request_id: expect.stringMatching(/^follow:/), opener_pane: "w1:p1" } }]);
+  // Any other file opens as the file it is.
+  events.length = 0;
+  actions.openThreadFile({ kind: "project", path: "/repo/notes.md", device: "mac", root: "/repo" }, "w1:p1");
+  expect(events.map((event) => event.kind)).toEqual(["file_open"]);
+});

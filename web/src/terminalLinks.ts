@@ -534,7 +534,7 @@ export function osc8Target(uri: string): LinkTarget | null | undefined {
 }
 
 /** A `file:` or `vscode://file/` address as a path; `undefined` for any other text. */
-function uriTarget(text: string): LinkTarget | null | undefined {
+export function uriTarget(text: string): LinkTarget | null | undefined {
   let rest: string;
   if (/^file:\/\//iu.test(text)) {
     try {

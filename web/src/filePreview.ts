@@ -1,6 +1,7 @@
 // The preview a Desk tile shows for a file (feedback 2 frame M [1]): an
 // image's picture, a PDF's first page and page count, a video's first frame
-// and length, a Markdown or text file's title and first three lines, a page's
+// and length, a Markdown or text file's title and first three lines, an HTML
+// file's <title> and first three lines of words (never rendered), a page's
 // still; and, when none can be made, why.
 //
 // Where and when: a preview is made in this window when a tile first shows
@@ -22,11 +23,12 @@
 import { requestFileBytesWithTotal, type FileSource } from "./fileBytes";
 import { IMAGE_BYTES } from "./imageFile";
 import { drawPreview } from "./previewDraw";
+import { isHtmlFile } from "./browserViews";
 import { useShellStore } from "./store";
 import { isVideoPath } from "./viewers/video";
 
 /** The kinds a tile draws a preview for; any other file is its kind icon and name. */
-export type PreviewKind = "image" | "pdf" | "video" | "text";
+export type PreviewKind = "image" | "pdf" | "video" | "text" | "html";
 
 /** What a tile shows: a picture (with a PDF's pages or a video's seconds), a text's head, or why there is none. */
 export type Preview =
@@ -47,7 +49,7 @@ export const MAKE_WAIT_MS = 30_000;
 /** How much of a text file is read for its title and lines. */
 export const TEXT_HEAD = 4096;
 /** The largest file read whole for each kind's preview; an image's is the picture cap every image tile keeps (`imageFile.ts`). */
-export const CAP: Record<Exclude<PreviewKind, "text">, number> = {
+export const CAP: Record<Exclude<PreviewKind, "text" | "html">, number> = {
   image: IMAGE_BYTES,
   pdf: 32 * 1024 * 1024,
   video: 64 * 1024 * 1024,
@@ -62,6 +64,7 @@ export function previewKind(path: string): PreviewKind | null {
   if (PDF.test(path)) return "pdf";
   if (isVideoPath(path)) return "video";
   if (TEXT.test(path)) return "text";
+  if (isHtmlFile(path)) return "html";
   return null;
 }
 
@@ -70,6 +73,22 @@ export function textHead(text: string): { title: string; lines: string[] } {
   const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
   const lines = body.split(/\r?\n/).map((line) => line.replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|>\s?|\d+[.)]\s+)/, "").trim()).filter((line) => line !== "" && !/^(```|~~~|---+|\*\*\*+)$/.test(line));
   return { title: lines[0] ?? "", lines: lines.slice(1, 4) };
+}
+
+const BLOCKS = "p, div, br, li, tr, pre, blockquote, section, article, header, footer, main, nav, aside, figcaption, dt, dd, h1, h2, h3, h4, h5, h6";
+
+/**
+ * An HTML file's head as a tile shows it: its `<title>` (empty when it has none, so the tile names the file) and the
+ * first three lines of its words. The file is read as inert text: parsed into a document that runs no script and loads
+ * nothing, and only its words are taken.
+ */
+export function htmlHead(text: string): { title: string; lines: string[] } {
+  const page = new DOMParser().parseFromString(text, "text/html");
+  for (const quiet of page.querySelectorAll("script, style, noscript, template")) quiet.remove();
+  // A block's words end their line, as the page would draw them.
+  for (const block of page.querySelectorAll(BLOCKS)) block.after("\n");
+  const lines = (page.body?.textContent ?? "").split(/\r?\n/).map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line !== "");
+  return { title: page.title.trim(), lines: lines.slice(0, 3) };
 }
 
 type Entry = { preview: Preview; listeners: Set<(preview: Preview) => void> };
@@ -178,10 +197,11 @@ async function make(path: string, source: FileSource, signal: AbortSignal): Prom
   const kind = previewKind(path);
   if (kind === null) return { state: "none" };
   try {
-    if (kind === "text") {
+    if (kind === "text" || kind === "html") {
       const { bytes } = await requestFileBytesWithTotal(path, { length: TEXT_HEAD }, source);
       if (bytes.includes(0)) return { state: "failed" };
-      return { state: "text", ...textHead(new TextDecoder().decode(bytes)) };
+      const text = new TextDecoder().decode(bytes);
+      return { state: "text", ...(kind === "html" ? htmlHead(text) : textHead(text)) };
     }
     const head = await requestFileBytesWithTotal(path, { length: 1 }, source);
     if (signal.aborted) return { state: "failed" };

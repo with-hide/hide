@@ -988,6 +988,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /**
+   * An HTML file of a checkout as a page View (docs/ARCHITECTURE.md, A
+   * clicked path is one event): one `browser_open` of its `file:` address,
+   * in `here`, a Workspace in front that is not the file's own, else in its
+   * own checkout (`own`), brought forward. The one place an HTML file opens
+   * as a page: a terminal's link and a file a session named both come here.
+   */
+  const openHtmlPage = (path: string, own: ViewWorkspace, here: ViewWorkspace | null, opener: { opener_pane?: string }) => {
+    const request_id = followBrowserOpen(here ?? own);
+    dispatch({
+      schema_version: 2,
+      kind: "browser_open",
+      payload: here ? { url: fileUrl(path), workspace: here, request_id, ...opener } : { url: fileUrl(path), workspace: own, reveal: true, request_id, ...opener },
+    });
+  };
+
+  /**
    * The View areas the operator acted on (contract 4.1): the frame the page
    * has drawn, else the front Workspace's as the store holds it, for a chord
    * while the Views are hidden. Every View action names this frame's
@@ -3303,17 +3319,36 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * opened forward (operator decision 2026-11-21).
      */
     openLook(paneId: string, look: LookAt) {
+      const view = look.workspace_id && look.checkout_id ? rest()?.navigator?.workspaces?.find((workspace) => workspace.id === look.workspace_id) : undefined;
+      const checkout = view?.checkouts.find((one) => one.id === look.checkout_id);
+      this.openView(paneId, look.view_id, view && checkout ? { device_id: view.device_id, path: checkout.path } : null);
+    },
+
+    /**
+     * A page View still open, by its id, as its chip opens it (`openLook`):
+     * a page a session's conversation names, pressed. False when no page
+     * View has that id, for the caller to open what the page showed.
+     */
+    openPageView(paneId: string, viewId: string): boolean {
+      const page = rest()?.browser_views?.find((one) => one.view_id === viewId);
+      if (!page) return false;
+      this.openView(paneId, viewId, { device_id: page.device_id, path: page.path });
+      return true;
+    },
+
+    /**
+     * View `viewId` in focus mode beside pane `paneId` (`openLook`), the
+     * keyboard following it in `workspace`, the checkout that holds it, when
+     * known; an automation run's View in the run's screen.
+     */
+    openView(paneId: string, viewId: string, workspace: ViewWorkspace | null) {
       const state = useShellStore.getState();
       const agent = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(paneId);
       const run = automationOpening(state.automations, agent);
       if (run) return this.openAutomation(run.id, run.run);
       beginOpening({ paneId });
-      if (look.workspace_id && look.checkout_id) {
-        const view = state.rest?.navigator?.workspaces?.find((workspace) => workspace.id === look.workspace_id);
-        const checkout = view?.checkouts.find((one) => one.id === look.checkout_id);
-        if (view && checkout) ui().setViewFocusRequest({ workspace: workspaceKey({ device_id: view.device_id, path: checkout.path }), displayId: look.view_id, from: null });
-      }
-      askPairView({ pane_id: paneId, display_id: look.view_id, bring_forward: true }, "desk");
+      if (workspace) ui().setViewFocusRequest({ workspace: workspaceKey(workspace), displayId: viewId, from: null });
+      askPairView({ pane_id: paneId, display_id: viewId, bring_forward: true }, "desk");
     },
 
     openAgent,
@@ -4482,7 +4517,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       return explorerOps(() => ({ root, ...deviceField(device, localDeviceId(rest())), desk: true }), () => device);
     },
 
-    /** A file named by a session, on the machine and checkout that own it. */
+    /** A file named by a session, on the machine and checkout that own it; an HTML file as its page. */
     openThreadFile(file: import("./answerPaths").FoundAnswerPath, paneId: string) {
       if (file.kind === "outside") {
         const bridge = hostBridge();
@@ -4491,6 +4526,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       }
       const here = checkoutAtRoot(rest(), file.device, file.root);
       if (!here) return diagnostic("thread file: checkout unavailable");
+      // An HTML file opens as the page a terminal's click on it opens.
+      if (isHtmlFile(file.path)) return openHtmlPage(file.path, { device_id: file.device, path: here.checkout.path }, null, { opener_pane: paneId });
       followOpen(file.path, "file", null, { device_id: file.device, path: here.checkout.path });
       dispatch({ schema_version: 2, kind: "file_open", payload: {
         path: file.path, workspace_id: here.checkout.workspace_id, checkout_id: here.checkout.id,
@@ -4609,17 +4646,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         // projects or an Overview; a file opened there would land out of sight.
         const front = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
         const here = found.kind === "file" && front?.device_id === deviceId && front.path !== owner.checkout.path ? front : null;
-        if (found.kind === "file" && isHtmlFile(path) && mode === "auto") {
-          const request_id = followBrowserOpen(here ?? { device_id: deviceId, path: owner.checkout.path });
-          dispatch({
-            schema_version: 2,
-            kind: "browser_open",
-            payload: here
-              ? { url: fileUrl(path), workspace: here, request_id, ...opener }
-              : { url: fileUrl(path), workspace: { device_id: deviceId, path: owner.checkout.path }, reveal: true, request_id, ...opener },
-          });
-          return;
-        }
+        if (found.kind === "file" && isHtmlFile(path) && mode === "auto") return openHtmlPage(path, { device_id: deviceId, path: owner.checkout.path }, here, opener);
         if (found.kind === "file" && line !== null) requestLine([path, found.real], line, column);
         if (found.kind === "file") followOpen(path, "file", null, here ?? { device_id: deviceId, path: owner.checkout.path });
         // A node's own checkout is its machine's path: hided leaves it to that node's helper, not the core's roots.
