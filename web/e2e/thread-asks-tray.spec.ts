@@ -14,7 +14,7 @@ import { enterWorkspace } from "./wire";
 // row, so the tray is drawn from the core's own `open_asks`.
 test("a terminal session's conversation stands its question as a tray behind the input box, in words without Markdown marks (mission-123 asks-tray) @platform", async ({ page }) => {
   // e2e: the tray's place against the box is the drawn layout of the real window, which jsdom does not lay out.
-  test.setTimeout(180_000);
+  test.setTimeout(180_000); // wait-ok: a fixture with an agent pane, a daemon and a labelled turn, started and stopped whole
   const engine = await startFixture({});
   let daemon: Daemon | undefined;
   try {
@@ -32,14 +32,13 @@ test("a terminal session's conversation stands its question as a tray behind the
     await page.locator(`[data-pane-conversation-toggle="${pane}"]`).click();
     const conversation = page.locator(`[data-pane-conversation="${pane}"]`);
     const tray = conversation.locator("[data-desk-thread-asks]");
-    await expect(tray).toBeVisible({ timeout: 60_000 });
+    await expect(tray).toBeVisible({ timeout: 60_000 }); // wait-ok: the core's label worker read the turn and laid the question on the row
     await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText("시간 선택지: 1일로 할지 문서를 볼지 정해 주세요.");
     const [shown, box] = [(await tray.boundingBox())!, (await conversation.locator("[data-desk-composer-frame]").boundingBox())!];
     // As wide as the box, its bottom tucked under the box's top edge.
     expect([Math.round(shown.x), Math.round(shown.width)]).toEqual([Math.round(box.x), Math.round(box.width)]);
     expect(shown.y + shown.height).toBeGreaterThan(box.y);
     expect(shown.y + shown.height).toBeLessThan(box.y + box.height);
-    if (process.env.ASKS_TRAY_SHOTS) await conversation.screenshot({ path: process.env.ASKS_TRAY_SHOTS });
   } finally {
     daemon?.stop();
     engine.stop();

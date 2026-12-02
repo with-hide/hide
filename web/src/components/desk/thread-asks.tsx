@@ -30,7 +30,6 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline
  * (`pb-md`, pulled back by `-mb-md`) tucked under the box, which keeps its own
  * border and stands over it, so the two read as one unit. It is mounted in the
  * box's own column (`ThreadView`), directly over the box. It lists
-
  * the same list 내 차례 reads (`open_asks`), oldest first, each in the agent's
  * own sentence Hide AI quoted for it (two lines at most; Hide AI's summary for
  * one kept before the sentence was), with when it was asked and `×`. The
@@ -109,8 +108,8 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
 
 /**
  * What a question line says: the agent's own sentence without its Markdown
- * marks (`**`, `` ` ``, links, list markers: `markdownPlainText`, the reading
- * `sentenceIn` finds the sentence by), on one line; or Hide AI's summary for
+ * marks (`**`, `` ` ``, links, list markers: `markdownPlainText`, beside
+ * `sentenceIn` in `markdownPlain.ts`), its newlines folded into spaces; or Hide AI's summary for
  * one kept without it.
  */
 function words(ask: AskLine): string {

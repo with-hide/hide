@@ -1267,12 +1267,16 @@ it("shows the quote's words without Markdown marks and still lights the same sen
   Element.prototype.scrollIntoView = () => undefined;
   const quote = "**시간 선택지:** `1일`로 할지 [문서](https://example.com/doc)를 볼지 정해 주세요.";
   const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "시간을 정할지", at_unix_ms: 1_500, quote }] });
-  await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer(`- ${quote}`, 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer(`먼저 라이트를 찍었어요.\n\n- ${quote}\n\n다크는 그다음에 찍을게요.`, 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const row = container.querySelector('[data-desk-thread-ask-row="missed-1-0"]')!;
   expect(row.querySelector('[data-desk-thread-ask-words="missed-1-0"]')?.textContent).toBe("시간 선택지: 1일로 할지 문서를 볼지 정해 주세요.");
   await act(async () => row.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
-  // Pressing lights the sentence of the message: its words as written, not the line's.
-  expect(Array.from(container.querySelectorAll("[data-desk-thread-message] [data-markdown-lit]")).map((one) => one.textContent).join("")).toContain("시간 선택지");
+  // Pressing lights only the sentence of the message, in its words as written, not the line's and not the text around it.
+  const lit = Array.from(container.querySelectorAll("[data-desk-thread-message] [data-markdown-lit]")).map((one) => one.textContent).join("");
+  expect(lit).toContain("시간 선택지");
+  expect(lit).toContain("문서");
+  expect(lit).not.toContain("먼저 라이트를 찍었어요");
+  expect(lit).not.toContain("다크는 그다음에");
 });
 
 it("stands the questions as a tray behind the input box's top: directly over it, tucked under it", async () => {
