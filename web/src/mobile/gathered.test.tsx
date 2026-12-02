@@ -10,6 +10,10 @@ import type { AgentGroup, PhoneAgent } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+// What a row of another computer opens is its start-page address; how this page opens it (in place, or through the start page)
+// is `openAddress`'s, proved in hostSwitch.test.tsx.
+const openAddress = vi.hoisted(() => vi.fn());
+vi.mock("./connection", async (actual) => ({ ...await actual<typeof import("./connection")>(), openAddress }));
 
 const MAC = { room: "a".repeat(43), name: "MacBook" };
 const MINI = { room: "b".repeat(43), name: "맥미니" };
@@ -65,6 +69,7 @@ afterEach(async () => {
   usePhone.setState(initial, true);
   localStorage.clear();
   assign.mockReset();
+  openAddress.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -113,7 +118,7 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
 
   // Another computer's row opens that computer on that agent, as its notification would.
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="mini|mini-ask"]')!.click());
-  expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&open=${encodeURIComponent("mini|mini-ask")}`);
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&open=${encodeURIComponent("mini|mini-ask")}`);
 
   // A computer that goes away takes its rows with it (D-50) and says so.
   await tell(MINI.room, { online: false, lastSeen: 2 });
@@ -159,7 +164,7 @@ it("watches the other computers only while 모두 is on screen and the page is v
 
   // Another computer's chip opens that computer's own list.
   await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MINI.room}"]`)!.click());
-  expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
 });
 
 // A computer from before connections between two Hides (its hello carries no `device_connect`) keeps today's list, however many
@@ -226,7 +231,7 @@ it("gathers another computer's automations that stopped for a person", async () 
   expect(ask.textContent).toContain("Nightly build");
   expect(chip(ask)).toBe("맥미니");
   await act(async () => ask.querySelector<HTMLElement>("button")!.click());
-  expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);
 });
 
 // A list a computer cut to fit one relay message says so in 모두, per computer, as that computer's own list does.

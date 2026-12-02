@@ -207,6 +207,40 @@ test("host picker reports counts, reconnects without repeating a reply and route
   expect(relay.appliedInputs).toEqual(["Apply this reply once"]);
 });
 
+// UI_BEHAVIOR.md, The phone app: another computer of the bundle's own version takes the open one's place on this page. A page load
+// would lose the marker the test leaves on `window`, which only a browser across the real relay and Noise sessions can show.
+test("choosing another computer of the same version swaps it in place, and Back returns to the first", async ({ page, relay }) => {
+  const second = await startPhoneRelay();
+  relay.relayEndpoints.set(second.pairing.room, second.wsUrl);
+  relay.state.macName = "MacBook";
+  second.state.macName = "Mac mini";
+  try {
+    await pair(page, relay);
+    await page.goto(relay.origin + "/" + new URL(second.qr).hash);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+    await expect(page.locator("[data-phone-host-picker]")).toContainText("Mac mini");
+    await page.evaluate(() => { (window as Window & { samePage?: boolean }).samePage = true; });
+    const samePage = () => page.evaluate(() => (window as Window & { samePage?: boolean }).samePage === true);
+    await page.locator("[data-phone-host-picker]").click();
+    await page.locator("[data-phone-host]", { hasText: "MacBook" }).click();
+    await expect(page).toHaveURL(new RegExp(`/p/${PHONE_PROTOCOL}/\\?host=${relay.pairing.room}$`));
+    await expect(page.locator("[data-phone-host-picker]")).toContainText("MacBook");
+    await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+    await expect(page.locator('[data-phone-agent="test-device|pane-one"]')).toBeVisible();
+    await expect(page.locator('[data-phone-tabs="agents"]')).toBeVisible();
+    expect(await samePage()).toBe(true);
+    // Back is the page the second computer was paired on, whose address still says it was a pairing.
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/p/${PHONE_PROTOCOL}/\\?host=${second.pairing.room}(&|$)`));
+    await expect(page.locator("[data-phone-host-picker]")).toContainText("Mac mini");
+    await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+    expect(await samePage()).toBe(true);
+    expect(relay.errors).toEqual([]);
+    expect(second.errors).toEqual([]);
+  } finally { await page.goto("about:blank"); await second.stop(); }
+});
+
 for (const surface of ["root", "picker"]) {
   test(`the ${surface} refuses a saved device's changed protocol before Noise or authentication`, async ({ page, relay }) => {
     const second = await startPhoneRelay();
