@@ -861,23 +861,29 @@ mod tests {
                 .is_some_and(|code| code.starts_with("mission_dependency_line_unknown"))
         };
         assert!(refused(&RunSummary::default(), &on("a:ci", None)));
-        assert!(!refused(
-            &holding(&[("ci", CriterionKind::Ci)]),
-            &on("a:ci", None)
-        ));
+        assert!(
+            plan(
+                &first.blueprint,
+                &holding(&[("ci", CriterionKind::Ci)]),
+                &on("a:ci", None),
+                &context(2)
+            )
+            .is_ok()
+        );
         // A check line kept from before keeps its stored key.
         let mut blueprint = first.blueprint.clone();
         blueprint.check = Some("cargo test".into());
         let old = holding(&[("old-check", CriterionKind::Check)]);
         let input = on("a:check", Some("cargo test"));
-        let judged = |run: &RunSummary, input: &PlanInput| {
-            plan(&blueprint, run, input, &context(2))
+        let judged =
+            |run: &RunSummary, input: &PlanInput| plan(&blueprint, run, input, &context(2));
+        assert!(
+            judged(&old, &input)
                 .err()
                 .is_some_and(|code| code.starts_with("mission_dependency_line_unknown"))
-        };
-        assert!(judged(&old, &input));
-        assert!(!judged(&old, &on("a:old-check", Some("cargo test"))));
+        );
+        assert!(judged(&old, &on("a:old-check", Some("cargo test"))).is_ok());
         // A new check command makes a fresh `check` line.
-        assert!(!judged(&old, &on("a:check", Some("cargo nextest run"))));
+        assert!(judged(&old, &on("a:check", Some("cargo nextest run"))).is_ok());
     }
 }
