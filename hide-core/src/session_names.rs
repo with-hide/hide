@@ -105,6 +105,13 @@ pub(crate) fn typed(name: &str) -> Result<Option<String>, &'static str> {
 /// The runtime's copy of the names, for the rows it draws: read from the
 /// ledger once its worker opens it, changed at once by a rename, and laid on
 /// each row's payload after the label overlay (`Runtime::lay_session_names`).
+///
+/// It mirrors the ledger rows that carry a Hide name, so the ledger's own
+/// session cap and retention bound it, and [`NAME_LIMIT`] bounds it again:
+/// the read takes the newest sessions, and past the limit a rename lets go
+/// of a name no row draws first. When retention removes a session whose row
+/// still lives (`Runtime::ingest_link_pruned`), its name leaves with the
+/// session's other titles and the row shows its automatic name again.
 #[derive(Default)]
 pub(crate) struct SessionNames {
     /// `None` is a name cleared before the saved names were read, so the

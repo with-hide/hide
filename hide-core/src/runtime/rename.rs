@@ -244,7 +244,7 @@ impl Runtime {
             })
         })?;
         Some(crate::links::ledger::SessionIdentity {
-            device_id: row.device_id.clone(),
+            device_id: row.device_id.0.clone(),
             agent: row.agent_kind.clone(),
             session_id: row.session_id.clone()?,
         })

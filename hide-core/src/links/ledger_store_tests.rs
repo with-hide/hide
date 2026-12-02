@@ -620,6 +620,7 @@ fn history_searches_retained_operator_excerpts_and_opt_in_titles_and_flow_names(
             native_title: Some("title-only".into()),
             manual_title: None,
             state: "working".into(),
+            settled: true,
         })
         .unwrap();
     chapter(&mut store);
@@ -1524,6 +1525,7 @@ fn search_returns_one_session_with_its_latest_matching_request_and_own_title_whe
             native_title: Some("세션 자기 제목".into()),
             manual_title: None,
             state: "seen".into(),
+            settled: true,
         })
         .unwrap();
     let on = store.ledger_search("기록", true).unwrap();

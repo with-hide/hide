@@ -89,7 +89,7 @@ impl Runtime {
             .find(|row| {
                 row.session_id.as_deref() == Some(session.session_id.as_str())
                     && self.session_key(&SessionIdentity {
-                        device_id: row.device_id.clone(),
+                        device_id: row.device_id.0.clone(),
                         agent: row.agent_kind.clone(),
                         session_id: session.session_id.clone(),
                     }) == *session
@@ -128,17 +128,10 @@ impl Runtime {
             .ok_or("links_unavailable")?;
         let rows: std::collections::HashSet<(String, String)> = self
             .agent_rows()
-            .filter_map(|row| Some((row.device_id.clone(), row.session_id.clone()?)))
+            .filter_map(|row| Some((row.device_id.0.clone(), row.session_id.clone()?)))
             .collect();
-        let node = self.node.to_string();
         let moved = self.session_names.set(session.clone(), name.clone(), |held| {
-            let device = if held.device_id == node {
-                String::new()
-            } else {
-                held.device_id.clone()
-            };
             rows.contains(&(held.device_id.clone(), held.session_id.clone()))
-                || rows.contains(&(device, held.session_id.clone()))
         });
         // Saved even when the copy held it already, so a retry of a write
         // the worker refused converges.
