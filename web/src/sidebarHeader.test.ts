@@ -6,8 +6,8 @@ import { TooltipProvider } from "./components/ui/tooltip";
 
 const MENU = {
   devices: [
-    { id: "local", label: "This Mac", remote: false, connected: true },
-    { id: "mini", label: "mini", remote: true, connected: true },
+    { id: "local", label: "This Mac", link: null, connected: true },
+    { id: "mini", label: "mini", link: "ssh" as const, connected: true },
   ],
   frontId: "local",
   tools: [],
@@ -59,6 +59,21 @@ describe("the sidebar's Overview and Missions rows", () => {
     expect(texts(rows, "data-sidebar-missions")).toEqual(["Missions"]);
     expect(rows).not.toContain("data-overview-count");
     expect(rows).not.toContain("data-missions-count");
+  });
+});
+
+describe("the rows of a device reached over SSH or WSL alone", () => {
+  const why = ["Automations can't be used on a device connected over SSH", "Connect it as a server to use it on build-box"];
+  const row = (off: string[] | null) =>
+    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: null, onSearch: () => undefined, automations: { selected: false, count: 3, off, onOpen: () => undefined } })));
+
+  it("keeps its place, dimmed, named with its reason and with no count", () => {
+    expect(texts(row(why), "data-sidebar-automations")).toEqual(["Automations"]);
+    expect(tag(row(why), "data-sidebar-automations")).toContain('aria-disabled="true"');
+    expect(tag(row(why), "data-sidebar-automations")).toContain(`aria-label="Automations, ${why.join(", ").replaceAll("'", "&#x27;")}"`);
+    expect(tag(row(why), "data-sidebar-automations")).not.toMatch(/\sdisabled(?=[\s=>])/);
+    expect(texts(row(null), "data-sidebar-automations")).toEqual(["Automations3"]);
+    expect(tag(row(null), "data-sidebar-automations")).not.toContain("aria-disabled=");
   });
 });
 

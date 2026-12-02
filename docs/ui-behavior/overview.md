@@ -26,7 +26,7 @@ The tab row shows Work, Projects, Backlog, History and Usage, with counts derive
 A device that does not answer, the core's `not_connected` among them, which the sidebar and the title row call `연결 안 됨`, dims the live Work, Projects and Backlog tabs, and their body holds `<device>에서 응답이 없어요 · <언제부터>` and `다시 연결`; the age is the core's `unreachable_since_unix_ms`, and the diagnostic reason stays in the line's tooltip.
 A device on its way (no status from it yet, its projects being read, or this machine's terminal engine connecting) holds in those tabs' place only a spinner and what it waits for, never an empty map or list drawn from records nobody has read.
 History keeps searching the core's retained requests for that device and marks its disconnected state in the view.
-Usage stays available because choosing a different device does not change the core machine that owns its ledger.
+Usage stays available on a device that does not answer, because choosing a different device does not change the core machine that owns its ledger; on a device reached over SSH or WSL alone its tab is dimmed, saying it is the core machine's accounts and which tile shows it, and an Overview that stood on Usage shows Work there ([Device rail](devices.md#device-rail)).
 The project chip at the row's right filters the four device views; changing the device clears it.
 Usage replaces the project choice with one global account scope line naming the actual core machine.
 

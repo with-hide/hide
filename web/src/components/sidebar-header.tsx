@@ -1,7 +1,10 @@
+import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
-import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, ServerIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { BotFace } from "./bot-mark";
+import type { FrontTitle } from "../devices";
 import { cn } from "../lib/utils";
+import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { Badge } from "./ui/badge";
 import { Kbd } from "./ui/kbd";
 import { RowButton } from "./ui/row-button";
@@ -11,9 +14,17 @@ import { StatusMark } from "./status-mark";
 import { HideBotFace } from "../AgentMark";
 
 
-/** A device the hidden rail's menu lists. */
+/** A row a device in front cannot use: dimmed in its place, its reason in the hint by pointer or keyboard. It stays `aria-disabled` rather than `disabled`, whose button takes no pointer events and so could show none. */
+const OFF_ROW = "aria-disabled:opacity-(--opacity-disabled) aria-disabled:hover:bg-transparent";
 
-export type MenuDevice = { id: string; label: string; remote: boolean; connected: boolean };
+/** The hint of a row of the sidebar's head: its name, or why it is off. */
+function rowHint(name: string, off: readonly string[] | null | undefined): { label: string; content?: ReactNode } {
+  return off ? { label: [name, ...off].join(", "), content: <span className="whitespace-pre-line">{off.join("\n")}</span> } : { label: name };
+}
+
+/** A device the hidden rail's menu lists; `link` is null for the window's own machine. */
+
+export type MenuDevice = { id: string; label: string; link: DeviceLink | null; connected: boolean };
 
 /** A tool the hidden rail's menu lists, with its grey number. */
 export type MenuTool = { connection: string; name: string; turn: number };
@@ -32,21 +43,32 @@ export type DeviceMenu = {
   onShowRail: (() => void) | null;
 };
 
+/** The smaller word after the device's name, with the rail mark's glyph when it says how the device is reached. */
+function TitleNote({ title }: { title: FrontTitle }) {
+  if (!title.note) return null;
+  return (
+    <span className="flex shrink-0 items-baseline gap-xxs text-caption text-muted-foreground">
+      {title.link ? <DeviceLinkGlyph link={title.link} className="size-(--size-icon-sm) self-center" /> : null}
+      {title.note}
+    </span>
+  );
+}
+
 /**
- * The device in front (`This Mac`, `mini Remote`) as the window's top row
+ * The device in front (`This Mac`, `mini SSH`) as the window's top row
  * draws it over the rail and the sidebar (PRD sidebar-titlebar-refresh B17,
  * B21). While the rail is hidden the name is a menu that lists the devices,
  * Add device and Show rail, since the rail is no longer the way to another
  * device.
  */
-export function DeviceTitle({ rail, title, deviceMenu }: { rail: boolean; title: { name: string; note: string | null }; deviceMenu: DeviceMenu }) {
+export function DeviceTitle({ rail, title, deviceMenu }: { rail: boolean; title: FrontTitle; deviceMenu: DeviceMenu }) {
   if (!rail) return <HiddenRailMenu title={title} menu={deviceMenu} />;
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-sm">
       <span className="min-w-0 truncate text-subhead font-semibold text-foreground" data-sidebar-title-name="true">
         {title.name}
       </span>
-      {title.note ? <span className="shrink-0 text-caption text-muted-foreground">{title.note}</span> : null}
+      <TitleNote title={title} />
     </span>
   );
 }
@@ -80,11 +102,11 @@ export function SidebarHeader({
    * While Hide Bot is in front the row is selected and marked `켜짐`, a ✕ shows on hover, and a press leaves for `leaveTo`, the tab
    * in front before it.
    */
-  desk?: { selected: boolean; unread: boolean; chord: string | null; leaveTo?: string | null; onOpen: () => void };
-  /** The mission screen's row (B1): selected while the screen shows, with no number of its own. */
-  missions?: { selected: boolean; chord: string | null; onOpen: () => void };
+  desk?: { selected: boolean; unread: boolean; chord: string | null; leaveTo?: string | null; off?: readonly string[] | null; onOpen: () => void };
+  /** The mission screen's row (B1): selected while the screen shows, with no number of its own. `off` is why the device in front cannot use a row, its lines (`directDevice.ts`). */
+  missions?: { selected: boolean; chord: string | null; off?: readonly string[] | null; onOpen: () => void };
   /** The automation screen's row (PRD automations B1): selected while the screen shows, its count the runs not looked at. */
-  automations?: { selected: boolean; count: number; onOpen: () => void };
+  automations?: { selected: boolean; count: number; off?: readonly string[] | null; onOpen: () => void };
   addProject?: { chord: string | null; onOpen: () => void };
   searchChord: string | null;
   onSearch: () => void;
@@ -116,25 +138,25 @@ export function SidebarHeader({
       ) : null}
       {desk ? (
         <Hint
-          label={desk.selected
-            ? [t("desk.leave.hint"), desk.leaveTo ? t("desk.leave.to", { place: desk.leaveTo }) : null].filter(Boolean).join(" · ")
-            : desk.unread ? `${t("desk.name")} · ${t("desk.list.unread")}` : t("desk.name")}
+          {...(desk.selected
+            ? { label: [t("desk.leave.hint"), desk.leaveTo ? t("desk.leave.to", { place: desk.leaveTo }) : null].filter(Boolean).join(" · ") }
+            : rowHint(desk.unread && !desk.off ? `${t("desk.name")} · ${t("desk.list.unread")}` : t("desk.name"), desk.off))}
           shortcut={desk.chord}
         >
-          <RowButton aria-current={desk.selected ? "page" : undefined} aria-label={desk.selected ? `${t("desk.name")} · ${t("desk.sidebar.on")} · ${t("desk.leave")}` : undefined} data-sidebar-desk="true" data-desk-sidebar-row="true" data-desk-sidebar-on={desk.selected ? "true" : undefined} onClick={desk.onOpen}
-            className={cn("group/desk h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", desk.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+          <RowButton aria-current={desk.selected ? "page" : undefined} aria-label={desk.selected ? `${t("desk.name")} · ${t("desk.sidebar.on")} · ${t("desk.leave")}` : undefined} data-sidebar-desk="true" data-desk-sidebar-row="true" data-desk-sidebar-on={desk.selected ? "true" : undefined} aria-disabled={desk.off ? true : undefined} onClick={desk.off ? undefined : desk.onOpen}
+            className={cn(OFF_ROW, "group/desk h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", desk.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <HideBotFace />
             <span className="min-w-0 flex-1 truncate text-left">{t("desk.name")}</span>
-            {desk.unread ? <StatusMark mark="unread" className="text-agent-working" data-desk-sidebar-unread="true" /> : null}
+            {desk.unread && !desk.off ? <StatusMark mark="unread" className="text-agent-working" data-desk-sidebar-unread="true" /> : null}
             {desk.selected ? <Badge variant="success" data-desk-sidebar-on-mark="true">{t("desk.sidebar.on")}</Badge> : null}
             {desk.selected ? <XIcon aria-hidden="true" className="hidden size-(--size-icon-sm) shrink-0 text-muted-foreground group-hover/desk:block group-focus-visible/desk:block" data-desk-sidebar-leave="true" /> : null}
           </RowButton>
         </Hint>
       ) : null}
       {missions ? (
-        <Hint label={t("missionScreen.title")} shortcut={missions.chord}>
-          <RowButton aria-current={missions.selected ? "page" : undefined} data-sidebar-missions="true" onClick={missions.onOpen}
-            className={cn("h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && !automations && "border-b border-border", missions.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+        <Hint {...rowHint(t("missionScreen.title"), missions.off)} shortcut={missions.off ? null : missions.chord}>
+          <RowButton aria-current={missions.selected ? "page" : undefined} aria-disabled={missions.off ? true : undefined} data-sidebar-missions="true" onClick={missions.off ? undefined : missions.onOpen}
+            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && !automations && "border-b border-border", missions.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <WaypointsIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("missionScreen.title")}</span>
             {missions.chord && !compact ? <Kbd className="sidebar-command-keycap">{missions.chord}</Kbd> : null}
@@ -142,12 +164,12 @@ export function SidebarHeader({
         </Hint>
       ) : null}
       {automations ? (
-        <Hint label={automations.count > 0 ? t("automationScreen.rowHint", { count: automations.count }) : t("automationScreen.title")}>
-          <RowButton aria-current={automations.selected ? "page" : undefined} data-sidebar-automations="true" onClick={automations.onOpen}
-            className={cn("h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && "border-b border-border", automations.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+        <Hint {...rowHint(automations.count > 0 && !automations.off ? t("automationScreen.rowHint", { count: automations.count }) : t("automationScreen.title"), automations.off)}>
+          <RowButton aria-current={automations.selected ? "page" : undefined} aria-disabled={automations.off ? true : undefined} data-sidebar-automations="true" onClick={automations.off ? undefined : automations.onOpen}
+            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && "border-b border-border", automations.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("automationScreen.title")}</span>
-            {automations.count > 0 ? <span data-automations-count={automations.count} className="text-caption tabular-nums text-subtle-foreground">{automations.count}</span> : null}
+            {automations.count > 0 && !automations.off ? <span data-automations-count={automations.count} className="text-caption tabular-nums text-subtle-foreground">{automations.count}</span> : null}
           </RowButton>
         </Hint>
       ) : null}
@@ -168,7 +190,7 @@ export function SidebarHeader({
 }
 
 /** The device name as a menu while the rail is hidden: every device, Add device, and the way to show the rail again. */
-export function HiddenRailMenu({ title, menu }: { title: { name: string; note: string | null }; menu: DeviceMenu }) {
+export function HiddenRailMenu({ title, menu }: { title: FrontTitle; menu: DeviceMenu }) {
   const { t } = useInterfaceTranslation();
   return (
     <DropdownMenu>
@@ -182,17 +204,16 @@ export function HiddenRailMenu({ title, menu }: { title: { name: string; note: s
           <span className="min-w-0 truncate text-subhead font-semibold text-foreground" data-sidebar-title-name="true">
             {title.name}
           </span>
-          {title.note ? <span className="shrink-0 text-caption text-muted-foreground">{title.note}</span> : null}
+          <TitleNote title={title} />
           <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 self-center text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" aria-label={t("sidebar.devices")} data-device-menu="true">
         <DropdownMenuRadioGroup value={menu.toolFront === null ? menu.frontId : ""} onValueChange={menu.onSelect}>
           {menu.devices.map((device) => {
-            const Icon = device.remote ? ServerIcon : LaptopIcon;
             return (
               <DropdownMenuRadioItem key={device.id} value={device.id} data-device-menu-item={device.id}>
-                <Icon aria-hidden="true" />
+                {device.link ? <DeviceLinkGlyph link={device.link} /> : <LaptopIcon aria-hidden="true" />}
                 <span className="min-w-0 flex-1 truncate">{device.label}</span>
                 {device.connected ? null : <span className="shrink-0 text-caption text-muted-foreground">{t("devices.state.unavailable")}</span>}
               </DropdownMenuRadioItem>

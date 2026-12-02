@@ -9,7 +9,7 @@ A merge turn names the most recently held PR still open in the last GitHub read,
 The turn card, sidebar, mission list and phone read the same open PR list (`node.merge.prs`); the closing report names all of them.
 
 Web owner: `web/src/MissionScreen.tsx`, `web/src/missionList.ts`, `web/src/components/sidebar-header.tsx`; core owner for which mission's events are sent: `hide-core/src/runtime/mission_events.rs` (`mission_shown`).
-Every mission is listed on a screen of the page's own beside the Overview and Desk, which lists the missions of the device in front on the rail, every project of it, and opens one's map beside the list; it edits no mission (PRD mission-screen D-01, D-02).
+Every mission is listed on a screen of the page's own beside the Overview and Desk, which lists the missions of the device in front on the rail, every project of it, and, on the core's machine, those of each device reached over SSH or WSL alone, which has no mission screen of its own, with that device's chip on the row ([Device rail](devices.md#device-rail)), and opens one's map beside the list; it edits no mission (PRD mission-screen D-01, D-02).
 A mission pressed anywhere else opens its map as a card tab on the desk of its Conductor's Agent tab, under the rules of a pull request's card (operator decision 2026-11-09, replacing D-09, B12, B14, B19; PRD lane-desk-pair-view D-13).
 There is no Mission tool in the right lane (B18).
 
@@ -116,7 +116,7 @@ A mission removed or no longer held while its detail shows returns the screen to
 The page tells the core which mission the detail shows, or none, with one event (`mission_shown`), which the core holds unsaved, only for a mission its book holds, and uses to send that one mission's event record (`mission_events`); leaving the screen says none, the page names it again whenever its connection comes back, and with two windows on missions the last one to name a mission wins (D-16).
 While the page names none, the core sends the events of the mission whose card is the front tab of the active area of the front Agent tab's desk while the desk is drawn; the desk is the core's, so the card needs no event of its own.
 In a window too narrow for the list beside the detail the list stacks above it and the table leaves out its project column, which the chips still name (`missions-split`, 760 px of the screen's width); a long title truncates with its full text on hover (B23).
-On the screen, a mission of another device than the one in front brings that device's rail tile forward first, then opens on the mission (B13).
+On the screen, a mission of another device than the one in front brings that device's rail tile (the core's machine's, for a device reached over SSH or WSL alone) forward first, then opens on the mission (B13).
 ⌃Tab (⌥` in a browser tab) walks the recent places: from a mission's detail, which is itself a place, the first chord lands on the place used before it, and from the table on the most recent place, as from the Overview; Esc closes an open menu or popover and nothing else, neither leaving the screen nor closing the detail; choosing a task, a project or a pane in the sidebar leaves the screen for it (B15, B16, B17).
 Which mission is selected, the chip and the scroll are the page's own and are not saved; a mission's card tab is saved with its desk like any card, and a lane saved on the Mission tool loads with no tool column (B20).
 

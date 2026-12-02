@@ -243,6 +243,8 @@
   --size-rail: 48px;
   --size-rail-badge: 13px;
   --size-rail-badge-text: 9px;
+  --size-rail-link: 14px;
+  --size-rail-link-glyph: 10px;
   --size-rail-mark: 8px;
   --size-pane-header: 28px;
   --size-sidebar-min: 220px;

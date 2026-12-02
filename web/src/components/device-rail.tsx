@@ -3,7 +3,7 @@ import { memo, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "../actions";
 import { useInterfaceTranslation } from "../i18n/client";
-import { badgeText, deviceConnected, peerCounts, railFrontId, tileCounts, tileHint, tileMonogram, tileName, type TileCounts } from "../devices";
+import { badgeText, deviceConnected, directWay, peerCounts, railFrontId, tileCounts, tileHint, tileMonogram, tileName, type TileCounts } from "../devices";
 import { cn } from "../lib/utils";
 import { computerName, computerTiles, numberedComputers, screenState, screenStateKey, type ComputerTile } from "../computers";
 import { numberOf } from "../numbering";
@@ -14,6 +14,7 @@ import { toolCells, useFrontTool } from "../toolCells";
 import { useUiStore } from "../ui";
 import type { AccessConnection } from "../snapshot";
 import { BotFace } from "./bot-mark";
+import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { EntryContextMenu } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Keycap } from "./ui/keycap";
@@ -21,8 +22,8 @@ import { Hint } from "./ui/tooltip";
 import { SidebarMenus } from "./sidebar-menus";
 
 /** `core` marks the machine the core runs on, set only while the core works with another machine (Q11). */
-/** `place` is where a WSL distribution's device is, which its hint says after the name (PRD wsl-device B5). */
-export type Tile = { id: string; label: string; icon: "local" | "remote"; place?: string | null };
+/** `link` is how another computer is reached, its mark; `place` is what its hint says after the name: where a WSL distribution is (PRD wsl-device B5), else the link's word. */
+export type Tile = { id: string; label: string; icon: "local" | "remote"; place?: string | null; link?: DeviceLink | null };
 
 const NO_BOTS: AccessConnection[] = [];
 
@@ -66,17 +67,17 @@ export function DeviceRail({ actions }: { actions: Actions }) {
   const remoteScreen = useUiStore((s) => s.remoteScreen);
   const tiles = useMemo(() => {
     const own = windowDeviceId(devices);
-    return computers.map((computer): { tile: Tile; computer: ComputerTile } => ({
-      computer,
-      tile: devices?.some((device) => device.id === computer.id)
-        ? {
-            id: computer.id,
-            label: machineName(devices, computer.id, t),
-            icon: computer.id === own ? "local" : "remote",
-            place: wslPlace(devices, computer.id, t),
-          }
-        : { id: computer.id, label: computer.screen ? computerName(devices, computer.screen, t) : computer.id, icon: "remote" },
-    }));
+    return computers.map((computer): { tile: Tile; computer: ComputerTile } => {
+      const device = devices?.find((row) => row.id === computer.id);
+      const link = computer.screen ? "server" : directWay(device);
+      const place = wslPlace(devices, computer.id, t) ?? (link ? t(`devices.badge.${link}`) : null);
+      return {
+        computer,
+        tile: device
+          ? { id: computer.id, label: machineName(devices, computer.id, t), icon: computer.id === own ? "local" : "remote", place, link }
+          : { id: computer.id, label: computer.screen ? computerName(devices, computer.screen, t) : computer.id, icon: "remote", place, link },
+      };
+    });
   }, [computers, devices, t]);
   // A ⌥⌘ hold numbers the tiles ⌥⌘n selects (`computers.ts`).
   const numbered = useUiStore((s) => s.hint === "devices");
@@ -167,12 +168,14 @@ const RailTile = memo(function RailTile({ tile, selected, number, actions }: { t
  * the bottom-right instead, with no mark, since what it last reported is not
  * current (B3, B8, B41). No tile wears a crown: every computer runs a core
  * of its own, so "where the core is" marks nothing (PRD device-connect-iroh
- * D-80). While a ⌘ hold reveals the numbers, the tile's keycap floats at its
- * top left, the corner the marks leave free.
+ * D-80). Another computer's tile wears how it is reached at the bottom-right
+ * (`link`), where the cross stands instead while it is not connected. While a
+ * ⌘ hold reveals the numbers, the tile's keycap floats at its top left, the
+ * corner the marks leave free.
  */
 export function RailTileView({ tile, selected, counts, connected, note = null, number = null, onSelect }: { tile: Tile; selected: boolean; counts: TileCounts; connected: boolean; note?: string | null; number?: number | null; onSelect: () => void }) {
   const { t } = useInterfaceTranslation();
-  // The name with where it is, `WSL Ubuntu · This PC`; the glyph keeps the name's letters (`WU`).
+  // The name with where it is or how it is reached, `WSL Ubuntu · This PC`, `mini · SSH`; the glyph keeps the name's letters (`WU`).
   const named = tile.place ? `${tile.label} · ${tile.place}` : tile.label;
   // A paired machine that cannot show says why in its own words (B21).
   const hint = note ? t("pairing.rail.hint", { name: named, state: note }) : tileHint(named, connected, counts, t);
@@ -210,7 +213,13 @@ export function RailTileView({ tile, selected, counts, connected, note = null, n
           <span aria-hidden="true" data-rail-badge="done" className={cn("absolute -top-xxs -right-xxs size-(--size-rail-mark) rounded-full bg-success", CUTOUT)} />
         ) : null}
         {number !== null ? <Keycap number={number} className="right-auto left-xxs" /> : null}
-        {connected ? null : (
+        {connected ? (
+          tile.link ? (
+            <span aria-hidden="true" data-rail-link={tile.link} className={cn("absolute -right-xs -bottom-xs flex size-(--size-rail-link) items-center justify-center rounded-xs bg-border text-subtle-foreground", CUTOUT)}>
+              <DeviceLinkGlyph link={tile.link} className="size-(--size-rail-link-glyph)" />
+            </span>
+          ) : null
+        ) : (
           <span aria-hidden="true" data-rail-off="true" className={cn("absolute -right-xs -bottom-xs flex size-(--size-rail-badge) items-center justify-center rounded-full bg-card text-muted-foreground", CUTOUT)}>
             <XIcon className="size-(--size-rail-mark)" />
           </span>

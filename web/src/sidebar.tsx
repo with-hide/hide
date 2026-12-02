@@ -21,7 +21,8 @@ import { PR_LOOK, rowPulls } from "./prMark";
 import { CheckoutCardHint, pullRequestOpenExternal } from "./components/pr-card";
 import { isRemoteView, readViewer, subscribeViewer } from "./remoteView";
 import { DeviceRail } from "./components/device-rail";
-import { frontDeviceId, frontTitle, railShown, readsHere, sidebarBody } from "./devices";
+import { directWay, frontDeviceId, frontTitle, railShown, readsHere, sidebarBody, type FrontTitle } from "./devices";
+import { directWords } from "./directDevice";
 import { asksOperator, badgeWords, sumMarks } from "./agentRow";
 import { Badge } from "./components/ui/badge";
 import { cn } from "./lib/utils";
@@ -123,6 +124,10 @@ export function Sidebar({ actions }: { actions: Actions }) {
   // The runs no one has looked at yet (B1); a tool's cell keeps the operator's numbers off its screen (B41).
   const operatorAutomationsCount = useShellStore((s) => s.automations?.unseen ?? 0);
   const automationsCount = tool ? 0 : operatorAutomationsCount;
+  // What a device reached over SSH or WSL alone has no part in is dimmed with its reason; a row whose screen is in front stays the way out of it.
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const frontId = useShellStore((s) => frontDeviceId(s.rest));
+  const direct = directWords(devices, frontId, t);
   const storedWidth = useShellStore((s) => s.rest?.ui_state?.sidebar_width ?? null);
   const columns = useSidebarColumns();
   // A drag draws the nav alone at the width under the pointer, over the
@@ -183,10 +188,11 @@ export function Sidebar({ actions }: { actions: Actions }) {
               // In front, the row says where leaving goes and the chord that also leaves.
               chord: deskSelected ? commandLabel("recent_area_tab") || null : null,
               leaveTo: deskSelected ? deskReturnWords(deskReturn(useShellStore.getState().rest)) : null,
+              off: deskSelected ? null : direct?.desk,
               onOpen: () => pressDeskRow(actions),
             } : undefined}
-            missions={{ selected: missionsSelected, chord: missionsChord || null, onOpen: () => actions.openMissions() }}
-            automations={{ selected: automationsSelected, count: automationsCount, onOpen: () => actions.openAutomations() }}
+            missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
+            automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
             addProject={{ chord: commandLabel("new_workspace") || null, onOpen: () => actions.openAddProject() }}
             searchChord={commandLabel("search") || null}
             onSearch={() => actions.openSearch()}
@@ -203,8 +209,10 @@ export function Sidebar({ actions }: { actions: Actions }) {
             </div>
             <HerdrImportLine actions={actions} />
             <PracticeInvite actions={actions} />
+            {/* Usage is this core's machine's accounts, so a device reached over a login alone draws none; with the rail shown that leaves nothing to draw. */}
+            {direct && rail ? null : (
             <div data-sidebar-footer="true" className="flex shrink-0 flex-wrap items-center gap-xs border-t border-border px-sm py-xs">
-              <Usage actions={actions} />
+              {direct ? null : <Usage actions={actions} />}
               {/* Usage holds the left edge; with the rail hidden the menus keep the right one, also on a wrapped line. */}
               {rail ? null : (
                 <div className="ml-auto flex items-center gap-xs">
@@ -212,6 +220,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
                 </div>
               )}
             </div>
+            )}
           </div>
         </div>
         <SidebarEdge
@@ -256,7 +265,7 @@ export function useSidebarColumns(): CSSProperties {
 }
 
 /** The device in front as the top row names it, and the menu its name opens while the rail is hidden. */
-export function useDeviceTitle(actions: Actions): { title: { name: string; note: string | null }; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
+export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
   const { t } = useInterfaceTranslation();
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const frontId = useShellStore((s) => s.rest?.navigator?.focused_device_id);
@@ -269,7 +278,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
   // Shown in another machine's window, this machine's own title is the name that window calls it by, which can arrive after the first paint.
   const viewer = useSyncExternalStore(subscribeViewer, readViewer, () => null);
   // A tool's cell in front is named by the tool, an external tool (PRD hide-external-control B40).
-  const title = useMemo(() => {
+  const title = useMemo((): FrontTitle => {
     if (remoteScreen !== null) return { name: shown ? computerName(devices, shown, t) : "", note: null };
     if (tool) return { name: tool.name, note: t("devices.rail.tool") };
     return frontTitle(devices, frontId, t);
@@ -283,7 +292,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
       devices: list.map((device) => ({
         id: device.id,
         label: machineName(devices, device.id, t),
-        remote: device.id !== own,
+        link: device.id === own ? null : (directWay(device) ?? "server"),
         connected: device.id === localId || remoteStatus?.find((row) => row.target_id === device.id)?.state === "connected",
       })),
       frontId: frontId ?? localId,
