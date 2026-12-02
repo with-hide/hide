@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { Parameters as EmulationParameters } from "electron";
 import type { BrowserCommand, BrowserDevicePlacement, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { isLocalNetworkHost, isLoopbackHost } from "../../../web/src/loopbackHost";
+import { isHtmlFile } from "../../../web/src/address";
 
 export { isLocalNetworkHost };
 
@@ -468,6 +469,31 @@ export function sameFileAddress(a: string, b: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The file a file page's link to `address` names, when that is a file of the
+ * page's checkout (`root`) and not a page: an image, a PDF, a document. It
+ * opens in the file view beside the page, so the page's tab never becomes
+ * the file. Null for another HTML file, a folder, or anything out of the
+ * checkout, which the page follows as before. Both are in the wire spelling
+ * of the machine that holds them (`wireFileAddress`), a routed page's link
+ * mapped back to its file first; the path comes back in that spelling.
+ */
+export function linkedFile(root: string, address: string): string | null {
+  let url: URL;
+  try { url = new URL(address); } catch { return null; }
+  if (url.protocol !== "file:") return null;
+  let path: string;
+  try { path = decodeURIComponent(url.pathname); } catch { return null; }
+  // A share keeps its two leading slashes, whether the host is spelled in
+  // the address (`file://server/share`) or not (`file:////server/share`); a
+  // drive path loses the slash before its drive (`file:///C:/repo`).
+  if (url.host) path = `//${url.host}${path}`;
+  else if (/^\/[A-Za-z]:\//u.test(path)) path = path.slice(1);
+  const base = root.replace(/\/+$/u, "");
+  if (base === "" || !path.startsWith(`${base}/`) || path.endsWith("/") || /[\\\0]/u.test(path)) return null;
+  return isHtmlFile(path) ? null : path;
 }
 
 /** An address's scheme as `URL` spells it (`https:`), or `unparsable`. */

@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { hostChord, isCycleCommand, keySystemOf, matchHost, releaseModifier, systemRegistry, type Command, type CommandId } from "../../../web/src/shortcuts";
 import { BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
-import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, type LocalPageVerdict, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routedPageRequest, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, linkedFile, loadable, localNetworkReach, localPageRequest, type LocalPageVerdict, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routedPageRequest, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
 import { isLoopbackHost } from "../../../web/src/loopbackHost";
 import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
@@ -1505,7 +1505,7 @@ export class BrowserViews {
   private insideCheckout(page: Page, file: string): boolean {
     if (page.grant) return this.externals.inside(page.grant, file);
     if (page.checkoutRoot === undefined) {
-      const root = page.route?.root ?? page.workspace.split("\u0000")[1];
+      const root = this.pageRoot(page);
       try { page.checkoutRoot = root ? fs.realpathSync.native(root) : null; } catch { page.checkoutRoot = null; }
     }
     if (!page.checkoutRoot) return false;
@@ -1811,6 +1811,10 @@ export class BrowserViews {
         this.log.event("browser.navigation_refused", { reason: "remote_file_boundary" });
         return;
       }
+      if (link === "follow" && this.openLinkedFile(page, url)) {
+        event.preventDefault();
+        return;
+      }
       if (link === "beside") {
         event.preventDefault();
         this.emit(page.source, { kind: "open", workspace: page.workspace, id: page.id, url });
@@ -1856,6 +1860,7 @@ export class BrowserViews {
       this.log.event("browser.window_open_refused", { reason: "remote_file_boundary" });
       return { action: "deny" };
     }
+    if (link === "follow" && this.openLinkedFile(page, url)) return { action: "deny" };
     // A local file page's web address, a sized popup's too, is a display
     // beside it: the file partition holds no web page.
     if (link === "beside") {
@@ -2110,8 +2115,7 @@ export class BrowserViews {
       const source = new URL(route.source_url);
       if (address.origin !== local.origin) return file ? kept : raw;
       if (source.protocol === "file:") {
-        const workspace = page.workspace.split("\u0000");
-        const root = route.root ?? (workspace.length === 2 ? workspace[1] : undefined);
+        const root = this.pageRoot(page);
         const prefix = `/${local.pathname.split("/")[1]}/`;
         if (!root || !address.pathname.startsWith(prefix)) return kept;
         return wireFileAddress(root, decodeURIComponent(address.pathname.slice(prefix.length)), address.search, address.hash) ?? kept;
@@ -2120,6 +2124,27 @@ export class BrowserViews {
       address.protocol = source.protocol;
       return address.href;
     } catch { return raw; }
+  }
+
+  /** The root of the checkout whose file a page shows (`ResolvedPage.root`), else its Workspace's. */
+  private pageRoot(page: Page): string | undefined {
+    if (page.route?.root !== undefined) return page.route.root;
+    const workspace = page.workspace.split("\u0000");
+    return workspace.length === 2 ? workspace[1] : undefined;
+  }
+
+  /**
+   * A file page's link to a file of its checkout that is not a page (an
+   * image, a PDF, a document; `linkedFile`) opens that file in the file view
+   * beside the page, which stays where it is, whether the link moves the
+   * page or asks for a new tab. Returns whether it did.
+   */
+  private openLinkedFile(page: Page, url: string): boolean {
+    const root = this.pageRoot(page);
+    const path = root === undefined ? null : linkedFile(root, this.sourceAddress(page, url));
+    if (root === undefined || path === null) return false;
+    this.emit(page.source, { kind: "open-file", workspace: page.workspace, id: page.id, root, path });
+    return true;
   }
 
   /** Tells the shell that placed a source's pages: this window's, or a remote screen's page. */
