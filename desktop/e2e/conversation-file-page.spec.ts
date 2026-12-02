@@ -32,6 +32,9 @@ function appendOpens(fixture: FixtureRoot, sessionId: string, opens: { target: s
   fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 }
 
+/** What the core says of the window's focus mode. */
+type FocusRest = { workspace_view?: { pair_mode?: { on?: boolean } } | null };
+
 /** The ids of the page Views the core holds. */
 const pages = (rest: { browser_views?: { view_id: string }[] }) => (rest.browser_views ?? []).map((view) => view.view_id);
 
@@ -81,7 +84,7 @@ test("a page opened by a file path is that file's tile in the conversation, open
 
     // While the View is open, the press goes to it beside the pane (focus mode), and opens no other page.
     await fileTile.locator("[data-desk-tile-open]").click();
-    await withControl(daemon, (control) => control.until((rest) => (rest.workspace_view?.pair_mode?.on === true && pages(rest).join() === viewId) || undefined, "the open View in focus mode beside its pane"));
+    await withControl(daemon, (control) => control.until((rest) => ((rest as FocusRest).workspace_view?.pair_mode?.on === true && pages(rest).join() === viewId) || undefined, "the open View in focus mode beside its pane"));
     await expect(page.locator(`[data-view-tab-bar] [aria-selected=true][data-display="${viewId}"]`)).toBeVisible();
 
     // Once it closed, the press opens the file as a page, as a terminal's click on the path does.
