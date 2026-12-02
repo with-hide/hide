@@ -440,11 +440,13 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
 #[test]
 fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
     let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
-    let mut conversation = Conversation::default();
-    conversation.items = vec![
-        user(1, "show me", 1),
-        reply(2, "\n```rust\nlet x = 1;\n```\nThat binds x.", Vec::new()),
-    ];
+    let conversation = Conversation {
+        items: vec![
+            user(1, "show me", 1),
+            reply(2, "\n```rust\nlet x = 1;\n```\nThat binds x.", Vec::new()),
+        ],
+        ..Conversation::default()
+    };
     line.summarize(&ThreadBody {
         number: 1,
         head: ThreadHead {
