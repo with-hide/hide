@@ -133,7 +133,7 @@ pub(super) fn tab_id(workspace_id: &str, tab_number: usize) -> String {
 /// every id it holds (`Topology::count_past`). So a View's opener names the
 /// pane it ran in, which the core asks of a pane it holds nothing else for
 /// (`Runtime::look_scope_of_pane`). Two limits: a terminal of an engine
-/// before this one (Herdr's) is another id, and an engine whose saved
+/// before this one is another id, and an engine whose saved
 /// counters were lost could give an id again.
 pub(crate) fn terminal_of_pane(pane: &str) -> String {
     pane.to_owned()
