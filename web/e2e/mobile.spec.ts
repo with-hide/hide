@@ -1032,7 +1032,9 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     await phone.goto(await shownPairingUrl(page, live));
     await phone.locator('[data-phone-pair="true"]').tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
-    await phone.locator(`[data-phone-agent$="|${pane}"]`).tap();
+    const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
+    const tag = await row.getAttribute("data-phone-agent");
+    await row.tap();
     const views = phone.locator('[data-phone-view="looks"]');
     if ((await views.getAttribute("data-state")) !== "active") await views.tap();
     await expect(phone.locator("[data-phone-look]")).toContainText("metrics.html");
@@ -1061,6 +1063,19 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the reconnect
     await phone.locator('[data-phone-back="looks"]').tap();
 
+    // A page loaded anew on the agent, as a notification opens it, has the 볼 것 tab with the View in it, and reads it.
+    const reload = async () => {
+      const at = new URL(phone.url());
+      await phone.goto("about:blank");
+      await phone.goto(`${at.origin}${at.pathname}#open=${encodeURIComponent(tag!)}`);
+      await views.tap();
+      await phone.locator("[data-phone-look]").first().tap();
+      await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the loaded page's connection and the read
+      await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
+      await phone.locator('[data-phone-back="looks"]').tap();
+    };
+    await reload();
+
     // Its pane closes with the View still open: the list keeps it, and it reads.
     await withControl(daemon, async (control) => {
       sendKeys(control, pane, "exit\r");
@@ -1071,11 +1086,7 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
     await screenshot(phone, "mobile-phone-look-after-pane-closed");
     await phone.locator('[data-phone-back="looks"]').tap();
-    frames.length = 0;
-    daemon = await daemon.restart();
-    await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects and opens the closed pane's detail again
-    await phone.locator("[data-phone-look]").first().tap();
-    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the second reconnect
+    await reload();
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();

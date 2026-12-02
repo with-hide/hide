@@ -9,6 +9,7 @@ use std::collections::{HashSet, VecDeque};
 
 use super::workspace_view::WorkspaceKey;
 use super::*;
+use crate::address::PaneAddress;
 use crate::model::{SessionDraftSnapshot, SessionDraftsSnapshot};
 use crate::view_feedback::SessionScope;
 use crate::view_layout::Display;
@@ -72,12 +73,19 @@ impl Runtime {
         if self.pane_listed(pane_id) {
             return Ok(self.session_scope_of_pane(pane_id));
         }
+        let (device, pane) = match PaneAddress::parse(pane_id) {
+            Ok(PaneAddress::Node(pane)) => (self.node.as_str(), pane),
+            Ok(PaneAddress::Device { device, pane }) => (device, pane),
+            Ok(PaneAddress::Guest { .. }) | Err(_) => return Ok(None),
+        };
+        // Compared as the record spells it (`AgentRecord::pane_on`'s
+        // address), so a pass of an open detail builds no id per record.
         let ledger = self.delivery_state()?;
         Ok(ledger
             .agents
             .iter()
             .rev()
-            .find(|record| record.pane_on(self.node.as_str()) == pane_id)
+            .find(|record| record.machine == device && record.pane == pane)
             .and_then(|record| {
                 Some(SessionScope {
                     device_id: record.machine.clone(),
