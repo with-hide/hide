@@ -1292,39 +1292,47 @@ export function leaveDemo(connectReal = false): void {
 }
 
 async function startRelay(): Promise<void> {
-  // A notification that names another computer while this load still reads is the newer ask, and wins.
+  // The page's own listeners first: a notification that names another computer while this load still reads is the newer ask, and
+  // wins, so whatever this load would have shown (a pairing, a saved computer, a failure) is dropped, and the page it opened lives on.
+  listenToPage();
   const ask = ++asked;
   try {
-    try { relayPair = await takePairing(); }
-    catch { patch({ screen: "unpaired", relayError: "qrError" }); return; }
+    let pair: PairingQr | null;
+    try { pair = await takePairing(); }
+    catch { if (ask === asked) patch({ screen: "unpaired", relayError: "qrError" }); return; }
+    if (ask !== asked) return;
+    relayPair = pair;
     const query = new URLSearchParams(window.location.search);
-    if (ask === asked) openAsked(query);
-    if (relayPair) {
-      relayHost = { room: relayPair.room, noiseKey: relayPair.noise_key, name: relayPair.name,
+    openAsked(query);
+    if (pair) {
+      relayHost = { room: pair.room, noiseKey: pair.noise_key, name: pair.name,
         credential: null, protocol: PHONE_PROTOCOL, lastSeen: null };
-      patch({ screen: "pair", macName: relayPair.name, room: relayPair.room });
+      patch({ screen: "pair", macName: pair.name, room: pair.room });
       if (query.get("connect") === "1") pairNow();
     } else {
       const host = (await hostStore().list()).find((saved) => saved.room === query.get("host"));
-      if (ask === asked) {
-        if (!host) { window.location.replace("/"); return; }
-        enter(host);
-      }
+      if (ask !== asked) return;
+      if (!host) { window.location.replace("/"); return; }
+      enter(host);
     }
-    window.addEventListener("online", wake);
-    window.addEventListener("offline", () => { if (socket) lose(socket); });
-    document.addEventListener("visibilitychange", () => { if (!hidden()) wake(); });
-    window.addEventListener("pagehide", stop);
-    window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
-    // Back and forward between computers this page switched to in place follow the address as a load of it would.
-    window.addEventListener("popstate", () => {
-      const query = new URLSearchParams(window.location.search);
-      if (query.get("host") === relayHost?.room) { asked += 1; return; }
-      void keptHost(query.get("host")).then((host) => {
-        if (host !== undefined) { if (host) switchTo(host, query); else window.location.reload(); }
-      });
+  } catch { if (ask === asked) patch({ screen: "unpaired", relayError: "storage" }); }
+}
+
+/** What the hosted page follows for as long as it is open: the network, the foreground, leaving, and Back between computers. */
+function listenToPage(): void {
+  window.addEventListener("online", wake);
+  window.addEventListener("offline", () => { if (socket) lose(socket); });
+  document.addEventListener("visibilitychange", () => { if (!hidden()) wake(); });
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
+  // Back and forward between computers this page switched to in place follow the address as a load of it would.
+  window.addEventListener("popstate", () => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("host") === relayHost?.room) { asked += 1; return; }
+    void keptHost(query.get("host")).then((host) => {
+      if (host !== undefined) { if (host) switchTo(host, query); else window.location.reload(); }
     });
-  } catch { patch({ screen: "unpaired", relayError: "storage" }); }
+  });
 }
 
 /** What a start-page address asks to open once its computer is on screen: an agent (`open`), an automation or a mission. */
@@ -1362,6 +1370,9 @@ function enter(host: PairedHost): void {
  */
 function switchTo(host: PairedHost, query: URLSearchParams): void {
   stop();
+  // A pairing this page was making is the computer before's: its one-time code never reaches the next one.
+  relayPair = null;
+  pairCode = null;
   forgetRequests();
   dropTransfer();
   forgetUploads();
