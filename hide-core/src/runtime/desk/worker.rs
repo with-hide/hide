@@ -30,11 +30,11 @@ use crate::handle::ChangeNotifier;
 use crate::model::{DESK_THREADS_CAP_MAX, DeskAgentState};
 
 pub(super) enum Order {
-    /// Hide AI read the reply: a question's line, or none.
+    /// Hide AI read the reply: its line and whether it asks, or none.
     Verdict {
         thread: u64,
         reply: u64,
-        line: Option<String>,
+        read: Option<crate::labels::DeskReplyRead>,
     },
     /// Look at every agent (its adapter, Node, its own CLI), install every
     /// adapter not in place (D-80), and read the commands of each agent in
@@ -92,11 +92,11 @@ pub(super) enum Order {
 
 /// What the worker and the seats' runners tell the runtime.
 pub(super) enum Report {
-    /// Hide AI's read of a finished reply (D-11, D-29).
+    /// Hide AI's read of a finished reply (D-11, D-29, D-30).
     Verdict {
         thread: u64,
         reply: u64,
-        line: Option<String>,
+        read: Option<crate::labels::DeskReplyRead>,
     },
     Availability(Vec<(AdapterId, DeskAgentState, Option<String>)>),
     Installing {
@@ -159,11 +159,11 @@ impl Reporter {
                     reply,
                     &ask.operator,
                     &ask.text,
-                    move |line| {
+                    move |read| {
                         let _ = orders.send(Order::Verdict {
                             thread,
                             reply,
-                            line,
+                            read,
                         });
                     },
                 ));
@@ -295,11 +295,11 @@ impl Worker {
             Order::Verdict {
                 thread,
                 reply,
-                line,
+                read,
             } => self.report(Report::Verdict {
                 thread,
                 reply,
-                line,
+                read,
             }),
             Order::Off => {
                 self.on = false;

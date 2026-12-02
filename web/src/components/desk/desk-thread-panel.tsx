@@ -7,7 +7,7 @@
 // the reply being written comes through `desk_live`.
 
 import { ChevronDownIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
 import { callDeskThreads } from "../../deskThreadCall";
@@ -21,10 +21,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { RowOverlayButton } from "../ui/row-button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
-import { MentionText } from "./desk-chat";
-import { SentAttachments } from "./desk-composer";
+import { PicturePreview } from "../conversation/image-preview";
+import { MentionText, SentFiles } from "./desk-chat";
 import { ThreadClock } from "./desk-thread-list";
-import { sentAttachment } from "../../deskComposer";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed" };
@@ -208,15 +207,17 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: 
 }
 
 /**
- * The top of an open thread (Doop ThreadTop): `스레드` and its `✕`, the first post in two lines at most, which a press
- * opens whole with its files and chips (B12), who wrote it, when and on which agent, then the tab strip.
+ * The top of an open thread (Doop ThreadTop, mockup row-files F1): `스레드` and its `✕`, the first post in two lines at
+ * most, which a press opens whole with its chips (B12), its files under it whether it is open or not (D-31), who
+ * wrote it, when and on which agent, then the tab strip.
  */
 export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: DeskThreadRow; page: DeskThreadPage | null; tabs: ReactNode; onClose: () => void; onMention: Parameters<typeof MentionText>[0]["onMention"] }) {
   const { t } = useInterfaceTranslation();
   const [whole, setWhole] = useState(false);
   useEffect(() => setWhole(false), [row.number]);
   const head = page?.head ?? null;
-  const files = useMemo(() => (head?.attachments ?? []).map((file) => sentAttachment(file.path, file.bytes)), [head?.attachments]);
+  // Before the page is read, the row's first files stand in for the post's.
+  const files = head?.attachments ?? row.attachments;
   return (
     <div className="flex shrink-0 flex-col bg-sidebar" data-desk-thread-top={row.number}>
       <div className="flex h-(--size-tab-strip) items-center px-lg text-body font-semibold text-foreground">
@@ -228,12 +229,11 @@ export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: De
       {/* The opened post keeps its chips and files pressable, so the fold is a button behind it, not around it. */}
       <div className="relative flex min-w-0 px-lg">
         <RowOverlayButton hover={false} className="rounded-none" aria-label={row.title} aria-expanded={whole} data-desk-thread-head="true" onClick={() => setWhole((now) => !now)} />
-        {whole && head ? (
-          <span className="pointer-events-none relative flex min-w-0 flex-col gap-xs text-body text-foreground [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
-            <span className="whitespace-pre-wrap break-words"><MentionText text={head.text} mentions={head.mentions} onMention={onMention} /></span>
-            {files.length ? <SentAttachments files={files} /> : null}
-          </span>
-        ) : <span className="pointer-events-none relative line-clamp-2 min-w-0 text-body text-foreground">{row.text || row.title}</span>}
+        <span className="pointer-events-none relative flex min-w-0 flex-col gap-xs text-body text-foreground [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
+          {whole && head ? <span className="whitespace-pre-wrap break-words"><MentionText text={head.text} mentions={head.mentions} onMention={onMention} /></span>
+            : row.text || !files.length ? <span className="line-clamp-2 min-w-0">{row.text || row.title}</span> : null}
+          {files.length ? <div className="pointer-events-auto self-start" data-desk-thread-head-files={files.length}><PicturePreview><SentFiles attachments={files} small /></PicturePreview></div> : null}
+        </span>
       </div>
       <p className="flex items-center gap-xxs px-lg pt-xs pb-sm text-micro text-muted-foreground">
         <span>{t("desk.list.me")}</span>

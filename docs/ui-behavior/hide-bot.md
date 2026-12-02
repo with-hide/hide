@@ -1,6 +1,6 @@
 # Hide Bot's threads
 
-- Code: `web/src/deskThreads.ts`, `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `web/src/settings/ExternalToolsTab.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`
+- Code: `web/src/deskThreads.ts`, `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/sentPictures.ts`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `web/src/settings/ExternalToolsTab.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/thread_store.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## The name and the face
@@ -24,15 +24,24 @@ A line that appears is one desktop notice under the Needs You switch, its first 
 The room's head is Hide Bot's face and name, the agent a new post goes to (`새 글은 Claude Code`), and two counts while they are not zero: `작업 중 n` (threads thinking, waiting for a seat or with a session working) and `물음 n` (threads that ask).
 Each press of a count opens the next of its threads at the right, oldest first and the oldest again after the newest (`nextThread`).
 The center is the list of posts in the order they were posted, oldest at the top, under a caption for each day (`오늘` for today); a post never moves when its thread works.
-A row is who wrote it and when, the post's words on one line, Hide Bot's last reply on one line after its face (a session the reply started names that session, a letter it handed names its receiver), and a footer: the agent's mark, the thread's state in its colour, `답글 n` and `세션 n`, and `새 답글` while a reply is unread.
-The state is the core's, one of `물음`, `생각 중`, `대기 중 · n번째`, `멈춤`, `작업 중` and `끝남`; only `끝남` dims its row.
+A row is who wrote it and when, the post's words on one line, the files the post carried, a second line shaped as a sidebar task row (the thread's status mark, the mark of the agent that answered, then Hide Bot's last reply on one line), and a footer of its counts; other writers, such as an automation, will write posts here later, so who wrote it always shows.
+The files are the conversation's sent-file tiles at the composer tray's size, a picture as its thumbnail and any other file as its name, the first three and `+n` past them; a picture this window holds no thumbnail of is read back from the core's machine, where Hide Bot keeps the files, only while its row is on screen and behind the open conversation's pictures (a picture a row still waits to read gives way when its row leaves the screen, and moves ahead when the conversation asks for it), and a press opens it large as in the conversation.
+At the bound of pictures kept a row's pictures are let go of before the conversation's, so a row that loses one, or reads none, shows that file as its name.
+A file that is not a picture opens nothing, as in the conversation (`docs/ui-behavior/session-thread.md`), so a press on its tile in the row opens the thread as a press anywhere else on the row does.
+The reply line is Hide AI's one line about that reply, the same read that decides whether it asks (`desk_threads.rows[].summary`), so it costs no second call; before the read lands, with Hide AI off or failing, it is the reply's first line without Markdown marks, and a reply that started a session or handed a letter names that session or its receiver.
+The status mark is the sidebar's (`StatusMark`) and the core picks it from the thread's state (`desk_threads.rows[].mark` and `mark_read`): a filled `!` while the thread's ask stands in 내 차례 (a card that waits, a session it started asking from there with a native question or an approval, both until answered, or a question Hide AI read that the operator has not read), a hollow `!` once a question Hide AI read has left 내 차례, the turning ring while it thinks or a session works, the dashed ring while it waits for a seat, and the resting ring otherwise; the mark never says unread.
+A post with no reply yet has the same line with the state's word in place of the reply (`대기 중 · 2번째`); a done or stopped one with no reply has none.
+The footer is `답글 n · 세션 n` in muted words with a zero count left out, after a red `멈춤` for a stopped thread; no other state is a word on the row, and no row dims as a whole.
+A thread with a reply no window has read has a dot at the row's left edge, in the warning colour for a thread that asks and in the unread mark's colour otherwise, and its words bold; no row has a fill of its own in any state.
+The reply line is one type step under the words and muted, read or not, and stays stronger than the bottom line's counts at caption size.
+Reading its replies tab takes the dot and the bold away in every window, always, even while an approval or a native question of the thread still waits in 내 차례, whose `!` stays filled (a question Hide AI read leaves 내 차례 in the same moment and its `!` turns hollow); the question stays until the thread's next turn, which keeps the last reply's line on the row while it runs.
 A post waiting for a seat carries `취소`, which takes the post back into the center box with its files.
 While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`).
 The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 한눈에 at the right, the new thread opens there.
 
 ## A thread at the right
 
-A press on a row opens its thread at the right, drawn as the room's right side is: the thread's first post, two lines, which a press unfolds with its chips and files, `나 · <time> · <agent>` under it, and `✕`, which goes back to 한눈에.
+A press on a row opens its thread at the right, drawn as the room's right side is: the thread's first post, two lines, which a press unfolds with its chips, its files under it at the tray's size whether it is unfolded or not, `나 · <time> · <agent>` under it, and `✕`, which goes back to 한눈에.
 Escape steps back once: from a session tab to the thread's replies, and from the replies to 한눈에.
 Under it a strip of tabs: `답글 n`, then one tab per session the thread started, in the order it started them, a finished session's tab dimmed; tabs past the strip's width fold into `+n`, and a tab picked there comes into the strip in place of the last one shown (`fitTabs`).
 A session the thread starts adds its tab with a dot and the replies tab stays in front; a press on a session's card in the replies goes to its tab.

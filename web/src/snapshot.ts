@@ -3876,14 +3876,23 @@ export type DeskThreadRow = {
   /** The first post cut at 400 bytes. */
   text: string;
   text_cut: boolean;
+  /** Every file the first post carried. */
   files: number;
+  /** The first of them, at most three, which the row draws; the rest count as `+n` (D-31). */
+  attachments: DeskAttachment[];
   preview: DeskThreadPreview | null;
+  /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
+  summary: string | null;
   replies: number;
   sessions: number;
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
   unread: boolean;
+  /** Its state as the sidebar's status mark draws a task row's (D-30); unread is never in it. */
+  mark: RowMark;
+  /** A `turn` drawn hollow: its ask has left Needs You (a read question Hide AI read). */
+  mark_read: boolean;
   blocked: DeskThreadBlocked | null;
   rev: number;
 };
