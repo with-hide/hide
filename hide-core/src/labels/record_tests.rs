@@ -726,3 +726,122 @@ fn unindexed_history_retries_and_survives_old_pane_removal_and_reopen() {
     assert_eq!(shown.metadata.summary, saved.summary);
     assert_eq!(harness.backend.calls(), 1);
 }
+
+/// Reads of a session file in pages: each read takes the next page's
+/// manual title and whether more pages follow, the way a read that starts
+/// over from the first records meets the agent's renames in order.
+struct Pages {
+    inner: NodeTranscripts,
+    pages: Mutex<VecDeque<(&'static str, bool)>>,
+}
+
+impl TranscriptSource for Pages {
+    fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {
+        let mut transcript = self.inner.read(request)?;
+        if let Some((title, more)) = self.pages.lock().unwrap().pop_front() {
+            transcript.custom_title = Some(title.into());
+            transcript.has_more = more;
+        }
+        Ok(transcript)
+    }
+    fn resolve(
+        &self,
+        _: &str,
+        _: hide_session::Agent,
+    ) -> Result<Option<(String, String)>, ReadFailure> {
+        Ok(None)
+    }
+}
+
+/// A core that starts again reads a session from its first records, where
+/// the agent's older rename comes before its latest one. That first page is
+/// no rename of the agent's: the name the operator gave the session in Hide
+/// over the latest one stays, in the ledger and on the row.
+#[test]
+fn a_read_from_the_start_past_an_older_agent_rename_keeps_the_hide_name() {
+    use crate::links::{
+        ledger::{LedgerAnswer, LedgerCall, LedgerUpdate},
+        store::LinkStore,
+        worker::{LinkWorker, Paths},
+    };
+    use crate::session_names::HideName;
+    let harness = Harness::new();
+    let path = harness.session("a", "native-a", &[("user", "결제 버그 봐줘"), ("assistant", "볼게요")]);
+    let db = harness.state.path().join("links.sqlite3");
+    let named = HideName {
+        name: "결제 버그 고치기".into(),
+        over: Some("A".into()),
+    };
+    {
+        // What the core before the restart saved: the agent's settled title
+        // and the operator's name over it.
+        let (mut store, _) = LinkStore::open(&db).unwrap();
+        for update in [
+            LedgerUpdate::Title {
+                session: claude_session("native-a"),
+                native_title: None,
+                manual_title: Some("A".into()),
+                state: "idle".into(),
+                settled: true,
+            },
+            LedgerUpdate::Name {
+                session: claude_session("native-a"),
+                name: Some(named.clone()),
+            },
+        ] {
+            store.apply_ledger_update(&update).unwrap();
+        }
+    }
+    let blank_home = tempfile::tempdir().unwrap();
+    let links = LinkWorker::spawn(
+        Paths {
+            store: db,
+            search: harness.state.path().join("search.sqlite3"),
+            local_device: LOCAL_TARGET.into(),
+        },
+        Arc::new(hide_node::Local::new(Some(blank_home.path().into()))),
+        QuietLinks,
+    )
+    .unwrap();
+    let client = links.client();
+    client.projects(Arc::default());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while client.ledger_started_at().is_none() {
+        assert!(Instant::now() < deadline, "the links ledger did not start");
+        std::thread::yield_now();
+    }
+    let node: Arc<dyn crate::node_access::NodeLink> =
+        Arc::new(hide_node::Local::new(Some(harness.home.path().into())));
+    let source = Arc::new(Pages {
+        inner: NodeTranscripts::new(Box::new(move || Ok(node.clone()))),
+        pages: Mutex::new(VecDeque::from([("A0", true), ("A", false)])),
+    });
+    // A label store with no facts: the core read nothing of it yet.
+    let (mut worker, wake) = harness.spawn_with_ledger(
+        harness.store(),
+        LOCAL_TARGET,
+        "local.sock",
+        source.clone(),
+        Arc::new(Mutex::new(Some(client.clone()))),
+    );
+    let observed = agent(&path, "idle", 1);
+    observe(&mut worker, &observed);
+    settle(&mut worker, &wake);
+    assert!(source.pages.lock().unwrap().is_empty(), "both pages were read");
+    let LedgerAnswer::SessionNames(names) = client.call(LedgerCall::SessionNames).unwrap() else {
+        panic!("the ledger answered another call")
+    };
+    assert_eq!(names, [(claude_session("native-a"), named.clone())]);
+    let mut row = projection(&worker, &observed);
+    assert_eq!(
+        row.facts
+            .as_ref()
+            .and_then(|facts| facts.native_custom_title_settled.as_deref()),
+        Some("A")
+    );
+    row.hide_name = Some(named);
+    assert_eq!(
+        crate::sidebar::project_agent(row).unwrap().identity_label,
+        "결제 버그 고치기"
+    );
+}

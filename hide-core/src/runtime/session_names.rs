@@ -126,9 +126,17 @@ impl Runtime {
             .client
             .clone()
             .ok_or("links_unavailable")?;
+        let node = self.node.to_string();
         let rows: std::collections::HashSet<(String, String)> = self
             .agent_rows()
-            .filter_map(|row| Some((row.device_id.0.clone(), row.session_id.clone()?)))
+            .filter_map(|row| {
+                let device = if row.device_id.0.is_empty() {
+                    node.clone()
+                } else {
+                    row.device_id.0.clone()
+                };
+                Some((device, row.session_id.clone()?))
+            })
             .collect();
         let moved = self.session_names.set(session.clone(), name.clone(), |held| {
             rows.contains(&(held.device_id.clone(), held.session_id.clone()))

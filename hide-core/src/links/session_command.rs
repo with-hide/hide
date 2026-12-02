@@ -1505,6 +1505,60 @@ mod tests {
         assert_eq!(refused("agent-9"), "not_found");
     }
 
+    /// `hide session rename` names a session of the caller's Project over
+    /// the agent's own title as the ledger keeps it, and `--clear` (an empty
+    /// name) takes the name back.
+    #[test]
+    fn a_rename_names_the_session_over_its_stored_title_and_an_empty_one_clears() {
+        let (state, scope) = fixture();
+        let (mut store, _) = LinkStore::open(&state.path().join("links.sqlite3")).unwrap();
+        store
+            .apply_ledger_update(&LedgerUpdate::Title {
+                session: identity("local", "s-app"),
+                native_title: None,
+                manual_title: Some("에이전트 이름".into()),
+                state: "idle".into(),
+                settled: true,
+            })
+            .unwrap();
+        drop(store);
+        let host = Host::default();
+        let rename = |id: &str, name: &str| {
+            run(
+                &scope,
+                &SessionCommand::Rename {
+                    id: id.into(),
+                    name: name.into(),
+                },
+                &host,
+            )
+        };
+        let named = rename("agent-7", " 로그인 버그 ").unwrap();
+        assert_eq!(
+            (&named["id"], &named["name"]),
+            (&json!("s-app"), &json!("로그인 버그"))
+        );
+        assert!(rename("s-app", "").unwrap()["name"].is_null());
+        assert_eq!(
+            *host.renamed.borrow(),
+            [
+                (
+                    identity("local", "s-app"),
+                    Some(crate::session_names::HideName {
+                        name: "로그인 버그".into(),
+                        over: Some("에이전트 이름".into()),
+                    })
+                ),
+                (identity("local", "s-app"), None),
+            ]
+        );
+        let refused = |id: &str, name: &str| rename(id, name).unwrap_err().0;
+        assert_eq!(refused("s-app", &"가".repeat(81)), "name_too_long");
+        assert_eq!(refused("s-app", "한 줄\n두 줄"), "name_invalid");
+        assert_eq!(refused("s-lib", "이름"), "other_project");
+        assert_eq!(host.renamed.borrow().len(), 2);
+    }
+
     #[test]
     fn a_caller_in_no_project_reads_every_projects_sessions() {
         let (_state, scope) = fixture();
