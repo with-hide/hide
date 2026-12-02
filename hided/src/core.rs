@@ -179,7 +179,7 @@ enum Command {
         call: hide_core::DeskThreadCall,
         reply: Sender<Result<serde_json::Value, String>>,
     },
-    DeskThreadCommand {
+    DeskThread {
         device: String,
         caller: String,
         command: hide_core::DeskThreadCommand,
@@ -1072,7 +1072,7 @@ impl CoreHandle {
     ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
         self.commands
-            .send(Command::DeskThreadCommand {
+            .send(Command::DeskThread {
                 device: device.to_owned(),
                 caller: caller.to_owned(),
                 command,
@@ -2351,7 +2351,7 @@ fn owner_loop(
             Command::DeskThreadCall { call, reply } => {
                 let _ = reply.send(core.desk_thread_call(call));
             }
-            Command::DeskThreadCommand {
+            Command::DeskThread {
                 device,
                 caller,
                 command,
