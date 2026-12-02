@@ -41,7 +41,7 @@ test("a session renamed from its row, its pane head and its tab shows that name 
     const tab = page.locator(`[data-tab="${fixture.tab}"]`);
     const menuItem = (id: string) => page.locator(`[role="menu"] [data-menu-item="${id}"]`);
     const shown = async (name: string) => {
-      for (const place of [row, head, tab]) await expect(place).toContainText(name, { timeout: 15_000 });
+      for (const place of [row, head, tab]) await expect(place).toContainText(name);
     };
     const enter = async (field: Locator, name: string, crop: string, ...parts: Locator[]) => {
       await expect(field).toBeFocused();
