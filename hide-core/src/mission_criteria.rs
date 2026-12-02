@@ -353,6 +353,12 @@ pub struct Criterion {
     /// the downgrade limits).
     #[serde(default, skip_serializing_if = "GateWhen::is_end")]
     pub when: GateWhen,
+    /// On a human line: the node's step, counted from 1, after which the
+    /// operator looks (`GateInput::after`); none looks before the first step
+    /// on a start gate and after the last on an end gate. An older build
+    /// ignores the field and a line written before it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u32>,
 }
 
 fn is_zero(value: &u8) -> bool {
@@ -407,6 +413,7 @@ impl Criterion {
             asked: None,
             shown: Vec::new(),
             when: GateWhen::End,
+            after: None,
         }
     }
 
@@ -1052,17 +1059,22 @@ pub fn gate(lines: &[Criterion]) -> Option<&Criterion> {
     lines.iter().find(|line| line.kind == CriterionKind::Human)
 }
 
-/// The node's human gate made `text`, asked `when`, or taken away with none
+/// The node's human gate made `text`, asked `when` after step `after`, or taken away with none
 /// (PRD mission-human-gate D-15, PRD node-presets D-06): the same text and
-/// time keep the line as it stands, a new one is open, and it goes before
+/// time and place keep the line as it stands, a new one is open, and it goes before
 /// the defects. Whether it changed.
-pub(crate) fn set_gate(lines: &mut Vec<Criterion>, gate: Option<(&str, GateWhen)>) -> bool {
+pub(crate) fn set_gate(
+    lines: &mut Vec<Criterion>,
+    gate: Option<(&str, GateWhen, Option<u32>)>,
+) -> bool {
     let at = lines
         .iter()
         .position(|line| line.kind == CriterionKind::Human);
     match (at, gate) {
-        (Some(at), Some((text, when)))
-            if lines[at].text.as_deref() == Some(text) && lines[at].when == when =>
+        (Some(at), Some((text, when, after)))
+            if lines[at].text.as_deref() == Some(text)
+                && lines[at].when == when
+                && lines[at].after == after =>
         {
             false
         }
@@ -1071,10 +1083,11 @@ pub(crate) fn set_gate(lines: &mut Vec<Criterion>, gate: Option<(&str, GateWhen)
             if let Some(at) = at {
                 lines.remove(at);
             }
-            if let Some((text, when)) = gate {
+            if let Some((text, when, after)) = gate {
                 let mut line = Criterion::new(GATE_KEY, CriterionKind::Human);
                 line.text = Some(text.to_owned());
                 line.when = when;
+                line.after = after;
                 let place = lines
                     .iter()
                     .position(|line| line.kind == CriterionKind::Defect)

@@ -1072,6 +1072,15 @@ pub struct StepView {
     pub delegation: Option<DelegationView>,
 }
 
+impl dag::Node for StepView {
+    fn key(&self) -> &str {
+        &self.key
+    }
+    fn depends_on(&self) -> impl Iterator<Item = &str> {
+        self.depends_on.iter().map(String::as_str)
+    }
+}
+
 /// A step's child as the screen draws it (B20): where its attempt stands,
 /// who it is, and its pane and session while Hide knows them, so the
 /// screen reads the child's own plan by its session (D-12, D-33).

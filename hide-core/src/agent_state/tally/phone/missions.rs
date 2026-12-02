@@ -476,6 +476,11 @@ pub struct PhoneGate {
     pub via: Option<String>,
     #[serde(default)]
     pub said: Option<String>,
+    /// How many cells of the steps bar stand before the step's 👤 pin, as
+    /// the core decided it for both screens (`gate_pin`); absent with no
+    /// bar, and from a Mac before it, which draws no pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -933,11 +938,7 @@ impl ModelNames {
 /// being worked is said only while its node is.
 fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>, worked: bool) -> Option<PhoneSteps> {
     if let Some(plan) = plan {
-        let depths = crate::dag::depths(&plan.steps);
-        let mut order: Vec<(usize, &PlanStepIn)> = plan.steps.iter().enumerate().collect();
-        order.sort_by_key(|(index, step)| {
-            (depths.get(step.key.as_str()).copied().unwrap_or(0), *index)
-        });
+        let order = crate::dag::listed_order(&plan.steps);
         let current = plan
             .progress
             .current
@@ -945,8 +946,8 @@ fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>, worked: bool) -> Op
             .filter(|_| !plan.progress.finished);
         let tones: Vec<PhoneStepTone> = order
             .iter()
-            .filter(|(_, step)| step.status != "dropped")
-            .map(|(_, step)| match step.status.as_str() {
+            .filter(|step| step.status != "dropped")
+            .map(|step| match step.status.as_str() {
                 "done" => PhoneStepTone::Done,
                 _ if Some(step.key.as_str()) == current => PhoneStepTone::Working,
                 "working" => PhoneStepTone::Working,

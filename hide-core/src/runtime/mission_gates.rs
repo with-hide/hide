@@ -88,6 +88,51 @@ pub struct GateView {
     /// Where the operator's pass came from, and their words.
     pub via: Option<GateVia>,
     pub said: Option<String>,
+    /// How many cells of the node's steps bar stand before its 👤 pin
+    /// (`gate_pin`): decided here once, so the desktop's card and the
+    /// phone's draw it at the same place; none while the bar has no cell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<u32>,
+}
+
+/// Where a gate's 👤 pin stands on a node's steps bar, as the number of
+/// cells before it. `bar` is the list the bar is drawn from, in its order,
+/// each step whether it is dropped (a dropped step is no cell): the
+/// worker's own plan once a step is left in it, else the Conductor's steps
+/// (`bar_steps`). With a step named, the pin stands right after it, after
+/// the cells of the first `after` steps of that list, so after the last
+/// cell when the worker's plan is shorter; with none, before the first cell
+/// for a start gate and after the last for an end gate. None with no cell.
+pub(crate) fn gate_pin(when: GateWhen, after: Option<u32>, bar: &[bool]) -> Option<u32> {
+    let cells = |steps: &[bool]| {
+        u32::try_from(steps.iter().filter(|dropped| !**dropped).count()).unwrap_or(u32::MAX)
+    };
+    (cells(bar) > 0).then(|| match (after, when) {
+        (Some(after), _) => {
+            let named = usize::try_from(after).map_or(bar.len(), |after| after.min(bar.len()));
+            cells(&bar[..named])
+        }
+        (None, GateWhen::Start) => 0,
+        (None, GateWhen::End) => cells(bar),
+    })
+}
+
+/// The list a node's steps bar is drawn from (the desktop's `nodeSteps`),
+/// in its order, each step whether it is dropped: the worker's own `plan`
+/// in its checklist's order once a step is left in it, else the
+/// `conductor` steps the Conductor planned.
+pub(crate) fn bar_steps<N: crate::dag::Node>(
+    plan: &[N],
+    dropped: impl Fn(&N) -> bool,
+    conductor: usize,
+) -> Vec<bool> {
+    if plan.iter().all(&dropped) {
+        return vec![false; conductor];
+    }
+    crate::dag::listed_order(plan)
+        .into_iter()
+        .map(dropped)
+        .collect()
 }
 
 /// Whether `node` has an end gate the operator has not passed, on a node
@@ -214,10 +259,17 @@ impl Runtime {
             })
     }
 
-    /// `node`'s gate as the map reads it; none for a node without one.
-    pub(super) fn gate_view(&self, mission: &Mission, node: &MissionNode) -> Option<GateView> {
+    /// `node`'s gate as the map reads it, on the steps bar drawn from `bar`
+    /// (`bar_steps`); none for a node without one.
+    pub(super) fn gate_view(
+        &self,
+        mission: &Mission,
+        node: &MissionNode,
+        bar: &[bool],
+    ) -> Option<GateView> {
         let line = crate::mission_criteria::gate(&node.criteria)?;
         let look = line.text.clone().unwrap_or_default();
+        let pin = gate_pin(line.when, line.after, bar);
         if line.state == CriterionState::Pass {
             return Some(GateView {
                 state: GateState::Passed,
@@ -228,6 +280,7 @@ impl Runtime {
                 long_wait_at_unix_ms: None,
                 via: line.via,
                 said: line.evidence.clone(),
+                pin,
             });
         }
         let open = self.gate_open(mission, node);
@@ -256,6 +309,7 @@ impl Runtime {
             long_wait_at_unix_ms: since.map(|since| since.saturating_add(LONG_WAIT_MS)),
             via: None,
             said: None,
+            pin,
         })
     }
 
