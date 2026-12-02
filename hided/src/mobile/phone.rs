@@ -1631,8 +1631,6 @@ enum ScopeAnswer {
 }
 
 impl ScopeAnswer {
-    const ALL: [Self; 3] = [Self::Refused, Self::Unavailable, Self::Closed];
-
     fn word(self) -> &'static str {
         match self {
             Self::Refused => "refused",
@@ -2971,10 +2969,12 @@ mod tests {
     /// reading of these same words.
     #[test]
     fn the_scope_answers_only_in_words_every_phone_bundle_reads() {
-        let words: Vec<&str> = ScopeAnswer::ALL
-            .iter()
-            .map(|answer| answer.word())
-            .collect();
+        let words = [
+            ScopeAnswer::Refused,
+            ScopeAnswer::Unavailable,
+            ScopeAnswer::Closed,
+        ]
+        .map(ScopeAnswer::word);
         assert_eq!(words, ["refused", "unavailable", "closed"]);
         let message = json!({"type": "look_open", "request_id": "r-1", "view_id": "v-1"});
         assert_eq!(
