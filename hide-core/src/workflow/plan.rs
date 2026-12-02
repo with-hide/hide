@@ -2,10 +2,11 @@
 //! order a refusal names the first one that fails, and the new blueprint
 //! with what changed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::paths::check_paths_ordered;
 use super::{Blueprint, NodePlan, WaitPlan};
+use crate::mission_criteria::{Criterion, CriterionKind};
 use crate::missions::{
     CAP_LIMIT, DEPENDENCY_LIMIT, Delivery, GateInput, GateWhen, LINE_LIMIT, MissionScope,
     NODE_LIMIT, NodeInput, NodeKind, OPERATOR_MERGE_CHARS, PlanInput, Preset, STEP_CHARS,
@@ -14,43 +15,69 @@ use crate::missions::{
 };
 use crate::model::InterfaceLanguage;
 
-/// What a replan reads of the run it replaces, by node key: a node the run
-/// does not hold reads as planned, with no lines of its own.
+/// What a replan reads of the run it replaces: its nodes in their order,
+/// a key the run does not hold reading as planned with no lines. A book
+/// read from disk may repeat a key; a node is found by its first record, as
+/// the run finds it, and every record counts as started work.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunSummary {
-    pub nodes: BTreeMap<String, NodeRun>,
+    pub nodes: Vec<NodeRun>,
 }
 
 /// One node of the run, as a replan reads it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct NodeRun {
+    pub key: String,
     /// Past planned, or planned with a worker, pull request or branch.
     pub started: bool,
     pub done: bool,
-    /// The keys of the finish lines the run added (`ci`, defects), which a
-    /// replan keeps and a dependency may name.
-    pub added_lines: Vec<String>,
+    /// The key and kind of each finish line the node holds, which the plan's
+    /// lines are joined with (`mission_criteria::planned_lines`).
+    pub lines: Vec<(String, CriterionKind)>,
     /// Its wait ran out, so a plan naming a span starts the wait over.
     pub wait_expired: bool,
 }
 
 impl RunSummary {
+    fn node(&self, key: &str) -> Option<&NodeRun> {
+        self.nodes.iter().find(|node| node.key == key)
+    }
+
     pub(crate) fn started(&self, key: &str) -> bool {
-        self.nodes.get(key).is_some_and(|node| node.started)
+        self.node(key).is_some_and(|node| node.started)
     }
 
     fn done(&self, key: &str) -> bool {
-        self.nodes.get(key).is_some_and(|node| node.done)
-    }
-
-    fn added_line(&self, key: &str, line: &str) -> bool {
-        self.nodes
-            .get(key)
-            .is_some_and(|node| node.added_lines.iter().any(|added| added == line))
+        self.node(key).is_some_and(|node| node.done)
     }
 
     fn wait_expired(&self, key: &str) -> bool {
-        self.nodes.get(key).is_some_and(|node| node.wait_expired)
+        self.node(key).is_some_and(|node| node.wait_expired)
+    }
+
+    /// The keys of the finish lines `plan` gives its node after this plan,
+    /// joined with the lines the run holds by the one rule the run applies
+    /// (`mission_criteria::planned_lines`).
+    fn line_keys(
+        &self,
+        plan: &NodePlan,
+        with_check: bool,
+        same_check: bool,
+        gate_changed: bool,
+    ) -> Vec<String> {
+        let held: Vec<Criterion> = self
+            .node(&plan.key)
+            .map(|node| {
+                node.lines
+                    .iter()
+                    .map(|(key, kind)| Criterion::new(key.clone(), *kind))
+                    .collect()
+            })
+            .unwrap_or_default();
+        crate::mission_criteria::planned_lines(&held, plan, with_check, same_check, gate_changed)
+            .into_iter()
+            .map(|line| line.key)
+            .collect()
     }
 }
 
@@ -76,13 +103,12 @@ pub(crate) struct Planned {
 }
 
 /// What a replan changed, which the run it replans resets: the nodes it
-/// left out, the nodes whose kind or gate it changed (a new node's gate
-/// included), the waits it starts over, and whether the destination or the
-/// check command moved.
+/// left out, the nodes whose gate it set anew (a new node's gate included),
+/// the waits it starts over, and whether the destination or the check
+/// command moved.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Changes {
     pub removed: BTreeSet<String>,
-    pub kinds: BTreeSet<String>,
     pub gates: BTreeSet<String>,
     pub waits: BTreeSet<String>,
     pub destination: bool,
@@ -262,7 +288,7 @@ pub(crate) fn plan(
     let mut changes = Changes::default();
     let check = input.check.clone().or_else(|| before.check.clone());
     changes.check = check != before.check;
-    let with_check = check.is_some() && !context.exempt;
+    let same_check = !changes.check;
     let nodes: Vec<NodePlan> = input
         .nodes
         .iter()
@@ -277,9 +303,6 @@ pub(crate) fn plan(
             };
             if gate != was.and_then(|was| was.gate.clone()) {
                 changes.gates.insert(node.key.clone());
-            }
-            if was.is_some_and(|was| was.kind != node.kind()) {
-                changes.kinds.insert(node.key.clone());
             }
             let (wait, restarted) = plan_wait(
                 was.and_then(|was| was.wait.as_ref()),
@@ -329,11 +352,10 @@ pub(crate) fn plan(
     let after = Blueprint {
         title: input.title.clone().unwrap_or_else(|| before.title.clone()),
         scope: input.scope.unwrap_or(before.scope),
-        destination: if changes.destination {
-            input.destination.clone()
-        } else {
-            before.destination.clone()
-        },
+        destination: input
+            .destination
+            .clone()
+            .or_else(|| before.destination.clone()),
         cap: input.cap.unwrap_or(before.cap),
         strength: input.strength.or(before.strength),
         github: input.github.clone().or_else(|| before.github.clone()),
@@ -342,11 +364,18 @@ pub(crate) fn plan(
         nodes,
     };
     // A finish line a node waits on is one its node has after this plan.
+    let with_check = after.runs_check(context.exempt);
     for node in &after.nodes {
         for dependency in &node.depends_on {
             if let Some(line) = &dependency.line
                 && after.node(&dependency.node).is_none_or(|lower| {
-                    !lower.plans_line(line, with_check) && !run.added_line(&lower.key, line)
+                    !run.line_keys(
+                        lower,
+                        with_check,
+                        same_check,
+                        changes.gates.contains(&lower.key),
+                    )
+                    .contains(line)
                 })
             {
                 return Err(crate::coordination::refusal(
@@ -754,18 +783,35 @@ mod tests {
         )
         .unwrap();
         let run = |key: &str, done: bool| RunSummary {
-            nodes: BTreeMap::from([(
-                key.to_owned(),
-                NodeRun {
-                    started: true,
-                    done,
-                    ..NodeRun::default()
-                },
-            )]),
+            nodes: vec![NodeRun {
+                key: key.to_owned(),
+                started: true,
+                done,
+                ..NodeRun::default()
+            }],
         };
         let without_a = plan_of(vec![deploy("d")]);
         assert_eq!(
             plan(&first.blueprint, &run("a", false), &without_a, &context(2)).unwrap_err(),
+            "mission_node_in_progress"
+        );
+        // A book that repeats a key: any of its records that started holds
+        // the key in the plan.
+        let repeated = RunSummary {
+            nodes: vec![
+                NodeRun {
+                    key: "a".into(),
+                    started: true,
+                    ..NodeRun::default()
+                },
+                NodeRun {
+                    key: "a".into(),
+                    ..NodeRun::default()
+                },
+            ],
+        };
+        assert_eq!(
+            plan(&first.blueprint, &repeated, &without_a, &context(2)).unwrap_err(),
             "mission_node_in_progress"
         );
         let ungated = plan_of(vec![
@@ -777,29 +823,60 @@ mod tests {
                 .unwrap_err()
                 .starts_with("mission_gate_node_done")
         );
-        // A line the run added is one a dependency may name.
-        let mut upper = node("b", NodeKind::Change, &["a:ci"]);
-        upper.delivery = Some(Delivery::Pr);
-        let stacked = plan_of(vec![node("a", NodeKind::Change, &[]), deploy("d"), upper]);
-        assert!(
-            plan(
-                &first.blueprint,
-                &RunSummary::default(),
-                &stacked,
-                &context(2)
-            )
-            .unwrap_err()
-            .starts_with("mission_dependency_line_unknown")
-        );
-        let with_ci = RunSummary {
-            nodes: BTreeMap::from([(
-                "a".to_owned(),
-                NodeRun {
-                    added_lines: vec!["ci".into()],
-                    ..NodeRun::default()
-                },
-            )]),
+    }
+
+    /// B2: a dependency names a line the node holds after the plan, the
+    /// lines the run keeps (`ci`, a kept `check` line under the key it was
+    /// stored with) included, by the rule the run applies.
+    #[test]
+    fn a_dependency_names_the_lines_the_node_will_hold() {
+        let first = plan(
+            &empty(),
+            &RunSummary::default(),
+            &plan_of(vec![node("a", NodeKind::Change, &[])]),
+            &context(1),
+        )
+        .unwrap();
+        let on = |line: &str, check: Option<&str>| {
+            let mut upper = node("b", NodeKind::Change, &[line]);
+            upper.delivery = Some(Delivery::Pr);
+            let mut input = plan_of(vec![node("a", NodeKind::Change, &[]), upper]);
+            input.check = check.map(str::to_owned);
+            input
         };
-        assert!(plan(&first.blueprint, &with_ci, &stacked, &context(2)).is_ok());
+        let holding = |lines: &[(&str, CriterionKind)]| RunSummary {
+            nodes: vec![NodeRun {
+                key: "a".into(),
+                lines: lines
+                    .iter()
+                    .map(|(key, kind)| ((*key).to_owned(), *kind))
+                    .collect(),
+                ..NodeRun::default()
+            }],
+        };
+        let refused = |run: &RunSummary, input: &PlanInput| {
+            plan(&first.blueprint, run, input, &context(2))
+                .err()
+                .is_some_and(|code| code.starts_with("mission_dependency_line_unknown"))
+        };
+        assert!(refused(&RunSummary::default(), &on("a:ci", None)));
+        assert!(!refused(
+            &holding(&[("ci", CriterionKind::Ci)]),
+            &on("a:ci", None)
+        ));
+        // A check line kept from before keeps its stored key.
+        let mut blueprint = first.blueprint.clone();
+        blueprint.check = Some("cargo test".into());
+        let old = holding(&[("old-check", CriterionKind::Check)]);
+        let input = on("a:check", Some("cargo test"));
+        let judged = |run: &RunSummary, input: &PlanInput| {
+            plan(&blueprint, run, input, &context(2))
+                .err()
+                .is_some_and(|code| code.starts_with("mission_dependency_line_unknown"))
+        };
+        assert!(judged(&old, &input));
+        assert!(!judged(&old, &on("a:old-check", Some("cargo test"))));
+        // A new check command makes a fresh `check` line.
+        assert!(!judged(&old, &on("a:check", Some("cargo nextest run"))));
     }
 }

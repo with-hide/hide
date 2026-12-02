@@ -1,6 +1,6 @@
 //! The blueprint: what a plan says, and nothing a run records.
 
-use crate::mission_criteria::{CheckInput, CheckKind};
+use crate::mission_criteria::CheckInput;
 use crate::missions::{
     Delivery, Dependency, GateInput, MissionScope, NodeKind, Preset, Strength, Worker,
 };
@@ -27,6 +27,13 @@ pub(crate) struct Blueprint {
 impl Blueprint {
     pub(crate) fn node(&self, key: &str) -> Option<&NodePlan> {
         self.nodes.iter().find(|node| node.key == key)
+    }
+
+    /// Whether a change node gets a `check` line: the plan names a check
+    /// command, in a mission made after finish lines (`exempt` is one made
+    /// before them).
+    pub(crate) fn runs_check(&self, exempt: bool) -> bool {
+        self.check.is_some() && !exempt
     }
 }
 
@@ -59,39 +66,10 @@ pub(crate) struct NodePlan {
     pub operator_merge: Option<String>,
 }
 
-impl NodePlan {
-    /// Whether the plan gives the node a finish line of `key`: its own lines
-    /// `c1`…, the `check` line a change node gets while the mission has a
-    /// check command (`with_check`), its review and verification, and its
-    /// human gate. The lines a run adds (`ci`, defects) are the run's.
-    pub(crate) fn plans_line(&self, key: &str, with_check: bool) -> bool {
-        let own = key
-            .strip_prefix('c')
-            .and_then(|at| at.parse::<usize>().ok())
-            .is_some_and(|at| at >= 1 && at <= self.criteria.len() && key == format!("c{at}"));
-        own || (key == "check" && with_check && self.kind == NodeKind::Change)
-            || [CheckKind::Review, CheckKind::Verify]
-                .into_iter()
-                .any(|kind| key == kind.key() && self.checks.iter().any(|c| c.kind == kind))
-            || (key == crate::mission_criteria::GATE_KEY && self.gate.is_some())
-    }
-}
-
 /// A waiting node's wait: its target, and the deadline its plan set, none
 /// for a node from before deadlines until a read gives it one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WaitPlan {
     pub target: WaitTarget,
     pub until_unix_ms: Option<u64>,
-}
-
-impl crate::dag::Node for NodePlan {
-    fn key(&self) -> &str {
-        &self.key
-    }
-    fn depends_on(&self) -> impl Iterator<Item = &str> {
-        self.depends_on
-            .iter()
-            .map(|dependency| dependency.node.as_str())
-    }
 }

@@ -1546,11 +1546,11 @@ pub const WOKEN_LIMIT: usize = 32;
 
 impl MissionNode {
     /// A node a plan adds, planned and with nothing recorded yet.
-    fn planned(plan: &crate::workflow::NodePlan) -> Self {
+    fn planned(key: &str, title: &str, kind: NodeKind) -> Self {
         Self {
-            key: plan.key.clone(),
-            title: plan.title.clone(),
-            kind: plan.kind,
+            key: key.to_owned(),
+            title: title.to_owned(),
+            kind,
             preset: None,
             depends_on: Vec::new(),
             status: NodeStatus::Planned,
@@ -1606,7 +1606,7 @@ impl MissionNode {
 
     /// What the plan says of this node (`workflow::NodePlan`): its lines'
     /// definitions are read back from the lines it holds.
-    fn plan(&self) -> crate::workflow::NodePlan {
+    fn node_plan(&self) -> crate::workflow::NodePlan {
         use crate::mission_criteria::{CheckKind, CriterionKind};
         let checks = [CheckKind::Review, CheckKind::Verify]
             .into_iter()
@@ -2271,7 +2271,7 @@ impl Mission {
             github: self.github.clone(),
             check: self.check.clone(),
             merge_order: self.merge_order.clone(),
-            nodes: self.nodes.iter().map(MissionNode::plan).collect(),
+            nodes: self.nodes.iter().map(MissionNode::node_plan).collect(),
         }
     }
 
@@ -2281,25 +2281,16 @@ impl Mission {
             nodes: self
                 .nodes
                 .iter()
-                .map(|node| {
-                    let run = crate::workflow::NodeRun {
-                        started: node.started(),
-                        done: node.status == NodeStatus::Done,
-                        added_lines: node
-                            .criteria
-                            .iter()
-                            .filter(|line| {
-                                matches!(
-                                    line.kind,
-                                    crate::mission_criteria::CriterionKind::Ci
-                                        | crate::mission_criteria::CriterionKind::Defect
-                                )
-                            })
-                            .map(|line| line.key.clone())
-                            .collect(),
-                        wait_expired: node.wait_outcome == Some(crate::waits::WaitOutcome::Expired),
-                    };
-                    (node.key.clone(), run)
+                .map(|node| crate::workflow::NodeRun {
+                    key: node.key.clone(),
+                    started: node.started(),
+                    done: node.status == NodeStatus::Done,
+                    lines: node
+                        .criteria
+                        .iter()
+                        .map(|line| (line.key.clone(), line.kind))
+                        .collect(),
+                    wait_expired: node.wait_outcome == Some(crate::waits::WaitOutcome::Expired),
                 })
                 .collect(),
         }
@@ -3743,7 +3734,7 @@ pub(crate) fn apply_plan(
         input,
         &context,
     )?;
-    let with_check = blueprint.check.is_some() && !mission.exempt;
+    let with_check = blueprint.runs_check(mission.exempt);
     let mut next = mission.clone();
     next.nodes = blueprint
         .nodes
@@ -3752,43 +3743,37 @@ pub(crate) fn apply_plan(
             let mut node = mission
                 .node(&plan.key)
                 .cloned()
-                .unwrap_or_else(|| MissionNode::planned(plan));
+                .unwrap_or_else(|| MissionNode::planned(&plan.key, &plan.title, plan.kind));
             node.title.clone_from(&plan.title);
             node.kind = plan.kind;
             node.preset = plan.preset;
             // A node planned as a wait loses its hold: what it waits on
             // moves it, and no hold can stop that.
-            if changes.kinds.contains(&plan.key) && plan.kind == NodeKind::Wait {
+            if plan.kind == NodeKind::Wait {
                 node.hold = None;
             }
             node.depends_on.clone_from(&plan.depends_on);
             node.delivery = plan.delivery;
             node.worker.clone_from(&plan.worker);
-            node.criteria = crate::mission_criteria::plan_lines(
+            let gate_changed = changes.gates.contains(&plan.key);
+            node.criteria = crate::mission_criteria::planned_lines(
                 &node.criteria,
-                &plan.criteria,
-                &plan.checks,
-                with_check && plan.kind == NodeKind::Change,
+                plan,
+                with_check,
                 !changes.check,
+                gate_changed,
             );
             // A gate changed or taken away takes its raise with it, so the
             // gate the plan names now is raised anew when it waits.
-            if changes.gates.contains(&plan.key) {
-                crate::mission_criteria::set_gate(
-                    &mut node.criteria,
-                    plan.gate
-                        .as_ref()
-                        .map(|gate| (gate.look.as_str(), gate.when, gate.after)),
-                );
-                if node
+            if gate_changed
+                && node
                     .attention
                     .as_ref()
                     .is_some_and(|attention| attention.reason == AttentionReason::HumanGate)
-                {
-                    node.attention = None;
-                    let cause = cause_key(AttentionReason::HumanGate, None, None);
-                    node.handled.retain(|handled| *handled != cause);
-                }
+            {
+                node.attention = None;
+                let cause = cause_key(AttentionReason::HumanGate, None, None);
+                node.handled.retain(|handled| *handled != cause);
             }
             node.steps.clone_from(&plan.steps);
             node.operator_merge.clone_from(&plan.operator_merge);
@@ -5233,12 +5218,13 @@ pub(crate) mod tests {
         out
     }
 
-    /// D-16, B7-B9: every released mission book, and a mission this build
-    /// planned, is written back byte for byte as the build before the
-    /// workflow split wrote it: the same keys in the same places. The hashes
-    /// in `tests/fixtures/mission-books-reencoded.txt` were written by that
-    /// build (workflow phase 1, PR 1); a change to how a book is encoded
-    /// changes them, and a re-encoded book reads back to the same bytes.
+    /// D-16, B7-B9: a guard on how a mission book is encoded. Every released
+    /// mission book, and a mission this build plans and replans, is written
+    /// back byte for byte as the build before the workflow split wrote it:
+    /// the same keys in the same places, so an older build reads it. The
+    /// hashes in `tests/fixtures/mission-books-reencoded.txt` are what that
+    /// build wrote; a change to a key's place or name changes them, and a
+    /// re-encoded book reads back to the same bytes.
     #[test]
     fn a_reencoded_mission_book_keeps_the_bytes_the_build_before_wrote() {
         use sha2::Digest;
@@ -5251,7 +5237,9 @@ pub(crate) mod tests {
                 format!("{name} {hex}\n")
             })
             .collect();
-        let golden = include_str!("../tests/fixtures/mission-books-reencoded.txt");
+        // A checkout that turns line ends into CRLF changes no hash.
+        let golden =
+            include_str!("../tests/fixtures/mission-books-reencoded.txt").replace("\r\n", "\n");
         assert_eq!(table, golden, "re-encoded mission books changed:\n{table}");
         for (name, bytes) in &books {
             let again = decode(bytes).unwrap();
@@ -5263,54 +5251,58 @@ pub(crate) mod tests {
         }
     }
 
-    /// B13: what a 64-node plan and its replan cost, printed for the
-    /// pull request; run with `--ignored --nocapture`. The median of 200
-    /// runs each, so a busy machine moves it less.
+    /// D-19, B3: what the record reads back as its blueprint is the
+    /// blueprint the plan made, and a replan resets what it changed: a wait
+    /// node's hold, what Hide read in the old destination.
     #[test]
-    #[ignore = "a measurement, not a check"]
-    fn time_a_64_node_plan_and_replan() {
-        let nodes: Vec<NodeInput> = (0..NODE_LIMIT)
-            .map(|at| {
-                let key = format!("n{at}");
-                let depends: Vec<String> = (at > 0)
-                    .then(|| format!("n{}", at - 1))
-                    .into_iter()
-                    .collect();
-                let depends: Vec<&str> = depends.iter().map(String::as_str).collect();
-                let mut input = node(&key, NodeKind::Change, &depends);
-                input.paths = vec![format!("src/{at}"), "shared".into()];
-                input.steps = Some(vec!["read".into(), "write".into()]);
-                input
-            })
-            .collect();
-        let first = plan(nodes.clone());
-        let mut again = plan(nodes);
-        for input in &mut again.nodes {
-            input.title.push_str(" again");
-        }
-        let median = |run: &mut dyn FnMut()| {
-            let mut times: Vec<std::time::Duration> = (0..200)
-                .map(|_| {
-                    let started = std::time::Instant::now();
-                    run();
-                    started.elapsed()
-                })
-                .collect();
-            times.sort();
-            times[times.len() / 2]
-        };
-        let planned = apply_plan(&mission(), &first, 2, InterfaceLanguage::Korean).unwrap();
+    fn a_planned_mission_reads_back_its_blueprint_and_a_replan_resets_what_it_changed() {
+        let input: PlanInput = serde_json::from_value(serde_json::json!({
+            "destination": "main",
+            "nodes": [
+                {"key": "a", "title": "a", "kind": "change", "delivery": "direct",
+                 "criteria": ["a works"], "steps": [" read "],
+                 "gate": {"look": " the screen ", "after": 1},
+                 "checks": [{"as": "verify", "rule": "majority",
+                             "by": [{"agent": "codex", "model": "gpt-6-astra"}]}]},
+                {"key": "w", "title": "w", "kind": "wait", "wait": {"pr": 3, "for": "1d"}}
+            ]
+        }))
+        .unwrap();
+        let first = mission();
+        let planned = apply_plan(&first, &input, 5, InterfaceLanguage::English).unwrap();
+        let judged = crate::workflow::plan(
+            &first.blueprint(),
+            &first.run_summary(),
+            &input,
+            &crate::workflow::PlanContext {
+                project: &first.project,
+                plain_folder: false,
+                exempt: false,
+                language: InterfaceLanguage::English,
+                now: 5,
+            },
+        )
+        .unwrap();
+        assert_eq!(planned.blueprint(), judged.blueprint);
+
         let mut running = planned.clone();
-        for node in running.nodes.iter_mut().take(NODE_LIMIT / 2) {
-            node.status = NodeStatus::Working;
-        }
-        let plan_time = median(&mut || {
-            apply_plan(&mission(), &first, 2, InterfaceLanguage::Korean).unwrap();
+        running.nodes[1].hold = Some(NodeHold {
+            why: "from an older book".into(),
+            until_unix_ms: 9,
         });
-        let replan_time = median(&mut || {
-            apply_plan(&running, &again, 3, InterfaceLanguage::Korean).unwrap();
+        running.nodes[0].status = NodeStatus::Done;
+        running.nodes[0].branch = Some("feat/a".into());
+        running.nodes[0].in_main = Some(Landed {
+            branch: "feat/a".into(),
+            commit: "abc1234".into(),
         });
-        println!("64-node plan: {plan_time:?}, replan: {replan_time:?}");
+        let same = apply_plan(&running, &input, 6, InterfaceLanguage::English).unwrap();
+        assert_eq!(same.nodes[1].hold, None);
+        assert!(same.nodes[0].in_main.is_some());
+        let mut moved = input.clone();
+        moved.destination = Some("release".into());
+        let moved = apply_plan(&running, &moved, 6, InterfaceLanguage::English).unwrap();
+        assert_eq!(moved.nodes[0].in_main, None);
     }
 
     #[test]
