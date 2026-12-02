@@ -418,6 +418,7 @@ describe("Hide Bot's room", () => {
 
   // Operator report 2026-12-02 for the session box, the same rule here: leaving Desk and coming back keeps the files, as the words.
   it("keeps the files in Hide Bot's own box while Desk is left and comes back, and lets them go once the post is taken", async () => {
+    configureAttachments({ dispatch: (event) => { events.push(event); return true; }, sendBinary: () => undefined });
     await render(desk());
     await dropFile("install.log", [7, 8]);
     expect(tiles()).toHaveLength(1);
@@ -425,7 +426,7 @@ describe("Hide Bot's room", () => {
     expect(tiles()).toEqual([]);
     await render(desk());
     expect(tiles()).toEqual([["ready", expect.stringContaining("install.log")]]);
-    useUiStore.setState({ deskDraft: { text: "이거 봐 줘", mentions: [] } });
+    await act(async () => useUiStore.setState({ deskDraft: { text: "이거 봐 줘", mentions: [] } }));
     await press("[data-desk-composer-send]");
     await settle();
     expect(tiles()).toEqual([]);
