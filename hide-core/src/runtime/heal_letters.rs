@@ -481,8 +481,7 @@ impl Runtime {
             };
             let worker = self.missions.book.missions.iter().any(|mission| {
                 mission
-                    .nodes
-                    .iter()
+                    .nodes()
                     .any(|node| node.agent_id.as_deref() == Some(id.as_str()))
             });
             // A child in its parent's count is said with the count.

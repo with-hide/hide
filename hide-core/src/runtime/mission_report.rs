@@ -265,7 +265,7 @@ impl Runtime {
         let command = letter(
             target,
             &mission.id,
-            &mission.title,
+            &mission.blueprint.title,
             mission.status,
             mission.report.as_deref(),
         );

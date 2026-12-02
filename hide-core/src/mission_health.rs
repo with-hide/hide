@@ -14,7 +14,7 @@
 //! answer (B29).
 
 use crate::missions::{
-    AttentionReason, CiResult, Delivery, FixReason, LinesNow, Mission, MissionNode, MissionStatus,
+    AttentionReason, CiResult, Delivery, FixReason, LinesNow, Mission, MissionStatus, Node,
     NodeKind, NodeStatus, Owed, StopCause, WarningKind, cause_key,
 };
 use crate::model::{
@@ -147,7 +147,7 @@ pub(crate) fn evaluate(mission: &Mission, facts: &Facts) -> Vec<Act> {
         MissionStatus::Running | MissionStatus::MergeWait
     );
     let mut acts = Vec::new();
-    for (at, node) in mission.nodes.iter().enumerate() {
+    for (at, node) in mission.nodes().enumerate() {
         let fact = &facts.nodes[at];
         if runs {
             node_acts(mission, at, node, fact, facts, &mut acts);
@@ -171,7 +171,7 @@ pub(crate) fn evaluate(mission: &Mission, facts: &Facts) -> Vec<Act> {
     // A close is judged on GitHub's facts of the pull requests the nodes
     // hold: while that answer is stale or was never read the close waits,
     // raising nothing, and is judged again once a read comes back.
-    let known = facts.pulls.is_some() || mission.nodes.iter().all(|node| node.prs.is_empty());
+    let known = facts.pulls.is_some() || mission.nodes().all(|node| node.prs.is_empty());
     if mission.status == MissionStatus::Running && known && closes(mission, &acts) {
         acts.push(Act::Close);
     }
@@ -181,7 +181,7 @@ pub(crate) fn evaluate(mission: &Mission, facts: &Facts) -> Vec<Act> {
 fn node_acts(
     mission: &Mission,
     at: usize,
-    node: &MissionNode,
+    node: Node<'_>,
     fact: &NodeFacts,
     facts: &Facts,
     acts: &mut Vec<Act>,
@@ -375,7 +375,7 @@ fn node_acts(
 fn attach_acts(
     mission: &Mission,
     at: usize,
-    node: &MissionNode,
+    node: Node<'_>,
     pulls: &GithubProjectSnapshot,
     acts: &mut Vec<Act>,
 ) -> bool {
@@ -400,7 +400,7 @@ fn attach_acts(
 /// Raises `reason` for the node unless the same cause was raised before.
 fn raise(
     acts: &mut Vec<Act>,
-    node: &MissionNode,
+    node: Node<'_>,
     at: usize,
     reason: AttentionReason,
     pr: Option<u32>,
@@ -421,15 +421,15 @@ fn raise(
 /// pull request, so a change whose pull request is still to come is never
 /// finished early. A node with no line, or of a mission from before lines,
 /// is left to its Conductor.
-fn pr_less_done(mission: &Mission, node: &MissionNode, fact: &NodeFacts) -> bool {
+fn pr_less_done(mission: &Mission, node: Node<'_>, fact: &NodeFacts) -> bool {
     node.status == NodeStatus::Working
         && node.prs.is_empty()
         && !mission.exempt
         && !node.criteria.is_empty()
         && fact.unmet.is_empty()
-        && match node.kind {
+        && match node.plan.kind {
             NodeKind::General => true,
-            NodeKind::Change => node.delivery == Some(Delivery::Direct),
+            NodeKind::Change => node.plan.delivery == Some(Delivery::Direct),
             NodeKind::Wait => false,
         }
 }
@@ -458,7 +458,7 @@ fn closes(mission: &Mission, acts: &[Act]) -> bool {
             .as_ref()
             .is_none_or(|marks| *marks != mission.node_marks())
         && acts.is_empty()
-        && mission.nodes.iter().all(|node| {
+        && mission.nodes().all(|node| {
             node.status.finished()
                 && node
                     .attention
@@ -472,7 +472,7 @@ fn closes(mission: &Mission, acts: &[Act]) -> bool {
 /// settles stays until they do.
 fn still_holds(
     mission: &Mission,
-    node: &MissionNode,
+    node: Node<'_>,
     attention: &crate::missions::Attention,
     fact: &NodeFacts,
     facts: &Facts,
@@ -503,7 +503,8 @@ fn still_holds(
                 .iter()
                 .copied()
                 .chain(
-                    node.wait_target
+                    node.plan
+                        .wait_target
                         .as_ref()
                         .and_then(crate::waits::WaitTarget::change_request),
                 )
@@ -531,7 +532,7 @@ fn still_holds(
         // A refused close is about a mission every node of which is
         // finished: once any node works again there is nothing to close and
         // the question goes, with its choices.
-        AttentionReason::CloseRefused => mission.nodes.iter().all(|node| node.status.finished()),
+        AttentionReason::CloseRefused => mission.nodes().all(|node| node.status.finished()),
         // A stall goes once the move it waited for came, or no move is owed
         // now: the node started, its stalling warnings went, its pull request no
         // longer waits; a delay, a decision or the node's gate reached
@@ -582,15 +583,15 @@ fn still_holds(
 }
 
 /// Whether a person took the node back to work while it held the pull
-/// requests it holds now (`MissionNode::resumed_cause`).
-fn resumed(node: &MissionNode) -> bool {
+/// requests it holds now (`NodeState::resumed_cause`).
+fn resumed(node: Node<'_>) -> bool {
     node.resumed_on_these_facts()
 }
 
 /// Whether the same cause was raised for the node before: once raised, a
 /// cause is never raised again, whoever settled it (B14, B27).
 fn raised_before(
-    node: &MissionNode,
+    node: Node<'_>,
     reason: AttentionReason,
     pr: Option<u32>,
     agent: Option<&str>,
@@ -604,9 +605,10 @@ fn raised_before(
 }
 
 fn held_by_any(mission: &Mission, number: u32) -> bool {
-    mission.nodes.iter().any(|node| node.prs.contains(&number))
-        || mission.nodes.iter().any(|node| {
-            node.wait_target
+    mission.nodes().any(|node| node.prs.contains(&number))
+        || mission.nodes().any(|node| {
+            node.plan
+                .wait_target
                 .as_ref()
                 .and_then(crate::waits::WaitTarget::change_request)
                 == Some(number)
@@ -623,7 +625,7 @@ fn find(pulls: &GithubProjectSnapshot, number: u32) -> Option<&PullRequestSnapsh
 /// The pull requests `node` holds that are not closed, as `pulls` last
 /// answered; none while the list lacks one of them, which is not known.
 fn live_pulls<'a>(
-    node: &MissionNode,
+    node: Node<'_>,
     pulls: &'a GithubProjectSnapshot,
 ) -> Option<Vec<&'a PullRequestSnapshot>> {
     let held: Vec<&PullRequestSnapshot> = node
@@ -641,7 +643,7 @@ fn live_pulls<'a>(
 /// Whether `node`'s pull requests are ready for the operator's merge (PRD
 /// mission-destination D-11): every one not closed is ready with nothing
 /// owed (`readiness`), at least one is, and the list holds them all.
-pub(crate) fn merge_ready(node: &MissionNode, pulls: &GithubProjectSnapshot) -> bool {
+pub(crate) fn merge_ready(node: Node<'_>, pulls: &GithubProjectSnapshot) -> bool {
     live_pulls(node, pulls).is_some_and(|live| {
         !live.is_empty()
             && live
@@ -727,7 +729,7 @@ pub(crate) type ReadyHead = (u32, String, Vec<Owed>);
 /// another head than the host's answer, which the next read brings level,
 /// or once its Conductor was told on these heads what is still owed
 /// (`PrSeen::ready_owed`).
-fn ready_heads(node: &MissionNode, live: &[&PullRequestSnapshot]) -> Option<Vec<ReadyHead>> {
+fn ready_heads(node: Node<'_>, live: &[&PullRequestSnapshot]) -> Option<Vec<ReadyHead>> {
     let mut heads = Vec::new();
     let mut told = true;
     for pull in live {
@@ -758,7 +760,11 @@ fn waits_on_others(pull: &PullRequestSnapshot) -> bool {
 /// The review rounds a node of `mission` gets (`Strength::review_rounds`),
 /// a mission from before verification strength counting as `normal`.
 pub(crate) fn review_limit(mission: &Mission) -> u32 {
-    mission.strength.unwrap_or_default().review_rounds()
+    mission
+        .blueprint
+        .strength
+        .unwrap_or_default()
+        .review_rounds()
 }
 
 /// How long a node's worker stands stopped (`stopped_worker`) before its
@@ -779,7 +785,7 @@ pub(crate) const STOPPED_THAT_WARNS_MS: u64 = 5 * 60_000;
 /// read; how the turn ended is its cause, never its condition.
 pub(crate) fn stopped_worker<'a>(
     mission: &Mission,
-    node: &MissionNode,
+    node: Node<'_>,
     fact: &'a NodeFacts,
     pulls: Option<&GithubProjectSnapshot>,
     operator_waits: &[bool],
@@ -798,12 +804,12 @@ pub(crate) fn stopped_worker<'a>(
 }
 
 /// A node at work in a running mission, the mission's own.
-fn node_works(mission: &Mission, node: &MissionNode) -> bool {
+fn node_works(mission: &Mission, node: Node<'_>) -> bool {
     matches!(
         mission.status,
         MissionStatus::Running | MissionStatus::MergeWait
     ) && node.status == NodeStatus::Working
-        && node.kind != NodeKind::Wait
+        && node.plan.kind != NodeKind::Wait
 }
 
 /// Whether `node` may carry a warning now, the one rule every warning reads
@@ -811,7 +817,7 @@ fn node_works(mission: &Mission, node: &MissionNode) -> bool {
 /// mission (`node_works`), it does not wait on purpose (`Mission::wait_of`),
 /// and its worker is not asleep, a sleeping worker's card saying asleep
 /// rather than warning. `fact` is none where no worker facts were read.
-fn warns(mission: &Mission, node: &MissionNode, fact: Option<&NodeFacts>) -> bool {
+fn warns(mission: &Mission, node: Node<'_>, fact: Option<&NodeFacts>) -> bool {
     node_works(mission, node)
         && mission.wait_of(node).is_none()
         && fact.is_none_or(|fact| fact.worker != Some(WorkerLife::Asleep))
@@ -834,7 +840,7 @@ pub(crate) enum WarnAct {
 /// How the warnings of `mission`'s nodes change at `now` (with-hide/hide-private#552):
 /// a node at work in a running mission warns once the round of its review
 /// or verification at the strength's limit (`review_limit`) failed
-/// (`MissionNode::round_hold`, its line failed), and the warning stands
+/// (`NodeState::round_hold`, its line failed), and the warning stands
 /// while the hold does, a fresh checker bound in the line's place included,
 /// so the Conductor is told once; it goes when the line passes, is skipped
 /// or a fresh worker starts a fresh budget, or when the node is no longer
@@ -857,7 +863,7 @@ pub(crate) fn warn_acts(
     now: u64,
 ) -> Vec<WarnAct> {
     let mut acts = Vec::new();
-    for (at, node) in mission.nodes.iter().enumerate() {
+    for (at, node) in mission.nodes().enumerate() {
         let fact = facts.get(at);
         let works = warns(mission, node, fact);
         let standing = |kind| node.warnings.iter().find(|warning| warning.kind == kind);
@@ -968,7 +974,7 @@ pub(crate) fn stalls(
         return Vec::new();
     }
     let mut out = Vec::new();
-    for (at, node) in mission.nodes.iter().enumerate() {
+    for (at, node) in mission.nodes().enumerate() {
         if node.attention.is_some() || stall_excused(mission, node, operator_waits) {
             continue;
         }
@@ -1005,7 +1011,7 @@ pub(crate) fn stalls(
 /// stall, and holding a node in the safety net, read. `operator_waits` has
 /// one entry per node, in the record's order: whether the node's gate asks
 /// and nothing else of it is open (`Runtime::operator_waits`).
-fn stall_excused(mission: &Mission, node: &MissionNode, operator_waits: &[bool]) -> bool {
+fn stall_excused(mission: &Mission, node: Node<'_>, operator_waits: &[bool]) -> bool {
     mission.wait_of(node).is_some()
         || decision_holds(mission, operator_waits)
         || waits_on_operator(mission, node, operator_waits)
@@ -1013,10 +1019,9 @@ fn stall_excused(mission: &Mission, node: &MissionNode, operator_waits: &[bool])
 
 /// Whether `node` waits on the operator's answer to its gate and owes
 /// nothing else.
-fn waits_on_operator(mission: &Mission, node: &MissionNode, operator_waits: &[bool]) -> bool {
+fn waits_on_operator(mission: &Mission, node: Node<'_>, operator_waits: &[bool]) -> bool {
     mission
-        .nodes
-        .iter()
+        .nodes()
         .position(|known| known.key == node.key)
         .and_then(|at| operator_waits.get(at))
         .copied()
@@ -1064,7 +1069,7 @@ pub enum HeldReason {
 #[serde(rename_all = "snake_case")]
 pub enum CellReason {
     /// The node stopped at its review round limit and waits on its
-    /// Conductor's choice (`MissionNode::round_hold`).
+    /// Conductor's choice (`NodeState::round_hold`).
     WarningReviewFails,
     WarningStopped,
 }
@@ -1074,7 +1079,7 @@ pub enum CellReason {
 /// settles (not `operator_first`, which is the operator's own item), else a
 /// standing cell no one but its Conductor moves: the node stopped at its
 /// review round limit, waiting on the Conductor's choice (its
-/// `WarningKind::ReviewFails` while `MissionNode::round_hold` stands,
+/// `WarningKind::ReviewFails` while `NodeState::round_hold` stands,
 /// operator decision 2026-11-28), or the node's worker stopped
 /// (`WarningKind::Stopped`). A waiting node's failed wait is a raise (PRD
 /// core-wait D-17), read above.
@@ -1082,10 +1087,7 @@ pub enum CellReason {
 /// to answer and hold nothing: a worker that stops on one is warned as
 /// stopped and one that ends is raised, and the clock counts from then.
 /// None when nothing stands.
-pub(crate) fn held_of(
-    mission: &Mission,
-    node: &MissionNode,
-) -> Option<(HeldReason, u64, Option<u32>)> {
+pub(crate) fn held_of(mission: &Mission, node: Node<'_>) -> Option<(HeldReason, u64, Option<u32>)> {
     use crate::missions::WarningKind;
     // When Hide warned that the node's worker stopped: from then on the
     // node's cell is its Conductor's to move.
@@ -1134,7 +1136,7 @@ pub(crate) fn held_of(
 
 /// Whether the operator was told of what holds `mission`'s node `at`.
 pub(crate) fn held_notified(mission: &Mission, at: usize) -> bool {
-    let node = &mission.nodes[at];
+    let node = mission.node_at(at);
     node.attention
         .as_ref()
         .is_some_and(|attention| attention.notified)
@@ -1166,11 +1168,10 @@ pub(crate) fn held_nodes(mission: &Mission, operator_waits: &[bool]) -> Vec<usiz
         return Vec::new();
     }
     let mut held: Vec<(u64, usize)> = mission
-        .nodes
-        .iter()
+        .nodes()
         .enumerate()
         .filter(|(_, node)| {
-            node.status != NodeStatus::Dropped && !stall_excused(mission, node, operator_waits)
+            node.status != NodeStatus::Dropped && !stall_excused(mission, *node, operator_waits)
         })
         .filter_map(|(at, node)| Some((held_of(mission, node)?.1, at)))
         .collect();
@@ -1202,7 +1203,7 @@ fn net_since(
         return None;
     }
     let nodes = held_nodes(mission, operator_waits);
-    let oldest = held_of(mission, &mission.nodes[*nodes.first()?])?.1;
+    let oldest = held_of(mission, mission.node_at(*nodes.first()?))?.1;
     let since = match conductor {
         ConductorNow::Absent => oldest,
         ConductorNow::Present { since, resting } => oldest.max(since).max(resting?),
@@ -1256,10 +1257,11 @@ pub(crate) fn safety_net_due(
 /// mission's own work, and every dependency met
 /// (`Mission::dependency_met`, against `lines` as they show now): a node it
 /// depends on done, or the finish line of it it names met.
-pub(crate) fn could_start(mission: &Mission, node: &MissionNode, lines: &[LinesNow]) -> bool {
+pub(crate) fn could_start(mission: &Mission, node: Node<'_>, lines: &[LinesNow]) -> bool {
     !node.started()
-        && node.kind != NodeKind::Wait
+        && node.plan.kind != NodeKind::Wait
         && node
+            .plan
             .depends_on
             .iter()
             .all(|key| mission.dependency_met(key, lines).is_some())
@@ -1272,7 +1274,7 @@ pub(crate) fn could_start(mission: &Mission, node: &MissionNode, lines: &[LinesN
 /// the one that can stall.
 fn waiting_pull<'a>(
     mission: &Mission,
-    node: &MissionNode,
+    node: Node<'_>,
     pulls: Option<&'a GithubProjectSnapshot>,
 ) -> Option<&'a PullRequestSnapshot> {
     if node.status != NodeStatus::Working
@@ -1286,7 +1288,7 @@ fn waiting_pull<'a>(
 }
 
 /// When a checker last answered the node's review or verification.
-fn last_review_at(node: &MissionNode) -> Option<u64> {
+fn last_review_at(node: Node<'_>) -> Option<u64> {
     node.criteria
         .iter()
         .filter(|line| line.kind.checker_judges())
@@ -1302,7 +1304,7 @@ fn last_review_at(node: &MissionNode) -> Option<u64> {
 /// worker; None while GitHub's answer does not hold the pull request. The
 /// one rule the parent's watch, the ended worker's raise (B11) and a refused
 /// wake's raise read.
-fn worker_waits(node: &MissionNode, pulls: Option<&GithubProjectSnapshot>) -> Option<bool> {
+fn worker_waits(node: Node<'_>, pulls: Option<&GithubProjectSnapshot>) -> Option<bool> {
     let failed = node
         .criteria
         .iter()
@@ -1324,7 +1326,7 @@ fn worker_waits(node: &MissionNode, pulls: Option<&GithubProjectSnapshot>) -> Op
 /// answer does not hold the pull request.
 pub(crate) fn quiet_waits(
     mission: &Mission,
-    node: &MissionNode,
+    node: Node<'_>,
     pulls: Option<&GithubProjectSnapshot>,
     operator_waits: &[bool],
 ) -> Option<bool> {
@@ -1336,13 +1338,13 @@ pub(crate) fn quiet_waits(
 
 /// Whether the next move on `node` is someone else's besides a raise on
 /// it: a question about it that holds the mission (`decision_holds`), its
-/// Conductor's choice at the review round limit (`MissionNode::round_hold`),
+/// Conductor's choice at the review round limit (`NodeState::round_hold`),
 /// or a pull request that waits on CI, a review or the merge
 /// (`worker_waits`); unknown while GitHub's answer does not hold the pull
 /// request.
 fn owed_elsewhere(
     mission: &Mission,
-    node: &MissionNode,
+    node: Node<'_>,
     pulls: Option<&GithubProjectSnapshot>,
     operator_waits: &[bool],
 ) -> Option<bool> {
@@ -1376,7 +1378,7 @@ mod tests {
         )
         .unwrap();
         out.status = MissionStatus::Running;
-        out.scope = crate::missions::MissionScope::Merge;
+        out.blueprint.scope = crate::missions::MissionScope::Merge;
         for node in &mut out.nodes {
             node.status = NodeStatus::Working;
             node.branch = Some(format!("feat/{}", node.key));
@@ -1796,8 +1798,8 @@ mod tests {
         m.nodes[0].prs = vec![7];
         assert!(evaluate(&m, &facts(None, vec![worker(WorkerLife::Running)])).is_empty());
         let mut research = running(&["r"]);
-        research.nodes[0].kind = NodeKind::General;
-        research.nodes[0].delivery = None;
+        research.blueprint.nodes[0].kind = NodeKind::General;
+        research.blueprint.nodes[0].delivery = None;
         assert_eq!(
             evaluate(&research, &facts(None, vec![worker(WorkerLife::Running)])),
             [Act::Done { node: 0 }]
@@ -1822,7 +1824,7 @@ mod tests {
     #[test]
     fn a_pr_scope_node_finishes_on_an_approved_green_pull_request() {
         let mut m = running(&["a"]);
-        m.scope = crate::missions::MissionScope::Pr;
+        m.blueprint.scope = crate::missions::MissionScope::Pr;
         m.nodes[0].prs = vec![7];
         let mut open = pull(7, "feat/a", PullRequestBadge::Open);
         open.review = Some(ReviewDecision::ReviewRequired);
@@ -1909,8 +1911,8 @@ mod tests {
     #[test]
     fn a_resumed_node_without_a_pull_request_finishes_on_a_line_recorded_again() {
         let mut m = running(&["r"]);
-        m.nodes[0].kind = NodeKind::General;
-        m.nodes[0].delivery = None;
+        m.blueprint.nodes[0].kind = NodeKind::General;
+        m.blueprint.nodes[0].delivery = None;
         m.nodes[0].resumed = Some(m.nodes[0].resumed_cause());
         let running = || facts(None, vec![worker(WorkerLife::Running)]);
         assert!(evaluate(&m, &running()).is_empty());
@@ -2022,7 +2024,7 @@ mod tests {
             (None, 3),
         ] {
             let mut m = reviewed();
-            m.strength = strength;
+            m.blueprint.strength = strength;
             let review = |m: &mut Mission, rounds: u32, state| {
                 m.nodes[0].criteria[1].rounds = rounds;
                 m.nodes[0].criteria[1].state = state;
@@ -2166,7 +2168,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            quiet_waits(&m, &m.nodes[0], Some(&pulls), &[false]),
+            quiet_waits(&m, m.node_at(0), Some(&pulls), &[false]),
             Some(true)
         );
         // The wait ended: the review warns again at once, the stop only
@@ -2226,7 +2228,7 @@ mod tests {
             cause: None,
         };
         assert_eq!(acts(&m, WorkerLife::Asleep), std::slice::from_ref(&raise));
-        assert_eq!(m.wait_of(&m.nodes[0]), None);
+        assert_eq!(m.wait_of(m.node_at(0)), None);
         m.nodes[0].warnings = vec![warn(WarningKind::ReviewFails, 5)];
         assert!(acts(&m, WorkerLife::Asleep).is_empty(), "it stands");
         // Awake and stopped for hours, it waits on its Conductor: no second
@@ -2249,7 +2251,7 @@ mod tests {
         let mut m = reviewed();
         m.nodes[0].prs = vec![7];
         m.nodes[0].criteria[1].state = crate::mission_criteria::CriterionState::Open;
-        let waits = |m: &Mission, pulls| quiet_waits(m, &m.nodes[0], pulls, &[]);
+        let waits = |m: &Mission, pulls| quiet_waits(m, m.node_at(0), pulls, &[]);
         let waiting = listed(vec![pull(7, "feat/a", PullRequestBadge::Open)]);
         assert_eq!(waits(&m, Some(&waiting)), Some(true));
         assert_eq!(waits(&m, None), None);
@@ -2272,7 +2274,7 @@ mod tests {
         let mut failing = listed(vec![pull(7, "feat/a", PullRequestBadge::Open)]);
         failing.pull_requests[0].checks = PullRequestChecks::Failed;
         let waits =
-            |m: &Mission, operator: &[bool]| quiet_waits(m, &m.nodes[0], Some(&failing), operator);
+            |m: &Mission, operator: &[bool]| quiet_waits(m, m.node_at(0), Some(&failing), operator);
         assert_eq!(waits(&m, &[]), Some(false));
         m.decision = Some("첫 줄 캡처가 괜찮나요?".into());
         m.question = Some(crate::missions::Question {
@@ -2347,7 +2349,7 @@ mod tests {
         m.nodes[0].status = NodeStatus::Done;
         m.nodes[0].finished_at_unix_ms = Some(10 * MINUTE);
         m.nodes[1].status = NodeStatus::Planned;
-        m.nodes[1].depends_on = vec!["a".into()];
+        m.blueprint.nodes[1].depends_on = vec!["a".into()];
         m.nodes[1].agent_id = None;
         m.nodes[1].branch = None;
         m
@@ -2395,7 +2397,7 @@ mod tests {
         let mut m = startable();
         m.nodes[0].status = NodeStatus::Working;
         m.nodes[0].finished_at_unix_ms = None;
-        m.nodes[1].depends_on.clear();
+        m.blueprint.nodes[1].depends_on.clear();
         let mut gate = Criterion::new("human", CriterionKind::Human);
         gate.text = Some("the screens".into());
         gate.asked = Some(1);
@@ -2459,7 +2461,7 @@ mod tests {
         };
         assert!(stalls(&failed(), None, false, &[false], &[]).is_empty());
         assert_eq!(
-            held_of(&failed(), &failed().nodes[0]).map(|held| held.0),
+            held_of(&failed(), failed().node_at(0)).map(|held| held.0),
             Some(HeldReason::Cell(CellReason::WarningReviewFails))
         );
         let mut raised = failed();
@@ -2502,13 +2504,15 @@ mod tests {
     #[test]
     fn a_pull_request_stacked_on_an_unmerged_node_waits_on_that_node() {
         let mut m = running(&["a", "b"]);
+        for plan in &mut m.blueprint.nodes {
+            plan.delivery = Some(crate::missions::Delivery::Pr);
+        }
         for node in &mut m.nodes {
-            node.delivery = Some(crate::missions::Delivery::Pr);
             node.started_at_unix_ms = Some(0);
         }
         m.nodes[0].prs = vec![7];
         m.nodes[1].prs = vec![8];
-        m.nodes[1].depends_on = vec!["a:c1".into()];
+        m.blueprint.nodes[1].depends_on = vec!["a:c1".into()];
         let open = listed(vec![
             pull(7, "feat/a", PullRequestBadge::Open),
             pull(8, "feat/b", PullRequestBadge::Open),
@@ -2578,7 +2582,7 @@ mod tests {
         let mut gated = raised();
         gated.nodes[0].status = NodeStatus::Planned;
         gated.nodes[0].finished_at_unix_ms = None;
-        gated.nodes[1].depends_on.clear();
+        gated.blueprint.nodes[1].depends_on.clear();
         let mut gate = crate::mission_criteria::Criterion::new(
             "human",
             crate::mission_criteria::CriterionKind::Human,

@@ -18,7 +18,7 @@ use super::super::Runtime;
 use super::ends_left;
 use super::letters::Stage;
 use crate::delivery::ledger::{Ledger, Letter};
-use crate::missions::{Mission, MissionBook, MissionNode};
+use crate::missions::{Mission, MissionBook, Node};
 use crate::model::AgentActionRefusal;
 
 /// What asked an agent to sleep.
@@ -132,7 +132,7 @@ fn sequence(letter: &Letter) -> Option<u64> {
 /// Whether a node is finished for its agents (D-17): its status is done or
 /// dropped, however it got there; every pull request it holds was merged or
 /// closed; or its mission was closed.
-fn finished(mission: &Mission, node: &MissionNode) -> bool {
+fn finished(mission: &Mission, node: Node<'_>) -> bool {
     !mission.status.open()
         || node.status.finished()
         || (!node.prs.is_empty()
@@ -148,9 +148,8 @@ pub(in crate::runtime) fn finished_nodes(book: &MissionBook) -> HashSet<(String,
         .iter()
         .flat_map(|mission| {
             mission
-                .nodes
-                .iter()
-                .filter(|node| finished(mission, node))
+                .nodes()
+                .filter(|node| finished(mission, *node))
                 .map(|node| (mission.id.clone(), node.key.clone()))
         })
         .collect()
@@ -158,12 +157,13 @@ pub(in crate::runtime) fn finished_nodes(book: &MissionBook) -> HashSet<(String,
 
 /// The registrations a finished node puts to sleep: its worker and the
 /// checkers bound to its lines, never its mission's Conductor.
-fn node_agents<'a>(mission: &'a Mission, node: &'a MissionNode) -> impl Iterator<Item = &'a str> {
+fn node_agents<'a>(mission: &'a Mission, node: Node<'a>) -> impl Iterator<Item = &'a str> {
     let conductor = mission.conductor.agent_id.as_deref();
-    node.agent_id
+    node.state
+        .agent_id
         .as_deref()
         .into_iter()
-        .chain(node.checker_agents())
+        .chain(node.state.checker_agents())
         .filter(move |id| Some(*id) != conductor)
 }
 
@@ -192,7 +192,7 @@ impl Runtime {
             | Origin::Wait { .. } => true,
         });
         for mission in &missions.book.missions {
-            for node in &mission.nodes {
+            for node in mission.nodes() {
                 let key = (mission.id.clone(), node.key.clone());
                 if !now.contains(&key) || missions.finished.contains(&key) {
                     continue;

@@ -705,7 +705,7 @@ mod tests {
             )
             .unwrap();
             planned.id = format!("mission-{n}");
-            planned.title = format!("mission {n}");
+            planned.blueprint.title = format!("mission {n}");
             planned.created_at_unix_ms = n * 1_000;
             planned.conductor.session = Some(crate::links::ledger::SessionIdentity {
                 device_id: "node-a".into(),
@@ -721,11 +721,13 @@ mod tests {
             if !planned.status.open() {
                 planned.closed_at_unix_ms = Some(n * 1_000 + 500);
             }
-            for (index, node) in planned.nodes.iter_mut().enumerate() {
-                if planned.status == MissionStatus::Done {
+            let done = planned.status == MissionStatus::Done;
+            let plans = planned.blueprint.nodes.iter();
+            for (index, (plan, node)) in plans.zip(planned.nodes.iter_mut()).enumerate() {
+                if done {
                     node.status = NodeStatus::Done;
                 }
-                if node.kind == NodeKind::Change {
+                if plan.kind == NodeKind::Change {
                     node.prs = vec![(n * 10 + index as u64) as u32];
                 }
             }
@@ -834,7 +836,7 @@ mod tests {
         std::fs::write(&old, &downgraded).unwrap();
         let mut book = moved(state.path());
         assert_eq!((book.missions.len(), book.next), (50, 50));
-        book.missions[0].title = "changed".into();
+        book.missions[0].blueprint.title = "changed".into();
         files.write(&book, &mut Vec::new()).unwrap();
         assert_eq!(std::fs::read(&old).unwrap(), downgraded);
     }

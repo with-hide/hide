@@ -849,7 +849,7 @@ mod tests {
             store.read_barrier().wait().unwrap();
             let mut added = book.missions[0].clone();
             added.id = "mission-2".into();
-            added.title = "Made by the folder build".into();
+            added.blueprint.title = "Made by the folder build".into();
             book.next = 2;
             book.missions.push(added);
             store.append("mission-2", &[Arc::new(event(2))]);
@@ -868,7 +868,7 @@ mod tests {
         let mut collision = downgraded.missions[0].clone();
         collision.id = downgraded.allocate();
         assert_eq!(collision.id, "mission-2");
-        collision.title = "Made by the downgraded build".into();
+        collision.blueprint.title = "Made by the downgraded build".into();
         let mut old_only = collision.clone();
         old_only.id = downgraded.allocate();
         downgraded.missions.extend([collision, old_only]);
@@ -892,7 +892,7 @@ mod tests {
         events.sweep(restored.missions.iter().map(|m| m.id.as_str()));
         let logs = events.restore(restored.missions.iter().map(|m| m.id.as_str()));
         assert_eq!(
-            restored.get("mission-2").unwrap().title,
+            restored.get("mission-2").unwrap().blueprint.title,
             "Made by the folder build"
         );
         assert!(restored.get("mission-3").is_none());
