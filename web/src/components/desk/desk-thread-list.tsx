@@ -72,8 +72,9 @@ function countsText(row: Pick<DeskThreadRow, "replies" | "sessions">, t: ReturnT
  * One post (Doop ThreadRoot, mockup U1): a press opens its thread at the right; `selected` is the thread open there
  * (the hover fill and the primary edge). A thread with a reply no window read has a dot at its left edge, the
  * warning's for a question, with its words bold, and a question's row a faint warning fill; reading its replies takes
- * all three away. The reply line stays a step dimmer than the words, read or not; a question whose ask has left Needs
- * You draws its `물음` a step dimmer, and only a done thread with nothing unread dims (D-30, B8, B10). A post still waiting
+ * all three away. The reply line is a type step under the words and muted, read or not, over the counts at caption
+ * size; a question whose ask has left Needs You draws its `물음` a step dimmer, and no row dims as a whole: a done
+ * thread is told only by having no state (D-11, D-30, B8, B10). A post still waiting
  * for a seat carries `취소`, which takes it back into the box (B24).
  */
 export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; cancelFailed?: boolean; onOpen: () => void; onCancel?: () => void }) {
@@ -84,7 +85,7 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
   const shownFiles = row.attachments.length;
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md hover:bg-accent", asking && "bg-warning/10", selected && "bg-accent shadow-[inset_2px_0_0_var(--primary)]", row.state === "done" && !row.unread && "opacity-(--opacity-secondary)")}
+      className={cn("group/thread relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md hover:bg-accent", asking && "bg-warning/10", selected && "bg-accent shadow-[inset_2px_0_0_var(--primary)]")}
       data-desk-thread-row={row.number}
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}
@@ -104,7 +105,7 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
         {preview ? (
-          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>
+          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-muted-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>
             {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex shrink-0"><AgentMark kind={row.agent} className="size-(--size-tree-mark)" /></span> : <HideBotFace className="size-(--size-tree-mark)" />}
             <span className="min-w-0 truncate">{preview.text}</span>
           </p>

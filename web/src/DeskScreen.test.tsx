@@ -272,15 +272,15 @@ describe("Hide Bot's room", () => {
   });
 
   // PRD D-30, B8, B10 (mockup U1): an unread reply puts a dot at the row's left edge with its words bold, the warning's
-  // dot and fill for a question, the reply line a step dimmer than the words either way; read, the dot, bold and fill
-  // go, a question whose ask left Needs You dims its `물음`, and only a done thread with nothing unread dims.
+  // dot and fill for a question, the reply line a type step under the words and muted either way; read, the dot, bold
+  // and fill go, a question whose ask left Needs You dims its `물음`, and no row dims as a whole, a done one included.
   it("marks an unread row with a left dot and bold words, a question's in the warning colour on its fill, and drops them once read", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const dot = () => row().querySelector("[data-desk-thread-dot]");
     const preview = { kind: "text" as const, text: "Which one?" };
     const state = () => row().querySelector("[data-desk-thread-state]")!;
-    const dimmer = (element: Element | null) => expect(element?.className).toMatch(/text-subtle-foreground(?![\s\S]*font-semibold)/);
+    const dimmer = (element: Element | null) => expect(element?.className).toMatch(/text-body text-muted-foreground(?![\s\S]*font-semibold)/);
     await render(desk(), undefined, thread([answered], { state: "asking", row: { preview, unread: true, calling: true } }));
     // The thread open at the right is the selected row, whose fill is the selection's; this one is not open.
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
@@ -311,7 +311,7 @@ describe("Hide Bot's room", () => {
     expect(state().className).not.toContain("opacity-");
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: false } }));
-    expect(row().className).toContain("opacity-(--opacity-secondary)");
+    expect(row().className, "a read done thread is not dimmed either").not.toContain("opacity-");
   });
 
   // PRD D-31 (mockup row-files F1): a post's files stand under its words in the row, the first three and `+n`, and
