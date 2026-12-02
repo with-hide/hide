@@ -291,6 +291,7 @@ export function EntryPointMenu<Id extends string>({
   onSelect,
   at,
   onClose,
+  onClosed,
   ...data
 }: {
   label: string;
@@ -300,6 +301,8 @@ export function EntryPointMenu<Id extends string>({
   /** The viewport point the menu opens at. */
   at: { x: number; y: number } | null;
   onClose: () => void;
+  /** Runs once the closed menu has handed the keyboard back, for a command that then takes it (a find bar's field): while the menu stands, its focus trap pulls the keyboard back into it. */
+  onClosed?: () => void;
 } & Record<`data-${string}`, string>) {
   useEscapeLayer(at !== null, onClose);
   const returnFocus = useReturnFocus(at !== null);
@@ -310,7 +313,7 @@ export function EntryPointMenu<Id extends string>({
         <span aria-hidden="true" className="pointer-events-none fixed size-(--spacing-none)" style={{ left: at?.x ?? 0, top: at?.y ?? 0 }} />
       </MenuPrimitive.Trigger>
       <MenuPrimitive.Portal>
-        <MenuPrimitive.Content aria-label={label} align="start" sideOffset={0} className={cn(menuContent, useFloatingSurface(), entryBounds)} onCloseAutoFocus={returnFocus} {...guard} {...data}>
+        <MenuPrimitive.Content aria-label={label} align="start" sideOffset={0} className={cn(menuContent, useFloatingSurface(), entryBounds)} onCloseAutoFocus={(event) => { returnFocus(event); onClosed?.(); }} {...guard} {...data}>
           <MenuTitle title={title} />
           <EntryItems items={items} onSelect={onSelect} parts={{ Item: DropdownMenuItem, Separator: DropdownMenuSeparator }} />
         </MenuPrimitive.Content>

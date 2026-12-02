@@ -25,6 +25,7 @@ import { Separator } from "./components/ui/separator";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { PaneConversation } from "./PaneConversation";
+import { FindBar } from "./Overlays";
 import { useUiStore } from "./ui";
 import { PaneDeskReturn } from "./DeskScreen";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
@@ -344,6 +345,24 @@ export const PaneView = memo(function PaneView({
       chords: terminalMenuChords(),
     }, terminalLinkAt(paneId, event));
   };
+  // The same menu over the pane's conversation (docs/ui-behavior/session-thread.md): a press in its input box stays
+  // the box's, and the selection it opens over is kept for Copy, since the menu takes the focus.
+  const openConversationMenu = (event: React.MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest("textarea, input, [contenteditable='true']")) return;
+    event.preventDefault();
+    const selection = document.getSelection();
+    const range = selection && !selection.isCollapsed && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    const inside = range && event.currentTarget.contains(range.commonAncestorContainer) ? range.cloneRange() : null;
+    const chords = terminalMenuChords();
+    paneMenu.openTerminalAt(event.clientX, event.clientY, {
+      selection: inside !== null,
+      zoomed,
+      paneCount,
+      // The conversation's copy is the page's, ⌘C on a Mac and Ctrl+C elsewhere, not the terminal's Ctrl+Shift+C.
+      chords: { ...chords, copy: chordLabel(keySystem() === "mac" ? TERMINAL_COPY : { code: "KeyC", ctrl: true }) },
+      conversation: { terminalChord: conversationChord, range: inside },
+    });
+  };
   const zoomChord = zoomed ? terminalMenuChords().zoom : "";
   const hidden = paneCount - 1;
 
@@ -532,6 +551,8 @@ export const PaneView = memo(function PaneView({
         )}
       </header>
       <div className="h-[var(--size-hairline)] shrink-0 bg-border" />
+      {/* ⌘F's bar is the pane's own, at its width (docs/ui-behavior/agent-panes.md): under the head over the terminal, under the turn row over the conversation. */}
+      {focused && !conversation ? <FindBar actions={actions} paneId={paneId} /> : null}
       <div className="relative min-h-0 flex-1">
         <div ref={setHost} className="absolute inset-0 overflow-hidden" data-terminal-host={paneId} onContextMenu={openTerminalMenu} />
         {refusal?.pane_id === paneId ? (
@@ -569,7 +590,8 @@ export const PaneView = memo(function PaneView({
         {/* The conversation starts under the same turn row the terminal shows, so both modes say the turn alike. */}
         {conversation ? <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-background">
           <PaneHeaderBand paneId={paneId} header={header} actions={actions} flow />
-          <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)}><PaneConversation paneId={paneId} actions={actions} /></div>
+          {focused ? <FindBar actions={actions} paneId={paneId} /> : null}
+          <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}
       </div>
       {input ? (

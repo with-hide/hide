@@ -475,14 +475,15 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
  * ⌘F over the focused pane, through the core's `pane_find`; the count comes back in the snapshot. An agent with its own
  * find gets this bar only when the core answers `bar`. A pane that shows its conversation finds in the conversation's
  * whole record instead (`session_thread_find`), searched on Enter, ↑ and Enter going to older words, ↓ to newer.
+ * `PaneView` draws it inside the pane that holds the keyboard, under its head, or under the turn row over its
+ * conversation.
  */
-export function FindBar({ actions }: { actions: Actions }) {
+export function FindBar({ actions, paneId }: { actions: Actions; paneId: string }) {
   const { t } = useInterfaceTranslation();
   const open = useUiStore((s) => s.overlay === "find");
   const close = useUiStore((s) => s.closeOverlay);
   const pushEscape = useUiStore((s) => s.pushEscape);
   const find = useShellStore((s) => s.find);
-  const paneId = useShellStore((s) => s.focusedPaneId);
   // The open thread when it is this pane's conversation, shown over its terminal.
   const thread = useShellStore((s) => (s.sessionThread?.pane_id === paneId && s.sessionThread.state !== "closed" ? s.sessionThread : null));
   // The same rule ⌘F opened the bar by (`openFind`): the pane shows its conversation, whether or not its record is read yet.
@@ -491,8 +492,15 @@ export function FindBar({ actions }: { actions: Actions }) {
   const pending = useUiStore((s) => s.agentFindRequest);
   const [term, setTerm] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  // Opening takes the keys. A bar drawn already open, because the keyboard moved to this pane or the pane turned
+  // between its terminal and its conversation, takes them only when they left with the bar's old place, never from
+  // the pane the operator clicked.
+  const wasOpen = useRef(open);
   useEffect(() => {
-    if (open) inputRef.current?.focus();
+    const opened = open && !wasOpen.current;
+    wasOpen.current = open;
+    const loose = document.activeElement === null || document.activeElement === document.body;
+    if (opened || (open && loose)) inputRef.current?.focus();
   }, [open]);
   // The core's answer to ⌘F on an agent with its own find, acted on once:
   // the agent's search takes the typing, or this bar opens. It acts only
@@ -534,12 +542,12 @@ export function FindBar({ actions }: { actions: Actions }) {
   const count = found ?? (find && find.pane_id === paneId && find.term === term ? `${find.index}/${find.total}${find.truncated ? "+" : ""}` : "");
   const reason = conversation ? null : find?.unavailable_reason && find.pane_id === paneId ? find.unavailable_reason : null;
   return (
-    <div data-find-bar="true" className="flex items-center gap-sm border-b border-border bg-card px-md py-xs text-caption">
+    <div data-find-bar={paneId} className="flex shrink-0 items-center gap-sm border-b border-border bg-card px-sm py-xs text-caption">
       <Input
         ref={inputRef}
         value={term}
         placeholder={t(conversation ? "shell.findInConversation" : "commands.find_in_pane")}
-        className="h-(--size-control-sm) flex-1"
+        className="h-(--size-control-sm) min-w-0 flex-1"
         data-find-conversation={conversation || undefined}
         onChange={(event) => setTerm(event.target.value)}
         onKeyDown={(event) => {
@@ -551,7 +559,7 @@ export function FindBar({ actions }: { actions: Actions }) {
           }
         }}
       />
-      <span className="text-muted-foreground" data-find-count={count}>{reason ?? count}</span>
+      <span className={`${reason ? "min-w-0 truncate" : "shrink-0 whitespace-nowrap"} text-muted-foreground`} data-find-count={count}>{reason ?? count}</span>
       <Hint label={t("shell.previousMatch")}>
         <Button variant="ghost" size="icon-sm" aria-label={t("shell.previousMatch")} onClick={() => submit(true)}>
           <ChevronUpIcon />

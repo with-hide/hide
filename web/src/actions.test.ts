@@ -233,7 +233,7 @@ describe("Find while an agent answers its own search request", () => {
     const sent: Parameters<DispatchFn>[0][] = [];
     const actions = createActions((event) => { sent.push(event); return true; });
     try {
-      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions }))));
+      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions, paneId: "pane-1" }))));
       document.querySelector("textarea")!.focus();
       // A menu borrows focus; its command still belongs to the pane.
       document.querySelector<HTMLButtonElement>('[role="menu"]')!.focus();
@@ -281,7 +281,7 @@ describe("Find over a pane that shows its conversation", () => {
     const actions = createActions((event) => { sent.push(event); return true; });
     const finds = () => sent.filter((event) => event.kind === "session_thread_find").map((event) => event.payload);
     try {
-      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions }))));
+      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions, paneId: "pane-1" }))));
       act(() => actions.openFind());
       expect(sent.filter((event) => event.kind === "pane_find_open")).toEqual([]);
       const input = document.querySelector<HTMLInputElement>("[data-find-bar] input")!;
