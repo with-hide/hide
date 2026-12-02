@@ -69,7 +69,7 @@ function makeRoom(count: number, bytes: number, later: boolean): boolean {
   for (const lightly of later ? [false] : [false, true]) {
     for (const [key, read] of reads) {
       if (fits()) return true;
-      if (held.has(key) || (!lightly && heldLater.has(key)) || read.state === "reading") continue;
+      if (held.has(key) || (!lightly && heldLater.has(key)) || key === active) continue;
       if (read.state === "drawn") {
         URL.revokeObjectURL(read.url);
         kept -= read.bytes;
@@ -87,30 +87,50 @@ type Job = { key: string; name: string; device: string | null; type: string; rea
  */
 const waiting: Job[] = [];
 let running = false;
+/** The key the one read in flight asks for; a read still waiting its turn holds no room and may be let go of. */
+let active: string | null = null;
 
 /** Asks for one sent picture, once per machine and name, again after a failure that may pass, and never past the bound. */
 function readBack(name: string, device: string | null, later: boolean): void {
   const type = pictureType(name);
   const key = keyOf(device, name);
   const known = reads.get(key);
+  if (known?.state === "reading" && !later) promote(key);
   if (!type || (known && (known.state !== "waiting" || Date.now() < known.until))) return;
   if (!known && !makeRoom(1, 0, later)) return;
   const reading: Read = { state: "reading", tries: known?.state === "waiting" ? known.tries : 0 };
   reads.set(key, reading);
-  const job = { key, name, device, type, reading, later };
-  const behind = later ? -1 : waiting.findIndex((one) => one.later);
+  queue({ key, name, device, type, reading, later });
+  next();
+}
+
+/** Puts `job` in line: behind every other read when it is `later`, else ahead of the first `later` one. */
+function queue(job: Job): void {
+  const behind = job.later ? -1 : waiting.findIndex((one) => one.later);
   if (behind < 0) waiting.push(job);
   else waiting.splice(behind, 0, job);
-  next();
+}
+
+/** A picture a `later` caller queued that another caller now asks for moves ahead of the `later` reads. */
+function promote(key: string): void {
+  const at = waiting.findIndex((one) => one.key === key && one.later);
+  if (at < 0) return;
+  const [job] = waiting.splice(at, 1);
+  queue({ ...job!, later: false });
 }
 
 function next(): void {
   if (running) return;
   const job = waiting.shift();
   if (!job) return;
-  // A read let go of before it began is not asked.
+  // A read let go of before it began, or that no row shows any more, is not asked.
   if (reads.get(job.key) !== job.reading) return next();
+  if (!held.has(job.key) && !heldLater.has(job.key)) {
+    reads.delete(job.key);
+    return next();
+  }
   running = true;
+  active = job.key;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), READ_TIMEOUT_MS); });
   void Promise.race([requestSentFileBytes(job.name, job.device, MAX_PICTURE_BYTES), late])
@@ -121,6 +141,7 @@ function next(): void {
     .finally(() => {
       clearTimeout(timer);
       running = false;
+      active = null;
       next();
     });
 }
@@ -193,5 +214,6 @@ export function forgetSentPictures(): void {
   heldLater.clear();
   waiting.length = 0;
   running = false;
+  active = null;
   changed();
 }

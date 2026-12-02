@@ -135,3 +135,27 @@ it("lets go of the pictures Hide Bot rows show so the open conversation's are st
   expect(rows.shown()[0]).toBe("");
   expect(reads).toHaveLength(KEPT_PICTURES + 1);
 });
+
+it("admits the open conversation's picture past Hide Bot rows' reads still waiting at the bound, and reads it next", async () => {
+  await draw(Array.from({ length: KEPT_PICTURES }, (_, index) => sent(index)), null, { later: true });
+  expect(reads).toHaveLength(1);
+  const conversation = await draw([sent(KEPT_PICTURES)]);
+  await answer(reads[0]!);
+  expect(reads[1]!.path).toBe(sent(KEPT_PICTURES).stored);
+  await answer(reads[1]!);
+  expect(conversation.shown()).toEqual(["blob:2"]);
+});
+
+it("asks for none of a row's waiting pictures once the row is gone", async () => {
+  const rows = await draw([sent(0), sent(1), sent(2)], null, { later: true });
+  await act(async () => rows.root.unmount());
+  await answer(reads[0]!);
+  expect(reads.map((read) => read.path)).toEqual([sent(0).stored]);
+});
+
+it("moves a picture a row queued ahead of the other rows' when the conversation asks for it", async () => {
+  await draw([sent(0), sent(1), sent(2)], null, { later: true });
+  await draw([sent(2)]);
+  await answer(reads[0]!);
+  expect(reads.map((read) => read.path)).toEqual([sent(0).stored, sent(2).stored]);
+});
