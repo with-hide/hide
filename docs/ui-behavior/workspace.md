@@ -215,13 +215,13 @@ That handback retires the hidden region as a command target in the same drawing,
 Tab never walks into a folded or stacked-behind column: it is inert and holds no Escape layer or focus return, and a native page in it is hidden before it goes inert.
 
 An Agent tab shows the focused pane's status mark, then title, using the sidebar row's title and mark rules; the agent's logo stands between them only while the agent logo view mode shows it ([Agent logo view mode](agent-rows.md#agent-logo-view-mode)); a tab with no agent keeps the neutral `>_` in both modes.
-A custom label wins; an empty, numeric, or `Tab N` label instead follows the focused pane's chosen agent title (manual name, Hide AI goal, automatic name, then provider, as [Task identity](../status-model.md#task-identity) defines), foreground process name, then `Tab N` using the engine's tab number; a workspace label is never a tab or agent name.
+A custom label wins; an empty, numeric, or `Tab N` label instead follows the focused pane's chosen agent title (the name a person gave the session, in Hide or in the agent, Hide AI goal, automatic name, then provider, as [Task identity](../status-model.md#task-identity) defines), foreground process name, then `Tab N` using the engine's tab number; a workspace label is never a tab or agent name.
 A plain terminal tab shows the terminal icon and that name; terminal titles are never used to guess a process.
 Local and remote process names are read only for focused panes of attached tabs, outside the runtime lock, on focus or agent-state changes and a 30-second recheck.
 The foreground process is the process-group leader, or the last returned process when the leader is absent; its name is the basename of `argv0`, falling back to `name` only when `argv0` is empty, and to `Tab N` when both are empty.
 The tooltip and accessible name carry the kind, full name and agent state; widths, scrolling, truncation and close behavior stay the same.
 Every Agent tab reuses the same name and Rename field in its area menu described below.
-Rename opens an inline field with the displayed name selected: Enter saves to that host's engine, an empty name restores automatic naming, and Escape or blur cancels editing.
+Rename opens an inline field with the displayed name selected: on a tab whose focused pane runs an agent, Enter names that agent's session, as the agent row's `Rename…` does ([Sidebar](sidebar.md)), and clears a name the tab itself was given, so the tab follows the session; on any other tab Enter saves to that host's engine; an empty name restores automatic naming, and Escape or blur cancels editing.
 While saving, the committed name stays unchanged; a refusal or timeout keeps the entered text with “이름을 저장하지 못했어요 · 다시 시도” below it, Enter retries, and Escape returns to the prior name.
 Failure details go to diagnostics, with no banner; a successful name survives reconnect while the engine keeps the tab.
 Copy name copies the displayed name.

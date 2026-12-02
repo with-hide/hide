@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-01
-- Code: `hide-core/src/labels/`, `hide-session/src/label_transcript.rs`
+- Code: `hide-core/src/labels/`, `hide-core/src/session_names.rs`, `hide-session/src/label_transcript.rs`
 
 ## Decision
 
@@ -147,6 +147,13 @@ No read or analysis runs under the runtime mutex: conversation reads run on the 
   Daemon startup never replaces the prompt time, and a state change does only as the start of a running turn above: `changed_at_unix_ms`, recency ordering and request-wait clocks retain their separate state semantics.
   Existing local request facts restore the same prompt time after restart; connected-device facts stay memory-only and restore after the helper rereads the session.
   Native ownership fences every projection, a new session drops the previous facts, and a rewritten transcript rebuilds both requester categories so a removed request cannot leave its timestamp behind.
+- **A session's name.** A session has one name, which every surface takes from the one title order (`sidebar.rs`) and every read of the ledger (`hide session list` and `show`, the work summaries, search) from the same rule (`session_names::shown`).
+  A person gives it in Hide (an agent row's or pane's `Rename…`, an Agent tab's Rename, `hide session rename <id> <name>`, and `--clear` to take it back) or in the agent (Claude Code's `/rename`, Grok's and omp's manual titles); the later one wins, and either beats Hide AI's goal and the automatic title.
+  A rename is one event (`session_rename`): the runtime's copy (`SessionNames`) changes at once, the link worker saves it in `ledger_titles` (`hide_name`, `hide_over`, schema 20) beside the session's other titles, the session's machine publishes again, and the name is laid on each row's payload after the label overlay at both ingest points, this machine's and each device's, whose names this core keeps; nothing under the lock waits on a disk.
+  Hide keeps the agent's manual title the name was given over: the name shows while the agent's title is still that one, and once a read that reached the end of the session's records reports another, the agent renamed later, its title shows and the ledger's writer drops the Hide name.
+  A read that stops short, the first page of a read from the start after a restart or a rewritten file, moves neither the title the rule compares (`SessionFacts::custom_title_settled`, restored from the ledger's) nor, while a Hide name is held, the ledger's manual title (`LedgerUpdate::Title::settled`), so an older rename of the agent's never takes the name back, and an absent title never hides or drops it.
+  The runtime's copy mirrors the ledger rows that carry a name, so the ledger's retention bounds it, and `NAME_LIMIT` (2,000, the newest sessions first) bounds it again; retention that removes a session removes its name, and a row still drawing that session goes back to its automatic name.
+  A session neither a row nor the ledger knows is refused (`session_unknown`), as is a name over 80 characters or on more than one line.
 - **Diagnostics.** Reads, discarded results, provider waits and standby go to `Logs/core.jsonl` with `component` `labels`, a pane and generation, and never conversation text, secrets or paths; a failure the operator cannot act on never reaches the screen.
 
 `hide-core/src/labels/tests.rs` owns the behavior and `desktop/e2e/session-labels.spec.ts` proves it end to end; [status-model.md](../status-model.md#task-identity) names the regression owners.
