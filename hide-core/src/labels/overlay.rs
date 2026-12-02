@@ -295,6 +295,7 @@ impl LabelOverlay {
                 == Some(hide_session::Agent::Pi)
             {
                 facts.native_title = facts.native_custom_title.take().or(facts.native_title);
+                facts.native_custom_title_settled = None;
             }
             (facts.native_session_id, facts.native_reference) = label.native(
                 agent.agent.as_deref().unwrap_or_default(),
@@ -393,6 +394,7 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
         native_session_id: None,
         native_title: facts.title.clone(),
         native_custom_title: facts.custom_title.clone(),
+        native_custom_title_settled: facts.custom_title_settled.clone(),
         operator_request: facts.operator_request.clone(),
         other_request: facts.other_request.clone(),
         last_reply_at_unix_ms: facts.last_reply_at_unix_ms,

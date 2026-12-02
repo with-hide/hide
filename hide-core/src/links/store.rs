@@ -32,7 +32,7 @@ mod session_reads;
 pub(crate) use ledger::main_flow;
 pub use session_reads::{ListedSession, MainFlow, SessionFile, SessionPage, named_by_goal};
 
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 const SCHEMA: &str = "
 CREATE TABLE projects(key TEXT PRIMARY KEY, device TEXT NOT NULL, root TEXT NOT NULL,
@@ -3034,6 +3034,13 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
         } else {
             ledger::ASK_QUOTE_SCHEMA
         };
+        let names = if version >= 20
+            || (version > 0 && has_column(connection, "ledger_titles", "hide_name")?)
+        {
+            ""
+        } else {
+            ledger::NAME_SCHEMA
+        };
         // A store before version 12 is read again for `made`, which also
         // gives one before version 10 its named pull requests; one before
         // version 14 for the sessions' `git commit` calls (PRD
@@ -3066,7 +3073,7 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
         };
         connection
             .execute_batch(&format!(
-                "BEGIN IMMEDIATE; {initial} {work_ledger} {origins} {backlog} {aliases} {metadata} {flows} {closed_flows} {plans} {named} {reviews} {made} {reread} {pane_seen} {folds} {reopens} {quotes} {named_host} PRAGMA user_version={SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {initial} {work_ledger} {origins} {backlog} {aliases} {metadata} {flows} {closed_flows} {plans} {named} {reviews} {made} {reread} {pane_seen} {folds} {reopens} {quotes} {names} {named_host} PRAGMA user_version={SCHEMA_VERSION}; COMMIT;"
             ))
             .map_err(|error| {
                 let _ = connection.execute_batch("ROLLBACK");

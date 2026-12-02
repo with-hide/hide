@@ -3806,6 +3806,14 @@ impl TabNaming {
     }
 }
 
+/// The answer to the shell's last `session_rename`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SessionRenameSnapshot {
+    pub request_id: String,
+    /// `succeeded` or `failed`; the reason goes to the diagnostic log.
+    pub phase: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TabRenameSnapshot {
     pub request_id: String,
@@ -8605,6 +8613,7 @@ pub struct StatusSnapshot {
     pub start_profiles: BTreeMap<String, StartProfilesSnapshot>,
     pub server_discovery: ServerDiscoverySnapshot,
     pub tab_rename: Option<TabRenameSnapshot>,
+    pub session_rename: Option<SessionRenameSnapshot>,
     pub engine: ProviderStatusSnapshot,
     /// What this machine's Herdr save offers to import into the core's own
     /// engine (PRD engine-bundle-4-herdr-removal); absent while there is
@@ -9442,6 +9451,7 @@ impl Snapshot {
             status: StatusSnapshot {
                 start_profiles: BTreeMap::new(),
                 tab_rename: None,
+                session_rename: None,
                 // The engine's status until the session sync first answers.
                 engine: ProviderStatusSnapshot {
                     state: "unconfigured".to_owned(),

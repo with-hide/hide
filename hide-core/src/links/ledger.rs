@@ -168,6 +168,9 @@ pub enum LedgerCall {
     Record(SessionIdentity),
     /// Every saved plan, read once when the worker starts (PRD hide-plan).
     Plans,
+    /// Every name a person gave a session in Hide, newest session first, at
+    /// most `session_names::NAME_LIMIT`, read once when the worker starts.
+    SessionNames,
     /// Display-only history. Never contains a turn, wait or control proof.
     Metadata(SessionIdentity),
     /// Returns only after the existing writer commits the display update.
@@ -280,6 +283,7 @@ pub enum LedgerAnswer {
     Made(bool),
     Plans(Vec<crate::plans::Plan>),
     FoldAsk(FoldAsk),
+    SessionNames(Vec<(SessionIdentity, crate::session_names::HideName)>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -647,6 +651,16 @@ pub enum LedgerUpdate {
         native_title: Option<String>,
         manual_title: Option<String>,
         state: String,
+        /// The read reached the end of the session's records. While the
+        /// session holds a Hide name, only such a read moves its manual
+        /// title (`session_names`).
+        settled: bool,
+    },
+    /// The name a person gave the session in Hide, or none to go back to
+    /// the automatic name (`session_names`).
+    Name {
+        session: SessionIdentity,
+        name: Option<crate::session_names::HideName>,
     },
     Requests {
         session: SessionIdentity,
@@ -746,6 +760,8 @@ pub struct SessionRecord {
     pub title: String,
     pub fallback_title: String,
     pub native_title: Option<String>,
+    /// The name a person gave the session, in Hide or in the agent, as
+    /// `session_names::shown` chooses it.
     pub manual_title: Option<String>,
     pub state: Option<String>,
     pub cwd: Option<String>,
@@ -809,6 +825,8 @@ pub struct SessionWorkSummary {
     pub title: String,
     pub fallback_title: String,
     pub native_title: Option<String>,
+    /// The name a person gave the session, in Hide or in the agent, as
+    /// `session_names::shown` chooses it.
     pub manual_title: Option<String>,
     pub cwd: Option<String>,
     pub ended_at_unix_ms: Option<u64>,
@@ -844,6 +862,7 @@ impl LedgerUpdate {
             | Self::Unjudged { session, .. }
             | Self::ExcludeRequests { session, .. }
             | Self::Title { session, .. }
+            | Self::Name { session, .. }
             | Self::Metadata { session, .. }
             | Self::Requests { session, .. }
             | Self::Chapter { session, .. }

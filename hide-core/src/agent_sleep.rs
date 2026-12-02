@@ -467,6 +467,7 @@ impl SleepRecord {
             .flatten();
         SessionAgentPayload {
             record: None,
+            hide_name: None,
             hook: Default::default(),
             hook_refused: None,
             hook_asked: None,

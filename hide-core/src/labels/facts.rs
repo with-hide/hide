@@ -115,6 +115,11 @@ pub(crate) struct SessionFacts {
     pub(crate) title: Option<String>,
     #[serde(default)]
     pub(crate) custom_title: Option<String>,
+    /// `custom_title` as the last read that reached the end of the records
+    /// left it (`session_names`); a read that stops short of the end leaves
+    /// it as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) custom_title_settled: Option<String>,
     /// The last request that counts as the operator's.
     #[serde(default)]
     pub(crate) operator_request: Option<Request>,

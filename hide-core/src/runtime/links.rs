@@ -220,6 +220,7 @@ pub(crate) fn spawn_worker(
     guard.resend_archive_retention();
     guard.restore_pending_backlog();
     guard.restore_plans();
+    guard.restore_session_names();
     Ok(worker)
 }
 

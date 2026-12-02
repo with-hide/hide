@@ -102,7 +102,7 @@ impl Runtime {
         self.persist_ui_state();
     }
 
-    pub(super) fn rename_tab(&mut self, payload: RenameTabPayload) -> bool {
+    pub(super) fn rename_tab(&mut self, mut payload: RenameTabPayload) -> bool {
         if self
             .pending_tab_rename
             .as_ref()
@@ -143,6 +143,30 @@ impl Runtime {
             (None, Some((target, tab))) => (Some(target), Some(tab)),
             _ => (None, None),
         };
+        // A tab that holds an agent goes by its session's one name: Rename
+        // names the focused agent's session, and a name the tab was given
+        // itself is cleared so the tab follows it (docs/ui-behavior/areas.md).
+        if let Some(tab) = tab.as_ref()
+            && let Some(session) = self.tab_agent_session(tab, target.as_deref())
+        {
+            let renamed = self.rename_session(&session, &payload.label, None);
+            if let Err(code) = renamed {
+                self.push_diagnostic(
+                    "session.rename.failed",
+                    format!("Tab {}: {code}", payload.tab_id),
+                );
+            }
+            if renamed.is_err() || tab.naming.manual_name().is_none() {
+                self.snapshot.status.tab_rename = Some(TabRenameSnapshot {
+                    request_id: payload.request_id,
+                    tab_id: payload.tab_id,
+                    label: payload.label.trim().to_owned(),
+                    phase: if renamed.is_ok() { "succeeded" } else { "failed" }.into(),
+                });
+                return true;
+            }
+            payload.label = String::new();
+        }
         let connection = target
             .as_ref()
             .map(|target| {
@@ -205,6 +229,25 @@ impl Runtime {
             self.ingest_tab_rename_result(&payload.request_id, Err(message));
         }
         true
+    }
+
+    /// The session of the agent a tab shows in front, when its row knows it.
+    fn tab_agent_session(
+        &self,
+        tab: &TabSnapshot,
+        target: Option<&str>,
+    ) -> Option<crate::links::ledger::SessionIdentity> {
+        let pane = tab.naming.focused_pane_id.as_str();
+        let row = self.agent_row(pane).or_else(|| {
+            target.and_then(|device| {
+                self.agent_row(&crate::address::scoped_pane_id(device, pane))
+            })
+        })?;
+        Some(crate::links::ledger::SessionIdentity {
+            device_id: row.device_id.clone(),
+            agent: row.agent_kind.clone(),
+            session_id: row.session_id.clone()?,
+        })
     }
 
     pub(super) fn ingest_tab_rename_result(

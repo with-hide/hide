@@ -1924,6 +1924,7 @@ pub(super) enum Event {
     LinksOpen(super::links::LinksOpenPayload),
     LinksClose,
     SessionRecordOpen(super::links::RecordOpenPayload),
+    SessionRename(super::session_names::SessionRenamePayload),
     SessionRecordClose,
     SessionThreadOpen(super::session_thread::ThreadOpenPayload),
     SessionThreadOlder(super::session_thread::ThreadOlderPayload),
@@ -2266,6 +2267,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "sessions_set_filter" => decode!(SessionsFilterPayload, SessionsSetFilter),
         "links_open" => decode!(super::links::LinksOpenPayload, LinksOpen),
         "session_record_open" => decode!(super::links::RecordOpenPayload, SessionRecordOpen),
+        "session_rename" => decode!(super::session_names::SessionRenamePayload, SessionRename),
         "session_record_close" => Ok(Event::SessionRecordClose),
         "session_thread_open" => {
             decode!(super::session_thread::ThreadOpenPayload, SessionThreadOpen)
@@ -2669,6 +2671,7 @@ impl Runtime {
             Event::SessionsRefresh => self.request_sessions_refresh(),
             Event::LinksOpen(payload) => self.open_links(payload),
             Event::SessionRecordOpen(payload) => self.open_session_record(payload),
+            Event::SessionRename(payload) => self.rename_session_event(payload),
             Event::SessionRecordClose => self.close_session_record(),
             Event::SessionThreadOpen(payload) => self.open_session_thread(payload),
             Event::SessionThreadOlder(payload) => self.read_older_session_thread(payload),

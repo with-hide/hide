@@ -575,6 +575,7 @@ impl Runtime {
         if let Some(overlay) = overlay {
             overlay.apply(payload);
         }
+        self.lay_session_names(device, payload);
         // The device's hooks report to the core, never to its engine, so their
         // facts are laid here the way the labels are (`agent_hooks::facts`).
         let tokens = self.lay_hook_facts(

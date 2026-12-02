@@ -2102,6 +2102,12 @@ impl LabelWorker {
             },
         );
         changed |= record.facts.judge_created(&self.pull_request_times);
+        // Only a read that reached the end says which manual title is the
+        // agent's last (`session_names`).
+        if !transcript.has_more && record.facts.custom_title_settled != record.facts.custom_title {
+            record.facts.custom_title_settled.clone_from(&record.facts.custom_title);
+            changed = true;
+        }
         // Use the same kept requester verdict as labels. Sender envelopes
         // remain other-agent messages even when they are the first message.
         if let Some(native_id) = record.native_session_id.clone() {
@@ -2202,6 +2208,7 @@ impl LabelWorker {
                         session,
                         native_title: record.facts.title.clone(),
                         manual_title: record.facts.custom_title.clone(),
+                        settled: !transcript.has_more,
                         state: pane
                             .native_state
                             .clone()

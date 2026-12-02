@@ -2614,6 +2614,14 @@ fn owner_loop(
                 SessionAsk::Pulls { record, reply } => {
                     let _ = reply.send(Box::new(core.session_record_pulls(*record)));
                 }
+                SessionAsk::Rename {
+                    session,
+                    name,
+                    stored_manual,
+                    reply,
+                } => {
+                    let _ = reply.send(core.rename_session(&session, &name, stored_manual));
+                }
             },
             Command::MemoryScope {
                 context,
@@ -2728,6 +2736,12 @@ pub enum SessionAsk {
         record: Box<hide_core::links::ledger::SessionRecord>,
         reply: Sender<Box<hide_core::links::ledger::SessionRecord>>,
     },
+    Rename {
+        session: hide_core::links::ledger::SessionIdentity,
+        name: String,
+        stored_manual: Option<String>,
+        reply: Sender<Result<Option<hide_core::session_names::HideName>, &'static str>>,
+    },
 }
 
 /// A `hide session` command's runtime part, asked of the core's owner
@@ -2767,6 +2781,24 @@ impl hide_core::links::session_command::SessionHost for CoreHandle {
             }))
             .ok()?;
         rx.recv().ok().map(|record| *record)
+    }
+
+    fn rename(
+        &self,
+        session: hide_core::links::ledger::SessionIdentity,
+        name: String,
+        stored_manual: Option<String>,
+    ) -> Result<Option<hide_core::session_names::HideName>, &'static str> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::Session(SessionAsk::Rename {
+                session,
+                name,
+                stored_manual,
+                reply,
+            }))
+            .map_err(|_| "core_unavailable")?;
+        rx.recv().map_err(|_| "core_unavailable")?
     }
 }
 
