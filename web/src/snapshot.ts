@@ -2201,6 +2201,8 @@ export type OpenedView = {
   comments: number;
   /** The operator has not looked at it since the agent opened it (PRD unseen-agent-views B10); absent when they have. */
   unseen?: boolean;
+  /** When it was last opened, in unix milliseconds: the stamp the list is ordered by; absent for a View stored before opens were stamped. */
+  opened_unix_ms?: number;
 };
 
 /**

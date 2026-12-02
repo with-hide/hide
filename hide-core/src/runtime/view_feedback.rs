@@ -1763,6 +1763,7 @@ impl Runtime {
                         url: display.url.clone(),
                         comments: display.comments,
                         unseen,
+                        opened_unix_ms: None,
                     });
                 }
             }
@@ -1773,6 +1774,10 @@ impl Runtime {
             .iter()
             .map(|(_, _, stamp)| *stamp)
             .zip(opened)
+            .map(|(stamp, mut row)| {
+                row.opened_unix_ms = (stamp > 0).then_some(stamp);
+                (stamp, row)
+            })
             .collect();
         rows.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
         let opened: Vec<OpenedViewSnapshot> = rows.into_iter().map(|(_, row)| row).collect();
