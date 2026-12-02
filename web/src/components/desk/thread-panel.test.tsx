@@ -422,6 +422,80 @@ it("asks for the page before once per state the core shows, a failed read includ
   expect(actions.readOlderThread).toHaveBeenLastCalledWith(4);
 });
 
+// A page with nothing to draw (pictures the reader passed over, output folded into a gray line on another page) moves
+// no scroll, so no scroll event would ask for the one after it: the list asks again while it is still at the edge the
+// reader went to. A list no taller than its box cannot scroll at all, so a wheel at its edge asks.
+it("goes on reading the way the reader went while pages leave the conversation at that edge, but not after a failed read", async () => {
+  const { actions, container } = await mount();
+  const empty = (start: number) => ({ record: "r1", start, updates: [], parts: {}, sessions: {} });
+  const conversation = container.querySelector('[data-desk-thread-conversation="true"]')!;
+  const wheel = (deltaY: number) => act(async () => { conversation.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true })); });
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true }), sessionThreadHistory: { generation: 4, pages: [empty(300)] } }));
+  // Opened at its end, it reads nothing older by itself.
+  expect(actions.readOlderThread).not.toHaveBeenCalled();
+  await wheel(-100);
+  expect(actions.readOlderThread).toHaveBeenCalledTimes(1);
+  // Still one ask while the core has not moved.
+  await wheel(-100);
+  expect(actions.readOlderThread).toHaveBeenCalledTimes(1);
+  // The core's `loading` and the page came in one burst: the screen saw `idle` throughout.
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true }), sessionThreadHistory: { generation: 4, pages: [empty(200), empty(300)] } }));
+  expect(actions.readOlderThread).toHaveBeenCalledTimes(2);
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, older: "loading" }) }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, older: "failed" }) }));
+  expect(actions.readOlderThread).toHaveBeenCalledTimes(2);
+  // At the record's start, past four pages: the reader turns down, and the pages after are read the same way.
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: false, detached: true, newer: "idle", tail: null }), sessionThreadHistory: { generation: 4, pages: [empty(0), empty(100), empty(200), empty(300)] } }));
+  expect(actions.readOlderThread).toHaveBeenCalledTimes(2);
+  await wheel(100);
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [empty(100), empty(200), empty(300), empty(400)] } }));
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+  expect(actions.readOlderThread).toHaveBeenCalledTimes(2);
+});
+
+// A find's jump replaces the held pages with its hit's, whose list may fit its box at its end: no page joined, so
+// nothing is read on, and the hit stays held until the reader turns down.
+it("reads nothing on when a find's jump replaces the pages, until the reader scrolls down", async () => {
+  const { actions, container } = await mount();
+  const page = (start: number, words: string[]) => ({ record: "r1", start, updates: words.map(said), parts: {}, sessions: {} });
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, tail: null }), sessionThreadHistory: { generation: 4, pages: [page(9000, ["최근 답"])] } }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, tail: null, detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [page(100, ["찾은 말"])] } }));
+  expect(actions.readNewerThread).not.toHaveBeenCalled();
+  expect(actions.readOlderThread).not.toHaveBeenCalled();
+  const conversation = container.querySelector('[data-desk-thread-conversation="true"]')!;
+  await act(async () => { conversation.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true })); });
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  // The page after it drew nothing: the read goes on down.
+  await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [page(100, ["찾은 말"]), page(200, [])] } }));
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+});
+
+// A find's step to a hit on the page right after the held ones reads that page as a newer one, which joins below: the
+// reader who was reading down before the step reads nothing more on until they scroll down again.
+it("reads nothing on after a find's step joins the page after, even after the reader read down, until they scroll down again", async () => {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = () => undefined;
+  const { actions, container } = await mount();
+  const page = (start: number, words: string[]) => ({ record: "r1", start, updates: words.map((text, index) => ({ ...said(text), messageId: `m${start}-${index}` })), parts: {}, sessions: {} });
+  const detached = section({ has_older: true, tail: null, detached: true, newer: "idle" });
+  await act(async () => useShellStore.setState({ sessionThread: detached, sessionThreadHistory: { generation: 4, pages: [page(100, ["앞 말"])] }, sessionThreadFind: null }));
+  const conversation = container.querySelector('[data-desk-thread-conversation="true"]')!;
+  const wheel = (deltaY: number) => act(async () => { conversation.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true })); });
+  await wheel(100);
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  await act(async () => useShellStore.setState({
+    sessionThreadHistory: { generation: 4, pages: [page(100, ["앞 말"]), page(200, ["포트를 찾은 말"])] },
+    sessionThreadFind: { generation: 4, term: "포트", index: 1, total: 1, truncated: false, searching: false, current: { record: "r1", start: 200, update: 0 } },
+  }));
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  await wheel(100);
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+  // Read down again, a page after that draws nothing reads on.
+  await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [page(100, ["앞 말"]), page(200, ["포트를 찾은 말"]), page(300, [])] } }));
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(3);
+});
+
 it("keeps the message a find over the record shows drawn, lit and brought into view, the operator's words too, wherever it stands", async () => {
   layOut({ viewport: 400, row: 100 });
   const scrolled: string[] = [];
@@ -1156,6 +1230,25 @@ it("reads a page in above without moving the row the operator reads", async () =
   };
   const before = reading();
   await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [pageOf(0)] } }));
+  expect(container.querySelector("[data-desk-thread-lines]")?.getAttribute("data-desk-thread-lines")).toBe("80");
+  expect(reading()).toEqual(before);
+});
+
+// Reading older past the pages kept lets the live page and the newest kept page go below while a page joins above.
+it("keeps the row the operator reads in place when a page joins above and the newest pages go below", async () => {
+  layOut({ viewport: 400, row: 40 });
+  const { container } = await mount({ ...job, activity: "done" });
+  const pageOf = (from: number) => ({ record: "r1", start: from * 100, updates: Array.from({ length: 20 }, (_, index) => [operator(`question ${from + index}`), said(`answer ${from + index}`)]).flat(), parts: {}, sessions: {} });
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: pageOf(60), has_older: true }), sessionThreadHistory: { generation: 4, pages: [pageOf(20), pageOf(40)] } }));
+  await scrollConversation(container, 600);
+  const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
+  const reading = () => {
+    const row = drawnRows(container).find((one) => Number.parseFloat(one.style.top) + 40 > box.scrollTop)!;
+    return { key: row.dataset.threadRow, words: row.textContent, offset: Number.parseFloat(row.style.top) - box.scrollTop };
+  };
+  const before = reading();
+  expect(before.words).toContain("2");
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: null, has_older: true, detached: true }), sessionThreadHistory: { generation: 4, pages: [pageOf(0), pageOf(20)] } }));
   expect(container.querySelector("[data-desk-thread-lines]")?.getAttribute("data-desk-thread-lines")).toBe("80");
   expect(reading()).toEqual(before);
 });

@@ -344,7 +344,7 @@ function keepsReadingPlace(item: VirtualItem, _delta: number, instance: Virtuali
  * conversation comes back to the row the operator was reading (`keptScroll`), held there while the rows around it are
  * measured until the operator scrolls; a row the lines no longer hold leaves it at its end.
  */
-function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void) {
+function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void, pages?: readonly HeldPage[] | null, hit?: string | null) {
   const list = useRef<HTMLOListElement>(null);
   const [kept] = useState(() => (scrollKey === null ? null : keptScroll(scrollKey)));
   const anchor = useRef<ScrollPlace | null>(kept);
@@ -435,6 +435,23 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     }
     if (!anchor.current && atEnd.current) follow();
   }, [rows]);
+  // Which way the reader is reading the record, from their own input only (a wheel, a key, a drag or a touch): the list's
+  // own scrolls (following the foot, holding a place as rows join or are measured, bringing a find's hit to the middle)
+  // steer nothing, and a find's step or `최신으로` ends it.
+  const heading = useRef<"older" | "newer" | null>(null);
+  const steeredUntil = useRef(0);
+  const pressed = useRef(false);
+  const lastHeight = useRef(0);
+  const steer = () => {
+    steeredUntil.current = performance.now() + STEER_MS;
+  };
+  const onPointerDown = () => {
+    pressed.current = true;
+    window.addEventListener("pointerup", () => { pressed.current = false; }, { once: true });
+  };
+  useLayoutEffect(() => {
+    heading.current = null;
+  }, [hit]);
   const onScroll = () => {
     const box = ref.current;
     if (!box) return;
@@ -443,13 +460,62 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     // A scroll down never leaves the foot: rows above it measured taller than their estimates push it down by as
     // much, and only a reader scrolling up leaves the end.
     const down = box.scrollTop >= lastTop.current;
+    const held = box.scrollHeight === lastHeight.current;
+    lastHeight.current = box.scrollHeight;
+    if (held && box.scrollTop !== lastTop.current && (pressed.current || performance.now() < steeredUntil.current)) heading.current = down ? "newer" : "older";
     lastTop.current = box.scrollTop;
     atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < AT_END || (atEnd.current && down);
     if (box.scrollTop < AT_END) onReachTop?.();
     if (box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) onReachBottom?.();
   };
-  return { list, onScroll, virtualizer };
+  // A page read in that drew nothing, or too little to scroll, leaves the list at the edge the reader went to with no
+  // scroll to say so: the next page that way is asked for at once, until rows move the list or the record's end is
+  // reached. Only a page that joined the held ones on the side the reader is reading toward goes on; pages that
+  // replaced them (a find's jump, `최신으로`), or joined while the reader steered nowhere (a find's step), go on
+  // nowhere. A passive effect, so the
+  // rows the page drew have already moved the list (`anchorTo: "end"`) and its caller's layout effects have taken in
+  // the core's answer; a failed read moves no page, so it is asked again only on a scroll.
+  const heldBefore = useRef(pages);
+  useEffect(() => {
+    const before = heldBefore.current;
+    heldBefore.current = pages;
+    const box = ref.current;
+    if (!box || !pages?.length || !before?.length) return;
+    const holds = (page: HeldPage) => pages.some((held) => held.start === page.start);
+    const above = pages[0]!.start !== before[0]!.start && holds(before[0]!);
+    const below = pages.at(-1)!.start !== before.at(-1)!.start && holds(before.at(-1)!);
+    if (above && heading.current === "older" && box.scrollTop < AT_END) onReachTop?.();
+    else if (below && heading.current === "newer" && box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) onReachBottom?.();
+  }, [pages]);
+  // A list no taller than its box cannot scroll, so a wheel at its edge is the reader's way on.
+  const onWheel = (event: { deltaY: number }) => {
+    const box = ref.current;
+    if (!box || event.deltaY === 0) return;
+    heading.current = event.deltaY < 0 ? "older" : "newer";
+    if (event.deltaY < 0 && box.scrollTop < AT_END) {
+      anchor.current = null;
+      atEnd.current = false;
+      onReachTop?.();
+    } else if (event.deltaY > 0 && box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) {
+      atEnd.current = true;
+      onReachBottom?.();
+    }
+  };
+  // `최신으로`: the reader goes to the foot and stays there while the newest page is read in place of the ones held.
+  const toEnd = useCallback(() => {
+    anchor.current = null;
+    atEnd.current = true;
+    heading.current = null;
+    follow();
+  }, [follow]);
+  return { list, onScroll, onWheel, onKeyDown: steer, onPointerDown, virtualizer, toEnd };
 }
+
+/** How long after a key the scrolls that follow are the reader's own. */
+const STEER_MS = 250;
+
+/** A page the conversation holds, by where it begins in the record. */
+type HeldPage = { start: number };
 
 /** How long the sentence a question asks stays lit after the question line brought it into view (Doop N3 가). */
 const LIT_MS = 2_000;
@@ -517,7 +583,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
+export function ThreadView({ job, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
   job: DeskJob | null;
   /** The session's agent works now, as its sidebar row says (`ThreadPanel` decides it): the working line and the live fold follow it. */
   running?: boolean;
@@ -550,6 +616,8 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   onReachTop?: () => void;
   /** The record holds pages before the ones read, which `onReachTop` reads. */
   olderLeft?: boolean;
+  /** The pages held, oldest first: a page that joins them and leaves the list still at the edge the reader went to asks for the next page that way. */
+  pages?: readonly HeldPage[] | null;
   /** Which conversation this is, so the place it was left at comes back with it; none keeps no place. */
   scrollKey?: string | null;
   /** The message a find's hit is in, kept drawn and lit while the find shows it. */
@@ -598,7 +666,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   const litId = lit?.id ?? null;
   const shownId = found?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
-  const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom);
+  const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom, pages, found?.at ?? null);
   // A fold of a run, a letter or a background end the conversation no longer holds (its page let go) is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
@@ -658,7 +726,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   return (
     <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""}>
-      <div ref={box} onScroll={scroller.onScroll} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-md [overflow-anchor:none]">
+      <div ref={box} onScroll={scroller.onScroll} onWheel={scroller.onWheel} onKeyDown={scroller.onKeyDown} onPointerDown={scroller.onPointerDown} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-md [overflow-anchor:none]">
         {listed ? (
           // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
           // A wide panel reads in a centered column of the editor's measure (mockup v3 section 6); a narrow one fills.
@@ -694,7 +762,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
       </div>
       {onLatest ? (
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-center pb-xs">
-          <Button variant="outline" size="sm" className="rounded-full shadow-overlay" onClick={onLatest} data-thread-latest="true">
+          <Button variant="outline" size="sm" className="rounded-full shadow-overlay" onClick={() => { scroller.toEnd(); onLatest(); }} data-thread-latest="true">
             <ArrowDownIcon aria-hidden="true" />
             {t("shell.conversationLatest")}
           </Button>

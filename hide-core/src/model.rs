@@ -12676,18 +12676,10 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "session_thread_pane", &thread_panes);
         checked.insert("session_thread_pane");
-        let thread_older = [
-            ThreadOlder::Idle,
-            ThreadOlder::Loading,
-            ThreadOlder::Capacity,
-            ThreadOlder::Failed,
-        ];
+        let thread_older = [ThreadOlder::Idle, ThreadOlder::Loading, ThreadOlder::Failed];
         for variant in thread_older {
             match variant {
-                ThreadOlder::Idle
-                | ThreadOlder::Loading
-                | ThreadOlder::Capacity
-                | ThreadOlder::Failed => {}
+                ThreadOlder::Idle | ThreadOlder::Loading | ThreadOlder::Failed => {}
             }
         }
         assert_wire(&contract, "session_thread_older", &thread_older);

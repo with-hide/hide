@@ -4146,7 +4146,7 @@ export type SessionThreadFailure = "no_record" | "refused";
 /** Whether the pane still runs the thread's session (`session_thread_pane`); input goes only to `same`. */
 export type SessionThreadPane = "same" | "changed" | "gone";
 /** The read of the page before the oldest (`session_thread_older`). */
-export type SessionThreadOlder = "idle" | "loading" | "capacity" | "failed";
+export type SessionThreadOlder = "idle" | "loading" | "failed";
 /** What became of the input box's words (`session_thread_input_state`): `queued` took them into the pane's waiting line; `reason` is a refusal's code. */
 export type SessionThreadInput = { request_id: string; state: "sending" | "sent" | "queued" | "refused"; reason?: string };
 /** Why a waiting line did not go (`input_queue_failure`, PRD desk-queue B23, B24). */
