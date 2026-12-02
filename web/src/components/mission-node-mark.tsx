@@ -32,8 +32,10 @@ export function MissionNodeMark({ look, label, pace = null, failed = false, hint
   return hint ? <Hint label={label}>{mark}</Hint> : mark;
 }
 
-/** The dot, the same 8 px in the 12 px slot as an agent's (`StatusMark`). */
-const DOT = 4;
+/** The ring of a node no one has moved, an agent's quiet ring (`StatusMark`), and the dot that reaches its outer edge. */
+const RING = 3.4;
+const RING_STROKE = 1.3;
+const DOT = RING + RING_STROKE / 2;
 
 function Dot({ tone }: { tone: string }) {
   return <circle cx="6" cy="6" r={DOT} className={tone} />;
@@ -41,7 +43,7 @@ function Dot({ tone }: { tone: string }) {
 
 /** The hollow ring of a node no one has moved, its stroke inside the dot's edge as an agent's quiet ring is. */
 function Ring({ tone }: { tone: string }) {
-  return <circle cx="6" cy="6" r={DOT - 0.65} fill="none" strokeWidth="1.3" className={tone} />;
+  return <circle cx="6" cy="6" r={RING} fill="none" strokeWidth={RING_STROKE} className={tone} />;
 }
 
 function Shape({ look }: { look: NodeLook }) {

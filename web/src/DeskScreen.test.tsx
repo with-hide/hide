@@ -291,7 +291,8 @@ describe("Hide Bot's room", () => {
     // The thread open at the right is the selected row, whose fill is the selection's; this one is not open.
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
     expect(row().getAttribute("data-desk-thread-unread")).toBe("asking");
-    expect(dot()?.querySelector("span")?.className).toContain("bg-warning");
+    // A thread that asks wears the operator's turn there, the warning ring around its dot (operator decision 2026-12-02).
+    expect(dot()?.querySelector('circle[fill="none"]')?.getAttribute("class")).toBe("stroke-warning");
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
     expect(row().querySelector("[data-desk-thread-preview]")?.className).toMatch(/text-body text-muted-foreground(?![\s\S]*font-semibold)/);
     expect(drawn(), "a filled ! leads the reply's line").toEqual(["turn", null]);
@@ -300,7 +301,7 @@ describe("Hide Bot's room", () => {
     plain();
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: true } }));
-    expect(dot()?.querySelector("span")?.className).toContain("bg-foreground");
+    expect([...dot()!.querySelectorAll("circle")].map((circle) => circle.getAttribute("class"))).toEqual(["fill-foreground"]);
     expect(drawn(), "unread is never in the mark").toEqual(["quiet", null]);
     plain();
 

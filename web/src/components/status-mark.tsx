@@ -30,8 +30,11 @@ import { Hint } from "./ui/tooltip";
  * (B36). Who started a row (an automation, Hide AI, a bot) stands where its
  * logo stands, never in this mark (`AutomationMark`, `AgentMark`).
  */
-/** Every dot is this radius in the mark's 12-unit box, so it scales with the slot: 8 px in the 12 px slot. */
-const DOT = 4;
+/** The quiet ring kept as it was (sidebar-quiet-mark-indent D-02): its radius and stroke in the mark's 12-unit box. */
+const QUIET = 3.4;
+const QUIET_STROKE = 1.3;
+/** Every dot reaches the quiet ring's outer edge, so every mark is one size, about 8 px in the 12 px slot, and scales with it. */
+const DOT = QUIET + QUIET_STROKE / 2;
 /** The turn's ring: its outer edge on the dot's edge, a 1.5 stroke, and a dot at its centre with a one-unit gap. */
 const TURN_RING = DOT - 0.75;
 const TURN_CORE = 1.5;
@@ -67,7 +70,7 @@ export function StatusMark({ mark, label, read = false, human = false, asks = fa
         </svg>
       ) : mark === "quiet" ? (
         <svg viewBox="0 0 12 12" className="size-full">
-          <circle cx="6" cy="6" r={DOT - 0.65} fill="none" strokeWidth="1.3" className="stroke-muted-foreground opacity-(--opacity-read-status)" />
+          <circle cx="6" cy="6" r={QUIET} fill="none" strokeWidth={QUIET_STROKE} className="stroke-muted-foreground opacity-(--opacity-read-status)" />
         </svg>
       ) : mark === "asleep" ? (
         <MoonIcon className="size-full text-muted-foreground" />
