@@ -917,6 +917,18 @@ pub fn admit(mode: Mode, need: Need) -> Result<(), &'static str> {
     }
 }
 
+/// Whether a Hide Bot seat's process runs a command that needs `need`: the
+/// whole Hide as [`admit`] gives it, and a spawn under a parent besides,
+/// since the parent is the thread that asks, the seat the ledger, the
+/// letters and the asks of its sessions read (PRD Hide Bot 2 D-33). A
+/// parent the thread is not is refused by the ledger, as for any caller.
+pub fn admit_seat(need: Need) -> Result<(), &'static str> {
+    match need {
+        Need::Parent => Ok(()),
+        need => admit(Mode::All, need),
+    }
+}
+
 /// What a delivery command needs: listing, showing, spawning and ending
 /// agents and the bot's letters and watches reach work, a spawn
 /// under a parent never runs, and what names the caller's own pane

@@ -100,21 +100,17 @@ pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
     // spawns are then filtered by a parent in that short list, so a publish
     // with no Hide AI start costs one pass over the agents and one over the spawns.
     // Desk's sessions are the operator's own work, which Desk starts on the
-    // operator's word, not Hide AI's (PRD Desk 1차); an external tool's are
+    // operator's word, not Hide AI's (PRD Desk 1차), whether by its shared
+    // identity or a thread's (PRD Hide Bot 2 D-33); an external tool's are
     // that tool's (PRD hide-external-control D-09), kept apart; what an
     // agent of another core started is this machine's operator's (PRD
     // device-connect-iroh D-59, D-72).
-    let desk = format!(
-        "{}{}",
-        crate::delivery::HIDE_PREFIX,
-        crate::delivery::HIDE_DESK_ROLE
-    );
     let origins: Vec<(&str, Option<(&str, &str)>)> = ledger
         .agents
         .iter()
         .filter(|agent| {
             agent.actor.hide_owned()
-                && agent.actor.pane_id != desk
+                && !agent.actor.desk_owned()
                 && agent.actor.core_address().is_none()
         })
         .map(|agent| {
@@ -431,6 +427,54 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(hide_started(&ledger), HideStarted::default());
+    }
+
+    /// PRD Hide Bot 2 D-33, B33: a session a thread started is the thread's
+    /// child, with the thread's registration for its parent, and neither it
+    /// nor a Conductor the thread handed off is Hide AI's work.
+    #[test]
+    fn a_session_a_desk_thread_started_is_its_child_and_not_hide_ai_work() {
+        let mut ledger = Ledger::default();
+        let thread = Actor::desk_thread(7, NODE);
+        let origin = register(&mut ledger, &thread);
+        spawn(
+            &mut ledger,
+            &thread,
+            &origin,
+            true,
+            None,
+            "bot/fix",
+            here("w1:p1"),
+        )
+        .unwrap();
+        spawn(
+            &mut ledger,
+            &thread,
+            &origin,
+            false,
+            None,
+            "bot/mission",
+            here("w2:p1"),
+        )
+        .unwrap();
+        assert_eq!(hide_started(&ledger), HideStarted::default());
+        let parent = |name: &str| {
+            ledger
+                .agents
+                .iter()
+                .find(|record| record.name.as_deref() == Some(name))
+                .map(|record| (record.parent.clone(), record.origin.clone()))
+        };
+        assert_eq!(
+            parent("child-bot/fix"),
+            Some((Some(origin.clone()), None)),
+            "an ordinary session answers to the thread"
+        );
+        assert_eq!(
+            parent("child-bot/mission"),
+            Some((None, Some(origin))),
+            "a Conductor is a root the thread only started"
+        );
     }
 
     #[test]

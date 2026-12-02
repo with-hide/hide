@@ -1773,6 +1773,12 @@ fn current(
                             // takes this caller's letter.
                             matches!(command, Command::Send { .. })
                                 && guard.core_recipient_current(actor, &target.actor, command)
+                        } else if let Some(thread) = target.actor.desk_thread_number() {
+                            // A Hide Bot thread takes letters while it is
+                            // one this machine keeps (D-33): it has no pane
+                            // to observe, so the thread is the identity.
+                            matches!(command, Command::Send { .. })
+                                && guard.desk_thread_recipient_current(thread, &target.actor)
                         } else if target.actor.code_owned() {
                             false
                         } else if matches!(command, Command::Send { .. }) {

@@ -762,8 +762,10 @@ impl Runtime {
     /// with: on this machine alone, and only while a seat's process holds
     /// that grant with its session open, so the identity of a process that
     /// ended, or whose seat closed or went to another thread, is refused
-    /// (D-06). Every seat acts as Hide Bot's one owner on the ledger
-    /// (`hide:desk`), so what Hide Bot started is counted where it was.
+    /// (D-06). A seat acts as the identity of the thread sitting in it
+    /// (`Actor::desk_thread`, PRD Hide Bot 2 D-33), the one parent seat of
+    /// the sessions that thread starts and the one recipient of their
+    /// letters, whatever seat or program it runs in next.
     pub(crate) fn desk_authority(
         &self,
         device: &str,
@@ -772,9 +774,10 @@ impl Runtime {
         if self.node != device || !self.desk_grant_live(grant) {
             return Err("desk_not_running".into());
         }
+        let thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
         Ok((
             crate::desk::desk_context(self.node.as_str()),
-            crate::delivery::Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str()),
+            crate::delivery::Actor::desk_thread(thread, self.node.as_str()),
         ))
     }
 

@@ -1623,11 +1623,11 @@ mod tests {
             assert_eq!(runtime.desk_grant_thread(c_grant), Some(c));
         }
 
-        /// B29, D-06: `hide:desk:<grant>` acts for the thread in the seat
-        /// whose process holds the grant, as Hide Bot's one owner on the
-        /// ledger, and is refused once another thread took the seat, once
-        /// the process ended, and after Hide Bot off; a grant is never
-        /// handed out again.
+        /// B29, D-06, PRD Hide Bot 2 D-33: `hide:desk:<grant>` acts as the
+        /// thread in the seat whose process holds the grant, the parent seat
+        /// of what that thread starts, and is refused once another thread
+        /// took the seat, once the process ended, and after Hide Bot off; a
+        /// grant is never handed out again.
         #[test]
         fn a_seat_s_identity_holds_only_while_its_process_is_open_for_its_thread() {
             let root = tempfile::tempdir().unwrap();
@@ -1635,11 +1635,14 @@ mod tests {
             let node = runtime.node.as_str().to_owned();
             let desk = Actor::hide(HIDE_DESK_ROLE, &node);
             // A command checked again where it applies holds only while its
-            // seat holds it too.
-            let refused = |runtime: &Runtime, grant: u64| {
+            // seat holds it too, as the thread sitting in it.
+            let refused = |runtime: &Runtime, grant: u64, thread: u64| {
                 runtime.desk_authority(&node, grant).err().as_deref() == Some("desk_not_running")
                     && runtime.desk_caller_thread(&desk_caller_id(grant)).is_none()
-                    && !runtime.code_owned_authority_current(&desk_caller_id(grant), &desk)
+                    && !runtime.code_owned_authority_current(
+                        &desk_caller_id(grant),
+                        &Actor::desk_thread(thread, &node),
+                    )
             };
             let seats = answering(&mut runtime, &received, &["a"]);
             let (a, seat, a_grant, a_tag) = seats[0];
@@ -1648,28 +1651,35 @@ mod tests {
                 Some(a)
             );
             let (_, actor) = runtime.desk_authority(&node, a_grant).expect("a's process");
-            assert_eq!(actor, Actor::hide(HIDE_DESK_ROLE, &node));
+            assert_eq!(actor, Actor::desk_thread(a, &node));
             assert_eq!(
-                actor.pane_id, "hide:desk",
-                "the ledger counts under hide:desk"
+                actor.pane_id,
+                format!("hide:thread:{a}"),
+                "the ledger counts under the thread"
             );
+            assert!(actor.desk_owned());
             assert!(runtime.desk_authority("another-device", a_grant).is_err());
-            assert!(runtime.code_owned_authority_current(&desk_caller_id(a_grant), &desk));
+            assert!(runtime.code_owned_authority_current(&desk_caller_id(a_grant), &actor));
+            // Neither Hide Bot's shared identity nor another of Hide's own
+            // is the seat's.
+            assert!(!runtime.code_owned_authority_current(&desk_caller_id(a_grant), &desk));
             assert!(!runtime.code_owned_authority_current(
                 &desk_caller_id(a_grant),
                 &Actor::hide(crate::delivery::HIDE_MEMORY_ROLE, &node)
             ));
             // The core's own start of a spawn Hide Bot's queue held acts as
-            // `hide:desk` itself, with no seat.
+            // the thread's identity itself, with no seat, and as `hide:desk`
+            // for one from before threads were parents.
+            assert!(runtime.code_owned_authority_current(&actor.pane_id, &actor));
             assert!(runtime.code_owned_authority_current("hide:desk", &desk));
-            assert!(refused(&runtime, a_grant + 1_000));
+            assert!(refused(&runtime, a_grant + 1_000, a));
 
             // Another thread takes the seat.
             done(&mut runtime, seat, a_tag);
             let b = post(&mut runtime, "b");
             let send = sends(&received).pop().expect("b went").1;
             assert!(
-                refused(&runtime, a_grant),
+                refused(&runtime, a_grant, a),
                 "a's grant after b took the seat"
             );
             let b_grant = opened_in(&mut runtime, seat, AdapterId::CLAUDE);
@@ -1693,7 +1703,7 @@ mod tests {
                 },
             );
             assert!(
-                refused(&runtime, b_grant),
+                refused(&runtime, b_grant, b),
                 "b's grant after its process ended"
             );
 
@@ -1702,9 +1712,9 @@ mod tests {
             let again = opened_in(&mut runtime, seat, AdapterId::CLAUDE);
             assert_eq!(runtime.desk_caller_thread(&desk_caller_id(again)), Some(b));
             assert!(runtime.set_desk_enabled(false));
-            assert!(refused(&runtime, again), "after Hide Bot off");
+            assert!(refused(&runtime, again, b), "after Hide Bot off");
             assert!(runtime.set_desk_enabled(true));
-            assert!(refused(&runtime, again), "after Hide Bot on again");
+            assert!(refused(&runtime, again, b), "after Hide Bot on again");
         }
 
         /// B29: two seats open at once, each process's spawn is its own

@@ -2230,15 +2230,23 @@ fn admit_command(
     cap: &crate::pane_auth::Capability,
     command: &ScopedRequest,
 ) -> Result<(), (String, &'static str)> {
-    match cap.reach() {
-        Some(mode) => hide_core::access::admit(mode, command.access_need()).map_err(|reason| {
-            (
-                reason.to_owned(),
-                crate::pane_auth::refusal_next_action(reason),
-            )
-        }),
-        None => Ok(()),
-    }
+    let need = command.access_need();
+    // A seat's thread is the parent of the sessions it starts, so a spawn
+    // under a parent is the one need Desk's mode adds to the whole Hide's.
+    let admitted = if cap.is_desk() {
+        hide_core::access::admit_seat(need)
+    } else {
+        match cap.reach() {
+            Some(mode) => hide_core::access::admit(mode, need),
+            None => Ok(()),
+        }
+    };
+    admitted.map_err(|reason| {
+        (
+            reason.to_owned(),
+            crate::pane_auth::refusal_next_action(reason),
+        )
+    })
 }
 
 /// A pane capability can submit only Workspace commands. It never receives a

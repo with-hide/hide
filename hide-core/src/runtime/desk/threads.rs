@@ -16,6 +16,7 @@ use super::jobs::CardIndex;
 use super::seat::SeatOrder;
 use super::seats::{Close, Seat};
 use super::worker::Order;
+use crate::delivery::Actor;
 use crate::desk::NamedSession;
 use crate::desk::thread_store::{
     MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadSpawned, ThreadStore, ThreadsMigrated,
@@ -1222,6 +1223,17 @@ impl Runtime {
             return None;
         };
         self.desk_grant_thread(grant)
+    }
+
+    /// Whether thread `thread` is one this machine keeps.
+    pub(in crate::runtime) fn desk_thread_exists(&self, thread: u64) -> bool {
+        self.desk.threads.line(thread).is_some()
+    }
+
+    /// Whether `actor` is thread `thread`'s identity on this machine, a
+    /// recipient a letter may be sent to (D-33).
+    pub(crate) fn desk_thread_recipient_current(&self, thread: u64, actor: &Actor) -> bool {
+        *actor == Actor::desk_thread(thread, self.node.as_str()) && self.desk_thread_exists(thread)
     }
 
     /// The thread sitting in the seat whose open process holds `grant`.
