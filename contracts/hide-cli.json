@@ -9049,6 +9049,7 @@
                 "mission_operator_merge_invalid",
                 "mission_preset_invalid",
                 "mission_gate_node_started",
+                "mission_gate_after_invalid",
                 "mission_device_node_refused",
                 "mission_profile_unknown"
             ],
@@ -12618,7 +12619,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:97b8a4a50518dcb633ede09a73245acbcd20334ae3d746fc6dacaf1a232aa07d",
+    "digest": "sha256:5cf5397b0c494a8d8782f297edfa82bb076163a6a84609e6bfcdf91edb90bc15",
     "envelopes": {
         "access": {
             "answer": "value",

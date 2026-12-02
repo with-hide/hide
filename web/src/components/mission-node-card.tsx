@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { KeyRoundIcon } from "lucide-react";
+import { CheckIcon, KeyRoundIcon, UserRoundIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -36,7 +36,7 @@ export type NodeCardFacts = {
   yours: boolean;
   pace: NodePace | null;
   failed: boolean;
-  gate: Pick<MissionGate, "state" | "look"> | null;
+  gate: Pick<MissionGate, "state" | "look" | "pin"> | null;
   mergeDue: boolean;
   run: NodeCardRun | null;
   /** `n분째` while it runs, `n 걸림` once it ended, `멈춘 지 n분` while stopped. */
@@ -127,7 +127,7 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
       {reason ? <span className="truncate text-caption text-muted-foreground" title={reason} data-node-reason="true">{reason}</span> : null}
       {steps ? (
         <span className="flex min-w-0 flex-col gap-xxs" data-node-steps={steps.source}>
-          <StepCells tones={steps.tones} pace={pace} className="flex-none" />
+          <StepCells tones={steps.tones} pace={pace} pin={gate} className="flex-none" />
           {steps.now && node.status === "working" ? (
             <StepNow now={steps.now} pace={pace} className="min-w-0 truncate text-caption" data-node-steps-now={pace === "stopped" ? "stopped" : "true"} />
           ) : null}
@@ -151,10 +151,30 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
   );
 }
 
-/** A node's steps as one bar of cells, on its card and in its hover. */
-export function StepCells({ tones, pace, className }: { tones: readonly StepTone[]; pace: NodePace | null; className?: string }) {
-  return <ProgressCells tones={pacedSteps(tones, pace)} fill={STEP_FILL} size="head" className={cn("h-(--size-mission-step-h)", className)} />;
+/**
+ * A node's steps as one bar of cells, on its card and in its hover, with its gate's 👤 pin between the cells where the core put
+ * it (`MissionGate.pin`): in the hold colour, faint while ahead and full once it is the operator's turn, and a check in the done
+ * colour once passed. The bar leaves room above and below for the pin.
+ */
+export function StepCells({ tones, pace, pin, className }: { tones: readonly StepTone[]; pace: NodePace | null; pin?: Pick<MissionGate, "state" | "pin"> | null; className?: string }) {
+  const at = pin?.pin;
+  const mark = pin && at != null ? {
+    at,
+    node: (
+      <span className={cn("flex w-(--size-icon-sm) shrink-0 items-center justify-center self-center", PIN_TONE[pin.state])} data-step-pin={pin.state}>
+        {pin.state === "passed" ? <CheckIcon className="size-(--size-icon-sm) shrink-0" /> : <UserRoundIcon className="size-(--size-icon-sm) shrink-0" />}
+      </span>
+    ),
+  } : null;
+  return <ProgressCells tones={pacedSteps(tones, pace)} fill={STEP_FILL} size="head" mark={mark} className={cn("h-(--size-mission-step-h)", mark && "my-xs", className)} />;
 }
+
+/** A gate pin's colour by where its gate stands. */
+const PIN_TONE: Record<MissionGate["state"], string> = {
+  ahead: "text-mission-hold/50",
+  open: "text-mission-hold",
+  passed: "text-mission-done",
+};
 
 /** The step being worked, or the one its worker stopped at. */
 export function StepNow({ now, pace, className, ...props }: { now: string; pace: NodePace | null } & ComponentProps<"span">) {
@@ -197,9 +217,10 @@ export function TurnTag({ tag, long }: { tag: string; long: boolean }) {
   );
 }
 
-/** A card's gate in words for its accessible name: `볼 곳 · <what>`, then passed, the operator's turn and a long wait. */
-export function gateWords(gate: Pick<MissionGate, "state" | "look">, long: boolean, t: TFunction<"translation">): string {
-  return `${t("mission.gate.title")} · ${gate.look}${gate.state === "passed" ? ` · ${t("mission.gate.passed")}` : gate.state === "open" ? ` · ${t("agents.mark.turn")}` : ""}${long ? ` · ${t("mission.gate.long")}` : ""}`;
+/** A card's gate in words for its accessible name: `볼 곳 · <what>`, where its pin stands on the steps bar, then passed, the operator's turn and a long wait. */
+export function gateWords(gate: Pick<MissionGate, "state" | "look" | "pin">, long: boolean, t: TFunction<"translation">): string {
+  const place = gate.pin == null ? "" : ` · ${gate.pin === 0 ? t("mission.gate.pin.start") : t("mission.gate.pin.after", { count: gate.pin })}`;
+  return `${t("mission.gate.title")} · ${gate.look}${place}${gate.state === "passed" ? ` · ${t("mission.gate.passed")}` : gate.state === "open" ? ` · ${t("agents.mark.turn")}` : ""}${long ? ` · ${t("mission.gate.long")}` : ""}`;
 }
 
 /**

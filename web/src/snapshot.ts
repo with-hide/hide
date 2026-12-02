@@ -1648,6 +1648,8 @@ export type MissionGate = {
   long_wait_at_unix_ms: number | null;
   via: MissionGateVia | null;
   said: string | null;
+  /** How many cells of the node's steps bar stand before its 👤 pin, decided by the core for the desktop and the phone (`gate_pin`); absent with no bar and from a core before it, which draws no pin. */
+  pin?: number;
 };
 
 /** A waiting node's pull request or branch (`external`), the shape the branch line reads. */

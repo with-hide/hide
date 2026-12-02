@@ -2303,7 +2303,9 @@ mod tests {
 
     /// The core's side of `contracts/fixtures/mission-card.json`: each step's
     /// worker row and steps bar are what the desktop's card decides for the
-    /// same node (`web/src/missionCard.test.ts` reads the same cases).
+    /// same node, and its gate's pin stands where the core's `gate_pin` puts
+    /// it on that bar and reaches the phone as it is
+    /// (`web/src/missionCard.test.ts` reads the same cases).
     #[test]
     fn a_steps_card_facts_are_the_ones_the_desktop_decides() {
         let table: Value = serde_json::from_str(include_str!(
@@ -2315,6 +2317,28 @@ mod tests {
             if extra.get("worker").is_none() {
                 extra["worker"] = Value::Null;
             }
+            if let Some(gate) = case.get("gate") {
+                let plan: Vec<PlanStepIn> = extra
+                    .get("plan")
+                    .map(|plan| serde_json::from_value(plan["steps"].clone()).unwrap())
+                    .unwrap_or_default();
+                let conductor = extra
+                    .get("steps")
+                    .map_or(0, |steps| steps.as_array().unwrap().len());
+                let when: crate::missions::GateWhen =
+                    serde_json::from_value(gate["when"].clone()).unwrap();
+                let after = gate
+                    .get("after")
+                    .map(|after| u32::try_from(after.as_u64().unwrap()).unwrap());
+                let bar = crate::runtime::mission_gates::bar_steps(
+                    &plan,
+                    |step| step.status == "dropped",
+                    conductor,
+                );
+                let pin = crate::runtime::mission_gates::gate_pin(when, after, &bar);
+                assert_eq!(pin.map(u64::from), case["pin"].as_u64(), "{}", case["name"]);
+                extra["gate"] = json!({"state": "ahead", "look": "the card", "pin": pin});
+            }
             let mut rest = rest(
                 vec![mission("m1", 10, "running", vec![node("a", extra)])],
                 json!({"status": {"remote": [], "background_ai": table["background_ai"]}}),
@@ -2324,9 +2348,14 @@ mod tests {
             assert_eq!(
                 (
                     serde_json::to_value(&sent.run).unwrap(),
-                    serde_json::to_value(&sent.step_bar).unwrap()
+                    serde_json::to_value(&sent.step_bar).unwrap(),
+                    sent.gate.and_then(|gate| gate.pin).map(u64::from),
                 ),
-                (case["run"].clone(), case["step_bar"].clone()),
+                (
+                    case["run"].clone(),
+                    case["step_bar"].clone(),
+                    case["pin"].as_u64()
+                ),
                 "{}",
                 case["name"]
             );

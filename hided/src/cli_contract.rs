@@ -2325,6 +2325,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_operator_merge_invalid",
             "mission_preset_invalid",
             "mission_gate_node_started",
+            "mission_gate_after_invalid",
             "mission_machine_node_refused",
             "mission_profile_unknown",
         ],

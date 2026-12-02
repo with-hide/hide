@@ -1,6 +1,6 @@
 // The desktop's side of `contracts/fixtures/mission-card.json`: a step's worker row and steps bar as the desktop's card decides
 // them, which the core's phone frame must send the same (its test reads the same cases), so the two screens never name a worker
-// or draw a bar differently.
+// or draw a bar differently; a gate's pin is the core's, and the desktop draws it between the cells of the bar it draws.
 import { describe, expect, it } from "vitest";
 import table from "../../contracts/fixtures/mission-card.json";
 import { nodeRun } from "./missionParts";
@@ -25,6 +25,12 @@ describe("a step's card facts, as the core sends them to the phone", () => {
       const steps = nodeSteps(step);
       const now = steps?.now && step.status === "working" ? steps.now : null;
       expect(steps ? { source: steps.source, tones: steps.steps.map((cell) => cell.tone), ...(now ? { now } : {}) } : null).toEqual(one.step_bar);
+      if ("pin" in one) {
+        // The core puts the pin between two cells of the bar the desktop draws, or at either end of it.
+        expect(steps).not.toBeNull();
+        expect(one.pin).toBeGreaterThanOrEqual(0);
+        expect(one.pin).toBeLessThanOrEqual(steps!.steps.length);
+      }
     });
   }
 });
