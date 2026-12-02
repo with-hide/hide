@@ -253,8 +253,9 @@ export type ComposerTray = {
   clear: () => void;
 };
 
-/** A kept tray's files and read bytes, by its key. */
-type KeptTray = { files: TrayFile[]; bytes: Map<string, { bytes: Uint8Array; type: string }> };
+type TrayBytes = Map<string, { bytes: Uint8Array; type: string }>;
+/** A kept tray's files and read bytes, by its key, with the device its pane is on (null for this machine's, or not known yet). */
+type KeptTray = { files: TrayFile[]; bytes: TrayBytes; device: string | null };
 
 /**
  * The trays of the boxes that outlive their panel, by key: Desk's own box (`DESK_TRAY`), each of Hide Bot's thread
@@ -277,52 +278,54 @@ const NO_FILES: TrayFile[] = [];
 export const DESK_TRAY = "desk";
 
 /**
- * The tray key of a session's box beside Desk, from its pane and the device the pane is on (null for this machine's),
- * so a tray goes with its pane by the rule the pane's words do (`sessionPaneLeft`).
+ * The tray key of a session's box beside Desk: its pane, which is unique across devices as the pane's words are
+ * (`sessionDrafts.ts`); the device is the tray's own note, so a pane whose device is not resolved for a moment (it
+ * reconnects) keeps one tray.
  */
-export const sessionTrayKey = (device: string | null, pane: string) => `${SESSION_TRAYS}${JSON.stringify([device, pane])}`;
+export const sessionTrayKey = (pane: string) => `${SESSION_TRAYS}${pane}`;
 const SESSION_TRAYS = "session:";
 
-/** The pane and device a session tray's key names, none for any other tray. */
-export function sessionTrayOf(key: string): { pane: string; device: string | null } | null {
-  if (!key.startsWith(SESSION_TRAYS)) return null;
-  const [device, pane] = JSON.parse(key.slice(SESSION_TRAYS.length)) as [string | null, string];
-  return { pane, device };
-}
+/** The pane a session tray's key names, none for any other tray. */
+export const sessionTrayPane = (key: string) => (key.startsWith(SESSION_TRAYS) ? key.slice(SESSION_TRAYS.length) : null);
 
-function releaseTrayFile(tray: KeptTray, file: TrayFile) {
-  tray.bytes.delete(file.id);
+/** Keys of the boxes standing now, by how many: what a box shows is never let go for the cap. */
+const shown = new Map<string, number>();
+
+function releaseFile(bytes: TrayBytes | undefined, file: TrayFile) {
+  bytes?.delete(file.id);
   if (file.preview) URL.revokeObjectURL(file.preview);
 }
 
 function keepTray(key: string, tray: KeptTray) {
   keptTrays.delete(key);
   keptTrays.set(key, tray);
-  while (keptTrays.size > TRAYS_KEPT) {
-    const [oldest, gone] = keptTrays.entries().next().value!;
+  for (const [oldest, gone] of keptTrays) {
+    if (keptTrays.size <= TRAYS_KEPT) break;
+    if (shown.has(oldest)) continue;
     keptTrays.delete(oldest);
-    gone.files.forEach((file) => releaseTrayFile(gone, file));
+    gone.files.forEach((file) => releaseFile(gone.bytes, file));
   }
 }
 
 /** A send was taken: its files leave the tray `key`, a box that shows it included. */
 export function dropTrayFiles(key: string, ids: readonly string[]): void {
   const tray = keptTrays.get(key);
-  if (!tray) return;
+  const gone = tray?.files.filter((file) => ids.includes(file.id));
+  if (!tray || !gone?.length) return;
+  gone.forEach((file) => releaseFile(tray.bytes, file));
   const files = tray.files.filter((file) => !ids.includes(file.id));
-  tray.files.filter((file) => ids.includes(file.id)).forEach((file) => releaseTrayFile(tray, file));
-  if (files.length > 0) keepTray(key, { ...tray, files });
+  if (files.length > 0) keptTrays.set(key, { ...tray, files });
   else keptTrays.delete(key);
   keptChanged();
 }
 
-/** The trays `gone` names let go, with their files' thumbnails. */
-export function letGoTrays(gone: (key: string) => boolean): void {
+/** The trays `gone` names let go, with their files' thumbnails; it is given each tray's key and device. */
+export function letGoTrays(gone: (key: string, device: string | null) => boolean): void {
   let any = false;
   for (const [key, tray] of keptTrays) {
-    if (!gone(key)) continue;
+    if (!gone(key, tray.device)) continue;
     keptTrays.delete(key);
-    tray.files.forEach((file) => releaseTrayFile(tray, file));
+    tray.files.forEach((file) => releaseFile(tray.bytes, file));
     any = true;
   }
   if (any) keptChanged();
@@ -336,15 +339,16 @@ export function letGoTrays(gone: (key: string) => boolean): void {
  * under that key (`keptTrays`), and a file still reading when the box goes
  * finishes into it.
  */
-export function useComposerTray(keep: string | null = null): ComposerTray {
-  const kept = keep === null ? null : (keptTrays.get(keep) ?? { files: [], bytes: new Map() });
+export function useComposerTray(keep: string | null = null, device: string | null = null): ComposerTray {
   // A kept tray is read from `keptTrays`, so what leaves it without this box (a send's answer, a pane that left) leaves the box too.
   const stored = useSyncExternalStore(subscribeKept, () => (keep === null ? NO_FILES : (keptTrays.get(keep)?.files ?? NO_FILES)));
   const [own, setOwn] = useState<TrayFile[]>(NO_FILES);
   const files = keep === null ? own : stored;
-  const bytes = useRef(kept?.bytes ?? new Map<string, { bytes: Uint8Array; type: string }>());
+  // An unkept tray's files and bytes are this box's; a kept one's are `keptTrays`', which every change goes through.
+  const ownBytes = useRef<TrayBytes>(new Map());
   const ownNow = useRef(own);
   ownNow.current = own;
+  const bytesOf = () => (keep === null ? ownBytes.current : keptTrays.get(keep)?.bytes);
   // The files now, which a drop before the next render and a read that outlives the box both ask.
   const current = () => (keep === null ? ownNow.current : (keptTrays.get(keep)?.files ?? NO_FILES));
   const setFiles = (change: (current: TrayFile[]) => TrayFile[]) => {
@@ -355,17 +359,28 @@ export function useComposerTray(keep: string | null = null): ComposerTray {
       return;
     }
     // An emptied tray is let go, so it never pushes out one that still holds files.
-    if (next.length > 0) keepTray(keep, { files: next, bytes: bytes.current });
+    const tray = keptTrays.get(keep);
+    if (next.length > 0) keepTray(keep, { files: next, bytes: tray?.bytes ?? new Map(), device: device ?? tray?.device ?? null });
     else keptTrays.delete(keep);
     keptChanged();
   };
-  const release = (file: TrayFile) => {
-    bytes.current.delete(file.id);
-    if (file.preview) URL.revokeObjectURL(file.preview);
-  };
+  const release = (file: TrayFile) => releaseFile(bytesOf(), file);
+  useEffect(() => {
+    if (keep === null) return;
+    shown.set(keep, (shown.get(keep) ?? 0) + 1);
+    return () => void (shown.get(keep) === 1 ? shown.delete(keep) : shown.set(keep, shown.get(keep)! - 1));
+  }, [keep]);
+  // A device the pane's machine is resolved to later replaces the note, never a known one with none.
+  useEffect(() => {
+    const tray = keep === null ? undefined : keptTrays.get(keep);
+    if (tray && device !== null && tray.device !== device) tray.device = device;
+  }, [keep, device]);
   useEffect(() => () => {
-    if (keep === null) ownNow.current.forEach(release);
-    // The key is fixed for a box's life: a box of another thread is another mount.
+    // An unkept tray goes with its box, and a read of it stops.
+    if (keep === null) {
+      ownNow.current.forEach((file) => releaseFile(ownBytes.current, file));
+      ownNow.current = NO_FILES;
+    }
   }, []);
   const update = (id: string, change: Partial<TrayFile>) => setFiles((now) => now.map((file) => (file.id === id ? { ...file, ...change } : file)));
   const read = async (id: string, file: File) => {
@@ -386,7 +401,7 @@ export function useComposerTray(keep: string | null = null): ComposerTray {
       }
     } catch {
       // It stays, red, holding the send until the operator takes it out, so no file goes missing from a message unseen.
-      update(id, { state: "unreadable" });
+      if (current().some((one) => one.id === id)) update(id, { state: "unreadable" });
       return;
     }
     if (!current().some((one) => one.id === id)) return;
@@ -396,7 +411,7 @@ export function useComposerTray(keep: string | null = null): ComposerTray {
       whole.set(part, at);
       at += part.byteLength;
     }
-    bytes.current.set(id, { bytes: whole, type: file.type });
+    bytesOf()!.set(id, { bytes: whole, type: file.type });
     update(id, { state: "ready", read: total });
   };
   return {
@@ -416,7 +431,7 @@ export function useComposerTray(keep: string | null = null): ComposerTray {
       const ready = traySendable(current());
       if (!ready) return null;
       return ready.map((file) => {
-        const read = bytes.current.get(file.id)!;
+        const read = bytesOf()!.get(file.id)!;
         return { id: file.id, name: safeName(file.name), bytes: read.bytes, type: read.type, image: file.preview ? new Blob([read.bytes as BlobPart], { type: read.type }) : null };
       });
     },

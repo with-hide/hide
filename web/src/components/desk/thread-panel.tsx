@@ -106,7 +106,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const box = useRef<HTMLTextAreaElement>(null);
   // The files are the pane's too, kept as the words are (`keptTrays`): they stay while the operator is at the terminal
   // or another session, and a send's answer takes them out wherever the panel is (`sessionDraftSends.ts`).
-  const tray = useComposerTray(paneId ? sessionTrayKey(remoteTargetOfPane(useShellStore.getState().rest, paneId), paneId) : null);
+  const tray = useComposerTray(paneId ? sessionTrayKey(paneId) : null, paneId ? remoteTargetOfPane(useShellStore.getState().rest, paneId) : null);
   // The request a send is waiting on, while this panel stands; its words and files wait beside the pane's draft
   // (`sessionDraftSends.ts`), so a send still unanswered when the panel closed holds the next one too.
   const [sent, setSent] = useState<{ request: string } | null>(null);

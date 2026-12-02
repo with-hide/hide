@@ -8,7 +8,7 @@
 
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { dropTrayFiles, letGoTrays, sessionTrayKey, sessionTrayOf } from "./deskComposer";
+import { dropTrayFiles, letGoTrays, sessionTrayKey, sessionTrayPane } from "./deskComposer";
 import { sessionPaneLeft, uncertainSessionSends } from "./sessionDrafts";
 import type { SessionThreadSection } from "./snapshot";
 
@@ -20,7 +20,7 @@ function settle(request: string, taken: boolean): void {
   const ui = useUiStore.getState();
   const sent = ui.sessionDrafts.find((draft) => draft.sending?.request === request);
   ui.settleSessionSend(request, taken);
-  if (taken && sent?.sending?.files.length) dropTrayFiles(sessionTrayKey(sent.device, sent.pane), sent.sending.files);
+  if (taken && sent?.sending?.files.length) dropTrayFiles(sessionTrayKey(sent.pane), sent.sending.files);
 }
 
 export function receiveThreadInputResult(input: NonNullable<SessionThreadSection["input"]>): void {
@@ -49,9 +49,9 @@ useShellStore.subscribe((state, previous) => {
   if (state.connection === "live" && (state.agents !== previous.agents || state.rest?.status?.remote !== previous.rest?.status?.remote || state.connection !== previous.connection)) {
     useUiStore.getState().keepSessionDraftsOf(state.agents, state.rest?.status?.remote);
     // The files in a pane's box go with the pane, as its words do, though a box with files and no words has no draft.
-    letGoTrays((key) => {
-      const owner = sessionTrayOf(key);
-      return owner !== null && sessionPaneLeft(owner, state.agents, state.rest?.status?.remote);
+    letGoTrays((key, device) => {
+      const pane = sessionTrayPane(key);
+      return pane !== null && sessionPaneLeft({ pane, device }, state.agents, state.rest?.status?.remote);
     });
   }
 });
