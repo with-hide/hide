@@ -43,7 +43,7 @@ impl Runtime {
                 }
                 Some((expected.clone(), actor))
             }
-            Caller::Desk if desk_may_act => Some(self.desk_authority(device)?),
+            Caller::Desk { grant } if desk_may_act => Some(self.desk_authority(device, grant)?),
             _ => None,
         };
         let desk = desk_authority.is_some();

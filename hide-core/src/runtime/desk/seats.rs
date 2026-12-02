@@ -1,13 +1,51 @@
 //! Hide Bot's seats (ADR 0066, PRD hide-bot-threads D-06..D-09): a seat is
 //! one agent process a thread sits in, and the seat line is the threads
-//! that wait for one. This build runs one seat (`runnable`); the rules that
-//! grant, take and order seats are written for any number, so more seats
-//! change `runnable` and the worker's routing, and no rule here.
+//! that wait for one. The rules that grant, take, close and count seats
+//! live here once, for any cap from 1 to [`DESK_THREADS_CAP_MAX`]; each
+//! seat's process is its runner's (`seat.rs`).
 
 use crate::desk::AdapterId;
-use crate::model::DeskHostState;
+use crate::model::{DESK_THREADS_CAP_MAX, DeskHostState};
 
 use super::{Approval, Refusal, Turn};
+
+/// The memory every seat's process tree may hold together (D-07), over the
+/// cap each holds alone (`hide_desk::host::MAX_RSS_BYTES`).
+///
+/// - Counts: the resident memory of each seat's process tree as its runner
+///   last measured it, at the seat's open, at each turn's end in any seat
+///   and at each new grant, added over the seats with a process.
+/// - Past it: the seat that rested longest among those not busy closes
+///   (`memory_total`), and the next while still past it; its thread keeps
+///   its session and loads it on its next message, and is not stopped.
+/// - None to close: no empty seat is granted, so the threads that want one
+///   wait in the seat line until a seat frees.
+pub(super) const MAX_SEATS_RSS_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// Why a seat closed, as `desk.seat_closed` names it (D-23); a process that
+/// ended on its own is named by its end (`seat::EndCause`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Close {
+    /// A thread waiting in line took the seat that rested longest (D-08).
+    IdleTaken,
+    /// The seats held more memory together than [`MAX_SEATS_RSS_BYTES`].
+    MemoryTotal,
+    /// The cap was lowered below the seats in use (B27).
+    CapLowered,
+    /// Hide Bot was turned off (D-19).
+    LabsOff,
+}
+
+impl Close {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Close::IdleTaken => "idle_taken",
+            Close::MemoryTotal => "memory_total",
+            Close::CapLowered => "cap_lowered",
+            Close::LabsOff => "labs_off",
+        }
+    }
+}
 
 /// What a seat's process is doing, as its worker last said.
 #[derive(Clone, Debug, Default)]
@@ -38,6 +76,12 @@ pub(super) struct Seat {
     /// plain one only when the agent wrote nothing after it and no message
     /// of the operator's waits.
     pub(super) refusal: Option<Refusal>,
+    /// The identity of the process with its session open in the seat
+    /// (`hide:desk:<grant>`), from its open until the seat lets that
+    /// process go; a command under any other grant is refused (D-06).
+    pub(super) grant: Option<u64>,
+    /// The memory its process tree held at its runner's last measure.
+    pub(super) rss_bytes: Option<u64>,
     /// The session that opened new on a command and has not been told
     /// Hide Bot's guide yet, which goes with its first ordinary message
     /// (`hide_desk::Guide`). It joins the thread's line only once that
@@ -52,8 +96,21 @@ impl Seat {
     pub(super) fn busy(&self) -> bool {
         self.turn.is_some() || !self.approvals.is_empty() || self.refusal.is_some()
     }
+
+    /// Lets its process go: the seat holds no session, identity or measure
+    /// until the next process opens in it.
+    pub(super) fn release(&mut self) {
+        self.host = Host {
+            state: Some(DeskHostState::Idle),
+            ..Host::default()
+        };
+        self.grant = None;
+        self.rss_bytes = None;
+        self.untold = None;
+    }
 }
 
+/// Every seat there can be; the cap decides how many hold a thread.
 pub(super) struct Seats {
     seats: Vec<Seat>,
 }
@@ -61,24 +118,14 @@ pub(super) struct Seats {
 impl Default for Seats {
     fn default() -> Self {
         Self {
-            seats: vec![Seat::default()],
+            seats: std::iter::repeat_with(Seat::default)
+                .take(usize::from(DESK_THREADS_CAP_MAX))
+                .collect(),
         }
     }
 }
 
-/// The seats a cap of `threads_cap` runs: one in this build, whatever the
-/// cap, until seats of their own come (node `seats`). The settings refuse a
-/// cap of zero.
-pub(super) fn runnable(threads_cap: u8) -> usize {
-    usize::from(threads_cap).min(1)
-}
-
 impl Seats {
-    /// The seats, holding exactly `runnable(threads_cap)`.
-    pub(super) fn fit(&mut self, threads_cap: u8) {
-        self.seats.resize_with(runnable(threads_cap), Seat::default);
-    }
-
     pub(super) fn iter(&self) -> impl Iterator<Item = (usize, &Seat)> {
         self.seats.iter().enumerate()
     }
@@ -98,20 +145,71 @@ impl Seats {
             .position(|seat| seat.thread == Some(number))
     }
 
-    /// Whether any seat's process has a session open: only then does
-    /// Hide Bot's identity act.
-    pub(super) fn any_open(&self) -> bool {
-        self.seats.iter().any(|seat| seat.host.open)
+    /// The seat whose open process acts as `hide:desk:<grant>`: none once
+    /// that process let its session go, its seat closed or another thread
+    /// took it, so the identity of a seat given up is refused (D-06).
+    pub(super) fn granted(&self, grant: u64) -> Option<usize> {
+        self.seats
+            .iter()
+            .position(|seat| seat.grant == Some(grant) && seat.host.open)
+    }
+
+    /// The seats a thread sits in.
+    pub(super) fn occupied(&self) -> usize {
+        self.seats
+            .iter()
+            .filter(|seat| seat.thread.is_some())
+            .count()
+    }
+
+    /// The seats whose process has a measure.
+    pub(super) fn measured(&self) -> usize {
+        self.seats
+            .iter()
+            .filter(|seat| seat.rss_bytes.is_some())
+            .count()
+    }
+
+    /// The memory every seat's process holds, as last measured.
+    pub(super) fn rss_total(&self) -> u64 {
+        self.seats.iter().filter_map(|seat| seat.rss_bytes).sum()
     }
 
     /// The seat a thread waiting in line takes, when one is free or quiet:
-    /// an empty one first, else the one whose thread rested longest (the
-    /// earliest last answer, then the lowest number), never one that is
-    /// [`Seat::busy`] or holds a thread `keeps` says still needs it (D-08).
-    pub(super) fn free(&self, keeps: impl Fn(u64) -> bool) -> Option<usize> {
-        if let Some(empty) = self.seats.iter().position(|seat| seat.thread.is_none()) {
+    /// an empty one while fewer than `cap` seats hold a thread and the
+    /// seats hold no more memory than [`MAX_SEATS_RSS_BYTES`], else the one
+    /// [`Seats::quietest`] names, which keeps the count (D-07, D-08).
+    pub(super) fn free(&self, cap: u8, keeps: impl Fn(u64) -> bool) -> Option<usize> {
+        if self.occupied() < usize::from(cap)
+            && self.rss_total() <= MAX_SEATS_RSS_BYTES
+            && let Some(empty) = self.seats.iter().position(|seat| seat.thread.is_none())
+        {
             return Some(empty);
         }
+        self.quietest(&keeps)
+    }
+
+    /// The seat to close next, and why: while more seats hold a thread
+    /// than `cap`, or while they hold more memory than
+    /// [`MAX_SEATS_RSS_BYTES`], the one [`Seats::quietest`] names; none when
+    /// every seat is busy, which then closes after its work, since the
+    /// fit is read again after every report (B27, B28).
+    pub(super) fn to_close(&self, cap: u8, keeps: impl Fn(u64) -> bool) -> Option<(usize, Close)> {
+        let why = if self.occupied() > usize::from(cap) {
+            Close::CapLowered
+        } else if self.rss_total() > MAX_SEATS_RSS_BYTES {
+            Close::MemoryTotal
+        } else {
+            return None;
+        };
+        self.quietest(&keeps).map(|seat| (seat, why))
+    }
+
+    /// The seat holding a thread that rested longest (the earliest last
+    /// answer, then the lowest number), never one that is [`Seat::busy`]
+    /// or whose thread `keeps` says still needs it, as one with waiting
+    /// messages does (D-08).
+    fn quietest(&self, keeps: &impl Fn(u64) -> bool) -> Option<usize> {
         self.seats
             .iter()
             .enumerate()
@@ -125,32 +223,111 @@ impl Seats {
 mod tests {
     use super::*;
 
-    #[test]
-    fn one_seat_runs_whatever_the_cap_says() {
-        assert_eq!(runnable(1), 1);
-        assert_eq!(runnable(8), 1);
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    /// Seats 0.. holding `threads`, each `(thread, rested since)`.
+    fn seated(threads: &[(u64, u64)]) -> Seats {
         let mut seats = Seats::default();
-        seats.fit(8);
-        assert_eq!(seats.iter().count(), 1);
+        for (at, (thread, quiet)) in threads.iter().enumerate() {
+            let seat = seats.get_mut(at).unwrap();
+            seat.thread = Some(*thread);
+            seat.quiet_since_ms = *quiet;
+        }
+        seats
+    }
+
+    fn busy(seats: &mut Seats, seat: usize) {
+        seats.get_mut(seat).unwrap().refusal = Some(Refusal {
+            kind: hide_desk::permission::CardKind::Command,
+            command: String::new(),
+            text: None,
+            said: 0,
+            due: false,
+        });
     }
 
     #[test]
-    fn a_waiting_thread_takes_an_empty_seat_then_the_quietest_and_never_a_busy_one() {
-        let mut seats = Seats {
-            seats: vec![Seat::default(), Seat::default(), Seat::default()],
-        };
-        assert_eq!(seats.free(|_| true), Some(0), "an empty seat first");
-        for (at, (thread, quiet)) in [(1, 30), (2, 10), (3, 10)].into_iter().enumerate() {
-            let seat = seats.get_mut(at).unwrap();
-            seat.thread = Some(thread);
-            seat.quiet_since_ms = quiet;
-        }
+    fn a_waiting_thread_takes_an_empty_seat_under_the_cap_then_the_quietest_and_never_a_busy_one() {
+        let seats = seated(&[]);
+        assert_eq!(seats.free(1, |_| true), Some(0), "an empty seat first");
+        let seats = seated(&[(1, 30), (2, 10), (3, 10)]);
         assert_eq!(
-            seats.free(|_| false),
-            Some(1),
-            "the earliest rest, then the lowest seat"
+            seats.free(8, |_| true),
+            Some(3),
+            "under the cap, a new seat"
         );
-        assert_eq!(seats.free(|thread| thread != 1), Some(0));
-        assert_eq!(seats.free(|_| true), None, "a busy seat is never taken");
+        assert_eq!(
+            seats.free(3, |_| false),
+            Some(1),
+            "at the cap, the earliest rest, then the lowest seat"
+        );
+        assert_eq!(seats.free(3, |thread| thread != 1), Some(0));
+        assert_eq!(
+            seats.free(3, |_| true),
+            None,
+            "a seat whose thread has more to send is never taken"
+        );
+        let mut seats = seated(&[(1, 30), (2, 10)]);
+        busy(&mut seats, 1);
+        assert_eq!(
+            seats.free(2, |_| false),
+            Some(0),
+            "a busy seat is never taken"
+        );
+    }
+
+    /// B27: a cap lowered under the seats in use closes the quietest first
+    /// and a busy seat only once its work ended.
+    #[test]
+    fn a_lowered_cap_closes_the_quietest_seat_and_a_busy_one_only_after_its_work() {
+        let mut seats = seated(&[(1, 30), (2, 10), (3, 20)]);
+        busy(&mut seats, 1);
+        assert_eq!(seats.to_close(3, |_| false), None);
+        assert_eq!(seats.to_close(1, |_| false), Some((2, Close::CapLowered)));
+        seats.get_mut(2).unwrap().thread = None;
+        assert_eq!(seats.to_close(1, |_| false), Some((0, Close::CapLowered)));
+        seats.get_mut(0).unwrap().thread = None;
+        assert_eq!(seats.to_close(1, |_| false), None, "the busy seat stays");
+        seats.get_mut(1).unwrap().refusal = None;
+        assert_eq!(seats.to_close(1, |_| false), None, "now within the cap");
+    }
+
+    /// B28: past the memory every seat holds together the quietest quiet
+    /// seat closes, and with none to close no new seat is granted.
+    #[test]
+    fn past_the_memory_total_the_quietest_quiet_seat_closes_and_no_new_seat_is_granted() {
+        let mut seats = seated(&[(1, 30), (2, 10), (3, 20)]);
+        for (seat, gib) in [(0, 3), (1, 3), (2, 2)] {
+            seats.get_mut(seat).unwrap().rss_bytes = Some(gib * GIB);
+        }
+        assert_eq!(seats.rss_total(), 8 * GIB);
+        assert_eq!(
+            seats.to_close(8, |_| false),
+            None,
+            "at the total, nothing closes"
+        );
+        assert_eq!(seats.free(8, |_| true), Some(3));
+        seats.get_mut(2).unwrap().rss_bytes = Some(3 * GIB);
+        assert_eq!(seats.to_close(8, |_| false), Some((1, Close::MemoryTotal)));
+        for seat in 0..3 {
+            busy(&mut seats, seat);
+        }
+        assert_eq!(seats.to_close(8, |_| false), None, "every seat is busy");
+        assert_eq!(seats.free(8, |_| false), None, "the line waits for a seat");
+    }
+
+    /// D-06: a grant names its seat only while its process holds the
+    /// seat's session.
+    #[test]
+    fn a_grant_names_its_seat_only_while_its_process_is_open_there() {
+        let mut seats = seated(&[(1, 0)]);
+        let seat = seats.get_mut(0).unwrap();
+        seat.grant = Some(7);
+        assert_eq!(seats.granted(7), None, "not open yet");
+        seats.get_mut(0).unwrap().host.open = true;
+        assert_eq!(seats.granted(7), Some(0));
+        assert_eq!(seats.granted(8), None);
+        seats.get_mut(0).unwrap().release();
+        assert_eq!(seats.granted(7), None, "a process let go is refused");
     }
 }

@@ -708,7 +708,7 @@ fn desk_ask_on(spawner: &Spawner, intent: &str, machine: &str) -> Result<Value, 
     let command = desk_command(machine, intent);
     let prepared = spawner.runtime.lock().unwrap().prepare_delivery(
         crate::node::TEST_NODE,
-        crate::workspace_control::DESK_CALLER,
+        &crate::runtime::desk::test_desk_caller(),
         &crate::desk::desk_context(crate::node::TEST_NODE),
         None,
         command,

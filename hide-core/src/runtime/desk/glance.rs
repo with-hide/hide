@@ -76,9 +76,10 @@ impl Runtime {
         stored.keep_glance(pane, at_ms) || room
     }
 
-    /// The opener Desk's own agent is recorded as on a View it opened: the
-    /// core's node and Desk's caller name, which no engine terminal is.
-    pub(in crate::runtime) fn desk_opener(&self) -> Opener {
+    /// The opener Hide Bot is recorded as on a View the seat of `thread`
+    /// opened: the core's node and Hide Bot's own place, which no engine
+    /// terminal is, named for that thread's agent.
+    pub(in crate::runtime) fn desk_opener(&self, thread: Option<u64>) -> Opener {
         Opener {
             device_id: self.node.as_str().to_owned(),
             terminal_id: DESK_CALLER.to_owned(),
@@ -87,8 +88,7 @@ impl Runtime {
             resume_path: None,
             // The agent of the thread that opens it, which may not be the
             // box's choice now (D-10, review round 2, O5).
-            provider: self
-                .desk_caller_thread(None)
+            provider: thread
                 .and_then(|thread| self.desk.threads.line(thread))
                 .and_then(|line| line.agent)
                 .or(self.desk.stored.selection.agent)

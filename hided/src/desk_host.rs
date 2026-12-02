@@ -1,8 +1,9 @@
-//! What hided gives Desk's process (PRD Desk 1차): a Workspace capability
-//! that acts as Hide's own `hide:desk` and holds only while that process
-//! runs, and the places it runs from. The core's Desk worker starts and owns
-//! the process (`hide-core/src/runtime/desk.rs`); this side only issues,
-//! binds and ends its identity.
+//! What hided gives each Hide Bot seat's process (PRD Desk 1차, ADR 0066):
+//! a Workspace capability that acts as Hide's own `hide:desk` under the
+//! process's grant (`hide:desk:<grant>`) and holds only while that process
+//! runs, and the places it runs from. The core's seat runner starts and
+//! owns the process (`hide-core/src/runtime/desk/seat.rs`); this side only
+//! issues, binds and ends its identity.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,13 +44,18 @@ impl DeskHost {
 }
 
 impl DeskPlatform for DeskHost {
-    fn issue(&self) -> Result<DeskCredential, String> {
+    fn issue(&self, grant: u64) -> Result<DeskCredential, String> {
         let mut bytes = [0u8; 16];
         getrandom::getrandom(&mut bytes).map_err(|error| error.to_string())?;
         let nonce = hex::encode(bytes);
         let reference = self
             .registry
-            .issue_desk(&nonce, self.port, hide_core::desk::desk_context(&self.node))
+            .issue_desk(
+                grant,
+                &nonce,
+                self.port,
+                hide_core::desk::desk_context(&self.node),
+            )
             .map_err(str::to_owned)?;
         Ok(DeskCredential { reference, nonce })
     }

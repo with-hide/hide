@@ -13,7 +13,9 @@ use serde_json::json;
 
 use super::super::Runtime;
 use super::jobs::CardIndex;
-use super::seats::{Host, Seat};
+use super::seat::SeatOrder;
+use super::seats::{Close, Seat};
+use super::worker::Order;
 use crate::desk::NamedSession;
 use crate::desk::thread_store::{
     MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadSpawned, ThreadStore, ThreadsMigrated,
@@ -336,11 +338,12 @@ impl Threads {
     }
 
     /// Lets go of the bodies `keep` does not hold, once each is on disk, so
-    /// a read never meets a stale or missing file.
+    /// a read never meets a stale or missing file; before a store is
+    /// installed none is on disk, so none goes.
     pub(super) fn evict(&mut self, keep: impl Fn(u64) -> bool) {
         let store = self.store.as_ref();
         self.bodies.retain(|number, _| {
-            keep(*number) || store.is_some_and(|store| store.body_pending(*number))
+            keep(*number) || store.is_none_or(|store| store.body_pending(*number))
         });
     }
 
@@ -894,7 +897,8 @@ impl Runtime {
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
             return false;
         }
-        let mut changed = self.desk_tell_refusals();
+        let mut changed = self.desk_fit_seats();
+        changed |= self.desk_tell_refusals();
         // A line that can no longer go (its messages taken out) leaves the
         // seat line, so its place and its waiting state never outlive what
         // it waited with.
@@ -931,7 +935,8 @@ impl Runtime {
                 None => {
                     let threads = &self.desk.threads;
                     let keeps = |thread: u64| threads.line(thread).is_some_and(ThreadLine::can_go);
-                    match self.desk.seats.free(keeps) {
+                    let cap = self.desk.stored.settings.threads_cap;
+                    match self.desk.seats.free(cap, keeps) {
                         Some(seat) => {
                             self.desk_seat_take(seat, number);
                             seat
@@ -967,37 +972,20 @@ impl Runtime {
     }
 
     /// Seat `seat` takes thread `number`: the thread it held, if any, gives
-    /// it up, and the thread leaves the seat line. Its process ends when
-    /// the next message goes to another thread (`worker.rs`, D-08).
+    /// it up and its process ends first (D-08), so the thread that took it
+    /// opens its own session with the recent threads and what it carried
+    /// (review round 2, S1); the thread leaves the seat line.
     fn desk_seat_take(&mut self, seat: usize, number: u64) {
+        let Some(before) = self.desk.seats.get(seat).map(|held| held.thread) else {
+            return;
+        };
+        if before.is_some_and(|before| before != number) {
+            self.desk_seat_close(seat, Close::IdleTaken);
+        }
         let Some(taken) = self.desk.seats.get_mut(seat) else {
             return;
         };
-        let before = taken.thread.replace(number);
-        // Sessions the thread that gave the seat up had not told its agent
-        // of yet are not told it now (review m11).
-        let untold = taken.untold.take().is_some();
-        // Its process ends before the next thread's starts (D-08): the seat
-        // holds no session of the thread that took it, so that thread's
-        // first turn opens its own with the recent threads and what it
-        // carried (review round 2, S1).
-        if before != Some(number) {
-            taken.host = Host {
-                state: Some(DeskHostState::Idle),
-                ..Host::default()
-            };
-        }
-        if let Some(before) = before.filter(|before| *before != number) {
-            crate::diagnostic!(json!({
-                "component": "desk",
-                "kind": "desk.seat_closed",
-                "seat": seat,
-                "thread": before,
-                "reason": "idle_taken",
-                "untold_dropped": untold,
-            }));
-            self.desk.threads.line_changed(before);
-        }
+        taken.thread = Some(number);
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.seat_started",
@@ -1008,6 +996,75 @@ impl Runtime {
             && line.line_since_ms.take().is_some()
         {
             self.desk.threads.line_changed(number);
+        }
+    }
+
+    /// Closes the seats the cap or the memory every seat holds no longer
+    /// leaves room for, the quietest first (D-07, B27, B28): the one place a
+    /// seat closes for either. A busy seat is never closed; it closes after
+    /// its work, since this is read again after every report.
+    fn desk_fit_seats(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let threads = &self.desk.threads;
+            let keeps = |thread: u64| threads.line(thread).is_some_and(ThreadLine::can_go);
+            let cap = self.desk.stored.settings.threads_cap;
+            let Some((seat, why)) = self.desk.seats.to_close(cap, keeps) else {
+                return changed;
+            };
+            self.desk_seat_close(seat, why);
+            changed = true;
+        }
+    }
+
+    /// Closes seat `seat` for `why`: its process ends, a turn under way
+    /// stops and its cards close (only Labs off closes a busy seat), and its
+    /// thread gives the seat up without stopping, so its next message takes
+    /// a seat again and loads its session (D-08, D-19).
+    pub(super) fn desk_seat_close(&mut self, seat: usize, why: Close) {
+        let Some((thread, untold)) = self
+            .desk
+            .seats
+            .get(seat)
+            .map(|held| (held.thread, held.untold.is_some()))
+        else {
+            return;
+        };
+        self.end_desk_process(seat);
+        if let Some(held) = self.desk.seats.get_mut(seat) {
+            held.thread = None;
+            held.quiet_since_ms = 0;
+        }
+        let Some(thread) = thread else {
+            return;
+        };
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.seat_closed",
+            "seat": seat,
+            "thread": thread,
+            "reason": why.as_str(),
+            // Sessions the thread had not told its agent of yet are not
+            // told it now (review m11).
+            "untold_dropped": untold,
+            "bytes": self.desk.seats.rss_total(),
+        }));
+        self.desk.threads.line_changed(thread);
+    }
+
+    /// Asks every seat with a process but `except` to measure its tree, so
+    /// the memory every seat holds is read again (D-07); each answers as
+    /// `SeatReport::Measured`, never under the lock.
+    pub(super) fn desk_measure_seats(&self, except: usize) {
+        let open: Vec<usize> = self
+            .desk
+            .seats
+            .iter()
+            .filter(|(seat, held)| *seat != except && held.grant.is_some())
+            .map(|(seat, _)| seat)
+            .collect();
+        for seat in open {
+            self.order(Order::Seat(seat, SeatOrder::Measure));
         }
     }
 
@@ -1122,11 +1179,21 @@ impl Runtime {
             .collect()
     }
 
-    /// The thread a command of Hide Bot's acts for: the thread in the
-    /// caller's seat. This build has one seat and no grant yet (node
-    /// `seats`), so it is that seat's thread.
-    pub(in crate::runtime) fn desk_caller_thread(&self, _grant: Option<u64>) -> Option<u64> {
-        self.desk.seats.iter().find_map(|(_, seat)| seat.thread)
+    /// The thread a command of Hide Bot's acts for: the one sitting in the
+    /// seat whose open process is `caller` (`hide:desk:<grant>`); none for
+    /// another caller, or for a grant no seat holds now (D-06, B29).
+    pub(in crate::runtime) fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
+        let crate::workspace_control::Caller::Desk { grant } =
+            crate::workspace_control::Caller::parse(caller)
+        else {
+            return None;
+        };
+        self.desk_grant_thread(grant)
+    }
+
+    /// The thread sitting in the seat whose open process holds `grant`.
+    pub(in crate::runtime) fn desk_grant_thread(&self, grant: u64) -> Option<u64> {
+        self.desk.seats.get(self.desk.seats.granted(grant)?)?.thread
     }
 }
 

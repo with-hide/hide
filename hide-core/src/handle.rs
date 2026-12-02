@@ -1607,6 +1607,19 @@ impl Core {
         lock_recover(&self.runtime).desk_hold_files(files);
     }
 
+    /// Whether a Desk seat's process still holds `grant` on this machine
+    /// (`device`), which hided asks before it takes a command of
+    /// `hide:desk:<grant>`'s credential; the core asks it again where it
+    /// acts as that caller (D-06).
+    pub fn desk_grant_live(&self, device: &str, grant: u64) -> bool {
+        if !check_owner_thread(self, "desk_grant_live") {
+            return false;
+        }
+        lock_recover(&self.runtime)
+            .desk_authority(device, grant)
+            .is_ok()
+    }
+
     /// The paths of the files Desk's waiting messages and its turn under way
     /// still name, which Desk's folder keeps whatever its cap says.
     pub fn desk_files_in_use(&self) -> Vec<String> {

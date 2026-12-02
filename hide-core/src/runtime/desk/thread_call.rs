@@ -547,8 +547,9 @@ mod tests {
 
     use serde_json::{Value, json};
 
+    use super::super::seat::{EndCause, SeatOrder, SeatReport, TurnOutcome};
     use super::super::tests::{event, opened, sent};
-    use super::super::worker::{Order, Report, TurnOutcome};
+    use super::super::worker::{Order, Report};
     use crate::desk::thread_store::{self, ThreadStore};
     use crate::desk::{AdapterId, DeskStore};
     use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
@@ -570,6 +571,9 @@ mod tests {
             &layout::desk_store_backup(&state),
             &mut stored,
         );
+        // One seat, so a thread waits in the seat line behind another; the
+        // seats' tests below run several (`tests::seats`, `desk/seats.rs`).
+        stored.settings.threads_cap = 1;
         runtime.install_desk_store(desk, stored, ThreadStore::new(dir), restored);
         // A later start reads the choice the first one kept.
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
@@ -606,11 +610,11 @@ mod tests {
         let send = sent(&received);
         assert_eq!((send.thread, send.text.as_str()), (1, "첫 글\n둘째 줄"));
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: "답이에요".into(),
         });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
         });
@@ -667,7 +671,7 @@ mod tests {
         call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
         let send = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Failed(Some("quota".into())),
         });
@@ -767,7 +771,7 @@ mod tests {
         assert!(
             !received
                 .try_iter()
-                .any(|order| matches!(order, Order::Send(_))),
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
             "a message went"
         );
     }
@@ -797,7 +801,7 @@ mod tests {
             Err("desk_queued_full".into())
         );
         assert!(event(&mut runtime, "desk_stop", json!({"thread": 1})));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Cancelled,
         });
@@ -815,14 +819,14 @@ mod tests {
         assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 1})));
         no_send(&received);
         assert_eq!(page(&mut runtime, 1)["row"]["state"], "waiting");
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: b.tag,
             outcome: TurnOutcome::Done,
         });
         let now = sent(&received);
         assert_eq!((now.thread, now.text.as_str()), (1, "now"));
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: now.tag,
             outcome: TurnOutcome::Done,
         });
@@ -848,14 +852,14 @@ mod tests {
             json!({"thread": 1, "id": second})
         ));
         no_send(&received);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: again.tag,
             outcome: TurnOutcome::Done,
         });
         let one = sent(&received);
         assert_eq!((one.thread, one.text.as_str()), (1, "a1"));
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: one.tag,
             outcome: TurnOutcome::Done,
         });
@@ -1000,11 +1004,11 @@ mod tests {
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
         let a = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: a.tag,
             text: "A와 B 중 어느 쪽?".into(),
         });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Done,
         });
@@ -1052,10 +1056,11 @@ mod tests {
     fn a_thread_that_takes_the_seat_starts_new_and_a_late_end_of_the_last_stops_nothing() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
+        runtime.desk.stored.settings.threads_cap = 1;
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
         let a = sent(&received);
-        opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        let first = opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Done,
         });
@@ -1066,14 +1071,14 @@ mod tests {
         let told: Vec<u64> = b.recent.threads.iter().map(|told| told.number).collect();
         assert_eq!(told, vec![1], "a new session is told of the others");
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Ended {
-            thread: 1,
-            unexpected: true,
+        runtime.test_seat_report(SeatReport::Ended {
+            grant: first,
+            cause: EndCause::Crashed,
             detail: Some("exit 1".into()),
             turn: None,
         });
         assert_eq!(page(&mut runtime, 2)["row"]["state"], "thinking");
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: b.tag,
             outcome: TurnOutcome::Done,
         });
@@ -1126,7 +1131,7 @@ mod tests {
             json!([file])
         );
 
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: runs.tag,
             outcome: TurnOutcome::Failed(None),
         });
@@ -1254,5 +1259,567 @@ mod tests {
             json!([2]),
             "waiting replies"
         );
+    }
+
+    /// PRD hide-bot-threads D-06..D-09, D-19: each thread that answers sits
+    /// in a seat of its own, its own process, up to the cap and under the
+    /// memory every seat holds together.
+    mod seats {
+        use super::super::super::seat::{self, TurnEnd};
+        use super::super::super::tests::{claude_options, opened_in, permission_with};
+        use super::*;
+        use crate::delivery::{Actor, HIDE_DESK_ROLE};
+        use crate::workspace_control::desk_caller_id;
+
+        const GIB: u64 = 1024 * 1024 * 1024;
+
+        /// `started` with `cap` seats.
+        fn seated(root: &Path, cap: u8) -> (Runtime, Receiver<Order>) {
+            let (mut runtime, received) = started(root);
+            runtime.desk.stored.settings.threads_cap = cap;
+            (runtime, received)
+        }
+
+        /// A new post; its thread.
+        fn post(runtime: &mut Runtime, text: &str) -> u64 {
+            let sent = call(runtime, json!({"send": {"text": text}})).expect("posted");
+            sent["thread"].as_u64().expect("its thread")
+        }
+
+        fn reply(runtime: &mut Runtime, thread: u64, text: &str) {
+            call(runtime, json!({"send": {"thread": thread, "text": text}})).expect("replied");
+        }
+
+        /// The orders to the seats since the last read, in order.
+        fn orders(received: &Receiver<Order>) -> Vec<(usize, SeatOrder)> {
+            received
+                .try_iter()
+                .filter_map(|order| match order {
+                    Order::Seat(seat, order) => Some((seat, order)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The messages sent since the last read, each with its seat.
+        fn sends(received: &Receiver<Order>) -> Vec<(usize, seat::Send)> {
+            orders(received)
+                .into_iter()
+                .filter_map(|(seat, order)| match order {
+                    SeatOrder::Send(send) => Some((seat, send)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The seats told to end their process since the last read.
+        fn ended(received: &Receiver<Order>) -> Vec<usize> {
+            orders(received)
+                .into_iter()
+                .filter_map(|(seat, order)| matches!(order, SeatOrder::End).then_some(seat))
+                .collect()
+        }
+
+        fn report(runtime: &mut Runtime, seat: usize, report: SeatReport) {
+            runtime.desk_report(Report::Seat(seat, report));
+        }
+
+        fn done(runtime: &mut Runtime, seat: usize, tag: u64) {
+            report(
+                runtime,
+                seat,
+                SeatReport::TurnEnded {
+                    tag,
+                    outcome: TurnOutcome::Done,
+                },
+            );
+        }
+
+        fn row(runtime: &Runtime, thread: u64) -> Value {
+            rows(runtime)
+                .into_iter()
+                .find(|row| row["number"] == thread)
+                .unwrap_or_else(|| panic!("no row of thread {thread}"))
+        }
+
+        /// Threads posted in order, each sent to its own seat and open there;
+        /// each with its seat, its grant and its turn's tag.
+        fn answering(
+            runtime: &mut Runtime,
+            received: &Receiver<Order>,
+            texts: &[&str],
+        ) -> Vec<(u64, usize, u64, u64)> {
+            let threads: Vec<u64> = texts.iter().map(|text| post(runtime, text)).collect();
+            let sent = sends(received);
+            assert_eq!(sent.len(), threads.len(), "each post went at once");
+            threads
+                .into_iter()
+                .zip(sent)
+                .map(|(thread, (seat, send))| {
+                    assert_eq!(send.thread, thread);
+                    let grant = opened_in(runtime, seat, AdapterId::CLAUDE);
+                    (thread, seat, grant, send.tag)
+                })
+                .collect()
+        }
+
+        /// B23: under the cap each thread's message goes to a seat of its
+        /// own at once, and what each seat's agent writes, interleaved,
+        /// lands in its own thread.
+        #[test]
+        fn each_thread_answers_in_a_seat_of_its_own_at_the_same_time() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let seats = answering(&mut runtime, &received, &["a", "b", "c"]);
+            let used: std::collections::BTreeSet<usize> =
+                seats.iter().map(|(_, seat, _, _)| *seat).collect();
+            assert_eq!(used.len(), 3, "three seats: {seats:?}");
+
+            for (step, (_, seat, _, tag)) in [1, 0, 2, 1].map(|at| (at, seats[at])) {
+                report(
+                    &mut runtime,
+                    seat,
+                    SeatReport::Text {
+                        tag,
+                        text: format!("{step}"),
+                    },
+                );
+            }
+            for (_, seat, _, tag) in &seats {
+                done(&mut runtime, *seat, *tag);
+            }
+            for (at, (thread, ..)) in seats.iter().enumerate() {
+                let page = page(&mut runtime, *thread);
+                let want = if at == 1 { "11" } else { &format!("{at}") };
+                assert_eq!(page["items"][0]["text"], want, "thread {thread}");
+                assert_eq!(page["row"]["state"], "done");
+            }
+        }
+
+        /// B25, B26: past the cap a post waits its place in the seat line
+        /// (`대기 중 · n번째`) and starts by itself once a seat goes quiet:
+        /// the quiet seat is given up at once, its process ending first.
+        #[test]
+        fn past_the_cap_a_post_waits_its_place_and_takes_the_first_seat_to_go_quiet() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            let c = post(&mut runtime, "c");
+            let d = post(&mut runtime, "d");
+            assert!(sends(&received).is_empty(), "past the cap nothing goes");
+            assert_eq!(row(&runtime, c)["state"], "waiting");
+            assert_eq!(row(&runtime, c)["wait"], 1);
+            assert_eq!(row(&runtime, d)["wait"], 2);
+
+            let (a, seat, _, tag) = seats[0];
+            done(&mut runtime, seat, tag);
+            let orders = orders(&received);
+            let at = |want: &dyn Fn(&SeatOrder) -> bool| {
+                orders
+                    .iter()
+                    .position(|(at, order)| *at == seat && want(order))
+            };
+            let end = at(&|order| matches!(order, SeatOrder::End)).expect("a's process ends");
+            let send = at(&|order| matches!(order, SeatOrder::Send(send) if send.thread == c))
+                .expect("c went in a's seat");
+            assert!(end < send, "c went before a's process ended");
+            assert_eq!(
+                row(&runtime, a)["state"],
+                "done",
+                "a gave its seat up, not stopped"
+            );
+            assert_eq!(row(&runtime, c)["wait"], Value::Null);
+            assert_eq!(row(&runtime, d)["wait"], 1);
+        }
+
+        /// B27: a seat whose card waits is never given up, and a lowered cap
+        /// closes the quiet seat at once and a busy one only after its work.
+        #[test]
+        fn a_seat_with_a_card_waiting_is_kept_and_a_lowered_cap_closes_after_the_work() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            assert!(event(
+                &mut runtime,
+                "desk_settings_set",
+                json!({"permission": "agent"})
+            ));
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            let (a, a_seat, a_grant, a_tag) = seats[0];
+            let (_, b_seat, _, b_tag) = seats[1];
+            report(
+                &mut runtime,
+                a_seat,
+                permission_with(a_grant, "rm -rf /tmp/x", claude_options()),
+            );
+            done(&mut runtime, b_seat, b_tag);
+            assert_eq!(row(&runtime, a)["state"], "asking");
+
+            // c takes b's quiet seat, never a's with its card.
+            let c = post(&mut runtime, "c");
+            let sent = sends(&received);
+            assert_eq!(sent.len(), 1);
+            assert_eq!((sent[0].0, sent[0].1.thread), (b_seat, c));
+            let c_tag = sent[0].1.tag;
+            opened_in(&mut runtime, b_seat, AdapterId::CLAUDE);
+
+            // Both seats are busy: one seat now, closing after the work.
+            assert!(event(
+                &mut runtime,
+                "desk_settings_set",
+                json!({"threads_cap": 1})
+            ));
+            assert!(ended(&received).is_empty(), "a busy seat closed");
+            done(&mut runtime, b_seat, c_tag);
+            assert_eq!(ended(&received), [b_seat], "c's seat closes after its work");
+            assert_eq!(runtime.desk.seats.of(c), None);
+            assert_eq!(row(&runtime, c)["state"], "done");
+
+            // a's card is still there to answer; its turn goes on.
+            let card = page(&mut runtime, a)["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["kind"] == "approval")
+                .expect("a's card")["id"]
+                .clone();
+            assert!(event(
+                &mut runtime,
+                "desk_approval",
+                json!({"thread": a, "id": card, "option": "allow-once"})
+            ));
+            done(&mut runtime, a_seat, a_tag);
+            assert!(ended(&received).is_empty(), "one seat under a cap of one");
+            assert_eq!(runtime.desk.seats.of(a), Some(a_seat));
+        }
+
+        /// B28, D-08: past the memory every seat may hold together the seat
+        /// that rested longest closes, and its thread loads its session on
+        /// its next reply.
+        #[test]
+        fn past_the_memory_total_the_quietest_seat_closes_and_its_thread_reopens_its_session() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let seats = answering(&mut runtime, &received, &["a", "b", "c"]);
+            for (_, seat, _, tag) in &seats {
+                done(&mut runtime, *seat, *tag);
+            }
+            // b rested longest.
+            for ((_, seat, ..), quiet) in seats.iter().zip([3, 1, 2]) {
+                runtime.desk.seats.get_mut(*seat).unwrap().quiet_since_ms = quiet;
+            }
+            orders(&received);
+            for (_, seat, grant, _) in &seats {
+                report(
+                    &mut runtime,
+                    *seat,
+                    SeatReport::Measured {
+                        grant: *grant,
+                        rss_bytes: 3 * GIB,
+                    },
+                );
+            }
+            let (b, b_seat, ..) = seats[1];
+            assert_eq!(ended(&received), [b_seat], "only b's seat, the quietest");
+            assert_eq!(runtime.desk.seats.rss_total(), 6 * GIB);
+            assert_eq!(runtime.desk.seats.of(b), None);
+            assert_eq!(row(&runtime, b)["state"], "done");
+
+            reply(&mut runtime, b, "again");
+            let sent = sends(&received);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].1.thread, b);
+            assert_eq!(sent[0].1.resume.as_deref(), Some("claude-session"));
+        }
+
+        /// D-19: Hide Bot off ends every seat's process and keeps every
+        /// thread's waiting messages and place; on starts them again.
+        #[test]
+        fn turning_hide_bot_off_ends_every_seat_and_on_starts_the_kept_lines_again() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            let (a, ..) = seats[0];
+            reply(&mut runtime, a, "a2");
+            let c = post(&mut runtime, "c");
+            assert_eq!(row(&runtime, c)["wait"], 1);
+
+            assert!(runtime.set_desk_enabled(false));
+            let mut closed = ended(&received);
+            closed.sort_unstable();
+            assert_eq!(closed, [seats[0].1, seats[1].1]);
+            assert_eq!(runtime.desk.seats.occupied(), 0);
+            for (_, _, grant, _) in &seats {
+                assert!(runtime.desk_grant_thread(*grant).is_none());
+            }
+            assert_eq!(page(&mut runtime, a)["queued"][0]["text"], "a2");
+
+            assert!(runtime.set_desk_enabled(true));
+            let mut went: Vec<(u64, String)> = sends(&received)
+                .into_iter()
+                .map(|(_, send)| (send.thread, send.text))
+                .collect();
+            went.sort();
+            assert_eq!(went, [(a, "a2".to_owned()), (c, "c".to_owned())]);
+        }
+
+        /// B33, B34: ■ in one thread stops only its seat's turn, and one
+        /// seat's process dying stops only its thread.
+        #[test]
+        fn a_stop_and_a_crash_in_one_seat_leave_the_other_seats_turns_running() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let seats = answering(&mut runtime, &received, &["a", "b", "c"]);
+            let (a, a_seat, a_grant, a_tag) = seats[0];
+            let (_, b_seat, ..) = seats[1];
+            let (c, c_seat, c_grant, c_tag) = seats[2];
+
+            assert!(event(
+                &mut runtime,
+                "desk_stop",
+                json!({"thread": seats[1].0})
+            ));
+            let cancelled: Vec<usize> = orders(&received)
+                .into_iter()
+                .filter_map(|(seat, order)| matches!(order, SeatOrder::Cancel).then_some(seat))
+                .collect();
+            assert_eq!(cancelled, [b_seat]);
+
+            report(
+                &mut runtime,
+                a_seat,
+                SeatReport::Ended {
+                    cause: EndCause::Crashed,
+                    detail: None,
+                    turn: Some(TurnEnd {
+                        tag: a_tag,
+                        outcome: TurnOutcome::Ended,
+                    }),
+                    grant: a_grant,
+                },
+            );
+            assert_eq!(row(&runtime, a)["state"], "stopped");
+            assert!(runtime.desk_grant_thread(a_grant).is_none());
+
+            report(
+                &mut runtime,
+                c_seat,
+                SeatReport::Text {
+                    tag: c_tag,
+                    text: "still here".into(),
+                },
+            );
+            done(&mut runtime, c_seat, c_tag);
+            assert_eq!(page(&mut runtime, c)["items"][0]["text"], "still here");
+            assert_eq!(row(&runtime, c)["state"], "done");
+            assert_eq!(runtime.desk_grant_thread(c_grant), Some(c));
+        }
+
+        /// B29, D-06: `hide:desk:<grant>` acts for the thread in the seat
+        /// whose process holds the grant, as Hide Bot's one owner on the
+        /// ledger, and is refused once another thread took the seat, once
+        /// the process ended, and after Hide Bot off; a grant is never
+        /// handed out again.
+        #[test]
+        fn a_seat_s_identity_holds_only_while_its_process_is_open_for_its_thread() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 1);
+            let node = runtime.node.as_str().to_owned();
+            let desk = Actor::hide(HIDE_DESK_ROLE, &node);
+            // A command checked again where it applies holds only while its
+            // seat holds it too.
+            let refused = |runtime: &Runtime, grant: u64| {
+                runtime.desk_authority(&node, grant).err().as_deref() == Some("desk_not_running")
+                    && runtime.desk_caller_thread(&desk_caller_id(grant)).is_none()
+                    && !runtime.code_owned_authority_current(&desk_caller_id(grant), &desk)
+            };
+            let seats = answering(&mut runtime, &received, &["a"]);
+            let (a, seat, a_grant, a_tag) = seats[0];
+            assert_eq!(
+                runtime.desk_caller_thread(&desk_caller_id(a_grant)),
+                Some(a)
+            );
+            let (_, actor) = runtime.desk_authority(&node, a_grant).expect("a's process");
+            assert_eq!(actor, Actor::hide(HIDE_DESK_ROLE, &node));
+            assert_eq!(
+                actor.pane_id, "hide:desk",
+                "the ledger counts under hide:desk"
+            );
+            assert!(runtime.desk_authority("another-device", a_grant).is_err());
+            assert!(runtime.code_owned_authority_current(&desk_caller_id(a_grant), &desk));
+            assert!(!runtime.code_owned_authority_current(
+                &desk_caller_id(a_grant),
+                &Actor::hide(crate::delivery::HIDE_MEMORY_ROLE, &node)
+            ));
+            // The core's own start of a spawn Hide Bot's queue held acts as
+            // `hide:desk` itself, with no seat.
+            assert!(runtime.code_owned_authority_current("hide:desk", &desk));
+            assert!(refused(&runtime, a_grant + 1_000));
+
+            // Another thread takes the seat.
+            done(&mut runtime, seat, a_tag);
+            let b = post(&mut runtime, "b");
+            let send = sends(&received).pop().expect("b went").1;
+            assert!(
+                refused(&runtime, a_grant),
+                "a's grant after b took the seat"
+            );
+            let b_grant = opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            assert_eq!(
+                runtime.desk_caller_thread(&desk_caller_id(b_grant)),
+                Some(b)
+            );
+
+            // The process ends.
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Ended {
+                    cause: EndCause::Crashed,
+                    detail: None,
+                    turn: Some(TurnEnd {
+                        tag: send.tag,
+                        outcome: TurnOutcome::Ended,
+                    }),
+                    grant: b_grant,
+                },
+            );
+            assert!(
+                refused(&runtime, b_grant),
+                "b's grant after its process ended"
+            );
+
+            // Hide Bot off, then on: the grant stays refused.
+            reply(&mut runtime, b, "again");
+            let again = opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            assert_eq!(runtime.desk_caller_thread(&desk_caller_id(again)), Some(b));
+            assert!(runtime.set_desk_enabled(false));
+            assert!(refused(&runtime, again), "after Hide Bot off");
+            assert!(runtime.set_desk_enabled(true));
+            assert!(refused(&runtime, again), "after Hide Bot on again");
+        }
+
+        /// B29: two seats open at once, each process's spawn is its own
+        /// thread's.
+        #[test]
+        fn each_seat_s_spawn_is_recorded_on_its_own_thread() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            runtime.desk.stored.settings.cap = 4;
+            let node = runtime.node.as_str().to_owned();
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            for (thread, _, grant, _) in &seats {
+                let branch = format!("from-{thread}");
+                let _ = runtime.prepare_delivery(
+                    &node,
+                    &desk_caller_id(*grant),
+                    &crate::desk::desk_context(&node),
+                    None,
+                    crate::delivery::Command::Agents {
+                        command: super::super::super::jobs::tests::spawn_command(&branch, None),
+                    },
+                );
+                assert_eq!(
+                    runtime.desk_intent_thread(&format!("intent-{branch}")),
+                    Some(*thread)
+                );
+            }
+        }
+
+        /// A report of a turn or a process its seat let go changes nothing:
+        /// the late start, open, question, measure and refusal of a process
+        /// opened for a turn the seat gave up (Hide Bot off) before the next
+        /// thread took the seat. Only the next open's report holds.
+        #[test]
+        fn a_report_of_a_turn_or_process_its_seat_let_go_changes_nothing() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 1);
+            let a = post(&mut runtime, "a");
+            let (seat, gave_up) = sends(&received).pop().expect("a went");
+            assert!(runtime.set_desk_enabled(false));
+            assert_eq!(ended(&received), [seat]);
+            assert!(runtime.set_desk_enabled(true));
+            let b = post(&mut runtime, "b");
+            let (_, next) = sends(&received)
+                .into_iter()
+                .find(|(_, send)| send.thread == b)
+                .expect("b took the seat");
+            let late = 9_000;
+            let before = (
+                row(&runtime, a),
+                row(&runtime, b),
+                runtime.desk.seats.get(seat).unwrap().host.state,
+                page(&mut runtime, b),
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Starting { tag: gave_up.tag },
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Opened {
+                    tag: gave_up.tag,
+                    adapter: AdapterId::CLAUDE,
+                    session_id: "a-late".into(),
+                    resume_failed: false,
+                    choices: hide_desk::session::Choices::default(),
+                    grant: late,
+                },
+            );
+            report(
+                &mut runtime,
+                seat,
+                permission_with(late, "rm -rf /tmp/x", claude_options()),
+            );
+            assert!(event(
+                &mut runtime,
+                "desk_settings_set",
+                json!({"permission": "agent"})
+            ));
+            report(
+                &mut runtime,
+                seat,
+                permission_with(late, "rm -rf /tmp/x", claude_options()),
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Measured {
+                    grant: late,
+                    rss_bytes: 9 * GIB,
+                },
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::OpenFailed {
+                    adapter: AdapterId::CLAUDE,
+                    error: hide_desk::session::OpenError::Login,
+                    turn: gave_up.tag,
+                },
+            );
+            assert!(orders(&received).is_empty(), "a late report was answered");
+            let held = runtime.desk.seats.get(seat).unwrap();
+            assert_eq!((held.grant, held.rss_bytes), (None, None));
+            assert_eq!(
+                (
+                    row(&runtime, a),
+                    row(&runtime, b),
+                    held.host.state,
+                    page(&mut runtime, b)
+                ),
+                before
+            );
+            assert!(
+                runtime
+                    .desk_authority(&runtime.node.to_string(), late)
+                    .is_err()
+            );
+
+            let grant = opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            assert_eq!(runtime.desk_grant_thread(grant), Some(b));
+            assert_eq!(runtime.desk_turn_tag(seat), Some(next.tag));
+        }
     }
 }
