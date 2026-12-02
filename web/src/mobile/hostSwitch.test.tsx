@@ -502,3 +502,23 @@ it.each(["the pairing is read after", "the pairing is read before", "the pairing
     expect(saved.map((row) => [row.room, row.name])).toEqual([[A, "Mac A"], [B, "Mac B"]]);
   },
 );
+
+it("sends a computer reached by Back from a pairing page its own credential, never the pairing's code", async () => {
+  vi.resetModules();
+  const P = "p".repeat(43);
+  pairing.next = Promise.resolve({ v: 2, room: P, noise_key: "n".repeat(43), name: "Mac P", code: "one-time-code" });
+  address.search = `?host=${P}&connect=1`;
+  const connection = await import("./connection");
+  page = connection;
+  connection.start();
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+  const p = FakeSocket.all[0]!;
+  await act(async () => p.open());
+  expect(p.sent[0]).toEqual({ client_kind: "phone", pair: "one-time-code" });
+  address.search = `?host=${B}`;
+  await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b" });
+});
