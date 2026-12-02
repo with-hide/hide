@@ -20,7 +20,7 @@ features: [tasks-status, project-memory, letters-watches]
 6. The row leaves `Needs You` when the question is answered. A question you read but did not answer keeps its row, and a file the agent opened keeps it until you look at the file.
 7. Open each `Unread` row and read the result. `Unread` is not a promise that the work is done: a stopped or unfinished agent is there too, and a read question that is still unanswered can wait in `Seen`. Check the turn card's `Waiting on you` list and the files the agent opened before you leave.
 
-If the agent needs you to sign in, unlock something or allow a permission, its row shows a key instead of the `!`. The line reads `Sign-in` or `Permission`, then the place to act. Do the step, then press `Done` on the row or the pane. The agent gets a letter and goes on. Sending your own message to it also ends the wait; a message you typed but did not send does not.
+If the agent needs you to sign in, unlock something or allow a permission, its row shows the same orange mark, and the line reads `Sign-in` or `Permission`, then the place to act. Do the step, then press `Done` on the row or the pane. The agent gets a letter and goes on. Sending your own message to it also ends the wait; a message you typed but did not send does not.
 
 When an answer is a rule you will repeat, ask the agent to keep it as a card with `hide memory add <text>`.
 
@@ -42,9 +42,9 @@ conversation.
 
 ## What you will see
 
-- A key in the warning badge, named `A person's turn`, and a line like `Sign-in · https://github.com/login`.
+- The orange turn mark, named `A person's turn` on hover, and a line like `Sign-in · https://github.com/login`.
 - `Done` next to the line, on the sidebar and Tasks rows, the pane head and the Overview.
-- After `Done`, the key and the line go everywhere at once, and the agent continues.
+- After `Done`, the mark and the line go everywhere at once, and the agent continues.
 - A one-time code in the place stays visible until you press `Done`.
 
 ## If it goes wrong
