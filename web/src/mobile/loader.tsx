@@ -106,7 +106,6 @@ function Loader() {
           const hosts = await hostStore().list();
           if (hosts.length >= MAX_HOSTS && !hosts.some((host) => host.room === target.room)) { setError("limit"); return; }
         }
-        await relayReady();
         const response = await fetch("/protocols.json", { signal: controller.signal });
         if (!response.ok) throw new Error("bundles_unavailable");
         const supported: unknown = await response.json();
@@ -115,6 +114,8 @@ function Loader() {
         // bundle's join checks it and hands a changed one back (`knownProtocol`). A pairing, or a number an older bundle saved, asks the
         // relay first; an offline paired host then opens its cached bundle so its existing reconnect path owns recovery.
         const askRelay = async () => {
+          // Only the relay's ask needs the crypto module; the bundle a known computer opens loads its own.
+          await relayReady();
           try { return await protocolOf(target.room, controller.signal); }
           catch { if ("protocol" in target) return target.protocol; throw new Error("device_unavailable"); }
         };

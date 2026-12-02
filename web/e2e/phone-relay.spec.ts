@@ -312,6 +312,7 @@ test("one saved device opens at launch, and Choose another device keeps the list
 
 // Opening a saved computer costs one relay connection: the start page opens the bundle at the protocol the computer was last seen at,
 // and the bundle's own join checks it. A computer that moved hands its new number back once, with no second ask and no reload loop.
+// An e2e because the start page and the bundle are two page loads whose relay connections only a real browser load counts.
 test("a saved computer opens on one relay connection, and a moved protocol comes back from that join once", async ({ page, relay }) => {
   await pair(page, relay);
   const joins = () => relay.plaintext.filter((text) => (JSON.parse(text) as { type?: string }).type === "phone").length;

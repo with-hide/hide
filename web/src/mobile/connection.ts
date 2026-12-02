@@ -140,6 +140,8 @@ type Watch = {
   ws: PhoneSocket; ready: boolean; heardAt: number; askedAt: number | null; timer: number | null;
   /** When this phone last sent hided anything on the socket. */
   sentAt: number;
+  /** When it last sent something hided is known to have heard: a send that a frame from hided came after, which a dead link never brings. */
+  reachedAt: number;
   /** How long hided keeps a connection it hears nothing from, as its hello says (`silent_limit_ms`); null from a computer that does not. */
   silentLimit: number | null;
 };
@@ -157,7 +159,8 @@ function armWatch(w: Watch, ms: number): void {
 
 function startWatch(ws: PhoneSocket): void {
   stopWatch();
-  const w: Watch = { ws, ready: false, heardAt: Date.now(), askedAt: null, timer: null, sentAt: Date.now(), silentLimit: null };
+  const now = Date.now();
+  const w: Watch = { ws, ready: false, heardAt: now, askedAt: null, timer: null, sentAt: now, reachedAt: now, silentLimit: null };
   watch = w;
   armWatch(w, OPEN_MS);
 }
@@ -198,9 +201,35 @@ function checkWatch(w: Watch): void {
   }
   const limit = w.ready ? IDLE_MS : OPEN_MS;
   const quiet = now - w.heardAt;
-  if (quiet < limit) armWatch(w, limit - quiet);
+  // Over the relay hided hears only this phone's frames, so a phone that only listens (a busy list it never presses) sends one well
+  // inside hided's limit too; a computer without a limit (older, or a direct socket whose browser answers hided's ping) needs none.
+  const unsent = w.ready && w.silentLimit !== null ? sendEvery(w.silentLimit) - (now - w.sentAt) : Infinity;
+  const left = Math.min(limit - quiet, unsent);
+  if (left > 0) armWatch(w, left);
+  else if (dropped(w, now)) replace(w);
   else if (w.ready) askHided(w);
   else lose(w.ws);
+}
+
+/**
+ * Whether hided has let this socket go by its own rule: it ends a relay connection it heard nothing from for `silentLimit`, and the
+ * last thing this phone knows reached it is older than that. A send still unanswered does not count, so a ping into a dead link never
+ * makes the socket look heard. Without a limit (an older computer, a direct socket) only an unanswered ping tells.
+ */
+function dropped(w: Watch, now: number): boolean {
+  return w.ready && w.silentLimit !== null && now - w.reachedAt >= w.silentLimit;
+}
+
+/** How long a phone that only listens goes without sending: at most its own idle wait, and half of hided's limit, so one ask that
+ * is late or lost still leaves a second inside it. */
+function sendEvery(silentLimit: number): number {
+  return Math.min(IDLE_MS, silentLimit / 2);
+}
+
+/** Replaces a socket hided has dropped at once: asking it would only wait out the ping's answer and the retry's delay. */
+function replace(w: Watch): void {
+  lose(w.ws);
+  retryNow();
 }
 
 /** Gives up a socket hided no longer answers, without waiting for the browser to close it. */
@@ -216,17 +245,16 @@ function lose(ws: PhoneSocket): void {
 }
 
 /**
- * The phone came back (foreground, network): check at once instead of trusting the last state. A socket this phone sent nothing on
- * for as long as hided keeps a silent one may already be gone at hided's end, and a page that was suspended cannot tell a live socket
- * from a dead one, so it is replaced now rather than asked and waited on; a shorter silence is asked, so a live slow socket stays.
+ * The phone came back (foreground, network): check at once instead of trusting the last state. A socket hided has dropped
+ * (`dropped`) is replaced now, since a page that was suspended cannot tell it from a live one by waiting; any other is asked, so a
+ * live slow socket stays.
  */
 function wake(): void {
   if (stopped) return;
   if (!watch) {
     retryNow();
-  } else if (watch.ready && watch.silentLimit !== null && Date.now() - watch.sentAt >= watch.silentLimit) {
-    lose(watch.ws);
-    retryNow();
+  } else if (dropped(watch, Date.now())) {
+    replace(watch);
   } else if (watch.ready) {
     askHided(watch);
   } else {
@@ -296,11 +324,15 @@ function connect(): void {
   startWatch(ws);
   ws.onopen = () => {
     ws.send(JSON.stringify(first));
-    // hided counts a connection's silence from its first frame.
+    // hided counts a connection's silence from its first frame, which its hello answers.
     if (watch?.ws === ws) watch.sentAt = Date.now();
   };
   ws.onmessage = (event) => {
-    if (watch) watch.heardAt = Date.now();
+    if (watch) {
+      watch.heardAt = Date.now();
+      // A frame from hided after a send means the link carried it.
+      watch.reachedAt = watch.sentAt;
+    }
     let frame: ServerFrame;
     try {
       frame = JSON.parse(String(event.data)) as ServerFrame;

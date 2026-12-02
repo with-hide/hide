@@ -200,6 +200,17 @@ it("switches to a computer of the same version in place: the old one's socket en
   expect(field()!.value).toBe("");
 });
 
+it("saves this bundle's protocol for a computer saved at an older one once its hello comes, so the start page opens it without asking", async () => {
+  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
+    { room: A, name: "Mac A", protocol: 4, lastSeen: null },
+    { room: B, name: "Mac B", protocol: 5, lastSeen: null },
+  ]));
+  await pageOnA();
+  const { PHONE_PROTOCOL } = await import("./phoneVersion");
+  const saved = () => (JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1") ?? "[]") as { room: string; protocol: number }[]).find((host) => host.room === A);
+  await vi.waitFor(() => expect(saved()?.protocol).toBe(PHONE_PROTOCOL));
+});
+
 it("loads the start page at the switched address only when the computer's join names another phone protocol", async () => {
   const { connection, hosts } = await pageOnA();
   await act(async () => connection.openAddress(hosts.missionLink({ room: B }, "m1")));
