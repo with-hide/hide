@@ -306,11 +306,13 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
 
   // One ask per state the core shows: scroll events at the top come faster
   // than its answer, and a read that failed is asked again only after the
-  // core moved.
+  // core moved. Pages that changed are a move even when their `loading` came
+  // and went in one burst; let go in a layout effect, before the list's own
+  // check after pages changed (`pages`), which is passive.
   const askedOlder = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     askedOlder.current = false;
-  }, [thread?.generation, thread?.older]);
+  }, [thread?.generation, thread?.older, history]);
   const reachTop = () => {
     if (taken || askedOlder.current || !thread?.has_older || (thread.older !== "idle" && thread.older !== "failed")) return;
     askedOlder.current = true;
@@ -394,6 +396,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         onTerminal={toTerminal}
         onReachTop={reachTop}
         olderLeft={thread?.has_older ?? false}
+        pages={history}
         found={found}
         onReachBottom={reachBottom}
         onLatest={thread?.detached && !taken ? () => actions.readLatestThread(thread.generation) : undefined}

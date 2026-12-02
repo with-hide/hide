@@ -42,7 +42,9 @@ mod find;
 pub(super) use find::ThreadFindPayload;
 
 /// Whole pages a thread keeps besides its live one. A forward read that
-/// fills past it lets the oldest go, which an older read brings back.
+/// fills past it lets the oldest go, which an older read brings back; an
+/// older read past it lets the newest go, and the live page with it, which
+/// reading newer brings back.
 pub(super) const HISTORY_PAGES: usize = 4;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
@@ -611,11 +613,6 @@ impl Runtime {
         let Some(reference) = open.reference.clone() else {
             return false;
         };
-        // A live thread keeps its live page and refuses past its pages; a
-        // detached one lets its newest page go instead.
-        if open.starts.len() >= HISTORY_PAGES && !open.detached {
-            return self.set_session_thread(|thread| thread.older = ThreadOlder::Capacity);
-        }
         open.reading_older = true;
         let (generation, epoch, device) = (open.generation, open.epoch, open.device.clone());
         self.set_session_thread(|thread| thread.older = ThreadOlder::Loading);
@@ -1575,8 +1572,10 @@ impl Runtime {
         open.tail_start = Some(page.end.clone());
         open.tail_end = Some(page.end.clone());
         open.starts.clear();
+        // A newest page with nothing in it is kept only when pages come
+        // before it: the older read starts where it does.
         let mut pages = Vec::new();
-        if !page.snapshot.updates.is_empty() {
+        if has_older || !page.snapshot.updates.is_empty() {
             open.starts.push(Kept::back(page.start));
             pages.push(Arc::new(page.snapshot));
         }
@@ -1627,9 +1626,6 @@ impl Runtime {
                 thread.connected = true;
                 thread.tail = None;
                 thread.has_older = has_older;
-                if dropped > 0 {
-                    thread.older = ThreadOlder::Idle;
-                }
             })
     }
 
@@ -1641,8 +1637,10 @@ impl Runtime {
         if open.oldest() != Some(&page.end) {
             return self.set_session_thread(|thread| thread.older = ThreadOlder::Idle);
         }
-        // A live page that filled while the read was out may have taken the
-        // last place; a detached thread lets its newest page go instead.
+        // Past the kept pages the newest goes: a live thread first lets its
+        // live page go and detaches, as a find's jump does, so it holds no
+        // more than before and reads newer back from there; a live read still
+        // out is dropped with the arrangement it was asked under.
         let mut pages: Vec<_> = self
             .snapshot
             .session_thread_history
@@ -1651,7 +1649,8 @@ impl Runtime {
             .unwrap_or_default();
         if open.starts.len() >= HISTORY_PAGES {
             if !open.detached {
-                return self.set_session_thread(|thread| thread.older = ThreadOlder::Capacity);
+                open.rearrange();
+                open.detached = true;
             }
             let newest = open.starts.pop().expect("a full thread keeps pages").start;
             pages.pop();
@@ -1659,6 +1658,7 @@ impl Runtime {
             open.tail_end = Some(newest);
         }
         let has_older = !page.start.at_start();
+        let detached = open.detached;
         open.starts.insert(0, Kept::back(page.start));
         pages.insert(0, Arc::new(page.snapshot));
         self.set_session_thread_history(pages)
@@ -1667,6 +1667,10 @@ impl Runtime {
                 thread.has_older = has_older;
                 thread.older = ThreadOlder::Idle;
                 thread.newer = ThreadOlder::Idle;
+                if detached {
+                    thread.detached = true;
+                    thread.tail = None;
+                }
             })
     }
 
@@ -1739,9 +1743,6 @@ impl Runtime {
                 thread.connected = true;
                 thread.newer = ThreadOlder::Idle;
                 thread.has_older = has_older;
-                if dropped > 0 {
-                    thread.older = ThreadOlder::Idle;
-                }
             })
     }
 
@@ -2991,48 +2992,125 @@ mod tests {
         );
     }
 
-    /// While live, older reads still stop at the kept pages; once detached,
-    /// an older read lets the newest kept page go instead.
+    /// Scrolling up never stops at the kept pages: past four, a live thread
+    /// lets its live page and its newest kept page go and reads on, detached,
+    /// so it holds no more pages than before; a live read still out when it
+    /// detaches is dropped. Reading newer brings the pages back, and the one
+    /// that reaches the record's end makes the thread live again.
     #[test]
-    fn only_a_detached_thread_reads_older_past_its_kept_pages() {
+    fn a_live_thread_reads_older_past_its_kept_pages_by_letting_the_newest_go() {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(5000, 6000, false, vec![said("최근")])));
         open(&mut runtime);
+        node.answer(Ok(page(6000, 6100, false, vec![said("지금 쓰는 말")])));
+        observe(&mut runtime, "working", 2, "t1", true);
+        assert!(thread(&runtime).tail.is_some());
         let generation = thread(&runtime).generation;
         for start in [4000, 3000, 2000] {
             node.answer(Ok(page(start, start + 1000, false, vec![said("앞")])));
             runtime.read_older_session_thread(ThreadOlderPayload { generation });
         }
         assert_eq!(starts(&runtime), vec![2000, 3000, 4000, 5000]);
+        let epoch = runtime.session_thread.open.as_ref().unwrap().epoch;
         node.asked();
-        runtime.read_older_session_thread(ThreadOlderPayload { generation });
-        assert!(node.asked().is_empty());
-        assert_eq!(thread(&runtime).older, ThreadOlder::Capacity);
 
-        // A hit on the record's first page detaches it.
-        node.answer(Ok(page(1000, 2000, false, vec![said("앞")])));
-        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
-        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
-        find(&mut runtime, "찾는", 0);
-        assert_eq!(starts(&runtime), vec![0]);
-        node.asked();
-        // Slide newer to four pages, then the older side is at the start;
-        // a jump to a hit in the middle and an older read past four pages
-        // lets the newest go.
-        for start in [1000, 2000, 3000] {
-            node.answer(Ok(page(start, start + 1000, true, vec![said("앞")])));
-            runtime.read_newer_session_thread(ThreadOlderPayload { generation });
-        }
+        // A fifth older page: read, kept, and the newest let go.
+        node.answer(Ok(page(1000, 2000, false, vec![said("더 앞")])));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(
+            node.asked(),
+            vec![ThreadRead::Before(
+                serde_json::from_value(cursor(2000)).unwrap()
+            )]
+        );
+        assert_eq!(starts(&runtime), vec![1000, 2000, 3000, 4000]);
+        let shown = thread(&runtime);
+        assert!(shown.detached && shown.tail.is_none() && shown.has_older);
+        assert_eq!(shown.older, ThreadOlder::Idle);
+
+        // A live read asked before it detached answers into nothing, and a
+        // detached thread reads no live page as the agent moves.
+        let late = ReadPage::of(
+            serde_json::from_value(page(6000, 6200, false, vec![said("늦은 답")])).unwrap(),
+            &BTreeMap::new(),
+            None,
+            crate::node::TEST_NODE,
+        );
+        assert!(!runtime.ingest_thread_page((generation, epoch), ReadKind::Live, Ok(late)));
+        observe(&mut runtime, "idle", 3, "t1", true);
+        assert!(node.asked().is_empty());
+        assert!(thread(&runtime).tail.is_none());
+
+        // On to the record's first page, holding four.
+        node.answer(Ok(page(0, 1000, false, vec![typed("처음 질문")])));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
         assert_eq!(starts(&runtime), vec![0, 1000, 2000, 3000]);
+        assert!(!thread(&runtime).has_older);
+        node.asked();
+
+        // Back down: each newer page comes back, the oldest going, and the
+        // one that reaches the end is the live page again.
         node.answer(Ok(page(4000, 5000, true, vec![said("앞")])));
         runtime.read_newer_session_thread(ThreadOlderPayload { generation });
         assert_eq!(starts(&runtime), vec![1000, 2000, 3000, 4000]);
-        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
-        runtime.read_older_session_thread(ThreadOlderPayload { generation });
-        assert_eq!(starts(&runtime), vec![0, 1000, 2000, 3000]);
+        node.answer(Ok(page(5000, 6000, true, vec![said("최근")])));
+        runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(starts(&runtime), vec![2000, 3000, 4000, 5000]);
         assert!(thread(&runtime).detached);
+        node.answer(Ok(page(6000, 6200, false, vec![said("늦은 답")])));
+        runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        let shown = thread(&runtime);
+        assert!(!shown.detached);
+        assert_eq!(shown.tail.unwrap().updates[0]["content"]["text"], "늦은 답");
+        assert_eq!(
+            node.asked(),
+            vec![
+                ThreadRead::From(serde_json::from_value(cursor(4000)).unwrap()),
+                ThreadRead::From(serde_json::from_value(cursor(5000)).unwrap()),
+                ThreadRead::From(serde_json::from_value(cursor(6000)).unwrap()),
+            ]
+        );
+
+        // Live again: the agent moving reads on from the live page.
+        node.answer(Ok(page(6000, 6300, false, vec![said("새 말")])));
+        observe(&mut runtime, "working", 4, "t1", true);
+        assert_eq!(
+            node.asked(),
+            vec![ThreadRead::From(
+                serde_json::from_value(cursor(6000)).unwrap()
+            )]
+        );
+    }
+
+    /// A page that holds nothing to draw (a record of pictures the reader
+    /// passed over) is kept like any other, so the screen, which alone knows
+    /// what draws, reads the page before it at once and each kept page still
+    /// ends where the next begins.
+    #[test]
+    fn an_older_page_with_nothing_in_it_is_kept_and_the_one_before_it_reads_next() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(2000, 3000, false, vec![said("최근")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        node.answer(Ok(page(1000, 2000, false, Vec::new())));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        let shown = thread(&runtime);
+        assert_eq!((shown.older, shown.has_older), (ThreadOlder::Idle, true));
+        assert_eq!(starts(&runtime), vec![1000, 2000]);
+        node.asked();
+        node.answer(Ok(page(0, 1000, false, vec![typed("처음 질문")])));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(
+            node.asked(),
+            vec![ThreadRead::Before(
+                serde_json::from_value(cursor(1000)).unwrap()
+            )]
+        );
+        assert_eq!(starts(&runtime), vec![0, 1000, 2000]);
     }
 
     /// A record replaced while the find walks it ends the search with no
