@@ -1,6 +1,7 @@
 // A page an agent opened by a file path (`hide browser open out/mockup.html`) is that file in the session's
 // conversation: its tile shows the file's title and first words, and a press goes to the page View while it is open,
 // else opens the file as a page as a terminal's click on it does; a page opened by a web address keeps its page tile.
+// On Desk the same file opens as its page on Desk's desk, from the tile or from its path in the agent's words.
 // The open, the View and the page are the desktop host's, so only the native shell over a real pane proves them.
 import { expect, type ElectronApplication, type Page } from "@playwright/test";
 import fs from "node:fs";
@@ -26,7 +27,7 @@ function appendOpens(fixture: FixtureRoot, sessionId: string, opens: { target: s
       { type: "assistant", sessionId, timestamp: at(100 + index * 10), message: { role: "assistant", content: [{ type: "tool_use", id: `open-${index}`, name: "Bash", input: { command: `hide browser open ${target}` } }] } },
       { type: "user", sessionId, timestamp: at(105 + index * 10), message: { role: "user", content: [{ type: "tool_result", tool_use_id: `open-${index}`, content: answer }] } },
     ]),
-    { type: "assistant", sessionId, timestamp: at(900), message: { role: "assistant", content: [{ type: "text", text: "목업을 열었어요." }] } },
+    { type: "assistant", sessionId, timestamp: at(900), message: { role: "assistant", content: [{ type: "text", text: "목업을 열었어요. `out/mockup.html`" }] } },
     { type: "system", subtype: "turn_duration", isSidechain: false, isMeta: false, sessionId, timestamp: at(901) },
   ];
   fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
@@ -35,8 +36,13 @@ function appendOpens(fixture: FixtureRoot, sessionId: string, opens: { target: s
 /** What the core says of the window's focus mode. */
 type FocusRest = { workspace_view?: { pair_mode?: { on?: boolean } } | null };
 
+type PageRows = { browser_views?: { view_id: string; path: string; url?: string | null }[] };
+
 /** The ids of the page Views the core holds. */
-const pages = (rest: { browser_views?: { view_id: string }[] }) => (rest.browser_views ?? []).map((view) => view.view_id);
+const pages = (rest: PageRows) => (rest.browser_views ?? []).map((view) => view.view_id);
+
+/** The ids of the pages on Desk's desk that show the fixture's file. */
+const deskPages = (rest: PageRows) => (rest.browser_views ?? []).filter((view) => view.path === "hide:desk" && view.url?.endsWith("/out/mockup.html")).map((view) => view.view_id);
 
 test("a page opened by a file path is that file's tile in the conversation, opening its View while open and its file as a page once closed", async () => {
   // The family fixture's agent runs `hide` from inside its pane, as a real agent's call does.
@@ -99,7 +105,8 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-reopened", facts);
 
-    // Desk's session panel draws the same tile; its View closed, the press opens its file on Desk's desk, as any file there.
+    // Desk's session panel draws the same tile; its View closed, the press opens the file as its page on Desk's desk, as a
+    // terminal's click on it does.
     await page.locator("[data-open-settings]").click();
     await page.locator('[data-settings-tab="labs"]').click();
     const use = page.locator("[data-desk-use]");
@@ -112,9 +119,21 @@ test("a page opened by a file path is that file's tile in the conversation, open
     const deskTile = panel.locator(`[data-desk-output="${viewId}"]`);
     await expect(deskTile.locator("[data-desk-tile-text]")).toContainText(TITLE);
     await deskTile.locator("[data-desk-tile-open]").click();
-    await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toContainText("mockup.html");
+    const fromTile = await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk"));
+    const deskTab = page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]');
+    await expect(deskTab).toContainText(TITLE, { timeout: 20_000 });
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-desk", facts);
+
+    // Once that page closed, the file's path in the agent's words is a chip whose press opens the page there again.
+    await deskTab.hover();
+    await deskTab.getByRole("button", { name: `Close view ${TITLE}` }).click();
+    await withControl(daemon, (control) => control.until((rest) => !deskPages(rest).includes(fromTile) || undefined, "the Desk page closed"));
+    await panel.locator('[data-desk-file-chip="project"]', { hasText: "mockup.html" }).click();
+    await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk again"));
+    await expect(deskTab).toContainText(TITLE, { timeout: 20_000 });
+    await compositorPresents(page);
+    await captureElectronWindow(app, "conversation-file-page-desk-words", facts);
   } catch (error) {
     failures.push(error);
   }
