@@ -5,6 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { importAppFirst } from "./appImport";
 import type { PhoneAgent } from "./protocol";
 
 vi.hoisted(() => {
@@ -13,6 +14,7 @@ vi.hoisted(() => {
 
 // Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
 vi.setConfig({ testTimeout: 30_000 });
+importAppFirst(class {});
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -54,21 +56,29 @@ let address: { protocol: string; pathname: string; search: string; hash: string;
 /** Registrations the app's push bridge holds back, by room, until a test lets them go. */
 let held: Map<string, () => void>;
 let enabled: string[];
+/** Whether the app's push bridge fails the key it was asked for. */
+let failing: boolean;
 let root: Root;
 let container: HTMLElement;
-/** The window listeners a test's page added, removed after it, so an earlier page never answers a later test's Back. */
-let listeners: [string, EventListenerOrEventListenerObject][];
+/** The window and document listeners a test's page added, removed after it, so an earlier page never answers a later test's Back. */
+let listeners: [EventTarget, string, EventListenerOrEventListenerObject][];
+/** The page's connection, ended after the test: a retry left running would open its socket in the next one. */
+let page: { stop: () => void } | null;
 
 beforeEach(() => {
   FakeSocket.all = [];
   listeners = [];
-  const add = window.addEventListener.bind(window);
-  vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
-    listeners.push([type, listener]);
-    add(type, listener, options);
-  });
+  page = null;
+  for (const target of [window, document]) {
+    const add = target.addEventListener.bind(target);
+    vi.spyOn(target, "addEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      listeners.push([target, type, listener]);
+      add(type, listener, options);
+    });
+  }
   held = new Map();
   enabled = [];
+  failing = false;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(window.navigator, "language", "get").mockReturnValue("en-US");
   address = { protocol: "capacitor:", pathname: "/p/5/", search: `?host=${A}`, hash: "", href: `capacitor://localhost/p/5/?host=${A}`, assign: vi.fn(), replace: vi.fn(), reload: vi.fn() };
@@ -87,9 +97,11 @@ beforeEach(() => {
       const room = String(options?.room);
       enabled.push(room);
       const hold = held.get(room);
-      return hold ? new Promise((resolve) => held.set(room, () => resolve(FCM))) : FCM;
+      const answer = () => { if (failing) throw new Error("no_key"); return FCM; };
+      return hold ? new Promise((resolve, reject) => held.set(room, () => { try { resolve(answer()); } catch (error) { reject(error as Error); } })) : answer();
     },
     "HidePush.registration": () => FCM,
+    "HidePush.forget": () => undefined,
   };
   vi.stubGlobal("Capacitor", {
     isPluginAvailable: (name: string) => name === "HidePush",
@@ -113,7 +125,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  for (const [type, listener] of listeners) window.removeEventListener(type, listener);
+  page?.stop();
+  for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -124,6 +137,7 @@ afterEach(async () => {
 async function pageOnA() {
   vi.resetModules();
   const connection = await import("./connection");
+  page = connection;
   const { usePhone, patch } = await import("./store");
   const hosts = await import("./hosts");
   const { App } = await import("./App");
@@ -289,4 +303,115 @@ it("enters only the computer asked last when two are pressed before the saved li
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
   expect(FakeSocket.all).toHaveLength(2);
   expect(window.history.pushState).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["mission", "missions", { type: "missions", items: [], failed: false }],
+  ["automation", "automations", { type: "automations", items: [] }],
+] as const)("draws the list screen of a computer opened on its %s while its record is on the way, and says when it is out of reach", async (kind, tab, frame) => {
+  const { connection, hosts, serve } = await pageOnA();
+  const link = kind === "mission" ? hosts.missionLink({ room: B }, "x1") : hosts.automationLink({ room: B }, "x1");
+  await act(async () => connection.openAddress(link));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  const tabs = () => container.querySelector(`[data-phone-tabs="${tab}"]`);
+  expect(tabs()).not.toBeNull();
+  expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
+  // Out of reach before its record came: the screen says so and stays.
+  await act(async () => { b.readyState = 3; b.onclose?.(); });
+  expect(tabs()).not.toBeNull();
+  expect(container.querySelector('[data-phone-unreachable="true"]')).not.toBeNull();
+  // Its record came without the one asked for: the list stays, the waiting line goes.
+  await act(async () => connection.stop());
+  await act(async () => connection.openAddress(hosts.hostLink({ room: A })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(3));
+  await act(async () => connection.openAddress(link));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(4));
+  const again = FakeSocket.all[3]!;
+  await act(async () => again.open());
+  await serve(again, hello("Mac B"));
+  await serve(again, frame);
+  expect(tabs()).not.toBeNull();
+  expect(container.querySelector('[data-phone-list-state="connecting"]')).toBeNull();
+});
+
+it("drops the View read in flight on the old computer: its late chunk shows and confirms nothing", async () => {
+  const { connection, usePhone, hosts, a, serve } = await pageOnA();
+  const { onLookTransfer } = await import("./lookTransfer");
+  await act(async () => connection.openLook({ id: "v1", kind: "file", name: "a.txt" } as never));
+  const requestId = usePhone.getState().detail!.look!.requestId!;
+  await serve(a, { type: "look_head", request_id: requestId, mode: "text", name: "a.txt", bytes: 3, chunks: 1, language: null });
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const confirm = vi.fn();
+  onLookTransfer({ type: "look_chunk", request_id: requestId, seq: 0, data: "YWJj" }, confirm);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("keeps a notification failure of the old computer off the new one, and registers the new one when the switch is turned on across it", async () => {
+  const { connection, hosts, serve } = await pageOnA();
+  const { turnOnAppPush, useAppPush } = await import("./appPush");
+  localStorage.removeItem("hide.phone.app-push");
+  held.set(A, () => undefined);
+  await act(async () => void turnOnAppPush());
+  await vi.waitFor(() => expect(enabled).toEqual([A]));
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  // B's meta comes while the choice is still off, then A's key is made: B is registered from its own.
+  await serve(b, { type: "meta", push_mode: "app_closed", other_phones: 0 });
+  await act(async () => held.get(A)!());
+  await vi.waitFor(() => expect(b.sent.filter((message) => message.type === "fcm_registration")).toHaveLength(1));
+  expect(enabled).toEqual([A, B]);
+  expect(useAppPush.getState().failed).toBe(false);
+});
+
+it("does not say the notifications of the new computer failed when the old one's did after the switch", async () => {
+  const { connection, hosts } = await pageOnA();
+  const { turnOnAppPush, useAppPush } = await import("./appPush");
+  failing = true;
+  held.set(A, () => undefined);
+  await act(async () => void turnOnAppPush());
+  await vi.waitFor(() => expect(enabled).toEqual([A]));
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  await act(async () => held.get(A)!());
+  await vi.waitFor(() => expect(useAppPush.getState().asking).toBe(false));
+  expect(useAppPush.getState().failed).toBe(false);
+});
+
+it("opens the computer a notification names when the page's own load is still reading", async () => {
+  vi.resetModules();
+  const connection = await import("./connection");
+  page = connection;
+  const hosts = await import("./hosts");
+  connection.start();
+  connection.openAddress(hosts.hostLink({ room: B }, "local|w1:p1"));
+  await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(0));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  expect(FakeSocket.all.map((socket) => socket.host.room)).toEqual([B]);
+});
+
+it("attaches nothing to the new computer from a picker opened on the old one", async () => {
+  const { connection, usePhone, hosts } = await pageOnA();
+  const { pickFiles } = await import("./pickFiles");
+  const picked = pickFiles();
+  const field = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  Object.defineProperty(field, "files", { value: [new File(["x"], "a.txt")] });
+  field.dispatchEvent(new Event("change"));
+  expect(await picked).toEqual([]);
+  expect(usePhone.getState().files).toEqual([]);
+});
+
+it("opens what a pressed address of the open computer asks in front of its detail", async () => {
+  const { connection, usePhone, hosts } = await pageOnA();
+  await act(async () => connection.openAddress(hosts.missionLink({ room: A }, "m1")));
+  expect(usePhone.getState()).toMatchObject({ detail: null, tab: "missions", missionOpen: "m1" });
+  await act(async () => connection.openAddress(hosts.hostLink({ room: A })));
+  expect(usePhone.getState()).toMatchObject({ detail: null, tab: "agents", listScope: "all" });
+  expect(FakeSocket.all).toHaveLength(1);
 });
