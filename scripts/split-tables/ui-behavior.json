@@ -137,6 +137,23 @@
       ]
     },
     {
+      "name": "hide-bot",
+      "title": "Hide Bot's threads",
+      "code": [
+        "web/src/deskThreads.ts",
+        "web/src/deskThreadCall.ts",
+        "web/src/components/desk/desk-thread-list.tsx",
+        "web/src/components/desk/desk-thread-panel.tsx",
+        "web/src/components/sidebar-desk-ask-row.tsx",
+        "web/src/ownAsks.ts",
+        "web/src/agentNotices.ts",
+        "web/src/settings/ExternalToolsTab.tsx",
+        "hide-core/src/runtime/desk/threads.rs",
+        "hide-core/src/runtime/desk/thread_call.rs"
+      ],
+      "sections": []
+    },
+    {
       "name": "session-thread",
       "title": "The session thread and its waiting line",
       "code": [

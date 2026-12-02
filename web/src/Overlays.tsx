@@ -28,7 +28,7 @@ import { AgentMark } from "./AgentMark";
 import { agentProductName } from "./agentAdapters";
 import { closeScope, closeSheet, stopWorkCopy, subtreeTitle, type StopWork, type Subtree } from "./close";
 import { RowMark, SubtreeList } from "./components/subtree-list";
-import { DeskMark } from "./components/desk/desk-entry";
+import { HideBotFace } from "./AgentMark";
 import { STATE_PILL } from "./missionList";
 import { composingKey } from "./keys";
 
@@ -59,7 +59,7 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "automation":
       return detail.unseen > 0 ? `${t("automationScreen.title")} · ${t("automationScreen.rowHint", { count: detail.unseen })}` : t("automationScreen.title");
     case "desk":
-      return detail.asking > 0 ? t("desk.lane.threadsCount", { count: detail.asking }) : "";
+      return detail.unread ? t("desk.list.unread") : "";
     case "text":
       return detail.text;
   }
@@ -157,7 +157,7 @@ function KindMark({ item, title }: { item: CycleItem; title: string }) {
   if (item.kind === "main") return <HouseIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "automation") return <RepeatIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
-  if (item.kind === "desk") return <span className="text-muted-foreground"><DeskMark size="md" /></span>;
+  if (item.kind === "desk") return <HideBotFace />;
   return displayMark({ kind: item.kind, label: title });
 }
 

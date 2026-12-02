@@ -2,18 +2,21 @@ import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 
-/** What an `@` names: a session (its pane or its thread) or a project. */
-export type MentionKind = "session" | "project";
+/** What an `@` names: a session, a Hide Bot thread or a project. */
+export type MentionKind = "session" | "thread" | "project";
 
 /** A mention's colour, its kind's; `SessionChip` wears the session one, so a session reads alike wherever it is named. */
 export const MENTION_TONE: Record<MentionKind, string> = {
   session: "bg-mention-session/10 text-mention-session",
+  // A thread is a conversation as a session is, so it reads in the same blue, led by Hide Bot's face.
+  thread: "bg-mention-session/10 text-mention-session",
   project: "bg-mention-project/10 text-mention-project",
 };
 
 /** A pressable chip deepens its fill under the pointer and keeps its colour. */
 export const MENTION_PRESS: Record<MentionKind, string> = {
   session: "hover:bg-mention-session/20 hover:text-mention-session",
+  thread: "hover:bg-mention-session/20 hover:text-mention-session",
   project: "hover:bg-mention-project/20 hover:text-mention-project",
 };
 

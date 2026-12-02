@@ -155,8 +155,10 @@ One row is one thing the screen names. A word in the last column is not used for
 | A bot's two modes: only the work it started, or the operator's work too | Own space, Full | 봇 공간, 전체 | ボット空間, すべて | 机器人空间, 全部 | 자기 공간, 自分の空間, 自己的空间 |
 | Agent family names | Claude Code, Codex, Grok, Pi, omp, Antigravity | as written | as written | as written | 代理 for an agent in zh |
 | Reasoning level | effort | effort | effort | effort | translated |
+| The bot built into Hide (code: Desk) | Hide Bot | Hide Bot | Hide Bot | Hide Bot | Desk, 데스크 for the bot (the room's `데스크` of views keeps its word) |
+| One post to Hide Bot and its replies | thread | 스레드 | スレッド | 话题 | 대화 for a Hide Bot thread, 线程 |
 
-Words that stay in English on purpose: `core`, `stack`, `effort`, `Conductor`, `Hide AI`, `Memory` (tab name), `Factory`.
+Words that stay in English on purpose: `core`, `stack`, `effort`, `Conductor`, `Hide AI`, `Hide Bot`, `Memory` (tab name), `Factory`.
 
 The rules a scan can decide are enforced by `web/src/i18n/copyRules.test.ts`: no particle that depends on the last sound after an inserted value, no `을(를)` pair, no 합니다체 or 반말 ending, no retired glossary word (Korean, Chinese and Japanese), and no bare English glossary word in a Korean sentence.
 The prompts typed into an agent (`issue.prompt.*`) are the one allowlist; a new entry needs the reason in the test.

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { shownThreadItems } from "./components/desk/desk-thread-panel";
 import { readFailureText } from "./fileFailure";
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
@@ -116,14 +117,16 @@ function FilePalette({ actions, desk }: { actions: Actions; desk: boolean }) {
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((s) => s.rest);
   const session = useUiStore((s) => s.deskRoom.session);
-  const items = useShellStore((s) => s.desk?.conversation.items);
+  // On Hide Bot the project the thread open at the right named last comes first.
+  const thread = useUiStore((s) => s.deskRoom.thread);
+  const items = shownThreadItems(thread);
   // The checkout in front on the device in front, as the Explorer shows it; on Desk the session's, else every project.
   const frontDevice = useShellStore((s) => explorerContext(s.rest).device);
   const frontRoot = useShellStore((s) => explorerContext(s.rest).checkout?.path ?? null);
   const scope: DeskFileScope | null = desk ? deskFileScope(rest, session) : frontRoot ? { kind: "checkout", device: frontDevice, root: frontRoot } : null;
   const device = scope?.kind === "checkout" ? scope.device : null;
   const root = scope?.kind === "checkout" ? scope.root : null;
-  const named = desk && scope?.kind === "all" ? lastNamedWorkspace(rest, items ?? []) : null;
+  const named = desk && scope?.kind === "all" ? lastNamedWorkspace(rest, items) : null;
   const prefer = preferredRoot(rest, named);
   // An answer for another device or checkout is not this list, and one left from an earlier open is not this palette's.
   const checkoutAnswer = useShellStore((s) => (s.fileIndex && s.fileIndex.device_id === device && s.fileIndex.root_path === root ? s.fileIndex : null));

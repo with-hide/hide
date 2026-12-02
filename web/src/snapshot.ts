@@ -3454,7 +3454,6 @@ export type ProjectSuggestions = {
 export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
 export type DeskAgentState = "checking" | "ready" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
-export type DeskHostState = "idle" | "starting" | "ready" | "thinking" | "stopped";
 /** `desk_approval_state`: how a card was answered; `chosen` on the card says which kind of the agent's options was pressed. */
 export type DeskApprovalState = "waiting" | "allowed" | "rejected" | "closed";
 /** `desk_permission` (D-92): under Desk's box, `allow_all` (the default) answers every request with the agent's allow-once option, `agent` shows each request the agent makes as a card. */
@@ -3505,7 +3504,6 @@ export type DeskItem =
    * `@session(<pane> <name>)`.
    */
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[] }
-  | { kind: "switch"; id: number; from: DeskAgentId | null; to: DeskAgentId; carried: "all" | "trimmed" | "none" }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
@@ -3777,10 +3775,6 @@ export type AutomationsSection = {
 export type DeskSection = {
   selection: { agent: DeskAgentId | null; model: string | null; effort: string | null };
   agents: DeskAgent[];
-  host: { state: DeskHostState; detail: string | null };
-  /** `generation` moves on 새 대화; `dropped` items left the front past the cap. */
-  conversation: { generation: number; items: DeskItem[]; dropped: number; queued: DeskQueuedMessage[]; /** The most messages that wait at once, and whether that many do now: one more is refused. */ queued_max: number; queued_full: boolean; /** The line stands still because the agent refused its first message (sign-in, a session that did not open): it goes on a new send or a restart. */ queued_held: boolean; /** ■ stopped the line (`멈춤`): nothing goes until a message's `보내기` or `▶ 이어 보내기`. */ queued_paused: boolean; /** What `모두 지우기` took, while `되돌리기` brings it back. */ queued_cleared?: InputQueueCleared };
-  approvals_waiting: number;
   /** `enabled` is Settings › Labs › Desk's switch, off by default (D-76): off, no entry to Desk is drawn. */
   settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
@@ -3849,14 +3843,15 @@ export type DeskRecord = {
 /** The `desk_live` section: the reply being written, `null` between turns. */
 /** What Desk's agent does with its newest tool call, in the working line's words. */
 export type DeskStepKind = "sessions" | "files" | "letters" | "starts" | "other";
-/**
- * The turn under way: its reply so far, when it started, what its newest tool call does while the agent has written
- * nothing since, what it did so far besides its words (`lines`, as its reply will keep them, and `lines_cut`), and the
- * sessions and missions its reply names so far, each read once its token closed.
- */
-export type DeskLive = { text: string | null; started_at_ms: number | null; step?: DeskStepKind | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions?: DeskSessionChip[]; missions?: DeskMissionMention[]; /** Each running turn by its thread's number (PRD hide-bot-threads); the fields above are the newest thread's, for the room before threads. */ threads?: Record<string, DeskLiveTurn> };
+/** Each running turn by its thread's number (PRD hide-bot-threads). */
+export type DeskLive = { threads?: Record<string, DeskLiveTurn> };
 
-/** One turn being written in a thread (`desk_live.threads`). */
+/**
+ * One turn being written in a thread (`desk_live.threads`): its reply so far, when it started, what its newest tool
+ * call does while the agent has written nothing since, what it did so far besides its words (`lines`, as its reply
+ * will keep them, and `lines_cut`), and the sessions and missions its reply names so far, each read once its token
+ * closed.
+ */
 export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[] };
 
 /** A thread's state (D-11), first that holds: asking, thinking, waiting, stopped, working, done (`snapshot-wire-enums.json` `desk_thread_state`). */

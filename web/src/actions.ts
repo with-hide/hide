@@ -69,7 +69,6 @@ import {
   type Checkout,
   type DeskAgentId,
   type DeskLocation,
-  type DeskMention,
   type DeskPermission,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -101,8 +100,9 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
+import { callDeskThreads } from "./deskThreadCall";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -2941,10 +2941,20 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * `answer` gives the keyboard to its input box. Desk's desk stays as it
      * was (PRD desk-own-desk D-03, B13, B36).
      */
-    openDeskSession(paneId: string, options: { answer?: boolean } = {}) {
+    openDeskSession(paneId: string, options: { answer?: boolean; thread?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom((room) => openDeskSession(room, paneId, options));
+    },
+
+    /**
+     * A Hide Bot thread opened at the right on its replies tab (PRD hide-bot-threads B9, B12, B19, B54), from any
+     * screen: a row of the center list, a head count, a chip, a Needs You row or its notice.
+     */
+    openDeskThread(thread: number) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      if (ui().screen?.kind !== "desk") this.openDesk();
+      ui().setDeskRoom((room) => openDeskThread(room, thread));
     },
 
     /**
@@ -3041,13 +3051,26 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * A press on a sidebar row of an agent, in a project's tree or in the
-     * 태스크 tab: while Desk is in front it opens the session beside Desk, and
-     * a ⌘-click (Ctrl on Windows and Linux) goes to its tab as anywhere else
-     * (PRD desk-2-ui D-03, D-04, B3, B5). Every other way to an agent (⌥
-     * number, a notification, another computer) opens its tab.
+     * 태스크 tab: while Hide Bot is in front it opens the session at the
+     * right, as its thread's tab when a thread started it and plainly
+     * otherwise, and a ⌘-click (Ctrl on Windows and Linux) goes to its tab as
+     * anywhere else (PRD hide-bot-threads B15; desk-2-ui D-03, D-04, B3, B5).
+     * Every other way to an agent (⌥ number, a notification, another
+     * computer) opens its tab.
      */
     openSidebarRow(paneId: string, how?: { tab: boolean }) {
-      if (this.rowOpensBesideDesk(how)) return this.openDeskSession(paneId);
+      if (this.rowOpensBesideDesk(how)) {
+        // The cards name the thread of a recent session; past them the core answers which thread started it (`read {pane}`).
+        const thread = useShellStore.getState().deskJobs?.jobs.find((job) => job.pane_id === paneId)?.thread ?? undefined;
+        if (thread !== undefined) return this.openDeskSession(paneId, { thread });
+        // A press made while the core answered wins: the answer opens nothing once the room moved.
+        const pressed = useUiStore.getState().deskRoom;
+        void callDeskThreads({ read: { pane: paneId } }).then((answer) => {
+          if (useUiStore.getState().deskRoom !== pressed) return;
+          this.openDeskSession(paneId, { thread: answer.ok ? answer.value.row.number : undefined });
+        });
+        return;
+      }
       this.openListedAgent(paneId);
     },
 
@@ -3057,36 +3080,31 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * One message to Desk's agent with the sessions and projects it names
-     * (B7, B18), and the files its composer staged (`stageDeskFiles`), whose
-     * paths hided puts in; `again` is the operator's message `다시 시도`
-     * sends again, whose files the core sends with it.
-     */
-    deskSend(text: string, mentions: readonly DeskMention[], files: { request_id: string; stages: string[] } | null = null, again: number | null = null) {
-      dispatch({ schema_version: 2, kind: "desk_send", payload: { text, mentions: mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(files ?? {}), ...(again === null ? {} : { again }) } });
-    },
-
-    /**
      * One move on Desk's waiting messages (PRD desk-queue B14-B17, B30, B31): ✕ (`remove`) or `보내기` (`send`) on
      * message `id`, `▶ 이어 보내기` (`resume`), `모두 지우기` (`clear`) and `되돌리기` (`restore`).
      */
-    deskQueue(action: QueueAction, id?: number) {
-      dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? {} : { id } });
+    deskQueue(thread: number, action: QueueAction, id?: number) {
+      dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? { thread } : { thread, id } });
     },
 
-    /** `중지`: ends Desk's turn and nothing it started (B7). */
-    deskStop() {
-      dispatch({ schema_version: 2, kind: "desk_stop", payload: {} });
+    /** ■ in a thread's box: ends that thread's answer and nothing it started (B7, PRD hide-bot-threads B33). */
+    deskStop(thread: number) {
+      dispatch({ schema_version: 2, kind: "desk_stop", payload: { thread } });
+    },
+
+    /** A thread's replies tab shown up to item `through` in a window that holds the keyboard (PRD hide-bot-threads D-16, B10). */
+    deskThreadSeen(thread: number, through: number) {
+      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, through } });
     },
 
     /** One of the agent's own options on an approval card (D-92), by its id, or null for `거절…` on a card that offers no rejecting option; a refusal's line goes to Desk with it, a blank one is a plain refusal. */
-    deskApproval(id: number, option: string | null, text?: string) {
-      dispatch({ schema_version: 2, kind: "desk_approval", payload: text ? { id, option, text } : { id, option } });
+    deskApproval(thread: number, id: number, option: string | null, text?: string) {
+      dispatch({ schema_version: 2, kind: "desk_approval", payload: text ? { thread, id, option, text } : { thread, id, option } });
     },
 
     /** `다시 시작` after Desk's agent stopped (B13). */
-    deskRestart() {
-      dispatch({ schema_version: 2, kind: "desk_restart", payload: {} });
+    deskRestart(thread: number) {
+      dispatch({ schema_version: 2, kind: "desk_restart", payload: { thread } });
     },
 
     /** The `/` menu opened on `agent`, in Desk's box or a session's: Hide reads its list again in the background only when its program, skills or sign-in moved (`desk_commands_check`). */
@@ -3099,14 +3117,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_select", payload: { agent, model, effort } });
     },
 
+    /** A thread's model or effort, in its own box (PRD hide-bot-threads D-10, B30): its agent never changes. */
+    deskThreadSelect(thread: number, model: string | null, effort: string | null) {
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort } });
+    },
+
     /** `다시 받기` after an agent's adapter failed to install (B5). */
     deskInstall(agent: DeskAgentId) {
       dispatch({ schema_version: 2, kind: "desk_install", payload: { agent } });
     },
 
     /** Settings › Labs › Desk (B4, B19, B21): its own fields, never the permission under Desk's box. */
-    deskSettings({ enabled, default_agent, location, cap }: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number }) {
-      dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, default_agent, location, cap } });
+    deskSettings({ enabled, default_agent, location, cap, threads_cap }: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; threads_cap: number }) {
+      dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, default_agent, location, cap, threads_cap } });
     },
 
     /** `다 허용` or `에이전트대로` under Desk's box (D-92), the other settings untouched. */

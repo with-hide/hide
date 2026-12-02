@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { DESK_ROOM_CLOSED } from "./deskRoom";
+import { DESK_ROOM_CLOSED, openThread } from "./deskRoom";
+import { noteShownThread } from "./components/desk/desk-thread-panel";
+import type { DeskItem } from "./desk";
 import { clientI18n } from "./i18n/translator";
 import { Palette } from "./Palette";
 import type { Checkout, DeskSection, SnapshotRest } from "./snapshot";
@@ -29,10 +31,10 @@ const rest = {
   ui_state: {},
 } as unknown as SnapshotRest;
 const file = (root: string, relative: string) => ({ device_id: "local", root_path: root, path: `${root}/${relative}`, relative_path: relative });
-const desk = {
-  settings: { enabled: true },
-  conversation: { generation: 1, dropped: 0, items: [{ kind: "user", id: 1, text: "", at_ms: 1, mentions: [{ kind: "project", id: "/ide", name: "herdr-ide" }] }] },
-} as unknown as DeskSection;
+const desk = { settings: { enabled: true } } as unknown as DeskSection;
+/** Thread 1 open at the right, whose first post named the ide project. */
+const THREAD_ROOM = openThread(DESK_ROOM_CLOSED, 1);
+const NAMED: DeskItem[] = [{ kind: "user", id: 0, text: "", at_ms: 1, mentions: [{ kind: "project", id: "/ide", name: "herdr-ide" }] }];
 
 
 describe("⌘P on Desk", () => {
@@ -61,7 +63,8 @@ describe("⌘P on Desk", () => {
     root = createRoot(container);
     await act(async () => { await clientI18n.changeLanguage("en"); });
     useShellStore.setState({ rest, desk, agents: [], fileIndexAll: null });
-    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED, overlay: "file_palette" });
+    noteShownThread(1, NAMED);
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: THREAD_ROOM, overlay: "file_palette" });
     system("MacIntel");
   });
   afterEach(async () => {
@@ -89,7 +92,7 @@ describe("⌘P on Desk", () => {
   const footer = () => document.querySelector("[data-palette-footer]")?.textContent ?? "";
   const two = () => all([file("/atorni", "src/token-guard.ts"), file("/ide", "web/src/token.ts")]);
 
-  it("with no session open searches every project, the project Desk named last first, each result led by its project", async () => {
+  it("with no session open searches every project, the project Hide Bot named last first, each result led by its project", async () => {
     await open(two());
     expect(sent.map((event) => event.kind)).toEqual(["file_index_all"]);
     // The project Desk named last is asked for first.
@@ -118,7 +121,7 @@ describe("⌘P on Desk", () => {
     for (const [platform, held, other] of [["MacIntel", { metaKey: true }, { ctrlKey: true }], ["Win32", { ctrlKey: true }, { metaKey: true }]] as const) {
       system(platform);
       for (const [init, beside] of [[held, true], [other, false]] as const) {
-        useUiStore.setState({ overlay: "file_palette", deskRoom: DESK_ROOM_CLOSED });
+        useUiStore.setState({ overlay: "file_palette", deskRoom: THREAD_ROOM });
         await open(two());
         await press(init);
         expect(sides()).toBe(beside);

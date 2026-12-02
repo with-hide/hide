@@ -564,13 +564,12 @@ impl Core {
             // Hide Bot's threads, and the move of an older Desk's one
             // conversation into thread 1, before the lock (D-17).
             let threads_dir = hide_kit::layout::desk_threads_dir(directory);
-            let mut threads_restored = crate::desk::thread_store::restore(
+            let threads_restored = crate::desk::thread_store::restore(
                 &threads_dir,
                 &hide_kit::layout::desk_store(directory),
                 &hide_kit::layout::desk_store_backup(directory),
                 &mut desk_restored,
             );
-            crate::runtime::desk_transition_restore(&threads_dir, &mut threads_restored);
             let threads = crate::desk::thread_store::ThreadStore::new(threads_dir);
             let desk_commands = crate::agent_commands::AgentCommandsStore::with_legacy(
                 hide_kit::layout::agent_commands(directory),

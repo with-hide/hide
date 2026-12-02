@@ -28,7 +28,6 @@ mod seats;
 mod thread_call;
 pub(super) mod thread_cards;
 mod threads;
-mod transition;
 pub(super) mod views;
 mod worker;
 
@@ -53,7 +52,6 @@ use crate::model::{
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
-pub(crate) use transition::desk_transition_restore;
 use seat::{SeatOrder, SeatReport, TurnEnd, TurnOutcome};
 #[cfg(test)]
 use seat::EndCause;
@@ -250,9 +248,6 @@ pub(crate) struct DeskBodyRead {
 /// What the shell asked (`desk_*`).
 #[derive(Debug)]
 pub(super) enum DeskEvent {
-    /// The old box's message, a reply to the newest thread until `screen`
-    /// replaces the box (`desk/transition.rs`).
-    Send(SendPayload),
     Stop(ThreadPayload),
     Approval(ApprovalPayload),
     /// `다시 시작` on a thread, which also frees the threads held by the
@@ -353,22 +348,6 @@ pub(super) struct JobPayload {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct SendPayload {
-    text: String,
-    #[serde(default)]
-    mentions: Vec<DeskMention>,
-    /// The files the composer sent, staged by the window's hided, which is
-    /// the only maker of this field (`hided/src/server.rs`,
-    /// `handle_desk_send`).
-    #[serde(default)]
-    files: Vec<DeskAttachment>,
-    /// `다시 시도`: the operator's message it sends again, whose files go
-    /// with it when this send carries none.
-    #[serde(default)]
-    again: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct ApprovalPayload {
     #[serde(default)]
     thread: Option<u64>,
@@ -431,8 +410,7 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 20] = [
-        "desk_send",
+    pub(super) const KINDS: [&'static str; 19] = [
         "desk_stop",
         "desk_approval",
         "desk_restart",
@@ -466,7 +444,6 @@ impl DeskEvent {
             parse(payload)
         }
         Some(match kind {
-            "desk_send" => Self::Send(parse(payload)?),
             "desk_stop" => Self::Stop(thread(payload)?),
             "desk_approval" => Self::Approval(parse(payload)?),
             "desk_restart" => Self::Restart(thread(payload)?),
@@ -575,11 +552,6 @@ impl Runtime {
         );
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
-            DeskEvent::Send(payload) => {
-                // Only the Desk composer sends it.
-                self.note_operator_active(crate::product_analytics::ActiveSurface::Desktop);
-                self.desk_transition_send(payload)
-            }
             DeskEvent::Stop(payload) => self
                 .desk_event_thread(payload.thread)
                 .is_some_and(|thread| self.desk_stop(thread)),
@@ -1619,7 +1591,7 @@ impl Runtime {
     /// next post, the only one that names an agent.
     fn desk_select(&mut self, payload: SelectPayload) -> bool {
         let Some(thread) = payload.thread else {
-            return self.desk_transition_select(payload);
+            return self.desk_select_next(payload);
         };
         if payload.agent.is_some() {
             return refused("desk_thread_agent");
@@ -2685,12 +2657,6 @@ impl Runtime {
 
     /// The `desk` section, a new `Arc` whenever it is composed.
     fn compose_desk(&mut self) {
-        self.compose_desk_moved(None);
-    }
-
-    /// [`Self::compose_desk`] with the gone chips' pairs a refresh already
-    /// read, so its chips do not read them again.
-    fn compose_desk_moved(&mut self, moved: Option<&[(String, String)]>) {
         if self.desk.worker.is_none() {
             return;
         }
@@ -2734,13 +2700,9 @@ impl Runtime {
                 }
             })
             .collect();
-        let (host, conversation, approvals_waiting) = self.desk_transition_room(moved);
         self.snapshot.desk = Some(Arc::new(DeskSnapshot {
             selection: self.desk.stored.selection.clone(),
             agents,
-            host,
-            conversation,
-            approvals_waiting,
             settings: self.desk.stored.settings,
             lane: self.desk.stored.lane,
         }));
@@ -2892,18 +2854,7 @@ impl Runtime {
             .filter_map(|(_, seat)| seat.turn.as_ref())
             .map(|turn| (turn.thread, live_turn(turn)))
             .collect();
-        let old = self.desk_transition_live();
-        let old = old.as_ref();
-        self.snapshot.desk_live = Some(Arc::new(DeskLiveSnapshot {
-            text: old.map(|turn| turn.text.clone()),
-            started_at_ms: old.map(|turn| turn.started_at_ms),
-            step: old.and_then(|turn| turn.step),
-            lines: old.map(|turn| turn.lines.clone()).unwrap_or_default(),
-            lines_cut: old.map_or(0, |turn| turn.lines_cut),
-            mentions: old.map(|turn| turn.mentions.clone()).unwrap_or_default(),
-            missions: old.map(|turn| turn.missions.clone()).unwrap_or_default(),
-            threads,
-        }));
+        self.snapshot.desk_live = Some(Arc::new(DeskLiveSnapshot { threads }));
     }
 }
 
@@ -3040,7 +2991,7 @@ impl Runtime {
     }
 
     /// What the runner of seat 0, the seat a test of one thread uses, learned.
-    pub(super) fn test_seat_report(&mut self, report: SeatReport) -> bool {
+    pub(in crate::runtime::desk) fn test_seat_report(&mut self, report: SeatReport) -> bool {
         self.desk_report(Report::Seat(0, report))
     }
 
@@ -3192,6 +3143,43 @@ mod tests {
         runtime.desk_event(DeskEvent::decode(kind, payload).expect(kind))
     }
 
+    /// A window's `send` call: a post without `thread`, a reply with it;
+    /// whether the core took it.
+    pub(super) fn send(
+        runtime: &mut Runtime,
+        thread: Option<u64>,
+        mut payload: serde_json::Value,
+    ) -> bool {
+        if let Some(thread) = thread {
+            payload["thread"] = json!(thread);
+        }
+        let call = serde_json::from_value(json!({"send": payload})).expect("a send");
+        runtime.desk_thread_call(call).is_ok()
+    }
+
+    /// The box of the one thread these tests talk in: the first message
+    /// posts it as thread 1 and each later one replies to it.
+    pub(super) fn say(runtime: &mut Runtime, payload: serde_json::Value) -> bool {
+        let thread = runtime.desk.threads.line(1).map(|_| 1);
+        send(runtime, thread, payload)
+    }
+
+    /// Thread 1's turn being written, as `desk_live` carries it.
+    pub(super) fn live(runtime: &Runtime) -> Option<&crate::model::DeskLiveTurn> {
+        runtime.snapshot.desk_live.as_ref()?.threads.get(&1)
+    }
+
+    /// Thread 1's page, as a window reads it.
+    pub(super) fn page(runtime: &Runtime) -> crate::model::DeskThreadPage {
+        let read = crate::model::DeskThreadRead {
+            thread: Some(1),
+            ..Default::default()
+        };
+        runtime
+            .desk_thread_page(&read, crate::model::DESK_THREAD_PAGE_BYTES)
+            .expect("thread 1")
+    }
+
     pub(super) fn sent(received: &Receiver<Order>) -> seat::Send {
         loop {
             match received.try_recv().expect("no Send order") {
@@ -3201,15 +3189,17 @@ mod tests {
         }
     }
 
+    /// Thread 1's conversation, its first post too, with each chip as the
+    /// screen draws it now; empty before the first message.
     pub(super) fn items(runtime: &Runtime) -> Vec<DeskItem> {
-        runtime
-            .snapshot
+        let mut items = runtime
             .desk
-            .as_ref()
-            .unwrap()
-            .conversation
-            .items
-            .clone()
+            .threads
+            .body(1)
+            .map(|body| body.conversation.items.clone())
+            .unwrap_or_default();
+        runtime.desk_fill_chips(&mut items);
+        items
     }
 
     /// The grants the processes a test opens take, one per open and never
@@ -3325,7 +3315,7 @@ mod tests {
     fn talking(root: &std::path::Path) -> (Runtime, Receiver<Order>, u64) {
         let (mut runtime, received) = runtime(root);
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "what runs now?"}));
+        say(&mut runtime, json!({"text": "what runs now?"}));
         let tag = sent(&received).tag;
         opened(&mut runtime, AdapterId::CLAUDE);
         (runtime, received, tag)
@@ -3458,7 +3448,7 @@ mod tests {
             (crate::model::DeskThreadState::Asking, vec![], vec![])
         );
 
-        assert!(event(&mut runtime, "desk_send", json!({"text": "A로"})));
+        assert!(send(&mut runtime, Some(thread), json!({"text": "A로"})));
         sent(&received);
         assert_eq!(
             read(&mut runtime),
@@ -3592,7 +3582,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, _) = talking(root.path());
         let id = ask(&mut runtime);
-        assert_eq!(runtime.snapshot.desk.as_ref().unwrap().approvals_waiting, 1);
+        assert_eq!(runtime.desk.test_seat().approvals.len(), 1);
         assert!(!event(
             &mut runtime,
             "desk_approval",
@@ -3881,11 +3871,7 @@ mod tests {
             "desk_approval",
             json!({"id": id, "option": "reject-once"})
         ));
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "clean only dist"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "clean only dist"})));
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
@@ -3900,11 +3886,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, tag) = talking(root.path());
         let id = ask(&mut runtime);
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "clean only dist"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "clean only dist"})));
         assert!(event(
             &mut runtime,
             "desk_approval",
@@ -3999,7 +3981,7 @@ mod tests {
             tag: one,
             outcome: TurnOutcome::Done,
         });
-        event(&mut runtime, "desk_send", json!({"text": "did it end?"}));
+        say(&mut runtime, json!({"text": "did it end?"}));
         let two = sent(&received).tag;
         said(&mut runtime, two, "Yes.");
         runtime.test_seat_report(SeatReport::TurnEnded {
@@ -4073,11 +4055,11 @@ mod tests {
         while received.try_recv().is_ok() {}
         for (kind, payload) in [
             ("desk_select", json!({"agent": "claude"})),
-            ("desk_send", json!({"text": "start something"})),
             ("desk_lane", json!({"view_width": 640})),
         ] {
             assert!(!event(&mut runtime, kind, payload), "{kind}");
         }
+        assert!(!say(&mut runtime, json!({"text": "start something"})));
         assert!(received.try_iter().next().is_none());
 
         assert!(event(
@@ -4099,11 +4081,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "what runs now?"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "what runs now?"})));
         sent(&received);
         let grant = opened(&mut runtime, AdapterId::CLAUDE);
         let card = ask(&mut runtime);
@@ -4143,11 +4121,7 @@ mod tests {
             "desk_select",
             json!({"agent": "claude"})
         ));
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "  what runs now?  "})
-        ));
+        assert!(say(&mut runtime, json!({"text": "  what runs now?  "})));
         let send = sent(&received);
         assert_eq!(send.adapter, AdapterId::CLAUDE);
         assert_eq!(send.text, "what runs now?");
@@ -4162,12 +4136,12 @@ mod tests {
             tag: send.tag,
             text: "sessions".into(),
         });
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
-        assert_eq!(live.text.as_deref(), Some("two sessions"));
-        assert!(live.started_at_ms.is_some());
-        assert_eq!(live.step, None);
+        let turn = live(&runtime).expect("a turn being written");
+        assert_eq!(turn.text, "two sessions");
+        assert!(turn.started_at_ms > 0);
+        assert_eq!(turn.step, None);
         // The step the worker tells shows until it tells another or none.
-        let step = |runtime: &Runtime| runtime.snapshot.desk_live.as_ref().unwrap().step;
+        let step = |runtime: &Runtime| live(runtime).and_then(|turn| turn.step);
         let files = Some(hide_desk::permission::Step::Files);
         assert!(runtime.test_seat_report(SeatReport::Step {
             tag: send.tag,
@@ -4193,15 +4167,13 @@ mod tests {
         });
         // A mission whose token is still open is words; the chunk that
         // closes it puts its chip in the reply being written.
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
-        assert!(live.missions.is_empty());
+        assert!(live(&runtime).unwrap().missions.is_empty());
         runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: ")).".into(),
         });
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
         assert_eq!(
-            live.missions,
+            live(&runtime).unwrap().missions,
             [crate::model::DeskMissionMention {
                 id: "mission-63".into(),
                 title: "결제 흐름 정리 (11-25)".into(),
@@ -4229,8 +4201,7 @@ mod tests {
             tag: send.tag + 1,
             call: call("completed"),
         }));
-        let live_lines =
-            |runtime: &Runtime| runtime.snapshot.desk_live.as_ref().unwrap().lines.clone();
+        let live_lines = |runtime: &Runtime| live(runtime).unwrap().lines.clone();
         let said = "two sessions in @mission(mission-63 결제 흐름 정리 (11-25)).".len();
         assert_eq!(
             *live_lines(&runtime),
@@ -4260,8 +4231,11 @@ mod tests {
             outcome: TurnOutcome::Done,
         });
 
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        assert_eq!(desk.host.state, DeskHostState::Ready);
+        assert_eq!(
+            runtime.desk.test_seat().host.state,
+            Some(DeskHostState::Ready)
+        );
+        let items = items(&runtime);
         let Some(DeskItem::Reply {
             text,
             state: DeskReplyState::Done,
@@ -4269,7 +4243,7 @@ mod tests {
             lines,
             missions,
             ..
-        }) = desk.conversation.items.last()
+        }) = items.last()
         else {
             panic!("no reply");
         };
@@ -4299,8 +4273,7 @@ mod tests {
                 },
             ]
         );
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
-        assert_eq!((live.text.as_deref(), live.step), (None, None));
+        assert!(live(&runtime).is_none(), "no turn is written once it ended");
     }
 
     /// An agent that quotes a session's name, `@session(h1:p2 "note")`,
@@ -4311,7 +4284,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "who wrote it?"}));
+        say(&mut runtime, json!({"text": "who wrote it?"}));
         let send = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         runtime.test_seat_report(SeatReport::Text {
@@ -4322,8 +4295,8 @@ mod tests {
             tag: send.tag,
             outcome: TurnOutcome::Done,
         });
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        let Some(DeskItem::Reply { text, mentions, .. }) = desk.conversation.items.last() else {
+        let items = items(&runtime);
+        let Some(DeskItem::Reply { text, mentions, .. }) = items.last() else {
             panic!("no reply");
         };
         let names: Vec<_> = mentions
@@ -4402,7 +4375,7 @@ mod tests {
                 ("pi", DeskAgentState::Off)
             ]
         );
-        assert!(!event(&mut runtime, "desk_send", json!({"text": "hi"})));
+        assert!(!say(&mut runtime, json!({"text": "hi"})));
         assert!(
             received
                 .try_iter()
@@ -4465,7 +4438,7 @@ mod tests {
         );
         // A `다시 받기` is answered in the thread that runs the agent.
         event(&mut runtime, "desk_select", json!({"agent": "pi"}));
-        event(&mut runtime, "desk_send", json!({"text": "hello"}));
+        say(&mut runtime, json!({"text": "hello"}));
         runtime.desk_report(Report::Installing {
             adapter: AdapterId::PI,
             asked: true,
@@ -4484,11 +4457,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "what runs now"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "what runs now"})));
         let send = sent(&received);
         runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
@@ -4526,7 +4495,7 @@ mod tests {
             ("first", Some("Model not found: bai/gone".to_owned())),
             ("second", None),
         ] {
-            assert!(event(&mut runtime, "desk_send", json!({"text": text})));
+            assert!(say(&mut runtime, json!({"text": text})));
             let send = sent(&received);
             opened(&mut runtime, AdapterId::PI);
             runtime.test_seat_report(SeatReport::TurnEnded {
@@ -4555,7 +4524,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        assert!(event(&mut runtime, "desk_send", json!({"text": "hello"})));
+        assert!(say(&mut runtime, json!({"text": "hello"})));
         let send = sent(&received);
         opened(&mut runtime, AdapterId::CODEX);
         // What the worker reports for the refusal, in its order.
@@ -4598,9 +4567,11 @@ mod tests {
             )),
             "{items:?}"
         );
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        assert_eq!(desk.host.state, DeskHostState::Idle);
-        assert!(event(&mut runtime, "desk_send", json!({"text": "hello"})));
+        assert_eq!(
+            runtime.desk.test_seat().host.state,
+            Some(DeskHostState::Idle)
+        );
+        assert!(say(&mut runtime, json!({"text": "hello"})));
         assert_eq!(sent(&received).text, "hello");
     }
 
@@ -4621,9 +4592,8 @@ mod tests {
             {"name": "a $b.png", "bytes": 2048, "path": shot.display().to_string()},
             {"name": "install.log", "bytes": 84, "path": log.display().to_string()},
         ]);
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "  why does it drop?  ", "files": files})
         ));
         let send = sent(&received);
@@ -4661,9 +4631,8 @@ mod tests {
             tag: send.tag,
             outcome: TurnOutcome::Cancelled,
         });
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "why does it drop?", "again": bubble.0})
         ));
         assert_eq!(
@@ -4674,12 +4643,7 @@ mod tests {
 
     /// The files of a message, as the line keeps them.
     fn queued_files(runtime: &Runtime) -> Vec<(String, Vec<String>)> {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
+        page(runtime)
             .queued
             .iter()
             .map(|message| {
@@ -4696,13 +4660,7 @@ mod tests {
     }
 
     fn held(runtime: &Runtime) -> bool {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
-            .queued_held
+        page(runtime).queued_held
     }
 
     /// A message whose file is gone was never asked of the agent, and asking
@@ -4715,13 +4673,12 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let gone = root.path().join("desk-attachments").join("shot.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "look", "files": [{"name": "shot.png", "bytes": 3, "path": gone.display().to_string()}]})
         ));
         let send = sent(&received);
-        assert!(event(&mut runtime, "desk_send", json!({"text": "next"})));
+        assert!(say(&mut runtime, json!({"text": "next"})));
         // The worker finds the file gone and asks no agent.
         runtime.test_seat_report(SeatReport::AttachmentsGone { tag: send.tag });
         runtime.test_seat_report(SeatReport::TurnEnded {
@@ -4761,17 +4718,15 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let first = root.path().join("desk-attachments").join("first.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "one", "files": [{"name": "first.png", "bytes": 5, "path": first.display().to_string()}]})
         ));
         let one = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         let log = root.path().join("desk-attachments").join("install.log");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "and this", "files": [{"name": "install.log", "bytes": 84, "path": log.display().to_string()}]})
         ));
         no_send(&received);
@@ -4810,9 +4765,8 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let shot = root.path().join("desk-attachments").join("shot.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "look", "files": [{"name": "shot.png", "bytes": 3, "path": shot.display().to_string()}]})
         ));
         let look = sent(&received);
@@ -4827,18 +4781,16 @@ mod tests {
                 .any(|item| matches!(item, DeskItem::User { .. })),
             "the message left the conversation"
         );
-        assert_eq!(
-            queued_files(&runtime),
-            [("look".to_owned(), vec![shot.display().to_string()])]
-        );
+        // It is the thread's first post, so it waits as the page's head
+        // with its file, never in the line a window draws.
+        assert!(queued_files(&runtime).is_empty());
+        let head = page(&runtime).head;
+        assert_eq!(head.text, "look");
+        assert_eq!(head.attachments[0].path, shot.display().to_string());
         assert!(held(&runtime));
         no_send(&received);
 
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "signed in"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "signed in"})));
         let again = sent(&received);
         assert_eq!(again.text, format!("\"{}\" look", shot.display()));
         assert_eq!(again.files, [shot.display().to_string()]);
@@ -4854,23 +4806,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        assert!(!event(&mut runtime, "desk_send", json!({"text": "  "})));
+        assert!(!say(&mut runtime, json!({"text": "  "})));
         let shot = root.path().join("shot.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "", "files": [{"name": "shot.png", "bytes": 1, "path": shot.display().to_string()}]})
         ));
         assert!(sent(&received).text.ends_with("shot.png\" "));
     }
 
     fn queued(runtime: &Runtime) -> Vec<(u64, String)> {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
+        page(runtime)
             .queued
             .iter()
             .map(|message| (message.id, message.text.clone()))
@@ -4878,13 +4824,7 @@ mod tests {
     }
 
     fn paused(runtime: &Runtime) -> bool {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
-            .queued_paused
+        page(runtime).queued_paused
     }
 
     fn no_send(received: &Receiver<Order>) {
@@ -4906,11 +4846,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        assert!(event(&mut runtime, "desk_send", json!({"text": "one"})));
+        assert!(say(&mut runtime, json!({"text": "one"})));
         let one = sent(&received);
         opened(&mut runtime, AdapterId::CODEX);
         for text in ["two", "three", "four"] {
-            assert!(event(&mut runtime, "desk_send", json!({"text": text})));
+            assert!(say(&mut runtime, json!({"text": text})));
         }
         no_send(&received);
         let waiting = queued(&runtime);
@@ -4979,17 +4919,9 @@ mod tests {
 
         // While "two" is being answered, the line fills to its cap.
         for index in 0..DESK_QUEUED_MAX {
-            assert!(event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("more {index}")})
-            ));
+            assert!(say(&mut runtime, json!({"text": format!("more {index}")})));
         }
-        assert!(!event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "one too many"})
-        ));
+        assert!(!say(&mut runtime, json!({"text": "one too many"})));
         assert_eq!(queued(&runtime).len(), DESK_QUEUED_MAX);
     }
 
@@ -5001,25 +4933,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received, _) = talking(root.path());
         for index in 0..DESK_QUEUED_MAX {
-            assert!(event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("old {index}")})
-            ));
+            assert!(say(&mut runtime, json!({"text": format!("old {index}")})));
         }
         assert!(event(&mut runtime, "desk_queued_clear", json!({})));
-        assert!(event(&mut runtime, "desk_send", json!({"text": "new"})));
+        assert!(say(&mut runtime, json!({"text": "new"})));
         assert!(event(&mut runtime, "desk_queued_restore", json!({})));
-        let cleared = |runtime: &Runtime| {
-            runtime
-                .snapshot
-                .desk
-                .as_ref()
-                .unwrap()
-                .conversation
-                .queued_cleared
-                .clone()
-        };
+        let cleared = |runtime: &Runtime| page(runtime).queued_cleared.clone();
         let refused = cleared(&runtime).unwrap();
         assert_eq!(
             (refused.count, refused.refused),
@@ -5072,18 +4991,14 @@ mod tests {
         let kept = sent(&received);
         assert_eq!(kept.text, "kept");
 
-        assert!(event(&mut runtime, "desk_send", json!({"text": "next"})));
+        assert!(say(&mut runtime, json!({"text": "next"})));
         runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CLAUDE,
             error: OpenError::Login,
             turn: Some(kept.tag),
         });
         no_send(&received);
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "after sign-in"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "after sign-in"})));
         // The one the agent never took goes first, kept by the core.
         assert_eq!(sent(&received).text, "kept");
         assert_eq!(
@@ -5114,10 +5029,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         let one = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "two"}));
+        say(&mut runtime, json!({"text": "two"}));
         // The cap: the turn's end and the process's in one report.
         runtime.test_seat_report(SeatReport::Ended {
             grant: runtime
@@ -5139,7 +5054,7 @@ mod tests {
         let two = sent(&received);
         assert_eq!(two.text, "two");
         opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "three"}));
+        say(&mut runtime, json!({"text": "three"}));
         // A crash under the turn ends it as stopped and sends nothing.
         runtime.test_seat_report(SeatReport::Ended {
             grant: runtime
@@ -5166,10 +5081,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         let one = sent(&received);
         let first = opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "two"}));
+        say(&mut runtime, json!({"text": "two"}));
         assert!(event(&mut runtime, "desk_restart", json!({})));
         let two = sent(&received);
         assert_eq!(two.text, "two");
@@ -5210,9 +5125,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "A"}));
+        say(&mut runtime, json!({"text": "A"}));
         let a = sent(&received);
-        event(&mut runtime, "desk_send", json!({"text": "B"}));
+        say(&mut runtime, json!({"text": "B"}));
         runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Login,
@@ -5224,23 +5139,25 @@ mod tests {
                 .map(|(_, text)| text)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(texts(&runtime), ["A", "B"]);
+        // `A`, the first post, waits as the page's head, ahead of the line.
+        assert_eq!(page(&runtime).head.text, "A");
+        assert_eq!(texts(&runtime), ["B"]);
         assert!(
             !items(&runtime)
                 .iter()
                 .any(|item| matches!(item, DeskItem::User { .. }))
         );
         assert_eq!(sends(&received), Vec::<String>::new());
-        event(&mut runtime, "desk_send", json!({"text": "C"}));
+        say(&mut runtime, json!({"text": "C"}));
         let again = sent(&received);
         assert_eq!(again.text, "A");
-        // The process does not open again: back in line, ahead of B and C.
+        // The process does not open again: back as the head, ahead of B and C.
         runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Failed("the process did not start".into()),
             turn: Some(again.tag),
         });
-        assert_eq!(texts(&runtime), ["A", "B", "C"]);
+        assert_eq!(texts(&runtime), ["B", "C"]);
     }
 
     /// letter-47232: a login file can outlive its sign-in, so Hide AI's
@@ -5265,7 +5182,7 @@ mod tests {
         };
         assert_eq!(word(&runtime), Some(true));
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "hi"}));
+        say(&mut runtime, json!({"text": "hi"}));
         let first = sent(&received);
         runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
@@ -5273,11 +5190,7 @@ mod tests {
             turn: Some(first.tag),
         });
         assert_eq!(word(&runtime), Some(false));
-        event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "after codex login"}),
-        );
+        say(&mut runtime, json!({"text": "after codex login"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CODEX);
         assert_eq!(word(&runtime), Some(true));
@@ -5291,9 +5204,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "A"}));
+        say(&mut runtime, json!({"text": "A"}));
         let a = sent(&received);
-        event(&mut runtime, "desk_send", json!({"text": "B"}));
+        say(&mut runtime, json!({"text": "B"}));
         assert!(event(&mut runtime, "desk_restart", json!({})));
         let b = sent(&received);
         assert_eq!(b.text, "B");
@@ -5322,14 +5235,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "A"}));
+        say(&mut runtime, json!({"text": "A"}));
         let a = sent(&received);
         for n in 0..DESK_QUEUED_MAX {
-            assert!(event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("q{n}")})
-            ));
+            assert!(say(&mut runtime, json!({"text": format!("q{n}")})));
         }
         runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
@@ -5337,14 +5246,15 @@ mod tests {
             turn: Some(a.tag),
         });
         let conversation = |runtime: &Runtime| {
-            let desk = runtime.snapshot.desk.as_ref().unwrap();
+            let page = page(runtime);
             (
-                desk.conversation.queued.len(),
-                desk.conversation.queued_full,
-                desk.conversation.queued_held,
+                page.queued.len(),
+                page.queued.len() >= page.queued_max,
+                page.queued_held,
             )
         };
-        assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX + 1, true, true));
+        // `A`, the first post, waits as the thread's head, never in its line.
+        assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX, true, true));
         no_send(&received);
 
         assert!(event(&mut runtime, "desk_restart", json!({})));
@@ -5367,10 +5277,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "two"}));
+        say(&mut runtime, json!({"text": "two"}));
         assert!(event(
             &mut runtime,
             "desk_settings_set",
@@ -5392,19 +5302,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         sent(&received);
         let conversation = |runtime: &Runtime| {
-            let desk = runtime.snapshot.desk.as_ref().unwrap();
-            (desk.conversation.queued_max, desk.conversation.queued_full)
+            let page = page(runtime);
+            (page.queued_max, page.queued.len() >= page.queued_max)
         };
         assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX, false));
         for index in 0..DESK_QUEUED_MAX {
-            event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("m{index}")}),
-            );
+            say(&mut runtime, json!({"text": format!("m{index}")}));
         }
         assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX, true));
         let first = queued(&runtime)[0].0;
@@ -5451,7 +5357,7 @@ mod tests {
                 turn,
             });
         };
-        event(&mut runtime, "desk_send", json!({"text": "알파첫째"}));
+        say(&mut runtime, json!({"text": "알파첫째"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         stop(&mut runtime);
@@ -5459,13 +5365,13 @@ mod tests {
         assert!(event(&mut runtime, "desk_restart", json!({})));
         assert_eq!(stopped_notices(&runtime), 0);
 
-        event(&mut runtime, "desk_send", json!({"text": "브라보둘째"}));
+        say(&mut runtime, json!({"text": "브라보둘째"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         stop(&mut runtime);
         assert_eq!(stopped_notices(&runtime), 1);
         // The next message starts the process again with no restart.
-        event(&mut runtime, "desk_send", json!({"text": "찰리셋째"}));
+        say(&mut runtime, json!({"text": "찰리셋째"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("claude-session"));
         opened(&mut runtime, AdapterId::CLAUDE);
         assert_eq!(stopped_notices(&runtime), 0);
@@ -5476,7 +5382,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "edit it"}));
+        say(&mut runtime, json!({"text": "edit it"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         let card = ask(&mut runtime);
@@ -5508,18 +5414,18 @@ mod tests {
             outcome: TurnOutcome::Done,
         });
 
-        event(&mut runtime, "desk_send", json!({"text": "go on"}));
+        say(&mut runtime, json!({"text": "go on"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("claude-session"));
     }
 
     /// D-10: a thread runs its agent to its end; another agent in the box
-    /// is the next post's, so the old box's next message opens a thread.
+    /// is the next post's, whose thread opens its own session.
     #[test]
     fn another_agent_in_the_box_takes_the_next_post_and_the_thread_keeps_its_own() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "hello"}));
+        say(&mut runtime, json!({"text": "hello"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         runtime.test_seat_report(SeatReport::Text {
@@ -5534,7 +5440,7 @@ mod tests {
         let before = items(&runtime).len();
         assert!(event(&mut runtime, "desk_select", json!({"agent": "pi"})));
         assert_eq!(items(&runtime).len(), before, "no line of a switch");
-        event(&mut runtime, "desk_send", json!({"text": "continue"}));
+        assert!(send(&mut runtime, None, json!({"text": "continue"})));
         let send = sent(&received);
         assert_eq!(send.adapter, AdapterId::PI);
         assert_ne!(send.thread, first.thread, "a new thread, a new session");
@@ -5547,25 +5453,17 @@ mod tests {
     fn a_message_past_its_cap_or_without_an_installed_agent_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
-        assert!(!event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "no agent yet"})
-        ));
+        assert!(!say(&mut runtime, json!({"text": "no agent yet"})));
         runtime.desk_report(Report::Availability(vec![(
             AdapterId::PI,
             DeskAgentState::CliMissing,
             Some("pi".into()),
         )]));
         event(&mut runtime, "desk_select", json!({"agent": "pi"}));
-        assert!(!event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "pi is not ready"})
-        ));
+        assert!(!say(&mut runtime, json!({"text": "pi is not ready"})));
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let long = "x".repeat(crate::desk::MAX_MESSAGE_BYTES + 1);
-        assert!(!event(&mut runtime, "desk_send", json!({"text": long})));
+        assert!(!say(&mut runtime, json!({"text": long})));
         assert!(
             received
                 .try_iter()
@@ -6041,7 +5939,7 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let turn = |runtime: &mut Runtime, payload: Value| {
-            event(runtime, "desk_send", payload);
+            say(runtime, payload);
             let send = sent(&received);
             runtime.test_seat_report(SeatReport::TurnEnded {
                 tag: send.tag,
@@ -6083,20 +5981,16 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
         // A post of it makes nothing (B32): the box keeps it.
-        assert!(!event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "/logout"})
-        ));
+        assert!(!say(&mut runtime, json!({"text": "/logout"})));
         assert!(runtime.desk.threads.newest().is_none());
         // A reply of it stays in the thread with the notice.
-        event(&mut runtime, "desk_send", json!({"text": "hello"}));
+        say(&mut runtime, json!({"text": "hello"}));
         let hello = sent(&received);
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: hello.tag,
             outcome: TurnOutcome::Done,
         });
-        assert!(event(&mut runtime, "desk_send", json!({"text": "/logout"})));
+        assert!(say(&mut runtime, json!({"text": "/logout"})));
         assert!(
             received
                 .try_iter()
@@ -6111,9 +6005,9 @@ mod tests {
             ] if text == "/logout"),
             "{items:?}"
         );
-        // The same words to an agent that keeps the command go.
+        // The same words posted to an agent that keeps the command go.
         event(&mut runtime, "desk_select", json!({"agent": "pi"}));
-        event(&mut runtime, "desk_send", json!({"text": "/logout"}));
+        assert!(send(&mut runtime, None, json!({"text": "/logout"})));
         assert_eq!(sent(&received).text, "/logout");
     }
 
@@ -6146,7 +6040,7 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["context"]);
-        event(&mut runtime, "desk_send", json!({"text": "/context"}));
+        say(&mut runtime, json!({"text": "/context"}));
         let first = sent(&received);
         assert_eq!(
             (first.kind, first.resume),
@@ -6157,7 +6051,7 @@ mod tests {
         // Desk off and on, 다시 시작, a switch and back, a restart: the
         // process ends before the guide went.
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "what is in it?"}));
+        say(&mut runtime, json!({"text": "what is in it?"}));
         let next = sent(&received);
         assert_eq!(next.resume, None);
         assert!(
@@ -6178,7 +6072,7 @@ mod tests {
         });
         finished(&mut runtime, next.tag);
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "and now?"}));
+        say(&mut runtime, json!({"text": "and now?"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("told-session"));
 
         // An ordinary message in the same process tells the session opened
@@ -6187,15 +6081,15 @@ mod tests {
         let (mut runtime, received) = self::runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["context"]);
-        event(&mut runtime, "desk_send", json!({"text": "/context"}));
+        say(&mut runtime, json!({"text": "/context"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         finished(&mut runtime, first.tag);
-        event(&mut runtime, "desk_send", json!({"text": "what is in it?"}));
+        say(&mut runtime, json!({"text": "what is in it?"}));
         let told = sent(&received);
         finished(&mut runtime, told.tag);
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "and now?"}));
+        say(&mut runtime, json!({"text": "and now?"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("claude-session"));
 
         // An ordinary message whose turn failed may never have reached the
@@ -6204,18 +6098,18 @@ mod tests {
         let (mut runtime, received) = self::runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["context"]);
-        event(&mut runtime, "desk_send", json!({"text": "/context"}));
+        say(&mut runtime, json!({"text": "/context"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         finished(&mut runtime, first.tag);
-        event(&mut runtime, "desk_send", json!({"text": "what is in it?"}));
+        say(&mut runtime, json!({"text": "what is in it?"}));
         let failed = sent(&received);
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: failed.tag,
             outcome: TurnOutcome::Failed(None),
         });
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "and now?"}));
+        say(&mut runtime, json!({"text": "and now?"}));
         assert_eq!(sent(&received).resume, None);
     }
 
@@ -6229,7 +6123,7 @@ mod tests {
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["compact"]);
         let ends = |runtime: &mut Runtime, text: &str, outcome: TurnOutcome| {
-            event(runtime, "desk_send", json!({"text": text}));
+            say(runtime, json!({"text": text}));
             let tag = sent(&received).tag;
             if !runtime.desk.test_seat().host.open {
                 opened(runtime, AdapterId::CLAUDE);

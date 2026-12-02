@@ -17,10 +17,6 @@ pub struct DeskSnapshot {
     pub selection: DeskSelection,
     /// Every agent Desk can talk to, in the order the selector lists them.
     pub agents: Vec<DeskAgentSnapshot>,
-    pub host: DeskHostSnapshot,
-    pub conversation: DeskConversationSnapshot,
-    /// Approval cards waiting for the operator.
-    pub approvals_waiting: usize,
     pub settings: DeskSettings,
     pub lane: DeskLane,
 }
@@ -761,12 +757,6 @@ pub enum DeskAgentState {
     Off,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct DeskHostSnapshot {
-    pub state: DeskHostState,
-    pub detail: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskHostState {
@@ -780,33 +770,6 @@ pub enum DeskHostState {
     /// The process ended on its own or crossed its cap; `다시 시작` starts
     /// it again.
     Stopped,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct DeskConversationSnapshot {
-    /// Bumped by `새 대화`, so the shell drops what it scrolled.
-    pub generation: u64,
-    pub items: Vec<DeskItem>,
-    /// Items dropped from the front to keep the conversation in its cap.
-    pub dropped: u64,
-    /// Messages the operator sent while a reply was being written, in the
-    /// order they go: none is in `items` until its turn starts.
-    pub queued: Vec<DeskQueuedMessage>,
-    /// How many messages may wait; a send past it is refused
-    /// `desk_queued_full` and its words stay in the composer.
-    pub queued_max: usize,
-    /// The line is full: the screen says so, and ✕ on one frees a place.
-    pub queued_full: bool,
-    /// The line waits for the operator: the agent refused the message at
-    /// its head (a sign-in, a session that did not open), so nothing goes
-    /// until `다시 시작` or a new message.
-    pub queued_held: bool,
-    /// The line stopped with ■ (`멈춤`, PRD desk-queue D-10): nothing goes
-    /// until a message's `보내기` or `▶ 이어 보내기`.
-    pub queued_paused: bool,
-    /// What `모두 지우기` took, while `되돌리기` can bring it back.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub queued_cleared: Option<crate::model::InputQueueCleared>,
 }
 
 /// A message waiting for the turn before it to end (desk.md: "while a reply
@@ -1242,29 +1205,11 @@ impl Default for DeskSettings {
 pub const DESK_CAP_DEFAULT: u8 = 8;
 pub const DESK_CAP_MAX: u8 = 8;
 
-/// The reply being written: the text so far of the turn under way.
+/// The replies being written: each running turn's text so far.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct DeskLiveSnapshot {
-    pub text: Option<String>,
-    /// When the turn being answered started, for `생각 중 · 3초`.
-    pub started_at_ms: Option<u64>,
-    /// What the turn's newest tool call does while the agent has written
-    /// nothing since it: the working line says it until the turn ends.
-    pub step: Option<DeskStepKind>,
-    /// What the turn did so far besides its words, as its reply will keep
-    /// them (`DeskItem::Reply::lines`): the running call is the one the
-    /// working line shows under the owl.
-    pub lines: Arc<Vec<DeskTurnLine>>,
-    /// How many of the turn's oldest lines its cap dropped so far.
-    pub lines_cut: u32,
-    /// The sessions the text names so far, each read once its token
-    /// closes, so its chip shows while the rest is still written.
-    pub mentions: Vec<DeskSessionChip>,
-    /// The missions the text names so far, read as `mentions` are.
-    pub missions: Vec<DeskMissionMention>,
     /// Each thread's turn being written, by thread number (PRD
-    /// hide-bot-threads D-06); the fields above are the newest thread's,
-    /// for the screen before threads (`runtime/desk/transition.rs`).
+    /// hide-bot-threads D-06).
     pub threads: std::collections::BTreeMap<u64, DeskLiveTurn>,
 }
 

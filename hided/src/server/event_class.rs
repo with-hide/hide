@@ -248,7 +248,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("desk_queued_send", Screen),
     ("desk_restart", Screen),
     ("desk_select", Screen),
-    ("desk_send", Screen),
     ("desk_settings_set", Screen),
     ("desk_stop", Screen),
     ("desk_thread_call", Screen),
