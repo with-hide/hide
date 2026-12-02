@@ -135,6 +135,7 @@ async function pageOnA() {
   await act(async () => a.open());
   await serve(a, hello("Mac A"));
   await serve(a, AGENTS);
+  await serve(a, { type: "automations", items: [] });
   await act(async () => root.render(<App />));
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   const field = () => container.querySelector<HTMLTextAreaElement>("[data-phone-reply]");
@@ -164,7 +165,8 @@ it("switches to a computer of the same version in place: the old one's socket en
   // The head stays with the new name and the list says it is on its way; the old detail and its reply are gone.
   expect(container.querySelector("[data-phone-host-picker]")?.textContent).toContain("Mac B");
   expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
-  expect(container.querySelector("[data-phone-tabs=\"agents\"]")).not.toBeNull();
+  // The bar keeps every place while the new computer connects, rather than dropping the automations tab until it says it has them.
+  expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "automations", "prs", "settings"]);
   expect(field()).toBeNull();
   // A frame of the old computer that comes late reaches nothing.
   await serve(a, AGENTS);
