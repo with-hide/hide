@@ -167,6 +167,21 @@ it("watches the other computers only while 모두 is on screen and the page is v
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
 });
 
+// Switching in place keeps this view on screen: what the others said before it is read again, as a load of the page would.
+it("starts the other computers over when another one is opened, and watches each again once", async () => {
+  pair(MAC, MINI, PC);
+  const { watch, opened, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
+  expect(rows().map(chip)).toContain("맥미니");
+  opened.length = 0;
+  await act(async () => { patch({ room: PC.room }); root.render(<ListScreen hosted gathered={{ room: PC.room, watch }} />); });
+  await act(async () => { await Promise.resolve(); });
+  expect(rows().map(chip)).not.toContain("맥미니");
+  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
+  expect([...opened].sort()).toEqual(["MacBook", "맥미니"].sort());
+});
+
 // A computer from before connections between two Hides (its hello carries no `device_connect`) keeps today's list, however many
 // computers the phone keeps.
 it("offers no gathered view on a computer whose build offers no connections between Hides", async () => {
