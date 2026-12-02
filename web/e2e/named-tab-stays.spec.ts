@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { startFixture } from "./engine-fixture";
+import { startAgentIn } from "./fixture-agents";
 import { newTab, tabPanes, tabsOf } from "./daemon-actions";
 import { connectControl, type HidedControl, type Rest } from "./hided-control.mjs";
 import { toPage } from "../../desktop/src/main/wirePath";
@@ -21,7 +22,10 @@ function shown(rest: Rest): ShownTab | undefined {
 }
 
 test("closing a named tab's last agent keeps the tab, its name and its sidebar line until its shell closes", async ({ page }) => {
-  const fixture = await startFixture();
+  // Named while it holds shells, the tab keeps the name as its own; a Rename
+  // on a tab whose agent reported its session names that session instead
+  // (docs/ui-behavior/areas.md), so its agents start after.
+  const fixture = await startFixture({ agents: false });
   let daemon: Daemon | null = null;
   let control: HidedControl | null = null;
   try {
@@ -38,6 +42,7 @@ test("closing a named tab's last agent keeps the tab, its name and its sidebar l
     await input.fill("Planning");
     await input.press("Enter");
     await expect(input).toHaveCount(0);
+    for (const pane of fixture.panes) await startAgentIn(fixture, daemon, pane);
     const line = page.locator(`[data-sidebar-tab-line="${fixture.tab}"]`);
     await expect(page.locator(`[data-agent-tab-bar] [data-tab="${fixture.tab}"]`)).toContainText("Planning");
     // A tab holding agents draws its rows, with no guide while it is the checkout's only tab, and says its name only in the tab strip.

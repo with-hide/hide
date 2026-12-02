@@ -193,15 +193,11 @@ pub struct PlansSnapshot {
     pub items: Vec<PlanView>,
 }
 
-/// The identity a row's session is saved under.
+/// The identity a row's session is saved under, for an agent whose records
+/// Hide reads, as a plan's session is.
 fn row_session(device: &str, agent: &SidebarAgentSnapshot) -> Option<SessionIdentity> {
-    Some(SessionIdentity {
-        device_id: device.to_owned(),
-        agent: hide_session::Agent::from_kind(&agent.agent_kind)?
-            .as_str()
-            .to_owned(),
-        session_id: agent.session_id.clone()?,
-    })
+    super::links::session_agent(&agent.agent_kind)?;
+    super::links::session_of(device, &agent.agent_kind, agent.session_id.as_deref()?)
 }
 
 /// Whether a core question still stands on `agent`'s row: a question the

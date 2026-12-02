@@ -167,3 +167,18 @@ describe("what the pane head moved into its menus (PRD lane-desk-pair-view B19, 
     expect(items.filter((item) => item.separated).map((item) => item.id)).toEqual(["split_right", "mention", "copy_reference", "close_pane"]);
   });
 });
+
+describe("Rename… on an agent pane (docs/ui-behavior/agent-panes.md)", () => {
+  const row = { id: "w1:p1", children: null, lineage_path: [] } as unknown as PaneRow;
+
+  it("stands with the reference, disabled until the agent reports its session, and a shell has none", () => {
+    const items = paneMenuItems(row, "reviewer", undefined, undefined, true, false, undefined, false, "ready");
+    expect(items.map((item) => item.id)).toEqual(["open_in_overview", "rename_session", "copy_reference", "close_pane"]);
+    expect(items[1]).toMatchObject({ label: "Rename…", unavailable: null, separated: true });
+    expect(items[2]?.separated).toBe(false);
+    expect(paneMenuItems(row, "reviewer", undefined, undefined, true, false, undefined, false, "no_session")[1]?.unavailable).toMatch(/no session id/);
+    expect(paneMenuItems(row, "zsh").some((item) => item.id === "rename_session")).toBe(false);
+    const terminal = terminalMenuItems(row, "reviewer", context({}), undefined, undefined, true, false, undefined, "ready");
+    expect(terminal.map((item) => item.id).slice(-3)).toEqual(["rename_session", "copy_reference", "close_pane"]);
+  });
+});

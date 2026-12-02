@@ -4508,6 +4508,8 @@ export type SnapshotRest = {
     /** Bounded read-only hover text; never an attachment or a focus request. */
     pane_move_preview?: { request_id: string; tab_id: string; phase: "preparing" | "ready" | "failed"; panes: { pane_id: string; text: string }[]; message?: string | null } | null;
     tab_rename?: { request_id: string; tab_id: string; label: string; phase: "pending" | "succeeded" | "failed" } | null;
+    /** The answer to the last `session_rename` (`SessionNameField`). */
+    session_rename?: { request_id: string; phase: "succeeded" | "failed" } | null;
     pane_focus_request?: PaneFocusRequest | null;
     /** The answers to the latest `browser_open` events that named themselves, oldest first and bounded. */
     browser_opens?: import("./viewLayout").BrowserOpenReceipt[];

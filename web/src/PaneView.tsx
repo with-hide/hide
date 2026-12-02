@@ -9,6 +9,8 @@ import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useOutsidePressSurface } from "./components/ui/layer";
 import type { Actions } from "./actions";
+import { SessionNameField } from "./components/session-name-field";
+import { sessionOfAgent } from "./sessionWork";
 import { refusalText, submitFiles } from "./attachments";
 import { agentDrag, referenceLands } from "./agentReference";
 import { explorerDrag } from "./explorerDrag";
@@ -199,7 +201,11 @@ export const PaneView = memo(function PaneView({
   const head: PaneHeadOffer = { mention: Boolean(agentKind), pair };
   // `@` is an item of the pane menu (D-32, B21); its list opens under the `…`.
   const [mention, setMention] = useState(false);
-  const paneMenu = usePaneMenu(pane, title, actions, head, () => setMention(true));
+  // `Rename…` turns the head's title into the session's name field (docs/ui-behavior/agent-panes.md).
+  const [renaming, setRenaming] = useState(false);
+  const session = recordAgent ? sessionOfAgent(recordAgent) : null;
+  const endRename = useCallback(() => setRenaming(false), []);
+  const paneMenu = usePaneMenu(pane, title, actions, head, () => setMention(true), () => setRenaming(true));
 
   // A dropped file or a pasted image stages through hided and reaches the
   // terminal as the core's own `terminal_attachment` (B14).
@@ -400,7 +406,13 @@ export const PaneView = memo(function PaneView({
         <AncestorPath pane={pane} actions={actions} />
         {/* The 볼 것 mark is the press that opens what it asks to look at, so it sits beside the record button rather than in it. */}
         {look ? <LookButton label={markWords(t, { mark: "look", status_code: markStatus ?? "idle", look })} onLook={() => actions.openAgent(paneId, look)} data-pane-status-mark="look" /> : null}
-        {agentKind ? (
+        {agentKind && renaming && session && recordAgent ? (
+          <span data-pane-renaming={paneId} className="flex min-w-0 flex-1 items-center gap-sm">
+            {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent.human_turn !== undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
+            <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} bot={botStarter(recordAgent)} profile={recordAgent.profile} /></span>
+            <SessionNameField session={session} name={recordAgent.identity_label} onRename={actions.renameSession} onDone={endRename} />
+          </span>
+        ) : agentKind ? (
           <PaneRecordButton
             paneId={paneId}
             title={title}

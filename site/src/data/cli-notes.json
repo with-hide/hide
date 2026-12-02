@@ -529,6 +529,10 @@
     "line": "Reads the raw events of a session around one request, for when the exact words or tool output matter.",
     "example": "hide session read agent-7 --request 3"
   },
+  "session rename": {
+    "line": "Gives a session the name every screen calls it by, as Rename… in the sidebar, a pane or a tab does; --clear goes back to its automatic name.",
+    "example": "hide session rename agent-7 \"Fix the payment bug\""
+  },
   "thread list": {
     "line": "Lists Hide Bot's threads, newest first, one line each with its state, agent, replies and sessions; 20 by default and up to 100 with --limit.",
     "example": "hide thread list --limit 50"

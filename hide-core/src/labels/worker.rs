@@ -1777,7 +1777,11 @@ impl LabelWorker {
         let record = &self.records[pane_id];
         let mut display = saved.unwrap_or_else(|| SessionMetadata::of_label(record));
         display.native_title.clone_from(&record.facts.title);
-        display.manual_title.clone_from(&record.facts.custom_title);
+        // The ledger's manual title is a complete read's (`session_names`);
+        // before one, the saved title stands.
+        if let crate::session_names::Settled::Read(title) = &record.facts.custom_title_read {
+            display.manual_title.clone_from(title);
+        }
         if record.goal.is_some() {
             display.goal.clone_from(&record.goal);
         }
@@ -2102,6 +2106,13 @@ impl LabelWorker {
             },
         );
         changed |= record.facts.judge_created(&self.pull_request_times);
+        // Only a read that reached the end says which manual title is the
+        // agent's last (`session_names`).
+        let read = crate::session_names::Settled::Read(record.facts.custom_title.clone());
+        if !transcript.has_more && record.facts.custom_title_read != read {
+            record.facts.custom_title_read = read;
+            changed = true;
+        }
         // Use the same kept requester verdict as labels. Sender envelopes
         // remain other-agent messages even when they are the first message.
         if let Some(native_id) = record.native_session_id.clone() {
@@ -2202,6 +2213,7 @@ impl LabelWorker {
                         session,
                         native_title: record.facts.title.clone(),
                         manual_title: record.facts.custom_title.clone(),
+                        settled: !transcript.has_more,
                         state: pane
                             .native_state
                             .clone()

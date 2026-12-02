@@ -12281,6 +12281,53 @@
         },
         {
             "answers": [],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "name",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "session rename",
+            "needs_one_of": [
+                "name",
+                "--clear"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "name"
+                    ],
+                    "name": "--clear",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "name_too_long",
+                "name_invalid",
+                "names_full"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
             "arguments": [],
             "command": "thread list",
             "options": [
@@ -12619,7 +12666,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5cf5397b0c494a8d8782f297edfa82bb076163a6a84609e6bfcdf91edb90bc15",
+    "digest": "sha256:aac7e50dc106eb0e02728694be789e7b470c1f91e215746c89cd0a1d75d6dd57",
     "envelopes": {
         "access": {
             "answer": "value",

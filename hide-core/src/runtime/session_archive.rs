@@ -1346,6 +1346,8 @@ impl Runtime {
         &mut self,
         sessions: Vec<crate::links::ledger::SessionIdentity>,
     ) -> bool {
+        // A pruned session's name went with its rows too.
+        self.drop_pruned_names(&sessions);
         // A pruned session's plan went with its rows (PRD hide-plan B23).
         let plans = self.drop_plans_of(
             &sessions

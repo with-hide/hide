@@ -2521,6 +2521,8 @@ impl Runtime {
         let mut inline_paths = None;
         if let Ok(payload) = fetched.as_mut() {
             self.label_overlay.apply(payload);
+            let node = self.node.clone();
+            self.lay_session_names(node.as_str(), payload);
             self.local_hook_tokens = self.lay_hook_facts(payload, str::to_owned, |pane| {
                 !crate::address::is_device_pane(pane)
             });

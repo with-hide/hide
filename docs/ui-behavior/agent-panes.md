@@ -133,7 +133,7 @@ Other active or unknown panes and descendants keep their close guards.
 A failed terminal has no recoverable live layout, so a close containing one does not enter the ordinary undo stack.
 Closing the last failed terminal preserves the project registration without trying to start a replacement in the failed folder.
 
-The pane menu (from its overflow control or a right-click on the header) starts with `@` and ◧, then groups the parent and other siblings under Related sessions, offers Copy name and ID, then Close terminal, which asks about the agents it spawned as Closing an agent that spawned others says; opening it moves no focus and marks nothing read.
+The pane menu (from its overflow control or a right-click on the header) starts with `@` and ◧, then groups the parent and other siblings under Related sessions, offers `Rename…` on an agent pane (its title turns into the name field), Copy name and ID, then Close terminal, which asks about the agents it spawned as Closing an agent that spawned others says; opening it moves no focus and marks nothing read.
 The pane's own children are not in it: its tree button opens them.
 The menu names the pane as its header does and is drawn from the pane as it is now, not as it was when the menu opened: a session's label arrives after its first turn, and the heading already open then reads the new label and offers Fork session and Sleep agent as the core now says.
 Fork session groups the new-tab and right-side destinations without changing which sessions can fork.

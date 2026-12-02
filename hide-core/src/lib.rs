@@ -100,6 +100,7 @@ mod runtime;
 pub mod schema;
 mod session_archive;
 mod session_excerpt;
+pub mod session_names;
 mod session_sync;
 mod settings_copy;
 mod sidebar;

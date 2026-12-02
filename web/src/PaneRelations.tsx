@@ -83,6 +83,7 @@ type PaneMenuId =
   | "fork_agent"
   | "fork_agent_side"
   | "copy_reference"
+  | "rename_session"
   | "mention"
   | "pair_view"
   | "close_pane"
@@ -112,6 +113,13 @@ export type RevisitOffer = "hidden" | "star" | "done";
  * `plan`: the pane's session has a plan, so `작업 단계` opens its map (PRD hide-plan B11).
  */
 /**
+ * `Rename…` on an agent pane, which turns the head's title into a field
+ * (docs/ui-behavior/agent-panes.md): `ready` with the session known, `no_session`
+ * drawn disabled while the agent has reported none, `hidden` on a shell.
+ */
+export type RenameOffer = "hidden" | "ready" | "no_session";
+
+/**
  * What the pane's head moved into its menus (PRD lane-desk-pair-view B20,
  * B21): `mention`, the `@` list of an agent pane; `pair`, ◧, `off` to enter
  * pair view, on any pane (D-53), `on` on the pane in it to leave it.
@@ -133,7 +141,7 @@ function refusalText(reason: AgentActionRefusal | null | undefined, fallback: "p
   return reason && key in agentActionReasonsEnglish ? translate(key as keyof typeof agentActionReasonsEnglish) : translate(fallback);
 }
 
-export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer, terminal = false): MenuEntry<PaneMenuId>[] {
+export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer, terminal = false, rename: RenameOffer = "hidden"): MenuEntry<PaneMenuId>[] {
   const relationLabel = { parent: "panes.relation.parent", sibling: "panes.relation.sibling" } as const;
   // The head's `@` and ◧ lead the pane's own menu (B20, B21); a terminal's
   // menu draws ◧ with its layout items instead.
@@ -182,7 +190,8 @@ export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffe
   if (plan) agentActions.unshift({ id: "open_plan", icon: "plan", label: translate("panes.menu.plan"), unavailable: null });
   if (overview) agentActions.unshift({ id: "open_in_overview", icon: "overview", label: translate("panes.menu.openInOverview"), unavailable: null });
   if (agentActions.length > 0) items.push(...agentActions.map((item, index) => (index === 0 ? { ...item, separated: items.length > 0 } : item)));
-  items.push({ id: "copy_reference", icon: "copy", label: translate("panes.menu.copyReference"), unavailable: null, separated: items.length > 0 });
+  if (rename !== "hidden") items.push({ id: "rename_session", icon: "rename", label: translate("panes.agent.rename"), unavailable: rename === "ready" ? null : translate("workspace.unavailable.noSession"), separated: items.length > 0 });
+  items.push({ id: "copy_reference", icon: "copy", label: translate("panes.menu.copyReference"), unavailable: null, separated: items.length > 0 && rename === "hidden" });
   items.push({ id: "close_pane", menuLabel: translate("menus.closeTerminal"), icon: "close", label: translate("panes.close", { name: title }), unavailable: null, separated: true });
   return items;
 }
@@ -205,7 +214,7 @@ export type TerminalMenuContext = {
  * A right-click in the terminal: its link first, editing the text, then the tab's
  * layout around this pane, then everything the header menu offers.
  */
-export function terminalMenuItems(pane: PaneRow, title: string, context: TerminalMenuContext, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer): MenuEntry<PaneMenuId>[] {
+export function terminalMenuItems(pane: PaneRow, title: string, context: TerminalMenuContext, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer, rename: RenameOffer = "hidden"): MenuEntry<PaneMenuId>[] {
   const { chords } = context;
   const items: MenuEntry<PaneMenuId>[] = [];
   const { target, found } = context.link ?? {};
@@ -242,7 +251,7 @@ export function terminalMenuItems(pane: PaneRow, title: string, context: Termina
     ...(head ? [pairEntry(head.pair)] : []),
   );
   if (editingStart > 0) items[editingStart] = { ...items[editingStart]!, separated: true };
-  const paneItems = paneMenuItems(pane, title, archive, revisit, overview, plan, head, true).map((item, index) => (index === 0 ? { ...item, separated: true } : item));
+  const paneItems = paneMenuItems(pane, title, archive, revisit, overview, plan, head, true, rename).map((item, index) => (index === 0 ? { ...item, separated: true } : item));
   return [...items, ...paneItems];
 }
 
@@ -262,7 +271,7 @@ export function refuseNarrowSplits(items: MenuEntry<PaneMenuId>[], refusal: Pane
 type MenuOpen = { x: number; y: number; terminal: TerminalMenuContext | null };
 
 
-export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head?: PaneHeadOffer, onMention?: () => void) {
+export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head?: PaneHeadOffer, onMention?: () => void, onRename?: () => void) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState<MenuOpen | null>(null);
   const move = usePaneMove();
@@ -292,6 +301,8 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
         return actions.closePane(pane.id);
       case "mention":
         return onMention?.();
+      case "rename_session":
+        return onRename?.();
       case "pair_view":
         return actions.togglePairView(pane.id);
       case "sleep_agent":
@@ -338,8 +349,13 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
   const revisit = useRevisitOffer(pane.id, open !== null);
   const overview = useShellStore((s) => open !== null && agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).has(pane.id));
   const plan = useShellStore((s) => open !== null && planOfPane(s.rest, pane.id) !== null);
+  const rename = useShellStore((s): RenameOffer => {
+    if (open === null || !onRename) return "hidden";
+    const agent = agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(pane.id);
+    return agent ? (agent.session_id ? "ready" : "no_session") : "hidden";
+  });
   const floor = useShellStore((s) => (open === null ? undefined : s.rest?.pane_floor?.split_right[pane.id]));
-  const items = refuseNarrowSplits(open === null ? [] : open.terminal ? terminalMenuItems(pane, title, open.terminal, archive, revisit, overview, plan, head) : paneMenuItems(pane, title, archive, revisit, overview, plan, head), floor);
+  const items = refuseNarrowSplits(open === null ? [] : open.terminal ? terminalMenuItems(pane, title, open.terminal, archive, revisit, overview, plan, head, rename) : paneMenuItems(pane, title, archive, revisit, overview, plan, head, false, rename), floor);
   if (move?.mutationBlocked(pane.id)) {
     for (const item of items) if (["close_pane", "split_right", "split_down", "toggle_zoom", "sleep_agent", "archive_session", "fork_agent", "fork_agent_side"].includes(item.id)) item.unavailable = t("menus.paneMove.busy");
   }

@@ -3296,6 +3296,32 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &[],
     },
+    // The session's one name, as the operator's Rename… gives it, on every
+    // screen that shows the session; `--clear` goes back to its automatic
+    // name (`hide_core::session_names`).
+    Spec {
+        words: &["session", "rename"],
+        arguments: &[
+            Arg {
+                name: "id",
+                value: Key,
+                required: true,
+                value_with: None,
+            },
+            Arg {
+                name: "name",
+                value: Text,
+                required: false,
+                value_with: None,
+            },
+        ],
+        repeats: None,
+        needs_one_of: &["name", "--clear"],
+        options: &[clearing("--clear", &["name"]), switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &["name_too_long", "name_invalid", "names_full"],
+    },
     spec(
         &["thread", "list"],
         &[],

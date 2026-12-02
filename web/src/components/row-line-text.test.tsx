@@ -54,7 +54,7 @@ it("keeps the lead and the tail whole and cuts only the sentence, with one separ
 
 it("draws a waiting dot still and names it by its whole line, and draws a sleeping row's moon with no line, undimmed", async () => {
   await clientI18n.changeLanguage("ko");
-  const menu: AgentRowMenu = { items: () => [], onSelect: () => {} };
+  const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
   const waiting: AgentRow = legacyAgentRow({ id: "w", pane_id: "w", identity_label: "CI 확인", agent_kind: "claude", mark: "waiting", group: "working", status_code: "waiting", wait: "checks", activity: "stopped", changed_at_unix_ms: null, emphasized: false, unread: false });
   waiting.state = { ...waiting.state, line: { text: "", mode: "waiting", tone: { kind: "subtle", read: false }, pull_request: 58 } };
   const sleeping: AgentRow = legacyAgentRow({ id: "s", pane_id: "s", identity_label: "파서 리팩터링", agent_kind: "claude", mark: "asleep", group: "seen", status_code: "sleeping", activity: "stopped", detail: "파서를 나눴어요", changed_at_unix_ms: null, emphasized: false, unread: false });
@@ -79,7 +79,7 @@ it("draws a waiting dot still and names it by its whole line, and draws a sleepi
 
 it("draws a resting row's faint hollow ring, undimmed, and an unknown row with no shape, dimmed whole (sidebar-quiet-mark-indent B1, B2, B5)", async () => {
   await clientI18n.changeLanguage("ko");
-  const menu: AgentRowMenu = { items: () => [], onSelect: () => {} };
+  const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
   const quiet: AgentRow = legacyAgentRow({ id: "q", pane_id: "q", identity_label: "에이전트 포크 기능 기획안", agent_kind: "claude", mark: "quiet", group: "seen", status_code: "idle", activity: "stopped", changed_at_unix_ms: null, emphasized: false, unread: false });
   const unknown: AgentRow = legacyAgentRow({ id: "u", pane_id: "u", identity_label: "상태 확인 중", agent_kind: "claude", mark: "unknown", group: "seen", status_code: "unknown", activity: "unknown", changed_at_unix_ms: null, emphasized: false, unread: false });
   const row = (agent: AgentRow) => <SidebarAgentRow agent={agent} device={null} place={null} depth={0} selected={false} onOpen={() => {}} onOpenPullRequest={() => {}} inset="0" menu={menu} />;
@@ -102,7 +102,7 @@ it("draws a resting row's faint hollow ring, undimmed, and an unknown row with n
 
 it("dims a resolved row whole and leads its hint with 해결됨 while the mark and line stay its own state (sidebar-every-tab-line B3)", async () => {
   await clientI18n.changeLanguage("ko");
-  const menu: AgentRowMenu = { items: () => [], onSelect: () => {} };
+  const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
   const base = { agent_kind: "claude", mark: "quiet", group: "seen", status_code: "idle", activity: "stopped", changed_at_unix_ms: null, emphasized: false, unread: false } as const;
   const resolved: AgentRow = { ...legacyAgentRow({ id: "r", pane_id: "r", identity_label: "PR 정리", ...base }), resolved: { at_unix_ms: 1, source: "automatic" } };
   const open: AgentRow = legacyAgentRow({ id: "o", pane_id: "o", identity_label: "그대로", ...base });

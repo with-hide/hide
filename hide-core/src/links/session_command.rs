@@ -1,4 +1,4 @@
-//! `hide session list|record|read`: an agent's read of the Project's
+//! `hide session list|record|read|rename`: an agent's read of the Project's
 //! sessions, narrowed in three steps (PRD agent-session-read D-01): one line
 //! per session, a session's record as its screen shows it, and a few raw
 //! events around one request.
@@ -12,8 +12,11 @@
 //! [`LinkStore::ledger_record`], with the pull requests laid by the runtime
 //! as the screen's are. `read` asks the node that holds the session's file,
 //! through the raw window Hide AI's investigation reads with
-//! (`crate::session_excerpt`). Nothing here writes, and the screen's one
-//! record slot (`snapshot.session_record`) is never touched (B16).
+//! (`crate::session_excerpt`). `rename` finds the session the way `record`
+//! does and hands the name to the runtime, which a row's `Rename…` reaches
+//! too (`Runtime::rename_session`); nothing else here writes, and the
+//! screen's one record slot (`snapshot.session_record`) is never touched
+//! (B16).
 
 use super::ledger::{FlowResult, RecordedRequest, SessionIdentity, SessionRecord};
 use super::query::ScopeProject;
@@ -81,6 +84,12 @@ pub enum SessionCommand {
         #[serde(default)]
         events: Option<u32>,
     },
+    /// Names the session, or clears its name with an empty `name`
+    /// (`crate::session_names`).
+    Rename {
+        id: String,
+        name: String,
+    },
 }
 
 impl SessionCommand {
@@ -103,6 +112,9 @@ impl SessionCommand {
                     && (request.is_some() != from.is_some())
                     && events.is_none_or(|n| (1..=READ_EVENTS_MAX).contains(&n))
             }
+            // The name is judged where it is kept (`session_names::typed`),
+            // so its refusal names what is wrong with it, a long one too.
+            Self::Rename { id, .. } => valid_id(id),
         }
     }
 
@@ -111,13 +123,14 @@ impl SessionCommand {
             Self::List { .. } => "list",
             Self::Record { .. } => "record",
             Self::Read { .. } => "read",
+            Self::Rename { .. } => "rename",
         }
     }
 
     fn id(&self) -> Option<&str> {
         match self {
             Self::List { .. } => None,
-            Self::Record { id } | Self::Read { id, .. } => Some(id),
+            Self::Record { id } | Self::Read { id, .. } | Self::Rename { id, .. } => Some(id),
         }
     }
 }
@@ -198,6 +211,15 @@ pub trait SessionHost {
     /// The record with its `PR` sections laid as the screen lays them; none
     /// when the runtime could not answer.
     fn lay_pulls(&self, record: SessionRecord) -> Option<SessionRecord>;
+    /// Names `session`, or clears its name with an empty `name`, as a row's
+    /// `Rename…` does (`Runtime::rename_session`); `stored_manual` is the
+    /// agent's manual title the record holds.
+    fn rename(
+        &self,
+        session: SessionIdentity,
+        name: String,
+        stored_manual: Option<String>,
+    ) -> Result<Option<crate::session_names::HideName>, &'static str>;
 }
 
 /// Answers `command`; a refusal is logged with the session and device it
@@ -256,6 +278,39 @@ fn answer(
             let session = resolve(&store, &members, host, id, scope)?;
             *device = Some(session.device_id.clone());
             read(&store, scope, &session, *request, *from, *events)
+        }
+        SessionCommand::Rename { id, name } => {
+            let session = resolve(&store, &members, host, id, scope)?;
+            *device = Some(session.device_id.clone());
+            let stored = store.stored_manual_title(&session).map_err(failed)?;
+            let given = host
+                .rename(session.clone(), name.clone(), stored)
+                .map_err(|code| match code {
+                    "session_name_too_long" => no(
+                        "name_too_long",
+                        "Give a name of at most 80 characters, or --clear to go back to the automatic name",
+                    ),
+                    "session_name_invalid" => no(
+                        "name_invalid",
+                        "Give the name on one line, or --clear to go back to the automatic name",
+                    ),
+                    "session_names_full" => no(
+                        "names_full",
+                        "Clear the name of a session you no longer use (hide session rename <session> --clear), then retry",
+                    ),
+                    "core_unavailable" => core_gone(),
+                    _ => no(
+                        "links_unavailable",
+                        "Retry; the reason is in Hide's diagnostic log",
+                    ),
+                })?;
+            Ok(json!({
+                "verb": "rename",
+                "id": session.session_id,
+                "device_id": session.device_id,
+                "agent": session.agent,
+                "name": given.map(|given| given.name),
+            }))
         }
     }
 }
@@ -1244,6 +1299,8 @@ mod tests {
     #[derive(Default)]
     struct Host {
         archived: Option<SessionIdentity>,
+        /// What `rename` handed the runtime, in order.
+        renamed: std::cell::RefCell<Vec<(SessionIdentity, Option<crate::session_names::HideName>)>>,
     }
 
     impl SessionHost for Host {
@@ -1265,6 +1322,20 @@ mod tests {
         }
         fn lay_pulls(&self, record: SessionRecord) -> Option<SessionRecord> {
             Some(record)
+        }
+        fn rename(
+            &self,
+            session: SessionIdentity,
+            name: String,
+            stored_manual: Option<String>,
+        ) -> Result<Option<crate::session_names::HideName>, &'static str> {
+            let over = crate::session_names::Settled::of(crate::session_names::of_column(
+                stored_manual.as_deref(),
+            ));
+            let given = crate::session_names::typed(&name)?
+                .map(|name| crate::session_names::HideName { name, over });
+            self.renamed.borrow_mut().push((session, given.clone()));
+            Ok(given)
         }
     }
 
@@ -1441,6 +1512,61 @@ mod tests {
         assert_eq!(refused("agent-9"), "not_found");
     }
 
+    /// `hide session rename` names a session of the caller's Project over
+    /// the agent's own title as the ledger keeps it, and `--clear` (an empty
+    /// name) takes the name back.
+    #[test]
+    fn a_rename_names_the_session_over_its_stored_title_and_an_empty_one_clears() {
+        let (state, scope) = fixture();
+        let (mut store, _) = LinkStore::open(&state.path().join("links.sqlite3")).unwrap();
+        store
+            .apply_ledger_update(&LedgerUpdate::Title {
+                session: identity("local", "s-app"),
+                native_title: None,
+                manual_title: Some("에이전트 이름".into()),
+                state: "idle".into(),
+                settled: true,
+            })
+            .unwrap();
+        drop(store);
+        let host = Host::default();
+        let rename = |id: &str, name: &str| {
+            run(
+                &scope,
+                &SessionCommand::Rename {
+                    id: id.into(),
+                    name: name.into(),
+                },
+                &host,
+            )
+        };
+        let named = rename("agent-7", " 로그인 버그 ").unwrap();
+        assert_eq!(
+            (&named["id"], &named["name"]),
+            (&json!("s-app"), &json!("로그인 버그"))
+        );
+        assert!(rename("s-app", "").unwrap()["name"].is_null());
+        assert_eq!(
+            *host.renamed.borrow(),
+            [
+                (
+                    identity("local", "s-app"),
+                    Some(crate::session_names::HideName {
+                        name: "로그인 버그".into(),
+                        over: crate::session_names::Settled::Read(Some("에이전트 이름".into())),
+                    })
+                ),
+                (identity("local", "s-app"), None),
+            ]
+        );
+        let refused = |id: &str, name: &str| rename(id, name).unwrap_err().0;
+        assert_eq!(refused("s-app", &"가".repeat(81)), "name_too_long");
+        assert_eq!(refused("s-app", &"가".repeat(5_000)), "name_too_long");
+        assert_eq!(refused("s-app", "한 줄\n두 줄"), "name_invalid");
+        assert_eq!(refused("s-lib", "이름"), "other_project");
+        assert_eq!(host.renamed.borrow().len(), 2);
+    }
+
     #[test]
     fn a_caller_in_no_project_reads_every_projects_sessions() {
         let (_state, scope) = fixture();
@@ -1533,6 +1659,7 @@ mod tests {
         let (_state, scope) = fixture();
         let host = Host {
             archived: Some(identity("local", "s-app")),
+            ..Host::default()
         };
         let answer = run(
             &scope,

@@ -291,6 +291,11 @@ pub struct SessionAgentPayload {
     /// not one the agent opened on its own (with-hide/hide#3346).
     #[serde(skip)]
     pub(crate) keyed_at_rest: bool,
+    /// The name a person gave the row's session in Hide; laid by the
+    /// runtime from its copy of the names (`Runtime::lay_session_names`),
+    /// never read from the engine.
+    #[serde(skip)]
+    pub(crate) hide_name: Option<crate::session_names::HideName>,
 }
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize, Eq, PartialEq)]
@@ -786,6 +791,29 @@ pub(crate) fn provider_name(kind: Option<&str>) -> String {
     }
 }
 
+/// The native session a row runs: the one its label read proved, else, for
+/// an agent whose session needs no native proof, the id the engine reported.
+pub(crate) fn row_session_id(agent: &SessionAgentPayload) -> Option<String> {
+    let agent_kind = non_empty(agent.agent.as_deref()).unwrap_or("unknown");
+    agent
+        .facts
+        .as_ref()
+        .and_then(|facts| facts.native_session_id.clone())
+        .or_else(|| {
+            if hide_session::Agent::from_kind(agent_kind)
+                .is_some_and(hide_session::Agent::requires_native_proof)
+            {
+                return None;
+            }
+            agent
+                .agent_session
+                .as_ref()
+                .filter(|session| session.kind == "id")
+                .map(|session| session.value.clone())
+                .filter(|value| !value.trim().is_empty())
+        })
+}
+
 pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSnapshot, String> {
     let thread_capability = crate::runtime::ThreadReference::capability(&agent);
     let pane_id = non_empty(agent.pane_id.as_deref().or(agent.id.as_deref()))
@@ -827,6 +855,20 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         .facts
         .as_ref()
         .and_then(|facts| line_text(facts.native_custom_title.as_deref(), MAX_LABEL_TEXT_CHARS));
+    // A name given in Hide stands first while the agent has not renamed the
+    // session since (`session_names::shown`); without one, the ladder is the
+    // agent's own.
+    let manual_title = match agent.hide_name.as_ref() {
+        Some(hide) => crate::session_names::shown(
+            crate::session_names::agent_manual(
+                agent.facts.as_ref(),
+                agent.record.as_ref().map(|r| &r.metadata),
+            ),
+            Some(hide),
+        )
+        .and_then(|name| line_text(Some(name), MAX_LABEL_TEXT_CHARS)),
+        None => manual_title,
+    };
     let title = manual_title.or(task).or(native_title).or_else(|| {
         agent.record.as_ref().and_then(|r| {
             line_text(r.metadata.manual_title.as_deref(), MAX_LABEL_TEXT_CHARS)
@@ -845,6 +887,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     // A finished turn is one that ended done: a cancelled turn or one that
     // never ran is no completion, and the row says none.
     let completed = turn.ended == Some(crate::model::TurnEnd::Done);
+    let session_id = row_session_id(&agent);
     let projected = SidebarAgentSnapshot {
         turn,
         thread_capability,
@@ -944,23 +987,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         }),
         last_activity,
         state_change_seq: agent.state_change_seq,
-        session_id: agent
-            .facts
-            .as_ref()
-            .and_then(|facts| facts.native_session_id.clone())
-            .or_else(|| {
-                if hide_session::Agent::from_kind(agent_kind)
-                    .is_some_and(hide_session::Agent::requires_native_proof)
-                {
-                    return None;
-                }
-                agent
-                    .agent_session
-                    .as_ref()
-                    .filter(|session| session.kind == "id")
-                    .map(|session| session.value.clone())
-                    .filter(|value| !value.trim().is_empty())
-            }),
+        session_id,
         own_find: crate::agent_find::agent_find(agent_kind).is_some(),
         spawned_from_pane_id: non_empty(agent.spawned_from_pane_id.as_deref()).map(str::to_owned),
         declared_parent_pane_id: non_empty(agent.spawned_from_pane_id.as_deref())

@@ -127,6 +127,7 @@ mod request_view;
 mod session;
 pub(crate) mod session_archive;
 mod session_command;
+mod session_names;
 mod session_state;
 mod session_thread;
 mod settings_copy;
@@ -1273,6 +1274,9 @@ pub struct Runtime {
     /// (`missions.rs`, PRD software-factory-conductor D-22).
     missions: missions::MissionRuntime,
     plans: plans::PlanRuntime,
+    /// The names people gave sessions in Hide, for the rows drawn
+    /// (`runtime/session_names.rs`).
+    session_names: crate::session_names::SessionNames,
     /// The agent versions whose composer was checked against its
     /// declaration (`composer_checks.rs`), and the store that keeps them.
     composer_checks: Vec<crate::composer_checks::Check>,
@@ -2536,6 +2540,7 @@ impl Runtime {
             composer_store: None,
             missions: missions::MissionRuntime::default(),
             plans: plans::PlanRuntime::default(),
+            session_names: Default::default(),
             composer_checks: Vec::new(),
             composer_checks_store: None,
             delivery_overflow: HashSet::new(),

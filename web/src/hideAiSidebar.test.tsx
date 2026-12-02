@@ -139,7 +139,7 @@ it("draws every checkout while none is Hide AI's, even when a branch is named li
   }
 });
 
-const MENU: AgentRowMenu = { items: () => [], onSelect: () => {} };
+const MENU: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
 
 function Row({ row, place, tree }: { row: AgentRow; place: string | null; tree?: boolean }) {
   return (

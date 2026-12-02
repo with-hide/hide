@@ -422,6 +422,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("session_missed_status", Screen),
     ("session_record_close", Screen),
     ("session_record_open", Screen),
+    // A person names a session (`hide_core::session_names`), as `rename_tab` names a tab.
+    ("session_rename", Screen),
     ("session_snapshot", Screen),
     ("session_thread_close", Screen),
     ("session_thread_find", Screen),
