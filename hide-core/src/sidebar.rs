@@ -285,6 +285,12 @@ pub struct SessionAgentPayload {
     /// hook named it; laid with `hook`.
     #[serde(skip)]
     pub(crate) hook_asked: Option<hide_node_link::panes::HookAsked>,
+    /// The operator typed into the pane since the core last saw its agent
+    /// at rest, laid by the core's turns (`agent_turn::Turns::lay`): a menu
+    /// on the screen then is one the operator opened, such as `/model`,
+    /// not one the agent opened on its own (with-hide/hide#3346).
+    #[serde(skip)]
+    pub(crate) keyed_at_rest: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize, Eq, PartialEq)]
@@ -1749,11 +1755,17 @@ mod tests {
             axes("working", Some(HookTurn::Idle)),
             (stopped, false, false)
         );
-        // A hook that reports waits and reported the turn answers the
-        // engine's blocked prompt too.
+        // A hook that reports waits answers the engine's blocked prompt
+        // while it reports the turn working; once it reported the turn
+        // ended, a menu on the screen is no part of that turn and holds the
+        // row (with-hide/hide#3346).
         assert_eq!(
             axes("blocked", Some(HookTurn::Working)),
             (working, false, false)
+        );
+        assert_eq!(
+            axes("blocked", Some(HookTurn::Done)),
+            (stopped, false, true)
         );
         assert_eq!(axes("done", None), (stopped, true, false));
         assert_eq!(axes("working", None), (working, false, false));

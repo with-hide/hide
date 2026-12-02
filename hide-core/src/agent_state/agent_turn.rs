@@ -183,7 +183,7 @@ pub(crate) fn screen_unsettled(screen: &Screen, seq: Option<u64>) -> Option<Scre
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KeysRefused {
     /// The engine holds the pane at a prompt the turn does not show (a hook
-    /// that reported the turn outranks it), and refuses input there.
+    /// that reports the turn working outranks it), and refuses input there.
     Prompt,
     /// A kind that takes letters at its tools (`tool_letters`) is typed into
     /// only at rest, and the engine reads its own screens that take keys as
@@ -633,18 +633,32 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 }
 
 /// A permission prompt or dialog holds the pane: the hook's `waiting` turn,
-/// or the engine's blocked prompt. A hook whose dialect reports waits and
-/// that reported the turn has said whether it waits, so the engine's blocked
-/// prompt is no longer the answer for it; any other hook's turn says nothing
-/// of a wait (agy's working turn while its question or permission is on the
-/// screen), so the screen says it.
+/// or the engine's blocked prompt. A hook whose dialect reports waits says
+/// whether its running turn waits, so while it reports the turn working the
+/// engine's blocked prompt is not the answer; any other hook's working turn
+/// says nothing of a wait (agy's working turn while its question or
+/// permission is on the screen), so the screen says it. Once a hook reported
+/// the turn ended, what the screen shows next is no part of a turn any hook
+/// reports: a menu the agent opens on its own then asks, such as the one
+/// Codex opens after a turn when its account nears its usage limit
+/// (with-hide/hide#3346), while one the operator opened with their own keys
+/// since the agent came to rest, such as `/model`, does not
+/// (`keyed_at_rest`, operator decision 2026-12-02); and a question or plan
+/// approval of the agent's own the session read holds on that screen stays
+/// the session's.
 fn approval_prompt(agent: &SessionAgentPayload) -> bool {
     if reports_nothing(agent) {
         return false;
     }
     match hook_turn(agent) {
-        Some(turn) if hook_reports_waits(agent) => turn == HookTurn::Waiting,
         Some(HookTurn::Waiting) => true,
+        Some(HookTurn::Working) if hook_reports_waits(agent) => false,
+        Some(HookTurn::Done | HookTurn::Idle) if hook_reports_waits(agent) => {
+            screen(agent).blocked()
+                && !agent.keyed_at_rest
+                && !native_question(agent)
+                && !session_wait(agent)
+        }
         _ => screen(agent).blocked(),
     }
 }
@@ -1323,14 +1337,17 @@ impl Turns {
     /// for, so a pane it no longer lists is dropped, as the hook facts are
     /// (`agent_hooks::facts::HookFacts::lay`). `waited` says which kept
     /// panes were last shown waiting (`settle`, on the rows last
-    /// published), whose turn goes on when it works again. Call it after the
-    /// hook facts and the labels are laid, since the turn reads both.
+    /// published), whose turn goes on when it works again. `keyed` says when
+    /// a kept pane last took input the operator typed, which lays
+    /// `SessionAgentPayload::keyed_at_rest`. Call it after the hook facts
+    /// and the labels are laid, since the turn reads both.
     pub(crate) fn lay(
         &mut self,
         payload: &mut SessionSnapshotPayload,
         key: impl Fn(&str) -> String,
         owns: impl Fn(&str) -> bool,
         waited: impl Fn(&str) -> bool,
+        keyed: impl Fn(&str) -> u64,
         now_unix_ms: u64,
     ) {
         let mut listed = HashSet::new();
@@ -1352,6 +1369,9 @@ impl Turns {
                 forget_end_read_before(agent, kept.began);
                 kept.who = Who::of(agent);
             }
+            agent.keyed_at_rest = self.panes.get(&pane).is_some_and(
+                |kept| matches!(kept.kept, Kept::Resting { since, .. } if keyed(&pane) >= since),
+            );
             let mut turn = make(agent, Kept::Unseen);
             let mut first = false;
             let kept = self.panes.entry(pane.clone()).or_insert_with(|| {
@@ -1541,7 +1561,7 @@ mod tests {
         mut payload: SessionSnapshotPayload,
         now: u64,
     ) -> AgentTurnSnapshot {
-        starts.lay(&mut payload, str::to_owned, |_| true, |_| false, now);
+        starts.lay(&mut payload, str::to_owned, |_| true, |_| false, |_| 0, now);
         payload.agents[0].turn.take().expect("a laid turn").shown
     }
 
@@ -1554,7 +1574,14 @@ mod tests {
     /// rest it was last shown in a wait when `waited`.
     fn pass(starts: &mut Turns, status: &str, seq: u64, now: u64, waited: bool) -> AgentTurn {
         let mut payload = payload(status, seq, None);
-        starts.lay(&mut payload, str::to_owned, |_| true, |_| waited, now);
+        starts.lay(
+            &mut payload,
+            str::to_owned,
+            |_| true,
+            |_| waited,
+            |_| 0,
+            now,
+        );
         payload.agents[0].turn.take().expect("a laid turn")
     }
 
@@ -1755,7 +1782,14 @@ mod tests {
         waited: bool,
         now: u64,
     ) -> AgentTurnSnapshot {
-        starts.lay(&mut payload, str::to_owned, |_| true, |_| waited, now);
+        starts.lay(
+            &mut payload,
+            str::to_owned,
+            |_| true,
+            |_| waited,
+            |_| 0,
+            now,
+        );
         payload.agents[0].turn.take().expect("a laid turn").shown
     }
 
@@ -1970,7 +2004,14 @@ mod tests {
         );
 
         let mut rested = requested("idle", 5);
-        starts.lay(&mut rested, str::to_owned, |_| true, |_| false, 2_000);
+        starts.lay(
+            &mut rested,
+            str::to_owned,
+            |_| true,
+            |_| false,
+            |_| 0,
+            2_000,
+        );
         let mut row = crate::sidebar::project_agents(rested).agents.remove(0);
         row.wait = Some(AgentWait::Background);
         settle(&mut row);
@@ -2000,7 +2041,14 @@ mod tests {
             Some(500)
         );
         let mut payload = payload("idle", 3, None);
-        starts.lay(&mut payload, str::to_owned, |_| true, |_| false, 1_000);
+        starts.lay(
+            &mut payload,
+            str::to_owned,
+            |_| true,
+            |_| false,
+            |_| 0,
+            1_000,
+        );
         let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
         row.row_facts = Some(crate::request_view::RowFacts {
             record: crate::agent_state::agent_turn::Record::default().wake(2, 0, false),
@@ -2307,10 +2355,11 @@ mod tests {
             str::to_owned,
             |pane| pane != PANE,
             |_| false,
+            |_| 0,
             2_000,
         );
         assert!(starts.panes.contains_key(PANE));
-        starts.lay(&mut other, str::to_owned, |_| true, |_| false, 3_000);
+        starts.lay(&mut other, str::to_owned, |_| true, |_| false, |_| 0, 3_000);
         assert!(starts.panes.is_empty());
     }
 }

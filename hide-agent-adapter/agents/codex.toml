@@ -166,7 +166,10 @@ any = [
 # (codex-rs/tui/src/bottom_pane/list_selection_view.rs, `build_rows`, the same
 # from 0.160.0 to 0.167.0), which every Codex menu that picks by number uses:
 # the Windows sandbox setup and its failure menu, the permissions and model
-# pickers. It takes a typed digit as its choice and Enter as its answer, so it
+# pickers, and the "Approaching rate limits" offer of a cheaper model Codex
+# opens after a turn when the account nears its usage limit, which no hook
+# reports (with-hide/hide#3346). It takes a typed digit, or `j` and `k` as a
+# move, as its choice and Enter as its answer, so it
 # is a question whatever its words (with-hide/hide-private#717). Read by its
 # shape: the last `›` line is the selected row `› N. `, which the list keeps
 # however short the pane, and no `›` line follows it, which tells it from a

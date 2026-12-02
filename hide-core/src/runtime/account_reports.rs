@@ -75,11 +75,17 @@ impl Runtime {
             (tokens, facts.take_laid_moved())
         };
         let waited = self.panes_shown_waiting();
+        let observations = &self.delivery_observations;
         self.turns.lay(
             payload,
             key,
             owns,
             |pane| waited.contains(pane),
+            |pane| {
+                observations
+                    .get(pane)
+                    .map_or(0, |observation| observation.last_input_at_unix_ms)
+            },
             crate::links::now_ms(),
         );
         if moved {

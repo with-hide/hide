@@ -4,7 +4,9 @@ codex-cli 0.164.0 recorded a 429 on 2026-10-26, for the agent's own
 conversation since the step began (with-hide/hide-private#38); for every
 agent, read from the screen the cell's pane shows, where Grok 1.0.52 showed
 "You hit your free usage limit." over its composer on 2026-12-02
-(with-hide/hide#3134)."""
+(with-hide/hide#3134). Codex's offer of a cheaper model near the limit is
+answered as the operator does, and only while Hide reads it as the agent
+asking (with-hide/hide#3346)."""
 
 from pathlib import Path
 import sqlite3
@@ -49,6 +51,32 @@ def log(codex_home, rows, name="logs_2.sqlite"):
 
 def retry(body, thread=THREAD):
     return thread, provider_limit.RETRY_TARGET, body
+
+
+# Codex 0.163.0's offer, captured in an 80x24 pane on 2026-12-02; the screen
+# rules' own test reads the same capture as blocked.
+OFFER = (Path(__file__).resolve().parents[2] / "hide-agent-adapter" / "tests" / "fixtures" / "screens" / "codex"
+         / "blocked-rate-limit-picker.txt").read_text()
+# The same words in a reply above Codex's composer, after the offer closed.
+QUOTED = """• Codex showed:
+  Approaching rate limits
+› 1. Switch to gpt-6-luna
+  2. Keep current model
+
+› Ask Codex to do anything
+
+  gpt-6 high · 93% context left
+"""
+# Codex's own approval of a command, which only the operator answers.
+APPROVAL = """  Would you like to run the following command?
+
+  $ rm -rf build
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+"""
 
 
 class CodexRefusal(unittest.TestCase):
@@ -118,6 +146,13 @@ class ScreenLimit(unittest.TestCase):
         for screen in ("❯ Reply with exactly JOURNEY-6EE46246\n[Click here to Upgrade] 34K / 256K",
                        "Working (12s · esc to interrupt)", ""):
             self.assertIsNone(provider_limit.screen_limit(screen), screen)
+
+    def test_codexs_offer_of_a_cheaper_model_is_no_refusal_styled_or_plain(self):
+        # It opens only after an answered turn (with-hide/hide#3346).
+        styled = OFFER.replace("Approaching rate limits", "\x1b[1mApproaching rate limits\x1b[0m")
+        for screen in (OFFER, styled):
+            self.assertIsNone(provider_limit.screen_limit(screen), screen)
+        self.assertIsNotNone(provider_limit.screen_limit(OFFER + "\n› Ask Codex to do anything\n"))
 
     def test_the_daily_run_reads_an_agents_words_outside_hide_with_the_same_words(self):
         from agent_journey import daily
@@ -228,6 +263,78 @@ class RefusedCell(unittest.TestCase):
             self.assertEqual(table["resume"]["status"], cells.FAIL, verdict)
             self.assertEqual(table["title"]["status"], cells.PENDING, verdict)
             self.assertNotIn("provider_limit", record)
+
+
+class LimitOfferScreen(unittest.TestCase):
+    def test_the_offer_as_codex_draws_it_is_read(self):
+        self.assertTrue(provider_limit.codex_limit_offer(OFFER))
+
+    def test_its_words_in_a_reply_or_another_numbered_screen_are_not(self):
+        for screen in (QUOTED, APPROVAL, "", OFFER.replace(provider_limit.LIMIT_OFFER_HEADING, "Select Model")):
+            self.assertFalse(provider_limit.codex_limit_offer(screen), screen)
+
+
+class LimitOfferAnswer(unittest.TestCase):
+    """What the journey types into a Codex pane that shows the offer."""
+
+    def answered(self, row, screens, kind="codex", transport="controlling"):
+        """Keys the journey sent for `row` with the pane reading `screens`
+        in turn (the last one repeats) and its terminal in `transport` on
+        this screen, and the run's record."""
+        with tempfile.TemporaryDirectory() as folder:
+            screens = list(screens)
+            keys = []
+
+            def read_pane(pane, *, lines):
+                return screens.pop(0) if len(screens) > 1 else screens[0]
+
+            def wait(predicate, seconds):
+                for _ in range(3):
+                    if value := predicate():
+                        return value
+                raise ProcessError("scene_timeout")
+            runtime = SimpleNamespace(run=Path(folder), home=Path(folder), state=Path(folder) / "state", wait=wait,
+                                      owner=SimpleNamespace(cancelled=threading.Event()))
+            def attached(predicate, seconds, what):
+                if not predicate({}):
+                    raise ProcessError(f"timeout after {seconds:.0f}s waiting for {what}")
+            daemon = SimpleNamespace(
+                dispatch=lambda verb, value: keys.append(value["bytes_base64"]) if verb == "key" else None,
+                terminal=lambda pane: {"transport_state": transport}, wait=attached)
+            record = {}
+            journey = Journey(runtime, daemon, SimpleNamespace(read_pane=read_pane), {},
+                              {"id": kind, "agent_cli": kind, "model_flag": []}, Path("/repo"), record, None,
+                              branch="b", created=[], sessions=Path(folder), route={}, composer_judge=None,
+                              failure_logs=FailureLogs(None))
+            journey.pane, journey.running = "w1:p1", ({"step": "guidance_memory", "started_ms": 1}, 0)
+            try:
+                self.assertIs(journey.answer_limit_offer(row), row)
+            finally:
+                self.keys, self.record = keys, record
+
+    def test_an_offer_hide_reads_as_asking_is_answered_with_one_esc_and_recorded(self):
+        self.answered({"agent_status": "blocked"}, [OFFER, QUOTED])
+        self.assertEqual(self.keys, ["Gw=="])
+        self.assertEqual(self.record["limit_offer"],
+                         [{"step": "guidance_memory", "pane": "w1:p1", "terminal": ["controlling"]}])
+
+    def test_an_offer_hide_reads_at_rest_or_another_question_or_agent_is_left_alone(self):
+        for row, screen, kind in (({"agent_status": "idle"}, OFFER, "codex"),
+                                  ({"agent_status": "blocked"}, APPROVAL, "codex"),
+                                  ({"agent_status": "blocked"}, OFFER, "claude-code")):
+            self.answered(row, [screen], kind)
+            self.assertEqual(self.keys, [], (row, kind))
+            self.assertNotIn("limit_offer", self.record)
+
+    def test_an_offer_in_a_pane_this_screen_never_attached_fails_the_wait_with_no_key(self):
+        with self.assertRaisesRegex(ProcessError, "codex_limit_offer_unanswered"):
+            self.answered({"agent_status": "blocked"}, [OFFER], transport="attaching")
+        self.assertEqual(self.keys, [])
+
+    def test_an_offer_esc_left_open_fails_the_wait_without_a_second_esc(self):
+        with self.assertRaisesRegex(ProcessError, "codex_limit_offer_open"):
+            self.answered({"agent_status": "blocked"}, [OFFER])
+        self.assertEqual(len(self.keys), 1)
 
 
 if __name__ == "__main__":

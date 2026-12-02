@@ -78,7 +78,7 @@ pub(crate) enum Hold {
     Quiet,
     /// The engine reports the agent not ready for input (`interactive_ready:
     /// false`), or holds it at its blocked prompt while the core's turn,
-    /// which a hook that reported the turn decides, shows no prompt.
+    /// which a hook that reports the turn working decides, shows no prompt.
     NotReady,
     /// The core's turn for the pass that last observed the pane is not laid
     /// yet: the hook's and the session read's facts of that pass are laid

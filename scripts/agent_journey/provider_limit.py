@@ -22,6 +22,12 @@ Requests`, so the cell's 3-minute wait ended with no answer.
 Each row names the conversation it belongs to (`thread_id`, the session id
 the journey knows the agent by), so only the agent's own conversation is
 read, and only rows written since the step began (`cursor`).
+
+An account near its limit is still answered, but Codex then opens its own
+offer of a cheaper model after a turn, once per process
+(`codex_limit_offer`): Hide reads it as the agent asking
+(with-hide/hide#3346), and the journey answers it as the operator does
+(journey.py, `answer_limit_offer`).
 """
 
 import contextlib
@@ -41,6 +47,13 @@ USAGE_LIMIT = re.compile(r"usage limit|rate.?limit|\b429\b|quota|too many reques
 # A styled screen's escape sequences: CSI (colors, cursor), OSC (titles,
 # links), and the two-byte ones.
 ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+
+
+# The offer's heading and footer as codex-cli 0.163.0 and 0.172.0 draw them
+# (hide-agent-adapter/tests/fixtures/screens/codex/blocked-rate-limit-picker.txt).
+LIMIT_OFFER_HEADING = "Approaching rate limits"
+LIMIT_OFFER_FOOTER = "enter select · esc back"
+CHOICE = re.compile(r"› [0-9]+\. ")
 
 
 class Unreadable(Exception):
@@ -109,7 +122,25 @@ def screen_limit(screen):
     """Why the agent got no answer from its provider, when the screen its
     pane shows (styled or plain) says its usage limit, or None. Only the
     screen the pane shows now is read, never its scrollback: an older
-    turn's words are not the agent's state at this failure."""
-    if USAGE_LIMIT.search(ESCAPE.sub("", screen)):
+    turn's words are not the agent's state at this failure. Codex's offer
+    of a cheaper model (`codex_limit_offer`) says "rate limits" too, but it
+    opens only after an answered turn, so it is no refusal: a cell that
+    typed into it failed on Hide's reading of it."""
+    plain = ESCAPE.sub("", screen)
+    if codex_limit_offer(plain):
+        return None
+    if USAGE_LIMIT.search(plain):
         return "provider usage limit: the agent's screen shows its usage limit"
     return None
+
+
+def codex_limit_offer(screen):
+    """Whether the bottom of Codex's `screen` is its offer of a cheaper model
+    as drawn: the heading on a line of its own, the selected choice `› N. `
+    below it and the picker's footer last. A reply that quotes the words has
+    the composer, not the footer, last."""
+    lines = [line.strip() for line in screen.rstrip().splitlines()]
+    if not lines or lines[-1] != LIMIT_OFFER_FOOTER:
+        return False
+    headings = [at for at, line in enumerate(lines) if line == LIMIT_OFFER_HEADING]
+    return bool(headings) and any(CHOICE.match(line) for line in lines[headings[-1]:])

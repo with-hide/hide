@@ -345,19 +345,123 @@ fn a_hook_turn_the_engine_reads_as_a_stop_works_and_holds_a_fresh_letter_as_work
     assert_eq!(seen.waited, Ok(()), "the mid-turn wait is over");
 }
 
-/// Mission-23 disagreement 3: a hook that reported the turn outranks
-/// the engine's blocked prompt on the screen, yet the engine refuses input there, so
-/// the letter waits on the engine's readiness, named apart from the turn.
+/// Mission-23 disagreement 3: a hook that reports the turn working outranks
+/// the engine's blocked prompt on the screen, yet the engine refuses input
+/// there, so a letter past the mid-turn wait waits on the engine's
+/// readiness, named apart from the turn.
 #[test]
-fn the_engine_blocked_under_a_reported_turn_shows_no_approval_and_holds_as_not_ready() {
+fn the_engine_blocked_under_a_working_hook_turn_shows_no_approval_and_holds_as_not_ready() {
+    let seen = pass(&Witnesses {
+        kind: "codex",
+        engine_status: "blocked",
+        hook: Some(HookTurn::Working),
+        session: &[Read::Begun],
+    });
+    assert_eq!((seen.activity.as_str(), seen.blocked), ("working", false));
+    assert_eq!(seen.fresh, Err(Hold::Working));
+    assert_eq!(seen.waited, Err(Hold::NotReady));
+}
+
+/// with-hide/hide#3346: a menu the agent opens after a turn its hook reported
+/// ended, such as Codex's "Approaching rate limits, switch model?" near the
+/// account's usage limit, is no part of a turn any hook reports. The screen's
+/// blocked prompt is then the approval on the row, and a letter waits for it
+/// as one, instead of a row at rest whose letter waits unexplained.
+#[test]
+fn a_menu_the_screen_shows_after_a_reported_turn_ended_is_an_approval_on_both_sides() {
+    for (hook, session) in [
+        (HookTurn::Done, &[Read::Finished]),
+        (HookTurn::Idle, &[Read::Interrupted]),
+    ] {
+        for kind in ["codex", "claude"] {
+            let seen = pass(&Witnesses {
+                kind,
+                engine_status: "blocked",
+                hook: Some(hook),
+                session,
+            });
+            assert_eq!(
+                (seen.activity.as_str(), seen.demand.as_str(), seen.blocked),
+                ("stopped", "approval", true),
+                "{kind} {hook:?}"
+            );
+            assert_eq!(seen.fresh, Err(Hold::Blocked), "{kind} {hook:?}");
+            assert_eq!(seen.waited, Err(Hold::Blocked), "{kind} {hook:?}");
+        }
+    }
+}
+
+/// Operator decision 2026-12-02 (with-hide/hide#3346): a menu the operator
+/// opens with their own keys after the agent came to rest, such as `/model`,
+/// is theirs and asks nothing, while the same screen with no key since the
+/// rest is one the agent opened, which asks.
+#[test]
+fn a_menu_the_operator_opened_after_the_turn_ended_asks_nothing_and_one_the_agent_opened_asks() {
+    for kind in ["codex", "claude"] {
+        for keyed in [true, false] {
+            let at_rest = Witnesses {
+                kind,
+                engine_status: "idle",
+                hook: Some(HookTurn::Done),
+                session: &[Read::Finished],
+            };
+            let (mut runtime, actor) = synced(&at_rest);
+            if keyed {
+                runtime.note_delivery_key_at(PANE, unix_milliseconds());
+            }
+            let (payload, overlay) = sync_inputs_at(
+                &Witnesses {
+                    engine_status: "blocked",
+                    ..at_rest
+                },
+                5,
+                false,
+            );
+            let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+            let row = runtime
+                .snapshot
+                .navigator
+                .agents
+                .iter()
+                .find(|row| row.pane_id == PANE)
+                .expect("the agent is a row");
+            let now = unix_milliseconds();
+            let waited = verdict(&runtime, &actor, now - 3_600_000, now);
+            if keyed {
+                assert_eq!(
+                    (row.activity.as_str(), row.blocked),
+                    ("stopped", false),
+                    "{kind}: the operator's menu"
+                );
+                // The engine refuses input there, so a letter waits on its
+                // readiness, as under a working turn, not on an approval.
+                assert_eq!(waited, Err(Hold::NotReady), "{kind}: the operator's menu");
+            } else {
+                assert_eq!(
+                    (row.activity.as_str(), row.demand.as_str(), row.blocked),
+                    ("stopped", "approval", true),
+                    "{kind}: the agent's menu"
+                );
+                assert_eq!(waited, Err(Hold::Blocked), "{kind}: the agent's menu");
+            }
+        }
+    }
+}
+
+/// A plan the session read says waits for approval stays the agent's own
+/// question on a screen the engine reads blocked after the turn ended: the
+/// Enter that approves it starts the operator's next request, which a
+/// permission's Enter would not.
+#[test]
+fn a_plan_approval_the_screen_reads_blocked_after_the_turn_ended_stays_the_session_s() {
     let seen = pass(&Witnesses {
         kind: "codex",
         engine_status: "blocked",
         hook: Some(HookTurn::Done),
-        session: &[Read::Finished],
+        session: &[Read::PlanProposed],
     });
-    assert_eq!((seen.activity.as_str(), seen.blocked), ("stopped", false));
-    assert_eq!(seen.fresh, Err(Hold::NotReady));
+    assert!(seen.blocked);
+    assert_eq!(seen.waited, Err(Hold::AwaitingOperator));
 }
 
 /// With no hook turn, the engine's blocked prompt is the approval on both sides.
