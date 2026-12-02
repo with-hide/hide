@@ -1627,3 +1627,61 @@ fn a_devices_closed_panes_view_is_listed_by_its_registration_or_its_own_pane_id(
     // The same bare id on this machine is another pane, which opened none.
     assert_eq!(phone_lists(&guard, "p1"), Some(Vec::new()));
 }
+
+/// Each row of `N views` carries the stamp its place in the list comes from,
+/// so the time and the order cannot disagree: two tabs of one file are one
+/// row whose time is the newest of them, and a View stored before opens were
+/// stamped has none.
+#[test]
+fn a_row_carries_the_stamp_its_place_in_the_list_comes_from() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("recipient"));
+    let old = open(&mut guard, "recipient", "src/old.ts");
+    let first = open(&mut guard, "recipient", "src/a.ts");
+    let newest = open(&mut guard, "recipient", "src/b.ts");
+    let second_area = guard
+        .change_front_layout(&key(), |layout, stamp| {
+            let area = layout.active_area().id.clone();
+            layout
+                .split(&first, &area, crate::view_layout::Edge::Right, stamp)
+                .map(|area| (area, true))
+        })
+        .unwrap();
+    let again = guard
+        .change_front_layout(&key(), |layout, stamp| {
+            let display = layout.new_display("src/a.ts", DisplayKind::File, None, false);
+            let id = display.id.clone();
+            layout.insert(&second_area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    let action = Action::OpenFile {
+        path: "src/a.ts".into(),
+    };
+    guard.stamp_control_opener(&key(), "recipient", &action, &again);
+    guard
+        .change_front_layout(&key(), |layout, _| {
+            layout.display_mut(&old).unwrap().opened_stamp = 0;
+            Ok(((), true))
+        })
+        .unwrap();
+    guard.sync_workspace_view();
+    let stamp =
+        |runtime: &Runtime, id: &str| runtime.view_display(&key(), id).unwrap().opened_stamp;
+    let a = stamp(&guard, &first).max(stamp(&guard, &again));
+    assert!(a > stamp(&guard, &newest));
+    let rows = pane_views(&guard, "recipient");
+    let listed: Vec<(&str, Option<u64>)> = rows
+        .iter()
+        .map(|row| (row.path.as_str(), row.opened_unix_ms))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("src/a.ts", Some(a)),
+            ("src/b.ts", Some(stamp(&guard, &newest))),
+            ("src/old.ts", None),
+        ]
+    );
+}

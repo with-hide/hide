@@ -809,6 +809,11 @@ pub struct OpenedViewSnapshot {
     /// unseen-agent-views B10).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unseen: bool,
+    /// When it was last opened, in unix milliseconds: the stamp the list is
+    /// ordered by, so the time and the order cannot disagree. Absent for a
+    /// View stored before opens were stamped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened_unix_ms: Option<u64>,
 }
 
 /// A View a session record's session, or one of its descendants, opened:

@@ -20,6 +20,7 @@ import { AgentRecordTitle } from "./components/agent-record-title";
 import { StatusMark } from "./components/status-mark";
 import { useInterfaceTranslation } from "./i18n/client";
 import { allAgents } from "./paneAgents";
+import { relativeActivity } from "./projects";
 import { areasOf } from "./areaLayout";
 import { frontCheckout, type AgentRow, type ViewLayoutSnapshot, type ViewComment, type ViewCommentAnchor, type ViewDisplaySnapshot, type ViewFeedback, type ViewFeedbackGroup, type ViewFeedbackSend, type ViewOpener, type ViewRect } from "./snapshot";
 import { useShellStore } from "./store";
@@ -154,6 +155,8 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
   const { t } = useInterfaceTranslation();
   const rows = usePaneViewRows(paneId);
   if (rows.length === 0) return null;
+  // The sidebar's ages read the clock as they render, with no timer of their own; the list renders when it opens.
+  const now = Date.now();
   const label = t("feedback.views", { count: rows.length });
   const unseen = rows.some((row) => row.unseen);
   return (
@@ -178,18 +181,25 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
       </Hint>
       <DropdownMenuContent align="start" className="max-w-(--size-view-note)" data-pane-views-list={paneId}>
         <DropdownMenuLabel>{t("feedback.views.header", { name })}</DropdownMenuLabel>
-        {rows.map((row) => (
+        {rows.map((row) => {
+          const opened = relativeActivity(row.opened_unix_ms, now, t);
+          return (
           <DropdownMenuItem key={row.view_id} data-pane-view={row.view_id} onSelect={() => actions.revealView(row.view_id)} className="items-start">
             <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{displayMark({ kind: row.kind, label: row.label })}</span>
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-foreground">{row.label}</span>
+              <span className="flex min-w-0 items-baseline gap-xs">
+                <span className="min-w-0 flex-1 truncate text-foreground">{row.label}</span>
+                {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
+                {opened ? <span data-pane-view-opened={row.view_id} className="shrink-0 font-mono text-caption text-muted-foreground">{opened}</span> : null}
+              </span>
               <span className="truncate font-mono text-micro text-muted-foreground">{row.url ?? row.path}</span>
             </span>
             {row.comments > 0 ? <span className="shrink-0 text-micro text-muted-foreground">{t("feedback.views.comments", { count: row.comments })}</span> : null}
             {/* A View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
             {row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}
           </DropdownMenuItem>
-        ))}
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );
