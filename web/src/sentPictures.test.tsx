@@ -49,12 +49,17 @@ async function draw(files: readonly SentAttachment[], device: string | null = nu
 }
 
 async function answer(read: Record<string, unknown>, bytes: number[] = [1, 2, 3]) {
+  await act(async () => receiveBytes(frame(read, bytes)));
+}
+
+/** The frame hided sends for `read`: its JSON header, then the bytes. */
+function frame(read: Record<string, unknown>, bytes: number[]): ArrayBuffer {
   const header = new TextEncoder().encode(JSON.stringify({ type: "file_bytes", request_id: read.request_id, path: read.path, offset: 0, total: bytes.length, eof: true }));
   const frame = new Uint8Array(4 + header.length + bytes.length);
   new DataView(frame.buffer).setUint32(0, header.length, false);
   frame.set(header, 4);
   frame.set(bytes, 4 + header.length);
-  await act(async () => receiveBytes(frame.buffer));
+  return frame.buffer;
 }
 
 it("reads one picture at a time, by its name alone, and only pictures", async () => {
@@ -170,7 +175,15 @@ it("moves the one live read of a picture let go of while it waited and asked for
   await draw([sent(1)], null, { later: true });
   // Its thread opens: the conversation asks for `shot 1` too.
   await draw([sent(1)]);
-  await answer(reads[0]!);
-  await answer(reads[1]!);
-  expect(reads.map((read) => read.path)).toEqual([sent(0).stored, sent(KEPT_PICTURES).stored, sent(1).stored]);
+  // Each next read starts as the answer before it settles, before any row draws again and asks once more, as in a
+  // browser, where a row's effects run after the frame is painted: one act holds the effects back until it ends.
+  let asked: unknown[] = [];
+  await act(async () => {
+    for (const at of [0, 1]) {
+      receiveBytes(frame(reads[at]!, [1, 2, 3]));
+      for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+    }
+    asked = reads.map((read) => read.path);
+  });
+  expect(asked).toEqual([sent(0).stored, sent(KEPT_PICTURES).stored, sent(1).stored]);
 });
