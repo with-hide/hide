@@ -179,25 +179,24 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
           </button>
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent align="start" className="max-w-(--size-view-note)" data-pane-views-list={paneId}>
-        <DropdownMenuLabel>{t("feedback.views.header", { name })}</DropdownMenuLabel>
+      {/* One grid for the whole list, each row on its subgrid, so the comment counts, the 볼 것 marks and the times each line up down the list; every row fills every cell, an empty one when it has nothing to say. */}
+      <DropdownMenuContent align="start" className="grid max-w-(--size-view-note) grid-cols-[auto_minmax(0,1fr)_auto_auto_auto] gap-x-sm" data-pane-views-list={paneId}>
+        <DropdownMenuLabel className="col-span-full">{t("feedback.views.header", { name })}</DropdownMenuLabel>
         {rows.map((row) => {
           const opened = relativeActivity(row.opened_unix_ms, now, t);
           return (
-          <DropdownMenuItem key={row.view_id} data-pane-view={row.view_id} onSelect={() => actions.revealView(row.view_id)} className="items-start">
-            <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{displayMark({ kind: row.kind, label: row.label })}</span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="flex min-w-0 items-baseline gap-xs">
-                <span className="min-w-0 flex-1 truncate text-foreground">{row.label}</span>
-                {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
-                {opened ? <span data-pane-view-opened={row.view_id} className="shrink-0 font-mono text-caption text-muted-foreground">{opened}</span> : null}
+            <DropdownMenuItem key={row.view_id} data-pane-view={row.view_id} onSelect={() => actions.revealView(row.view_id)} className="col-span-full grid grid-cols-subgrid items-start">
+              <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{displayMark({ kind: row.kind, label: row.label })}</span>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-foreground">{row.label}</span>
+                <span className="truncate font-mono text-micro text-muted-foreground">{row.url ?? row.path}</span>
               </span>
-              <span className="truncate font-mono text-micro text-muted-foreground">{row.url ?? row.path}</span>
-            </span>
-            {row.comments > 0 ? <span className="shrink-0 text-micro text-muted-foreground">{t("feedback.views.comments", { count: row.comments })}</span> : null}
-            {/* A View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
-            {row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}
-          </DropdownMenuItem>
+              <span className="text-right text-micro text-muted-foreground">{row.comments > 0 ? t("feedback.views.comments", { count: row.comments }) : null}</span>
+              {/* A View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
+              <span className="flex justify-end">{row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}</span>
+              {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
+              <span data-pane-view-opened={opened ? row.view_id : undefined} className="text-right font-mono text-caption text-muted-foreground">{opened}</span>
+            </DropdownMenuItem>
           );
         })}
       </DropdownMenuContent>
