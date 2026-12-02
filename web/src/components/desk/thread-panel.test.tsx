@@ -471,6 +471,31 @@ it("reads nothing on when a find's jump replaces the pages, until the reader scr
   expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
 });
 
+// A find's step to a hit on the page right after the held ones reads that page as a newer one, which joins below: the
+// reader who was reading down before the step reads nothing more on until they scroll down again.
+it("reads nothing on after a find's step joins the page after, even after the reader read down, until they scroll down again", async () => {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = () => undefined;
+  const { actions, container } = await mount();
+  const page = (start: number, words: string[]) => ({ record: "r1", start, updates: words.map((text, index) => ({ ...said(text), messageId: `m${start}-${index}` })), parts: {}, sessions: {} });
+  const detached = section({ has_older: true, tail: null, detached: true, newer: "idle" });
+  await act(async () => useShellStore.setState({ sessionThread: detached, sessionThreadHistory: { generation: 4, pages: [page(100, ["앞 말"])] }, sessionThreadFind: null }));
+  const conversation = container.querySelector('[data-desk-thread-conversation="true"]')!;
+  const wheel = (deltaY: number) => act(async () => { conversation.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true })); });
+  await wheel(100);
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  await act(async () => useShellStore.setState({
+    sessionThreadHistory: { generation: 4, pages: [page(100, ["앞 말"]), page(200, ["포트를 찾은 말"])] },
+    sessionThreadFind: { generation: 4, term: "포트", index: 1, total: 1, truncated: false, searching: false, current: { record: "r1", start: 200, update: 0 } },
+  }));
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  await wheel(100);
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+  // Read down again, a page after that draws nothing reads on.
+  await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [page(100, ["앞 말"]), page(200, ["포트를 찾은 말"]), page(300, [])] } }));
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(3);
+});
+
 it("keeps the message a find over the record shows drawn, lit and brought into view, the operator's words too, wherever it stands", async () => {
   layOut({ viewport: 400, row: 100 });
   const scrolled: string[] = [];
