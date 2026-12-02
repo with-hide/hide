@@ -41,7 +41,7 @@ const noop = () => undefined;
 function row(number: number, now: number, text: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow {
   return {
     number, opener: { kind: "operator" }, at_unix_ms: now - (60 - number) * MINUTE, last_at_unix_ms: now - (60 - number) * MINUTE, agent: "claude",
-    title: text.split("\n")[0]!, text, text_cut: false, files: 0, preview: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, blocked: null, rev: 1,
+    title: text.split("\n")[0]!, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, blocked: null, rev: 1,
     ...extra,
   };
 }

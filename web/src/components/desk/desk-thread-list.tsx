@@ -1,12 +1,15 @@
-// Hide Bot's center list (PRD hide-bot-threads D-02, D-11, D-16, B5-B9,
-// B24, B46, B52; Doop ThreadRoot): one row per post, oldest first as they
-// were posted, each with who wrote it and when, the words, Hide Bot's last
-// reply as one line, and one footer of the thread's state, its replies and
-// its sessions. The rows are the core's (`desk_threads`); a press opens the
-// thread at the right.
+// Hide Bot's center list (PRD hide-bot-threads D-02, D-11, D-16, D-30, D-31,
+// B5-B10, B24, B46, B52; Doop ThreadRoot, mockups row-polish-v2 U1 and
+// row-files F1): one row per post, oldest first as they were posted, each
+// with who wrote it and when, the words and the files it carried, Hide Bot's
+// last reply as one line after the agent that wrote it, and one footer of the
+// thread's state and its counts; a thread with a reply no window read has a
+// dot at its left edge. The rows are the core's (`desk_threads`); a press
+// opens the thread at the right.
 
 import { Fragment, type ReactNode } from "react";
 import { AgentMark, HideBotFace } from "../../AgentMark";
+import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
@@ -15,16 +18,21 @@ import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
 import { cn } from "../../lib/utils";
 import { StatusMark } from "../status-mark";
+import { PicturePreview } from "../conversation/image-preview";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
+import { SentFiles } from "./desk-chat";
 
-/** A thread's last reply as one line (B7): its words, else the session its reply started, else the letter it handed. */
+/**
+ * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
+ * else the session its reply started, else the letter it handed.
+ */
 function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
   const preview = row.preview;
   if (!preview) return null;
   switch (preview.kind) {
     case "text":
-      return preview.text;
+      return row.summary ?? (markdownPlainText(preview.text) || preview.text);
     case "job":
       return jobs[preview.job_id]?.title ?? null;
     case "handed":
@@ -50,48 +58,62 @@ export function ThreadStateWord({ row, className }: { row: Pick<DeskThreadRow, "
   );
 }
 
+/** A row's counts after its state (B8): `답글 n · 세션 n`, a zero count left out. */
+function countsText(row: Pick<DeskThreadRow, "replies" | "sessions">, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
+  const counts = [row.replies > 0 ? t("desk.list.replies", { count: row.replies }) : null, row.sessions > 0 ? t("desk.list.sessions", { count: row.sessions }) : null].filter(Boolean);
+  return counts.length ? counts.join(" · ") : null;
+}
+
 /**
- * One post (Doop ThreadRoot): a press opens its thread at the right; `selected` is the thread open there (the hover
- * fill and the primary edge). A post still waiting for a seat carries `취소`, which takes it back into the box (B24).
+ * One post (Doop ThreadRoot, mockup U1): a press opens its thread at the right; `selected` is the thread open there
+ * (the hover fill and the primary edge). A thread with a reply no window read has a dot at its left edge, the
+ * warning's for a question, with its words and summary bold, and a question's row a faint warning fill; reading its
+ * replies takes all three away, and only a done thread with nothing unread dims (D-30, B8, B10). A post still waiting
+ * for a seat carries `취소`, which takes it back into the box (B24).
  */
 export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; cancelFailed?: boolean; onOpen: () => void; onCancel?: () => void }) {
   const { t } = useInterfaceTranslation();
-  // A thread answering a follow-up keeps its last answer and counts (B7, B8); only a new post, with none yet, shows its state alone.
   const preview = previewText(row, jobs, t);
-  const counted = (row.state !== "thinking" && row.state !== "waiting") || row.replies > 0 || row.sessions > 0;
-  const words = row.text || (row.files > 0 ? t("desk.list.files", { count: row.files }) : row.title);
+  const counts = countsText(row, t);
+  const asking = row.unread && row.state === "asking";
+  const shownFiles = row.attachments.length;
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md hover:bg-accent", selected && "bg-accent shadow-[inset_2px_0_0_var(--primary)]", row.state === "done" && "opacity-(--opacity-secondary)")}
+      className={cn("group/thread relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md hover:bg-accent", asking && "bg-warning/10", selected && "bg-accent shadow-[inset_2px_0_0_var(--primary)]", row.state === "done" && !row.unread && "opacity-(--opacity-secondary)")}
       data-desk-thread-row={row.number}
       data-desk-thread-selected={selected ? "true" : undefined}
-      data-desk-thread-unread={row.unread ? "true" : undefined}
+      data-desk-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}
     >
       <RowOverlayButton aria-label={row.title} hover={false} aria-current={selected ? "true" : undefined} onClick={onOpen} data-desk-thread-open={row.number} />
+      {row.unread ? <span aria-hidden="true" className={cn("pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 rounded-full", asking ? "bg-warning" : "bg-foreground")} data-desk-thread-dot={asking ? "asking" : "unread"} /> : null}
       <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground">{t("desk.list.me")}</span>
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">
           <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
           <ThreadClock at={row.at_unix_ms} />
         </div>
-        <p className="mt-xxs min-w-0 truncate text-subhead text-foreground" data-desk-thread-text="true">{words}</p>
+        {row.text ? <p className={cn("mt-xxs min-w-0 truncate text-subhead text-foreground", row.unread && "font-semibold")} data-desk-thread-text="true">{row.text}</p> : null}
+        {shownFiles > 0 ? (
+          <div className="pointer-events-auto mt-xs self-start" data-desk-thread-files={row.files}>
+            <SentFiles attachments={row.attachments} small more={row.files - shownFiles} />
+          </div>
+        ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
         {preview ? (
-          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-subtle-foreground" data-desk-thread-preview="true">
-            <HideBotFace className="size-(--size-tree-mark)" />
+          <p className={cn("mt-xs flex min-w-0 items-center gap-sm text-body", row.unread ? "font-semibold text-foreground" : "text-subtle-foreground")} data-desk-thread-preview={row.summary !== null && row.preview?.kind === "text" ? "summary" : "line"}>
+            {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex shrink-0"><AgentMark kind={row.agent} className="size-(--size-tree-mark)" /></span> : <HideBotFace className="size-(--size-tree-mark)" />}
             <span className="min-w-0 truncate">{preview}</span>
           </p>
         ) : null}
-        <div className="mt-sm flex min-w-0 items-center gap-md text-caption font-medium text-muted-foreground">
-          {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex"><AgentMark kind={row.agent} className="size-(--size-icon)" /></span> : null}
-          <ThreadStateWord row={row} />
-          {counted ? <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
-          {counted ? <span data-desk-thread-sessions={row.sessions}>{t("desk.list.sessions", { count: row.sessions })}</span> : null}
-          {row.unread ? <span className="inline-flex items-center gap-xs text-agent-working" data-desk-thread-new="true"><StatusMark mark="unread" className="text-agent-working" />{t("desk.list.unread")}</span> : null}
-          {row.state === "waiting" && onCancel ? (
-            <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>
-          ) : null}
-          {cancelFailed ? <span className="text-warning" data-desk-thread-cancel-failed={row.number}>{t("desk.list.cancelFailed")}</span> : null}
-        </div>
+        {row.state !== "done" || counts || cancelFailed ? (
+          <div className="mt-sm flex min-w-0 items-center gap-md text-caption text-muted-foreground">
+            {row.state !== "done" ? <ThreadStateWord row={row} className="font-medium" /> : null}
+            {counts ? <span data-desk-thread-replies={row.replies} data-desk-thread-sessions={row.sessions}>{counts}</span> : null}
+            {row.state === "waiting" && onCancel ? (
+              <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>
+            ) : null}
+            {cancelFailed ? <span className="text-warning" data-desk-thread-cancel-failed={row.number}>{t("desk.list.cancelFailed")}</span> : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -131,6 +153,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   const { t } = useInterfaceTranslation();
   if (rows.length === 0 && !more) return <>{empty}</>;
   return (
+    <PicturePreview>
     <div className="flex min-w-0 flex-col pb-md" aria-label={t("desk.list.label")} data-desk-thread-list={rows.length}>
       {more ? (
         <div className="flex flex-col items-center gap-xs px-xl pt-lg">
@@ -145,5 +168,6 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
         </Fragment>
       ))}
     </div>
+    </PicturePreview>
   );
 }

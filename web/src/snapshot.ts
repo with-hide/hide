@@ -3876,8 +3876,13 @@ export type DeskThreadRow = {
   /** The first post cut at 400 bytes. */
   text: string;
   text_cut: boolean;
+  /** Every file the first post carried. */
   files: number;
+  /** The first of them, at most three, which the row draws; the rest count as `+n` (D-31). */
+  attachments: DeskAttachment[];
   preview: DeskThreadPreview | null;
+  /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
+  summary: string | null;
   replies: number;
   sessions: number;
   state: DeskThreadState;

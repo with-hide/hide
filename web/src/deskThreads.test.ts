@@ -3,7 +3,7 @@ import { fitTabs, freshRows, leftLive, listRows, nextThread, threadRow, threadSt
 import type { DeskThreadRow } from "./snapshot";
 
 function row(number: number, title = `post ${number}`): DeskThreadRow {
-  return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, preview: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, blocked: null, rev: 1 };
+  return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, blocked: null, rev: 1 };
 }
 
 describe("nextThread (B9)", () => {
