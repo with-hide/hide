@@ -239,11 +239,12 @@ it("gathers another computer's automations that stopped for a person", async () 
   pair(MAC, MINI);
   const { watch, tell } = watcher();
   await render(watch);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], asks: [{ id: "nightly", name: "Nightly build", once: false, reason: "login_expired" }] });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], asks: [{ id: "nightly", name: "Nightly build", once: true, reason: "login_expired" }] });
   const needs = container.querySelector('[data-phone-group="needs_you"]')!;
   expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const ask = container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!;
   expect(ask.textContent).toContain("Nightly build");
+  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "once"]);
   expect(chip(ask)).toBe("맥미니");
   await act(async () => ask.querySelector<HTMLElement>("button")!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);

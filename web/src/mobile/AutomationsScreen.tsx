@@ -10,11 +10,10 @@
 // mark, and the done ones come after the rest. How a schedule and a next run
 // read is `automationWords.ts`, shared with the desktop.
 
-import { isOnce } from "../automationWords";
 import { ClockIcon, Loader2Icon } from "lucide-react";
 import { doneLast } from "../automationGroups";
 import { LookLine } from "../automationMarks";
-import { nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
+import { isOnce, nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
 import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
