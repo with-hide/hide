@@ -86,7 +86,9 @@ async function startDesk(page: Page, name: string, open = true, agents = true): 
 }
 
 const room = (page: Page) => page.locator("[data-desk-room]");
-const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane}"]`);
+// An agent that needs a look is drawn in the sidebar's raised section and again in its project's tree (`projectRows`), so a
+// row is the tree's, which stays whatever the agent needs; the raised copy comes and goes as the core says it does.
+const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane}"]:not([data-raised-group] *)`);
 
 /** Opens `name` from the session's Explorer on Desk's desk, with the session beside Desk, and gives its editor. */
 async function openDeskFile(page: Page, desk: Desk, name: string) {

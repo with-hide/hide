@@ -3,14 +3,18 @@ import { Blob as NodeBlob } from "node:buffer";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { dropTrayFiles, letGoTrays, useComposerTray, type ComposerTray } from "./deskComposer";
+import { dropTrayFiles, letGoTrays, sessionTrayKey, useComposerTray, type ComposerTray } from "./deskComposer";
+import "./sessionDraftSends";
+import { useShellStore } from "./store";
 
 // The kept trays: the one store every box that outlives its panel keeps its files in (`keptTrays`).
 let roots: Root[] = [];
 let created = 0;
 const originals = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+let saved: ReturnType<typeof useShellStore.getState>;
 
 beforeEach(() => {
+  saved = useShellStore.getState();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   created = 0;
   URL.createObjectURL = vi.fn(() => `blob:preview-${(created += 1)}`);
@@ -21,6 +25,7 @@ afterEach(async () => {
   for (const root of roots) await act(async () => root.unmount());
   roots = [];
   letGoTrays(() => true);
+  useShellStore.setState(saved, true);
   URL.createObjectURL = originals.create;
   URL.revokeObjectURL = originals.revoke;
   vi.unstubAllGlobals();
@@ -109,5 +114,22 @@ it("lets a tray go with its thumbnail when a send took its files or its pane lef
   const [second] = box.tray().files;
   await act(async () => letGoTrays((key) => key === "session:p"));
   expect(vi.mocked(URL.revokeObjectURL)).toHaveBeenCalledWith(second!.preview);
+  expect(box.container.querySelectorAll("[data-file]")).toHaveLength(0);
+});
+
+// A connected device's pane: its files stay while the device says nothing of its own and go once it is connected
+// without the pane, as the pane's words do (`sessionPaneLeft`).
+it("keeps a device pane's files while the device has no session and lets them go once it is connected without the pane", async () => {
+  const pane = "remote:mini:pane:w2:p7";
+  // The device's machine is not resolved while the box is drawn; the box stands on the pane's one key all the same.
+  const box = await stand(sessionTrayKey(pane), null);
+  await attach(box, "a.png");
+  await box.draw(sessionTrayKey(pane), "mini");
+  const remote = (state: string, agents: { pane_id: string }[] | null) => ({ connection: "live", agents: [], rest: { status: { remote: [{ target_id: "mini", state, session: agents ? { agents } : null }] } } }) as never;
+  await act(async () => useShellStore.setState(remote("not_connected", null)));
+  expect(box.container.querySelectorAll("[data-file]")).toHaveLength(1);
+  await act(async () => useShellStore.setState(remote("connected", [{ pane_id: pane }])));
+  expect(box.container.querySelectorAll("[data-file]")).toHaveLength(1);
+  await act(async () => useShellStore.setState(remote("connected", [])));
   expect(box.container.querySelectorAll("[data-file]")).toHaveLength(0);
 });
