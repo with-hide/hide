@@ -376,6 +376,11 @@ enum Command {
         context: Context,
         reply: Sender<Option<hide_core::links::query::Scope>>,
     },
+    DeskGrantLive {
+        device_id: String,
+        grant: u64,
+        reply: Sender<bool>,
+    },
     /// `hide session`: the runtime's part, each asked once under its lock.
     Session(SessionAsk),
     MemoryScope {
@@ -1876,6 +1881,24 @@ impl CoreHandle {
         rx.recv().ok().flatten()
     }
 
+    /// Whether a Desk seat's process on `device_id` still holds `grant`;
+    /// false when the core is gone.
+    pub fn desk_grant_live(&self, device_id: &str, grant: u64) -> bool {
+        let (reply, rx) = mpsc::channel();
+        if self
+            .commands
+            .send(Command::DeskGrantLive {
+                device_id: device_id.to_owned(),
+                grant,
+                reply,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        rx.recv().unwrap_or(false)
+    }
+
     pub fn workspace_query(
         &self,
         device_id: &str,
@@ -2570,6 +2593,13 @@ fn owner_loop(
             }
             Command::LinksScope { context, reply } => {
                 let _ = reply.send(core.links_scope(&context));
+            }
+            Command::DeskGrantLive {
+                device_id,
+                grant,
+                reply,
+            } => {
+                let _ = reply.send(core.desk_grant_live(&device_id, grant));
             }
             Command::Session(ask) => match ask {
                 SessionAsk::Scope { context, reply } => {

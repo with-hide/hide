@@ -650,9 +650,20 @@ impl Registry {
     ) -> Result<Capability, &'static str> {
         let mut cap = self.get(token).ok_or("credential_expired")?;
         // The Desk process is proved by its pid and start time, which `get`
-        // checked; the core checks that Desk still runs it.
+        // checked; the core answers whether a seat still holds its grant
+        // (D-06), asked outside the registry's lock.
         if matches!(cap.binding, Binding::Desk { .. }) {
-            return Ok(cap);
+            let live = match hide_core::workspace_control::Caller::parse(&cap.pane_id) {
+                hide_core::workspace_control::Caller::Desk { grant } => {
+                    core.desk_grant_live(&cap.context.device_id, grant)
+                }
+                _ => false,
+            };
+            return if live {
+                Ok(cap)
+            } else {
+                Err("desk_not_running")
+            };
         }
         // A bot's connection is asked again for each command, so a
         // disconnect or a mode the operator changed holds from the next one
@@ -2307,6 +2318,14 @@ mod tests {
         assert_eq!(capability.reach(), Some(hide_core::access::Mode::All));
         assert_eq!(capability.access_mode(), None);
         assert_eq!(capability.changed_refusal().0, "desk_not_running");
+        // A running process whose grant no seat holds (this core runs no
+        // Desk) is refused for each command; its own end revokes it.
+        let core = CoreHandle::bare(directory.path());
+        assert_eq!(
+            registry.validate(&token, None, &core, None).err(),
+            Some("desk_not_running")
+        );
+        assert!(registry.get(&token).is_some());
         // A second bind names no unbound capability.
         assert_eq!(
             registry.bind_desk(&path, pid, 1).unwrap_err(),
