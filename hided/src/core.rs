@@ -179,7 +179,9 @@ enum Command {
         call: hide_core::DeskThreadCall,
         reply: Sender<Result<serde_json::Value, String>>,
     },
-    DeskThreadRead {
+    DeskThreadCommand {
+        device: String,
+        caller: String,
         command: hide_core::DeskThreadCommand,
         reply: Sender<Result<serde_json::Value, String>>,
     },
@@ -1060,14 +1062,22 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?
     }
 
-    /// `hide thread list|read`, answered on the core's owner thread.
+    /// `hide thread list|read|ask`, answered on the core's owner thread; an
+    /// ask is judged by the caller that runs it.
     pub fn desk_thread_command(
         &self,
+        device: &str,
+        caller: &str,
         command: hide_core::DeskThreadCommand,
     ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
         self.commands
-            .send(Command::DeskThreadRead { command, reply })
+            .send(Command::DeskThreadCommand {
+                device: device.to_owned(),
+                caller: caller.to_owned(),
+                command,
+                reply,
+            })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
         result
             .recv()
@@ -2341,8 +2351,18 @@ fn owner_loop(
             Command::DeskThreadCall { call, reply } => {
                 let _ = reply.send(core.desk_thread_call(call));
             }
-            Command::DeskThreadRead { command, reply } => {
-                let _ = reply.send(core.desk_thread_command(&command));
+            Command::DeskThreadCommand {
+                device,
+                caller,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(match command {
+                    hide_core::DeskThreadCommand::Ask { .. } => {
+                        core.desk_thread_ask(&device, &caller, &command)
+                    }
+                    _ => core.desk_thread_command(&command),
+                });
             }
             Command::Automation {
                 call,

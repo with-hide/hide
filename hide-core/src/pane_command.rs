@@ -407,7 +407,11 @@ pub struct Prepared {
 
 /// What a send typed, as a Hide Bot thread's line keeps it: the text, then
 /// each key by its name.
-fn answered_words(text: Option<&str>, keys: &[crate::engine::keys::PaneKey], enter: bool) -> String {
+fn answered_words(
+    text: Option<&str>,
+    keys: &[crate::engine::keys::PaneKey],
+    enter: bool,
+) -> String {
     let mut words: Vec<String> = text
         .filter(|text| !text.is_empty())
         .map(|text| text.to_owned())

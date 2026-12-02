@@ -1069,6 +1069,40 @@ impl Core {
         answer
     }
 
+    /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
+    /// operator; the runtime refuses any caller but a Hide Bot thread's
+    /// agent in its seat.
+    pub fn desk_thread_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_ask") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let crate::model::DeskThreadCommand::Ask {
+            question,
+            options,
+            pane,
+        } = command
+        else {
+            return Err("invalid_request".into());
+        };
+        if !command.valid() {
+            return Err("invalid_request".into());
+        }
+        let answer = lock_recover(&self.runtime).desk_thread_ask_command(
+            device,
+            caller,
+            question,
+            options,
+            pane.as_deref(),
+        )?;
+        notify_change(self);
+        Ok(answer)
+    }
+
     /// Reads thread `thread`'s body off the lock when memory does not hold
     /// it. The caller hands it to the runtime in the same hold that uses
     /// it (`Runtime::desk_thread_read_in`), so no report applied in between

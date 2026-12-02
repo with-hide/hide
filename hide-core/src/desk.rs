@@ -119,11 +119,6 @@ pub(crate) const MAX_LETTER_BYTES: usize = 4 * 1024;
 /// What a thread's agent typed into a session's prompt, as its line keeps
 /// it (PRD Hide Bot 2 B17); a longer one is cut with `…`.
 pub(crate) const MAX_ANSWERED_BYTES: usize = 512;
-/// A bot's ask: its question and each choice, cut with `…`, and at most
-/// this many choices (PRD Hide Bot 2 B18).
-pub(crate) const MAX_ASK_BYTES: usize = 2 * 1024;
-pub(crate) const MAX_ASK_CHOICES: usize = 6;
-pub(crate) const MAX_ASK_CHOICE_BYTES: usize = 200;
 /// One thought's words; a longer thought is cut with `…`.
 pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// One line at most, whatever its kind, so the turn's byte cap always has a

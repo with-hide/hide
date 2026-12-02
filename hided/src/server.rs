@@ -2583,7 +2583,8 @@ async fn scoped_client_loop(
                                     hide_core::links::session_command::run(&scope, &command, core.as_ref())?
                                 }
                                 ScopedRequest::Thread(command) => {
-                                    core.desk_thread_command(command).map_err(|code| {
+                                    core.desk_thread_command(&cap.context.device_id, &cap.pane_id, command)
+                                    .map_err(|code| {
                                         let next = crate::thread_cli::next_action(&code);
                                         (code, next)
                                     })?

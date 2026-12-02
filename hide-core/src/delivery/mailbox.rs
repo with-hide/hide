@@ -1108,7 +1108,11 @@ fn pull_in(
 /// envelope a hook hands a pane agent, bundled per sender; the turn that
 /// read them confirms `ids` once it ended (`Command::Confirm`). A thread
 /// has no hook, so the kind's own prompt hook is not asked.
-pub(crate) fn thread_intake(ledger: &Ledger, thread: &Actor, language: InterfaceLanguage) -> Intake {
+pub(crate) fn thread_intake(
+    ledger: &Ledger,
+    thread: &Actor,
+    language: InterfaceLanguage,
+) -> Intake {
     let pending: Vec<_> = ledger
         .letters
         .iter()

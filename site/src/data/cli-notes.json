@@ -541,6 +541,10 @@
     "line": "Reads one Hide Bot thread: its first post, then its newest replies up to 64 KiB, and says how to read the earlier ones.",
     "example": "hide thread read #12"
   },
+  "thread ask": {
+    "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message.",
+    "example": "hide thread ask \"Merge the fix?\" --option \"Merge\" --option \"Not yet\" --pane w1:p4"
+  },
   "session fold-ask": {
     "line": "Folds one of your own session's open questions that the work settled, with the reason; it leaves Needs You and stays under Settled, where the operator can open it again.",
     "example": "hide session fold-ask missed-412-0 --reason \"The operator merged the pull request\""

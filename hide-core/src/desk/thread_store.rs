@@ -158,6 +158,22 @@ pub(crate) struct ThreadLine {
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<ThreadStopped>,
+    /// Its agent's question to the operator still waiting (`hide thread
+    /// ask`, PRD Hide Bot 2 B18), kept on the line so Needs You reads it
+    /// without the body and it lasts across restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<ThreadAsk>,
+}
+
+/// A waiting question of the thread's agent: its card's item, when it was
+/// asked, its first line for Needs You, and the session it is about.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadAsk {
+    pub item: u64,
+    pub at_ms: u64,
+    pub line: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
 }
 
 impl ThreadLine {
@@ -198,6 +214,7 @@ impl ThreadLine {
             once: 0,
             paused: false,
             stopped: None,
+            ask: None,
         }
     }
 
@@ -249,11 +266,15 @@ impl ThreadLine {
     }
 
     /// What the line alone says is still to do: a message to go to its
-    /// agent, a stop `다시 시작` answers, a wait for a seat. The runtime's
-    /// `has_work` adds what its seat and sessions hold; at a start, before
-    /// any seat, this is the whole rule.
+    /// agent, a stop `다시 시작` answers, a wait for a seat, its agent's
+    /// question waiting for the operator. The runtime's `has_work` adds what
+    /// its seat and sessions hold; at a start, before any seat, this is the
+    /// whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        self.queued > 0 || self.stopped.is_some() || self.line_since_ms.is_some()
+        self.queued > 0
+            || self.stopped.is_some()
+            || self.line_since_ms.is_some()
+            || self.ask.is_some()
     }
 
     /// Reads what the row shows of the body: the replies, the last reply

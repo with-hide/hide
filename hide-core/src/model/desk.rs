@@ -997,6 +997,10 @@ pub struct DeskAskAnswer {
     pub choice: Option<u32>,
     pub text: String,
     pub at_ms: u64,
+    /// The reply that carries the answer to the agent, by its id while it
+    /// waits (`DeskQueuedMessage::id`), so its turn names the question.
+    #[serde(default)]
+    pub message: u64,
 }
 
 impl DeskItem {
@@ -1775,9 +1779,10 @@ pub struct DeskThreadListPage {
     pub more: bool,
 }
 
-/// `hide thread list|read` (PRD hide-bot-threads D-05, B40, B41): what an
-/// agent, the operator's terminal or a bot reads of Hide Bot's threads,
-/// changing nothing.
+/// `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40, B41; PRD
+/// Hide Bot 2 B18): what an agent, the operator's terminal or a bot reads of
+/// Hide Bot's threads, changing nothing, and the one change a thread's own
+/// agent makes there, its question to the operator.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeskThreadCommand {
@@ -1787,6 +1792,17 @@ pub enum DeskThreadCommand {
     /// A thread's first post and its newest replies within
     /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given.
     Read { thread: u64, before: Option<u64> },
+    /// The caller's thread asks the operator (`DeskItem::Ask`): only a
+    /// Hide Bot thread's agent, in its own thread, offering `options` as
+    /// the card's choices, about one of its own sessions when it names its
+    /// `pane`.
+    Ask {
+        question: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default)]
+        pane: Option<String>,
+    },
 }
 
 impl DeskThreadCommand {
@@ -1799,9 +1815,29 @@ impl DeskThreadCommand {
                 limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
             }
             Self::Read { thread, .. } => *thread > 0,
+            Self::Ask {
+                question,
+                options,
+                pane,
+            } => {
+                !question.trim().is_empty()
+                    && question.trim().len() <= DESK_ASK_BYTES
+                    && options.len() <= DESK_ASK_OPTIONS_MAX
+                    && options.iter().all(|option| {
+                        !option.trim().is_empty() && option.trim().len() <= DESK_ASK_OPTION_BYTES
+                    })
+                    && pane.as_ref().is_none_or(|pane| !pane.is_empty())
+            }
         }
     }
 }
+
+/// `hide thread ask`'s question at most, in bytes (PRD Hide Bot 2 B18).
+pub const DESK_ASK_BYTES: usize = 2 * 1024;
+/// The options `hide thread ask` offers at most.
+pub const DESK_ASK_OPTIONS_MAX: usize = 6;
+/// Each option's words at most, in bytes.
+pub const DESK_ASK_OPTION_BYTES: usize = 200;
 
 /// Threads `hide thread list` shows when it names no `--limit`.
 pub const DESK_THREAD_LIST_DEFAULT: u32 = 20;

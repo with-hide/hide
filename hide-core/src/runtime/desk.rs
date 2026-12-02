@@ -17,6 +17,7 @@
 //! operator and keeps no allowance of its own. A restart or the process's
 //! end closes a waiting card as a refusal.
 
+mod ask;
 mod glance;
 pub(super) mod jobs;
 mod lists;
@@ -966,6 +967,7 @@ impl Runtime {
             attachments: files,
             once,
         });
+        self.desk_answer_ask(thread, text, id);
         self.desk.threads.changed(thread);
         Ok(())
     }

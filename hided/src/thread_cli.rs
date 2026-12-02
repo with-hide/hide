@@ -1,9 +1,10 @@
-//! `hide thread list|read` (PRD hide-bot-threads D-05, B40-B42): Hide Bot's
-//! threads as the core answers them (`hide_core::DeskThreadCommand`), drawn
-//! as text for an agent to read or printed with `--json`. Both forms carry
-//! the same threads and items; a read that left earlier replies out says so
-//! and names the command that reads them. Who may run it, and the refusal
-//! everyone else gets, are `hide session`'s.
+//! `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! Hide Bot 2 B18): Hide Bot's threads as the core answers them
+//! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
+//! printed with `--json`. Both forms carry the same threads and items; a
+//! read that left earlier replies out says so and names the command that
+//! reads them. Who may read, and the refusal everyone else gets, are
+//! `hide session`'s; only a Hide Bot thread's agent asks, in its own thread.
 
 use std::fmt::Write as _;
 
@@ -14,8 +15,9 @@ use serde_json::{Value, json};
 use crate::env::Env;
 use crate::session_cli::{age, one_line};
 
-pub const USAGE: &str =
-    "hide thread list [--limit <n>] [--json]\nhide thread read <n> [--before <item>] [--json]";
+pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
+     hide thread read <n> [--before <item>] [--json]\n\
+     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Cli {
@@ -28,14 +30,22 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     let mut json = false;
     let mut words = Vec::new();
     let mut options: Vec<(&str, &str)> = Vec::new();
+    let mut offered = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
-            name @ ("--limit" | "--before") => {
+            "--option" if offered.len() < hide_core::DESK_ASK_OPTIONS_MAX => {
+                let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
+                offered.push(value.clone());
+            }
+            name @ ("--limit" | "--before" | "--pane") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
                 let value = args.next().ok_or(USAGE)?;
+                if name == "--pane" && !text(value) {
+                    return Err(USAGE.to_owned());
+                }
                 options.push((name, value.as_str()));
             }
             other if other.starts_with('-') => return Err(USAGE.to_owned()),
@@ -48,8 +58,18 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             .find(|(seen, _)| *seen == name)
             .map(|(_, value)| *value)
     };
-    let allowed = |names: &[&str]| options.iter().all(|(name, _)| names.contains(name));
+    let allowed = |names: &[&str]| {
+        options.iter().all(|(name, _)| names.contains(name))
+            && (offered.is_empty() || names.contains(&"--option"))
+    };
     let command = match (verb, words.as_slice()) {
+        ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
+            DeskThreadCommand::Ask {
+                question: (*question).to_owned(),
+                options: offered.clone(),
+                pane: option("--pane").map(str::to_owned),
+            }
+        }
         ("list", []) if allowed(&["--limit"]) => DeskThreadCommand::List {
             limit: option("--limit")
                 .map(|value| value.parse::<u32>().map_err(|_| USAGE.to_owned()))
@@ -64,6 +84,11 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         _ => return Err(USAGE.to_owned()),
     };
     Ok(Cli { command, json })
+}
+
+/// A text option's value: one line of words that is no option.
+fn text(value: &str) -> bool {
+    !value.is_empty() && !value.starts_with("--") && !value.chars().any(char::is_control)
 }
 
 /// A thread's number above 0, written bare or as `#12`.
@@ -107,6 +132,10 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
             match &cli.command {
                 DeskThreadCommand::List { .. } => draw_list(&one_line(value), now),
                 DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now),
+                DeskThreadCommand::Ask { .. } => format!(
+                    "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
+                    value["thread"]
+                ),
             }
         );
     }
@@ -116,7 +145,17 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
 /// What to do after the core refused a `hide thread` command.
 pub fn next_action(code: &str) -> &'static str {
     match code {
-        "invalid_request" => "Check hide thread arguments: --limit 1-100, a thread number above 0",
+        "invalid_request" => {
+            "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes"
+        }
+        "desk_ask_not_bot" => {
+            "Only a Hide Bot thread's agent asks with hide thread ask; a session asks its parent with hide letter send"
+        }
+        "desk_ask_waiting" => {
+            "Your question still waits for the operator; end your turn, their answer comes as your next message"
+        }
+        "desk_not_running" => "Your Hide Bot seat closed; the thread's next turn can ask",
+        "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Run hide thread list for the threads there are",
         "item_not_found" => "Run hide thread read <n> without --before",
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
@@ -277,6 +316,52 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
                 line(&item["line"])
             );
         }
+        Some("letter") => {
+            let _ = writeln!(
+                text,
+                "\nletter ({}) from {} to Hide Bot: {}",
+                line(&item["letter_kind"]),
+                line(&item["name"]),
+                line(&item["line"])
+            );
+        }
+        Some("answered") => {
+            let _ = writeln!(
+                text,
+                "\nHide Bot answered {}: {}",
+                line(&item["name"]),
+                line(&item["sent"])
+            );
+        }
+        Some("ask") => {
+            let about = item["session"]["name"]
+                .as_str()
+                .map_or_else(String::new, |_| {
+                    format!(" about {}", line(&item["session"]["name"]))
+                });
+            let _ = writeln!(
+                text,
+                "\nHide Bot asks the operator{about}: {}",
+                line(&item["question"])
+            );
+            let options: Vec<String> = item["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(line)
+                .collect();
+            if !options.is_empty() {
+                let _ = writeln!(text, "options: {}", options.join(" | "));
+            }
+            match item["answer"]["text"].as_str() {
+                Some(_) => {
+                    let _ = writeln!(text, "answered: {}", line(&item["answer"]["text"]));
+                }
+                None => {
+                    let _ = writeln!(text, "waiting for the operator");
+                }
+            }
+        }
         Some("job") => {
             let card = cards.iter().find(|card| card["id"] == item["job_id"]);
             // An open session says what its agent does; any other its state.
@@ -346,8 +431,36 @@ mod tests {
             parse(args(&["list"]).iter()).unwrap().command,
             DeskThreadCommand::List { limit: None }
         );
+        assert_eq!(
+            parse(
+                args(&[
+                    "ask",
+                    "머지할까요?",
+                    "--option",
+                    "네",
+                    "--option",
+                    "아니요",
+                    "--pane",
+                    "w1:p4"
+                ])
+                .iter()
+            )
+            .unwrap()
+            .command,
+            DeskThreadCommand::Ask {
+                question: "머지할까요?".into(),
+                options: vec!["네".into(), "아니요".into()],
+                pane: Some("w1:p4".into()),
+            }
+        );
         for wrong in [
-            &["read", "0"][..],
+            &["ask"][..],
+            &["ask", "a", "b"],
+            &["ask", "a", "--pane", "w1:p1", "--pane", "w1:p2"],
+            &["ask", " "],
+            &["ask", "a", "--option", "--x"],
+            &["read", "12", "--option", "x"],
+            &["read", "0"],
             &["read", "#"],
             &["read", "x12"],
             &["read", "12", "--limit", "3"],

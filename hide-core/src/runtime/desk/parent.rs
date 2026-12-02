@@ -337,9 +337,8 @@ impl Runtime {
         });
         letter
             || parent.asks.get(&line.number).is_some_and(|asks| {
-                asks.iter().any(|ask| {
-                    !ask.human && told.is_none_or(|told| !told.asks.contains(&ask.key))
-                })
+                asks.iter()
+                    .any(|ask| !ask.human && told.is_none_or(|told| !told.asks.contains(&ask.key)))
             })
     }
 
@@ -387,7 +386,11 @@ impl Runtime {
         if let Some(ask) = asks.iter().find(|ask| ask.human) {
             return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
         }
-        let letters = parent.letters.get(&number).map(Vec::as_slice).unwrap_or(&[]);
+        let letters = parent
+            .letters
+            .get(&number)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         if !self.desk_thread_can_move(line) {
             if let Some(ask) = asks.first() {
                 return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
@@ -567,10 +570,9 @@ impl Runtime {
         if letters.is_empty() {
             return;
         }
-        let Ok((client, authority, actor)) = self.hide_delivery(&format!(
-            "{}:{number}",
-            crate::delivery::HIDE_THREAD_ROLE
-        )) else {
+        let Ok((client, authority, actor)) =
+            self.hide_delivery(&format!("{}:{number}", crate::delivery::HIDE_THREAD_ROLE))
+        else {
             return;
         };
         let prepared = crate::delivery::worker::Prepared::new(
@@ -713,7 +715,7 @@ fn session_ask(row: &SidebarAgentSnapshot) -> Option<SessionAsk> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
     use std::sync::mpsc::Receiver;
 
@@ -725,27 +727,27 @@ mod tests {
     use super::*;
     use crate::coordination::started::tests::{Child, pane_on, register, spawn};
     use crate::delivery::ledger::Ledger;
-    use crate::desk::thread_store::ThreadStopped;
     use crate::desk::AdapterId;
+    use crate::desk::thread_store::ThreadStopped;
     use crate::model::{DeskThreadAskKind, DeskThreadState};
 
     const NODE: &str = "test-node";
-    const CHILD_PANE: &str = "w1:p2";
+    pub(in crate::runtime::desk) const CHILD_PANE: &str = "w1:p2";
 
     /// Thread 1 posted and answered, resting in seat 0; a ledger where it
     /// started one session under itself (`child-fix` in `w1:p2`).
-    struct Bot {
-        runtime: Runtime,
+    pub(in crate::runtime::desk) struct Bot {
+        pub(in crate::runtime::desk) runtime: Runtime,
         received: Receiver<Order>,
         ledger: Ledger,
         thread: Actor,
         child: Actor,
         /// The grant thread 1's process in seat 0 acts under.
-        grant: u64,
+        pub(in crate::runtime::desk) grant: u64,
     }
 
     impl Bot {
-        fn new(root: &std::path::Path) -> Self {
+        pub(in crate::runtime::desk) fn new(root: &std::path::Path) -> Self {
             let (mut runtime, received) = runtime(root);
             event(&mut runtime, "desk_select", json!({"agent": "claude"}));
             assert!(say(&mut runtime, json!({"text": "fix it"})));
@@ -801,6 +803,7 @@ mod tests {
         /// The ledger as the core installs it.
         fn install(&mut self) {
             let ledger = Arc::new(self.ledger.clone());
+            self.runtime.hide_started = crate::coordination::started::hide_started(&ledger);
             self.runtime.delivery_ledger = Ok(Arc::clone(&ledger));
             self.runtime.desk_note_letters(&ledger);
         }
@@ -845,7 +848,7 @@ mod tests {
         }
 
         /// The texts sent to seats since the last read, each with its tag.
-        fn sends(&self) -> Vec<(u64, String)> {
+        pub(in crate::runtime::desk) fn sends(&self) -> Vec<(u64, String)> {
             self.received
                 .try_iter()
                 .filter_map(|order| match order {
@@ -855,15 +858,12 @@ mod tests {
                 .collect()
         }
 
-        fn state(&self) -> DeskThreadState {
+        pub(in crate::runtime::desk) fn state(&self) -> DeskThreadState {
             let line = self.runtime.desk.threads.line(1).expect("thread 1");
-            super::super::threads::desk_thread_state(
-                line,
-                &self.runtime.desk_thread_facts_of(1),
-            )
+            super::super::threads::desk_thread_state(line, &self.runtime.desk_thread_facts_of(1))
         }
 
-        fn asks(&self) -> Vec<DeskThreadAskKind> {
+        pub(in crate::runtime::desk) fn asks(&self) -> Vec<DeskThreadAskKind> {
             self.runtime
                 .snapshot
                 .desk_threads
@@ -872,7 +872,7 @@ mod tests {
                 .unwrap_or_default()
         }
 
-        fn items(&self) -> Vec<DeskItem> {
+        pub(in crate::runtime::desk) fn items(&self) -> Vec<DeskItem> {
             self.runtime
                 .desk
                 .threads
@@ -882,7 +882,7 @@ mod tests {
         }
     }
 
-    fn ended(runtime: &mut Runtime, seat: usize, tag: u64) {
+    pub(in crate::runtime::desk) fn ended(runtime: &mut Runtime, seat: usize, tag: u64) {
         runtime.desk_report(Report::Seat(
             seat,
             SeatReport::TurnEnded {
@@ -912,7 +912,8 @@ mod tests {
         assert_eq!(sends.len(), 1, "the letter woke the thread: {sends:?}");
         let (tag, text) = &sends[0];
         assert!(
-            text.contains(&format!("Hide letter {id} from child-fix")) && text.contains("which branch?"),
+            text.contains(&format!("Hide letter {id} from child-fix"))
+                && text.contains("which branch?"),
             "{text}"
         );
         assert!(bot.items().iter().any(|item| matches!(
@@ -937,7 +938,11 @@ mod tests {
         assert!(bot.sends().is_empty());
         assert_eq!(bot.state(), DeskThreadState::Done);
 
-        assert!(send(&mut bot.runtime, Some(1), json!({"text": "how is it going?"})));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "how is it going?"})
+        ));
         let sends = bot.sends();
         assert_eq!(sends.len(), 1);
         assert!(sends[0].1.contains("half done") && sends[0].1.ends_with("how is it going?"));
@@ -952,15 +957,25 @@ mod tests {
         let mut bot = Bot::new(root.path());
         assert!(send(&mut bot.runtime, Some(1), json!({"text": "status?"})));
         let (tag, _) = bot.sends().pop().expect("the reply went");
-        assert!(send(&mut bot.runtime, Some(1), json!({"text": "and then deploy"})));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "and then deploy"})
+        ));
         bot.letter("block", "tests need a login");
-        assert!(bot.sends().is_empty(), "the running turn is not interrupted");
+        assert!(
+            bot.sends().is_empty(),
+            "the running turn is not interrupted"
+        );
 
         ended(&mut bot.runtime, 0, tag);
         let sends = bot.sends();
         assert_eq!(sends.len(), 1, "one turn reads both: {sends:?}");
         let text = &sends[0].1;
-        assert!(text.contains("tests need a login") && text.ends_with("and then deploy"), "{text}");
+        assert!(
+            text.contains("tests need a login") && text.ends_with("and then deploy"),
+            "{text}"
+        );
     }
 
     /// B19 (Conductor's addition 4): a letter that comes while its thread
@@ -976,7 +991,10 @@ mod tests {
         bot.letter("request", "merge now?");
         assert!(bot.sends().is_empty());
         assert_eq!(bot.state(), DeskThreadState::Waiting);
-        assert!(bot.asks().is_empty(), "nothing reaches the operator while it waits");
+        assert!(
+            bot.asks().is_empty(),
+            "nothing reaches the operator while it waits"
+        );
 
         ended(&mut bot.runtime, 0, other);
         let sends = bot.sends();
@@ -995,9 +1013,9 @@ mod tests {
         let sends = bot.sends();
         assert_eq!(sends.len(), 1, "{sends:?}");
         assert!(
-            sends[0]
-                .1
-                .contains(&format!("is blocked at a prompt: read it with `hide pane read {CHILD_PANE}`")),
+            sends[0].1.contains(&format!(
+                "is blocked at a prompt: read it with `hide pane read {CHILD_PANE}`"
+            )),
             "{}",
             sends[0].1
         );
@@ -1041,12 +1059,17 @@ mod tests {
             &mut bot.ledger,
             &bot.thread,
             None,
-            &Command::Confirm { ids: vec![id.clone()] },
+            &Command::Confirm {
+                ids: vec![id.clone()],
+            },
             20,
         )
         .unwrap();
         bot.install();
-        assert!(matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { .. }]));
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { .. }]
+        ));
 
         crate::delivery::mailbox::apply(
             &mut bot.ledger,
@@ -1076,7 +1099,10 @@ mod tests {
         }
         bot.row(asking);
         assert!(bot.sends().is_empty());
-        assert!(matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { .. }]));
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { .. }]
+        ));
     }
 
     /// B17: a sign-in its session waits on is the operator's: the thread's
@@ -1122,15 +1148,41 @@ mod tests {
         };
         let child_id = bot.ledger.agents.last().unwrap().id.clone();
         let child = bot.child.clone();
-        spawn(&mut bot.ledger, &child, &child_id, true, None, "deeper", at("w1:p3")).unwrap();
+        spawn(
+            &mut bot.ledger,
+            &child,
+            &child_id,
+            true,
+            None,
+            "deeper",
+            at("w1:p3"),
+        )
+        .unwrap();
         let origin = bot.ledger.agents[0].id.clone();
         let thread = bot.thread.clone();
-        spawn(&mut bot.ledger, &thread, &origin, false, None, "mission", at("w1:p4")).unwrap();
+        spawn(
+            &mut bot.ledger,
+            &thread,
+            &origin,
+            false,
+            None,
+            "mission",
+            at("w1:p4"),
+        )
+        .unwrap();
         let conductor_id = bot.ledger.agents.last().unwrap().id.clone();
         let mut conductor = pane_on(NODE, "w1:p4", "session");
         conductor.name = "child-mission".into();
-        spawn(&mut bot.ledger, &conductor, &conductor_id, true, None, "worker", at("w1:p5")).unwrap();
-        bot.runtime.hide_started = crate::coordination::started::hide_started(&bot.ledger);
+        spawn(
+            &mut bot.ledger,
+            &conductor,
+            &conductor_id,
+            true,
+            None,
+            "worker",
+            at("w1:p5"),
+        )
+        .unwrap();
         bot.install();
 
         assert!(!bot.send_refused(CHILD_PANE), "its session");
@@ -1142,7 +1194,10 @@ mod tests {
         let mut mission = crate::missions::tests::mission();
         mission.conductor.agent_id = Some(child_id);
         bot.runtime.missions.book.missions.push(mission);
-        assert!(bot.send_refused(CHILD_PANE), "a session that conducts is the operator's");
+        assert!(
+            bot.send_refused(CHILD_PANE),
+            "a session that conducts is the operator's"
+        );
         assert!(bot.send_refused("w1:p3"));
     }
 
@@ -1175,7 +1230,10 @@ mod tests {
         asking(&mut below);
         bot.runtime.snapshot.navigator.agents = vec![session.clone(), below.clone()];
         bot.runtime.desk_note_session_asks();
-        assert!(bot.sends().is_empty(), "its parent session answers it first");
+        assert!(
+            bot.sends().is_empty(),
+            "its parent session answers it first"
+        );
         assert!(bot.asks().is_empty());
 
         session.raised = vec![crate::agent_state::escalation::RaisedAsk {
@@ -1197,6 +1255,10 @@ mod tests {
         }];
         bot.runtime.snapshot.navigator.agents = vec![session, below];
         bot.runtime.desk_note_session_asks();
-        assert_eq!(bot.sends().len(), 1, "raised to the root, it is the thread's");
+        assert_eq!(
+            bot.sends().len(),
+            1,
+            "raised to the root, it is the thread's"
+        );
     }
 }

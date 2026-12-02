@@ -8148,6 +8148,7 @@
             ],
             "refusals": [
                 "pane_required",
+                "desk_pane_not_own",
                 "nothing_to_send",
                 "text_empty",
                 "text_invalid",
@@ -12383,6 +12384,50 @@
             "answers": [],
             "arguments": [
                 {
+                    "name": "question",
+                    "value": {
+                        "type": "body"
+                    }
+                }
+            ],
+            "command": "thread ask",
+            "options": [
+                {
+                    "name": "--option",
+                    "repeats_at_most": 6,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--pane",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_ask_not_bot",
+                "desk_ask_waiting",
+                "desk_pane_not_own"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
                     "name": "card",
                     "value": {
                         "type": "card"
@@ -12666,7 +12711,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:aac7e50dc106eb0e02728694be789e7b470c1f91e215746c89cd0a1d75d6dd57",
+    "digest": "sha256:5ea41b13bed71b8244f898cc967c0f42f4b36b4f8a3ff0d0254cb6255eb9f5eb",
     "envelopes": {
         "access": {
             "answer": "value",

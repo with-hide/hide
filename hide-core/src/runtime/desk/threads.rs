@@ -469,6 +469,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.line_since_ms.is_some()
         || line.queued > 0
         || line.stopped.is_some()
+        || line.ask.is_some()
 }
 
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
@@ -486,7 +487,7 @@ pub(super) fn thread_mark(state: DeskThreadState) -> crate::agent_state::RowMark
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// stopped, working, done.
 pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
-    if facts.approval || facts.spawned_asking || facts.calls || line.asks() {
+    if facts.approval || facts.spawned_asking || facts.calls || line.asks() || line.ask.is_some() {
         DeskThreadState::Asking
     } else if facts.turn {
         DeskThreadState::Thinking
@@ -918,6 +919,19 @@ impl Runtime {
     /// read it.
     fn desk_thread_ask(&self, line: &ThreadLine, facts: &Facts) -> Option<DeskThreadAsk> {
         let title = thread_title(line);
+        // Its agent's own question first: it stays until answered, and a
+        // card or a session's ask under it is the bot's to take up (B18).
+        if let Some(ask) = &line.ask {
+            return Some(DeskThreadAsk {
+                id: ask_id(line.number, ask.item),
+                thread: line.number,
+                title,
+                since_unix_ms: ask.at_ms,
+                ask: DeskThreadAskKind::Bot {
+                    line: ask.line.clone(),
+                },
+            });
+        }
         if facts.approval {
             let seat = self.desk.seats.of(line.number)?;
             let approval = self.desk.seats.get(seat)?.approvals.first()?;
@@ -1167,10 +1181,17 @@ impl Runtime {
         // What its sessions owe it is read with the operator's message, or
         // alone (`parent.rs`), unless the message is a command of the
         // agent's own, which goes as it is, or nothing holds the line.
-        let command = at.is_some_and(|at| {
-            hide_desk::commands::kind(agent, self.agent_commands_of(agent), &body.queued[at].text)
-                == hide_desk::commands::Kind::Command
-        });
+        // An answer to its agent's question goes with the question it
+        // answers (`ask.rs`), never as a command.
+        let answer = at.and_then(|at| self.desk_answer_words(number, &body.queued[at]));
+        let command = answer.is_none()
+            && at.is_some_and(|at| {
+                hide_desk::commands::kind(
+                    agent,
+                    self.agent_commands_of(agent),
+                    &body.queued[at].text,
+                ) == hide_desk::commands::Kind::Command
+            });
         let moves = self.desk_thread_can_move(line);
         let fold = (moves && !command)
             .then(|| self.desk_fold(number))
@@ -1187,13 +1208,14 @@ impl Runtime {
             let Some(message) = message else {
                 return false;
             };
-            self.desk_start_turn(seat, number, agent, Some(message), None, Vec::new());
+            self.desk_start_turn(seat, number, agent, Some(message), answer, Vec::new());
             return true;
         };
         self.desk_fold_told(number, &fold);
-        let sent = match &message {
-            Some(message) => format!("{}\n{}", fold.text, message.text),
-            None => fold.text.trim_end().to_owned(),
+        let sent = match (&message, answer) {
+            (_, Some(answer)) => format!("{}\n{answer}", fold.text),
+            (Some(message), None) => format!("{}\n{}", fold.text, message.text),
+            (None, None) => fold.text.trim_end().to_owned(),
         };
         self.desk_start_turn(seat, number, agent, message, Some(sent), fold.letters);
         true
@@ -1342,6 +1364,7 @@ mod tests {
             once: 0,
             paused: false,
             stopped: None,
+            ask: None,
         }
     }
 

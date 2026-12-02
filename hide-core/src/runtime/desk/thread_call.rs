@@ -139,7 +139,7 @@ impl Runtime {
     }
 
     /// What follows a change a call made: what goes next, and the room.
-    fn desk_changed(&mut self) {
+    pub(super) fn desk_changed(&mut self) {
         self.desk_dispatch();
         self.save_desk();
         self.compose_desk();
@@ -268,7 +268,7 @@ impl Runtime {
     pub(crate) fn desk_thread_command_target(command: &DeskThreadCommand) -> Option<u64> {
         match command {
             DeskThreadCommand::Read { thread, .. } => Some(*thread),
-            DeskThreadCommand::List { .. } => None,
+            DeskThreadCommand::List { .. } | DeskThreadCommand::Ask { .. } => None,
         }
     }
 
@@ -308,6 +308,8 @@ impl Runtime {
                 };
                 serde_json::to_value(self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?)
             }
+            // A change, run by `Core::desk_thread_ask` with its caller.
+            DeskThreadCommand::Ask { .. } => return Err("invalid_request".into()),
         };
         value.map_err(|error| format!("desk_thread_encode: {error}"))
     }
@@ -541,7 +543,7 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::Path;
     use std::sync::mpsc::Receiver;
 
@@ -558,7 +560,7 @@ mod tests {
 
     /// A Desk on Claude whose store lives under `root`, read as a start
     /// reads it, so a second call is the next start of the same folder.
-    fn started(root: &Path) -> (Runtime, Receiver<Order>) {
+    pub(in crate::runtime::desk) fn started(root: &Path) -> (Runtime, Receiver<Order>) {
         let (mut runtime, received) = super::super::tests::runtime(root);
         let state = root.join("state");
         let desk = DeskStore::new(layout::desk_store(&state));
@@ -581,13 +583,16 @@ mod tests {
     }
 
     /// A call as a window writes it.
-    fn call(runtime: &mut Runtime, call: Value) -> Result<Value, String> {
+    pub(in crate::runtime::desk) fn call(
+        runtime: &mut Runtime,
+        call: Value,
+    ) -> Result<Value, String> {
         runtime
             .desk_thread_call(serde_json::from_value(call).expect("a call"))
             .map(|(value, _)| value)
     }
 
-    fn rows(runtime: &Runtime) -> Vec<Value> {
+    pub(in crate::runtime::desk) fn rows(runtime: &Runtime) -> Vec<Value> {
         let section = runtime.snapshot.desk_threads.as_deref().expect("threads");
         serde_json::to_value(&section.rows)
             .unwrap()
