@@ -27,12 +27,21 @@ import { SentFiles } from "./desk-chat";
  * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
  * else the session its reply started, else the letter it handed.
  */
+/**
+ * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`), read over the preview's
+ * first 200 characters so a line of marks alone (a code fence's opening) gives way to the words after it; a reply of
+ * marks alone and no words shows its first line as written, the only thing it has to show.
+ */
+function firstWords(text: string): string {
+  return markdownPlainText(text).split("\n")[0] || text.split("\n").find((line) => line.trim())?.trim() || text;
+}
+
 function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>, t: ReturnType<typeof useInterfaceTranslation>["t"]): { text: string; summary: boolean } | null {
   const preview = row.preview;
   if (!preview) return null;
   switch (preview.kind) {
     case "text":
-      return row.summary !== null ? { text: row.summary, summary: true } : { text: markdownPlainText(preview.text) || preview.text, summary: false };
+      return row.summary !== null ? { text: row.summary, summary: true } : { text: firstWords(preview.text), summary: false };
     case "job": {
       const title = jobs[preview.job_id]?.title;
       return title ? { text: title, summary: false } : null;

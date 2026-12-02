@@ -258,6 +258,9 @@ describe("Hide Bot's room", () => {
     await render(desk(), undefined, thread([answered], { row: { preview: { kind: "text", text: "## **Tests** pass in `web`" } } }));
     expect(line().getAttribute("data-desk-thread-preview")).toBe("line");
     expect(line().textContent).toBe("Tests pass in web");
+    // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
+    await show(desk(), thread([answered], { row: { preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
+    expect(line().textContent).toBe("let x = 1;");
     expect(line().firstElementChild?.getAttribute("title")).toBe("Claude Code");
     // A done thread shows no state, and the sessions count it does not have is left out.
     expect(row().querySelector("[data-desk-thread-state]")).toBeNull();

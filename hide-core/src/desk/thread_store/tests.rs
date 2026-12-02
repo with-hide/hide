@@ -436,3 +436,53 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
 }
+
+#[test]
+fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+    let mut conversation = Conversation::default();
+    conversation.items = vec![
+        user(1, "show me", 1),
+        reply(2, "\n```rust\nlet x = 1;\n```\nThat binds x.", Vec::new()),
+    ];
+    line.summarize(&ThreadBody {
+        number: 1,
+        head: ThreadHead {
+            item: 1,
+            text: "show me".into(),
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            at_ms: 1,
+        },
+        conversation,
+        queued: Vec::new(),
+    });
+    assert_eq!(
+        line.preview,
+        Some(ThreadPreview::Text {
+            text: "```rust\nlet x = 1;\n```\nThat binds x.".into()
+        })
+    );
+    let long = "가".repeat(PREVIEW_CHARS + 10);
+    line.summarize(&ThreadBody {
+        number: 1,
+        head: ThreadHead {
+            item: 1,
+            text: "show me".into(),
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            at_ms: 1,
+        },
+        conversation: Conversation {
+            items: vec![user(1, "show me", 1), reply(2, &long, Vec::new())],
+            ..Conversation::default()
+        },
+        queued: Vec::new(),
+    });
+    assert_eq!(
+        line.preview,
+        Some(ThreadPreview::Text {
+            text: "가".repeat(PREVIEW_CHARS)
+        })
+    );
+}

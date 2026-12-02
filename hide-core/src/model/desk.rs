@@ -1368,8 +1368,10 @@ impl DeskThreadOpener {
     }
 }
 
-/// What a thread's row shows under its post (B7): the last reply's first
-/// line, or for a reply with no words its session card or handed letter.
+/// What a thread's row shows under its post (B7): the last reply's words
+/// from their first line, at most 200 characters, whose first line with
+/// words once Markdown marks are dropped the row draws; or for a reply with
+/// no words its session card or handed letter.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadPreview {

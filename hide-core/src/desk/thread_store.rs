@@ -315,16 +315,19 @@ impl ThreadLine {
     }
 }
 
-/// The preview of `reply`: its first line with words, else the first
-/// session it started or letter it handed, which its lines name among
+/// The preview of `reply`: its words from the first line that has any, at
+/// most `PREVIEW_CHARS`, so a screen that drops Markdown marks still finds
+/// words past a line of marks alone (a code fence's opening line); else the
+/// first session it started or letter it handed, which its lines name among
 /// `items` (they came while it ran, so before it).
 fn preview(reply: &DeskItem, items: &[DeskItem]) -> Option<ThreadPreview> {
     let DeskItem::Reply { text, lines, .. } = reply else {
         return None;
     };
-    if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+    let words = text.trim();
+    if !words.is_empty() {
         return Some(ThreadPreview::Text {
-            text: line.chars().take(PREVIEW_CHARS).collect(),
+            text: words.chars().take(PREVIEW_CHARS).collect(),
         });
     }
     let named: Vec<u64> = lines

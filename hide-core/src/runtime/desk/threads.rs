@@ -840,7 +840,9 @@ impl Runtime {
                     title: thread_title(line),
                     result: line.summary().map(str::to_owned).or_else(|| {
                         line.preview.as_ref().map(|preview| match preview {
-                            DeskThreadPreview::Text { text } => text.clone(),
+                            DeskThreadPreview::Text { text } => {
+                            text.lines().next().unwrap_or_default().to_owned()
+                        }
                             DeskThreadPreview::Job { .. } => "started a session".to_owned(),
                             DeskThreadPreview::Handed { name, line } => format!("{name}: {line}"),
                         })
