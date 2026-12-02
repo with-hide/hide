@@ -5,7 +5,7 @@
 // the core's own machine, where Desk runs and its pages load, and a folder
 // no checkout can be.
 
-import { isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
 import { catalogWorkspaces, checkoutAtRoot, checkoutPlaces, localDeviceId, type DeskOutput, type DeskViewSnapshot, type DetailItem, type SnapshotRest } from "./snapshot";
 import type { ViewWorkspace } from "./viewLayout";
 
@@ -65,7 +65,13 @@ export type DeskOpenSend =
  * session's View seen; a file is named by its checkout; a pull request is
  * its card, in the project that lists it.
  */
-export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOpen, listed: (output: DeskOutput) => boolean, options: { preview?: boolean; beside?: boolean } = {}): DeskOpenSend {
+/**
+ * How a file opens on Desk's desk: `preview` in the area's italic tab, `beside` in the area to the right, and `source`
+ * an HTML file as its source, where a caller chose that as the Workspace's does (the Explorer's Open source, ⌘P).
+ */
+export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: boolean };
+
+export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOpen, listed: (output: DeskOutput) => boolean, options: DeskOpenOptions = {}): DeskOpenSend {
   if (open.kind === "card") return { send: { kind: "card", card: open.card }, focus: { card: open.card } };
   if (open.kind === "file") return fileSend(rest, open.device_id, open.root, open.path, options);
   const output = open.output;
@@ -95,13 +101,13 @@ export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOp
 /**
  * A file of a checkout on Desk's desk: an HTML file as its page, as a
  * terminal's click on it opens one (Desk and a terminal give the same
- * result), placed under a display id the receipt names; any other file as
- * itself.
+ * result), placed under a display id the receipt names, unless the caller
+ * asked for its `source`; any other file as itself.
  */
-function fileSend(rest: SnapshotRest | null | undefined, device: string, root: string, path: string, options: { preview?: boolean; beside?: boolean }): DeskOpenSend {
+function fileSend(rest: SnapshotRest | null | undefined, device: string, root: string, path: string, options: DeskOpenOptions): DeskOpenSend {
   const place = checkoutAtRoot(rest ?? null, device, root);
   if (!place) return { refused: "desk file: its checkout is not registered" };
-  if (isHtmlFile(path)) return { send: { kind: "page", workspace_id: place.workspace, checkout_id: place.checkout.id, device_id: device, path }, focus: { receipt: true } };
+  if (!options.source && isHtmlFile(path)) return { send: { kind: "page", workspace_id: place.workspace, checkout_id: place.checkout.id, device_id: device, path }, focus: { receipt: true } };
   return {
     send: { kind: "file", workspace_id: place.workspace, checkout_id: place.checkout.id, device_id: device, path, preview: options.preview === true, beside: options.beside === true },
     focus: { opened: { path, kind: "file", committed: null } },

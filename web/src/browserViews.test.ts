@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addressShown, addressUrl, browserDisplays, defaultBrowserAddress, fileUrl, hostKey, isHtmlFile, outsideInInventory, outsidePageAddress, parseWorkspaceKey, placements, retainedRow, stillFits, stillWanted, withoutClosed } from "./browserViews";
+import { addressShown, addressUrl, browserDisplays, defaultBrowserAddress, fileUrl, hostKey, outsideInInventory, outsidePageAddress, parseWorkspaceKey, placements, retainedRow, stillFits, stillWanted, withoutClosed } from "./browserViews";
+import { isHtmlFile } from "./address";
 import type { ViewLayoutSnapshot } from "./snapshot";
 import { workspaceKey } from "./viewLayout";
 

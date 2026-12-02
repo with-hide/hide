@@ -100,6 +100,10 @@ describe("what Desk opens on its own desk", () => {
     const page = { kind: "page", workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", request_id: expect.stringMatching(/^follow:/) };
     expect(opens()).toEqual([page, page]);
     expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk" }), browserOpen: opens()[1]!.request_id });
+    // Its source, where the caller chose it as the Workspace's Explorer and ⌘P do.
+    sent = [];
+    actions.deskOpen(file("/repo/out/mockup.html"), { preview: true, source: true });
+    expect(opens()).toEqual([{ kind: "file", workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: true, beside: false }]);
   });
 
   it("opens nothing, and says so only in the log, for a file outside every checkout or while Desk is off", () => {

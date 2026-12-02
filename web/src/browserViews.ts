@@ -23,6 +23,7 @@ import { windowDeviceId } from "./screenMachine";
 import { type SnapshotRest, type ViewLayoutSnapshot } from "./snapshot";
 import { useShellStore } from "./store";
 import { areasOf, workspaceKey, type ViewWorkspace } from "./viewLayout";
+import { hasScheme } from "./address";
 import { isLocalNetworkHost } from "./loopbackHost";
 
 // --- pure rules ---------------------------------------------------------------
@@ -125,7 +126,7 @@ export function fileUrl(path: string): string {
 export function addressUrl(input: string): string | null {
   const text = input.trim();
   if (!text) return null;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(text) && !/^[^/:]+:\d+(?:[/?#]|$)/.test(text)) return text;
+  if (hasScheme(text)) return text;
   if (text.startsWith("/")) return fileUrl(text);
   if (/\s/.test(text)) return null;
   return `${LOOPBACK.test(text) ? "http" : "https"}://${text}`;
@@ -134,16 +135,6 @@ export function addressUrl(input: string): string | null {
 /** An address as the toolbar shows it at rest: a web address without its scheme, anything else whole. */
 export function addressShown(url: string): string {
   return url.replace(/^https?:\/\//i, "");
-}
-
-/**
- * The page state the core should record for a display, or null when it
- * already holds it: the address the page moved to, and its title once it
- * has one. `sent` is the last report still waiting for the core's echo.
- */
-/** Whether Explorer offers Open in Browser for a file. */
-export function isHtmlFile(path: string): boolean {
-  return /\.x?html?$/i.test(path);
 }
 
 /** How the host places each display: its rect, whether the page itself shows there, and the device size it lays out at. */

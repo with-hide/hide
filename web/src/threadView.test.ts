@@ -153,10 +153,19 @@ describe("an opened page", () => {
     expect(opened("C:\\site\\index.html")).toMatchObject({ label: "index.html", path: "C:\\site\\index.html", url: null });
   });
 
-  it("stays a web address when the call named a scheme other than file:, or a host and its port", () => {
+  it("stays a web address when the call named a scheme other than file:, a host and its port, or a host with no scheme", () => {
     expect(opened("https://github.com/with-hide/hide/pull/1", "v2")).toMatchObject({ id: "v2", kind: "page", label: "github.com/with-hide/hide/pull/1", path: null, url: "https://github.com/with-hide/hide/pull/1" });
     expect(opened("localhost:3000/docs")).toMatchObject({ path: null, url: "localhost:3000/docs" });
     expect(opened("about:blank")).toMatchObject({ path: null, url: "about:blank" });
+    // `hide browser open` loads these over https unless such a file is there, which the record does not say.
+    expect(opened("example.com")).toMatchObject({ kind: "page", label: "example.com", path: null, url: "example.com" });
+    expect(opened("github.com/with-hide/hide/pull/1")).toMatchObject({ path: null, url: "github.com/with-hide/hide/pull/1" });
+    expect(opened("[::1]:5173/docs")).toMatchObject({ path: null, url: "[::1]:5173/docs" });
+  });
+
+  it("reads a host whose path ends in a page file as that file, the one spelling the record cannot settle", () => {
+    // Chosen: only the call's look at its folder tells `example.com/index.html` the file from the site.
+    expect(opened("example.com/index.html")).toMatchObject({ path: "example.com/index.html", url: null });
     // A file address of another host names no file here.
     expect(opened("file://server/share/a.html")).toMatchObject({ path: null, url: "file://server/share/a.html" });
   });

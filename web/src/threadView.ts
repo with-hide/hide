@@ -6,6 +6,7 @@
 import { letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
 import { missionCounts, missionTurn } from "./missions";
 import { heldBy } from "./components/mission-hold";
+import { hasScheme, isHtmlFile } from "./address";
 import { fileAddressPath } from "./terminalLinks";
 import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadFindSection, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
 
@@ -148,17 +149,15 @@ export function hidePart(part: ThreadPart, found: { session: (name: string) => D
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
-/** A scheme before `:`, two letters or more, so a Windows drive (`C:/site`) is not one. */
-const SCHEME = /^[a-z][a-z0-9+.-]+:/iu;
-/** A host and its port with no scheme (`localhost:3000`), which `hide browser open` loads as a web address. */
-const HOST_PORT = /^[^/\\:\s]+:\d+(?:[/?#]|$)/u;
+/** A path from a root, a folder, home or a drive, which `hide browser open` never reads as a host. */
+const PATH_START = /^(?:[/\\.~]|[a-z]:[/\\])/iu;
 
 /**
  * An opened View as 결과물 draws it (D-65): a page or a file by its target; a
  * diff is not an output. Whether the operator saw it is not in the record, so
  * it carries no unseen dot. A page's target is what the call typed, which
- * `hide browser open` read as a web address when it names a scheme other than
- * `file:` or a host and its port, and as a file otherwise: such a page is the
+ * `hide browser open` read as written when it names its scheme, else as a
+ * file when one is there and as a host otherwise: a page of a file is the
  * file it shows, drawn and opened as a file is. `id` is the View the call's
  * answer named, else the target.
  */
@@ -172,8 +171,19 @@ function viewOutput(view: "browser" | "file" | "diff", target: string, viewId: s
   return { ...output, kind, label: file.split(/[\\/]/).filter(Boolean).at(-1) ?? file, path: file, url: null };
 }
 
-/** The file a page's typed target names, or null for a web address (or a `file:` address of another host). */
+/**
+ * The file a page's typed target names, or null for a web address (or a
+ * `file:` address of another host). The call read a target with no scheme as
+ * a file only when one was there, which the record does not keep, so such a
+ * target is a file only where it can name nothing else: a path from a root, a
+ * folder, home or a drive, or a page file (`out/mockup.html`); `example.com`
+ * and `github.com/o/r/pull/1` stay the addresses they were. A host whose path
+ * ends in a page file (`example.com/index.html`) reads as that file: only the
+ * call's own look at its folder could tell the two apart, and a page file is
+ * what an agent opens by far the most.
+ */
 function fileOfPage(target: string): string | null {
   if (/^file:/iu.test(target)) return fileAddressPath(target);
-  return HOST_PORT.test(target) || SCHEME.test(target) ? null : target;
+  if (hasScheme(target)) return null;
+  return PATH_START.test(target) || isHtmlFile(target) ? target : null;
 }

@@ -23,7 +23,7 @@
 import { requestFileBytesWithTotal, type FileSource } from "./fileBytes";
 import { IMAGE_BYTES } from "./imageFile";
 import { drawPreview } from "./previewDraw";
-import { isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
 import { useShellStore } from "./store";
 import { isVideoPath } from "./viewers/video";
 

@@ -269,6 +269,12 @@ test("the session's Explorer opens a file on Desk's desk as its checkout's own d
       await retry.click();
       await expect(page.locator("[data-desk-tab-panel] [data-editor-body] .cm-content")).toContainText("unlocked");
     }
+
+    // An HTML row opens as its page on Desk's desk, as the Workspace's Explorer opens it (mission-123 conv-marks).
+    fs.writeFileSync(path.join(path.dirname(file), "mockup.html"), "<title>목업</title>");
+    await page.locator('[data-desk-tab-panel] [data-explorer-row$="/mockup.html"]').dblclick();
+    await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toHaveAttribute("data-tab-kind", "browser");
+    await withControl(desk.daemon, (control) => control.until((rest) => rest.browser_views?.some((view) => view.path === "hide:desk" && view.url?.endsWith("/mockup.html")) || undefined, "the file's page on Desk's desk"));
   } finally {
     desk.daemon.stop();
     desk.engine.stop();

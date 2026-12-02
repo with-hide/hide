@@ -210,11 +210,10 @@ const SCHEMED = /^[a-z][a-z0-9+.-]*:\/\//iu;
  * another machine's checkout.
  */
 export function outputNamed(listed: readonly DeskOutput[], output: DeskOutput, place: { device: string; checkout: string; folder: string } | null, node: string, viewId: string | null = null): DeskOutput {
-  const views = listed.map(pageAsFile);
   const made = viewId !== null
-    ? views.find((one) => one.id === viewId)
-    : views.find((one) => one.id === output.id || (output.url !== null && SCHEMED.test(output.url) && one.url === output.url) || (output.path !== null && namesView(one, output.path)));
-  if (made) return made;
+    ? listed.find((one) => one.id === viewId)
+    : listed.find((one) => one.id === output.id || (output.url !== null && SCHEMED.test(output.url) && one.url === output.url) || (output.path !== null && namesView(pageAsFile(one), output.path)));
+  if (made) return pageAsFile(made);
   if (!place || output.path === null || output.device_id !== null) return output;
   const path = absolutePathRoot(place.folder) ? underFolder(place.folder, output.path) : output.path;
   if (place.device !== node) return { ...output, path, device_id: place.device, checkout: place.checkout };

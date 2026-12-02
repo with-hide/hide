@@ -17,6 +17,9 @@ import { finishNative } from "./native-teardown";
 const TITLE = "대화 목업";
 const PAGE = `<!doctype html><meta charset="utf-8"><title>${TITLE}</title><h1>선택지 A</h1><p>점이 글자 가운데에</p>`;
 const ADDRESS = "https://example.com/report";
+// A page's title reaches its tab only after the host started a native page, loaded the file and reported the title back
+// through the core: a page load and two hops, not a render, so it gets more than an assertion's default 5 s.
+const PAGE_LOADED = { timeout: 20_000 };
 
 /** One finished turn of the fixture's Claude session whose shell calls ran `hide browser open`, each with the answer it printed. */
 function appendOpens(fixture: FixtureRoot, sessionId: string, opens: { target: string; answer: string }[]): void {
@@ -96,12 +99,13 @@ test("a page opened by a file path is that file's tile in the conversation, open
     // Once it closed, the press opens the file as a page, as a terminal's click on the path does.
     const closed = await hide("view", "close", viewId);
     expect(closed.status, closed.out).toBe(0);
-    if (!(await cover.isVisible())) await page.locator(`[data-pane-conversation-toggle="${paneId}"]`).click();
     await withControl(daemon, (control) => control.until((rest) => pages(rest).length === 0 || undefined, "the page View closed"));
+    // Focus mode ends with its View; the pane keeps its conversation in front.
+    await expect(cover).toBeVisible();
     await fileTile.locator("[data-desk-tile-open]").click();
     const reopened = await withControl(daemon, (control) => control.until((rest) => pages(rest)[0], "the file opened again as a page"));
     expect(reopened).not.toBe(viewId);
-    await expect(page.locator(`[data-view-tab-bar] [data-display="${reopened}"]`)).toContainText(TITLE, { timeout: 20_000 });
+    await expect(page.locator(`[data-view-tab-bar] [data-display="${reopened}"]`)).toContainText(TITLE, PAGE_LOADED);
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-reopened", facts);
 
@@ -121,7 +125,7 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await deskTile.locator("[data-desk-tile-open]").click();
     const fromTile = await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk"));
     const deskTab = page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]');
-    await expect(deskTab).toContainText(TITLE, { timeout: 20_000 });
+    await expect(deskTab).toContainText(TITLE, PAGE_LOADED);
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-desk", facts);
 
@@ -131,7 +135,7 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await withControl(daemon, (control) => control.until((rest) => !deskPages(rest).includes(fromTile) || undefined, "the Desk page closed"));
     await panel.locator('[data-desk-file-chip="project"]', { hasText: "mockup.html" }).click();
     await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk again"));
-    await expect(deskTab).toContainText(TITLE, { timeout: 20_000 });
+    await expect(deskTab).toContainText(TITLE, PAGE_LOADED);
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-desk-words", facts);
   } catch (error) {

@@ -23,7 +23,7 @@ import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-
 import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
-import { deskViewOf, DESK_SCREEN } from "./deskDesk";
+import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -553,8 +553,11 @@ function useDeskPartActions(actions: Actions, room: RoomActions, scope: Explorer
       openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => openPullRequest(actions, pull.url, `#${pull.number}`),
       followRelation: (_source: string, target: string) => actions.openDeskSession(target),
       openAgent: (pane: string) => actions.openDeskSession(pane),
-      openFile: (path: string, preview: boolean) => openExplorerFile(actions, scope, path, { preview }),
-      openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true }),
+      // The Explorer chooses an HTML file's page or its source as the Workspace's does: a row or Open in browser is
+      // the page, Open source or a file it just made the source.
+      openFile: (path: string, preview: boolean) => openExplorerFile(actions, scope, path, { preview, source: true }),
+      openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
+      openInBrowser: (path: string) => openExplorerFile(actions, scope, path, {}),
     };
     return desk;
   }, [actions, room, scope]);
@@ -581,7 +584,7 @@ function openAnswerFile(actions: Actions, file: FoundAnswerPath) {
 }
 
 /** A file Desk's Explorer opened: on Desk's desk, under the session's checkout it lists (B37, B38). */
-function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: string, options: { preview?: boolean; beside?: boolean }) {
+function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: string, options: DeskOpenOptions) {
   if (!scope) return useShellStore.getState().noteDiagnostic("desk explorer: no session checkout");
   actions.deskOpen({ kind: "file", device_id: scope.device, root: scope.checkout.path, path }, options);
 }
