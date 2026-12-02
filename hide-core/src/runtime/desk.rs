@@ -865,8 +865,12 @@ impl Runtime {
         };
         let id = body.conversation.next_id();
         body.head.item = id;
-        let count = u32::try_from(files.len()).unwrap_or(u32::MAX);
         let named = crate::desk::named_text(text, &mentions);
+        let line = ThreadLine {
+            model: selection.model,
+            effort: selection.effort,
+            ..ThreadLine::new(at_ms, Some(agent), &named, &files)
+        };
         body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),
@@ -875,11 +879,6 @@ impl Runtime {
             attachments: files,
             once: false,
         });
-        let line = ThreadLine {
-            model: selection.model,
-            effort: selection.effort,
-            ..ThreadLine::new(at_ms, Some(agent), &named, count)
-        };
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();
         Ok(thread)
@@ -1226,7 +1225,8 @@ impl Runtime {
     /// one, and the agent receives the files' paths before what is sent
     /// (`sent`, else the message's words), each in double quotes, one space
     /// apart: a prompt, not a shell line, so a path reads as the system
-    /// spells it. A new turn takes the thread's question verdict away.
+    /// spells it. A new turn ends the thread's question; its last reply's
+    /// summary stays.
     fn desk_start_turn(
         &mut self,
         seat: usize,
@@ -1286,7 +1286,11 @@ impl Runtime {
             });
             id
         });
-        line.verdict = None;
+        // The reply's summary stays on the row while the new turn runs; only
+        // its question ends (D-11, D-30).
+        if let Some(verdict) = &mut line.verdict {
+            verdict.question = false;
+        }
         line.line_since_ms = None;
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
@@ -1956,27 +1960,32 @@ impl Runtime {
         Some((analyzer, self.output_language(), asks))
     }
 
-    /// Hide AI's read of reply `reply` in thread `thread`: a question puts
-    /// the thread asking until its next turn (D-11), and on Needs You until
-    /// the operator reads it (D-29). A read that comes after the thread
-    /// moved on, or with Hide Bot off, is dropped.
-    fn desk_verdict(&mut self, thread: u64, reply: u64, line: Option<String>) -> bool {
+    /// Hide AI's read of reply `reply` in thread `thread`: its line is the
+    /// reply's summary on the thread's row while the reply is the last
+    /// (D-30), and a question puts the thread asking until its next turn
+    /// (D-11) and on Needs You until the operator reads it (D-29). A read
+    /// that comes after a newer reply, or with Hide Bot off, is dropped; one
+    /// that comes while a turn runs or a reply of the operator's waits keeps
+    /// its line but asks nothing, since the operator already answered.
+    fn desk_verdict(
+        &mut self,
+        thread: u64,
+        reply: u64,
+        read: Option<crate::labels::DeskReplyRead>,
+    ) -> bool {
+        let Some(read) = read.filter(|_| self.desk.stored.settings.enabled) else {
+            return false;
+        };
         let running = self
             .desk
             .seats
             .iter()
             .any(|(_, seat)| seat.turn.as_ref().is_some_and(|turn| turn.thread == thread));
-        let Some(question) = line.filter(|_| self.desk.stored.settings.enabled && !running) else {
-            return false;
-        };
         let Some(held) = self
             .desk
             .threads
             .line_mut(thread)
-            // A reply the operator already queued answers the question, so
-            // a late verdict never puts the thread back on Needs You
-            // (review round 2, O4).
-            .filter(|held| held.last_reply == Some(reply) && held.queued == 0)
+            .filter(|held| held.last_reply == Some(reply))
         else {
             crate::diagnostic!(json!({
                 "component": "desk",
@@ -1985,10 +1994,18 @@ impl Runtime {
             }));
             return false;
         };
-        held.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+        // A reply the operator already queued answers the question, so a
+        // late verdict never puts the thread back on Needs You (review
+        // round 2, O4).
+        let verdict = crate::desk::thread_store::ThreadVerdict {
             reply,
-            line: question,
-        });
+            line: read.line,
+            question: read.question && !running && held.queued == 0,
+        };
+        if held.verdict.as_ref() == Some(&verdict) {
+            return false;
+        }
+        held.verdict = Some(verdict);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -2091,8 +2108,8 @@ impl Runtime {
             Report::Verdict {
                 thread,
                 reply,
-                line,
-            } => return self.desk_verdict(thread, reply, line),
+                read,
+            } => return self.desk_verdict(thread, reply, read),
             Report::Unread { adapter, why } => {
                 if self.desk.unread.get(&adapter) == Some(&why) {
                     return false;
@@ -2970,7 +2987,7 @@ impl Runtime {
     /// A new empty thread on Claude, the newest.
     pub(in crate::runtime) fn test_new_thread(&mut self) -> u64 {
         self.desk.threads.create(
-            ThreadLine::new(0, Some(AdapterId::CLAUDE), "test", 0),
+            ThreadLine::new(0, Some(AdapterId::CLAUDE), "test", &[]),
             ThreadBody {
                 number: 0,
                 head: ThreadHead {
@@ -3392,17 +3409,26 @@ mod tests {
     /// D-92: `에이전트대로` makes each request a card of the agent's own
     /// options as it names them, but a line of `hide` commands, which Hide
     /// allows once itself; the choice holds from the next request.
-    /// D-11, D-29, B53: a reply Hide AI reads as a question puts its
-    /// thread asking and on Needs You; reading it takes the line away but
-    /// not the asking, the thread's next turn ends both, and a read that
-    /// comes after the thread moved on is dropped.
-    #[test]
-    fn a_reply_read_as_a_question_asks_until_its_next_turn_and_is_on_needs_you_until_read() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut runtime, received, tag) = talking(root.path());
+    /// Hide AI's read of a reply, as the analyzer hands it back.
+    fn read_as(line: &str, question: bool) -> Option<crate::labels::DeskReplyRead> {
+        Some(crate::labels::DeskReplyRead {
+            line: line.into(),
+            question,
+        })
+    }
+
+    /// The newest thread's row as the section has it now.
+    fn newest_row(runtime: &mut Runtime) -> crate::model::DeskThreadRow {
+        runtime.snapshot_delta_payload(0);
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        section.rows.last().unwrap().clone()
+    }
+
+    /// Thread and reply of a turn that answered `text` and ended.
+    fn answered(runtime: &mut Runtime, tag: u64, text: &str) -> (u64, u64) {
         runtime.test_seat_report(SeatReport::Text {
             tag,
-            text: "A와 B 중 어느 쪽으로 할까요?".into(),
+            text: text.into(),
         });
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
@@ -3416,6 +3442,19 @@ mod tests {
             .unwrap()
             .last_reply
             .unwrap();
+        (thread, reply)
+    }
+
+    /// D-11, D-29, D-30, B53: a reply Hide AI reads as a question puts its
+    /// thread asking and on Needs You with its line as the row's summary;
+    /// reading it takes the line away but not the asking, the thread's next
+    /// turn ends the asking and keeps the summary, and the same read coming
+    /// again then changes nothing.
+    #[test]
+    fn a_reply_read_as_a_question_asks_until_its_next_turn_and_is_on_needs_you_until_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let (thread, reply) = answered(&mut runtime, tag, "A와 B 중 어느 쪽으로 할까요?");
         let asks: Vec<_> = runtime
             .desk
             .verdicts
@@ -3443,10 +3482,11 @@ mod tests {
         assert!(runtime.desk.verdicts.is_empty());
 
         let read = |runtime: &mut Runtime| {
-            runtime.snapshot_delta_payload(0);
+            let row = newest_row(runtime);
             let section = runtime.snapshot.desk_threads.as_deref().unwrap();
             (
-                section.rows.last().unwrap().state,
+                row.state,
+                row.summary,
                 section
                     .asks
                     .iter()
@@ -3455,15 +3495,17 @@ mod tests {
                 runtime.snapshot.navigator.agent_scope.desk_asks.clone(),
             )
         };
+        let summary = Some("A와 B 중 고르기".to_owned());
         assert!(runtime.desk_report(Report::Verdict {
             thread,
             reply,
-            line: Some("A와 B 중 고르기".into()),
+            read: read_as("A와 B 중 고르기", true),
         }));
         assert_eq!(
             read(&mut runtime),
             (
                 crate::model::DeskThreadState::Asking,
+                summary.clone(),
                 vec![format!("desk:{thread}:{reply}")],
                 vec![thread]
             )
@@ -3475,20 +3517,124 @@ mod tests {
         ));
         assert_eq!(
             read(&mut runtime),
-            (crate::model::DeskThreadState::Asking, vec![], vec![])
+            (
+                crate::model::DeskThreadState::Asking,
+                summary.clone(),
+                vec![],
+                vec![]
+            )
         );
 
         assert!(send(&mut runtime, Some(thread), json!({"text": "A로"})));
         sent(&received);
         assert_eq!(
             read(&mut runtime),
-            (crate::model::DeskThreadState::Thinking, vec![], vec![])
+            (
+                crate::model::DeskThreadState::Thinking,
+                summary.clone(),
+                vec![],
+                vec![]
+            )
         );
         assert!(!runtime.desk_report(Report::Verdict {
             thread,
             reply,
-            line: Some("A와 B 중 고르기".into()),
+            read: read_as("A와 B 중 고르기", true),
         }));
+        assert_eq!(
+            read(&mut runtime),
+            (
+                crate::model::DeskThreadState::Thinking,
+                summary,
+                vec![],
+                vec![]
+            )
+        );
+    }
+
+    /// D-30: a reply that does not ask keeps Hide AI's line as its row's
+    /// summary and asks nothing; the read moves the row's `rev`, so every
+    /// window reads the thread again. A newer reply shows its own first line
+    /// until its read lands, and a read of the older reply then is dropped.
+    #[test]
+    fn every_reply_end_keeps_its_line_as_the_rows_summary_and_only_a_question_asks() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let (thread, reply) = answered(
+            &mut runtime,
+            tag,
+            "**테스트** 셋을 다 돌렸어요.\n모두 통과.",
+        );
+        let before = newest_row(&mut runtime);
+        assert_eq!(before.summary, None);
+        assert!(runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: read_as("테스트 3개 모두 통과", false),
+        }));
+        let row = newest_row(&mut runtime);
+        assert_eq!(row.summary.as_deref(), Some("테스트 3개 모두 통과"));
+        assert_eq!(row.state, crate::model::DeskThreadState::Done);
+        assert_ne!(row.rev, before.rev, "a read moves the row");
+        assert!(
+            runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .unwrap()
+                .asks
+                .is_empty()
+        );
+        assert!(runtime.snapshot.navigator.agent_scope.desk_asks.is_empty());
+
+        assert!(send(&mut runtime, Some(thread), json!({"text": "하나 더"})));
+        let next = sent(&received);
+        let (_, newer) = answered(&mut runtime, next.tag, "하나 더 돌렸어요");
+        let row = newest_row(&mut runtime);
+        assert_eq!(row.summary, None, "a newer reply shows its own first line");
+        assert_eq!(
+            row.preview,
+            Some(crate::model::DeskThreadPreview::Text {
+                text: "하나 더 돌렸어요".into()
+            })
+        );
+        assert!(!runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: read_as("테스트 3개 모두 통과", false),
+        }));
+        assert!(runtime.desk_report(Report::Verdict {
+            thread,
+            reply: newer,
+            read: read_as("하나 더 통과", false),
+        }));
+        assert_eq!(
+            newest_row(&mut runtime).summary.as_deref(),
+            Some("하나 더 통과")
+        );
+    }
+
+    /// D-30: with Hide AI off or failing the read brings nothing, so the row
+    /// keeps the reply's first line and asks nothing.
+    #[test]
+    fn a_failed_read_leaves_no_summary_and_the_first_line_shows() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, tag) = talking(root.path());
+        let (thread, reply) = answered(&mut runtime, tag, "어느 쪽으로 할까요?");
+        assert!(!runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: None,
+        }));
+        let row = newest_row(&mut runtime);
+        assert_eq!(row.summary, None);
+        assert_eq!(row.state, crate::model::DeskThreadState::Done);
+        assert_eq!(
+            row.preview,
+            Some(crate::model::DeskThreadPreview::Text {
+                text: "어느 쪽으로 할까요?".into()
+            })
+        );
     }
 
     /// D-29, B37, B54: a card that waits puts its thread on this machine's

@@ -965,7 +965,7 @@ mod tests {
         let number = runtime
             .desk
             .threads
-            .create(ThreadLine::new(0, Some(AdapterId::CLAUDE), "글", 0), body);
+            .create(ThreadLine::new(0, Some(AdapterId::CLAUDE), "글", &[]), body);
         runtime.desk.threads.line_mut(number).unwrap().last_reply = Some(2);
         number
     }
@@ -994,11 +994,12 @@ mod tests {
         assert!(section.unread);
     }
 
-    /// Review round 2, O4 (D-11): a verdict that comes after the operator
-    /// answered the question with a reply waiting for the seat is dropped,
-    /// and the thread waits rather than asks.
+    /// Review round 2, O4 (D-11, D-30): a verdict that comes after the
+    /// operator answered the question with a reply waiting for the seat asks
+    /// nothing, and the thread waits rather than asks; its line is still the
+    /// reply's summary.
     #[test]
-    fn a_verdict_after_a_reply_waits_for_the_seat_is_dropped() {
+    fn a_verdict_after_a_reply_waits_for_the_seat_asks_nothing() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
@@ -1017,12 +1018,20 @@ mod tests {
         sent(&received);
         call(&mut runtime, json!({"send": {"thread": 1, "text": "A로"}})).unwrap();
 
-        assert!(!runtime.desk_report(Report::Verdict {
+        assert!(runtime.desk_report(Report::Verdict {
             thread: 1,
             reply,
-            line: Some("A와 B 중 고르기".into()),
+            read: Some(crate::labels::DeskReplyRead {
+                line: "A와 B 중 고르기".into(),
+                question: true,
+            }),
         }));
-        assert_eq!(page(&mut runtime, 1)["row"]["state"], "waiting");
+        let row = &page(&mut runtime, 1)["row"];
+        assert_eq!(row["state"], "waiting");
+        assert_eq!(
+            row["summary"], "A와 B 중 고르기",
+            "the line stays the reply's summary"
+        );
     }
 
     /// Review O1: a thread whose file is gone (the process ended between

@@ -455,7 +455,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// stopped, working, done.
 pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
-    if facts.approval || facts.spawned_asking || line.verdict.is_some() {
+    if facts.approval || facts.spawned_asking || line.asks() {
         DeskThreadState::Asking
     } else if facts.turn {
         DeskThreadState::Thinking
@@ -667,7 +667,9 @@ impl Runtime {
             text: line.text.clone(),
             text_cut: line.text_cut,
             files: line.files,
+            attachments: line.attachments.clone(),
             preview: line.preview.clone(),
+            summary: line.summary().map(str::to_owned),
             replies: line.replies,
             sessions: u32::try_from(line.spawned.len())
                 .unwrap_or(u32::MAX)
@@ -871,7 +873,7 @@ impl Runtime {
                 },
             });
         }
-        let verdict = line.verdict.as_ref()?;
+        let verdict = line.verdict.as_ref().filter(|_| line.asks())?;
         if line.seen >= verdict.reply {
             return None;
         }
@@ -1216,6 +1218,7 @@ mod tests {
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),
             text_cut: false,
             files: 0,
+            attachments: Vec::new(),
             preview: None,
             replies: 0,
             spawned: Vec::new(),
@@ -1279,6 +1282,7 @@ mod tests {
         thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
             reply: 3,
             line: "어느 쪽으로 할까요?".into(),
+            question: true,
         });
         assert_eq!(desk_thread_state(&thread, &turn), DeskThreadState::Asking);
 
@@ -1318,6 +1322,7 @@ mod tests {
         thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
             reply: 3,
             line: "물음".into(),
+            question: true,
         });
         assert!(!has_work(&thread, &quiet), "a question alone keeps no body");
         for facts in [

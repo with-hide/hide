@@ -44,6 +44,9 @@ pub(crate) const MAX_SPAWNED: usize = 64;
 pub(crate) const LINE_TEXT_BYTES: usize = 400;
 /// The first line of the last reply a line keeps as its preview (B7).
 pub(crate) const PREVIEW_CHARS: usize = 200;
+/// The first post's files a line keeps for its row (D-31): the row draws
+/// these and counts the rest from `files`.
+pub(crate) const ROW_ATTACHMENTS: usize = 3;
 /// The title of the thread `desk.json`'s one conversation becomes (D-17).
 pub(crate) const EARLIER_TITLE: &str = "이전 대화";
 
@@ -58,12 +61,22 @@ pub(crate) struct ThreadSpawned {
     pub session: Option<NamedSession>,
 }
 
-/// Hide AI's read that the thread's last reply ended on a question (D-11,
-/// D-29): the reply it is about and its one line.
+/// Hide AI's read of the thread's last reply (D-11, D-29, D-30): the reply
+/// it is about, its one line, which the row shows as the reply's summary,
+/// and whether the reply ends on a question for the operator. A question
+/// lasts until the thread's next turn starts; the line stays the reply's
+/// summary until a newer reply. A file written before the line was kept for
+/// every reply held only questions, so a verdict without `question` is one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadVerdict {
     pub reply: u64,
     pub line: String,
+    #[serde(default = "asked")]
+    pub question: bool,
+}
+
+fn asked() -> bool {
+    true
 }
 
 /// Why a thread stopped, until `다시 시작` or its next turn (D-11).
@@ -104,6 +117,9 @@ pub(crate) struct ThreadLine {
     pub text_cut: bool,
     #[serde(default)]
     pub files: u32,
+    /// The first post's first [`ROW_ATTACHMENTS`] files, for its row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<DeskAttachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<ThreadPreview>,
     /// The operator's messages after the first and Hide Bot's replies.
@@ -138,8 +154,14 @@ pub(crate) struct ThreadLine {
 
 impl ThreadLine {
     /// A thread's line as it is posted: its first post cut at
-    /// [`LINE_TEXT_BYTES`] on a character, and nothing else yet.
-    pub(crate) fn new(at_ms: u64, agent: Option<AdapterId>, text: &str, files: u32) -> Self {
+    /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
+    /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
+    pub(crate) fn new(
+        at_ms: u64,
+        agent: Option<AdapterId>,
+        text: &str,
+        files: &[DeskAttachment],
+    ) -> Self {
         let mut end = text.len().min(LINE_TEXT_BYTES);
         while !text.is_char_boundary(end) {
             end -= 1;
@@ -155,7 +177,8 @@ impl ThreadLine {
             session: None,
             text: text[..end].to_owned(),
             text_cut: end < text.len(),
-            files,
+            files: u32::try_from(files.len()).unwrap_or(u32::MAX),
+            attachments: files.iter().take(ROW_ATTACHMENTS).cloned().collect(),
             preview: None,
             replies: 0,
             spawned: Vec::new(),
@@ -260,6 +283,25 @@ impl ThreadLine {
 
     pub(crate) fn unread(&self) -> bool {
         self.last_reply.is_some_and(|reply| reply > self.seen)
+    }
+
+    /// Whether Hide AI read the last reply as a question still open: the
+    /// thread asks until its next turn starts (D-11).
+    pub(crate) fn asks(&self) -> bool {
+        self.verdict
+            .as_ref()
+            .is_some_and(|verdict| verdict.question)
+    }
+
+    /// Hide AI's one line about the reply the preview shows (D-30): only
+    /// while that reply is the last one and has words, so a newer reply
+    /// with no verdict yet shows its own first line.
+    pub(crate) fn summary(&self) -> Option<&str> {
+        let verdict = self.verdict.as_ref()?;
+        (Some(verdict.reply) == self.last_reply
+            && matches!(self.preview, Some(ThreadPreview::Text { .. }))
+            && !verdict.line.trim().is_empty())
+        .then_some(verdict.line.as_str())
     }
 }
 
@@ -753,7 +795,7 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         }),
         spawned: keep_spawned(spawned),
         paused: stored.queued_paused,
-        ..ThreadLine::new(at_ms, agent, EARLIER_TITLE, 0)
+        ..ThreadLine::new(at_ms, agent, EARLIER_TITLE, &[])
     };
     line.summarize(&body);
     line.seen = line.last_reply.unwrap_or(0);

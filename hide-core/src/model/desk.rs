@@ -1396,7 +1396,14 @@ pub struct DeskThreadRow {
     pub text_cut: bool,
     /// The files its first post carried.
     pub files: u32,
+    /// The first of them, at most three, which the row draws (D-31); the
+    /// rest are counted from `files`.
+    pub attachments: Vec<DeskAttachment>,
     pub preview: Option<DeskThreadPreview>,
+    /// Hide AI's one line about the reply `preview` shows (D-30); none
+    /// before its read lands, with Hide AI off or failing, and for a reply
+    /// with no words.
+    pub summary: Option<String>,
     /// The operator's messages after the first and Hide Bot's replies.
     pub replies: u32,
     /// The sessions it started, the cancelled left out.
