@@ -126,6 +126,19 @@ pub(super) fn tab_id(workspace_id: &str, tab_number: usize) -> String {
     format!("{workspace_id}:t{}", encode_public_number(tab_number))
 }
 
+/// The terminal the own engine runs in pane `pane`: the pane's own id. A
+/// pane holds one terminal until a restore starts it again under the same
+/// id, and an id is never given twice within its counter, since the
+/// counters are saved with the session and a restored engine counts past
+/// every id it holds (`Topology::count_past`). So a View's opener names the
+/// pane it ran in, which the core asks of a pane it holds nothing else for
+/// (`Runtime::look_scope_of_pane`). Two limits: a terminal of an engine
+/// before this one (Herdr's) is another id, and an engine whose saved
+/// counters were lost could give an id again.
+pub(crate) fn terminal_of_pane(pane: &str) -> String {
+    pane.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

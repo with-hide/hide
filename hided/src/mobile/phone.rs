@@ -1652,9 +1652,9 @@ fn operator_action(kind: &str) -> bool {
 /// A new word here is a wire change an older bundle would show as failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ScopeAnswer {
-    /// The request carries more than a pane and a View id, names no pane or
-    /// one this computer lists no Views of for a phone, or comes from a phone
-    /// no longer let in.
+    /// The request carries more than a pane and a View id, names no pane of
+    /// this computer, a pane under another device than its own or one whose
+    /// agent a tool keeps, or comes from a phone no longer let in.
     Refused,
     /// The core could not list the pane's Views now.
     Unavailable,
@@ -1696,9 +1696,11 @@ struct LookRefusal {
 /// leave a View open on the desktop, and the phone may still read it
 /// (mission-123). What the phone may read is decided in `look_target`: a View
 /// the core lists now as opened by that pane's agent (`Core::agent_looks`),
-/// on a phone still let in. A View the pane never opened and a closed View
-/// are closed there; a pane the core knows no session for, or one whose agent
-/// a tool keeps, is refused.
+/// on a phone still let in. A View that is not open for that pane is closed
+/// there, a pane that never opened one included: the core keeps no id of a
+/// View that closed, and a phone names only panes and Views it was shown. A
+/// pane under another device's name, one whose agent a tool keeps and an id
+/// that names no pane are refused.
 fn look_scope(message: &Value) -> Result<(AgentKey, looks::Request<'_>), LookRefusal> {
     let request = looks::request(message).map_err(|error| match error {
         looks::Malformed::Beyond(field) => LookRefusal {

@@ -1495,8 +1495,8 @@ async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
 
 /// PRD mobile-companion-ui B27, D-16: a phone names a View by its id and
 /// nothing else. A request that carries a path, a root or a checkout is
-/// refused, and so is one for a pane the core knows no session for; neither
-/// sends content. The reasons
+/// refused, and a View a pane has not open is closed; neither sends
+/// content. The reasons
 /// `scope.refused` records for each are decided in `phone.rs` (`look_scope`,
 /// `look_target`), where a unit test holds them: this process has no log
 /// file of its own to read them from.
@@ -1532,13 +1532,10 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
         let answer = look_result(&mut socket, request_id).await;
         assert_eq!(answer["state"], "refused", "{answer}");
     }
-    // A pane the core knows no session for is refused, not called closed:
-    // nothing says which Views were that pane's.
+    // A pane the engine ran no View from has none open: a View it names is
+    // closed (a phone names only panes and Views it was shown).
     send_phone(&mut socket, ask("agent-1", json!({}))).await;
-    assert_eq!(
-        look_result(&mut socket, "agent-1").await["state"],
-        "refused"
-    );
+    assert_eq!(look_result(&mut socket, "agent-1").await["state"], "closed");
     // Opening that pane's detail is refused as gone, and the phone is told
     // the Views the pane has open, so its list and a read agree.
     send_phone(

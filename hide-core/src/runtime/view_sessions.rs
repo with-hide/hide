@@ -60,15 +60,18 @@ impl Runtime {
         })
     }
 
-    /// The session `phone_looks` reads the Views of for `pane_id`: the pane's
-    /// own while the catalog lists the pane, else the one its agent
-    /// registered with, for a pane that closed under a View still open (an
-    /// automation's cleanup, an agent that was ended). The pane id only finds
-    /// the registration, the newest naming it: the Views are matched by the
-    /// terminal and session that recorded, so an older agent of a reused id
-    /// lists nothing (B40). `None` when neither says: a pane listed with no
-    /// terminal, or one no registration names. The ledger not read yet is an
-    /// error, which a later ask can get past.
+    /// The session `phone_looks` reads the Views of for `pane_id`, asked in
+    /// this order: the pane's own while the catalog lists it; else the one
+    /// the newest agent registration naming it recorded (its terminal and
+    /// session), for a pane that closed under a View still open, whose
+    /// terminal a move may have kept from another id; else the terminal the
+    /// own engine ran there (`engine::own::terminal_of_pane`), with no
+    /// session, for an agent that never registered, asleep or with its pane
+    /// closed by the engine. A pane nothing opened a View from lists none,
+    /// which is true because a phone names only panes and Views it was shown.
+    /// `None` for a pane the catalog lists with no terminal, and for an id
+    /// that names no pane of this core. The ledger not read yet is an error,
+    /// which a later ask can get past.
     fn look_scope_of_pane(&self, pane_id: &str) -> Result<Option<SessionScope>, String> {
         if self.pane_listed(pane_id) {
             return Ok(self.session_scope_of_pane(pane_id));
@@ -81,7 +84,7 @@ impl Runtime {
         // Compared as the record spells it (`AgentRecord::pane_on`'s
         // address), so a pass of an open detail builds no id per record.
         let ledger = self.delivery_state()?;
-        Ok(ledger
+        let registered = ledger
             .agents
             .iter()
             .rev()
@@ -92,7 +95,12 @@ impl Runtime {
                     terminal_id: record.terminal_id.clone()?,
                     session: record.actor.session.clone(),
                 })
-            }))
+            });
+        Ok(Some(registered.unwrap_or_else(|| SessionScope {
+            device_id: device.to_owned(),
+            terminal_id: crate::engine::own::terminal_of_pane(pane),
+            session: None,
+        })))
     }
 
     /// The sessions whose Views a close of `pane_ids` takes with it once it
