@@ -5487,9 +5487,12 @@ fn apply_boundary(boundary: &Boundary, event: &mut Value) -> Option<Value> {
         "clone_repository" => clone_admit(boundary, event, &kind),
         "file_list" => explorer_listing(boundary, event, &kind),
         "file_open" | "reveal_path" => explorer_open(boundary, event, &kind),
-        // A file Desk's desk opens is checked as an open is.
+        // A file Desk's desk opens, as itself or as its page, is checked as an open is.
         "desk_view_open"
-            if event.pointer("/payload/kind").and_then(Value::as_str) == Some("file") =>
+            if matches!(
+                event.pointer("/payload/kind").and_then(Value::as_str),
+                Some("file" | "page")
+            ) =>
         {
             explorer_open(boundary, event, &kind)
         }
