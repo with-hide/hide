@@ -215,8 +215,8 @@ export function RailTileView({ tile, selected, counts, connected, note = null, n
         {number !== null ? <Keycap number={number} className="right-auto left-xxs" /> : null}
         {connected ? (
           tile.link ? (
-            <span aria-hidden="true" data-rail-link={tile.link} className={cn("absolute -right-xs -bottom-xs flex size-(--size-rail-badge) items-center justify-center rounded-xs bg-card text-foreground", CUTOUT)}>
-              <DeviceLinkGlyph link={tile.link} className="size-(--size-rail-mark) stroke-3" />
+            <span aria-hidden="true" data-rail-link={tile.link} className={cn("absolute -right-xs -bottom-xs flex size-(--size-rail-link) items-center justify-center rounded-xs bg-border text-subtle-foreground", CUTOUT)}>
+              <DeviceLinkGlyph link={tile.link} className="size-(--size-rail-link-glyph)" />
             </span>
           ) : null
         ) : (
