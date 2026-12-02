@@ -797,7 +797,7 @@ it("rests each automation's last run looked at after it came to 내 차례 in �
   await act(async () => fold().querySelector<HTMLButtonElement>("button")!.click());
   const drawn = [...fold().querySelectorAll("[data-task-row], [data-automation-rest]")].map((element) => element.getAttribute("data-task-row") ?? `run:${element.getAttribute("data-automation-rest")}#${element.getAttribute("data-automation-look-run")}`);
   expect(drawn).toEqual(["run:brief#2", "rest", "run:migrate#1"]);
-  expect(fold().querySelector('[data-automation-rest="brief"] [data-mark-automation]')?.getAttribute("data-mark-automation")).toBe("repeat");
+  expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-mark]')?.getAttribute("data-automation-mark")).toBe("repeat");
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).toContain("자동화");
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).not.toContain("한 번");
   await act(async () => fold().querySelector<HTMLButtonElement>('[data-automation-rest="brief"] [data-automation-look-open]')!.click());

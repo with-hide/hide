@@ -332,7 +332,7 @@ it("lists a once automation by its date, a done one last, and the one whose run 
   try {
     await serve({ type: "automations", items: [ended, automation("daily"), waiting], zone: ZONE, looks: ["migration"] });
     const look = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-look="migration"]')!;
-    expect(look.querySelector('[data-mark-automation="once"]')).not.toBeNull();
+    expect(look.querySelector('[data-automation-mark="once"]')).not.toBeNull();
     const line = look.querySelector('[data-automation-look-line="ok"]')!;
     expect(line.textContent).toBe("Automation · once · Done · 4m");
     expect(line.querySelector("svg.text-success")).not.toBeNull();
