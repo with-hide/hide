@@ -311,7 +311,7 @@ enum Command {
     /// The Views a pane's agent has open, for a phone's 볼 것 tab.
     AgentLooks {
         pane_id: String,
-        reply: Sender<hide_core::LookViews>,
+        reply: Sender<Result<Option<hide_core::LookViews>, String>>,
     },
     /// The account a pane's agent runs in, for a phone's conversation.
     PaneAccount {
@@ -1570,7 +1570,7 @@ impl CoreHandle {
     }
 
     /// The Views the agent in `pane_id` has open; see `Core::agent_looks`.
-    pub fn agent_looks(&self, pane_id: &str) -> Result<hide_core::LookViews, String> {
+    pub fn agent_looks(&self, pane_id: &str) -> Result<Option<hide_core::LookViews>, String> {
         let (reply, rx) = mpsc::channel();
         self.commands
             .send(Command::AgentLooks {
@@ -1579,7 +1579,7 @@ impl CoreHandle {
             })
             .map_err(|_| "core owner thread is gone".to_owned())?;
         rx.recv()
-            .map_err(|_| "core owner thread dropped the looks reply".to_owned())
+            .map_err(|_| "core owner thread dropped the looks reply".to_owned())?
     }
 
     /// The account the agent in this machine's pane `pane_id` runs in;

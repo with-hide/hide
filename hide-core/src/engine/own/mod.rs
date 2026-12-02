@@ -49,6 +49,7 @@ mod attempt;
 mod creation;
 pub(crate) mod herdr_session;
 mod ids;
+pub(crate) use ids::terminal_of_pane;
 pub(crate) mod layout;
 mod prompt_file;
 mod restore;
@@ -2304,7 +2305,7 @@ impl<'g> Engine for OwnEngine<'g> {
         self.check()?;
         // One terminal per pane until a restore starts a pane again.
         self.known(pane)?;
-        Ok(pane.to_owned())
+        Ok(terminal_of_pane(pane))
     }
 
     fn pane_token(&self, _wait: Wait, pane: &str, token: &str) -> Answer<Option<String>> {

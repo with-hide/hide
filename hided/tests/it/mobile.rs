@@ -1347,6 +1347,155 @@ async fn only_a_desktop_window_turns_agent_notifications_on() {
     running.stop();
 }
 
+/// mission-123: a View an agent opened reads on the phone after its pane
+/// closed, for as long as the desktop has the View open. The state a daemon
+/// finds on disk then is seeded: the project, the View with its opener, and
+/// the opener's registration; no pane runs. What the pane has not open now is
+/// closed, and the phone's list is what it may read.
+#[tokio::test]
+async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    seed_project(dir.path());
+    let state = dir.path().join("state");
+    hide_platform::fs::private::restrict_to_owner(&state).unwrap();
+    let private = |name: &str, content: Value| {
+        let mut file = hide_platform::fs::private::create_new_file(&state.join(name)).unwrap();
+        std::io::Write::write_all(&mut file, content.to_string().as_bytes()).unwrap();
+    };
+    let node = hide_platform::host::machine_id().unwrap();
+    let work = hide_platform::fs::identity::canonical(dir.path().join("work")).unwrap();
+    std::fs::write(work.join("metrics.html"), "<h1>Usage metrics</h1>\n").unwrap();
+    // The digest of the native session below, as every registration keeps it.
+    let digest = "78b61bd4cb4a536692684f0b0151f2017c9fd027bd5be6f38ec278960ad90bd1";
+    let opener = json!({
+        "device_id": node, "terminal_id": "term-run", "session": digest,
+        "provider": "claude", "name": "run",
+    });
+    private(
+        "workspace-views.json",
+        json!({"schema_version": 6, "workspaces": [{
+            "device_id": node, "path": work.to_string_lossy(),
+            "shelf": {
+                "root": {"area": {"id": "a1", "active": "d2", "displays": [{
+                    "id": "d2", "path": work.join("metrics.html").to_string_lossy(), "kind": "file",
+                    "opener": opener, "openers": [opener],
+                }]}},
+                "active_area": "a1", "next_id": 3,
+            },
+        }]}),
+    );
+    let ledger = hide_core::delivery::ledger::Ledger {
+        next_id: 2,
+        agents: vec![hide_core::coordination::AgentRecord {
+            id: "agent-1".into(),
+            name: None,
+            machine: node.clone(),
+            host_scope: node.clone(),
+            native_machine: node.clone(),
+            session: "native-run".into(),
+            instance: "w1:p7".into(),
+            terminal_id: Some("term-run".into()),
+            pane: "w1:p7".into(),
+            parent: None,
+            origin: None,
+            project: None,
+            actor: hide_core::delivery::Actor {
+                pane_id: "w1:p7".into(),
+                name: "w1:p7".into(),
+                kind: "claude".into(),
+                device_id: node.clone(),
+                session: Some(digest.into()),
+            },
+            ended: true,
+            forked: false,
+            successor: None,
+        }],
+        ..Default::default()
+    };
+    private(
+        "delivery-ledger.json",
+        serde_json::to_value(&ledger).unwrap(),
+    );
+    let fake = FakeTailscale::new(dir.path());
+    fake.ready();
+    let running = hided::start_daemon(env(dir.path(), &fake.bin))
+        .await
+        .unwrap();
+    let mut shell = renderer(&running).await;
+    let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let pane = |message: Value| {
+        let mut message = message;
+        message["device_id"] = json!(node);
+        message["pane_id"] = json!("w1:p7");
+        message
+    };
+    send_phone(&mut socket, pane(json!({"type": "open"}))).await;
+    let looks = loop {
+        let frame = next_frame(&mut socket).await.expect("the pane's Views");
+        if frame["type"] == "looks" {
+            break frame;
+        }
+    };
+    assert_eq!(looks["views"][0]["id"], "d2", "{looks}");
+    send_phone(
+        &mut socket,
+        pane(json!({"type": "look_open", "request_id": "read-1", "view_id": "d2"})),
+    )
+    .await;
+    let head = loop {
+        let frame = next_frame(&mut socket).await.expect("the View's content");
+        if frame["request_id"] == "read-1" {
+            break frame;
+        }
+    };
+    assert_eq!(
+        (&head["type"], &head["mode"]),
+        (&json!("look_head"), &json!("html")),
+        "{head}"
+    );
+    send_phone(
+        &mut socket,
+        pane(json!({"type": "look_open", "request_id": "read-2", "view_id": "d9"})),
+    )
+    .await;
+    let closed = loop {
+        let frame = next_frame(&mut socket).await.expect("an answer");
+        if frame["request_id"] == "read-2" {
+            break frame;
+        }
+    };
+    assert_eq!(closed["state"], "closed", "{closed}");
+    // The same pane named under another device is not that pane.
+    let mut elsewhere = pane(json!({"type": "look_open", "request_id": "read-3", "view_id": "d2"}));
+    elsewhere["device_id"] = json!("mini");
+    send_phone(&mut socket, elsewhere).await;
+    let refused = loop {
+        let frame = next_frame(&mut socket).await.expect("an answer");
+        if frame["request_id"] == "read-3" {
+            break frame;
+        }
+    };
+    assert_eq!(refused["state"], "refused", "{refused}");
+    // This machine's pane spelled as a device's names no pane (no device is
+    // registered under the node's own id), so the read is refused before the
+    // core's catalog, agent row, tool gate or registrations are asked.
+    let mut alias = pane(json!({"type": "look_open", "request_id": "read-4", "view_id": "d2"}));
+    alias["pane_id"] = json!(hide_core::address::scoped_id(
+        &node,
+        hide_core::address::Kind::Pane,
+        "w1:p7"
+    ));
+    send_phone(&mut socket, alias).await;
+    let refused = loop {
+        let frame = next_frame(&mut socket).await.expect("an answer");
+        if frame["request_id"] == "read-4" {
+            break frame;
+        }
+    };
+    assert_eq!(refused["state"], "refused", "{refused}");
+    running.stop();
+}
+
 async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
     loop {
         let frame = next_frame(socket).await.expect("a look result");
@@ -1364,11 +1513,12 @@ async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
 }
 
 /// PRD mobile-companion-ui B27, D-16: a phone names a View by its id and
-/// nothing else. A request that carries a path, a root or a checkout, or
-/// names an agent Hide does not list, is answered with a refusal and sends no
-/// content. The reasons `scope.refused` records for each are decided in
-/// `phone.rs` (`look_scope`), where a unit test holds them: this process has
-/// no log file of its own to read them from.
+/// nothing else. A request that carries a path, a root or a checkout is
+/// refused, and a View a pane has not open is closed; neither sends
+/// content. The reasons
+/// `scope.refused` records for each are decided in `phone.rs` (`look_scope`,
+/// `look_target`), where a unit test holds them: this process has no log
+/// file of its own to read them from.
 #[tokio::test]
 async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
     let dir = tempfile::tempdir().unwrap();
@@ -1379,10 +1529,11 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
         .unwrap();
     let mut shell = renderer(&running).await;
     let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let node = hide_platform::host::machine_id().unwrap();
     let ask = |request_id: &str, extra: Value| {
         let mut message = json!({
             "type": "look_open", "request_id": request_id,
-            "device_id": "local", "pane_id": "w9:p9", "view_id": "view-1",
+            "device_id": node, "pane_id": "w9:p9", "view_id": "view-1",
         });
         message
             .as_object_mut()
@@ -1400,13 +1551,35 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
         let answer = look_result(&mut socket, request_id).await;
         assert_eq!(answer["state"], "refused", "{answer}");
     }
-    // An agent that is not listed is gone, with or without a View id Hide knows.
+    // A pane the engine ran no View from has none open: a View it names is
+    // closed (a phone names only panes and Views it was shown).
     send_phone(&mut socket, ask("agent-1", json!({}))).await;
-    assert_eq!(look_result(&mut socket, "agent-1").await["state"], "gone");
+    assert_eq!(look_result(&mut socket, "agent-1").await["state"], "closed");
+    // Opening that pane's detail is refused as gone, and the phone is told
+    // the Views the pane has open, so its list and a read agree.
+    send_phone(
+        &mut socket,
+        json!({"type": "open", "device_id": node, "pane_id": "w9:p9"}),
+    )
+    .await;
+    let (mut rows, mut looks) = (None, None);
+    while rows.is_none() || looks.is_none() {
+        let frame = next_frame(&mut socket).await.expect("an answer to open");
+        match frame["type"].as_str() {
+            Some("rows") => rows = Some(frame),
+            Some("looks") => looks = Some(frame),
+            _ => {}
+        }
+    }
+    assert_eq!(rows.unwrap()["state"], "gone");
+    assert_eq!(
+        looks.unwrap(),
+        json!({"type": "looks", "device_id": node, "pane_id": "w9:p9", "views": [], "omitted": 0})
+    );
     // A confirmation or a seen mark for what is not open is refused too, and nothing is read.
     send_phone(
         &mut socket,
-        json!({"type": "look_seen", "device_id": "local", "pane_id": "w9:p9", "view_id": "view-1"}),
+        json!({"type": "look_seen", "device_id": node, "pane_id": "w9:p9", "view_id": "view-1"}),
     )
     .await;
     send_phone(
