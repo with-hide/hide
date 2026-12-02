@@ -3529,7 +3529,7 @@ export type DeskItem =
    * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
    * their own words.
    */
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
   /** Desk started or queued a job; its card is `jobs`' entry `job_id`. */
   | { kind: "job"; id: number; job_id: string };
 

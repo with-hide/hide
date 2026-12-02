@@ -2,7 +2,8 @@
 // the card stands in the thread on the ask surface the approval card stands on, until the operator answers, across
 // restarts. Who asks (Hide Bot, and the session it is about, whose chip goes there), the question, the agent's choices,
 // then `세션으로 가기` and `직접 답하기` as words under them. An answer, a choice's words or the operator's own, goes to
-// the thread as their reply; the core gives the agent the question with it. Once answered the card folds to one dim line.
+// the thread as their reply; the core gives the agent the question with it. Once answered, or replaced by the agent's
+// next question, the card folds to one dim line.
 
 import { CornerDownLeftIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { useState } from "react";
@@ -31,11 +32,12 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
   const [own, setOwn] = useState<string | null>(defaultOwn ?? (item.choices.length === 0 ? "" : null));
   const [pressed, setPressed] = useState(false);
   const [sending, setSending] = useState(false);
-  if (item.answer) {
+  if (item.answer || item.replaced) {
+    const answer = item.answer;
     return (
-      <p className="flex min-w-0 items-center gap-xs text-micro text-muted-foreground" title={item.question} data-desk-item="ask" data-desk-ask-card="answered" data-desk-ask-answer={item.answer.choice === null ? "own" : String(item.answer.choice)}>
+      <p className="flex min-w-0 items-center gap-xs text-micro text-muted-foreground" title={item.question} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined}>
         <MessageCircleQuestionIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-        <span className="shrink-0">{t("desk.botAsk.answered")}</span>
+        <span className="shrink-0">{t(answer ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
         <span aria-hidden="true">·</span>
         <span className="min-w-0 truncate">{item.question}</span>
       </p>

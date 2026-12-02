@@ -916,8 +916,8 @@ pub enum DeskItem {
     },
     /// The thread's agent asks the operator (PRD Hide Bot 2 D-22, B18,
     /// B46): `hide thread ask`. It waits until the operator answers, across
-    /// restarts, and the answer goes to the agent as the thread's next
-    /// message.
+    /// restarts, or the agent asks again in its place, and the answer goes
+    /// to the agent as the thread's next message.
     Ask {
         id: u64,
         question: String,
@@ -933,6 +933,10 @@ pub enum DeskItem {
         /// none while it waits.
         #[serde(default)]
         answer: Option<DeskAskAnswer>,
+        /// A later question of the agent took its place before the operator
+        /// answered: it waits no more.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replaced: bool,
     },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },

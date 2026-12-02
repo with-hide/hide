@@ -54,6 +54,7 @@ A letter a session the thread started sent it is the conversation's letter band 
 The agent's question to the operator is its card on the ask surface, as an approval card is: `확인 · Hide Bot이 물어요` and the session's chip when it asked about one, the question, the agent's choices as `secondary` buttons, and under them `세션으로 가기` and `직접 답하기` as words; `직접 답하기` opens one line whose words go as a choice's do, and a question with no choices opens it at once (B18, B46).
 An answer, from the card or from the box, is the thread's reply: it waits its turn as any reply does, the card folds to one dim line (`답함 · <question>`) and the thread's 내 차례 line leaves, and the agent reads the question with the answer and passes it on to its session.
 A refused answer says why under the box and leaves the card to answer again.
+The thread holds one question: when its agent asks again before the operator answered, the new card takes the 내 차례 line and the earlier one folds to one dim line (`바뀜 · <question>`), since what it asked no longer stands.
 The thread's own box writes to the thread's agent, which the bar names and does not change; its model and effort can change; what is typed and attached stays with each thread while the operator moves between tabs and threads.
 A reply sent while Hide Bot writes waits over the box as a dimmed bubble with `취소`, at most eight a thread; ■ pauses them as it pauses a session's line.
 A thread whose agent is switched off, not installed or signed out is read only: its box says why in one line with a way to Settings › Agents.

@@ -18,8 +18,10 @@ const ASK_LINE_CHARS: usize = 200;
 impl Runtime {
     /// `hide thread ask`, its sizes already admitted
     /// (`DeskThreadCommand::valid`): only a Hide Bot thread's agent, in the
-    /// seat it sits in now, asks, one question at a time; a session it
-    /// names is one of its own (D-34).
+    /// seat it sits in now, asks; a session it names is one of its own
+    /// (D-34). The thread holds one question: a new one takes the place of
+    /// one still waiting, whose card says so, since the agent asks what it
+    /// needs now.
     pub(crate) fn desk_thread_ask_command(
         &mut self,
         device: &str,
@@ -58,8 +60,14 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found".into());
         };
-        if line.ask.is_some() {
-            return Err("desk_ask_waiting".into());
+        if let Some(waiting) = line.ask.take()
+            && let Some(DeskItem::Ask { replaced, .. }) = body
+                .conversation
+                .items
+                .iter_mut()
+                .find(|item| item.id() == waiting.item)
+        {
+            *replaced = true;
         }
         let at_ms = crate::links::now_ms();
         let id = body.conversation.next_id();
@@ -79,6 +87,7 @@ impl Runtime {
             session,
             at_ms,
             answer: None,
+            replaced: false,
         });
         self.desk_mark_item(thread, id);
         self.desk.threads.changed(thread);
@@ -218,11 +227,6 @@ mod tests {
             Some(CHILD_PANE),
         );
         assert_eq!(asked.map(|value| value["thread"].clone()), Ok(json!(1)));
-        assert_eq!(
-            ask_as(&mut bot.runtime, &caller, &[], None),
-            Err("desk_ask_waiting".into()),
-            "one question at a time"
-        );
         ended(&mut bot.runtime, 0, tag);
         assert_eq!(
             bot.asks(),
@@ -255,6 +259,64 @@ mod tests {
             unreachable!()
         };
         assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
+    }
+
+    /// B18: the thread holds one question, the one its agent needs now: a
+    /// new one takes the place of one still waiting, whose card waits no
+    /// more, and the answer then answers the new one.
+    #[test]
+    fn a_new_question_takes_the_place_of_one_still_waiting() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        let caller = desk_caller_id(bot.grant);
+        ask_as(&mut bot.runtime, &caller, &["Trust it"], None).unwrap();
+        let node = bot.runtime.node.as_str().to_owned();
+        bot.runtime
+            .desk_thread_ask_command(&node, &caller, "Which greeting?", &[], Some(CHILD_PANE))
+            .unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(
+            bot.asks(),
+            [DeskThreadAskKind::Bot {
+                line: "Which greeting?".into()
+            }]
+        );
+        let cards: Vec<(String, bool)> = bot
+            .items()
+            .into_iter()
+            .filter_map(|item| match item {
+                DeskItem::Ask {
+                    question, replaced, ..
+                } => Some((question, replaced)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cards,
+            [(QUESTION.into(), true), ("Which greeting?".into(), false)]
+        );
+
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "Hello"})));
+        let text = bot.sends().pop().expect("the answer went").1;
+        assert!(
+            text.contains("\"Which greeting?\"") && text.ends_with("Hello"),
+            "{text}"
+        );
+        let answered: Vec<bool> = bot
+            .items()
+            .into_iter()
+            .filter_map(|item| match item {
+                DeskItem::Ask { answer, .. } => Some(answer.is_some()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            answered,
+            [false, true],
+            "the replaced card stays unanswered"
+        );
     }
 
     /// B46: words of the operator's own answer the card as a choice does.

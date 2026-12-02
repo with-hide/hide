@@ -3360,7 +3360,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
         rest: None,
         answers: &[],
-        refusals: &["desk_ask_not_bot", "desk_ask_waiting", "desk_pane_not_own"],
+        refusals: &["desk_ask_not_bot", "desk_pane_not_own"],
     },
     spec(&["memory", "show"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "search"], WORDS, &[], &[]),

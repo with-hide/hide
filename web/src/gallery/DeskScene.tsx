@@ -683,8 +683,9 @@ function CardStates() {
         <h3 className="pt-sm text-micro text-muted-foreground">직접 답하기를 누르면 · 선택지 없이 물으면 처음부터 한 줄</h3>
         <DeskBotAskCard item={{ ...BOT_ASK, id: 92 }} onAnswer={() => Promise.resolve(true)} onSession={noop} defaultOwn="월요일 오전에 머지해 줘" />
         <DeskBotAskCard item={{ ...BOT_ASK, id: 93, choices: [], session: null, question: "배포 전에 확인할 사람이 있을까요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
-        <h3 className="pt-sm text-micro text-muted-foreground">답한 카드는 한 줄로 접힘</h3>
+        <h3 className="pt-sm text-micro text-muted-foreground">답한 카드 · 봇이 다시 물어 바뀐 카드는 한 줄로 접힘</h3>
         <DeskBotAskCard item={{ ...BOT_ASK, id: 94, answer: { choice: 0, text: "머지", at_ms: 0, message: 95 } }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 96, replaced: true, question: "이 폴더를 믿을지 세션 창에서 골라 주시겠어요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
         <h3 className="pt-sm text-micro text-muted-foreground">에이전트 바꿈 · Desk 자신의 승인 (로고 없는 유일한 ! 카드) · 답한 승인</h3>
         <DeskChat items={cardSceneItems()} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
         <h3 className="pt-sm text-micro text-muted-foreground">거절… 을 누르면 (한 줄은 Desk에게, 비우면 그냥 거절)</h3>

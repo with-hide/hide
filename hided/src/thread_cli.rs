@@ -151,9 +151,6 @@ pub fn next_action(code: &str) -> &'static str {
         "desk_ask_not_bot" => {
             "Only a Hide Bot thread's agent asks with hide thread ask; a session asks its parent with hide letter send"
         }
-        "desk_ask_waiting" => {
-            "Your question still waits for the operator; end your turn, their answer comes as your next message"
-        }
         "desk_not_running" => "Your Hide Bot seat closed; the thread's next turn can ask",
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Run hide thread list for the threads there are",

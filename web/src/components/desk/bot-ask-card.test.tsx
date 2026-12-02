@@ -62,8 +62,8 @@ it("sends a choice's words or the operator's own, and goes to the session it is 
   expect(onAnswer).toHaveBeenLastCalledWith("Wait for Monday");
 });
 
-/** A refused answer leaves the card to answer again; an answered card is one dim line with nothing to press. */
-it("can be answered again after a refusal and folds once answered", async () => {
+/** A refused answer leaves the card to answer again; an answered card, or one the agent's next question replaced, is one dim line with nothing to press. */
+it("can be answered again after a refusal and folds once answered or replaced", async () => {
   const onAnswer = vi.fn(() => Promise.resolve(false));
   const host = await render(<DeskBotAskCard item={ask} onAnswer={onAnswer} onSession={() => undefined} />);
   await act(async () => host.querySelector<HTMLButtonElement>("[data-desk-ask-choice='0']")!.click());
@@ -72,4 +72,8 @@ it("can be answered again after a refusal and folds once answered", async () => 
   const answered = await render(<DeskBotAskCard item={{ ...ask, answer: { choice: 0, text: "Merge", at_ms: 0, message: 10 } }} onAnswer={onAnswer} onSession={() => undefined} />);
   expect(answered.querySelector("[data-desk-ask-card]")?.getAttribute("data-desk-ask-card")).toBe("answered");
   expect(answered.querySelectorAll("button")).toHaveLength(0);
+
+  const replaced = await render(<DeskBotAskCard item={{ ...ask, replaced: true }} onAnswer={onAnswer} onSession={() => undefined} />);
+  expect(replaced.querySelector("[data-desk-ask-card]")?.getAttribute("data-desk-ask-card")).toBe("replaced");
+  expect(replaced.querySelectorAll("button")).toHaveLength(0);
 });
