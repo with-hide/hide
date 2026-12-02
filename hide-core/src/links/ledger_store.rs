@@ -22,6 +22,14 @@ ALTER TABLE ledger_titles ADD COLUMN hide_name TEXT;
 ALTER TABLE ledger_titles ADD COLUMN hide_over TEXT;
 ";
 
+/// Whether `hide_over` is a complete read's title (`session_names::Settled`).
+/// It came after the first stores of version 20 were made, so it is added by
+/// its column, not by the version; a name such a store holds was given over
+/// a known title.
+pub(super) const NAME_READ_SCHEMA: &str = "
+ALTER TABLE ledger_titles ADD COLUMN hide_over_read INTEGER NOT NULL DEFAULT 1;
+";
+
 pub(super) const SCHEMA: &str = "
 ALTER TABLE session_parents ADD COLUMN parent_device TEXT NOT NULL DEFAULT '';
 UPDATE session_parents SET parent_device=device;
@@ -581,34 +589,6 @@ fn cap_requests(tx: &Transaction<'_>, session: &SessionIdentity) -> Result<(), S
     Ok(())
 }
 
-/// Forgets the Hide name of `session` once the agent's manual title the
-/// ledger now holds says the agent renamed it later (`session_names`), so a
-/// re-read of the agent's old lines cannot bring that older name back.
-fn drop_superseded_name(tx: &Transaction<'_>, session: &SessionIdentity) -> Result<(), String> {
-    let held: Option<(Option<String>, Option<String>, Option<String>)> = tx
-        .query_row(
-            "SELECT manual_title,hide_name,hide_over FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3 AND hide_name IS NOT NULL",
-            params![session.device_id, session.agent, session.session_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(failed)?;
-    let Some((manual, Some(name), over)) = held else {
-        return Ok(());
-    };
-    if crate::session_names::superseded(
-        manual.as_deref(),
-        &crate::session_names::HideName { name, over },
-    ) {
-        tx.execute(
-            "UPDATE ledger_titles SET hide_name=NULL,hide_over=NULL WHERE device=?1 AND agent=?2 AND id=?3",
-            params![session.device_id, session.agent, session.session_id],
-        )
-        .map_err(failed)?;
-    }
-    Ok(())
-}
-
 impl LinkStore {
     /// Small history read on the existing writer. No task tree, raw text,
     /// path, status, question or END crosses this boundary.
@@ -1047,11 +1027,11 @@ impl LinkStore {
                 if !indexed {
                     return Err("ledger_metadata_session_not_indexed".into());
                 }
-                // While the session holds a Hide name its manual title moves
-                // only with a read that reached the end (`LedgerUpdate::Title`).
+                // The manual title the label carries is a complete read's
+                // (`session_names`), as the title writer's.
                 tx.execute("INSERT INTO ledger_titles(device,agent,id,goal,summary,label_at,analysed_start,analysed_end,native_title,manual_title) \
                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(device,agent,id) DO UPDATE SET \
-                    native_title=excluded.native_title,manual_title=CASE WHEN ledger_titles.hide_name IS NULL THEN excluded.manual_title ELSE ledger_titles.manual_title END,goal=excluded.goal,summary=excluded.summary,label_at=excluded.label_at,analysed_start=excluded.analysed_start,analysed_end=excluded.analysed_end \
+                    native_title=excluded.native_title,manual_title=excluded.manual_title,goal=excluded.goal,summary=excluded.summary,label_at=excluded.label_at,analysed_start=excluded.analysed_start,analysed_end=excluded.analysed_end \
                     WHERE excluded.label_at>=ledger_titles.label_at",
                     params![session.device_id, session.agent, session.session_id, goal, summary, *at_unix_ms as i64, analysed_start.map(|v|v as i64),analysed_end.map(|v|v as i64),native_title,manual_title]).map_err(failed)?;
                 for (repository, number, at) in created_prs {
@@ -1116,14 +1096,14 @@ impl LinkStore {
                 state,
                 settled,
             } => {
-                // While the session holds a Hide name, a read still catching
-                // up past an older rename leaves its manual title as the last
-                // settled read left it, so that rename does not count as the
+                // The manual title moves only with a read that reached the end:
+                // a read still catching up past an older rename leaves it as
+                // the last complete read left it, so that rename is not the
                 // agent's latest (`session_names`).
                 tx.execute(
-                    "INSERT INTO ledger_titles(device,agent,id,native_title,manual_title,state) VALUES(?1,?2,?3,?4,?5,?6) \
+                    "INSERT INTO ledger_titles(device,agent,id,native_title,manual_title,state) VALUES(?1,?2,?3,?4,CASE WHEN ?7 THEN ?5 END,?6) \
                     ON CONFLICT(device,agent,id) DO UPDATE SET native_title=excluded.native_title, \
-                    manual_title=CASE WHEN ?7 OR ledger_titles.hide_name IS NULL THEN excluded.manual_title ELSE ledger_titles.manual_title END, \
+                    manual_title=CASE WHEN ?7 THEN ?5 ELSE ledger_titles.manual_title END, \
                     state=excluded.state",
                     params![
                         session.device_id,
@@ -1136,18 +1116,21 @@ impl LinkStore {
                     ],
                 )
                 .map_err(failed)?;
-                if *settled {
-                    drop_superseded_name(&tx, session)?;
-                }
             }
             LedgerUpdate::Name { session, name } => {
-                let (name, over) = name
-                    .as_ref()
-                    .map_or((None, None), |name| (Some(&name.name), name.over.as_ref()));
+                let (name, over, over_read) = match name {
+                    None => (None, None, true),
+                    Some(hide) => match &hide.over {
+                        crate::session_names::Settled::Unread => (Some(&hide.name), None, false),
+                        crate::session_names::Settled::Read(over) => {
+                            (Some(&hide.name), over.as_ref(), true)
+                        }
+                    },
+                };
                 tx.execute(
-                    "INSERT INTO ledger_titles(device,agent,id,hide_name,hide_over) VALUES(?1,?2,?3,?4,?5) \
-                    ON CONFLICT(device,agent,id) DO UPDATE SET hide_name=excluded.hide_name,hide_over=excluded.hide_over",
-                    params![session.device_id, session.agent, session.session_id, name, over],
+                    "INSERT INTO ledger_titles(device,agent,id,hide_name,hide_over,hide_over_read) VALUES(?1,?2,?3,?4,?5,?6) \
+                    ON CONFLICT(device,agent,id) DO UPDATE SET hide_name=excluded.hide_name,hide_over=excluded.hide_over,hide_over_read=excluded.hide_over_read",
+                    params![session.device_id, session.agent, session.session_id, name, over, over_read],
                 )
                 .map_err(failed)?;
             }
@@ -1716,7 +1699,7 @@ impl LinkStore {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT t.device,t.agent,t.id,t.hide_name,t.hide_over FROM ledger_titles t \
+                "SELECT t.device,t.agent,t.id,t.hide_name,t.hide_over,t.hide_over_read FROM ledger_titles t \
                  LEFT JOIN sessions s USING(device,agent,id) WHERE t.hide_name IS NOT NULL \
                  ORDER BY COALESCE(s.last_request_at,s.ended_at,s.started_at,0) DESC LIMIT ?1",
             )
@@ -1731,7 +1714,11 @@ impl LinkStore {
                     },
                     crate::session_names::HideName {
                         name: r.get(3)?,
-                        over: r.get(4)?,
+                        over: if r.get(5)? {
+                            crate::session_names::Settled::Read(r.get(4)?)
+                        } else {
+                            crate::session_names::Settled::Unread
+                        },
                     },
                 ))
             })
@@ -1933,10 +1920,10 @@ impl LinkStore {
         record.plan = self
             .session_plan(session)?
             .map(|plan| Box::new(crate::plans::view_of(&plan, "")));
-        if let Some((native, manual, name, over, state, omitted)) = self
+        if let Some((native, manual, name, over, over_read, state, omitted)) = self
             .connection
             .query_row(
-                "SELECT native_title,manual_title,hide_name,hide_over,state,omitted_requests FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
+                "SELECT native_title,manual_title,hide_name,hide_over,hide_over_read,state,omitted_requests FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
                 args,
                 |r| {
                     Ok((
@@ -1945,7 +1932,8 @@ impl LinkStore {
                         r.get(2)?,
                         r.get(3)?,
                         r.get(4)?,
-                        r.get::<_, u64>(5)?,
+                        r.get(5)?,
+                        r.get::<_, u64>(6)?,
                     ))
                 },
             )
@@ -1954,7 +1942,8 @@ impl LinkStore {
         {
             record.native_title = native;
             // The person-given name: Hide's or the agent's, whichever came later.
-            record.manual_title = crate::session_names::shown_of_columns(manual, name, over);
+            record.manual_title =
+                crate::session_names::shown_of_columns(manual, name, over, over_read);
             record.state = state;
             record.omitted_requests = omitted;
         }
@@ -2415,12 +2404,13 @@ impl LinkStore {
             (SELECT line FROM ledger_turns WHERE device=?1 AND agent=?2 AND id=?3 AND line<>'' ORDER BY offset DESC LIMIT 1), \
             (SELECT at FROM ledger_sightings WHERE device=?1 AND agent=?2 AND id=?3 AND kind='commit'), \
             (SELECT hide_name FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
-            (SELECT hide_over FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3)").map_err(failed)?;
+            (SELECT hide_over FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
+            (SELECT hide_over_read FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3)").map_err(failed)?;
         let mut summaries = Vec::new();
         let mut lines = 0;
         for session in sessions {
             let identity = identity(&session.key);
-            let (goal, native, manual, last_line, committed_at, name, over) = statement
+            let (goal, native, manual, last_line, committed_at, name, over, over_read) = statement
                 .query_row(
                     params![identity.device_id, identity.agent, identity.session_id],
                     |r| {
@@ -2432,11 +2422,12 @@ impl LinkStore {
                             r.get::<_, Option<i64>>(4)?,
                             r.get::<_, Option<String>>(5)?,
                             r.get::<_, Option<String>>(6)?,
+                            r.get::<_, Option<bool>>(7)?.unwrap_or(true),
                         ))
                     },
                 )
                 .map_err(failed)?;
-            let manual = crate::session_names::shown_of_columns(manual, name, over);
+            let manual = crate::session_names::shown_of_columns(manual, name, over, over_read);
             let open_missed = counts.get(&identity).copied().unwrap_or(0);
             let asks_open = asking.contains(&identity);
             let all = if open_missed > 0 || asks_open {
@@ -2583,7 +2574,7 @@ impl LinkStore {
                     CASE WHEN ?2 THEN MAX(COALESCE(s.last_request_at,0),COALESCE(s.ended_at,0),COALESCE(s.started_at,0),COALESCE(m.at,0)) ELSE m.at END activity,
                     CASE WHEN ?2 THEN 0 ELSE COALESCE(m.count,0) END match_count,
                     (SELECT COUNT(*) FROM ledger_requests r WHERE r.device=s.device AND r.agent=s.agent AND r.id=s.id AND r.author='"operator"' AND r.letter_from IS NULL) request_count,
-                    t.hide_name,t.hide_over,{goal} goal,t.native_title native
+                    t.hide_name,t.hide_over,{goal} goal,t.native_title native,t.hide_over_read over_read
                 FROM scoped s LEFT JOIN totals m USING(device,agent,id) LEFT JOIN ledger_titles t USING(device,agent,id)
                 WHERE ?2 OR m.count>0
             ) SELECT c.*,
@@ -2627,7 +2618,12 @@ impl LinkStore {
                     // The person-given name, then Hide AI's goal, then the
                     // agent's automatic title, as a row names the session.
                     let title =
-                        crate::session_names::shown_of_columns(r.get(3)?, r.get(10)?, r.get(11)?)
+                        crate::session_names::shown_of_columns(
+                            r.get(3)?,
+                            r.get(10)?,
+                            r.get(11)?,
+                            r.get::<_, Option<bool>>(14)?.unwrap_or(true),
+                        )
                             .or(r.get::<_, Option<String>>(12)?)
                             .or(r.get::<_, Option<String>>(13)?)
                             .unwrap_or_else(|| crate::sidebar::provider_name(Some(&agent)));
@@ -2648,7 +2644,7 @@ impl LinkStore {
                             match_count: r.get(8)?,
                             request_count: r.get(9)?,
                         },
-                        r.get::<_, String>(14)?,
+                        r.get::<_, String>(15)?,
                     ))
                 },
             )

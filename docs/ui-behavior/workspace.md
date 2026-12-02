@@ -221,7 +221,7 @@ Local and remote process names are read only for focused panes of attached tabs,
 The foreground process is the process-group leader, or the last returned process when the leader is absent; its name is the basename of `argv0`, falling back to `name` only when `argv0` is empty, and to `Tab N` when both are empty.
 The tooltip and accessible name carry the kind, full name and agent state; widths, scrolling, truncation and close behavior stay the same.
 Every Agent tab reuses the same name and Rename field in its area menu described below.
-Rename opens an inline field with the displayed name selected: on a tab whose focused pane runs an agent, Enter names that agent's session, as the agent row's `Rename…` does ([Sidebar](sidebar.md)), and clears a name the tab itself was given, so the tab follows the session; on any other tab Enter saves to that host's engine; an empty name restores automatic naming, and Escape or blur cancels editing.
+Rename opens an inline field with the displayed name selected: on a tab whose focused pane runs an agent that has reported its session, Enter names that session, as the agent row's `Rename…` does ([Sidebar](sidebar.md)), and clears a name the tab itself was given, so the tab follows the session; on any other tab, one whose agent has reported no session yet included, Enter saves to that host's engine; an empty name restores automatic naming, and Escape or blur cancels editing.
 While saving, the committed name stays unchanged; a refusal or timeout keeps the entered text with “이름을 저장하지 못했어요 · 다시 시도” below it, Enter retries, and Escape returns to the prior name.
 Failure details go to diagnostics, with no banner; a successful name survives reconnect while the engine keeps the tab.
 Copy name copies the displayed name.

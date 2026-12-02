@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::links::ledger::{LedgerAnswer, LedgerUpdate, SessionIdentity};
 use crate::links::worker::LinkClient;
-use crate::session_names::{HideName, Load};
+use crate::session_names::{HideName, Load, Settled};
 
 const PATH: &str = "/session-names";
 const PANE: &str = "w-order:t1:p";
@@ -20,8 +20,16 @@ fn titles(latest: Option<&str>, settled: Option<&str>) -> crate::request_view::R
         native_session_id: Some(SESSION.into()),
         native_title: Some("자동 제목".into()),
         native_custom_title: latest.map(str::to_owned),
-        native_custom_title_settled: settled.map(str::to_owned),
+        native_custom_title_settled: Settled::Read(settled.map(str::to_owned)),
         ..Default::default()
+    }
+}
+
+/// The titles before any read reached the end since this core started.
+fn unread(latest: Option<&str>) -> crate::request_view::RowFacts {
+    crate::request_view::RowFacts {
+        native_custom_title_settled: Settled::Unread,
+        ..titles(latest, None)
     }
 }
 
@@ -57,7 +65,7 @@ fn session(device: &str) -> SessionIdentity {
 fn rename(runtime: &mut Runtime, request: &str, name: &str) {
     runtime.dispatch_json(&explorer_event(
         "session_rename",
-        serde_json::json!({"request_id": request, "session": session(""), "name": name}),
+        serde_json::json!({"request_id": request, "session": session(crate::node::TEST_NODE), "name": name}),
     ));
 }
 
@@ -82,7 +90,7 @@ fn saved_names(client: &LinkClient) -> Vec<(SessionIdentity, Option<HideName>)> 
 fn named(name: &str, over: Option<&str>) -> Option<HideName> {
     Some(HideName {
         name: name.into(),
-        over: over.map(str::to_owned),
+        over: Settled::Read(over.map(str::to_owned)),
     })
 }
 
@@ -199,7 +207,7 @@ fn a_device_sessions_name_is_kept_here_and_laid_on_its_rows() {
     // ledger knows it, with no manual title of the agent's.
     let device = session("device-b");
     assert_eq!(
-        runtime.rename_session(&device, "기기 세션", Some(None)),
+        runtime.rename_session(&device, "기기 세션", Some(Settled::Read(None))),
         Ok(named("기기 세션", None))
     );
     assert_eq!(saved_names(&client), [(device, named("기기 세션", None))]);
@@ -329,4 +337,141 @@ fn a_name_given_before_a_restart_shows_after_it() {
         title(&mut runtime.lock().unwrap(), titles(None, None)),
         "재시작 뒤 이름"
     );
+}
+
+/// The agent's title at the rename is not read to the end yet: the name is
+/// given over an unknown title, and the first complete read settles it, an
+/// older rename of the agent's included, without taking the name away; a
+/// rename the agent makes after that wins.
+#[test]
+fn a_rename_while_the_agents_title_is_unread_is_settled_by_the_first_complete_read() {
+    let (mut runtime, client) = started(unread(Some("A")));
+    rename(&mut runtime, "r1", "이름");
+    let node = session(crate::node::TEST_NODE);
+    let given = Some(HideName {
+        name: "이름".into(),
+        over: Settled::Unread,
+    });
+    assert_eq!(saved_names(&client), [(node.clone(), given)]);
+    assert_eq!(title(&mut runtime, unread(Some("A0"))), "이름");
+    assert_eq!(title(&mut runtime, titles(Some("A"), Some("A"))), "이름");
+    assert_eq!(
+        saved_names(&client).last(),
+        Some(&(node.clone(), named("이름", Some("A"))))
+    );
+    assert_eq!(title(&mut runtime, titles(Some("B"), Some("B"))), "B");
+    assert_eq!(saved_names(&client).last(), Some(&(node, None)));
+}
+
+/// Once the agent renamed the session after Hide did, its name stays the
+/// agent's even when it goes back to the title the Hide name was given over,
+/// or clears its title: every surface says what the ledger says.
+#[test]
+fn an_agent_returning_to_the_title_a_name_was_given_over_keeps_its_own_title() {
+    let node = session(crate::node::TEST_NODE);
+    let (mut runtime, client) = started(titles(Some("foo"), Some("foo")));
+    rename(&mut runtime, "r1", "bar");
+    assert_eq!(title(&mut runtime, titles(Some("foo"), Some("foo"))), "bar");
+    assert_eq!(title(&mut runtime, titles(Some("baz"), Some("baz"))), "baz");
+    assert_eq!(saved_names(&client).last(), Some(&(node.clone(), None)));
+    assert_eq!(title(&mut runtime, titles(Some("foo"), Some("foo"))), "foo");
+
+    // Named over no title, then the agent renames and clears its title.
+    let (mut runtime, client) = started(titles(None, None));
+    rename(&mut runtime, "r1", "이름");
+    assert_eq!(title(&mut runtime, titles(Some("B"), Some("B"))), "B");
+    assert_eq!(saved_names(&client).last(), Some(&(node, None)));
+    assert_eq!(title(&mut runtime, titles(None, None)), "자동 제목");
+}
+
+/// A settle the link worker's mailbox cannot take leaves the copy as it
+/// was, and the next publish settles it again.
+#[test]
+fn a_settle_the_link_worker_refuses_is_tried_again_at_the_next_publish() {
+    let (mut runtime, _client) = started(titles(Some("foo"), Some("foo")));
+    rename(&mut runtime, "r1", "bar");
+    let full = LinkClient::full_mailbox_for_test();
+    runtime.links_work.client = Some(full);
+    assert_eq!(title(&mut runtime, titles(Some("baz"), Some("baz"))), "baz");
+    assert!(
+        runtime
+            .session_names
+            .get(&session(crate::node::TEST_NODE))
+            .is_some()
+    );
+    let open = LinkClient::open_mailbox_for_test();
+    runtime.links_work.client = Some(open.clone());
+    assert_eq!(title(&mut runtime, titles(Some("baz"), Some("baz"))), "baz");
+    assert_eq!(
+        saved_names(&open),
+        [(session(crate::node::TEST_NODE), None)]
+    );
+    assert_eq!(title(&mut runtime, titles(Some("foo"), Some("foo"))), "foo");
+}
+
+const DEVICE: &str = "device-b";
+
+/// A device agent's row and tab, before the next snapshot stamps the row's
+/// machine: each names the device's session, kept under its machine, and
+/// the device's next publish lays the name on its row.
+#[test]
+fn a_device_agents_row_and_tab_name_the_devices_session() {
+    let (mut runtime, client) = started(titles(None, None));
+    let mut row = runtime.snapshot.navigator.agents[0].clone();
+    row.pane_id = crate::address::scoped_pane_id(DEVICE, "dp");
+    row.device_id = Default::default();
+    let mut workspace =
+        super::device_catalog::engine_workspace(DEVICE, "w", "/device", &[("t", "/device")]);
+    let tab = &mut workspace.checkouts[0].tabs[0];
+    tab.naming.focused_pane_id = "dp".into();
+    let tab_id = tab.id.clone().unwrap();
+    let mut device_session = super::device_catalog::session(vec![workspace]);
+    device_session.agents = vec![row];
+    runtime.snapshot.status.remote = vec![crate::model::RemoteStatusSnapshot {
+        target_id: DEVICE.into(),
+        state: "connected".into(),
+        message: None,
+        files: crate::model::RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        session: Some(device_session),
+        unreachable_since_unix_ms: None,
+    }];
+    let device = session(DEVICE);
+    let laid = |runtime: &mut Runtime| {
+        let mut published = payload(titles(None, None));
+        runtime.observe_device_session(DEVICE, &mut published, None);
+        crate::sidebar::project_agent(published.agents.remove(0))
+            .unwrap()
+            .identity_label
+    };
+
+    runtime.dispatch_json(&explorer_event(
+        "session_rename",
+        serde_json::json!({"request_id": "row", "session": device, "name": "기기 행 이름"}),
+    ));
+    assert_eq!(
+        runtime.snapshot.status.session_rename.as_ref().unwrap().phase,
+        "succeeded"
+    );
+    assert_eq!(laid(&mut runtime), "기기 행 이름");
+
+    runtime.rename_tab(RenameTabPayload {
+        request_id: "tab".into(),
+        tab_id,
+        label: "기기 탭 이름".into(),
+    });
+    assert_eq!(
+        runtime.snapshot.status.tab_rename.as_ref().unwrap().phase,
+        "succeeded"
+    );
+    assert_eq!(laid(&mut runtime), "기기 탭 이름");
+    assert_eq!(
+        saved_names(&client),
+        [
+            (device.clone(), named("기기 행 이름", None)),
+            (device, named("기기 탭 이름", None)),
+        ]
+    );
+    // This machine's session of the same id keeps its own name.
+    assert_eq!(title(&mut runtime, titles(None, None)), "자동 제목");
 }

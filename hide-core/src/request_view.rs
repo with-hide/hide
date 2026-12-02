@@ -39,10 +39,11 @@ pub struct RowFacts {
     /// A title whose native record explicitly identifies a manual rename.
     pub(crate) native_custom_title: Option<String>,
     /// That manual title as the last read that reached the end of the
-    /// session's records left it: what a Hide name is compared with
-    /// (`session_names::shown`), so a read still catching up past an older
-    /// rename does not count as the agent renaming the session again.
-    pub(crate) native_custom_title_settled: Option<String>,
+    /// session's records left it, unread until one has: what a Hide name is
+    /// compared with (`session_names::shown`), so a read still catching up
+    /// past an older rename does not count as the agent renaming the session
+    /// again.
+    pub(crate) native_custom_title_settled: crate::session_names::Settled,
     pub(crate) operator_request: Option<Request>,
     pub(crate) other_request: Option<Request>,
     pub(crate) last_reply_at_unix_ms: Option<u64>,

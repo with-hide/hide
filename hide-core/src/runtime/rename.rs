@@ -236,7 +236,9 @@ impl Runtime {
         true
     }
 
-    /// The session of the agent a tab shows in front, when its row knows it.
+    /// The session of the agent a tab shows in front, when its row knows it;
+    /// a tab whose agent has reported no session yet keeps a name of its own
+    /// (docs/ui-behavior/areas.md).
     fn tab_agent_session(
         &self,
         tab: &TabSnapshot,
@@ -246,11 +248,7 @@ impl Runtime {
         let row = self.agent_row(pane).or_else(|| {
             target.and_then(|device| self.agent_row(&crate::address::scoped_pane_id(device, pane)))
         })?;
-        Some(crate::links::ledger::SessionIdentity {
-            device_id: row.device_id.0.clone(),
-            agent: row.agent_kind.clone(),
-            session_id: row.session_id.clone()?,
-        })
+        self.row_session(row)
     }
 
     pub(super) fn ingest_tab_rename_result(

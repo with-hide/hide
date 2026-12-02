@@ -774,7 +774,7 @@ fn a_read_from_the_start_past_an_older_agent_rename_keeps_the_hide_name() {
     let db = harness.state.path().join("links.sqlite3");
     let named = HideName {
         name: "결제 버그 고치기".into(),
-        over: Some("A".into()),
+        over: crate::session_names::Settled::Read(Some("A".into())),
     };
     {
         // What the core before the restart saved: the agent's settled title
@@ -843,8 +843,8 @@ fn a_read_from_the_start_past_an_older_agent_rename_keeps_the_hide_name() {
     assert_eq!(
         row.facts
             .as_ref()
-            .and_then(|facts| facts.native_custom_title_settled.as_deref()),
-        Some("A")
+            .and_then(|facts| facts.native_custom_title_settled.title()),
+        Some(Some("A"))
     );
     row.hide_name = Some(named);
     assert_eq!(

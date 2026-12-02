@@ -1329,11 +1329,11 @@ mod tests {
             name: String,
             stored_manual: Option<String>,
         ) -> Result<Option<crate::session_names::HideName>, &'static str> {
-            let given =
-                crate::session_names::typed(&name)?.map(|name| crate::session_names::HideName {
-                    name,
-                    over: stored_manual,
-                });
+            let over = crate::session_names::Settled::of(crate::session_names::of_column(
+                stored_manual.as_deref(),
+            ));
+            let given = crate::session_names::typed(&name)?
+                .map(|name| crate::session_names::HideName { name, over });
             self.renamed.borrow_mut().push((session, given.clone()));
             Ok(given)
         }
@@ -1553,7 +1553,7 @@ mod tests {
                     identity("local", "s-app"),
                     Some(crate::session_names::HideName {
                         name: "로그인 버그".into(),
-                        over: Some("에이전트 이름".into()),
+                        over: crate::session_names::Settled::Read(Some("에이전트 이름".into())),
                     })
                 ),
                 (identity("local", "s-app"), None),

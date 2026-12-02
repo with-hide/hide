@@ -120,7 +120,7 @@ Closing a primary checkout's last tab or last pane closes it like any other tab,
 
 A tab the operator named is a place they keep, like a channel: its name outlives the agents in it.
 A tab is named when the operator gave it its name through Rename, which Hide records for that tab; clearing the name in Rename makes it unnamed again.
-A Rename on a tab whose focused pane runs an agent names that agent's session instead ([Workspace](workspace.md)) and leaves the tab unnamed, so closing that pane with ⌘W no longer leaves a shell in the tab.
+A Rename on a tab whose focused pane runs an agent that has reported its session names that session instead ([Workspace](workspace.md)) and leaves the tab unnamed, so closing that pane with ⌘W no longer leaves a shell in the tab; before the agent reports a session (a new tab named before its first prompt, or an agent Hide reads no session of), the tab takes the name itself, as any tab does.
 A name `hide agent spawn` gave, or one given before Hide recorded Rename, still shows on the tab and its sidebar line, but the tab behaves as unnamed until the operator renames it.
 Closing a named tab's only pane while that pane holds an agent (its close button, ⌘W or ⇧⌘W on it, its pane menu, or a subtree close aimed at it) first splits a shell at the tab's checkout into the same tab, then closes the agent pane.
 The tab stays in its place and holds the keyboard while the shell is made, and the keyboard moves to the shell once it is there; Reopen closed tab brings the agent back beside the shell.

@@ -4354,7 +4354,7 @@ fn hide_name(name: Option<(&str, &str)>) -> LedgerUpdate {
         session: session(),
         name: name.map(|(name, over)| crate::session_names::HideName {
             name: name.into(),
-            over: Some(over.into()),
+            over: crate::session_names::Settled::Read(Some(over.into())),
         }),
     }
 }
@@ -4370,8 +4370,8 @@ fn titled(store: &LinkStore) -> (Option<String>, String) {
 
 /// A name a person gave the session in Hide names it in every read, until a
 /// read of the agent's records that reached the end finds the agent renamed
-/// it later; a read still catching up past an older rename does not count,
-/// and once the name is gone an old title read again cannot bring it back.
+/// it later; a read still catching up past an older rename moves no title.
+/// The ledger keeps the name until the runtime, which settles it, clears it.
 #[test]
 fn a_hide_name_titles_the_session_until_a_complete_read_finds_a_later_agent_rename() {
     let directory = tempfile::tempdir().unwrap();
@@ -4402,12 +4402,61 @@ fn a_hide_name_titles_the_session_until_a_complete_read_finds_a_later_agent_rena
     };
     assert_eq!(saved.manual_title.as_deref(), Some("A"));
     assert_eq!(store.ledger_session_names().unwrap().len(), 1);
-    // The agent renamed the session after Hide did.
+    // The agent renamed the session after Hide did: every read says so at
+    // once, and the runtime's clear follows.
     store.apply_ledger_update(&agent_title("B", true)).unwrap();
     assert_eq!(titled(&store), (Some("B".into()), "B".into()));
+    store.apply_ledger_update(&hide_name(None)).unwrap();
     assert!(store.ledger_session_names().unwrap().is_empty());
     store.apply_ledger_update(&agent_title("A", true)).unwrap();
     assert_eq!(titled(&store).0.as_deref(), Some("A"));
+}
+
+/// Without a Hide name too, the manual title is the last complete read's:
+/// a read short of the end reads an older rename first, and the ledger keeps
+/// the title it had until the read reaches the end.
+#[test]
+fn a_read_short_of_the_end_leaves_the_manual_title_as_the_last_complete_read_left_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+    request(&mut store, 1, "기록 첫 요청");
+    chapter(&mut store);
+    // A first read that stops short knows no manual title yet.
+    store
+        .apply_ledger_update(&agent_title("A0", false))
+        .unwrap();
+    assert_eq!(titled(&store).0, None);
+    store.apply_ledger_update(&agent_title("A", true)).unwrap();
+    store
+        .apply_ledger_update(&agent_title("A0", false))
+        .unwrap();
+    assert_eq!(titled(&store), (Some("A".into()), "A".into()));
+}
+
+/// A name given before any complete read of the session names it in every
+/// read whatever the ledger's manual title, until the runtime settles it.
+#[test]
+fn a_name_given_before_any_complete_read_titles_the_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+    request(&mut store, 1, "기록 첫 요청");
+    chapter(&mut store);
+    store.apply_ledger_update(&agent_title("A", true)).unwrap();
+    let unread = crate::session_names::HideName {
+        name: "이름".into(),
+        over: crate::session_names::Settled::Unread,
+    };
+    store
+        .apply_ledger_update(&LedgerUpdate::Name {
+            session: session(),
+            name: Some(unread.clone()),
+        })
+        .unwrap();
+    assert_eq!(titled(&store), (Some("이름".into()), "이름".into()));
+    assert_eq!(
+        store.ledger_session_names().unwrap(),
+        [(session(), unread)]
+    );
 }
 
 /// Clearing a Hide name gives the session back the agent's own name.
@@ -4438,7 +4487,8 @@ fn a_version_19_store_takes_hide_names() {
             .connection
             .execute_batch(
                 "ALTER TABLE ledger_titles DROP COLUMN hide_name; \
-                 ALTER TABLE ledger_titles DROP COLUMN hide_over; PRAGMA user_version=19;",
+                 ALTER TABLE ledger_titles DROP COLUMN hide_over; \
+                 ALTER TABLE ledger_titles DROP COLUMN hide_over_read; PRAGMA user_version=19;",
             )
             .unwrap();
     }
@@ -4448,4 +4498,33 @@ fn a_version_19_store_takes_hide_names() {
         .apply_ledger_update(&hide_name(Some(("이름", "A"))))
         .unwrap();
     assert_eq!(titled(&store).0.as_deref(), Some("이름"));
+}
+
+/// A store an earlier build of version 20 made has its names without the
+/// read state of `hide_over`: it gains the column, and the names it holds
+/// keep the title they were given over.
+#[test]
+fn a_first_version_20_store_takes_the_read_state_of_its_names() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("links.sqlite3");
+    {
+        let (mut store, _) = LinkStore::open(&path).unwrap();
+        request(&mut store, 1, "기록 첫 요청");
+        chapter(&mut store);
+        store.apply_ledger_update(&agent_title("A", true)).unwrap();
+        store
+            .apply_ledger_update(&hide_name(Some(("이름", "A"))))
+            .unwrap();
+        store
+            .connection
+            .execute_batch("ALTER TABLE ledger_titles DROP COLUMN hide_over_read;")
+            .unwrap();
+    }
+    let (mut store, _) = LinkStore::open(&path).unwrap();
+    assert_eq!(
+        store.ledger_session_names().unwrap()[0].1.over,
+        crate::session_names::Settled::Read(Some("A".into()))
+    );
+    store.apply_ledger_update(&agent_title("B", true)).unwrap();
+    assert_eq!(titled(&store).0.as_deref(), Some("B"));
 }

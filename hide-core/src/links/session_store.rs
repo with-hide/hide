@@ -282,18 +282,18 @@ impl LinkStore {
         file_gone: bool,
     ) -> Result<ListedSession, String> {
         let args = params![session.device_id, session.agent, session.session_id];
-        let (native_title, manual, name, over) = self
+        let (native_title, manual, name, over, over_read) = self
             .connection
             .query_row(
-                "SELECT native_title,manual_title,hide_name,hide_over FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
+                "SELECT native_title,manual_title,hide_name,hide_over,hide_over_read FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
                 args,
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()
             .map_err(failed)?
-            .unwrap_or((None, None, None, None));
+            .unwrap_or((None, None, None, None, true));
         // The person-given name: Hide's or the agent's, whichever came later.
-        let manual_title = crate::session_names::shown_of_columns(manual, name, over);
+        let manual_title = crate::session_names::shown_of_columns(manual, name, over, over_read);
         let flows = self.ledger_flows(&session)?;
         let main_flow = super::ledger::main_flow(&flows).map(|flow| MainFlow {
             name: flow.name.clone(),

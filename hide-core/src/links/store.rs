@@ -2975,6 +2975,21 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
     if !(0..=SCHEMA_VERSION).contains(&version) {
         return Err(OpenFailure::Newer);
     }
+    // Added by its column, so a store an earlier build of version 20 made
+    // takes it too (`ledger::NAME_READ_SCHEMA`).
+    let name_reads = if has_column(connection, "ledger_titles", "hide_over_read")? {
+        ""
+    } else {
+        ledger::NAME_READ_SCHEMA
+    };
+    if version == SCHEMA_VERSION && !name_reads.is_empty() {
+        connection
+            .execute_batch(&format!("BEGIN IMMEDIATE; {name_reads} COMMIT;"))
+            .map_err(|error| {
+                let _ = connection.execute_batch("ROLLBACK");
+                classify(error)
+            })?;
+    }
     if version < SCHEMA_VERSION {
         let initial = if version == 0 { SCHEMA } else { "" };
         let work_ledger = if version < 2 { ledger::SCHEMA } else { "" };
@@ -3073,7 +3088,7 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
         };
         connection
             .execute_batch(&format!(
-                "BEGIN IMMEDIATE; {initial} {work_ledger} {origins} {backlog} {aliases} {metadata} {flows} {closed_flows} {plans} {named} {reviews} {made} {reread} {pane_seen} {folds} {reopens} {quotes} {names} {named_host} PRAGMA user_version={SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {initial} {work_ledger} {origins} {backlog} {aliases} {metadata} {flows} {closed_flows} {plans} {named} {reviews} {made} {reread} {pane_seen} {folds} {reopens} {quotes} {names} {name_reads} {named_host} PRAGMA user_version={SCHEMA_VERSION}; COMMIT;"
             ))
             .map_err(|error| {
                 let _ = connection.execute_batch("ROLLBACK");

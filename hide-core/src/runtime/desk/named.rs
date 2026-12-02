@@ -69,18 +69,11 @@ impl Runtime {
         panes
     }
 
-    /// The session `row` runs, as the link record names it: its machine (as
-    /// the one address owner reads it from the pane, as a row's is stamped),
-    /// its agent and its session id; none for a row that reported no session.
-    fn row_session(&self, row: &crate::model::SidebarAgentSnapshot) -> Option<SessionIdentity> {
-        let agent = super::super::links::session_agent(&row.agent_kind)?;
-        Some(SessionIdentity {
-            device_id: crate::address::split_pane(self.node.as_str(), &row.pane_id)
-                .0
-                .to_owned(),
-            agent: agent.to_owned(),
-            session_id: row.session_id.clone()?,
-        })
+    /// The session `row` runs (`Runtime::row_session`), for an agent whose
+    /// records Hide reads, as a chip's thread is; none for another.
+    fn read_session(&self, row: &crate::model::SidebarAgentSnapshot) -> Option<SessionIdentity> {
+        super::super::links::session_agent(&row.agent_kind)?;
+        self.row_session(row)
     }
 
     /// The session `row` runs, as a chip or a thread's tab keeps it: its
@@ -91,7 +84,7 @@ impl Runtime {
     ) -> Option<NamedSession> {
         Some(NamedSession {
             pane_id: row.pane_id.clone(),
-            session: self.row_session(row)?,
+            session: self.read_session(row)?,
             agent_kind: row.agent_kind.clone(),
             thread: self
                 .delivery_observations
@@ -123,7 +116,7 @@ impl Runtime {
     ) -> HashMap<SessionIdentity, &crate::model::SidebarAgentSnapshot> {
         let mut running = HashMap::new();
         for row in self.agent_rows() {
-            if let Some(session) = self.row_session(row) {
+            if let Some(session) = self.read_session(row) {
                 running.entry(session).or_insert(row);
             }
         }

@@ -7,15 +7,19 @@
 //! Code's `/rename`, Grok's and omp's manual titles, read by each agent's
 //! reader as the session's manual title). The later of the two wins, and
 //! either beats the agent's automatic title and Hide AI's goal. Hide keeps
-//! its name with the agent's manual title as it stood when the name was
-//! given (`over`): while the agent's manual title is still that one, Hide's
-//! name shows; once the agent reports another, the agent renamed it later
-//! and its name shows. Re-reading the agent's old lines reports the title
-//! the name was given over, so it never brings an older agent name back.
+//! its name with the agent's manual title as the last read that reached the
+//! end of the session's records left it when the name was given (`over`):
+//! while that read's title is still the same, Hide's name shows; once such a
+//! read reports another, the agent renamed it later and its name shows. A
+//! name given before any such read takes the first one's title as its
+//! `over` ([`settle`]). A read that stops short (the first pages of a read
+//! from the start) is never compared, so an older agent name never comes
+//! back.
 //!
-//! The links ledger keeps the name with the session's other titles and its
-//! writer drops it once the agent renamed later; the runtime keeps a copy
-//! for the rows it draws ([`SessionNames`]); every reader asks [`shown`].
+//! The runtime owns the decision: it keeps a copy of the names for the rows
+//! it draws ([`SessionNames`]), settles each against its row's complete read
+//! ([`settle`]) and hands the outcome to the links ledger, which keeps the
+//! name with the session's other titles; every reader asks [`shown`].
 
 use std::collections::BTreeMap;
 
@@ -26,51 +30,98 @@ use crate::links::ledger::SessionIdentity;
 /// The most characters a name takes, as a row shows a title.
 pub const NAME_CHARS: usize = 80;
 
-/// The most names the runtime holds for the rows it draws; the ledger keeps
-/// every one its retention keeps.
+/// The most names the runtime and the ledger hold.
 pub(crate) const NAME_LIMIT: usize = 2_000;
 
 /// A name a person gave a session in Hide.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HideName {
     pub name: String,
-    /// The agent's own manual title when the name was given; none when it
-    /// had none.
-    pub over: Option<String>,
+    /// The agent's own manual title as the last complete read left it when
+    /// the name was given.
+    pub over: Settled,
 }
 
-/// The person-given name the session shows: Hide's while `agent_manual` is
-/// the title it was given over (or not known), else the agent's own manual
-/// title. Every surface and every store read takes it from here.
+/// The agent's own manual title as a read that reached the end of the
+/// session's records left it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Settled {
+    /// No such read yet: since this core started, for a row; when the name
+    /// was given, for a name.
+    #[default]
+    Unread,
+    /// That read's manual title; none when the agent gave none.
+    Read(Option<String>),
+}
+
+impl Settled {
+    /// The title the rule compares: `None` while unread, `Some(None)` for a
+    /// read that found no manual title.
+    pub(crate) fn title(&self) -> Option<Option<&str>> {
+        match self {
+            Self::Unread => None,
+            Self::Read(title) => Some(nonblank(title.as_deref())),
+        }
+    }
+
+    /// What `agent_manual` says, kept with a name given now.
+    pub(crate) fn of(agent_manual: Option<Option<&str>>) -> Self {
+        agent_manual.map_or(Self::Unread, |title| Self::Read(title.map(str::to_owned)))
+    }
+}
+
+fn nonblank(title: Option<&str>) -> Option<&str> {
+    title.filter(|title| !title.trim().is_empty())
+}
+
+/// The person-given name the session shows: Hide's until the agent renamed
+/// the session after it ([`superseded`]), else the agent's own manual title.
+/// Every surface and every store read takes it from here.
 pub(crate) fn shown<'a>(
-    agent_manual: Option<&'a str>,
+    agent_manual: Option<Option<&'a str>>,
     hide: Option<&'a HideName>,
 ) -> Option<&'a str> {
     match hide {
         Some(hide) if !superseded(agent_manual, hide) => Some(hide.name.as_str()),
-        _ => agent_manual,
+        _ => agent_manual.flatten(),
     }
 }
 
-/// The agent's own manual title a Hide name is compared with: as the row's
-/// last read that reached the end of the session's records left it (a read
-/// that starts from the ledger's title, which moves only with such a read
-/// while the session holds a Hide name), else, for a row no read describes,
-/// its record's.
+/// The agent's own manual title a Hide name is compared with, `None` while
+/// it is not known: the row's last complete read's, else, for a row no read
+/// describes, its record's, whose title the ledger takes only from such a
+/// read (none there is not known).
 pub(crate) fn agent_manual<'a>(
     facts: Option<&'a crate::request_view::RowFacts>,
     record: Option<&'a crate::links::ledger::SessionMetadata>,
-) -> Option<&'a str> {
+) -> Option<Option<&'a str>> {
     match facts {
-        Some(facts) => facts.native_custom_title_settled.as_deref(),
-        None => record.and_then(|record| record.manual_title.as_deref()),
+        Some(facts) => facts.native_custom_title_settled.title(),
+        None => of_column(record.and_then(|record| record.manual_title.as_deref())),
     }
-    .filter(|title| !title.trim().is_empty())
 }
 
-/// A name as the ledger keeps it, in its two columns.
-pub(crate) fn of_columns(name: Option<String>, over: Option<String>) -> Option<HideName> {
-    name.map(|name| HideName { name, over })
+/// The ledger's manual title as the rule reads it: a title is a complete
+/// read's, and none is not known.
+pub(crate) fn of_column(manual: Option<&str>) -> Option<Option<&str>> {
+    nonblank(manual).map(Some)
+}
+
+/// A name as the ledger keeps it, in its three columns.
+pub(crate) fn of_columns(
+    name: Option<String>,
+    over: Option<String>,
+    over_read: bool,
+) -> Option<HideName> {
+    name.map(|name| HideName {
+        name,
+        over: if over_read {
+            Settled::Read(over)
+        } else {
+            Settled::Unread
+        },
+    })
 }
 
 /// [`shown`] over the ledger's columns: the agent's manual title and the
@@ -79,16 +130,35 @@ pub(crate) fn shown_of_columns(
     manual: Option<String>,
     name: Option<String>,
     over: Option<String>,
+    over_read: bool,
 ) -> Option<String> {
-    let hide = of_columns(name, over);
-    shown(manual.as_deref(), hide.as_ref()).map(str::to_owned)
+    let hide = of_columns(name, over, over_read);
+    shown(of_column(manual.as_deref()), hide.as_ref()).map(str::to_owned)
 }
 
-/// Whether the agent renamed the session after `hide` was given: its manual
-/// title is known and is another one. An unknown manual title (nothing read
-/// yet, a record reset) is no rename.
-pub(crate) fn superseded(agent_manual: Option<&str>, hide: &HideName) -> bool {
-    agent_manual.is_some_and(|manual| Some(manual) != hide.over.as_deref())
+/// Whether the agent renamed the session after `hide` was given: both the
+/// title it was given over and the agent's title now are known, and they
+/// differ. Either unknown (nothing read to the end yet) is no rename.
+pub(crate) fn superseded(agent_manual: Option<Option<&str>>, hide: &HideName) -> bool {
+    match (agent_manual, hide.over.title()) {
+        (Some(now), Some(then)) => now != then,
+        _ => false,
+    }
+}
+
+/// What a read that reached the end, finding the agent's manual title
+/// `read`, makes of `hide`: a name given before any such read takes that
+/// title as the one it was given over and stays; a name the agent renamed
+/// after gives way (none); any other stays as it is.
+pub(crate) fn settle(hide: &HideName, read: Option<&str>) -> Option<HideName> {
+    match hide.over.title() {
+        None => Some(HideName {
+            name: hide.name.clone(),
+            over: Settled::Read(read.map(str::to_owned)),
+        }),
+        Some(then) if then != nonblank(read) => None,
+        Some(_) => Some(hide.clone()),
+    }
 }
 
 /// What a person typed as a session's name: trimmed, one line, at most
@@ -205,6 +275,23 @@ impl SessionNames {
         true
     }
 
+    /// Takes what a complete read made of `session`'s name ([`settle`]),
+    /// keeping when it was given; whether it moved.
+    pub(crate) fn settled(&mut self, session: &SessionIdentity, name: Option<HideName>) -> bool {
+        let Some(held) = self.held.get_mut(session) else {
+            return false;
+        };
+        if held.name == name {
+            return false;
+        }
+        if name.is_none() && self.load == Load::Ready {
+            self.held.remove(session);
+        } else {
+            held.name = name;
+        }
+        true
+    }
+
     /// Takes the saved names, the most recently active session's first,
     /// under every rename made while they were read.
     pub(crate) fn restore(&mut self, saved: Vec<(SessionIdentity, HideName)>) {
@@ -242,7 +329,14 @@ mod tests {
     fn named(name: &str, over: Option<&str>) -> HideName {
         HideName {
             name: name.to_owned(),
-            over: over.map(str::to_owned),
+            over: Settled::Read(over.map(str::to_owned)),
+        }
+    }
+
+    fn unread(name: &str) -> HideName {
+        HideName {
+            name: name.to_owned(),
+            over: Settled::Unread,
         }
     }
 
@@ -250,18 +344,48 @@ mod tests {
     fn hides_name_shows_until_the_agent_renames_later() {
         let hide = named("결제 버그 고치기", Some("old"));
         // The agent's title is still the one it was renamed over.
-        assert_eq!(shown(Some("old"), Some(&hide)), Some("결제 버그 고치기"));
-        // Not read yet: no rename of the agent's.
+        assert_eq!(
+            shown(Some(Some("old")), Some(&hide)),
+            Some("결제 버그 고치기")
+        );
+        // Not read to the end yet: no rename of the agent's.
         assert_eq!(shown(None, Some(&hide)), Some("결제 버그 고치기"));
-        // The agent renamed it after Hide did.
-        assert_eq!(shown(Some("결제 리팩터"), Some(&hide)), Some("결제 리팩터"));
+        // The agent renamed it after Hide did, or cleared its title.
+        assert_eq!(
+            shown(Some(Some("결제 리팩터")), Some(&hide)),
+            Some("결제 리팩터")
+        );
+        assert_eq!(shown(Some(None), Some(&hide)), None);
         // A session the agent never renamed, renamed in Hide.
         let first = named("첫 이름", None);
-        assert_eq!(shown(None, Some(&first)), Some("첫 이름"));
-        assert_eq!(shown(Some("later"), Some(&first)), Some("later"));
+        assert_eq!(shown(Some(None), Some(&first)), Some("첫 이름"));
+        assert_eq!(shown(Some(Some("later")), Some(&first)), Some("later"));
+        // Named before any complete read: nothing to compare yet.
+        assert_eq!(
+            shown(Some(Some("older")), Some(&unread("이름"))),
+            Some("이름")
+        );
         // No Hide name: the agent's own manual title, as before.
-        assert_eq!(shown(Some("manual"), None), Some("manual"));
+        assert_eq!(shown(Some(Some("manual")), None), Some("manual"));
         assert_eq!(shown(None, None), None);
+    }
+
+    #[test]
+    fn a_complete_read_settles_a_name_given_before_it_and_drops_one_renamed_after() {
+        // Given before any complete read: the first one's title is what it
+        // was given over, even an older rename of the agent's.
+        assert_eq!(
+            settle(&unread("이름"), Some("older")),
+            Some(named("이름", Some("older")))
+        );
+        assert_eq!(settle(&unread("이름"), None), Some(named("이름", None)));
+        // Still the title it was given over.
+        let hide = named("이름", Some("foo"));
+        assert_eq!(settle(&hide, Some("foo")), Some(hide.clone()));
+        // Renamed later, or the title cleared: the name gives way.
+        assert_eq!(settle(&hide, Some("baz")), None);
+        assert_eq!(settle(&hide, None), None);
+        assert_eq!(settle(&named("이름", None), Some("B")), None);
     }
 
     #[test]
@@ -297,6 +421,9 @@ mod tests {
             (session("b"), named("cleared since", None)),
             (session("c"), named("kept", None)),
         ]);
+        // A complete read settles a held name in place.
+        assert!(names.settled(&session("c"), Some(named("kept", Some("t")))));
+        assert!(!names.settled(&session("c"), Some(named("kept", Some("t")))));
         assert_eq!(
             names.get(&session("a")).map(|n| n.name.as_str()),
             Some("new")

@@ -1777,7 +1777,11 @@ impl LabelWorker {
         let record = &self.records[pane_id];
         let mut display = saved.unwrap_or_else(|| SessionMetadata::of_label(record));
         display.native_title.clone_from(&record.facts.title);
-        display.manual_title.clone_from(&record.facts.custom_title);
+        // The ledger's manual title is a complete read's (`session_names`);
+        // before one, the saved title stands.
+        if let crate::session_names::Settled::Read(title) = &record.facts.custom_title_read {
+            display.manual_title.clone_from(title);
+        }
         if record.goal.is_some() {
             display.goal.clone_from(&record.goal);
         }
@@ -1932,15 +1936,6 @@ impl LabelWorker {
             }
             if record.facts.custom_title.is_none() {
                 record.facts.custom_title.clone_from(&saved.manual_title);
-            }
-            // The ledger's manual title is the last settled one while the
-            // session holds a Hide name, so a read that starts again from the
-            // first records compares with it until it reaches the end.
-            if record.facts.custom_title_settled.is_none() {
-                record
-                    .facts
-                    .custom_title_settled
-                    .clone_from(&saved.manual_title);
             }
             if record.goal.is_none() {
                 record.goal.clone_from(&saved.goal);
@@ -2113,11 +2108,9 @@ impl LabelWorker {
         changed |= record.facts.judge_created(&self.pull_request_times);
         // Only a read that reached the end says which manual title is the
         // agent's last (`session_names`).
-        if !transcript.has_more && record.facts.custom_title_settled != record.facts.custom_title {
-            record
-                .facts
-                .custom_title_settled
-                .clone_from(&record.facts.custom_title);
+        let read = crate::session_names::Settled::Read(record.facts.custom_title.clone());
+        if !transcript.has_more && record.facts.custom_title_read != read {
+            record.facts.custom_title_read = read;
             changed = true;
         }
         // Use the same kept requester verdict as labels. Sender envelopes

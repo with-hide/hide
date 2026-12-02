@@ -1920,7 +1920,8 @@ impl Core {
 
     /// `hide session rename`: names `session`, or clears its name when
     /// `name` is empty (`session_names`). `stored_manual` is the agent's
-    /// manual title as the ledger holds it, read off this thread.
+    /// manual title as the ledger holds it, read off this thread: a complete
+    /// read's, and none is not known (`session_names::of_column`).
     pub fn rename_session(
         &self,
         session: &crate::links::ledger::SessionIdentity,
@@ -1930,8 +1931,10 @@ impl Core {
         if !check_owner_thread(self, "rename_session") {
             return Err("core_unavailable");
         }
-        let renamed =
-            lock_recover(&self.runtime).rename_session(session, name, Some(stored_manual));
+        let stored = crate::session_names::Settled::of(crate::session_names::of_column(
+            stored_manual.as_deref(),
+        ));
+        let renamed = lock_recover(&self.runtime).rename_session(session, name, Some(stored));
         if renamed.is_ok() {
             self.notifier.notify();
         }
