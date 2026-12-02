@@ -467,7 +467,9 @@
   --motion-update-pulse: 1.2;
   --motion-owl-look: 2.4;
   --size-working-owl: 24px;
-  --motion-working-pulse: 1.6;
+  --motion-working-glow: 3;
+  --scale-working-glow: 1.7;
+  --blur-working-glow: 1.4px;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;

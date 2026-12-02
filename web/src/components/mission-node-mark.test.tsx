@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // A mission node's mark is of the status marks' one family (operator decision 2026-12-02): a filled dot for a node someone
-// moved, a hollow ring for one no one has, one size, and motion only while it is worked.
+// moves or moved, a hollow ring for one no one works now, one size, and motion only while it is worked.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -16,8 +16,8 @@ async function draw(props: Omit<Parameters<typeof MissionNodeMark>[0], "label" |
 }
 
 it("draws every state as one filled dot or one hollow ring of the same size, with no check, cross or dashes", async () => {
-  const filled = [await draw({ look: "working" }), await draw({ look: "working", pace: "stopped" }), await draw({ look: "done" }), await draw({ look: "done", failed: true })];
-  const hollow = [await draw({ look: "waiting" }), await draw({ look: "external" }), await draw({ look: "cancelled" }), await draw({ look: "dropped" })];
+  const filled = [await draw({ look: "working", pace: "stopped" }), await draw({ look: "done" }), await draw({ look: "done", failed: true })];
+  const hollow = [await draw({ look: "working", pace: "waiting" }), await draw({ look: "waiting" }), await draw({ look: "external" }), await draw({ look: "cancelled" }), await draw({ look: "dropped" })];
   for (const mark of [...filled, ...hollow]) {
     expect(mark.querySelectorAll("svg > *").length).toBe(1);
     expect(mark.querySelector("circle")).not.toBeNull();
@@ -29,7 +29,11 @@ it("draws every state as one filled dot or one hollow ring of the same size, wit
   expect(new Set([...filled, ...hollow].map(edge)).size).toBe(1);
 });
 
-it("pulses only while a worker moves the node, and stands still while it rests or stopped", async () => {
-  const pulses = async (pace: "working" | "waiting" | "stopped") => (await draw({ look: "working", pace })).querySelector("svg")!.getAttribute("class")!.includes("motion-safe:animate-working-pulse");
-  expect([await pulses("working"), await pulses("waiting"), await pulses("stopped")]).toEqual([true, false, false]);
+it("spreads a light behind its dot only while a worker moves the node, and draws a resting worker's node as a ring in the working colour", async () => {
+  const lit = async (pace: "working" | "waiting" | "stopped") => (await draw({ look: "working", pace })).querySelectorAll('[class*="motion-safe:animate-working-glow"]').length;
+  expect([await lit("working"), await lit("waiting"), await lit("stopped")]).toEqual([1, 0, 0]);
+  const worked = await draw({ look: "working" });
+  expect([...worked.querySelectorAll("circle")].map((circle) => circle.getAttribute("class")?.split(" ").filter((name) => name.startsWith("fill-")))).toEqual([["fill-mission-working"], ["fill-mission-working"]]);
+  const resting = (await draw({ look: "working", pace: "waiting" })).querySelector("circle")!;
+  expect([resting.getAttribute("fill"), resting.getAttribute("class")]).toEqual(["none", "stroke-mission-working"]);
 });

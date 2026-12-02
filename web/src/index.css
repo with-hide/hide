@@ -71,16 +71,25 @@
  * Appearance's accent and theme where the row is drawn.
  */
 /*
- * The working dot (StatusMark, MissionNodeMark) fades and comes back once
- * every --motion-working-pulse seconds: the one motion a status mark has, so
- * working reads apart from waiting, whose dot stands still.
+ * The working dot's light (StatusMark, MissionNodeMark, `MarkGlow`): a soft
+ * copy of the dot behind it spreads out and fades once every
+ * --motion-working-glow seconds, while the dot itself stays whole: the one
+ * motion a status mark has (operator decision 2026-12-02, replacing a fade of
+ * the dot, which read as blinking). Waiting is a ring, so the shape, not this
+ * motion, tells it from working.
  */
 @theme inline {
-  --animate-working-pulse: working-pulse calc(var(--motion-working-pulse) * 1s) ease-in-out infinite;
+  --animate-working-glow: working-glow calc(var(--motion-working-glow) * 1s) ease-out infinite;
 }
-@keyframes working-pulse {
-  50% {
+@keyframes working-glow {
+  0% {
+    transform: scale(1);
     opacity: var(--opacity-preview);
+  }
+  80%,
+  100% {
+    transform: scale(var(--scale-working-glow));
+    opacity: 0;
   }
 }
 

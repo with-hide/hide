@@ -830,7 +830,7 @@ function SecondLine({ entry, showProject, actions }: { entry: TaskEntry; showPro
 /**
  * A row's line in its parts, as the sidebar's (status-marks B7, B10, B27,
  * B29, B31): a sleeping row has none, a waking, failed or unknown one says its
- * state, a waiting dot leads with 대기 and its cause, a stop leads with how
+ * state, a waiting ring leads with 대기 and its cause, a stop leads with how
  * it ended and keeps the tail of what it left running (background tasks,
  * children still working); work in progress says its sentence. A View to
  * look at is never the line: its chip under the line names and counts it
