@@ -2169,7 +2169,7 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     /// Adds a job or handed line to the newest thread.
     fn test_line(runtime: &mut Runtime, item: crate::model::DeskItem) -> bool {
         let thread = runtime.test_thread();
@@ -2217,7 +2217,10 @@ mod tests {
         runtime
     }
 
-    fn spawn_command(branch: &str, machine: Option<&str>) -> AgentCommand {
+    pub(in crate::runtime::desk) fn spawn_command(
+        branch: &str,
+        machine: Option<&str>,
+    ) -> AgentCommand {
         AgentCommand::Spawn {
             pick: None,
             mission: None,

@@ -1444,12 +1444,12 @@ mod tests {
                 json!({"permission": "agent"})
             ));
             let seats = answering(&mut runtime, &received, &["a", "b"]);
-            let (a, a_seat, _, a_tag) = seats[0];
+            let (a, a_seat, a_grant, a_tag) = seats[0];
             let (_, b_seat, _, b_tag) = seats[1];
             report(
                 &mut runtime,
                 a_seat,
-                permission_with("rm -rf /tmp/x", claude_options()),
+                permission_with(a_grant, "rm -rf /tmp/x", claude_options()),
             );
             done(&mut runtime, b_seat, b_tag);
             assert_eq!(row(&runtime, a)["state"], "asking");
@@ -1624,9 +1624,13 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let (mut runtime, received) = seated(root.path(), 1);
             let node = runtime.node.as_str().to_owned();
+            let desk = Actor::hide(HIDE_DESK_ROLE, &node);
+            // A command checked again where it applies holds only while its
+            // seat holds it too.
             let refused = |runtime: &Runtime, grant: u64| {
                 runtime.desk_authority(&node, grant).err().as_deref() == Some("desk_not_running")
                     && runtime.desk_caller_thread(&desk_caller_id(grant)).is_none()
+                    && !runtime.code_owned_authority_current(&desk_caller_id(grant), &desk)
             };
             let seats = answering(&mut runtime, &received, &["a"]);
             let (a, seat, a_grant, a_tag) = seats[0];
@@ -1641,6 +1645,14 @@ mod tests {
                 "the ledger counts under hide:desk"
             );
             assert!(runtime.desk_authority("another-device", a_grant).is_err());
+            assert!(runtime.code_owned_authority_current(&desk_caller_id(a_grant), &desk));
+            assert!(!runtime.code_owned_authority_current(
+                &desk_caller_id(a_grant),
+                &Actor::hide(crate::delivery::HIDE_MEMORY_ROLE, &node)
+            ));
+            // The core's own start of a spawn Hide Bot's queue held acts as
+            // `hide:desk` itself, with no seat.
+            assert!(runtime.code_owned_authority_current("hide:desk", &desk));
             assert!(refused(&runtime, a_grant + 1_000));
 
             // Another thread takes the seat.
@@ -1684,6 +1696,130 @@ mod tests {
             assert!(refused(&runtime, again), "after Hide Bot off");
             assert!(runtime.set_desk_enabled(true));
             assert!(refused(&runtime, again), "after Hide Bot on again");
+        }
+
+        /// B29: two seats open at once, each process's spawn is its own
+        /// thread's.
+        #[test]
+        fn each_seat_s_spawn_is_recorded_on_its_own_thread() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            runtime.desk.stored.settings.cap = 4;
+            let node = runtime.node.as_str().to_owned();
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            for (thread, _, grant, _) in &seats {
+                let branch = format!("from-{thread}");
+                let _ = runtime.prepare_delivery(
+                    &node,
+                    &desk_caller_id(*grant),
+                    &crate::desk::desk_context(&node),
+                    None,
+                    crate::delivery::Command::Agents {
+                        command: super::super::super::jobs::tests::spawn_command(&branch, None),
+                    },
+                );
+                assert_eq!(
+                    runtime.desk_intent_thread(&format!("intent-{branch}")),
+                    Some(*thread)
+                );
+            }
+        }
+
+        /// A report of a turn or a process its seat let go changes nothing:
+        /// the late start, open, question, measure and refusal of a process
+        /// opened for a turn the seat gave up (Hide Bot off) before the next
+        /// thread took the seat. Only the next open's report holds.
+        #[test]
+        fn a_report_of_a_turn_or_process_its_seat_let_go_changes_nothing() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 1);
+            let a = post(&mut runtime, "a");
+            let (seat, gave_up) = sends(&received).pop().expect("a went");
+            assert!(runtime.set_desk_enabled(false));
+            assert_eq!(ended(&received), [seat]);
+            assert!(runtime.set_desk_enabled(true));
+            let b = post(&mut runtime, "b");
+            let (_, next) = sends(&received)
+                .into_iter()
+                .find(|(_, send)| send.thread == b)
+                .expect("b took the seat");
+            let late = 9_000;
+            let before = (
+                row(&runtime, a),
+                row(&runtime, b),
+                runtime.desk.seats.get(seat).unwrap().host.state,
+                page(&mut runtime, b),
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Starting { tag: gave_up.tag },
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Opened {
+                    tag: gave_up.tag,
+                    adapter: AdapterId::CLAUDE,
+                    session_id: "a-late".into(),
+                    resume_failed: false,
+                    choices: hide_desk::session::Choices::default(),
+                    grant: late,
+                },
+            );
+            report(
+                &mut runtime,
+                seat,
+                permission_with(late, "rm -rf /tmp/x", claude_options()),
+            );
+            assert!(event(
+                &mut runtime,
+                "desk_settings_set",
+                json!({"permission": "agent"})
+            ));
+            report(
+                &mut runtime,
+                seat,
+                permission_with(late, "rm -rf /tmp/x", claude_options()),
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Measured {
+                    grant: late,
+                    rss_bytes: 9 * GIB,
+                },
+            );
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::OpenFailed {
+                    adapter: AdapterId::CLAUDE,
+                    error: hide_desk::session::OpenError::Login,
+                    turn: gave_up.tag,
+                },
+            );
+            assert!(orders(&received).is_empty(), "a late report was answered");
+            let held = runtime.desk.seats.get(seat).unwrap();
+            assert_eq!((held.grant, held.rss_bytes), (None, None));
+            assert_eq!(
+                (
+                    row(&runtime, a),
+                    row(&runtime, b),
+                    held.host.state,
+                    page(&mut runtime, b)
+                ),
+                before
+            );
+            assert!(
+                runtime
+                    .desk_authority(&runtime.node.to_string(), late)
+                    .is_err()
+            );
+
+            let grant = opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            assert_eq!(runtime.desk_grant_thread(grant), Some(b));
+            assert_eq!(runtime.desk_turn_tag(seat), Some(next.tag));
         }
     }
 }

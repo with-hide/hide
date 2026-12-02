@@ -347,8 +347,9 @@ impl Worker {
     }
 
     /// Hands `order` to seat `seat`'s runner, starting it on the seat's
-    /// first order. A runner that cannot start ends the turn a `Send` would
-    /// have begun, as a process that did not start does.
+    /// first order. A runner that cannot start, or one that ended on its
+    /// own, ends the turn a `Send` would have begun, as a process that did
+    /// not start does; the seat's next `Send` starts a new runner.
     fn seat(&mut self, seat: usize, order: SeatOrder) {
         if seat >= usize::from(DESK_THREADS_CAP_MAX) {
             crate::diagnostic!(json!({
@@ -375,35 +376,47 @@ impl Worker {
             ) {
                 Ok(runner) => self.runners[seat] = Some(runner),
                 Err(error) => {
-                    crate::diagnostic!(json!({
-                        "component": "desk",
-                        "kind": "desk.seat_runner_failed",
-                        "seat": seat,
-                        "error": error.to_string(),
-                    }));
-                    if let SeatOrder::Send(send) = order {
-                        self.report(Report::Seat(
-                            seat,
-                            SeatReport::OpenFailed {
-                                adapter: send.adapter,
-                                error: OpenError::Failed(format!(
-                                    "the seat did not start: {error}"
-                                )),
-                                turn: Some(send.tag),
-                            },
-                        ));
-                    }
+                    self.runner_failed(seat, order, &error.to_string());
                     return;
                 }
             }
         }
-        if let Some(runner) = &self.runners[seat] {
-            runner.send(order);
+        let Some(runner) = &self.runners[seat] else {
+            return;
+        };
+        if let Err(order) = runner.send(order) {
+            self.runners[seat] = None;
+            self.runner_failed(seat, *order, "the seat's runner ended");
         }
     }
 
-    /// Ends every runner and waits for each, which ends its process first.
+    /// Seat `seat` has no runner to take `order`: a `Send`'s turn ends as
+    /// one whose process did not start.
+    fn runner_failed(&self, seat: usize, order: SeatOrder, error: &str) {
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.seat_runner_failed",
+            "seat": seat,
+            "error": error,
+        }));
+        if let SeatOrder::Send(send) = order {
+            self.report(Report::Seat(
+                seat,
+                SeatReport::OpenFailed {
+                    adapter: send.adapter,
+                    error: OpenError::Failed(format!("the seat did not start: {error}")),
+                    turn: send.tag,
+                },
+            ));
+        }
+    }
+
+    /// Ends every runner: asks each first, then waits for each, so they end
+    /// side by side and the slowest bounds the wait, not their sum.
     fn end_runners(&mut self) {
+        for runner in self.runners.iter().flatten() {
+            runner.stop();
+        }
         self.runners.clear();
     }
 
@@ -693,6 +706,62 @@ fn install_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each seat's runner is a thread of its own: an end held in one seat
+    /// holds no other seat's, an order for a seat past the cap or one that
+    /// asks nothing of a seat with no runner starts none, and `Off` ends
+    /// every runner with its process (D-06).
+    #[test]
+    fn one_held_seat_holds_no_other_and_off_ends_every_runner_with_its_process() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received, tag) =
+            seat::tests::a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (orders, _) = mpsc::channel();
+        let platform: Arc<dyn DeskPlatform> = Arc::new(seat::tests::NoCapability);
+        let mut worker = Worker {
+            platform: Arc::clone(&platform),
+            reporter: Reporter::for_test(&runtime, orders.clone()),
+            orders,
+            stop: Arc::new(AtomicBool::new(false)),
+            on: true,
+            installing: Vec::new(),
+            lists: None,
+            open: Arc::new(Mutex::new(BTreeMap::new())),
+            runners: Vec::new(),
+            grants: Arc::new(AtomicU64::new(0)),
+        };
+        let (zero, zero_process, zero_open) =
+            seat::tests::idle_runner(&runtime, root.path(), 0, tag, Arc::clone(&platform));
+        let (one, one_process, _) =
+            seat::tests::idle_runner(&runtime, root.path(), 1, tag, platform);
+        worker.runners = vec![Some(zero), Some(one)];
+        let runners = |worker: &Worker| worker.runners.iter().flatten().count();
+
+        worker.seat(usize::from(DESK_THREADS_CAP_MAX), SeatOrder::Measure);
+        worker.seat(2, SeatOrder::End);
+        assert_eq!(runners(&worker), 2);
+
+        // Seat 0's end waits on its seat; seat 1's goes on without it.
+        let held = zero_open.lock().unwrap();
+        worker.seat(0, SeatOrder::End);
+        worker.seat(1, SeatOrder::End);
+        let one = worker.runners[1].take().expect("seat 1's runner");
+        let (joined, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(one);
+            let _ = joined.send(());
+        });
+        ended
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("seat 1's runner ended while seat 0's end waited");
+        assert!(seat::tests::gone(one_process));
+        assert!(!seat::tests::gone(zero_process));
+        drop(held);
+
+        worker.handle(Order::Off);
+        assert_eq!(runners(&worker), 0);
+        assert!(seat::tests::gone(zero_process));
+    }
 
     fn looked(
         node: Result<(), InstallError>,

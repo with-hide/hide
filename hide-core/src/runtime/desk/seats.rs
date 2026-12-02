@@ -162,6 +162,14 @@ impl Seats {
             .count()
     }
 
+    /// The seats whose process has a measure.
+    pub(super) fn measured(&self) -> usize {
+        self.seats
+            .iter()
+            .filter(|seat| seat.rss_bytes.is_some())
+            .count()
+    }
+
     /// The memory every seat's process holds, as last measured.
     pub(super) fn rss_total(&self) -> u64 {
         self.seats.iter().filter_map(|seat| seat.rss_bytes).sum()

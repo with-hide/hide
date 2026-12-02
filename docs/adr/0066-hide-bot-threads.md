@@ -44,16 +44,18 @@ A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `
 
 Each seat has a runner (`seat.rs`), its own channel and thread that start, drive, measure and end that seat's process, so one seat's start (up to 90 s), stop or measure never waits on another's.
 The Desk worker (`worker.rs`) routes each seat's orders to its runner and starts the runner on the seat's first message; it is the one owner of at most eight, and Off and the worker's own end drop every runner, which ends its process and joins its thread.
-A runner reports under a short lock, each report naming its seat.
+A runner reports under a short lock, each report naming its seat and the turn or the process it answers: an open, its start and its refusal name their turn's tag, and a question, a measure and an end name their process's grant.
+The core takes a report only while its seat still runs that turn or holds that grant, so what a process the seat let go says late (its open, a question it asks, its memory, its end) changes nothing, not even Hide's own answer to the question.
+The worker stamps each message with the ends it asked of the runner before it, so a message handed over before an end (Off, or the seat closed) opens nothing, and a process opened for it while the end was on its way ends at once untold; the core's check above stays the rule.
 
 Each process that opens a session takes a grant, a number the worker hands out once and never again, and acts as `hide:desk:<grant>` (D-06, B29).
 The seat holds the grant from that open until it lets the process go: its thread gives the seat up, the seat closes, the process ends, or Hide Bot is turned off.
-The core accepts a command under that identity only while the seat holds the grant with its session open, and acts for the thread sitting there ([identities and views](../delivery/identities-and-views.md#desk)); an end or a measure a runner reports under a grant its seat no longer holds changes nothing, and a runner reads only the running process's messages, each tagged with its grant, so the close of a process it ended to hand the seat over never ends the next one.
+The core accepts a command under that identity only while the seat holds the grant with its session open, and acts for the thread sitting there ([identities and views](../delivery/identities-and-views.md#desk)); hided asks the core the same before it takes each command of that credential, and a runner reads only the running process's messages, each tagged with its grant, so the close of a process it ended to hand the seat over never ends the next one.
 Every seat acts as Hide Bot's one identity on the ledger (`hide:desk`), so what any seat started is counted where it was.
 
 ### Memory and closing seats
 
-Each runner measures its process tree's resident memory after the open and at each turn's end, and the core asks every other open seat to measure at each open and each turn's end, so the total is read again on each (D-07); each measure is logged as `desk.memory_total` with the seat, the total and the seats in use.
+Each runner measures its process tree's resident memory after the open and at each turn's end, and the core asks every other open seat to measure at each open and each turn's end, so the total is read again on each (D-07); each measure is logged as `desk.memory_total` with the seat, the total and the number of seats measured.
 One process past its own cap (`hide_desk::host::MAX_RSS_BYTES`) ends there (`cap_crossed`).
 The seats together may hold 8 GiB (`MAX_SEATS_RSS_BYTES`): past it no empty seat is granted, so a thread that wants one waits in line.
 The fit step at the head of `desk_dispatch` is the one place a seat closes for the cap or the memory: while more seats hold a thread than the cap (`cap_lowered`, B27), or the seats hold more than 8 GiB (`memory_total`, B28), the quietest seat that is not busy closes, then the next while still past.

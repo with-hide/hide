@@ -78,10 +78,20 @@ pub(super) enum SeatOrder {
 }
 
 /// What a seat's runner tells the runtime of its process.
+///
+/// Each report names what it answers: a turn (its tag) or a process (its
+/// grant). The runtime applies it only while that is still the seat's turn
+/// or process, so a report of one the seat already let go changes nothing
+/// of the thread sitting there now (D-06).
 pub(super) enum SeatReport {
-    Starting,
-    /// The session opened in a process that acts as `hide:desk:<grant>`.
+    /// The process for turn `tag` starts.
+    Starting {
+        tag: u64,
+    },
+    /// The session for turn `tag` opened in a process that acts as
+    /// `hide:desk:<grant>`.
     Opened {
+        tag: u64,
         adapter: AdapterId,
         session_id: String,
         resume_failed: bool,
@@ -94,7 +104,7 @@ pub(super) enum SeatReport {
     OpenFailed {
         adapter: AdapterId,
         error: OpenError,
-        turn: Option<u64>,
+        turn: u64,
     },
     Text {
         tag: u64,
@@ -138,7 +148,9 @@ pub(super) enum SeatReport {
     /// A request the agent made, for the runtime to answer from the
     /// operator's choice or put on a card: the agent's options, the card,
     /// and whether it runs only `hide` commands.
+    /// The process `grant` asks the operator before a tool call.
     Permission {
+        grant: u64,
         rpc_id: Value,
         options: Vec<permission::Choice>,
         card: permission::Card,
@@ -192,6 +204,10 @@ impl EndCause {
 /// runner and waits for it, which ends the seat's process first.
 pub(super) struct Runner {
     orders: Sender<SeatOrder>,
+    /// Ends asked of the runner so far ([`SeatWorker::ends`]).
+    ends: Arc<AtomicU64>,
+    /// A `Measure` waits in the runner's channel: piled ones fold into it.
+    measuring: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -215,28 +231,60 @@ impl Runner {
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open,
             grants,
+            ends: Arc::new(AtomicU64::new(0)),
+            measuring: Arc::new(AtomicBool::new(false)),
             running: None,
         };
+        Self::spawn(worker, received)
+    }
+
+    /// Runs `worker` on a thread of its own, reading `received`.
+    fn spawn(worker: SeatWorker, received: Receiver<SeatOrder>) -> std::io::Result<Self> {
+        let orders = worker.orders.clone();
+        let ends = Arc::clone(&worker.ends);
+        let measuring = Arc::clone(&worker.measuring);
         let thread = std::thread::Builder::new()
-            .name(format!("hide-core-desk-seat-{seat}"))
+            .name(format!("hide-core-desk-seat-{}", worker.seat))
             .spawn(move || worker.run(&received))?;
         Ok(Self {
             orders,
+            ends,
+            measuring,
             thread: Some(thread),
         })
     }
 
-    pub(super) fn send(&self, order: SeatOrder) {
-        let _ = self.orders.send(order);
+    /// Hands `order` to the runner; the order back when the runner is
+    /// gone (it ended on its own), which its owner treats as a runner that
+    /// could not start.
+    pub(super) fn send(&self, mut order: SeatOrder) -> Result<(), Box<SeatOrder>> {
+        match &mut order {
+            SeatOrder::End | SeatOrder::Shutdown => {
+                self.ends.fetch_add(1, Ordering::SeqCst);
+            }
+            SeatOrder::Send(send) => send.ends = self.ends.load(Ordering::SeqCst),
+            // One measure answers every one asked before it.
+            SeatOrder::Measure if self.measuring.swap(true, Ordering::SeqCst) => return Ok(()),
+            _ => {}
+        }
+        self.orders.send(order).map_err(|error| Box::new(error.0))
+    }
+
+    /// Asks the runner to end, without waiting for it: its owner asks every
+    /// runner first and then waits for each, so they end side by side.
+    pub(super) fn stop(&self) {
+        let _ = self.send(SeatOrder::Shutdown);
     }
 }
 
 impl Drop for Runner {
     /// The runner holds a sender of its own for the agent's messages, so
-    /// its channel never closes by itself: its end is said. The join is
-    /// bounded by the process's end (`Host::end`).
+    /// its channel never closes by itself: its end is said. The join waits
+    /// for the order the runner is in, then the process's end
+    /// (`Host::end`): an open waits up to `session::CONTROL_TIMEOUT` (90 s),
+    /// a choice as long, and a file check up to 5 s.
     fn drop(&mut self) {
-        let _ = self.orders.send(SeatOrder::Shutdown);
+        self.stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -263,6 +311,14 @@ struct SeatWorker {
     /// written here.
     open: OpenSessions,
     grants: Arc<AtomicU64>,
+    /// Counts the ends asked of the runner, bumped as each is handed to it:
+    /// a `Send` handed over before an end ([`Send::ends`] behind this count)
+    /// is a turn the runtime gave up, so it opens nothing, and a process it
+    /// opened ends at once, told and prompted nothing. An early exit only:
+    /// the runtime's own check of each report against the seat's turn and
+    /// grant is the rule.
+    ends: Arc<AtomicU64>,
+    measuring: Arc<AtomicBool>,
     running: Option<Running>,
 }
 
@@ -292,6 +348,36 @@ pub(super) struct Send {
     /// The core's own node, which checks the files and reads the session's
     /// record ([`super::record`]).
     pub node: Arc<dyn crate::node_access::NodeLink>,
+    /// The runner's count of ends asked when the message was handed to it,
+    /// which [`Runner::send`] writes over what the runtime put here: an end
+    /// asked after it means the runtime gave the turn up.
+    pub ends: u64,
+}
+
+/// What a report answers, which the runtime checks against its seat first.
+pub(super) enum Answers {
+    /// The turn with this tag.
+    Turn(u64),
+    /// The process that took this grant.
+    Process(u64),
+}
+
+impl SeatReport {
+    /// The turn or process the report answers; none for a report of a
+    /// turn's words or end, which its own arm matches against the turn (a
+    /// `Background` line also against the turns that just ended).
+    pub(super) fn answers(&self) -> Option<Answers> {
+        match self {
+            SeatReport::Starting { tag } | SeatReport::Opened { tag, .. } => {
+                Some(Answers::Turn(*tag))
+            }
+            SeatReport::OpenFailed { turn, .. } => Some(Answers::Turn(*turn)),
+            SeatReport::Permission { grant, .. }
+            | SeatReport::Measured { grant, .. }
+            | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
+            _ => None,
+        }
+    }
 }
 
 /// A turn's end that a process's end tells.
@@ -386,15 +472,15 @@ struct Now {
 impl SeatWorker {
     fn run(mut self, received: &Receiver<SeatOrder>) {
         while let Ok(order) = received.recv() {
-            if matches!(order, SeatOrder::Shutdown) || self.reporter.gone() {
+            if self.reporter.gone() || !self.handle(order) {
                 break;
             }
-            self.handle(order);
         }
         self.end_process();
     }
 
-    fn handle(&mut self, order: SeatOrder) {
+    /// Carries out `order`; false once the runner is to end.
+    fn handle(&mut self, order: SeatOrder) -> bool {
         match order {
             SeatOrder::Send(send) => self.send(send),
             SeatOrder::Cancel => {
@@ -410,8 +496,10 @@ impl SeatWorker {
                 }
             }
             SeatOrder::SetChoice { config_id, value } => self.set_choice(&config_id, &value),
-            SeatOrder::End | SeatOrder::Shutdown => self.end_process(),
+            SeatOrder::End => self.end_process(),
+            SeatOrder::Shutdown => return false,
             SeatOrder::Measure => {
+                self.measuring.store(false, Ordering::SeqCst);
                 self.measure();
             }
             SeatOrder::Incoming {
@@ -437,6 +525,7 @@ impl SeatWorker {
                 self.tell(SeatReport::Background { tag, line });
             }
         }
+        true
     }
 
     /// Tells the runtime what this seat's process did.
@@ -444,7 +533,15 @@ impl SeatWorker {
         self.reporter.report(Report::Seat(self.seat, report));
     }
 
+    /// Whether an end was asked of the runner after `send` was handed to it.
+    fn given_up(&self, send: &Send) -> bool {
+        self.ends.load(Ordering::SeqCst) != send.ends
+    }
+
     fn send(&mut self, send: Send) {
+        if self.given_up(&send) {
+            return;
+        }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
             self.tell(SeatReport::AttachmentsGone { tag: send.tag });
             self.tell(SeatReport::TurnEnded {
@@ -463,40 +560,25 @@ impl SeatWorker {
             self.end_process();
         }
         if self.running.is_none() {
-            self.tell(SeatReport::Starting);
+            self.tell(SeatReport::Starting { tag: send.tag });
             match self.open(&send) {
-                Ok((mut running, resume_failed, choices)) => {
-                    if send.resume.is_none() || resume_failed {
-                        running.guide = hide_desk::Guide::new_session(
-                            send.carried.clone(),
-                            send.recent.clone(),
-                        );
+                Ok((running, resume_failed, choices)) => {
+                    if !self.start_opened(&send, running, resume_failed, choices) {
+                        return;
                     }
-                    self.tell(SeatReport::Opened {
-                        adapter: send.adapter,
-                        session_id: running.session_id.clone(),
-                        resume_failed,
-                        choices,
-                        grant: running.grant,
-                    });
-                    self.open
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(self.seat, send.adapter);
-                    self.running = Some(running);
-                    // A new process counts toward the memory every seat
-                    // holds from its start (D-07).
-                    self.measure();
                 }
                 Err(error) => {
                     self.tell(SeatReport::OpenFailed {
                         adapter: send.adapter,
                         error,
-                        turn: Some(send.tag),
+                        turn: send.tag,
                     });
                     return;
                 }
             }
+        }
+        if self.given_up(&send) {
+            return;
         }
         let Some(running) = &mut self.running else {
             return;
@@ -521,13 +603,49 @@ impl SeatWorker {
                 if matches!(error, CallError::Closed(_)) {
                     self.end_process_with(EndCause::Crashed, None, Some(ended));
                 } else {
-                    self.tell(SeatReport::TurnEnded {
-                        tag: ended.tag,
-                        outcome: ended.outcome,
-                    });
+                    let past_cap = self.past_cap();
+                    self.turn_ended(ended.tag, ended.outcome, past_cap);
                 }
             }
         }
+    }
+
+    /// Makes the process `open` started for `send` the running one and
+    /// tells the runtime, unless an end was asked after `send` was handed
+    /// over: then it ends at once, told and prompted nothing.
+    fn start_opened(
+        &mut self,
+        send: &Send,
+        mut running: Running,
+        resume_failed: bool,
+        choices: Choices,
+    ) -> bool {
+        if self.given_up(send) {
+            self.running = Some(running);
+            self.end_process();
+            return false;
+        }
+        if send.resume.is_none() || resume_failed {
+            running.guide =
+                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone());
+        }
+        self.tell(SeatReport::Opened {
+            tag: send.tag,
+            adapter: send.adapter,
+            session_id: running.session_id.clone(),
+            resume_failed,
+            choices,
+            grant: running.grant,
+        });
+        self.open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(self.seat, send.adapter);
+        self.running = Some(running);
+        // A new process counts toward the memory every seat holds from its
+        // start (D-07).
+        self.measure();
+        true
     }
 
     /// Starts the seat's process for `send.adapter` and opens its session,
@@ -880,7 +998,7 @@ impl SeatWorker {
         self.tell(SeatReport::OpenFailed {
             adapter,
             error: OpenError::Login,
-            turn: Some(tag),
+            turn: tag,
         });
         self.end_process();
     }
@@ -913,7 +1031,9 @@ impl SeatWorker {
             _ => false,
         };
         let card = permission::card(&request.action, &place);
+        let grant = running.grant;
         self.tell(SeatReport::Permission {
+            grant,
             rpc_id,
             options: request.choices,
             card,
@@ -1124,7 +1244,7 @@ fn hide_program() -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -1148,7 +1268,7 @@ mod tests {
         }
     }
 
-    struct NoCapability;
+    pub(in crate::runtime::desk) struct NoCapability;
 
     impl DeskPlatform for NoCapability {
         fn issue(&self, _: u64) -> Result<DeskCredential, String> {
@@ -1164,6 +1284,25 @@ mod tests {
                 desk: PathBuf::new(),
                 hide_dir: PathBuf::new(),
             }
+        }
+    }
+
+    /// [`NoCapability`] that says each identity an open asks for.
+    struct Issues(Mutex<Sender<u64>>);
+
+    impl DeskPlatform for Issues {
+        fn issue(&self, grant: u64) -> Result<DeskCredential, String> {
+            let _ = self.0.lock().unwrap().send(grant);
+            NoCapability.issue(grant)
+        }
+        fn bind(&self, credential: &DeskCredential, pid: u32, started: u64) -> Result<(), String> {
+            NoCapability.bind(credential, pid, started)
+        }
+        fn revoke(&self, credential: &DeskCredential) {
+            NoCapability.revoke(credential);
+        }
+        fn places(&self) -> DeskPlaces {
+            NoCapability.places()
         }
     }
 
@@ -1213,6 +1352,8 @@ mod tests {
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             grants: Arc::new(AtomicU64::new(grant)),
+            ends: Arc::new(AtomicU64::new(0)),
+            measuring: Arc::new(AtomicBool::new(false)),
             running: Some(Running {
                 host,
                 grant,
@@ -1235,9 +1376,35 @@ mod tests {
         }
     }
 
+    /// Seat `seat`'s runner over a process of its own, as the worker holds
+    /// it, with the process's pid and start, and the seat's map of open
+    /// sessions, which held keeps that runner from ending its process.
+    pub(in crate::runtime::desk) fn idle_runner(
+        runtime: &Arc<Mutex<Runtime>>,
+        cwd: &std::path::Path,
+        seat: usize,
+        tag: u64,
+        platform: Arc<dyn DeskPlatform>,
+    ) -> (Runner, (u32, u64), OpenSessions) {
+        let mut worker = worker_running(runtime, cwd, AdapterId::CLAUDE, tag);
+        worker.seat = seat;
+        worker.platform = platform;
+        let (orders, received) = mpsc::channel();
+        worker.orders = orders;
+        let host = &worker.running.as_ref().expect("its process").host;
+        let process = (host.pid(), host.started());
+        let open = Arc::clone(&worker.open);
+        (Runner::spawn(worker, received).unwrap(), process, open)
+    }
+
+    /// Whether the process `(pid, started)` is gone.
+    pub(in crate::runtime::desk) fn gone((pid, started): (u32, u64)) -> bool {
+        hide_platform::process::start_time(pid).ok() != Some(started)
+    }
+
     /// A runtime with a turn under way on `adapter` and one message behind
     /// it.
-    fn a_turn_and_one_waiting(
+    pub(in crate::runtime::desk) fn a_turn_and_one_waiting(
         root: &std::path::Path,
         adapter: AdapterId,
     ) -> (
@@ -1314,6 +1481,99 @@ mod tests {
         worker.handle(closed(grant));
         assert!(worker.running.is_none());
         assert_eq!(sends(&received), Vec::<String>::new());
+    }
+
+    /// The message behind turn `one` goes, as the runtime sends it once
+    /// `one` is done.
+    fn the_next_message(
+        runtime: &Arc<Mutex<Runtime>>,
+        received: &Receiver<super::super::worker::Order>,
+        one: u64,
+    ) -> Send {
+        runtime
+            .lock()
+            .unwrap()
+            .test_seat_report(SeatReport::TurnEnded {
+                tag: one,
+                outcome: TurnOutcome::Done,
+            });
+        sent(received)
+    }
+
+    /// A message handed to the runner before an end was asked is a turn the
+    /// runtime gave up (its seat closed, or Hide Bot went off): it is never
+    /// prompted, and a process its open started ends at once with nothing
+    /// told, so the seat keeps the process it held.
+    #[test]
+    fn a_message_handed_over_before_an_end_is_never_prompted_nor_opened() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        let two = the_next_message(&runtime, &received, one);
+        worker.ends.fetch_add(1, Ordering::SeqCst);
+        assert!(worker.handle(SeatOrder::Send(two)));
+        let running = worker.running.as_ref().expect("its end is the End's");
+        assert_eq!(running.turn.running(), Some(one), "the given-up turn ran");
+
+        // An open that ran while the end was asked: its process ends untold.
+        let three = {
+            let mut runtime = runtime.lock().unwrap();
+            let two = runtime.desk.test_seat().turn.as_ref().unwrap().tag;
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: two,
+                outcome: TurnOutcome::Done,
+            });
+            assert!(say(&mut runtime, json!({"text": "three"})));
+            sent(&received)
+        };
+        let held = runtime.lock().unwrap().desk.test_seat().grant;
+        let mut opened = worker.running.take().unwrap();
+        opened.grant = held.unwrap() + 1;
+        let process = (opened.host.pid(), opened.host.started());
+        assert!(!worker.start_opened(&three, opened, false, Choices::default()));
+        assert!(worker.running.is_none());
+        assert!(gone(process));
+        let runtime = runtime.lock().unwrap();
+        assert_eq!(runtime.desk.test_seat().grant, held, "the open was told");
+        assert_eq!(
+            runtime.desk.test_seat().turn.as_ref().map(|turn| turn.tag),
+            Some(three.tag)
+        );
+    }
+
+    /// The runner stamps each message with the ends asked before it was
+    /// handed over: one handed over before an end never opens, and one
+    /// handed over after an end opens a new process (refused here: this
+    /// test's platform issues no identity, which ends its turn).
+    #[test]
+    fn a_message_handed_over_before_an_end_never_opens_and_one_after_it_does() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
+        let (before, before_process, _) =
+            idle_runner(&runtime, root.path(), 0, one, Arc::clone(&platform));
+        let (after_end, _, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let two = the_next_message(&runtime, &received, one);
+        assert!(before.send(SeatOrder::Send(two)).is_ok());
+        assert!(before.send(SeatOrder::End).is_ok());
+        drop(before);
+        assert!(gone(before_process));
+        assert!(issues.try_recv().is_err(), "the given-up message opened");
+
+        let two = {
+            let mut runtime = runtime.lock().unwrap();
+            assert!(say(&mut runtime, json!({"text": "three"})));
+            runtime.desk.test_seat().turn.as_ref().unwrap().tag
+        };
+        let three = the_next_message(&runtime, &received, two);
+        assert!(after_end.send(SeatOrder::End).is_ok());
+        assert!(after_end.send(SeatOrder::Send(three)).is_ok());
+        issues
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the message handed over after the end opened");
+        drop(after_end);
+        assert!(!after(&runtime).0, "the refused open ended its turn");
     }
 
     /// S2, from the worker: a turn the agent answered past its cap ends
