@@ -62,23 +62,28 @@ function release(views: boolean): PhoneMission {
         ]
       : undefined,
     nodes: [
-      merged("notes", "릴리스 노트 초안", 2085, "claude", { ...ran("claude", "Sonnet 5.5", 2 * HOUR, 18), step_bar: { source: "worker", tones: ["done", "done", "done"] }, ...checked("pass") }),
+      merged("notes", "릴리스 노트 초안", 2085, "claude", { ...ran("claude", "Sonnet 5.5", 2 * HOUR, 18), step_bar: { source: "worker", tones: ["done", "done", "done"] }, gate: look("passed", "릴리스 노트 문장", 3), ...checked("pass") }),
       merged("pin", "agy 고정 버전 올리기", 2082, "codex", ran("codex", "gpt-5.5", 2 * HOUR, 9)),
       merged("bump", "버전 번호 올리기", 2080, "claude"),
       merged("log", "체인지로그 확인", 2079, "codex"),
       // The plan gives the operator this merge: a faint orange person stands before its destination until the pull request is ready.
       step("holder", "holder 버전 폴더 정리", "working", { pr: 2091, pr_state: "pending", merge: { by: "operator", why: "holder 경로는 직접 확인", state: "ahead", prs: [2091] }, worker_agent: "codex", stage: 2, agent: { device_id: "local", pane_id: "gallery-holder" }, ...ran("codex", "gpt-5.5", 42 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "done", "done", "working", "plan"], now: "리뷰 지적 반영" }, ...checked("pass", "open") }),
-      step("rehearsal", "마이그레이션 리허설", "working", { depends_on: ["holder"], pr: 2093, pr_state: "pending", base_pr: 2091, worker_agent: "claude", stage: 1, agent: { device_id: "local", pane_id: "gallery-rehearsal" }, ...ran("claude", "Opus 5.5", 17 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "working", "plan", "plan"], now: "옛 상태 폴더 올려 보기" } }),
+      step("rehearsal", "마이그레이션 리허설", "working", { depends_on: ["holder"], pr: 2093, pr_state: "pending", base_pr: 2091, worker_agent: "claude", stage: 1, agent: { device_id: "local", pane_id: "gallery-rehearsal" }, ...ran("claude", "Opus 5.5", 17 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "working", "plan", "plan"], now: "옛 상태 폴더 올려 보기" }, gate: look("open", "옛 상태 폴더를 올린 화면", 2) }),
       // Its worker Hide put to sleep: the card says so, never a wait on it (letters-missions-simplify B23).
-      step("sign", "Windows 서명 단계", "working", { depends_on: ["bump"], worker_agent: "claude", stage: 0, agent_runtime: "asleep", work: { state: "asleep" }, ...ran("claude", "Sonnet 5.5", 31 * MINUTE, null), step_bar: { source: "plan", tones: ["plan", "plan", "plan"] } }),
+      step("sign", "Windows 서명 단계", "working", { depends_on: ["bump"], worker_agent: "claude", stage: 0, agent_runtime: "asleep", work: { state: "asleep" }, ...ran("claude", "Sonnet 5.5", 31 * MINUTE, null), step_bar: { source: "plan", tones: ["plan", "plan", "plan"] }, gate: look("ahead", "서명 없는 설치 화면", 3) }),
       step("verify", "릴리스 빌드 확인", "planned", { kind: "general", preset: "verify", delivery: null, depends_on: ["rehearsal", "sign"], worker_agent: "claude", run: { from: "plan", agent: "claude", model: "Sonnet 5.5" }, agent_runtime: null, step_bar: { source: "plan", tones: ["plan", "plan"] } }),
     ],
   });
 }
 
+/** A step's end gate as the core sends it, its 👤 pin after `pin` cells of its steps bar. */
+function look(state: "ahead" | "open" | "passed", what: string, pin: number): NonNullable<PhoneMissionNode["gate"]> {
+  return { state, look: what, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: state === "passed" ? "card" : null, said: state === "passed" ? "계속 진행" : null, pin };
+}
+
 /** General steps of each preset at work, done and planned, a deploy step's start gate ahead and asking, and a waiting step (PRD node-presets B10, B12): the phone draws each preset's icon and name until a finished one ends in its result line or verdict, as the desktop's card does. */
 function presets(): PhoneMission {
-  const gate = (state: "ahead" | "open") => ({ state, look: "배포해도 될지", when: "start" as const, ask: state === "open" ? 4 : null, since_unix_ms: state === "open" ? Date.now() - 2 * MINUTE : null, long_wait_at_unix_ms: null, via: null, said: null });
+  const gate = (state: "ahead" | "open") => ({ state, look: "배포해도 될지", when: "start" as const, ask: state === "open" ? 4 : null, since_unix_ms: state === "open" ? Date.now() - 2 * MINUTE : null, long_wait_at_unix_ms: null, via: null, said: null, pin: 0 });
   const general = (key: string, title: string, status: PhoneMissionNode["status"], preset: PhoneMissionNode["preset"], over: Partial<PhoneMissionNode> = {}) =>
     step(key, title, status, { kind: "general", preset, delivery: null, worker_agent: status === "planned" ? null : "claude", agent_runtime: status === "planned" ? null : status === "done" ? "ended" : "running", ...over });
   return mission(PRESETS_MISSION, "1.2.8 출시", {
@@ -88,8 +93,8 @@ function presets(): PhoneMission {
       general("survey", "열린 PR 정리 기준", "working", "research"),
       general("check", "합친 변경 검증", "done", "verify", { depends_on: ["cause"], worker_agent: "codex", ...ran("codex", "gpt-5.5", 2 * HOUR, 34), verdict: "fail", checks: { passed: 11, total: 12 } }),
       general("copy", "사이트 문구 정리", "working", null),
-      general("ship", "1.2.8 배포", "planned", "deploy", { depends_on: ["check"], gate: gate("open") }),
-      general("store", "앱 스토어 제출", "planned", "deploy", { depends_on: ["survey"], gate: gate("ahead") }),
+      general("ship", "1.2.8 배포", "planned", "deploy", { depends_on: ["check"], gate: gate("open"), step_bar: { source: "plan", tones: ["plan", "plan"] } }),
+      general("store", "앱 스토어 제출", "planned", "deploy", { depends_on: ["survey"], gate: gate("ahead"), step_bar: { source: "plan", tones: ["plan", "plan"] } }),
       step("login", "로그인 수정 기다림", "working", { kind: "wait", delivery: null, pr: null, worker_agent: null, agent_runtime: null, external_pr: 1232, external_base: "main", external_state: "pending" }),
     ],
   });

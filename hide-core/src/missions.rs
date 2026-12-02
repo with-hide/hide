@@ -3255,8 +3255,8 @@ pub struct NodeInput {
     /// The place the operator looks, in at most `GATE_CHARS` characters
     /// (PRD mission-human-gate D-01, D-13), before the node is done or,
     /// with `when: start`, before it starts (PRD node-presets D-06): one
-    /// text, `{"look": …, "when": …}`, or a list a node may hold one of.
-    /// Left out, a replan keeps the gate the node has, and a new node, or one
+    /// text, `{"look": …, "when": …, "after": …}`, or a list a node may
+    /// hold one of. Left out, a replan keeps the gate the node has, and a new node, or one
     /// whose preset changes, takes its new preset's (`PresetRow::gate`), none
     /// included; `null` or an empty list takes it away, so a gate left out is
     /// never written as `null`.
@@ -3285,6 +3285,12 @@ pub struct GateInput {
     pub look: String,
     #[serde(default, skip_serializing_if = "GateWhen::is_end")]
     pub when: GateWhen,
+    /// The step of the node's `steps`, counted from 1, after which the
+    /// operator looks: a screen the worker shows mid-work names the step its
+    /// captures come after. Left out, an end gate looks after the last step
+    /// and a start gate before the first; a start gate names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u32>,
 }
 
 impl NodeInput {
@@ -3475,6 +3481,7 @@ fn gate_input<'de, D: Deserializer<'de>>(
                 One::Text(look) => GateInput {
                     look,
                     when: GateWhen::End,
+                    after: None,
                 },
                 One::Gate(gate) => gate,
             }
@@ -3818,7 +3825,8 @@ pub(crate) fn apply_plan(
             if let Some(gate) = &gate
                 && crate::mission_criteria::set_gate(
                     &mut node.criteria,
-                    gate.first().map(|gate| (gate.look.trim(), gate.when)),
+                    gate.first()
+                        .map(|gate| (gate.look.trim(), gate.when, gate.after)),
                 )
                 && node
                     .attention
@@ -3935,6 +3943,11 @@ fn valid_steps(steps: &[String]) -> bool {
 /// bound, so a plan cannot put one on a node that already started
 /// (`mission_gate_node_started`), whether it names it or the node's preset
 /// brings it.
+///
+/// The step a gate looks after (`after`) is one of the node's steps after
+/// the plan, on an end gate only (`mission_gate_after_invalid`), so a plan
+/// that cuts the steps below a gate it keeps is refused as well, unless the
+/// node is done and its gate can no longer change.
 fn check_gate(
     mission: &Mission,
     node: &NodeInput,
@@ -3942,7 +3955,26 @@ fn check_gate(
 ) -> Result<(), String> {
     let refused = |code: &str| Err(crate::coordination::refusal(code, &node.key));
     let before = mission.node(&node.key);
+    // The step a gate looks after is one of the steps the node has after
+    // this plan, whether the plan names the gate or keeps the one it has.
+    let steps = node
+        .steps
+        .as_ref()
+        .map(Vec::len)
+        .or(before.map(|before| before.steps.len()))
+        .unwrap_or(0);
+    let past_steps =
+        |after: u32| after == 0 || usize::try_from(after).map_or(true, |after| after > steps);
     let Some(gate) = planned_gate(mission, node, language) else {
+        let kept = before
+            .and_then(|before| crate::mission_criteria::gate(&before.criteria))
+            .and_then(|line| line.after);
+        // A done node's gate cannot change (`mission_gate_node_done`), so its
+        // steps may still be cut: the pin then stands after the last cell.
+        let done = before.is_some_and(|before| before.status == NodeStatus::Done);
+        if kept.is_some_and(past_steps) && !done {
+            return refused("mission_gate_after_invalid");
+        }
         return Ok(());
     };
     if gate.len() > 1 {
@@ -3961,15 +3993,21 @@ fn check_gate(
             return refused("mission_gate_exempt");
         }
     }
+    if let Some(gate) = gate
+        && let Some(after) = gate.after
+        && (gate.when == GateWhen::Start || past_steps(after))
+    {
+        return refused("mission_gate_after_invalid");
+    }
     let now = before
         .and_then(|before| crate::mission_criteria::gate(&before.criteria))
-        .map(|line| (line.text.as_deref(), line.when));
-    let next = gate.map(|gate| (Some(gate.look.trim()), gate.when));
+        .map(|line| (line.text.as_deref(), line.when, line.after));
+    let next = gate.map(|gate| (Some(gate.look.trim()), gate.when, gate.after));
     let done = before.is_some_and(|before| before.status == NodeStatus::Done);
     if done && now != next {
         return refused("mission_gate_node_done");
     }
-    if next.is_some_and(|(_, when)| when == GateWhen::Start)
+    if next.is_some_and(|(_, when, _)| when == GateWhen::Start)
         && now != next
         && before.is_some_and(MissionNode::started)
     {
@@ -4008,6 +4046,7 @@ fn planned_gate(
             .map(|(look, when)| GateInput {
                 look: look.get(language).to_owned(),
                 when: *when,
+                after: None,
             })
             .collect(),
     )
@@ -5000,6 +5039,9 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "mission_gate_too_long" | "mission_gate_invalid" => {
             "Write the gate as one line of at most 80 characters naming what the operator looks at, such as the map screen"
+        }
+        "mission_gate_after_invalid" => {
+            "Name in the gate's \"after\" one of the node's steps, counted from 1, after which the operator looks; a start gate names none, since it looks before the first"
         }
         "mission_operator_merge_invalid" => {
             "Give \"operator_merge\" only to a change delivered by pull request in a mission whose scope is merge, as one line of at most 80 characters saying why the operator merges it; with scope pr every pull request is the operator's already, and null gives the node back to the scope"
@@ -6917,6 +6959,153 @@ pub(crate) mod tests {
             .0,
             "mission_wait_invalid"
         );
+    }
+
+    /// A gate may name the step after which the operator looks (`after`,
+    /// counted from 1 in the node's steps): kept on its line, changed as its
+    /// words are, refused at 0, past the steps the node has after the plan
+    /// (a kept gate included) and on a start gate; a gate without it, and a
+    /// line written before it, read as they did.
+    #[test]
+    fn a_gate_names_the_step_after_which_the_operator_looks() {
+        let planned = |mission: &Mission, gate: Option<serde_json::Value>, steps: &[&str]| {
+            let mut fix = serde_json::to_value(node("fix", NodeKind::Change, &[])).unwrap();
+            if let Some(gate) = gate {
+                fix["gate"] = gate;
+            }
+            fix["steps"] = serde_json::json!(steps);
+            apply_plan(
+                mission,
+                &plan(vec![serde_json::from_value(fix).unwrap()]),
+                2,
+                InterfaceLanguage::Korean,
+            )
+        };
+        let refusal = |result: Result<Mission, String>| {
+            crate::coordination::split_refusal(&result.unwrap_err())
+                .0
+                .to_owned()
+        };
+        let steps = ["core", "card", "capture", "PR"];
+        let base = mission();
+        let named = planned(
+            &base,
+            Some(serde_json::json!({"look": "the card", "after": 3})),
+            &steps,
+        )
+        .unwrap();
+        let line = crate::mission_criteria::gate(&named.nodes[0].criteria).unwrap();
+        assert_eq!((line.when, line.after), (GateWhen::End, Some(3)));
+        let stored = serde_json::to_value(line).unwrap();
+        assert_eq!(stored["after"], 3);
+        // A line written before `after` names none and reads unchanged.
+        let mut older = stored.clone();
+        older.as_object_mut().unwrap().remove("after");
+        let read: crate::mission_criteria::Criterion = serde_json::from_value(older).unwrap();
+        assert_eq!(read.after, None);
+        // The string form names no step.
+        let text = planned(&base, Some(serde_json::json!("the card")), &steps).unwrap();
+        let line = crate::mission_criteria::gate(&text.nodes[0].criteria).unwrap();
+        assert_eq!((line.when, line.after), (GateWhen::End, None));
+        assert!(
+            !serde_json::to_value(line)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("after")
+        );
+        // A changed step is a changed gate; the same one keeps its line.
+        let mut lines = named.nodes[0].criteria.clone();
+        assert!(!crate::mission_criteria::set_gate(
+            &mut lines,
+            Some(("the card", GateWhen::End, Some(3)))
+        ));
+        assert!(crate::mission_criteria::set_gate(
+            &mut lines,
+            Some(("the card", GateWhen::End, Some(2)))
+        ));
+        for (gate, steps, expected) in [
+            (
+                serde_json::json!({"look": "the card", "after": 0}),
+                &steps[..],
+                "mission_gate_after_invalid",
+            ),
+            (
+                serde_json::json!({"look": "the card", "after": 5}),
+                &steps[..],
+                "mission_gate_after_invalid",
+            ),
+            (
+                serde_json::json!({"look": "the card", "after": 1}),
+                &[][..],
+                "mission_gate_after_invalid",
+            ),
+            (
+                serde_json::json!({"look": "the card", "when": "start", "after": 1}),
+                &steps[..],
+                "mission_gate_after_invalid",
+            ),
+        ] {
+            assert_eq!(
+                refusal(planned(&base, Some(gate.clone()), steps)),
+                expected,
+                "{gate}"
+            );
+        }
+        // A replan that keeps the gate and cuts the steps below it is refused;
+        // one that keeps enough steps is not.
+        assert_eq!(
+            refusal(planned(&named, None, &steps[..2])),
+            "mission_gate_after_invalid"
+        );
+        let kept = planned(&named, None, &steps[..3]).unwrap();
+        assert_eq!(
+            crate::mission_criteria::gate(&kept.nodes[0].criteria).and_then(|line| line.after),
+            Some(3)
+        );
+        // A done node's gate cannot change, its step included, so its steps
+        // may still be cut.
+        let mut done = named.clone();
+        done.nodes[0].status = NodeStatus::Done;
+        assert!(planned(&done, None, &steps[..2]).is_ok());
+        assert_eq!(
+            refusal(planned(
+                &done,
+                Some(serde_json::json!({"look": "the card", "after": 2})),
+                &steps
+            )),
+            "mission_gate_node_done"
+        );
+        // A step changed while the gate is raised takes the raise with it and
+        // opens the line anew at its new place.
+        let mut raised = named.clone();
+        raised.nodes[0].attention = Some(Attention {
+            reason: AttentionReason::HumanGate,
+            pr: None,
+            agent: None,
+            key: 1,
+            since_unix_ms: 1,
+            notified: false,
+        });
+        let moved = planned(
+            &raised,
+            Some(serde_json::json!({"look": "the card", "after": 2})),
+            &steps,
+        )
+        .unwrap();
+        let line = crate::mission_criteria::gate(&moved.nodes[0].criteria).unwrap();
+        assert_eq!(
+            (line.after, line.state, moved.nodes[0].attention.is_none()),
+            (Some(2), crate::mission_criteria::CriterionState::Open, true)
+        );
+        // The same place keeps the raise.
+        let kept = planned(
+            &raised,
+            Some(serde_json::json!({"look": "the card", "after": 3})),
+            &steps,
+        )
+        .unwrap();
+        assert!(kept.nodes[0].attention.is_some());
     }
 
     /// PRD letters-missions-simplify D-32: a book a build kept while a node

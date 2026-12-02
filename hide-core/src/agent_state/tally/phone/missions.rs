@@ -476,6 +476,11 @@ pub struct PhoneGate {
     pub via: Option<String>,
     #[serde(default)]
     pub said: Option<String>,
+    /// How many cells of the steps bar stand before the step's 👤 pin, as
+    /// the core decided it for both screens (`gate_pin`); absent with no
+    /// bar, and from a Mac before it, which draws no pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -932,12 +937,9 @@ impl ModelNames {
 /// with no step left in it, the Conductor's steps, all planned. The step
 /// being worked is said only while its node is.
 fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>, worked: bool) -> Option<PhoneSteps> {
-    if let Some(plan) = plan {
-        let depths = crate::dag::depths(&plan.steps);
-        let mut order: Vec<(usize, &PlanStepIn)> = plan.steps.iter().enumerate().collect();
-        order.sort_by_key(|(index, step)| {
-            (depths.get(step.key.as_str()).copied().unwrap_or(0), *index)
-        });
+    if let Some(plan) = plan
+        && let Some(order) = crate::plans::bar_steps(&plan.steps, |step| step.status == "dropped")
+    {
         let current = plan
             .progress
             .current
@@ -945,25 +947,23 @@ fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>, worked: bool) -> Op
             .filter(|_| !plan.progress.finished);
         let tones: Vec<PhoneStepTone> = order
             .iter()
-            .filter(|(_, step)| step.status != "dropped")
-            .map(|(_, step)| match step.status.as_str() {
+            .filter(|step| step.status != "dropped")
+            .map(|step| match step.status.as_str() {
                 "done" => PhoneStepTone::Done,
                 _ if Some(step.key.as_str()) == current => PhoneStepTone::Working,
                 "working" => PhoneStepTone::Working,
                 _ => PhoneStepTone::Plan,
             })
             .collect();
-        if !tones.is_empty() {
-            let now = current
-                .filter(|_| worked)
-                .and_then(|key| plan.steps.iter().find(|step| step.key == key))
-                .map(|step| cut_to(&step.title, CARD_CHARS));
-            return Some(PhoneSteps {
-                source: "worker",
-                tones,
-                now,
-            });
-        }
+        let now = current
+            .filter(|_| worked)
+            .and_then(|key| plan.steps.iter().find(|step| step.key == key))
+            .map(|step| cut_to(&step.title, CARD_CHARS));
+        return Some(PhoneSteps {
+            source: "worker",
+            tones,
+            now,
+        });
     }
     (!conductor.is_empty()).then(|| PhoneSteps {
         source: "plan",
@@ -2302,7 +2302,9 @@ mod tests {
 
     /// The core's side of `contracts/fixtures/mission-card.json`: each step's
     /// worker row and steps bar are what the desktop's card decides for the
-    /// same node (`web/src/missionCard.test.ts` reads the same cases).
+    /// same node, and its gate's pin stands where the core's `gate_pin` puts
+    /// it on that bar and reaches the phone as it is
+    /// (`web/src/missionCard.test.ts` reads the same cases).
     #[test]
     fn a_steps_card_facts_are_the_ones_the_desktop_decides() {
         let table: Value = serde_json::from_str(include_str!(
@@ -2314,6 +2316,28 @@ mod tests {
             if extra.get("worker").is_none() {
                 extra["worker"] = Value::Null;
             }
+            if let Some(gate) = case.get("gate") {
+                let plan: Vec<PlanStepIn> = extra
+                    .get("plan")
+                    .map(|plan| serde_json::from_value(plan["steps"].clone()).unwrap())
+                    .unwrap_or_default();
+                let conductor = extra
+                    .get("steps")
+                    .map_or(0, |steps| steps.as_array().unwrap().len());
+                let when: crate::missions::GateWhen =
+                    serde_json::from_value(gate["when"].clone()).unwrap();
+                let after = gate
+                    .get("after")
+                    .map(|after| u32::try_from(after.as_u64().unwrap()).unwrap());
+                let dropped = |step: &PlanStepIn| step.status == "dropped";
+                let bar: Vec<bool> = crate::plans::bar_steps(&plan, dropped)
+                    .map_or(vec![false; conductor], |steps| {
+                        steps.into_iter().map(dropped).collect()
+                    });
+                let pin = crate::runtime::mission_gates::gate_pin(when, after, &bar);
+                assert_eq!(pin.map(u64::from), case["pin"].as_u64(), "{}", case["name"]);
+                extra["gate"] = json!({"state": "ahead", "look": "the card", "pin": pin});
+            }
             let mut rest = rest(
                 vec![mission("m1", 10, "running", vec![node("a", extra)])],
                 json!({"status": {"remote": [], "background_ai": table["background_ai"]}}),
@@ -2323,9 +2347,14 @@ mod tests {
             assert_eq!(
                 (
                     serde_json::to_value(&sent.run).unwrap(),
-                    serde_json::to_value(&sent.step_bar).unwrap()
+                    serde_json::to_value(&sent.step_bar).unwrap(),
+                    sent.gate.and_then(|gate| gate.pin).map(u64::from),
                 ),
-                (case["run"].clone(), case["step_bar"].clone()),
+                (
+                    case["run"].clone(),
+                    case["step_bar"].clone(),
+                    case["pin"].as_u64()
+                ),
                 "{}",
                 case["name"]
             );

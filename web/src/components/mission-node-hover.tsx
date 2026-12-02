@@ -49,7 +49,7 @@ export type NodeHoverFacts = {
   wait?: WaitCard | null;
   result: ResultLine | null;
   /** What the operator does on the node, the card's band. */
-  gate: Pick<MissionGate, "state" | "look"> | null;
+  gate: Pick<MissionGate, "state" | "look" | "pin"> | null;
   mergeDue: boolean;
 };
 
@@ -118,7 +118,7 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
         {work ? (
           <Row label={t("mission.popover.steps")} data="steps" column>
             <span className="flex min-w-0 items-center gap-xs">
-              <StepCells tones={work.steps.map((step) => step.tone)} pace={facts.pace} className="min-w-0 flex-1" />
+              <StepCells tones={work.steps.map((step) => step.tone)} pace={facts.pace} pin={facts.gate} className="min-w-0 flex-1" />
               {count ? <span className="shrink-0 tabular-nums text-muted-foreground" data-node-hover-count="true">{count}</span> : null}
             </span>
             {work.now && node.status === "working" ? <StepNow now={work.now} pace={facts.pace} className="break-words" /> : null}
