@@ -2,9 +2,11 @@
 //! a rename from a row, a pane, a tab or `hide session rename` shows on the
 //! session's row at once, until the agent renames the session later.
 use super::*;
-use crate::links::ledger::{LedgerUpdate, SessionIdentity};
+use std::sync::{Arc, Mutex};
+
+use crate::links::ledger::{LedgerAnswer, LedgerUpdate, SessionIdentity};
 use crate::links::worker::LinkClient;
-use crate::session_names::HideName;
+use crate::session_names::{HideName, Load};
 
 const PATH: &str = "/session-names";
 const PANE: &str = "w-order:t1:p";
@@ -233,4 +235,98 @@ fn renaming_a_tab_that_holds_an_agent_renames_its_session() {
         )]
     );
     assert_eq!(title(&mut runtime, titles(None, None)), "탭에서 지은 이름");
+}
+
+/// Retention that removes a named session takes the name off the row that
+/// still draws it: its machine publishes again.
+#[test]
+fn a_pruned_sessions_row_is_drawn_again_with_its_automatic_name() {
+    let (mut runtime, _client) = started(titles(None, None));
+    rename(&mut runtime, "r1", "이름");
+    assert_eq!(title(&mut runtime, titles(None, None)), "이름");
+    runtime.take_republish_request();
+    runtime.ingest_link_pruned(vec![session(crate::node::TEST_NODE)]);
+    assert!(runtime.take_republish_request());
+    assert_eq!(title(&mut runtime, titles(None, None)), "자동 제목");
+    // A pruned session that held no name asks for nothing.
+    runtime.ingest_link_pruned(vec![session(crate::node::TEST_NODE)]);
+    assert!(!runtime.take_republish_request());
+}
+
+/// A read of the saved names that failed is read again by the first publish
+/// after its wait, and the rows show what it brings.
+#[test]
+fn a_failed_read_of_the_saved_names_is_read_again_by_a_later_publish() {
+    let (runtime, _client) = started(titles(None, None));
+    let runtime = Arc::new(Mutex::new(runtime));
+    let mut guard = runtime.lock().unwrap();
+    guard.install_worker_context(
+        Arc::downgrade(&runtime),
+        crate::handle::ChangeNotifier::noop(),
+    );
+    guard.ingest_session_names(Err("ledger_rpc_capacity".into()));
+    title(&mut guard, titles(None, None));
+    assert_eq!(guard.session_names.load, Load::Idle, "inside its wait");
+    // The wait has passed.
+    guard.session_names.retry_at_ms = 0;
+    title(&mut guard, titles(None, None));
+    assert_eq!(guard.session_names.load, Load::Loading);
+    // The link worker's answer.
+    guard.ingest_session_names(Ok(LedgerAnswer::SessionNames(vec![(
+        session(crate::node::TEST_NODE),
+        named("저장된 이름", None).unwrap(),
+    )])));
+    assert_eq!(title(&mut guard, titles(None, None)), "저장된 이름");
+}
+
+/// A name given before a restart shows after it: the next core reads it
+/// from the ledger its link worker opens.
+#[test]
+fn a_name_given_before_a_restart_shows_after_it() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    hide_platform::fs::private::create_dir_all(&state).unwrap();
+    let start = || {
+        let (mut runtime, _) = live_tab_order_runtime(PATH);
+        runtime.state_path = state.join("app.json");
+        let runtime = Arc::new(Mutex::new(runtime));
+        runtime.lock().unwrap().install_worker_context(
+            Arc::downgrade(&runtime),
+            crate::handle::ChangeNotifier::noop(),
+        );
+        let worker = crate::runtime::links::spawn_worker(
+            &runtime,
+            crate::handle::ChangeNotifier::noop(),
+        )
+        .unwrap();
+        runtime
+            .lock()
+            .unwrap()
+            .ingest_session(Ok(payload(titles(None, None))));
+        wait_for("the saved names read", || {
+            runtime.lock().unwrap().session_names.load == Load::Ready
+        });
+        (runtime, worker)
+    };
+    let (runtime, worker) = start();
+    rename(&mut runtime.lock().unwrap(), "r1", "재시작 뒤 이름");
+    let store = hide_kit::layout::links_store(&state);
+    wait_for("the name in the ledger", || {
+        rusqlite::Connection::open(&store)
+            .and_then(|connection| {
+                connection.query_row(
+                    "SELECT hide_name FROM ledger_titles WHERE id=?1",
+                    [SESSION],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+            })
+            .is_ok_and(|name| name.as_deref() == Some("재시작 뒤 이름"))
+    });
+    drop(worker);
+    drop(runtime);
+    let (runtime, _worker) = start();
+    assert_eq!(
+        title(&mut runtime.lock().unwrap(), titles(None, None)),
+        "재시작 뒤 이름"
+    );
 }
