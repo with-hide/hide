@@ -36,6 +36,8 @@ use hide_node_link::protocol::{Call, RootOpened, RootRef};
 use hide_node_link::register::Registrable;
 use hide_node_link::terminal::{GridSize, KeyTarget, ScreenInput, TerminalControl, TerminalReport};
 use hide_node_link::{ErrorCode, LinkError, NodeLink, call_as, call_as_with_progress};
+use hide_session::Agent;
+use hide_session::label_transcript::{LabelTranscript, LabelTranscriptRequest};
 use serde_json::{Value, json};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -51,6 +53,12 @@ const SCENARIO_WSL: &str = "/mnt/c/hide-wsl-scenario";
 const PAGE: &str = "hide-wsl-page";
 const PAGE_BASE64: &str = "aGlkZS13c2wtcGFnZQ==";
 const PAGE_PORT: u16 = 47613;
+/// A Claude Code session inside WSL, which names itself.
+const SESSION: &str = "a1b2c3d4-0000-4000-8000-000000000001";
+const SESSION_FILE: &str = include_str!(
+    "../../../hide-session/tests/fixtures/adapters/claude-2.1.288/projects/-work-app/a1b2c3d4-0000-4000-8000-000000000001.jsonl"
+);
+const SESSION_TITLE: &str = "요청 보기 만들기";
 /// A stand-in for the Pi CLI: it answers where it ran and as whom.
 const PI: &str = r#"#!/bin/sh
 cat >/dev/null
@@ -733,6 +741,7 @@ fn a_wsl_device_keeps_a_windows_drive_project_its_page_and_hide_ai_across_a_reco
     std::fs::create_dir_all(windows.join("app")).unwrap();
     std::fs::write(windows.join("app").join("index.html"), PAGE).unwrap();
     std::fs::write(windows.join("pi"), PI).unwrap();
+    std::fs::write(windows.join("session.jsonl"), SESSION_FILE).unwrap();
     let project = format!("{SCENARIO_WSL}/app");
 
     // B2: consent, install, connect.
@@ -753,6 +762,37 @@ fn a_wsl_device_keeps_a_windows_drive_project_its_page_and_hide_ai_across_a_reco
         ),
     );
     let link = Arc::clone(&first.node.host);
+
+    // A row's name is the session's own: the node reads it from a file only
+    // it can name, and this core, on another system, reads the whole answer.
+    journey.step("the session's title");
+    let session = format!("{home}/.claude/projects/-work-app/{SESSION}.jsonl");
+    as_root(
+        &distro,
+        &format!(
+            "install -D -m 600 {SCENARIO_WSL}/session.jsonl {session} && chown -R {USER}:{USER} {home}/.claude"
+        ),
+    );
+    let read: LabelTranscript = call_as(
+        &*link,
+        Call::LabelTranscript {
+            request: Box::new(LabelTranscriptRequest {
+                account: Default::default(),
+                agent: Agent::Claude,
+                reference_kind: "id".to_owned(),
+                reference_value: SESSION.to_owned(),
+                cwd: Some("/work/app".to_owned()),
+                checkpoint: None,
+                subagents: Default::default(),
+                turns: None,
+                tools: None,
+            }),
+        },
+        TIMEOUT,
+    )
+    .unwrap_or_else(|error| panic!("the session's label read: {error}"));
+    assert_eq!(read.title.as_deref(), Some(SESSION_TITLE));
+    assert_eq!(read.confirmed.source_path, Some(session));
 
     journey.step("the Windows drive project");
     // B8, D-02: a folder outside the distribution's home is a project only
