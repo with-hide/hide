@@ -5268,7 +5268,7 @@ pub(crate) mod tests {
         });
         let kept = apply_plan(&asked, &gated("the screen"), 3, InterfaceLanguage::Korean).unwrap();
         assert!(kept.nodes[0].attention.is_some() && kept.question.is_some());
-        assert_eq!(kept.nodes[0].handled, [cause.clone()]);
+        assert_eq!(kept.nodes[0].handled, std::slice::from_ref(&cause));
         let changed = apply_plan(&asked, &gated("the log"), 3, InterfaceLanguage::Korean).unwrap();
         assert_eq!(changed.nodes[0].attention, None);
         assert!(changed.nodes[0].handled.is_empty());
