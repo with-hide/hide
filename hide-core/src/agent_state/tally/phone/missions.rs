@@ -937,8 +937,9 @@ impl ModelNames {
 /// with no step left in it, the Conductor's steps, all planned. The step
 /// being worked is said only while its node is.
 fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>, worked: bool) -> Option<PhoneSteps> {
-    if let Some(plan) = plan {
-        let order = crate::dag::listed_order(&plan.steps);
+    if let Some(plan) = plan
+        && let Some(order) = crate::plans::bar_steps(&plan.steps, |step| step.status == "dropped")
+    {
         let current = plan
             .progress
             .current
@@ -954,17 +955,15 @@ fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>, worked: bool) -> Op
                 _ => PhoneStepTone::Plan,
             })
             .collect();
-        if !tones.is_empty() {
-            let now = current
-                .filter(|_| worked)
-                .and_then(|key| plan.steps.iter().find(|step| step.key == key))
-                .map(|step| cut_to(&step.title, CARD_CHARS));
-            return Some(PhoneSteps {
-                source: "worker",
-                tones,
-                now,
-            });
-        }
+        let now = current
+            .filter(|_| worked)
+            .and_then(|key| plan.steps.iter().find(|step| step.key == key))
+            .map(|step| cut_to(&step.title, CARD_CHARS));
+        return Some(PhoneSteps {
+            source: "worker",
+            tones,
+            now,
+        });
     }
     (!conductor.is_empty()).then(|| PhoneSteps {
         source: "plan",
@@ -2330,11 +2329,11 @@ mod tests {
                 let after = gate
                     .get("after")
                     .map(|after| u32::try_from(after.as_u64().unwrap()).unwrap());
-                let bar = crate::runtime::mission_gates::bar_steps(
-                    &plan,
-                    |step| step.status == "dropped",
-                    conductor,
-                );
+                let dropped = |step: &PlanStepIn| step.status == "dropped";
+                let bar: Vec<bool> = crate::plans::bar_steps(&plan, dropped)
+                    .map_or(vec![false; conductor], |steps| {
+                        steps.into_iter().map(dropped).collect()
+                    });
                 let pin = crate::runtime::mission_gates::gate_pin(when, after, &bar);
                 assert_eq!(pin.map(u64::from), case["pin"].as_u64(), "{}", case["name"]);
                 extra["gate"] = json!({"state": "ahead", "look": "the card", "pin": pin});

@@ -96,9 +96,11 @@ test("a planned review stays quiet until arrival and the phone's answer passes t
 });
 
 /** A card's 👤 pin: its gate's state and how many cells of the steps bar stand before it. */
-async function pinOf(card: Locator): Promise<[string | null, number]> {
-  const pin = card.locator("[data-step-pin]");
-  return [await pin.getAttribute("data-step-pin"), await pin.evaluate((el) => Array.from(el.parentElement!.children).indexOf(el))];
+async function pinOf(card: Locator): Promise<[string | null, number] | null> {
+  return card.evaluate((el) => {
+    const pin = el.querySelector<HTMLElement>("[data-step-pin]");
+    return pin ? [pin.dataset.stepPin ?? null, Array.from(pin.parentElement!.children).indexOf(pin)] : null;
+  });
 }
 
 /** Each card's pin, read again until it stands as expected. */
@@ -126,7 +128,7 @@ test("a gate's pin stands after the step the plan names and stays there when the
     });
     await mission(conductor, ["create", "--title", "카드 핀"]);
     // A gate naming the second step, an end gate naming none, and a start gate.
-    await mission(conductor, ["plan", "--json", JSON.stringify({ scope: "pr", nodes: [
+    await mission(conductor, ["plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
       { key: "screen", title: "카드 핀 화면", kind: "research", criteria: ["핀이 보인다"], steps: ["핀 그리기", "캡처", "보고"], gate: { look: "카드의 핀", after: 2 } },
       { key: "docs", title: "문서", kind: "research", criteria: ["문서가 정리됨"], steps: ["읽기", "쓰기"], gate: "문서 문장" },
       { key: "ship", title: "배포", kind: "research", criteria: ["올라감"], depends_on: ["screen"], steps: ["올리기", "확인"], gate: { look: "배포해도 될지", when: "start" } },
@@ -135,7 +137,7 @@ test("a gate's pin stands after the step the plan names and stays there when the
     const map = page.locator('[data-card="mission"]');
     const planned = { screen: ["ahead", 2], docs: ["ahead", 2], ship: ["ahead", 0] } satisfies Record<string, [string, number]>;
     await expectPins(map, planned);
-    await expect(map.locator('[data-mission-node="screen"]')).toHaveAttribute("aria-label", /2단계 뒤 확인|Looks after step 2/);
+    await expect(map.locator('[data-mission-node="screen"]')).toHaveAttribute("aria-label", /2단계 뒤 확인|Check after step 2/);
     await screenshot(page, "mission-gate-pin-plan-desktop");
     const paired = await pairDirectPhone(browser, daemon);
     phoneContext = paired.context;

@@ -98,8 +98,8 @@ pub struct GateView {
 /// Where a gate's 👤 pin stands on a node's steps bar, as the number of
 /// cells before it. `bar` is the list the bar is drawn from, in its order,
 /// each step whether it is dropped (a dropped step is no cell): the
-/// worker's own plan once a step is left in it, else the Conductor's steps
-/// (`bar_steps`). With a step named, the pin stands right after it, after
+/// worker's own plan once a step is left in it (`plans::bar_steps`), else
+/// the Conductor's steps. With a step named, the pin stands right after it, after
 /// the cells of the first `after` steps of that list, so after the last
 /// cell when the worker's plan is shorter; with none, before the first cell
 /// for a start gate and after the last for an end gate. None with no cell.
@@ -115,24 +115,6 @@ pub(crate) fn gate_pin(when: GateWhen, after: Option<u32>, bar: &[bool]) -> Opti
         (None, GateWhen::Start) => 0,
         (None, GateWhen::End) => cells(bar),
     })
-}
-
-/// The list a node's steps bar is drawn from (the desktop's `nodeSteps`),
-/// in its order, each step whether it is dropped: the worker's own `plan`
-/// in its checklist's order once a step is left in it, else the
-/// `conductor` steps the Conductor planned.
-pub(crate) fn bar_steps<N: crate::dag::Node>(
-    plan: &[N],
-    dropped: impl Fn(&N) -> bool,
-    conductor: usize,
-) -> Vec<bool> {
-    if plan.iter().all(&dropped) {
-        return vec![false; conductor];
-    }
-    crate::dag::listed_order(plan)
-        .into_iter()
-        .map(dropped)
-        .collect()
 }
 
 /// Whether `node` has an end gate the operator has not passed, on a node
@@ -259,17 +241,25 @@ impl Runtime {
             })
     }
 
-    /// `node`'s gate as the map reads it, on the steps bar drawn from `bar`
-    /// (`bar_steps`); none for a node without one.
+    /// `node`'s gate as the map reads it, its pin on the steps bar drawn
+    /// from the worker's `plan` or else the node's own steps; none for a
+    /// node without one.
     pub(super) fn gate_view(
         &self,
         mission: &Mission,
         node: &MissionNode,
-        bar: &[bool],
+        plan: Option<&crate::plans::PlanView>,
     ) -> Option<GateView> {
         let line = crate::mission_criteria::gate(&node.criteria)?;
         let look = line.text.clone().unwrap_or_default();
-        let pin = gate_pin(line.when, line.after, bar);
+        let dropped =
+            |step: &crate::plans::StepView| step.status == crate::plans::StepStatus::Dropped;
+        let bar: Vec<bool> =
+            match plan.and_then(|plan| crate::plans::bar_steps(&plan.steps, dropped)) {
+                Some(steps) => steps.into_iter().map(dropped).collect(),
+                None => vec![false; node.steps.len()],
+            };
+        let pin = gate_pin(line.when, line.after, &bar);
         if line.state == CriterionState::Pass {
             return Some(GateView {
                 state: GateState::Passed,

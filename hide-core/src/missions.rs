@@ -3946,7 +3946,8 @@ fn valid_steps(steps: &[String]) -> bool {
 ///
 /// The step a gate looks after (`after`) is one of the node's steps after
 /// the plan, on an end gate only (`mission_gate_after_invalid`), so a plan
-/// that cuts the steps below a gate it keeps is refused as well.
+/// that cuts the steps below a gate it keeps is refused as well, unless the
+/// node is done and its gate can no longer change.
 fn check_gate(
     mission: &Mission,
     node: &NodeInput,
@@ -3968,7 +3969,10 @@ fn check_gate(
         let kept = before
             .and_then(|before| crate::mission_criteria::gate(&before.criteria))
             .and_then(|line| line.after);
-        if kept.is_some_and(past_steps) {
+        // A done node's gate cannot change (`mission_gate_node_done`), so its
+        // steps may still be cut: the pin then stands after the last cell.
+        let done = before.is_some_and(|before| before.status == NodeStatus::Done);
+        if kept.is_some_and(past_steps) && !done {
             return refused("mission_gate_after_invalid");
         }
         return Ok(());
@@ -7059,6 +7063,49 @@ pub(crate) mod tests {
             crate::mission_criteria::gate(&kept.nodes[0].criteria).and_then(|line| line.after),
             Some(3)
         );
+        // A done node's gate cannot change, its step included, so its steps
+        // may still be cut.
+        let mut done = named.clone();
+        done.nodes[0].status = NodeStatus::Done;
+        assert!(planned(&done, None, &steps[..2]).is_ok());
+        assert_eq!(
+            refusal(planned(
+                &done,
+                Some(serde_json::json!({"look": "the card", "after": 2})),
+                &steps
+            )),
+            "mission_gate_node_done"
+        );
+        // A step changed while the gate is raised takes the raise with it and
+        // opens the line anew at its new place.
+        let mut raised = named.clone();
+        raised.nodes[0].attention = Some(Attention {
+            reason: AttentionReason::HumanGate,
+            pr: None,
+            agent: None,
+            key: 1,
+            since_unix_ms: 1,
+            notified: false,
+        });
+        let moved = planned(
+            &raised,
+            Some(serde_json::json!({"look": "the card", "after": 2})),
+            &steps,
+        )
+        .unwrap();
+        let line = crate::mission_criteria::gate(&moved.nodes[0].criteria).unwrap();
+        assert_eq!(
+            (line.after, line.state, moved.nodes[0].attention.is_none()),
+            (Some(2), crate::mission_criteria::CriterionState::Open, true)
+        );
+        // The same place keeps the raise.
+        let kept = planned(
+            &raised,
+            Some(serde_json::json!({"look": "the card", "after": 3})),
+            &steps,
+        )
+        .unwrap();
+        assert!(kept.nodes[0].attention.is_some());
     }
 
     /// PRD letters-missions-simplify D-32: a book a build kept while a node

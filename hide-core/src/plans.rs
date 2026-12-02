@@ -1072,6 +1072,16 @@ pub struct StepView {
     pub delegation: Option<DelegationView>,
 }
 
+/// A worker's plan as a mission node's steps bar draws it (the desktop's
+/// `nodeSteps`): its steps in its checklist's order (`dag::listed_order`),
+/// a dropped one kept in its place so a count over the list can skip it, or
+/// none when every step is dropped, which leaves the bar the Conductor's
+/// steps. The one place the bar's list is chosen: the phone's bar
+/// (`PhoneSteps`) and the gate's pin (`GateView::pin`) both read it.
+pub(crate) fn bar_steps<N: dag::Node>(plan: &[N], dropped: impl Fn(&N) -> bool) -> Option<Vec<&N>> {
+    (!plan.iter().all(&dropped)).then(|| dag::listed_order(plan))
+}
+
 impl dag::Node for StepView {
     fn key(&self) -> &str {
         &self.key

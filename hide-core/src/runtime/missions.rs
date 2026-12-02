@@ -5652,15 +5652,7 @@ impl Runtime {
                         github.is_some_and(|pulls| crate::mission_health::merge_ready(node, pulls)),
                     ),
                 };
-                view.gate = self.gate_view(
-                    mission,
-                    node,
-                    &super::mission_gates::bar_steps(
-                        view.plan.as_ref().map_or(&[][..], |plan| &plan.steps),
-                        |step| step.status == crate::plans::StepStatus::Dropped,
-                        view.steps.len(),
-                    ),
-                );
+                view.gate = self.gate_view(mission, node, view.plan.as_ref());
                 view.waiting_on = waiting_on(mission, &view, &lines);
                 let activity = record.and_then(|record| self.worker_activity(record));
                 // The map draws a stop, and a worker gone, from when a
