@@ -160,8 +160,12 @@ describe("the output a session's own line names (B27)", () => {
     // As a thread's view line carries it (`threadView.ts`): the call's argument as typed.
     const typedPage = (target: string): DeskOutput => ({ ...output(target, "page"), label: target, device_id: null, checkout: null, path: null, url: target });
     const place = { device: "mac", checkout: "/work/repo", folder: "/work/repo/a" };
-    expect(outputNamed(listed, typedPage("index.html"), place, "mac", "v2")).toBe(pageB);
-    expect(outputNamed(listed, typedPage("github.com/with-hide/hide/pull/2529/files"), place, "mac", "v1")).toBe(pageA);
+    // A listed page that shows a file is that file, read where its View's checkout is (mission-123 conv-marks).
+    expect(outputNamed(listed, typedPage("index.html"), place, "mac", "v2")).toEqual({ ...pageB, path: "/work/repo/b/index.html", url: null });
+    expect(outputNamed(listed, typedPage("github.com/with-hide/hide/pull/2529/files"), place, "mac", "v1")).toEqual({ ...pageA, path: "/work/repo/a/index.html", url: null });
+    // A page at a web address stays its page.
+    const web = page("v5", "https://github.com/with-hide/hide/pull/2529");
+    expect(outputNamed([...listed, web], typedPage("https://github.com/with-hide/hide/pull/2529"), place, "mac", "v5")).toBe(web);
     expect(outputNamed(listed, typed("notes.md"), place, "mac", "v4")).toBe(notesB);
   });
 
@@ -186,7 +190,8 @@ describe("the output a session's own line names (B27)", () => {
     expect(outputNamed([notesA, pageA], page, place, "mac", null)).toBe(page);
     // Words that name one View alone still find it: an absolute path, an address with its scheme.
     expect(outputNamed([notesA, pageA], typed("/work/repo/notes.md"), place, "mac", null)).toBe(notesA);
-    expect(outputNamed([notesA, pageA], typedPage("file:///work/repo/index.html"), place, "mac", null)).toBe(pageA);
+    // A page typed by its file's absolute path, as the thread reads `file:///work/repo/index.html`, finds the View showing it.
+    expect(outputNamed([notesA, pageA], typed("/work/repo/index.html"), place, "mac", null)).toMatchObject({ id: "v1", path: "/work/repo/index.html", url: null, device_id: "mac" });
   });
 
   it("leaves a file of this machine's own session as typed", () => {

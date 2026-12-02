@@ -6,7 +6,7 @@
 import { letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
 import { missionCounts, missionTurn } from "./missions";
 import { heldBy } from "./components/mission-hold";
-import { uriTarget } from "./terminalLinks";
+import { fileAddressPath } from "./terminalLinks";
 import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadFindSection, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
 
 export type ThreadConversation = {
@@ -174,9 +174,6 @@ function viewOutput(view: "browser" | "file" | "diff", target: string, viewId: s
 
 /** The file a page's typed target names, or null for a web address (or a `file:` address of another host). */
 function fileOfPage(target: string): string | null {
-  if (/^file:/iu.test(target)) {
-    const named = uriTarget(target);
-    return named?.kind === "path" ? named.path : null;
-  }
+  if (/^file:/iu.test(target)) return fileAddressPath(target);
   return HOST_PORT.test(target) || SCHEME.test(target) ? null : target;
 }
