@@ -92,6 +92,7 @@ beforeEach(() => {
   const native: Record<string, (options?: Record<string, unknown>) => unknown> = {
     "HideKeychain.list": () => ({ rooms: [A, B] }),
     "HideKeychain.read": (options) => ({ found: true, noiseKey: "n".repeat(43), credential: `credential-${String(options?.room).slice(0, 1)}` }),
+    "HideKeychain.save": () => undefined,
     "HidePush.state": () => ({ permission: "granted" }),
     "HidePush.enable": (options) => {
       const room = String(options?.room);
