@@ -329,20 +329,17 @@ impl Runtime {
         }
         let adapter = hide_agent_adapter::adapter(agent)?;
         let provider = self.catalog_provider(adapter.id)?;
-        let labels = if profile.is_default() {
-            &provider.model_labels
+        let item = if profile.is_default() {
+            None
         } else {
             let listed = self
                 .machine_profiles(machine)?
                 .profiles
                 .iter()
                 .find(|row| row.kind == adapter.id && row.id == profile.0)?;
-            match read_for(provider, listed)? {
-                own if !own.models.is_empty() => &own.model_labels,
-                _ => &provider.model_labels,
-            }
+            Some((listed.id.as_str(), listed.version))
         };
-        labels.get(model).filter(|label| *label != model).cloned()
+        ModelLists::of(provider).label(item, model)
     }
 
     /// What `machine`'s kit last reported of the agent `id` (its switch and
@@ -404,6 +401,65 @@ fn definition_fields(
 
 /// The list the last read gave for `profile` at its version now, if it
 /// reached it.
+/// An agent's model lists as Hide AI last read them on the core's machine:
+/// its own and each profile's, by the profile's id and the version it was
+/// read for. The one rule for the name a model shows, which the core's
+/// `model_label` and the phone's mission frame both read
+/// (`agent_state::tally::phone::missions`).
+pub(crate) struct ModelLists<'a> {
+    pub(crate) labels: &'a std::collections::BTreeMap<String, String>,
+    /// A profile's own read: its id, its version, whether it listed any
+    /// model, and the names it gave.
+    pub(crate) profiles: Vec<(
+        &'a str,
+        u64,
+        bool,
+        &'a std::collections::BTreeMap<String, String>,
+    )>,
+}
+
+impl<'a> ModelLists<'a> {
+    pub(crate) fn of(provider: &'a BackgroundAiProviderSnapshot) -> Self {
+        Self {
+            labels: &provider.model_labels,
+            profiles: provider
+                .profile_models
+                .iter()
+                .map(|read| {
+                    (
+                        read.profile.as_str(),
+                        read.version,
+                        !read.models.is_empty(),
+                        &read.model_labels,
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// The name the agent shows for `model` in the list of `item`, a
+    /// profile by its id and version now, or the built-in default for
+    /// `None`: the profile's own list when its read at that version named
+    /// models, else the agent's. None while the profile's list is unread and
+    /// for a model the list names as it is, which is then shown as it is.
+    pub(crate) fn label(&self, item: Option<(&str, u64)>, model: &str) -> Option<String> {
+        let labels = match item {
+            None => self.labels,
+            Some((id, version)) => {
+                match self
+                    .profiles
+                    .iter()
+                    .find(|(profile, read, _, _)| *profile == id && *read == version)?
+                {
+                    (_, _, true, own) => own,
+                    _ => self.labels,
+                }
+            }
+        };
+        labels.get(model).filter(|label| *label != model).cloned()
+    }
+}
+
 fn read_for<'a>(
     provider: &'a BackgroundAiProviderSnapshot,
     profile: &ProfileSnapshot,

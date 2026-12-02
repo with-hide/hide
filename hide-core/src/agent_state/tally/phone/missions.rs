@@ -334,6 +334,88 @@ pub struct PhoneNode {
     /// the card's `확인 못 함`; absent while it reads.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// What the step's current worker was proven launched with
+    /// (`NodeView::launched`), its agent and model alone, which the card's
+    /// worker row names as the desktop's does; absent until proven and from
+    /// a core before it, where the row names the worker's kind alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launched: Option<PhoneLaunch>,
+    /// The model the plan asked of the step's worker (`Worker::model`), the
+    /// row's planned model before a launch is proven.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_model: Option<String>,
+    /// When the step first went to work and when it last finished
+    /// (`MissionNode::started_at_unix_ms`, `finished_at_unix_ms`): the card's
+    /// `n분째` or `n 걸림`, as the desktop counts it (`nodeTook`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at_unix_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at_unix_ms: Option<u64>,
+    /// The card's steps bar (`nodeSteps` on the desktop): each step's tone
+    /// and the current step's title, never the plan's other words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_bar: Option<PhoneSteps>,
+    /// The agents checking the step, its review and verification lines'
+    /// checkers in order: the card's satellites. Their answers stay on the Mac.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checkers: Vec<PhoneChecker>,
+    /// A finished general step's result line, verdict and checks
+    /// (`resultLine`); absent on any other step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<crate::missions::Checks>,
+}
+
+/// A step's proven launch as the card reads it (`NodeLaunch`): no
+/// registration, profile or effort.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PhoneLaunch {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// One cell of the steps bar (`StepTone` on the web): finished, being
+/// worked, or only planned. The web turns a worked cell stopped by the
+/// step's pace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneStepTone {
+    Done,
+    Working,
+    Plan,
+}
+
+/// The steps bar's one source, as the desktop's `nodeSteps` picks it: the
+/// worker's own plan once it has a step left in it, else the steps the
+/// Conductor planned, all `plan`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PhoneSteps {
+    /// `worker` or `plan`.
+    pub source: &'static str,
+    pub tones: Vec<PhoneStepTone>,
+    /// The worker's current step's title while its plan is not finished.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+}
+
+/// One checker as its satellite draws it (`satelliteLines`): the line it
+/// checks, its agent, its answer's state and whether an agent is bound to
+/// it, and its row in the phone's list, which a tap opens.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PhoneChecker {
+    /// `review` or `verify`.
+    pub kind: String,
+    pub agent: String,
+    /// `open`, `pass`, `fail` or `skipped`, as the line's state is spelled.
+    pub state: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bound: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<AgentKey>,
 }
 
 /// A step's wait as the map reads it (`NodeWait`), copied field by field.
@@ -557,6 +639,78 @@ struct NodeIn {
     wait_checks: Vec<String>,
     #[serde(default)]
     unread: bool,
+    #[serde(default)]
+    machine: Option<String>,
+    #[serde(default)]
+    launched: Option<LaunchIn>,
+    #[serde(default)]
+    finished_at_unix_ms: Option<u64>,
+    #[serde(default)]
+    plan: Option<PlanIn>,
+    #[serde(default)]
+    steps: Vec<String>,
+    #[serde(default)]
+    criteria: Vec<CriterionIn>,
+    #[serde(default)]
+    line: Option<String>,
+    #[serde(default)]
+    verdict: Option<String>,
+    #[serde(default)]
+    checks: Option<crate::missions::Checks>,
+}
+
+/// The worker's plan as the steps bar reads it (`PlanView`).
+#[derive(Deserialize)]
+struct PlanIn {
+    #[serde(default)]
+    steps: Vec<PlanStepIn>,
+    progress: PlanProgressIn,
+}
+
+#[derive(Deserialize)]
+struct PlanStepIn {
+    key: String,
+    title: String,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    status: String,
+}
+
+impl crate::dag::Node for PlanStepIn {
+    fn key(&self) -> &str {
+        &self.key
+    }
+    fn depends_on(&self) -> impl Iterator<Item = &str> {
+        self.depends_on.iter().map(String::as_str)
+    }
+}
+
+#[derive(Deserialize)]
+struct PlanProgressIn {
+    #[serde(default)]
+    current: Option<String>,
+    #[serde(default)]
+    finished: bool,
+}
+
+/// A finish line as the satellites read it: its kind and its checkers.
+#[derive(Deserialize)]
+struct CriterionIn {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    checkers: Vec<CheckerIn>,
+}
+
+#[derive(Deserialize)]
+struct CheckerIn {
+    worker: WorkerIn,
+    #[serde(default)]
+    agent_id: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    pane_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -584,6 +738,166 @@ fn phone_kind(kind: String, preset: Option<&str>) -> String {
 #[derive(Deserialize)]
 struct WorkerIn {
     agent: String,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LaunchIn {
+    agent: String,
+    #[serde(default)]
+    profile: Option<ProfileRefIn>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileRefIn {
+    id: String,
+}
+
+/// The core machine's model lists and profiles as the snapshot carries
+/// them (`status.background_ai`, its device row's `kit.profiles`), so a
+/// step's model is named as the desktop's card names it: the name its
+/// item's list gives it while Hide knows the list, else as the Mac
+/// launched it. The rule is the core's one (`ModelLists::label`).
+#[derive(Default)]
+struct ModelNames {
+    providers: Vec<ProviderIn>,
+    profiles: Vec<ProfileRowIn>,
+}
+
+#[derive(Deserialize)]
+struct ProviderIn {
+    agent: String,
+    #[serde(default)]
+    model_labels: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    profile_models: Vec<ProfileModelsIn>,
+}
+
+#[derive(Deserialize)]
+struct ProfileModelsIn {
+    profile: String,
+    version: u64,
+    #[serde(default)]
+    models: Vec<String>,
+    #[serde(default)]
+    model_labels: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileRowIn {
+    id: String,
+    kind: String,
+    version: u64,
+}
+
+impl ModelNames {
+    fn read(rest: &Value, node: &str) -> Self {
+        fn list<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Vec<T> {
+            value
+                .and_then(|value| Vec::deserialize(value).ok())
+                .unwrap_or_default()
+        }
+        let device = rest
+            .pointer("/navigator/devices")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|device| device.get("id").and_then(Value::as_str) == Some(node));
+        Self {
+            providers: list(rest.pointer("/status/background_ai/providers")),
+            profiles: list(device.and_then(|device| device.pointer("/kit/profiles/profiles"))),
+        }
+    }
+
+    /// `model` as the card shows it for `agent`'s item `profile` (none for
+    /// the built-in default) on the core's own machine: its list's name, else
+    /// the id itself; a step on another machine shows the id, as the
+    /// desktop's does.
+    fn shown(&self, here: bool, agent: &str, profile: Option<&str>, model: String) -> String {
+        here.then(|| self.label(agent, profile, &model))
+            .flatten()
+            .unwrap_or(model)
+    }
+
+    fn label(&self, agent: &str, profile: Option<&str>, model: &str) -> Option<String> {
+        let adapter = hide_agent_adapter::adapter(agent)?;
+        let provider = self.providers.iter().find(|row| row.agent == adapter.id)?;
+        let item = match profile.filter(|id| *id != "default") {
+            None => None,
+            Some(id) => {
+                let listed = self
+                    .profiles
+                    .iter()
+                    .find(|row| row.kind == adapter.id && row.id == id)?;
+                Some((listed.id.as_str(), listed.version))
+            }
+        };
+        crate::runtime::agent_catalog::ModelLists {
+            labels: &provider.model_labels,
+            profiles: provider
+                .profile_models
+                .iter()
+                .map(|read| {
+                    (
+                        read.profile.as_str(),
+                        read.version,
+                        !read.models.is_empty(),
+                        &read.model_labels,
+                    )
+                })
+                .collect(),
+        }
+        .label(item, model)
+    }
+}
+
+/// The steps bar as the desktop's `nodeSteps` draws it: the worker's plan
+/// in its checklist's order (by depth, then as listed: `orderByDependencies`),
+/// a dropped step left out, the current step of an unfinished plan worked;
+/// with no step left in it, the Conductor's steps, all planned.
+fn phone_steps(plan: Option<PlanIn>, conductor: Vec<String>) -> Option<PhoneSteps> {
+    if let Some(plan) = plan {
+        let depths = crate::dag::depths(&plan.steps);
+        let mut order: Vec<(usize, &PlanStepIn)> = plan.steps.iter().enumerate().collect();
+        order.sort_by_key(|(index, step)| {
+            (depths.get(step.key.as_str()).copied().unwrap_or(0), *index)
+        });
+        let current = plan
+            .progress
+            .current
+            .as_deref()
+            .filter(|_| !plan.progress.finished);
+        let tones: Vec<PhoneStepTone> = order
+            .iter()
+            .filter(|(_, step)| step.status != "dropped")
+            .map(|(_, step)| match step.status.as_str() {
+                "done" => PhoneStepTone::Done,
+                _ if Some(step.key.as_str()) == current => PhoneStepTone::Working,
+                "working" => PhoneStepTone::Working,
+                _ => PhoneStepTone::Plan,
+            })
+            .collect();
+        if !tones.is_empty() {
+            let now = current
+                .and_then(|key| plan.steps.iter().find(|step| step.key == key))
+                .map(|step| cut(&step.title));
+            return Some(PhoneSteps {
+                source: "worker",
+                tones,
+                now,
+            });
+        }
+    }
+    (!conductor.is_empty()).then(|| PhoneSteps {
+        source: "plan",
+        tones: vec![PhoneStepTone::Plan; conductor.len()],
+        now: None,
+    })
 }
 
 /// One of a node's pull requests, the current one last: only its base is read.
@@ -674,7 +988,8 @@ impl PhoneMissions {
         open.truncate(MAX_OPEN);
         closed.truncate(MAX_CLOSED);
         let labels = device_labels(rest);
-        let project = |mission| phone_mission(mission, node, &labels, &raw, agents);
+        let names = ModelNames::read(rest, node);
+        let project = |mission| phone_mission(mission, node, &labels, &names, &raw, agents);
         let mut open: Vec<PhoneMission> = open.into_iter().map(project).collect();
         let mut closed: Vec<PhoneMission> = closed.into_iter().map(project).collect();
         omitted += fit(&mut open, &mut closed, LIST_BUDGET);
@@ -751,6 +1066,7 @@ fn phone_mission(
     mission: MissionIn,
     node: &str,
     labels: &HashMap<&str, &str>,
+    names: &ModelNames,
     raw: &HashMap<&str, RawAgent<'_>>,
     agents: &Projection,
 ) -> PhoneMission {
@@ -777,6 +1093,30 @@ fn phone_mission(
         .into_iter()
         .map(|source| {
             let pane = source.pane_id.as_deref();
+            // Only a finished general step's card ends in its result (`resultLine`).
+            let result = source.kind == "general" && source.status == "done";
+            // The model as the desktop's card names it, on the machine each runs on: the launch on its node's, the plan on the mission's.
+            let here = |machine: &str| machine == node;
+            let worker_model = source.worker.as_ref().and_then(|worker| {
+                let model = worker.model.clone()?;
+                Some(names.shown(
+                    here(&mission.device_id),
+                    &worker.agent,
+                    worker.profile.as_deref(),
+                    model,
+                ))
+            });
+            let launched = source.launched.map(|launch| PhoneLaunch {
+                model: launch.model.map(|model| {
+                    names.shown(
+                        here(source.machine.as_deref().unwrap_or(&mission.device_id)),
+                        &launch.agent,
+                        launch.profile.as_ref().map(|profile| profile.id.as_str()),
+                        model,
+                    )
+                }),
+                agent: launch.agent,
+            });
             let escalation = pane.and_then(|pane| raw.get(pane)).and_then(|agent| {
                 Some(PhoneEscalation {
                     cause: agent.escalation?.to_owned(),
@@ -851,6 +1191,31 @@ fn phone_mission(
                     .map(cut)
                     .collect(),
                 unread: source.unread,
+                launched,
+                worker_model,
+                started_at_unix_ms: source.started_at_unix_ms,
+                finished_at_unix_ms: source.finished_at_unix_ms,
+                step_bar: phone_steps(source.plan, source.steps),
+                checkers: source
+                    .criteria
+                    .into_iter()
+                    .filter_map(|line| {
+                        let kind = line
+                            .kind
+                            .filter(|kind| kind == "review" || kind == "verify")?;
+                        Some(line.checkers.into_iter().map(move |checker| PhoneChecker {
+                            kind: kind.clone(),
+                            row: checker.pane_id.as_deref().and_then(listed),
+                            agent: checker.worker.agent,
+                            state: checker.state.unwrap_or_else(|| "open".to_owned()),
+                            bound: checker.agent_id.is_some(),
+                        }))
+                    })
+                    .flatten()
+                    .collect(),
+                line: result.then_some(source.line).flatten().as_deref().map(cut),
+                verdict: result.then_some(source.verdict).flatten(),
+                checks: result.then_some(source.checks).flatten(),
             }
         })
         .collect();
@@ -1114,7 +1479,8 @@ mod tests {
             "workspace",
             "checkout",
             "criteria",
-            "model",
+            "private finish line",
+            "private line",
         ] {
             assert!(!sent.contains(private), "reached the phone: {private}");
         }
@@ -1159,6 +1525,184 @@ mod tests {
         assert!(!sent.contains("since_unix_ms"), "the phone draws no time");
     }
 
+    /// What the shared card draws reaches the phone in its smallest form:
+    /// the launch's agent and model, the plan's model, the step's start and
+    /// end, its steps' tones in the checklist's order with the current
+    /// step's title, its checkers by line, and a finished general step's
+    /// result; no plan text but that title and no checker's answer.
+    #[test]
+    fn a_step_carries_what_its_card_draws_and_nothing_of_the_plan_or_the_answers() {
+        let plan = json!({
+            "pane_id": "w1:p2", "review": "approved", "ask": null,
+            "progress": {"current": "build", "next": "ship", "done": 1, "total": 3, "finished": false},
+            "steps": [
+                {"key": "ship", "title": "private ship", "depends_on": ["build"], "status": "planned"},
+                {"key": "spec", "title": "private spec", "depends_on": [], "status": "done"},
+                {"key": "old", "title": "private dropped", "depends_on": [], "status": "dropped"},
+                {"key": "build", "title": "Build it", "depends_on": ["spec"], "status": "working", "line": "private step line"},
+            ],
+        });
+        let checker = |agent: &str, state: &str, bound: Option<&str>, pane: Option<&str>| {
+            json!({"worker": {"agent": agent}, "agent_id": bound, "state": state, "pane_id": pane,
+                   "evidence": "private evidence", "summary": "private summary"})
+        };
+        let rest = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![
+                    node(
+                        "a",
+                        json!({
+                            "launched": {"agent_id": "agent-9", "agent": "claude", "model": "sonnet", "effort": "high",
+                                         "profile": {"id": "p1", "name": "private profile"}},
+                            "worker": {"agent": "claude", "model": "opus"},
+                            "started_at_unix_ms": 20, "finished_at_unix_ms": null, "plan": plan,
+                            "steps": ["private conductor step"],
+                            "criteria": [
+                                {"key": "c1", "kind": "own", "text": "private finish line", "state": "open"},
+                                {"key": "review", "kind": "review", "state": "open", "checkers": [
+                                    checker("codex", "pass", Some("agent-7"), Some("w1:p1")),
+                                    checker("claude", "open", None, None),
+                                ]},
+                                {"key": "verify", "kind": "verify", "state": "open", "checkers": [
+                                    checker("claude", "open", Some("agent-8"), Some("w9:gone")),
+                                ]},
+                            ],
+                        }),
+                    ),
+                    node(
+                        "b",
+                        json!({"status": "planned", "steps": ["one", "two"], "worker": {"agent": "codex", "profile": "p2", "model": "gpt-x"}}),
+                    ),
+                    node(
+                        "c",
+                        json!({"kind": "general", "status": "done", "line": "found it", "verdict": "pass",
+                               "checks": {"passed": 3, "total": 4}, "started_at_unix_ms": 30, "finished_at_unix_ms": 90}),
+                    ),
+                ],
+            )],
+            json!({"status": {"remote": [], "background_ai": {"providers": [
+                {"agent": "claude-code", "model_labels": {"sonnet": "Sonnet"}, "profile_models": [
+                    {"profile": "p1", "version": 1, "models": ["sonnet"], "model_labels": {"sonnet": "Sonnet 5.5"}},
+                ]},
+                {"agent": "codex", "model_labels": {}, "profile_models": [
+                    {"profile": "p2", "version": 3, "models": ["gpt-x"], "model_labels": {"gpt-x": "GPT X"}},
+                ]},
+            ]}}}),
+        );
+        let mut rest = rest;
+        rest["navigator"]["devices"][0]["kit"] = json!({"profiles": {"profiles": [{"id": "p1", "kind": "claude-code", "version": 1}, {"id": "p2", "kind": "codex", "version": 3}]}});
+        let missions = projected(&rest);
+        let [a, b, c] = &missions.items[0].nodes[..] else {
+            panic!("three steps")
+        };
+        assert_eq!(
+            a.launched,
+            Some(PhoneLaunch {
+                agent: "claude".to_owned(),
+                model: Some("Sonnet 5.5".to_owned())
+            }),
+            "named as its profile's own list names it"
+        );
+        assert_eq!(
+            a.worker_model.as_deref(),
+            Some("opus"),
+            "a model the list does not name stays as it is"
+        );
+        assert_eq!(
+            b.worker_model.as_deref(),
+            Some("GPT X"),
+            "a profile's own list at its version"
+        );
+        assert_eq!(
+            (a.started_at_unix_ms, a.finished_at_unix_ms),
+            (Some(20), None)
+        );
+        let steps = a.step_bar.as_ref().unwrap();
+        assert_eq!(
+            steps.source, "worker",
+            "the worker's plan before the Conductor's steps"
+        );
+        assert_eq!(
+            steps.tones,
+            [
+                PhoneStepTone::Done,
+                PhoneStepTone::Working,
+                PhoneStepTone::Plan
+            ],
+            "by depth, a dropped step left out"
+        );
+        assert_eq!(steps.now.as_deref(), Some("Build it"));
+        let checkers: Vec<(&str, &str, &str, bool, bool)> = a
+            .checkers
+            .iter()
+            .map(|one| {
+                (
+                    one.kind.as_str(),
+                    one.agent.as_str(),
+                    one.state.as_str(),
+                    one.bound,
+                    one.row.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            checkers,
+            [
+                ("review", "codex", "pass", true, true),
+                ("review", "claude", "open", false, false),
+                ("verify", "claude", "open", true, false),
+            ],
+            "an own line has none; a checker opens only a listed row"
+        );
+        assert_eq!(
+            (a.line.as_deref(), a.verdict.as_deref()),
+            (None, None),
+            "a change step ends in its branch"
+        );
+        let planned = b.step_bar.as_ref().unwrap();
+        assert_eq!(
+            (
+                planned.source,
+                planned.tones.as_slice(),
+                planned.now.as_deref()
+            ),
+            ("plan", &[PhoneStepTone::Plan; 2][..], None)
+        );
+        assert_eq!(b.launched, None);
+        assert_eq!(c.line.as_deref(), Some("found it"));
+        assert_eq!(c.verdict.as_deref(), Some("pass"));
+        assert_eq!(
+            c.checks,
+            Some(crate::missions::Checks {
+                passed: 3,
+                total: 4
+            })
+        );
+        assert_eq!(
+            (c.started_at_unix_ms, c.finished_at_unix_ms),
+            (Some(30), Some(90))
+        );
+        let sent = serde_json::to_string(&missions).unwrap();
+        for private in [
+            "private ship",
+            "private spec",
+            "private dropped",
+            "private step line",
+            "private conductor step",
+            "private finish line",
+            "private evidence",
+            "private summary",
+            "private profile",
+            "agent-7",
+            "high",
+        ] {
+            assert!(!sent.contains(private), "reached the phone: {private}");
+        }
+    }
+
     #[test]
     fn a_step_carries_when_it_went_to_work_and_one_not_started_carries_none() {
         let rest = rest(
@@ -1192,12 +1736,8 @@ mod tests {
             unstarted.get("worked_at_unix_ms").is_none(),
             "a step not started sends no time, as a core before the field sends none"
         );
-        // The step's first start stays on the Mac: the phone counts from the return to work alone.
-        assert!(
-            sent["items"][0]["nodes"][0]
-                .get("started_at_unix_ms")
-                .is_none()
-        );
+        // The step list counts from the return to work; the card's time from the first start.
+        assert_eq!(sent["items"][0]["nodes"][0]["started_at_unix_ms"], 20);
     }
 
     #[test]
