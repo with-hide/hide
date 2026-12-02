@@ -3555,6 +3555,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "rename_tab", payload: { tab_id: tabId, label, request_id: requestId } });
     },
 
+    /** Gives a session the one name every screen calls it by; an empty name takes it back to its automatic one (docs/adr/0021-agent-labels.md). */
+    renameSession(session: import("./snapshot").WorkSession, name: string, requestId: string) {
+      dispatch({ schema_version: 2, kind: "session_rename", payload: { request_id: requestId, session, name } });
+    },
+
     reorderTab(stripId: string, toIndex: number) {
       // A device's strip is arranged by the core as this machine's is; a
       // engine tab moves on the device's own engine (`reorder_tab`).

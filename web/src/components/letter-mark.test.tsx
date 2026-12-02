@@ -71,7 +71,7 @@ it("draws letters held on an input no read finds as the same pill with the reaso
 
 it("marks a sidebar row with a quiet envelope and no number only while letters wait", async () => {
   await clientI18n.changeLanguage("en");
-  const menu: AgentRowMenu = { items: () => [], onSelect: () => {} };
+  const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
   const agent = (letters?: number): AgentRow => legacyAgentRow({
     id: "a", pane_id: "pane-a", identity_label: "Input return flow", agent_kind: "codex", mark: "quiet", group: "seen",
     status_code: "idle", changed_at_unix_ms: null, emphasized: false, unread: false, letters_waiting: letters,

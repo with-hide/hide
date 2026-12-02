@@ -1886,6 +1886,9 @@ function useAgentRowMenu(actions: Actions): AgentRowMenu {
         switch (item) {
           case "show_agent":
             return actions.openAgent(agent.pane_id);
+          // The row opens its own field (`SidebarAgentRow`).
+          case "rename_session":
+            return;
           case "copy_reference":
             return actions.copyText(agentReference(agent), "agent reference");
           case "copy_session_id":
@@ -1894,6 +1897,7 @@ function useAgentRowMenu(actions: Actions): AgentRowMenu {
             return actions.closeTabOfPane(agent.pane_id);
         }
       },
+      rename: actions.renameSession,
     }),
     [actions, t],
   );
