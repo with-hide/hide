@@ -19,7 +19,7 @@ export function suggestionGroups(rows: readonly SuggestionRow[]): SuggestionGrou
 /**
  * A row's mark (D-37), drawn as the status marks are (operator decision
  * 2026-12-02): the dot to read for a new suggestion, the operator's turn for
- * mine, the pulsing working dot while Hide AI works; the rows under 반영됨
+ * mine, the working dot while Hide AI works; the rows under 반영됨
  * carry none, their line says it.
  */
 export type SuggestionMark = "new" | "my_turn" | "working" | null;

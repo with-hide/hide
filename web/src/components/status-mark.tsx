@@ -3,7 +3,7 @@ import { Button } from "./ui/button";
 import { MoonIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { RowMark } from "../snapshot";
-import { MARK_EDGE, MarkDot, MarkRing } from "./mark-shapes";
+import { MARK_EDGE, MarkDot, MarkGlow, MarkRing } from "./mark-shapes";
 import { Hint } from "./ui/tooltip";
 
 /**
@@ -14,19 +14,22 @@ import { Hint } from "./ui/tooltip";
  * colour and motion in place of six shapes). The operator's turn and an
  * agent at rest keep a shape of their own: the turn is a warning ring around
  * a dot (a question, an approval, a block, a View to look at, a step only a person
- * can take, an automation's, a Hide Bot thread's unread ask), in progress is
- * a filled dot in the working colour that fades and comes back while the
- * agent works and stands still while it waits on proven work (D-25), to read
- * is a filled dot (green only when the label read the turn as finished),
- * and quiet, an agent at rest, a faint hollow ring
- * (sidebar-quiet-mark-indent D-02). An agent Hide put to sleep keeps a grey
+ * can take, an automation's, a Hide Bot thread's unread ask). A filled dot
+ * is an agent that moves or has something to read, and a hollow ring one at
+ * rest, its colour saying whether work it started still runs: working is a
+ * filled dot in the working colour with a soft light spreading behind it,
+ * waiting on proven work (D-25) a ring in that colour, the agent resting
+ * while its background task, children or checks run (operator decision
+ * 2026-12-02), to read a filled dot (green only when the label read the turn
+ * as finished), and quiet, an agent at rest with nothing running, a faint
+ * grey ring (sidebar-quiet-mark-indent D-02). An agent Hide put to sleep keeps a grey
  * moon, the one shape outside the dots (status-marks D-21). A row of unknown
  * state, and a slot with no live agent behind it (`null`: an ended session,
  * a disconnected device's row), keep the slot empty so titles line up (D-04,
  * D-05). `read` dims the mark to the read-status opacity on every surface, as
  * a caller's `markTone` class dims a read turn (operator decision
  * 2026-11-24). A surface with no second line passes `label`, the mark's
- * words, so its hover and accessible name tell a waiting dot from a working
+ * words, so its hover and accessible name tell a waiting ring from a working
  * one, and say the turn's verb, which the one turn shape leaves to words
  * (B36). Who started a row (an automation, Hide AI, a bot) stands where its
  * logo stands, never in this mark (`AutomationMark`, `AgentMark`).
@@ -54,10 +57,14 @@ export function StatusMark({ mark, label, read = false, human = false, className
           <circle cx="6" cy="6" r={TURN_RING} fill="none" strokeWidth={TURN_STROKE} className="stroke-warning" />
           <circle cx="6" cy="6" r={TURN_CORE} className="fill-warning" />
         </svg>
-      ) : mark === "going" || mark === "waiting" ? (
-        <svg viewBox="0 0 12 12" className={cn("size-full", mark === "going" && "motion-safe:animate-working-pulse")}>
-          {/* It fades and comes back while the agent works and stands still while it waits (D-25); a reduced-motion setting holds it still, and the row's words tell the two apart. */}
+      ) : mark === "going" ? (
+        <svg viewBox="0 0 12 12" className="size-full overflow-visible">
+          <MarkGlow className="fill-agent-working" />
           <MarkDot className="fill-agent-working" />
+        </svg>
+      ) : mark === "waiting" ? (
+        <svg viewBox="0 0 12 12" className="size-full">
+          <MarkRing className="stroke-agent-working" />
         </svg>
       ) : mark === "done" || mark === "unread" ? (
         <svg viewBox="0 0 12 12" className="size-full">

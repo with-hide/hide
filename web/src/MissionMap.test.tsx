@@ -510,11 +510,11 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
     expect(Object.fromEntries(nodes.map((n) => [n.key, card(map, n.key).dataset.nodeLook]))).toEqual({ core: "working", raised: "working", asked: "working", api: "done", branch: "done", outside: "external", "closed-out": "external", "merged-out": "done", "branch-out": "external", next: "waiting", sleeping: "working", ran: "done", bound: "working", "ran-unknown": "done", launched: "working", "on-branch": "working", away: "working" });
     // One of three shapes, its word on hover and first in the card's name.
     expect(["next", "core", "api"].map((key) => card(map, key).querySelector("[data-node-mark]")?.getAttribute("aria-label"))).toEqual(["Waiting", "In progress", "Done"]);
-    // A worker Hide put to sleep leaves its node in progress; its words name the sleep (B1), and its dot stands still, since a dot pulses only while someone works the node (operator decisions 2026-11-13, 2026-12-02).
+    // A worker Hide put to sleep leaves its node in progress; its words name the sleep (B1), and its mark is the working colour's ring, with no light, since the light spreads only while someone works the node (operator decisions 2026-11-13, 2026-12-02).
     expect([card(map, "sleeping").dataset.nodeLook, card(map, "sleeping").querySelector("[data-node-mark]")?.getAttribute("aria-label")]).toEqual(["working", "In progress · Worker asleep"]);
     expect(card(map, "sleeping").querySelector("[data-node-mark]")?.getAttribute("data-node-mark-pace")).toBe("waiting");
-    expect(card(map, "sleeping").querySelector("[data-node-mark] svg")?.getAttribute("class")).not.toContain("animate-working-pulse");
-    expect(card(map, "core").querySelector("[data-node-mark] svg")?.getAttribute("class")).toContain("animate-working-pulse");
+    expect(card(map, "sleeping").querySelector("[data-node-mark] svg")?.innerHTML).not.toContain("animate-working-glow");
+    expect(card(map, "core").querySelector("[data-node-mark] svg")?.innerHTML).toContain("animate-working-glow");
     // The worker has its own row under the title: its agent mark and model, the plan's marked planned, the launch's once kept (codex here, where the plan said claude); effort is the hover's (D-51).
     const worker = (key: string) => {
       const run = card(map, key).querySelector<HTMLElement>("[data-node-run]");
@@ -1586,10 +1586,10 @@ it("tells a node being worked from one whose worker rests on someone and one no 
     // A stopped node's mark is a filled grey dot, not the hollow ring of a node still waiting to start (operator decision 2026-12-02).
     const stoppedDot = card(map, "stopped").querySelector("[data-node-mark] circle");
     expect([stoppedDot?.getAttribute("class"), stoppedDot?.getAttribute("fill")]).toEqual(["fill-mission-stopped", null]);
-    // Only a resting node's dot stands still; a worked one, or one whose row Hide cannot read, pulses.
-    const pulses = (key: string) => card(map, key).querySelector("[data-node-mark] svg")?.getAttribute("class")?.includes("animate-working-pulse") ?? null;
+    // Only a resting node has no light; a worked one, or one whose row Hide cannot read, spreads it.
+    const pulses = (key: string) => card(map, key).querySelector("[data-node-mark] svg")?.innerHTML.includes("animate-working-glow") ?? null;
     expect(["busy", "rests", "unseen"].map(pulses)).toEqual([true, false, true]);
-    // Hide cannot see the worker's row: the card stays as it was, in progress and turning.
+    // Hide cannot see the worker's row: the card stays as it was, in progress with its light.
     expect(look("unseen")).toEqual({ line: null, pace: "working", ring: "working", label: "In progress", time: null });
     expect(card(map, "rests").getAttribute("aria-label")).toContain("Waiting · review");
     // The map's head draws the stopped nodes in their colour.

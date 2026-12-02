@@ -205,7 +205,7 @@ describe("snapshot merge", () => {
     expect(state.diagnostics.some((line) => line.includes("mark=sparkle"))).toBe(true);
   });
 
-  it("keeps a sleeping agent's moon and a waiting agent's still dot (status-marks D-21, D-25)", () => {
+  it("keeps a sleeping agent's moon and a waiting agent's ring (status-marks D-21, D-25)", () => {
     useShellStore.getState().applyFrame({
       type: "snapshot",
       payload: { rest: { navigator: { agents: [

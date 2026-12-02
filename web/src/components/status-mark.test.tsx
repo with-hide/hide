@@ -41,14 +41,22 @@ it("draws every dot and ring at the same size, so no mark reads bigger or smalle
   expect(new Set(sizes).size).toBe(1);
 });
 
-it("moves only while the agent works: a waiting agent's dot is the working dot standing still", async () => {
+it("moves only while the agent works, a light behind a whole dot, and draws a waiting agent as a ring in the working colour", async () => {
   const going = await draw(<StatusMark mark="going" />);
-  const waiting = await draw(<StatusMark mark="waiting" />);
-  expect(going.querySelector("svg")?.getAttribute("class")).toContain("motion-safe:animate-working-pulse");
-  expect(waiting.querySelector("svg")?.getAttribute("class")).not.toContain("animate");
-  expect(shape(waiting)).toEqual(shape(going));
-  for (const still of ["turn", "done", "unread", "quiet"] as const) {
-    expect((await draw(<StatusMark mark={still} />)).querySelector("svg")?.getAttribute("class")).not.toContain("animate");
+  const moving = going.querySelectorAll('[class*="animate"]');
+  expect(moving).toHaveLength(1);
+  // The light moves only where motion is allowed and is unseen otherwise; the dot itself never fades.
+  expect(moving[0]!.getAttribute("class")).toContain("motion-safe:animate-working-glow");
+  expect(moving[0]!.getAttribute("class")).toContain("opacity-0");
+  expect(shape(going).filter((part) => !part.includes("animate"))).toEqual([expect.stringMatching(/ dot fill-agent-working$/)]);
+  // Waiting is an agent at rest while its work runs: the quiet ring's shape, in the working colour, standing still.
+  const waiting = shape(await draw(<StatusMark mark="waiting" />));
+  const quiet = shape(await draw(<StatusMark mark="quiet" />));
+  expect(waiting).toHaveLength(1);
+  expect(waiting[0]).toContain("ring stroke-agent-working");
+  expect(waiting[0]!.split(" ")[0]).toBe(quiet[0]!.split(" ")[0]);
+  for (const still of ["turn", "waiting", "done", "unread", "quiet"] as const) {
+    expect((await draw(<StatusMark mark={still} />)).innerHTML).not.toContain("animate");
   }
 });
 
