@@ -22,9 +22,9 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
-use hide_platform::process::{self, OwnedChild, is_foreign_pane_identity};
 /// What [`Host::measure`] reads of the process tree.
 pub use hide_platform::process::TreeMeasure;
+use hide_platform::process::{self, OwnedChild, is_foreign_pane_identity};
 
 use crate::adapter::Launch;
 use crate::rpc::{Connection, Sink};
