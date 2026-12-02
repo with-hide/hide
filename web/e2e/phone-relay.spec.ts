@@ -289,6 +289,10 @@ test("one saved device opens at launch, and Choose another device keeps the list
   await page.goto(relay.origin + "/");
   await expect(page).toHaveURL(new RegExp(`/p/${PHONE_PROTOCOL}/\\?host=${relay.pairing.room}`));
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  // What an address asks of its computer reaches the bundle: here, a mission.
+  await page.goto("about:blank");
+  await page.goto(`${relay.origin}/?host=${relay.pairing.room}&mission=m1`);
+  await expect(page).toHaveURL(new RegExp(`/p/${PHONE_PROTOCOL}/\\?host=${relay.pairing.room}&mission=m1$`));
   // A device the app cannot open: its screen's way back is the list, which does not open the device again.
   relay.state.protocol = 9;
   await page.goto("about:blank");

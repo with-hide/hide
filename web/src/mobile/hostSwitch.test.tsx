@@ -340,7 +340,7 @@ it("drops the View read in flight on the old computer: its late chunk shows and 
   const { onLookTransfer } = await import("./lookTransfer");
   await act(async () => connection.openLook({ id: "v1", kind: "file", name: "a.txt" } as never));
   const requestId = usePhone.getState().detail!.look!.requestId!;
-  await serve(a, { type: "look_head", request_id: requestId, mode: "text", name: "a.txt", bytes: 3, chunks: 1, language: null });
+  await serve(a, { type: "look_head", request_id: requestId, view_id: "v1", mode: "text", size: 3, total: 3, truncated: false, chunks: 1 });
   await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   const confirm = vi.fn();
@@ -392,6 +392,8 @@ it("opens the computer a notification names when the page's own load is still re
   await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(0));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
   expect(FakeSocket.all.map((socket) => socket.host.room)).toEqual([B]);
+  expect(connection.currentHost()?.room).toBe(B);
+  expect((await import("./store")).usePhone.getState()).toMatchObject({ room: B, macName: "Mac B" });
 });
 
 it("attaches nothing to the new computer from a picker opened on the old one", async () => {
