@@ -231,6 +231,53 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         Some("file.invalid_context")
     );
     assert!(!open_receipt(&runtime, "page-2").expect("its receipt").ok);
+
+    // hided checked the path only for an event naming this machine: one that
+    // names another machine for a checkout of this one, or a path that is not
+    // absolute, opens no page.
+    let other_file = other.join("다른 목업.html");
+    let spoofed =
+        serde_json::json!({"kind": "page", "device_id": "another-machine", "request_id": "page-3"});
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &other_file,
+        spoofed,
+    );
+    let relative =
+        serde_json::json!({"kind": "page", "path": "목업 1.html", "request_id": "page-4"});
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &file,
+        relative,
+    );
+    for request in ["page-3", "page-4"] {
+        assert!(
+            !open_receipt(&runtime, request).expect("its receipt").ok,
+            "{request}"
+        );
+    }
+    let urls: Vec<_> = runtime
+        .desk_views()
+        .unwrap()
+        .displays()
+        .filter_map(|display| display.url.clone())
+        .collect();
+    assert_eq!(urls, [url.clone()], "no page beside the first");
+    // Naming this machine is the same as naming none.
+    let node = runtime.node.as_str().to_owned();
+    let named = serde_json::json!({"kind": "page", "device_id": node, "request_id": "page-5"});
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &other_file,
+        named,
+    );
+    assert!(open_receipt(&runtime, "page-5").expect("its receipt").ok);
 }
 
 #[test]

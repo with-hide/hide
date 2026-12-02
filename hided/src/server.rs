@@ -7756,6 +7756,41 @@ mod tests {
     }
 
     #[test]
+    fn a_page_desk_opens_reaches_the_core_only_for_a_file_under_its_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let checkout = home.path().join("check out");
+        std::fs::create_dir(&checkout).unwrap();
+        std::fs::write(checkout.join("목업.html"), "<title>ok</title>").unwrap();
+        std::fs::write(home.path().join("secret.html"), "no").unwrap();
+        let boundary = Boundary::new(home.path()).unwrap();
+        boundary.set_roots(vec![crate::boundary::Root {
+            workspace_id: "w1".to_owned(),
+            checkout_id: "c1".to_owned(),
+            path: checkout.clone(),
+        }]);
+        let page = |path: &std::path::Path| {
+            json!({"schema_version": 2, "kind": "desk_view_open", "payload": {
+                "kind": "page", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
+            }})
+        };
+        let mut inside = page(&checkout.join("목업.html"));
+        assert_eq!(apply_boundary(&boundary, &mut inside), None);
+        // It reaches the core as the checkout spells the path.
+        assert_eq!(
+            inside["payload"]["path"],
+            checkout.join("목업.html").display().to_string()
+        );
+        let mut outside = page(&home.path().join("secret.html"));
+        let answer = apply_boundary(&boundary, &mut outside).expect("refused");
+        assert_eq!(answer["type"], "path_refused", "{answer}");
+        assert_eq!(
+            answer["payload"]["reason"],
+            Refusal::OutsideCheckout.code(),
+            "{answer}"
+        );
+    }
+
+    #[test]
     fn only_this_nodes_id_or_none_reads_through_this_machines_boundary() {
         let home = tempfile::tempdir().unwrap();
         let boundary = Boundary::new(home.path()).unwrap();
