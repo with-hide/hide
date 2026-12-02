@@ -21,8 +21,21 @@ function step(key: string, title: string, status: PhoneMissionNode["status"], ov
   };
 }
 
-const merged = (key: string, title: string, pr: number, worker: string): PhoneMissionNode =>
-  step(key, title, "done", { pr, pr_state: "merged", worker_agent: worker, agent_runtime: "ended" });
+const merged = (key: string, title: string, pr: number, worker: string, over: Partial<PhoneMissionNode> = {}): PhoneMissionNode =>
+  step(key, title, "done", { pr, pr_state: "merged", worker_agent: worker, agent_runtime: "ended", ...over });
+
+/** What a Mac that sends the card's facts adds to a step (the model, the times, the steps bar, the checkers): the release and presets missions carry them, the others are drawn as a Mac before them sends a step. */
+const ran = (agent: string, model: string, startedAgo: number, tookMinutes: number | null) => ({
+  run: { from: "launch" as const, agent, model },
+  started_at_unix_ms: Date.now() - startedAgo,
+  finished_at_unix_ms: tookMinutes == null ? null : Date.now() - startedAgo + tookMinutes * MINUTE,
+});
+const checked = (review: "pass" | "open", verify?: "pass" | "open"): Pick<PhoneMissionNode, "checkers"> => ({
+  checkers: [
+    { kind: "review", agent: "codex", state: review, bound: true, row: { device_id: "local", pane_id: "gallery-review" } },
+    ...(verify ? [{ kind: "verify" as const, agent: "claude", state: verify, bound: verify === "pass" }] : []),
+  ],
+});
 
 function mission(id: string, title: string, over: Partial<PhoneMission> = {}): PhoneMission {
   return {
@@ -49,21 +62,21 @@ function release(views: boolean): PhoneMission {
         ]
       : undefined,
     nodes: [
-      merged("notes", "릴리스 노트 초안", 2085, "claude"),
-      merged("pin", "agy 고정 버전 올리기", 2082, "codex"),
+      merged("notes", "릴리스 노트 초안", 2085, "claude", { ...ran("claude", "Sonnet 5.5", 2 * HOUR, 18), step_bar: { source: "worker", tones: ["done", "done", "done"] }, ...checked("pass") }),
+      merged("pin", "agy 고정 버전 올리기", 2082, "codex", ran("codex", "gpt-5.5", 2 * HOUR, 9)),
       merged("bump", "버전 번호 올리기", 2080, "claude"),
       merged("log", "체인지로그 확인", 2079, "codex"),
       // The plan gives the operator this merge: a faint orange person stands before its destination until the pull request is ready.
-      step("holder", "holder 버전 폴더 정리", "working", { pr: 2091, pr_state: "pending", merge: { by: "operator", why: "holder 경로는 직접 확인", state: "ahead", prs: [2091] }, worker_agent: "codex", stage: 2, agent: { device_id: "local", pane_id: "gallery-holder" } }),
-      step("rehearsal", "마이그레이션 리허설", "working", { depends_on: ["holder"], pr: 2093, pr_state: "pending", base_pr: 2091, worker_agent: "claude", stage: 1, agent: { device_id: "local", pane_id: "gallery-rehearsal" } }),
+      step("holder", "holder 버전 폴더 정리", "working", { pr: 2091, pr_state: "pending", merge: { by: "operator", why: "holder 경로는 직접 확인", state: "ahead", prs: [2091] }, worker_agent: "codex", stage: 2, agent: { device_id: "local", pane_id: "gallery-holder" }, ...ran("codex", "gpt-5.5", 42 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "done", "done", "working", "plan"], now: "리뷰 지적 반영" }, ...checked("pass", "open") }),
+      step("rehearsal", "마이그레이션 리허설", "working", { depends_on: ["holder"], pr: 2093, pr_state: "pending", base_pr: 2091, worker_agent: "claude", stage: 1, agent: { device_id: "local", pane_id: "gallery-rehearsal" }, ...ran("claude", "Opus 5.5", 17 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "working", "plan", "plan"], now: "옛 상태 폴더 올려 보기" } }),
       // Its worker Hide put to sleep: the card says so, never a wait on it (letters-missions-simplify B23).
-      step("sign", "Windows 서명 단계", "working", { depends_on: ["bump"], worker_agent: "claude", stage: 0, agent_runtime: "asleep", work: { state: "asleep" } }),
-      step("verify", "릴리스 빌드 확인", "planned", { kind: "general", preset: "verify", delivery: null, depends_on: ["rehearsal", "sign"], worker_agent: null, agent_runtime: null }),
+      step("sign", "Windows 서명 단계", "working", { depends_on: ["bump"], worker_agent: "claude", stage: 0, agent_runtime: "asleep", work: { state: "asleep" }, ...ran("claude", "Sonnet 5.5", 31 * MINUTE, null), step_bar: { source: "plan", tones: ["plan", "plan", "plan"] } }),
+      step("verify", "릴리스 빌드 확인", "planned", { kind: "general", preset: "verify", delivery: null, depends_on: ["rehearsal", "sign"], worker_agent: "claude", run: { from: "plan", agent: "claude", model: "Sonnet 5.5" }, agent_runtime: null, step_bar: { source: "plan", tones: ["plan", "plan"] } }),
     ],
   });
 }
 
-/** General steps of each preset at work, done and planned, a deploy step's start gate ahead and asking, and a waiting step (PRD node-presets B10, B12): the phone draws each preset's icon and name, never a result line or a verdict (mission-57 B59). */
+/** General steps of each preset at work, done and planned, a deploy step's start gate ahead and asking, and a waiting step (PRD node-presets B10, B12): the phone draws each preset's icon and name until a finished one ends in its result line or verdict, as the desktop's card does. */
 function presets(): PhoneMission {
   const gate = (state: "ahead" | "open") => ({ state, look: "배포해도 될지", when: "start" as const, ask: state === "open" ? 4 : null, since_unix_ms: state === "open" ? Date.now() - 2 * MINUTE : null, long_wait_at_unix_ms: null, via: null, said: null });
   const general = (key: string, title: string, status: PhoneMissionNode["status"], preset: PhoneMissionNode["preset"], over: Partial<PhoneMissionNode> = {}) =>
@@ -71,9 +84,9 @@ function presets(): PhoneMission {
   return mission(PRESETS_MISSION, "1.2.8 출시", {
     destination: "main",
     nodes: [
-      general("cause", "재시도 잠금 원인 찾기", "done", "research"),
+      general("cause", "재시도 잠금 원인 찾기", "done", "research", { ...ran("claude", "Opus 5.5", 3 * HOUR, 26), line: "잠금 파일을 지우기 전에 다시 시도해요" }),
       general("survey", "열린 PR 정리 기준", "working", "research"),
-      general("check", "합친 변경 검증", "done", "verify", { depends_on: ["cause"], worker_agent: "codex" }),
+      general("check", "합친 변경 검증", "done", "verify", { depends_on: ["cause"], worker_agent: "codex", ...ran("codex", "gpt-5.5", 2 * HOUR, 34), verdict: "fail", checks: { passed: 11, total: 12 } }),
       general("copy", "사이트 문구 정리", "working", null),
       general("ship", "1.2.8 배포", "planned", "deploy", { depends_on: ["check"], gate: gate("open") }),
       general("store", "앱 스토어 제출", "planned", "deploy", { depends_on: ["survey"], gate: gate("ahead") }),

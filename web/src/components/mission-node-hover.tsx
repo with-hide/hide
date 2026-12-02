@@ -17,7 +17,7 @@ import { AgentMark } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { waitConditionWords, waitFootWords, type BranchLine, type ResultLine, type WaitCard } from "../missionLine";
-import { pacedSteps, type NodeLook, type NodePace, type NodeStep } from "../missions";
+import type { NodeLook, NodePace, NodeStep } from "../missions";
 import { lookWord, type RunLabel } from "../missionParts";
 import { planCount } from "../plans";
 import { PR_LOOK } from "../prMark";
@@ -26,7 +26,7 @@ import { DeviceChip } from "./device-chip";
 import { OperatorBand } from "./mission-gate";
 import { BranchLineView, ResultLineView, WaitStateMark } from "./mission-line";
 import { MissionNodeMark } from "./mission-node-mark";
-import { ProgressCells, STEP_FILL } from "./mission-tone";
+import { StepCells, StepNow } from "./mission-node-card";
 import { Tooltip, TooltipContent, TooltipTrigger, useHintOpen } from "./ui/tooltip";
 
 export type NodeHoverFacts = {
@@ -118,10 +118,10 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
         {work ? (
           <Row label={t("mission.popover.steps")} data="steps" column>
             <span className="flex min-w-0 items-center gap-xs">
-              <ProgressCells tones={pacedSteps(work.steps, facts.pace)} fill={STEP_FILL} size="head" className="h-(--size-mission-step-h) min-w-0 flex-1" />
+              <StepCells tones={work.steps.map((step) => step.tone)} pace={facts.pace} className="min-w-0 flex-1" />
               {count ? <span className="shrink-0 tabular-nums text-muted-foreground" data-node-hover-count="true">{count}</span> : null}
             </span>
-            {work.now && node.status === "working" ? <span className="break-words text-subtle-foreground">{t(facts.pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} <span className="font-medium text-foreground">{work.now}</span></span> : null}
+            {work.now && node.status === "working" ? <StepNow now={work.now} pace={facts.pace} className="break-words" /> : null}
           </Row>
         ) : null}
         {facts.wait ? (

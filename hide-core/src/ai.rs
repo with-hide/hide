@@ -38,6 +38,10 @@ use crate::node_access::{LinkError, NodeLink, call_as, call_as_with_progress};
 use crate::model::{BackgroundAiProviderSnapshot, BackgroundAiSnapshot};
 use crate::reader::BackgroundRead;
 
+/// Why a provider row carries no model list: no screen read lists, so none
+/// was asked. The runtime keeps the lists an earlier read gave such a row.
+pub(crate) const NOT_OBSERVED: &str = "not_observed";
+
 /// How stale a provider answer may be while the group is on screen.
 ///
 /// A login completes outside Hide, so the screen has to notice on its own;
@@ -1104,7 +1108,7 @@ fn project(
                 if catalogs_asked {
                     "not_asked"
                 } else {
-                    "not_observed"
+                    NOT_OBSERVED
                 }
                 .to_owned(),
             );
