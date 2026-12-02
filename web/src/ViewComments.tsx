@@ -180,7 +180,7 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
         </DropdownMenuTrigger>
       </Hint>
       {/* One grid for the whole list, each row on its subgrid, so the comment counts, the 볼 것 marks and the times each line up down the list; every row fills every cell, an empty one when it has nothing to say. */}
-      <DropdownMenuContent align="start" className="grid w-(--size-view-note) max-w-full grid-cols-[auto_minmax(0,1fr)_auto_auto_auto] gap-x-sm" data-pane-views-list={paneId}>
+      <DropdownMenuContent align="start" className={cn("grid w-(--size-view-note) max-w-full gap-x-sm", unseen ? "grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]" : "grid-cols-[auto_minmax(0,1fr)_auto_auto]")} data-pane-views-list={paneId}>
         <DropdownMenuLabel className="col-span-full">{t("feedback.views.header", { name })}</DropdownMenuLabel>
         {rows.map((row) => {
           const opened = relativeActivity(row.opened_unix_ms, now, t);
@@ -189,10 +189,10 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
               <span className="flex size-(--size-icon) shrink-0 items-center justify-center self-center">{displayMark({ kind: row.kind, label: row.label })}</span>
               <span className="truncate text-foreground">{row.label}</span>
               <span className="text-right text-caption tabular-nums text-muted-foreground">{row.comments > 0 ? t("feedback.views.comments", { count: row.comments }) : null}</span>
-              {/* A View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
-              <span className="flex justify-end self-center">{row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}</span>
-              {/* The row's last item: when it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
+              {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
               <span data-pane-view-opened={opened ? row.view_id : undefined} className="text-right font-mono text-caption tabular-nums text-muted-foreground">{opened}</span>
+              {/* At the right end, a column of its own while any row has one: a View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
+              {unseen ? <span className="flex justify-end self-center">{row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}</span> : null}
               {/* The address or path has the whole row under the name. */}
               <span className="col-start-2 -col-end-1 truncate font-mono text-micro text-muted-foreground">{row.url ?? row.path}</span>
             </DropdownMenuItem>
