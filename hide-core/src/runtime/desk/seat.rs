@@ -900,7 +900,7 @@ impl SeatWorker {
     /// Measures the process's tree and tells the runtime the memory it
     /// holds, which it adds up over every seat (D-07). A tree that could
     /// not be read tells nothing: the seat keeps its last measure.
-    fn measure(&self) -> Option<hide_platform::process::TreeMeasure> {
+    fn measure(&self) -> Option<hide_desk::host::TreeMeasure> {
         let running = self.running.as_ref()?;
         let measure = running
             .host

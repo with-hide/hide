@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -35,13 +35,32 @@ Before it writes, it keeps `desk.json` as it was once, owner-only, in `desk.json
 ### Seats
 
 A seat is one agent process a thread sits in (D-06), and the seat line is the threads waiting for one (D-09).
-The cap is a setting from 1 to 8, 8 by default (`threads_cap`, D-07), and `seats::runnable` is the one place that turns it into seats: one in this build, whatever the cap, until seats of their own come.
-The rules that grant, take and order seats are written for any number: a thread waiting in line takes an empty seat, else the one whose thread rested longest, never one that is busy (a turn runs, a card waits, a refusal is still to be told) or whose thread still has runnable messages (D-08).
-A seat that takes another thread ends its process first, and the thread that gave it up loads its stored session on its next message (`session/load`); no session is deleted.
-The thread that takes it starts on a closed host, so its session is told of the other threads and carries its conversation as a new one does, and an end the old process reports after the seat moved stops nothing of it (`Report::Ended` names its thread).
+The cap is a setting from 1 to 8, 8 by default (`threads_cap`, D-07), and `seats.rs` holds the rules that grant, take, close and count seats, for any cap.
+A thread waiting in line takes an empty seat while fewer seats than the cap hold a thread and the seats hold no more than the memory total, else the one whose thread rested longest, never one that is busy (a turn runs, a card waits, a refusal is still to be told) or whose thread still has runnable messages (D-08).
+A seat that takes another thread ends its process first (`idle_taken`), and the thread that gave it up loads its stored session on its next message (`session/load`); no session is deleted.
+The thread that takes it starts on a closed host, so its session is told of the other threads and carries its conversation as a new one does.
 The turn, the waiting cards, the refusal still to tell the agent, and a session not yet told the guide belong to the seat and leave with its process.
 A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `SignIn`, `Failed`, kept in the index), a paused line, its session, its verdict and what was read.
-Hide Bot has one identity on the ledger (`hide:desk`), so what it started is counted where it was.
+
+Each seat has a runner (`seat.rs`), its own channel and thread that start, drive, measure and end that seat's process, so one seat's start (up to 90 s), stop or measure never waits on another's.
+The Desk worker (`worker.rs`) routes each seat's orders to its runner and starts the runner on the seat's first message; it is the one owner of at most eight, and Off and the worker's own end drop every runner, which ends its process and joins its thread.
+A runner reports under a short lock, each report naming its seat.
+
+Each process that opens a session takes a grant, a number the worker hands out once and never again, and acts as `hide:desk:<grant>` (D-06, B29).
+The seat holds the grant from that open until it lets the process go: its thread gives the seat up, the seat closes, the process ends, or Hide Bot is turned off.
+The core accepts a command under that identity only while the seat holds the grant with its session open, and acts for the thread sitting there ([identities and views](../delivery/identities-and-views.md#desk)); an end or a measure a runner reports under a grant its seat no longer holds changes nothing.
+Every seat acts as Hide Bot's one identity on the ledger (`hide:desk`), so what any seat started is counted where it was.
+
+### Memory and closing seats
+
+Each runner measures its process tree's resident memory after the open and at each turn's end, and the core asks every other open seat to measure at each open and each turn's end, so the total is read again on each (D-07); each measure is logged as `desk.memory_total` with the seat, the total and the seats in use.
+One process past its own cap (`hide_desk::host::MAX_RSS_BYTES`) ends there (`cap_crossed`).
+The seats together may hold 8 GiB (`MAX_SEATS_RSS_BYTES`): past it no empty seat is granted, so a thread that wants one waits in line.
+The fit step at the head of `desk_dispatch` is the one place a seat closes for the cap or the memory: while more seats hold a thread than the cap (`cap_lowered`, B27), or the seats hold more than 8 GiB (`memory_total`, B28), the quietest seat that is not busy closes, then the next while still past.
+A busy seat never closes there, and since the fit runs after every report, it closes once its work ends.
+A closed seat's thread gives the seat up without a stop and loads its session on its next message.
+Hide Bot off closes every seat that holds a thread (`labs_off`), its turn cancelled and its cards closed; the threads, their waiting messages and the seat line stay, and on starts them again (D-19).
+The log names each step by seat and thread (D-23): `desk.seat_started`, `desk.seat_wait`, and `desk.seat_closed` with its reason, which for a process that ended on its own is its end (`crashed`, `cap_crossed`).
 
 ### One place decides what goes next
 
@@ -80,7 +99,7 @@ The screen's change deleted it with the old one-conversation fields and `desk_se
 
 ## Consequences
 
-The store and the start decision are written for many seats, so more seats change `runnable` and the worker's routing, and no rule of this record.
+Up to eight agent processes run at once, each under its own grant, so what Hide Bot holds is bounded by each process's cap, the seat cap and the memory total together.
 A downgrade hides the threads and reads `desk.json` as it was before the move; an upgrade brings them back.
 The diagnostic log names threads and seats by number and never carries a post's words (D-23).
 ADR 0032's statements of one process and one conversation point here.
