@@ -91,7 +91,7 @@ A root's circle shows its title and its sidebar second line (what it is doing, w
 Under every circle's title, the model and effort Hide proved it launched the session with sit in one small quiet line (`opus · high`), as the start chose them; a session Hide did not start, or one whose conversation has changed since, shows no line rather than a guess.
 Under that, a session working in a linked worktree carries a small branch chip (the folder's name for a detached one), but only where its lineage parent works in another checkout, so a team inside one worktree names it once on its top session and a session in the main checkout has none; the project stays the repository, never the worktree.
 State words and judged tasks are not drawn under circles; the accessible name reads title, state, provider and the launch choice.
-The ring colour and shape of each circle encode its mark (working, waiting, my turn, unread result, quiet), with the StatusMark beside it and a dashed outline on the current pane's session.
+The ring colour of each circle encodes its mark (working and waiting alike, my turn, unread result, quiet), with the StatusMark beside it, whose dot pulses or stands still, and a dashed outline on the current pane's session (operator decision 2026-12-02 took the dashes off a waiting session's ring).
 
 Lines carry no words.
 Parent-to-child lines are always drawn faint; choosing a session brightens its team's lines and draws one dashed outline around the team's circles and words, which goes away when the choice is cleared (D-03).

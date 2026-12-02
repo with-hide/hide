@@ -383,8 +383,8 @@ export function recordWords(t: TFunction<"translation">, agent: Pick<AgentRow, "
 }
 
 /**
- * The sentence a row's hover and accessible name end with: a waiting ring's
- * whole line, so `대기 · …` tells it from a working ring without sight
+ * The sentence a row's hover and accessible name end with: a waiting dot's
+ * whole line, so `대기 · …` tells it from a working dot without sight
  * (B29), else the agent's own sentence.
  */
 export function rowSentence(t: TFunction<"translation">, agent: AgentRow): string | null {

@@ -226,7 +226,7 @@ While saving, the committed name stays unchanged; a refusal or timeout keeps the
 Failure details go to diagnostics, with no banner; a successful name survives reconnect while the engine keeps the tab.
 Copy name copies the displayed name.
 A View tab carries the file-type mark, and a diff tab the comparison mark, so a kind is never told by color alone.
-A View an agent opened that the operator has not looked at yet leads its tab with the `볼 것` mark, the eye in the warning badge, before that mark, and its hint and accessible name add `볼 것`; a tab drawn only one mark wide shows the eye in the mark's place (PRD unseen-agent-views B10).
+A View an agent opened that the operator has not looked at yet leads its tab with the `볼 것` mark, the operator's turn, before that mark, and its hint and accessible name add `볼 것`; a tab drawn only one mark wide shows the `볼 것` mark in the mark's place (PRD unseen-agent-views B10).
 Its title is cut at the tail to fit, and its tooltip and accessible name carry the kind, the full path, and `Preview` or `Unavailable` while the view is one, so a long path stays readable.
 A dirty view shows a warning-colored mark after its title.
 Closing a view is always called Close view, distinct from moving a file to the Trash and from closing a pane or tab.

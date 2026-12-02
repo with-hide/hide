@@ -67,9 +67,9 @@ function countsText(row: Pick<DeskThreadRow, "replies" | "sessions">, t: ReturnT
  * One post (Doop ThreadRoot, mockups U1, V1 and row-final): a press opens its thread at the right; `selected` is the
  * thread open there (the hover fill and the primary edge). Its first line is who wrote it and when, then the post, bold
  * while a reply is unread. Its second line is a sidebar task row's (D-30): the core's status mark for its state (a
- * filled `!` while its ask stands in Needs You, a hollow one once a read question left it, the turning ring, the dashed
- * ring for a seat, the resting ring), the agent, then Hide AI's line about the last reply, one type step under the post
- * and muted. Unread is the dot at the row's left edge alone, the warning's for a question, gone once the replies are
+ * turn while its ask stands in Needs You, dimmed once a read question left it, the pulsing working dot, the still
+ * working dot for a seat, the resting ring), the agent, then Hide AI's line about the last reply, one type step under the post
+ * and muted. Unread is the mark at the row's left edge alone, the operator's turn for a question, gone once the replies are
  * read even while a card or a native question still waits; no row has a fill or dims as a whole. The last line is
  * `답글 n · 세션 n`, a stopped thread's red `멈춤` before it, and `취소` on a post still waiting for a seat (B8, B10, B24).
  */

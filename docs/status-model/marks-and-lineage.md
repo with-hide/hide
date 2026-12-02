@@ -6,26 +6,27 @@
 ## The mark
 
 Every row draws one of nine marks, decided once in the core (`RowMark::of` in `agent_state/tally.rs`) and carried on the wire as `mark` (`turn`, `look`, `going`, `waiting`, `done`, `unread`, `quiet`, `unknown`, `asleep`); no surface derives a mark of its own (status-marks D-01, D-12), the dimming of an unknown row included (`rowDimmed` reads `mark`, never `status_code`; sidebar-quiet-mark-indent D-04).
-`going` and `waiting` are the one in-progress mark in two shapes (D-25): every count and precedence takes them as one, and only the ring is drawn apart.
-`turn` and `look` are the operator's turn in two shapes: every count takes them as one, and only the badge's glyph is drawn apart.
-An automation run's row draws either with the repeat arrow in the badge in place of the `!` or the eye (`StatusMark` `automation`), so a run Hide started on schedule reads as the automation's at a glance; the mark is the same, only the glyph changes (operator decision 2026-11-21).
-A once automation's run's row (`hide_ai.once`) and its automation's own line for a run that ended (`automation_looks`) draw a clock in that place instead (mission-104 O-4).
+Every mark but the moon is one dot of the same size, 8 px in the 12 px slot, drawn by `StatusMark` on every surface (operator decision 2026-12-02, after a designer's review asked for dot, colour and motion in place of six shapes beside the agent's logo).
+`going` and `waiting` are the one in-progress mark (D-25): every count and precedence takes them as one, and only the motion tells them apart.
+`turn` and `look` are the operator's turn and draw one shape: every count takes them as one, and the verb (a question, an approval, a block, a View to look at, a step only a person can take) is the line's words, the hover and the accessible name.
+Who started a row is drawn where its logo stands, never in the mark: an automation run's row wears the repeat arrow, or the clock for a once automation (`hide_ai.once`), on its logo's corner, and alone in the logo's place while logos are hidden (`AutomationMark`, operator decisions 2026-11-21 and 2026-12-02, mission-104 O-4), as a Hide AI row wears the owl; its automation's own line for a run that ended (`automation_looks`) draws the clock beside the turn mark.
 Four say whose move is next, and their shapes alone tell them apart; `unknown` says Hide cannot tell, and `asleep` is an agent Hide stopped that wakes when opened (D-21):
 
 | Mark | Shape | When |
 | --- | --- | --- |
-| `turn` | A `!` in a 12 px warning badge | The operator's turn: the row is in Needs You or carries an escalation, or it is an own question, approval or block the operator has read (drawn at `--opacity-read-status`) |
-| `look` | An eye in the same 12 px warning badge | The operator's turn to look at a View the agent opened, on an unread row with nothing else asked of them (A View to look at); its hover and name read `볼 것 · <View>`; read, the row draws its own mark and the View stays as its chip |
-| `going` | A three-quarter ring in the working colour that turns (held still under a reduced-motion setting) | In progress: the agent works |
-| `waiting` | The same ring dashed and still (`2.2 2` over a path length of 19) | In progress while the agent waits (`wait`) on children, a background task, its pull request's checks or a reply, or a delegated child's own question, approval or block waits on its parent's answer, a blocked one through its parent's grace ([delivery.md: A blocked child](../delivery.md#a-blocked-child)); its hover and name read `진행 중 · 대기`, or the request's word for a delegated child's request (`진행 중 · 막힘`) |
-| `done` | A 7 px green dot | Unread, and the label read the turn as finished |
-| `unread` | A 7 px dot in the foreground colour | Unread, with work left (a wait nothing proves is work left), or no verdict |
-| `quiet` | A faint hollow ring in the 12 px slot: radius 3.4 of 12, a 1.3 stroke in the muted foreground at `--opacity-read-status`, smaller and thinner than the in-progress ring (sidebar-quiet-mark-indent D-01, D-02) | At rest: read, idle |
+| `turn` | A warning ring around a warning dot, the one shape no other mark has | The operator's turn: the row is in Needs You or carries an escalation, or it is an own question, approval or block the operator has read (drawn at `--opacity-read-status`) |
+| `look` | The same ring and dot | The operator's turn to look at a View the agent opened, on an unread row with nothing else asked of them (A View to look at); its hover and name read `볼 것 · <View>`; read, the row draws its own mark and the View stays as its chip |
+| `going` | A filled dot in the working colour that fades and comes back (`--motion-working-pulse`; held still under a reduced-motion setting) | In progress: the agent works |
+| `waiting` | The same dot, still | In progress while the agent waits (`wait`) on children, a background task, its pull request's checks or a reply, or a delegated child's own question, approval or block waits on its parent's answer, a blocked one through its parent's grace ([delivery.md: A blocked child](../delivery.md#a-blocked-child)); its hover and name read `진행 중 · 대기`, or the request's word for a delegated child's request (`진행 중 · 막힘`) |
+| `done` | A green dot | Unread, and the label read the turn as finished |
+| `unread` | A dot in the foreground colour | Unread, with work left (a wait nothing proves is work left), or no verdict |
+| `quiet` | A faint hollow ring the dots' size: a 1.3 stroke in the muted foreground at `--opacity-read-status`, the one hollow agent mark (sidebar-quiet-mark-indent D-01, D-02) | At rest: read, idle |
 | `unknown` | Nothing; the slot is kept so titles line up, and the row is dimmed whole | No demand and an activity Hide cannot read (`status_code: unknown`, unless a block, a raise or an escalation makes it `turn`); counted on no badge (sidebar-quiet-mark-indent D-04) |
 | `asleep` | A grey moon (`☾`), not dimmed | An agent Hide put to sleep, waking, or one that could not be reopened; counted on no badge |
 
-The `going` ring turns and the `waiting` ring stands still in dashes (operator decision 2026-11-13, replacing D-02's still ring): motion and dashes both tell work from waiting, on every surface, the ones with no second line (tabs, pane headers, the ⌃Tab switcher, ⌘K, the child tree popover) included (D-25, B36); a mission's node in progress draws its ring the same way, and a grey disc with pause bars while no one moves it (`nodePace`, [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)), and a reduced-motion setting holds every ring still, leaving the dashes to tell them apart.
-When the agent starts working again the dashes close, and when a turn ends with a wait left they open.
+The `going` dot pulses and the `waiting` dot stands still (operator decisions 2026-11-13 and 2026-12-02): motion is the one thing any status mark does, and it tells work from waiting on every surface, the ones with no second line (tabs, pane headers, the ⌃Tab switcher, ⌘K, the child tree popover) included (D-25, B36); a mission's node in progress draws its dot the same way, and a grey dot while no one moves it (`nodePace`, [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)).
+A reduced-motion setting holds every dot still, and then the hover, the accessible name and a row's line (`자식 기다림`, `CI 기다림`) tell waiting from working (operator decision 2026-12-02).
+When the agent starts working again the dot starts to pulse, and when a turn ends with a wait left it stops.
 A delegated row draws only `going`, `waiting`, `quiet` or `unknown` (B24): its question is its parent's to answer, so it draws `waiting` in the working colour while its line keeps the request's warning colour, dimmed, and never the resting ring a parent's children button would show ahead of a working sibling; one of the six escalation causes still makes it `turn`, a blocked child's only once its parent's grace ended.
 Colour never carries the distinction alone: the mark's name and the word that leads its line are its hover text and part of the row's accessible name (`markWords` in `web/src/agentRow.ts`), as in `내 차례 · 확인할 것` or `읽을 것 · 일 남음`.
 
