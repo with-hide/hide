@@ -1361,7 +1361,7 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
         std::io::Write::write_all(&mut file, content.to_string().as_bytes()).unwrap();
     };
     let node = hide_platform::host::machine_id().unwrap();
-    let work = hide_platform::fs::identity::canonical(&dir.path().join("work")).unwrap();
+    let work = hide_platform::fs::identity::canonical(dir.path().join("work")).unwrap();
     std::fs::write(work.join("metrics.html"), "<h1>Usage metrics</h1>\n").unwrap();
     // The digest of the native session below, as every registration keeps it.
     let digest = "78b61bd4cb4a536692684f0b0151f2017c9fd027bd5be6f38ec278960ad90bd1";
