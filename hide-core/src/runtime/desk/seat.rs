@@ -60,9 +60,13 @@ pub(super) enum SeatOrder {
     /// Measures the process's tree and tells it ([`SeatReport::Measured`]),
     /// for the memory all seats hold together (D-07).
     Measure,
-    /// A message from the agent, numbered as it arrived
-    /// ([`session::Arrivals`]).
-    Incoming(u64, Incoming),
+    /// A message from the agent of the process that took `grant`,
+    /// numbered as it arrived ([`session::Arrivals`]).
+    Incoming {
+        grant: u64,
+        number: u64,
+        incoming: Incoming,
+    },
     /// Where the agent's background work started or ended, which the
     /// session's record read found for turn `tag` ([`super::record`]).
     Background {
@@ -410,9 +414,24 @@ impl SeatWorker {
             SeatOrder::Measure => {
                 self.measure();
             }
-            SeatOrder::Incoming(number, incoming) => {
+            SeatOrder::Incoming {
+                grant,
+                number,
+                incoming,
+            } => {
                 self.queued.fetch_sub(1, Ordering::SeqCst);
-                self.incoming(number, incoming);
+                // A process the seat already ended still has messages on
+                // their way, its reader's close among them, which can come
+                // after the next process opened: they are not the running
+                // one's (a seat handed to another thread ends one process
+                // and opens the next within one pair of orders).
+                if self
+                    .running
+                    .as_ref()
+                    .is_some_and(|running| running.grant == grant)
+                {
+                    self.incoming(number, incoming);
+                }
             }
             SeatOrder::Background { tag, line } => {
                 self.tell(SeatReport::Background { tag, line });
@@ -526,7 +545,7 @@ impl SeatWorker {
             }
         };
         self.signed_out.store(false, Ordering::SeqCst);
-        let host = match Host::start(&launch, self.sink()) {
+        let host = match Host::start(&launch, self.sink(grant)) {
             Ok(host) => host,
             Err(error) => {
                 self.platform.revoke(&credential);
@@ -613,7 +632,8 @@ impl SeatWorker {
         ))
     }
 
-    fn sink(&self) -> Sink {
+    /// What the reader of the process that took `grant` sends the runner.
+    fn sink(&self, grant: u64) -> Sink {
         let orders = Mutex::new(self.orders.clone());
         let queued = Arc::clone(&self.queued);
         let reported = Arc::clone(&self.dropped_reported);
@@ -642,7 +662,11 @@ impl SeatWorker {
             let sent = orders
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .send(SeatOrder::Incoming(number, incoming));
+                .send(SeatOrder::Incoming {
+                    grant,
+                    number,
+                    incoming,
+                });
             if sent.is_err() {
                 queued.fetch_sub(1, Ordering::SeqCst);
             }
@@ -1260,6 +1284,36 @@ mod tests {
         assert!(worker.running.is_none());
         assert_eq!(sends(&received), Vec::<String>::new());
         assert_eq!(after(&runtime), (false, 1, Some(DeskHostState::Stopped)));
+    }
+
+    /// A seat handed to another thread ends its process and opens the next
+    /// within one pair of orders, so the ended process's close can come
+    /// after the next one opened: it ends nothing of the running process.
+    #[test]
+    fn an_ended_process_s_close_leaves_the_next_process_running() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let grant = worker.running.as_ref().unwrap().grant;
+        let closed = |grant| SeatOrder::Incoming {
+            grant,
+            number: u64::MAX,
+            incoming: Incoming::Closed {
+                why: "the agent exited".into(),
+            },
+        };
+        worker.queued.fetch_add(1, Ordering::SeqCst);
+        worker.handle(closed(grant - 1));
+        assert!(
+            worker.running.is_some(),
+            "an earlier process's close ended this one"
+        );
+        assert_eq!(after(&runtime), (true, 1, Some(DeskHostState::Thinking)));
+
+        worker.queued.fetch_add(1, Ordering::SeqCst);
+        worker.handle(closed(grant));
+        assert!(worker.running.is_none());
+        assert_eq!(sends(&received), Vec::<String>::new());
     }
 
     /// S2, from the worker: a turn the agent answered past its cap ends
