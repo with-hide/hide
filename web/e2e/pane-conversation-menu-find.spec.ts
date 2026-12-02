@@ -9,8 +9,9 @@ import { startFixture, type AgentFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { countSent, enterWorkspace } from "./wire";
 import { chord } from "./chords";
+import { afterCleanup } from "./worker-owned";
 
-test.describe.configure({ timeout: 180_000 });
+test.describe.configure({ timeout: 180_000 }); // wait-ok: two agent panes, a daemon and their sessions started and stopped whole
 test.use({ actionTimeout: 15_000 });
 
 type Split = { page: Page; daemon: Daemon; fixture: AgentFixture; panes: [string, string]; sent: Map<string, number> };
@@ -31,12 +32,13 @@ async function splitTab(page: Page, label: string, use: (split: Split) => Promis
     const sent = countSent(page);
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
-    for (const pane of panes) await expect.poll(() => page.evaluate((id) => window.__hideProbe?.paneText(id) ?? "", pane), { timeout: 15_000 }).toContain("row-080");
+    for (const pane of panes) await expect.poll(() => page.evaluate((id) => window.__hideProbe?.paneText(id) ?? "", pane)).toContain("row-080");
     await use({ page, daemon, fixture, panes, sent });
-  } finally {
-    daemon?.stop();
-    fixture.stop();
+  } catch (error) {
+    throw afterCleanup(afterCleanup(error, () => daemon?.stop()), () => fixture.stop());
   }
+  try { daemon?.stop(); } catch (error) { throw afterCleanup(error, () => fixture.stop()); }
+  fixture.stop();
 }
 
 const view = (page: Page, pane: string) => page.locator(`[data-pane-view="${pane}"]`);
