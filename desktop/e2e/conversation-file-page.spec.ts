@@ -17,9 +17,6 @@ import { finishNative } from "./native-teardown";
 const TITLE = "대화 목업";
 const PAGE = `<!doctype html><meta charset="utf-8"><title>${TITLE}</title><h1>선택지 A</h1><p>점이 글자 가운데에</p>`;
 const ADDRESS = "https://example.com/report";
-// A page's title reaches its tab only after the host started a native page, loaded the file and reported the title back
-// through the core: a page load and two hops, not a render, so it gets more than an assertion's default 5 s.
-const PAGE_LOADED = { timeout: 20_000 };
 
 /** One finished turn of the fixture's Claude session whose shell calls ran `hide browser open`, each with the answer it printed. */
 function appendOpens(fixture: FixtureRoot, sessionId: string, opens: { target: string; answer: string }[]): void {
@@ -38,6 +35,16 @@ function appendOpens(fixture: FixtureRoot, sessionId: string, opens: { target: s
 
 /** What the core says of the window's focus mode. */
 type FocusRest = { workspace_view?: { pair_mode?: { on?: boolean } } | null };
+
+/** A View layout as the core holds it: areas of displays under splits. */
+type AreaNode = { area: { displays: { id: string; title?: string | null }[] } } | { split: { first: AreaNode; second: AreaNode } };
+/** The View layouts the core holds: the Workspace's in front and Desk's desk's. */
+type LayoutRest = { workspace_view?: { layout?: { root: AreaNode } } | null; desk_view?: { layout: { root: AreaNode } } | null };
+
+const displays = (node: AreaNode): { id: string; title?: string | null }[] => ("area" in node ? node.area.displays : [...displays(node.split.first), ...displays(node.split.second)]);
+
+/** Whether page `id` of `layout` loaded: the host reported its title and the core recorded it, which its tab shows. */
+const loaded = (layout: { root: AreaNode } | undefined, id: string) => (layout && displays(layout.root).some((display) => display.id === id && display.title === TITLE)) || undefined;
 
 type PageRows = { browser_views?: { view_id: string; path: string; url?: string | null }[] };
 
@@ -105,7 +112,8 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await fileTile.locator("[data-desk-tile-open]").click();
     const reopened = await withControl(daemon, (control) => control.until((rest) => pages(rest)[0], "the file opened again as a page"));
     expect(reopened).not.toBe(viewId);
-    await expect(page.locator(`[data-view-tab-bar] [data-display="${reopened}"]`)).toContainText(TITLE, PAGE_LOADED);
+    await withControl(daemon, (control) => control.until((rest) => loaded((rest as LayoutRest).workspace_view?.layout, reopened), "the reopened page's title"));
+    await expect(page.locator(`[data-view-tab-bar] [data-display="${reopened}"]`)).toContainText(TITLE);
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-reopened", facts);
 
@@ -124,8 +132,9 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await expect(deskTile.locator("[data-desk-tile-text]")).toContainText(TITLE);
     await deskTile.locator("[data-desk-tile-open]").click();
     const fromTile = await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk"));
+    await withControl(daemon, (control) => control.until((rest) => loaded((rest as LayoutRest).desk_view?.layout, fromTile), "the Desk page's title"));
     const deskTab = page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]');
-    await expect(deskTab).toContainText(TITLE, PAGE_LOADED);
+    await expect(deskTab).toContainText(TITLE);
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-desk", facts);
 
@@ -134,8 +143,9 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await deskTab.getByRole("button", { name: `Close view ${TITLE}` }).click();
     await withControl(daemon, (control) => control.until((rest) => !deskPages(rest).includes(fromTile) || undefined, "the Desk page closed"));
     await panel.locator('[data-desk-file-chip="project"]', { hasText: "mockup.html" }).click();
-    await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk again"));
-    await expect(deskTab).toContainText(TITLE, PAGE_LOADED);
+    const fromWords = await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk again"));
+    await withControl(daemon, (control) => control.until((rest) => loaded((rest as LayoutRest).desk_view?.layout, fromWords), "the Desk page's title again"));
+    await expect(deskTab).toContainText(TITLE);
     await compositorPresents(page);
     await captureElectronWindow(app, "conversation-file-page-desk-words", facts);
   } catch (error) {
