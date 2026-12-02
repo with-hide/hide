@@ -267,7 +267,10 @@ impl SessionNames {
             return false;
         }
         if name.is_none() && self.load == Load::Ready {
-            return self.held.remove(&session).is_some_and(|held| held.name.is_some());
+            return self
+                .held
+                .remove(&session)
+                .is_some_and(|held| held.name.is_some());
         }
         let at = self.next_at;
         self.next_at += 1;
@@ -313,7 +316,11 @@ impl SessionNames {
     pub(crate) fn drop_pruned(&mut self, sessions: &[SessionIdentity]) -> Vec<String> {
         let mut machines: Vec<String> = sessions
             .iter()
-            .filter(|session| self.held.remove(session).is_some_and(|held| held.name.is_some()))
+            .filter(|session| {
+                self.held
+                    .remove(session)
+                    .is_some_and(|held| held.name.is_some())
+            })
             .map(|session| session.device_id.clone())
             .collect();
         machines.sort();

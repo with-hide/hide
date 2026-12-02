@@ -108,12 +108,9 @@ impl Runtime {
         stored: Option<Settled>,
     ) -> Result<Option<HideName>, &'static str> {
         let name = typed(name)?;
-        let session = super::links::session_of(
-            &session.device_id,
-            &session.agent,
-            &session.session_id,
-        )
-        .ok_or("session_unknown")?;
+        let session =
+            super::links::session_of(&session.device_id, &session.agent, &session.session_id)
+                .ok_or("session_unknown")?;
         let over = self
             .shown_agent_manual(&session)
             .or(stored)

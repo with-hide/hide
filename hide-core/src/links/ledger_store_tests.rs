@@ -4453,10 +4453,7 @@ fn a_name_given_before_any_complete_read_titles_the_session() {
         })
         .unwrap();
     assert_eq!(titled(&store), (Some("이름".into()), "이름".into()));
-    assert_eq!(
-        store.ledger_session_names().unwrap(),
-        [(session(), unread)]
-    );
+    assert_eq!(store.ledger_session_names().unwrap(), [(session(), unread)]);
 }
 
 /// Clearing a Hide name gives the session back the agent's own name.

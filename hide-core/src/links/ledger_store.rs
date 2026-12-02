@@ -2617,16 +2617,15 @@ impl LinkStore {
                     let agent: String = r.get(1)?;
                     // The person-given name, then Hide AI's goal, then the
                     // agent's automatic title, as a row names the session.
-                    let title =
-                        crate::session_names::shown_of_columns(
-                            r.get(3)?,
-                            r.get(10)?,
-                            r.get(11)?,
-                            r.get::<_, Option<bool>>(14)?.unwrap_or(true),
-                        )
-                            .or(r.get::<_, Option<String>>(12)?)
-                            .or(r.get::<_, Option<String>>(13)?)
-                            .unwrap_or_else(|| crate::sidebar::provider_name(Some(&agent)));
+                    let title = crate::session_names::shown_of_columns(
+                        r.get(3)?,
+                        r.get(10)?,
+                        r.get(11)?,
+                        r.get::<_, Option<bool>>(14)?.unwrap_or(true),
+                    )
+                    .or(r.get::<_, Option<String>>(12)?)
+                    .or(r.get::<_, Option<String>>(13)?)
+                    .unwrap_or_else(|| crate::sidebar::provider_name(Some(&agent)));
                     Ok((
                         SessionSearchHit {
                             session: SessionIdentity {

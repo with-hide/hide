@@ -302,11 +302,9 @@ fn a_name_given_before_a_restart_shows_after_it() {
             Arc::downgrade(&runtime),
             crate::handle::ChangeNotifier::noop(),
         );
-        let worker = crate::runtime::links::spawn_worker(
-            &runtime,
-            crate::handle::ChangeNotifier::noop(),
-        )
-        .unwrap();
+        let worker =
+            crate::runtime::links::spawn_worker(&runtime, crate::handle::ChangeNotifier::noop())
+                .unwrap();
         runtime
             .lock()
             .unwrap()
@@ -450,7 +448,13 @@ fn a_device_agents_row_and_tab_name_the_devices_session() {
         serde_json::json!({"request_id": "row", "session": device, "name": "기기 행 이름"}),
     ));
     assert_eq!(
-        runtime.snapshot.status.session_rename.as_ref().unwrap().phase,
+        runtime
+            .snapshot
+            .status
+            .session_rename
+            .as_ref()
+            .unwrap()
+            .phase,
         "succeeded"
     );
     assert_eq!(laid(&mut runtime), "기기 행 이름");
