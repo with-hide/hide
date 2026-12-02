@@ -1131,6 +1131,130 @@ pub(super) mod tests {
         ));
     }
 
+    /// B20, B43 (D-35, D-39): a session the thread started and the one it
+    /// delegated are the thread's work, laid on their rows, while Hide Bot
+    /// is on; once that session takes a mission, it and its workers are the
+    /// operator's again, listed and calling them directly as any Conductor
+    /// does.
+    #[test]
+    fn a_session_that_takes_a_mission_leaves_the_threads_work_with_its_workers() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child_id = bot.ledger.agents.last().unwrap().id.clone();
+        let child = bot.child.clone();
+        let deeper = Child {
+            machine: NODE,
+            pane: "w1:p3",
+            session: "session",
+        };
+        spawn(
+            &mut bot.ledger,
+            &child,
+            &child_id,
+            true,
+            None,
+            "deeper",
+            deeper,
+        )
+        .unwrap();
+        bot.install();
+        let laid = |runtime: &Runtime| {
+            let mut rows: Vec<SidebarAgentSnapshot> = [CHILD_PANE, "w1:p3"]
+                .into_iter()
+                .map(|pane| {
+                    let mut row = crate::sidebar::project_agents(
+                        serde_json::from_value(json!({"agents": [{
+                            "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                            "state_change_seq": 1,
+                        }]}))
+                        .unwrap(),
+                    )
+                    .agents
+                    .remove(0);
+                    row.lineage_session = crate::engine::tokens::session_digest("session");
+                    row
+                })
+                .collect();
+            runtime.lay_bot_work(&mut rows);
+            rows.iter().map(|row| row.bot_thread).collect::<Vec<_>>()
+        };
+        assert_eq!(laid(&bot.runtime), [Some(1), Some(1)], "the thread's work");
+        // D-35: with Hide Bot switched off, its sessions run on as the
+        // operator's, their questions coming to the operator.
+        bot.runtime.desk.stored.settings.enabled = false;
+        assert_eq!(laid(&bot.runtime), [None, None], "Hide Bot is off");
+        bot.runtime.desk.stored.settings.enabled = true;
+
+        let mut mission = crate::missions::tests::mission();
+        mission.conductor.agent_id = Some(child_id);
+        bot.runtime.missions.book.missions.push(mission);
+        assert_eq!(laid(&bot.runtime), [None, None], "the operator's mission");
+    }
+
+    /// B33: the ledger keeps the thread as its session's parent and the
+    /// letter it has not read across a start, and after it the thread, in
+    /// whatever seat and program it runs next, is woken to read it.
+    #[test]
+    fn a_letter_unread_before_a_start_wakes_the_thread_after_it() {
+        use super::super::thread_call::tests::{call, started};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "fix it"}})).unwrap();
+        let tag = sent(&received).tag;
+        opened(&mut runtime, AdapterId::CLAUDE);
+        ended(&mut runtime, 0, tag);
+        let mut ledger = Ledger::default();
+        let thread = Actor::desk_thread(1, NODE);
+        let origin = register(&mut ledger, &thread);
+        let at = Child {
+            machine: NODE,
+            pane: CHILD_PANE,
+            session: "session",
+        };
+        spawn(&mut ledger, &thread, &origin, true, None, "fix", at).unwrap();
+        let mut child = pane_on(NODE, CHILD_PANE, "session");
+        child.name = "child-fix".into();
+        crate::delivery::mailbox::apply(
+            &mut ledger,
+            &child,
+            Some(&thread),
+            &Command::Send {
+                target: crate::coordination::PARENT.into(),
+                intent: "ask-branch".into(),
+                body: "which branch?".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            },
+            10,
+        )
+        .expect("sent");
+        // The ledger as its file reads back on the next start.
+        let ledger: Ledger =
+            serde_json::from_value(serde_json::to_value(&ledger).unwrap()).unwrap();
+        drop((runtime, received));
+
+        let (mut runtime, received) = started(root.path());
+        let ledger = Arc::new(ledger);
+        runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+        runtime.delivery_ledger = Ok(Arc::clone(&ledger));
+        runtime.desk_note_letters(&ledger);
+        // The thread had no work left, so its body is read off the lock
+        // (`desk_load_owed_bodies`), here in place.
+        if runtime.desk.threads.body(1).is_none() {
+            let dir = runtime.desk.threads.dir().expect("the threads' folder");
+            let body = crate::desk::thread_store::read_body(&dir, 1);
+            runtime.desk_owed_body_read(1, body);
+        }
+        let send = sent(&received);
+        assert_eq!(send.thread, 1);
+        assert!(
+            send.text.contains("from child-fix") && send.text.contains("which branch?"),
+            "{}",
+            send.text
+        );
+    }
+
     /// D-34 (Conductor's addition): the thread's agent types into the
     /// prompts of its whole work, a session it started and one that session
     /// delegated, and is refused with its reason everywhere else: the
