@@ -205,6 +205,10 @@ it("opens a step's worker only when the phone's list holds that row", async () =
     expect(container.querySelector('[data-phone-step="a"]')).not.toBeNull();
     expect(container.querySelector('[data-phone-step="b"]')?.getAttribute("aria-disabled")).toBe("true");
     expect(container.querySelector("[data-phone-mission-chat]"), "the Conductor's row was left out too").toBeNull();
+    expect(container.querySelector("[data-phone-mission-conductor] [data-mark]"), "no mark for a row the phone does not hold").toBeNull();
+    // Once its row is listed, the Conductor wears that row's own mark, so it moves only while it works.
+    await serve({ type: "agents", groups: [{ group: "working", count: 2, rows: [row, { ...row, ...cut, root_pane_id: cut.pane_id, mark: "waiting" as const }] }], omitted: 0, devices: [], interface_language: "en", color_theme: null });
+    expect(container.querySelector("[data-phone-mission-conductor] [data-mark]")?.getAttribute("data-mark")).toBe("waiting");
     await click('[data-phone-step="a"]');
     expect(socket.sent.filter((message) => message.type === "open").map((message) => message.pane_id)).toEqual(["w1:p2"]);
   } finally {

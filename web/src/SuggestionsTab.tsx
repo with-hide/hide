@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
 import { AgentLogo } from "./components/agent-logo";
 import { Elapsed } from "./components/elapsed";
+import { StatusMark } from "./components/status-mark";
 import { HideAiExplainer } from "./components/hide-ai-explainer";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -14,7 +15,7 @@ import { lineParts, sidebarLine } from "./agentRow";
 import { BranchFileDiff } from "./BranchCard";
 import { allAgents } from "./paneAgents";
 import { pullName, servesSuggestions, useProjectHost } from "./codeHost";
-import { catalogWorkspaces, type AgentRow, type ChangeRequestRef, type ProjectSuggestions, type SuggestionBranch, type SuggestionEvidence, type SuggestionPlan, type SuggestionRow } from "./snapshot";
+import { catalogWorkspaces, type AgentRow, type ChangeRequestRef, type RowMark, type ProjectSuggestions, type SuggestionBranch, type SuggestionEvidence, type SuggestionPlan, type SuggestionRow } from "./snapshot";
 import { suggestionSteps } from "./hideAiSteps";
 import { useShellStore } from "./store";
 import { applyOffer, appliedSummary, attemptLine, fileName, localLine, offered, suggestionGroups, suggestionMark, suggestionReason, suggestionTitle, type BranchChoice, type SuggestionMark } from "./suggestionList";
@@ -126,21 +127,14 @@ function Group({ name, rows, project, actions, kind }: { name: string; rows: Sug
   );
 }
 
-/** A row's mark (D-37): the green open circle, the yellow dot, the blue turning ring; an empty slot keeps the titles in line. */
+/** How a suggestion's mark (D-37) reads in the status marks' one language: a new one is to read, mine is the operator's turn, one an agent works on is in progress. */
+const SUGGESTION_MARK: Record<NonNullable<SuggestionMark>, RowMark> = { new: "unread", my_turn: "turn", working: "going" };
+
+/** A row's mark (D-37), drawn by `StatusMark` as every list's is (operator decision 2026-12-02); an empty slot keeps the titles in line. */
 export function SuggestionMarkIcon({ mark }: { mark: SuggestionMark }) {
   const { t } = useInterfaceTranslation();
   const label = mark === "new" ? t("suggestions.mark.new") : mark === "my_turn" ? t("suggestions.mark.myTurn") : mark === "working" ? t("suggestions.mark.working") : undefined;
-  return (
-    <span {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} className="mt-xxs inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center" data-suggestion-mark={mark ?? undefined}>
-      {mark === "new" ? (
-        <svg viewBox="0 0 12 12" className="size-full"><circle cx="6" cy="6" r="4.2" fill="none" strokeWidth="1.6" className="stroke-success" /></svg>
-      ) : mark === "my_turn" ? (
-        <span className="size-(--size-status-mark) rounded-full bg-warning" />
-      ) : mark === "working" ? (
-        <svg viewBox="0 0 12 12" className="size-full motion-safe:animate-spin"><path d="M10.05 6A4.05 4.05 0 1 1 6 1.95" fill="none" strokeWidth="1.6" className="stroke-agent-working" /></svg>
-      ) : null}
-    </span>
-  );
+  return <StatusMark mark={mark ? SUGGESTION_MARK[mark] : null} label={label} className="mt-xxs" data-suggestion-mark={mark ?? undefined} />;
 }
 
 function Row({ row, project, actions }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions }) {

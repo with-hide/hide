@@ -22,6 +22,7 @@ import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead } from "./layout";
 import { OfflineText } from "./OfflineText";
 import { phonePulls, progress } from "./missionModel";
+import { AgentStatusMark } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, type AgentKey, type PhoneDecisionView, type PhoneMission } from "./protocol";
 import { agentOf, answerSentFor, closeMission, missionOf, setMissionDraft, setMissionFold, usePhone } from "./store";
@@ -40,7 +41,8 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
   const open = missionOpen(mission);
   const { done, total } = progress(mission);
   const stateWord = open ? (mission.conductor.present ? t("mobile.mission.conductor") : t("mission.noConductor")) : t(STATE_PILL[mission.status]);
-  const conductor = usePhone((s) => (mission.conductor.agent && agentOf(s.groups, mission.conductor.agent) ? mission.conductor.agent : null));
+  const conductorRow = usePhone((s) => agentOf(s.groups, mission.conductor.agent));
+  const conductor = conductorRow ? mission.conductor.agent : null;
   const asking = open && mission.decision !== null;
   // A finished mission whose steps stayed on the Mac has no progress to count.
   const stepsOmitted = mission.nodes_omitted ?? 0;
@@ -54,7 +56,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
           // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.
           <span className="flex min-w-0 flex-1 items-center gap-x-xs overflow-hidden whitespace-nowrap">
             <span className="flex min-w-0 shrink items-center gap-xs" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
-              {open && mission.conductor.present ? <Loader2Icon aria-hidden="true" className="size-(--size-icon) shrink-0 text-mission-working" /> : null}
+              {open && mission.conductor.present && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null}
               {conductor ? (
                 <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) gap-0 text-body" data-phone-mission-chat="true" onClick={() => openDetail(conductor)}>
                   {stateWord} {t("mobile.mission.chat")}

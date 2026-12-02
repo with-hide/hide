@@ -1,5 +1,6 @@
 import { paneHeadPicksPane, paneMoveStartTarget } from "./paneMove";
 import { botStarter } from "./bots";
+import { automationBadge } from "./hideAiOrigin";
 import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
@@ -397,7 +398,7 @@ export const PaneView = memo(function PaneView({
           </span>
         </Hint>
         <AncestorPath pane={pane} actions={actions} />
-        {/* The eye is the press that opens what it asks to look at, so it sits beside the record button rather than in it. */}
+        {/* The 볼 것 mark is the press that opens what it asks to look at, so it sits beside the record button rather than in it. */}
         {look ? <LookButton label={markWords(t, { mark: "look", status_code: markStatus ?? "idle", look })} onLook={() => actions.openAgent(paneId, look)} data-pane-status-mark="look" /> : null}
         {agentKind ? (
           <PaneRecordButton
@@ -407,8 +408,8 @@ export const PaneView = memo(function PaneView({
             actions={actions}
             plain={
               <>
-                {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} label={markStatus ? markWords(t, { mark: markSymbol, status_code: markStatus }) : undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
-                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
+                {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} label={markStatus ? markWords(t, { mark: markSymbol, status_code: markStatus, human_turn: recordAgent?.human_turn, wait: recordAgent?.wait }) : undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
+                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
                 <Hint label={`${title}\n${agentName}`} reveals>
                   <span data-pane-move-title="true" className="flex min-w-0 flex-1 items-center">{titleContent}<span className="sr-only">, {agentName}</span></span>
                 </Hint>
@@ -419,7 +420,7 @@ export const PaneView = memo(function PaneView({
             <span className="flex items-center gap-sm">
               {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
               {/* The logo names its product as the plain head's does (agent-mark-quiet B4, B6); the button's own name already says it. */}
-              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
+              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
             </span>
             {titleContent}
             <span className="sr-only">, {agentName}</span>

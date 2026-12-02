@@ -3603,7 +3603,7 @@ export type DeskJob = {
   /** Why a failed start failed. */
   failure: DeskJobFailure | null;
   ask: DeskAskKind | null;
-  /** The sidebar row's mark, drawn with `StatusMark`; `mark_read` is its hollow read ask. */
+  /** The sidebar row's mark, drawn with `StatusMark`; `mark_read` dims it as a read ask. */
   mark: RowMark | null;
   mark_read: boolean;
   machine: string | null;
@@ -3895,7 +3895,7 @@ export type DeskThreadRow = {
   unread: boolean;
   /** Its state as the sidebar's status mark draws a task row's (D-30); unread is never in it. */
   mark: RowMark;
-  /** A `turn` drawn hollow: its ask has left Needs You (a read question Hide AI read). */
+  /** A `turn` drawn dimmed: its ask has left Needs You (a read question Hide AI read). */
   mark_read: boolean;
   blocked: DeskThreadBlocked | null;
   rev: number;

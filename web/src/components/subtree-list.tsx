@@ -25,7 +25,7 @@ import { Hint } from "./ui/tooltip";
 // tree of dozens of finished children still shows what needs them first.
 
 // The four marks mean here what they mean on every row (B21): a request
-// waiting for an answer is `!`, work in progress the ring, an unread result
+// waiting for an answer is the turn mark, work in progress the blue dot, an unread result
 // the dot; an unknown state has no mark and says so in its word.
 const SUMMARY: { state: Exclude<SubtreeState, "quiet">; mark: RowMarkValue; word: MessageKey }[] = [
   { state: "waiting", mark: "turn", word: "agents.subtree.waiting" },

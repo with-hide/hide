@@ -198,7 +198,7 @@ it("ends a mission decision's line with an eye and how many Views it links to lo
 
 it("draws a View to look at as its chip, never the line, ahead of a question the row's own mark does not lead with, and names the tool (PRD hide-external-control B29, D-15)", async () => {
   // An external tool's agent opened a View for the operator while its Conductor's decision waits on the tool:
-  // the core draws the eye, the View rides its chip (operator decision 2026-11-23), and the line is not the tool's question.
+  // the core says `look`, the View rides its chip (operator decision 2026-11-23), and the line is not the tool's question.
   const look = { group: "seen", count: 1, view_id: "v1", label: "tool-report.md", workspace_id: "hide", checkout_id: "hide-main" };
   const agent = row("tool", { mark: "look", group: "needs_you", demand: "question", look, tool: { connection: "c0ffee00c0ffee00", name: "nightly", owns: true } } as Partial<AgentRow>, { group: "needs_you", line: "Which order?" });
   const withLine = { ...agent, state: { ...agent.state, asking: true, line: { text: "Which order?", mode: "request" } } } as AgentRow;
@@ -212,7 +212,7 @@ it("draws a View to look at as its chip, never the line, ahead of a question the
 });
 
 // Operator decision 2026-11-23: every row with a View to look at carries its chip, the row whose only call is the View
-// included; its line is the agent's own, and the eye stays. The row goes to the agent only; the chip opens the View in
+// included; its line is the agent's own, and the turn mark stays. The row goes to the agent only; the chip opens the View in
 // focus mode, in one event.
 it("draws a View-only row's chip under the agent's own line, sends the row to the pane only and the chip into focus mode", async () => {
   const look = { group: "done", count: 2, view_id: "v7", label: "daily.html", workspace_id: "hide", checkout_id: "hide-main" };
@@ -642,7 +642,7 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
   expect(at("parent").querySelector("[data-descendant-mark]")).toBeNull();
 });
 
-it("rests a read question with a hollow ! and no 읽음 word, and its ☆ puts it off to 다시 볼 것 (needs-you-cleanup B13; operator decision 2026-11-23)", async () => {
+it("rests a read question with a dimmed turn mark and no 읽음 word, and its ☆ puts it off to 다시 볼 것 (needs-you-cleanup B13; operator decision 2026-11-23)", async () => {
   const agents = [
     row("asked", { mark: "quiet", group: "seen", demand: "question", activity: "idle", revisit: { starred: false, read_ask: true, since_unix_ms: 1 } } as Partial<AgentRow>),
     row("kept", { mark: "quiet", group: "seen", activity: "idle", revisit: { starred: true, read_ask: false, since_unix_ms: 1 } } as Partial<AgentRow>),
@@ -665,8 +665,8 @@ it("rests a read question with a hollow ! and no 읽음 word, and its ☆ puts i
   expect(sent.map((event) => [event.kind, event.payload.pane_id])).toEqual([["revisit_star", "asked"], ["revisit_done", "kept"]]);
 });
 
-// Operator decision 2026-11-24: the read `!` in 쉬는 중 is dimmed as the 프로젝트 tab dims a read badge; an unread one stays bright.
-it("dims a read question's hollow ! in 쉬는 중 and leaves an unread question's ! bright", async () => {
+// Operator decision 2026-11-24: the read turn mark in 쉬는 중 is dimmed as the 프로젝트 tab dims a read badge; an unread one stays bright.
+it("dims a read question's turn mark in 쉬는 중 and leaves an unread question's bright", async () => {
   const agents = [
     row("asking", { mark: "turn", group: "needs_you", demand: "question", status_code: "question", activity: "idle", unread: true } as Partial<AgentRow>),
     row("asked", { mark: "quiet", group: "seen", demand: "question", activity: "idle", revisit: { starred: false, read_ask: true, since_unix_ms: 1 } } as Partial<AgentRow>),
@@ -760,6 +760,17 @@ it("draws a tool's cell as the tool's turn, 작업 중 and 끝남, never in the 
   expect(empty.container.querySelector("[data-tool-cell-empty]")?.textContent).toBe("아직 맡은 일이 없어요");
 });
 
+it("indents an automation run's line past the mark that stands in its logo's place while logos are hidden", async () => {
+  const run = { hide_ai: { task: { kind: "automation", target: "brief" }, home: "automations" } } as Partial<AgentRow>;
+  const asking = { group: "needs_you" as const };
+  const agents = [row("run", run, asking), row("plain", {}, asking)];
+  const { container } = await render(snapshot(agents, [card("run", "needs_you", "hide-main"), card("plain", "needs_you", "hide-main")]), agents);
+  const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`)!.className;
+  expect(container.querySelector('[data-task-row="run"] [data-automation-mark="repeat"]')).not.toBeNull();
+  expect(line("run")).toContain("size-agent-badge-compact");
+  expect(line("plain")).not.toContain("size-agent-badge-compact");
+});
+
 /** A finished run as the automations section lists it; `has_results` when its agent opened something for the operator. */
 function finishedRun(number: number, ended: number, over: { seen?: boolean; has_results?: boolean } = {}): AutomationRecord {
   return { kind: "run", number, trigger: "scheduled", started_at_unix_ms: ended - 60_000, ended_at_unix_ms: ended, state: "succeeded", attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: true, ...over };
@@ -797,7 +808,7 @@ it("rests each automation's last run looked at after it came to 내 차례 in �
   await act(async () => fold().querySelector<HTMLButtonElement>("button")!.click());
   const drawn = [...fold().querySelectorAll("[data-task-row], [data-automation-rest]")].map((element) => element.getAttribute("data-task-row") ?? `run:${element.getAttribute("data-automation-rest")}#${element.getAttribute("data-automation-look-run")}`);
   expect(drawn).toEqual(["run:brief#2", "rest", "run:migrate#1"]);
-  expect(fold().querySelector('[data-automation-rest="brief"] [data-mark-automation]')?.getAttribute("data-mark-automation")).toBe("repeat");
+  expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-mark]')?.getAttribute("data-automation-mark")).toBe("repeat");
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).toContain("자동화");
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).not.toContain("한 번");
   await act(async () => fold().querySelector<HTMLButtonElement>('[data-automation-rest="brief"] [data-automation-look-open]')!.click());

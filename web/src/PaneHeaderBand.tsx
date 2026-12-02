@@ -452,7 +452,7 @@ export function PaneRecordButton({ paneId, title, product, actions, children, pl
   // Only this machine's id, so the head redraws on its own pane's changes rather than on every snapshot.
   const session = agent ? sessionOfAgent(agent) : null;
   if (!session) return <>{plain}</>;
-  // The mark's words ride the button's name, which the mark sits inside (status-marks B36); the 볼 것 eye sits outside and names itself.
+  // The mark's words ride the button's name, which the mark sits inside (status-marks B36); the 볼 것 mark sits outside and names itself.
   const words = agent ? [agent.mark === "look" && agent.look ? null : markWords(t, agent), recordWords(t, agent), agent.record_summary].filter(Boolean).join(" · ") : null;
   return (
     // The button names the agent as the plain head does, then what a press

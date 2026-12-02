@@ -18,7 +18,7 @@ import { enterWorkspace, openTaskFolds, screenshot, showTasks } from "./wire";
 // kept (the 프로젝트 tree draws no chip); pressing the chip opens the View in
 // focus mode beside the agent's pane, with the keyboard on it, which sees it
 // (operator decisions 2026-11-23). The
-// pane header's eye brings the View forward too. An open in the pane the
+// pane header's 볼 것 mark brings the View forward too. An open in the pane the
 // operator is in is seen at once. Only this flow crosses the page, hided and
 // the core: the chip's event and the core's focus mode are unit and core
 // tests, while the keyboard landing on the View is the page's answer to the
@@ -106,7 +106,7 @@ test("an agent's open the operator has not looked at waits on its row until its 
     const documents = page.locator('[data-lane-tool="documents"]');
     await expect(documents).toHaveAttribute("aria-pressed", "false");
 
-    // The pane header's eye brings the View to look at forward, without focus mode.
+    // The pane header's 볼 것 mark brings the View to look at forward, without focus mode.
     await page.locator(`[data-pane-view="${other}"] .xterm-screen`).click();
     await expect(page.locator(`[data-pane-view="${other}"]`)).toHaveAttribute("data-focused", "true");
     await hide(["file", "open", "plan.md"]);

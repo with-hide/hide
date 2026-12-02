@@ -41,7 +41,7 @@ const ROWS: LookRow[] = [
   { id: "v4", kind: "page", name: "랜딩 미리보기", unseen: false, at: Date.now() - 30_000, url: "http://localhost:5173/" },
 ];
 
-/** A phone connected to a fake hided, with one agent whose row shows the eye, its detail opened from that row, and its Views listed. */
+/** A phone connected to a fake hided, with one agent whose row shows the 볼 것 mark, its detail opened from that row, and its Views listed. */
 async function openLooks(rows: LookRow[] = ROWS) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -82,7 +82,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("opens on 볼 것 from the eye row, counts what is not seen, and splits the list into not seen and seen", async () => {
+it("opens on 볼 것 from the `look` row, counts what is not seen, and splits the list into not seen and seen", async () => {
   const { container, socket, unmount } = await openLooks();
   try {
     expect(socket.sent.find((message) => message.type === "open")).toMatchObject({ type: "open", device_id: "local", pane_id: "w1:p1" });

@@ -6,10 +6,11 @@
 // holds the others back. `gather.ts` holds the rules.
 
 import { useEffect, useState } from "react";
-import { ChevronRightIcon, Loader2Icon, RepeatIcon } from "lucide-react";
+import { ChevronRightIcon, Loader2Icon } from "lucide-react";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
 import { AskLine, AutomationAskRows, PhoneLookLine } from "./AutomationsScreen";
 import { MissionAskRows, OtherMissionAskRow } from "./MissionsScreen";
@@ -228,9 +229,9 @@ function OtherAskRow({ host, ask }: OtherAsk) {
     <li className="relative" data-phone-gathered-ask={`${host.room}|${ask.id}`}>
       <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, ask.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-        <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-warning" />
+        <StatusMark mark="turn" />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
-          <AskLine name={ask.name} reason={ask.reason} />
+          <span className="flex min-w-0 items-center gap-xs"><AutomationMark kind={ask.once ? "once" : "repeat"} className="size-(--size-icon)" /><AskLine name={ask.name} reason={ask.reason} /></span>
           <DeviceTag label={host.name} computer />
         </span>
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
@@ -245,9 +246,9 @@ function OtherLookRow({ host, look }: OtherLook) {
     <li className="relative" data-phone-gathered-look={`${host.room}|${look.id}`}>
       <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, look.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-        <StatusMark mark="turn" automation="once" className="size-(--size-icon)" />
+        <StatusMark mark="turn" />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
-          <span className="break-keep text-body font-medium text-foreground wrap-anywhere">{look.name}</span>
+          <span className="flex min-w-0 items-center gap-xs"><AutomationMark kind="once" className="size-(--size-icon)" /><span className="break-keep text-body font-medium text-foreground wrap-anywhere">{look.name}</span></span>
           <span className="break-keep text-body wrap-anywhere"><PhoneLookLine automation={look} /></span>
           <DeviceTag label={host.name} computer />
         </span>

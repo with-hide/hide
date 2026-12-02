@@ -277,7 +277,7 @@ describe("Hide Bot's room", () => {
   // PRD D-30, B8, B10 (mockups U1, V1, row-final): an unread reply puts a dot at the row's left edge with its words
   // bold, the warning's dot for a question; the second line leads with the core's status mark for the state, as a
   // sidebar task row, then the reply's line a type step under the words and muted; reading takes the dot and bold away
-  // even while the ask still waits in Needs You, whose `!` stays filled, a read question's `!` is hollow, and no row
+  // even while the ask still waits in Needs You, whose turn mark stays bright, a read question's is dimmed, and no row
   // has a fill or dims as a whole.
   it("marks unread with a left dot and bold words alone, and the state with the core's status mark before the reply's line", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
@@ -291,25 +291,26 @@ describe("Hide Bot's room", () => {
     // The thread open at the right is the selected row, whose fill is the selection's; this one is not open.
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
     expect(row().getAttribute("data-desk-thread-unread")).toBe("asking");
-    expect(dot()?.querySelector("span")?.className).toContain("bg-warning");
+    // A thread that asks wears the operator's turn there, the warning ring around its dot (operator decision 2026-12-02).
+    expect(dot()?.querySelector('circle[fill="none"]')?.getAttribute("class")).toBe("stroke-warning");
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
     expect(row().querySelector("[data-desk-thread-preview]")?.className).toMatch(/text-body text-muted-foreground(?![\s\S]*font-semibold)/);
-    expect(drawn(), "a filled ! leads the reply's line").toEqual(["turn", null]);
+    expect(drawn(), "the turn mark leads the reply's line").toEqual(["turn", null]);
     expect(mark().nextElementSibling?.getAttribute("title"), "then the agent").toBe("Claude Code");
     expect(row().textContent, "no state word on the last line").not.toMatch(/Asking/);
     plain();
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: true } }));
-    expect(dot()?.querySelector("span")?.className).toContain("bg-foreground");
+    expect([...dot()!.querySelectorAll("circle")].map((circle) => circle.getAttribute("class"))).toEqual(["fill-foreground"]);
     expect(drawn(), "unread is never in the mark").toEqual(["quiet", null]);
     plain();
 
-    // Read: the dot and bold go; a question Hide AI read that left Needs You is a hollow !.
+    // Read: the dot and bold go; a question Hide AI read that left Needs You is a dimmed turn mark.
     await show(desk(), thread([answered], { state: "asking", row: { preview, unread: false, mark: "turn", mark_read: true } }));
     expect(dot()).toBeNull();
     expect(row().querySelector("[data-desk-thread-text]")?.className).not.toContain("font-semibold");
     expect(drawn()).toEqual(["turn", "true"]);
-    // A card or a session's native question stays in Needs You after the thread is read: its ! stays filled, the dot goes.
+    // A card or a session's native question stays in Needs You after the thread is read: its turn mark stays bright, the dot goes.
     await show(desk(), thread([answered], { state: "asking", row: { preview, unread: false, mark: "turn", mark_read: false } }));
     expect(dot()).toBeNull();
     expect(drawn()).toEqual(["turn", null]);

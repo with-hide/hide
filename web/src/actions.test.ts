@@ -1022,7 +1022,7 @@ describe("this computer's work that runs on a paired machine", () => {
     expect(opens(sent)).not.toEqual([]);
   });
 
-  it("opens its Views in this computer's tile, from the pane head's eye", () => {
+  it("opens its Views in this computer's tile, from the pane head's 볼 것 mark", () => {
     live();
     const { go } = desktop();
     const sent: Parameters<DispatchFn>[0][] = [];

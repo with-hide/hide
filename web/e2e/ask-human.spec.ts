@@ -1,7 +1,7 @@
 // A person's turn an agent declares, on the core's own engine and an
 // isolated hided (PRD ask-human B1, B4, B8, B9, B14, B15, B18, B19): the
 // delegated child's `hide agent ask-human` puts its lineage root in Needs
-// You with the key and `<kind> · <place>`, the place as written, a URL's
+// You with the turn mark and `<kind> · <place>`, the place as written, a URL's
 // query and fragment included, the root's task row and the child's own pane
 // head carry Done, and Done sends the child one letter without the place and
 // takes the turn down.
@@ -27,7 +27,7 @@ async function ok(hide: Hide, args: string[]): Promise<Answer> {
   return answer;
 }
 
-test("a child's person's turn raises its root with the key, and Done sends the child one letter and takes the turn down", async ({ page }) => {
+test("a child's person's turn raises its root with the turn mark, and Done sends the child one letter and takes the turn down", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
   let daemon: Daemon | null = null;
@@ -45,7 +45,7 @@ test("a child's person's turn raises its root with the key, and Done sends the c
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     const tasks = await showTasks(page);
-    // The root stands in Needs You with the key and what and where, its parent never asked (B8, B9).
+    // The root stands in Needs You with the turn mark and what and where, its parent never asked (B8, B9).
     const task = tasks.locator(`[data-task-row="${root}"]`);
     await expect(task).toHaveAttribute("data-task-state", "needs_you");
     await expect(task.locator('[data-mark-human="true"]')).toHaveCount(1);

@@ -67,7 +67,7 @@ export function ViewMark({ output }: { output: DeskOutput }) {
 
 /**
  * The session's outputs under its head (PRD desk-own-desk D-08, D-17, D-18,
- * B21-B27; shelf 안 1): one `뷰 N` chip, with the 볼 것 eye while any View is
+ * B21-B27; shelf 안 1): one `뷰 N` chip, with the 볼 것 mark while any View is
  * not looked at yet, and the session's pull request mark, or `PR n` when it
  * has several. Each chip opens its list floating over the conversation, which
  * neither the conversation nor the input box moves for; a press on a row
@@ -137,7 +137,7 @@ function ViewsChip({ toLook, seen, more, onOpen }: { toLook: DeskOutput[]; seen:
   );
 }
 
-/** One View in the list (B23, B24): its kind, its name, where it is, the eye while not looked at; its preview tile beside it under the pointer. */
+/** One View in the list (B23, B24): its kind, its name, where it is, the turn mark while not looked at; its preview tile beside it under the pointer. */
 function ViewRow({ output, unseen, onOpen }: { output: DeskOutput; unseen: boolean; onOpen: (output: DeskOutput) => void }) {
   const where = viewWhere(output);
   return (

@@ -1,3 +1,4 @@
+import { StatusMark } from "./components/status-mark";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, ClockIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
@@ -328,7 +329,7 @@ function StateBadge({ automation }: { automation: Automation }) {
   if (automation.running) {
     return (
       <Badge variant="outline" className="text-agent-working" data-automation-state="running">
-        <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-agent-working" />
+        <StatusMark mark="going" />
         {t("automation.next.running")}
       </Badge>
     );

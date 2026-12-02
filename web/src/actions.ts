@@ -681,7 +681,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const workspaceInFront = () => ui().screen?.kind === "workspace" && Boolean(frontCheckout(rest()) && workspaceViewOf(rest()));
 
   /**
-   * An agent's pane, wherever it lives. With `look`, the pane head's own eye
+   * An agent's pane, wherever it lives. With `look`, the pane head's own 볼 것 mark
    * (`LookButton`): its newest unseen View comes forward with the pane (PRD
    * unseen-agent-views B3), the core doing both in the pane's focus; a
    * device's pane is focused on its device, and its View, which this core
@@ -693,7 +693,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     // This computer's work that runs on a paired machine opens in that
     // machine's tile, where its screen reads and types into it (PRD
     // device-connect-iroh D-55); its Views stay in this computer's tile, so
-    // the head's eye opens here.
+    // the head's 볼 것 mark opens here.
     if (!look && showOwnWorkThere(paneId)) return;
     // A pane of this machine or of its devices shows on this machine's own
     // screen: from another computer's screen (an overlay such as the palette

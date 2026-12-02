@@ -19,7 +19,7 @@ export type PhoneAgent = {
   pane_id: string;
   root_pane_id: string;
   group: GroupId;
-  /** An ask the operator read and has not answered: rests in its own group with a hollow `!`, never announced (docs/status-model.md, A question still waiting). */
+  /** An ask the operator read and has not answered: rests in its own group with a dimmed turn mark, never announced (docs/status-model.md, A question still waiting). */
   read?: true;
   /** The desktop row's mark (`RowMark`). */
   mark: RowMark;

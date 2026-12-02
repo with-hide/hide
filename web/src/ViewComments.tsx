@@ -207,7 +207,7 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
           >
             <span className="relative flex shrink-0">
               <FilesIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-              {/* Any View still unseen dots the chip's icon: the row's 볼 것 eye already says there is something to look at, the dot says it is in here (PRD unseen-agent-views B10). */}
+              {/* Any View still unseen dots the chip's icon: the row's 볼 것 mark already says there is something to look at, the dot says it is in here (PRD unseen-agent-views B10). */}
               {unseen ? <span role="img" aria-label={t("agents.mark.look")} className="absolute -right-xxs -top-xxs size-(--size-tab-status-dot) rounded-full bg-warning" /> : null}
             </span>
             <span className="pane-head-narrow:hidden">{label}</span>
