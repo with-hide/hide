@@ -189,6 +189,12 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
     await expect(panel).toBeVisible();
 
+    // A file attached in the box stays through the terminal and back, as the words do (operator report 2026-12-02).
+    await panel.locator("[data-desk-composer-input]").click();
+    await page.keyboard.insertText("kept words");
+    await panel.locator("[data-desk-composer-picker]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("png") });
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveCount(1);
+
     // The pane's one terminal stands in the panel, Desk staying in front, and takes the keys typed there.
     await page.keyboard.press(chord("desk_terminal"));
     const terminal = page.locator(`[data-desk-session-terminal-view="${desk.pane}"]`);
@@ -208,6 +214,9 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
     await expect(terminal).toHaveCount(0);
     await expect(panel.locator("[data-desk-composer-input]")).toBeFocused();
     await screenshot(page, "desk-session-conversation");
+    await expect(panel.locator("[data-desk-composer-input]")).toHaveValue("kept words");
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveCount(1);
+    await expect(panel.locator("[data-desk-attachment]")).toContainText("shot.png");
 
     // ↗ is the way to the session's own tab, where the same chord toggles the pane's conversation in place.
     await page.locator("[data-desk-session-own-tab]").click();
