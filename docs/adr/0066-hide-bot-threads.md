@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -51,7 +51,7 @@ The worker stamps each message with the ends it asked of the runner before it, s
 Each process that opens a session takes a grant, a number the worker hands out once and never again, and acts as `hide:desk:<grant>` (D-06, B29).
 The seat holds the grant from that open until it lets the process go: its thread gives the seat up, the seat closes, the process ends, or Hide Bot is turned off.
 The core accepts a command under that identity only while the seat holds the grant with its session open, and acts for the thread sitting there ([identities and views](../delivery/identities-and-views.md#desk)); hided asks the core the same before it takes each command of that credential, and a runner reads only the running process's messages, each tagged with its grant, so the close of a process it ended to hand the seat over never ends the next one.
-Every seat acts as Hide Bot's one identity on the ledger (`hide:desk`), so what any seat started is counted where it was.
+A seat acts on the ledger as the thread sitting in it, `hide:thread:<n>` (PRD Hide Bot 2 D-33), so a thread is one identity whatever seat or program it runs in next: the parent seat of the sessions it starts with `--parent here` and the one recipient of their letters, which wake it to answer them ([Work a Hide Bot thread keeps](../status-model/ownership.md#work-a-hide-bot-thread-keeps)); what Hide Bot started before threads were parents stays under its shared `hide:desk` and is counted with them.
 
 ### Memory and closing seats
 

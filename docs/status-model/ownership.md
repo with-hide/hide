@@ -1,6 +1,6 @@
-# Ownership: work Hide AI, a tool or a mission keeps
+# Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps
 
-- Code: `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/tests/tool_work.rs`, `hide-core/src/runtime/memory_promotion.rs`, `hide-core/src/coordination/started.rs`, `hide-core/src/agent_state/tally/scope.rs`
+- Code: `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/tests/tool_work.rs`, `hide-core/src/runtime/memory_promotion.rs`, `hide-core/src/coordination/started.rs`, `hide-core/src/agent_state/tally/scope.rs`, `hide-core/src/runtime/desk/parent.rs`
 - Index: [status-model.md](../status-model.md)
 
 ## Work Hide AI does for a home
@@ -59,6 +59,16 @@ An answer typed into the pane clears the demand and with it the tool's turn, and
 A bot in all mode, disconnected or gone has no cell, and its work is back in the device scopes on the same event (B44).
 The checkout Hide made for a tool's spawn (`StartedCheckout::tool`, kept only when the spawn record says it made the folder, `SpawnRecord::made`; a spawn into a worktree that already existed, or into the folder itself, lists nothing, so the operator's checkout is never hidden) is published in `navigator.hide_ai_checkouts` with the tool's name while the tool keeps its work, beside Hide AI's, so the sidebar tree draws it by Hide AI's rule, and leaves the list on the event that lets the work go.
 Regression owners: `each_row_reaches_the_operators_lists_by_whose_work_it_is`, `a_tools_agent_reaches_the_operator_only_for_a_person`, `a_tools_delegated_child_rises_to_the_operator_only_for_a_person`, `a_tools_cell_holds_its_work_and_counts_only_the_tools_turn`, `a_tools_agent_waiting_on_a_person_stays_in_progress_in_the_tools_cell`, `a_tools_checkout_is_listed_with_hide_ais_only_while_the_tool_acts` and `a_tools_cell_carries_the_tree_of_its_sessions_in_each_checkout_they_work_in` in `hide-core/src/runtime/tests/tool_work.rs`, and `a_tools_work_holds_what_its_agent_delegates_however_deep_and_ends_nothing` and `a_tools_spawn_lists_only_the_checkout_it_made` in `coordination/started.rs`.
+
+## Work a Hide Bot thread keeps
+
+A session a Hide Bot thread starts with `hide agent spawn --parent here` is the thread's child in the coordination ledger, its parent the thread's registration (`hide:thread:<n>`, PRD Hide Bot 2 D-22, D-33), and what that session delegates, however deep, is the thread's work too.
+The ledger is the one parent, and the rows split from it on purpose: a thread has no pane, so its session's pane carries no `parent_pane` and the session's row is a lineage root that the thread keeps, as a tool keeps its roots ([Where a parent comes from](marks-and-lineage.md#where-a-parent-comes-from)); a missing `parent_pane` on such a row is the design, not a lost declaration.
+`coordination::started` collects the thread's work (`HideStarted::bot_work`, the registrations under a thread by the same walk as a tool's), and the runtime lays the thread's number on each live row of it by pane and session (`bot_thread`, `Runtime::lay_bot_work`).
+Two things give the work back to the operator (`Runtime::bot_work_kept`): Hide Bot switched off in Settings › Labs, when its sessions run on as the operator's and ask the operator (D-35), and a mission, whose Conductor and everything under it is the operator's whoever started it, from the moment one of the thread's sessions takes it (D-39, B43).
+A root the thread keeps is the fifth ownership value, `Bot`: it is Seen, its own ask draws `waiting`, it calls no one, not even for a person's turn (`turn.rs::raise_calls`), and `kept_elsewhere` keeps it and its delegated rows off every list, count, badge, notice, the revisit group and the phone, while ⌘K, links and the tab strip still find it (B20).
+The thread answers in the operator's place: its sessions' letters, blocks and prompts reach it and wake it ([delivery.md: A blocked child](../delivery.md#a-blocked-child)), and the operator is called only through the thread's one 내 차례 line, when its agent asks with `hide thread ask`, when the thread cannot move while a session waits, when it rests with a session's question still open, and at once for a step only a person takes, a sign-in or a permission (B17-B19, B45; [Hide Bot's threads](../ui-behavior/hide-bot.md#the-sidebar-row-and-내-차례)).
+Regression owners: `a_bot_threads_session_reaches_none_of_the_operators_lists` and `a_bot_sessions_delegated_child_never_reaches_the_operators_lists` in `runtime/tests/tool_work.rs`, the tests of `runtime/desk/parent.rs` (`a_session_that_takes_a_mission_leaves_the_threads_work_with_its_workers` among them), and `a_session_a_desk_thread_started_is_its_child_and_not_hide_ai_work` in `coordination/started.rs`.
 
 ## A held Memory card is no status
 

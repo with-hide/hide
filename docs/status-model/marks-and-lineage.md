@@ -83,6 +83,7 @@ Done is therefore scoped to the lineage root: a delegated child that finishes le
 
 Ownership, the tree, the ancestor path and the descendant mark all start from one fact per agent: its responsibility parent.
 `hide agent spawn --parent here|<self id>` records delegation; omitting `--parent` hands the agent to the operator as an independent root.
+A Hide Bot thread's `--parent here` records the thread's registration as the parent, which has no pane: the session's pane gets no `parent_pane`, so its row is a root the thread keeps, and the ledger alone says whose child it is ([Work a Hide Bot thread keeps](ownership.md#work-a-hide-bot-thread-keeps)); what that session delegates gets its own pane parent as any child does.
 The latter has no indentation, from hint, parent line, descendant contribution, ancestor unread propagation, waiting-on-descendants effect or inclusion in the spawner's subtree close.
 Its own demand and completion enter Needs You and Done normally, and closing the spawner leaves it running.
 The CLI's required `origin` field records the spawner in both modes (null for ordinary roots); a pane agent's origin enters no UI and no ownership calculation, and only a start whose origin is Hide's own identity or an external tool's makes the agent Hide AI's work or the tool's, from the coordination record of the spawn ([Work Hide AI does for a home](ownership.md#work-hide-ai-does-for-a-home), [Work an external tool keeps](ownership.md#work-an-external-tool-keeps)).

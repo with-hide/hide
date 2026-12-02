@@ -9,7 +9,7 @@ What it needs from the operator, whether it is running, whether it has reported 
 - Activity: working, stopped, unknown.
 - Completion: reported, not reported.
 - Read: read, unread.
-- Ownership: operator, delegated, Hide AI's, for work a Hide-started agent does for a screen that owns it, or a bot's, for work a bot the operator made or approved in own mode started and keeps.
+- Ownership: operator, delegated, Hide AI's, for work a Hide-started agent does for a screen that owns it, a bot's, for work a bot the operator made or approved in own mode started and keeps, or a Hide Bot thread's, for a session a thread started under itself.
 
 `hide-core/src/agent_state/axes.rs` is the single owner of all five.
 `agent_state/turn.rs` derives the group, request verb, close and rest gates from them; `sidebar.rs` assembles the snapshot rows.
@@ -25,7 +25,7 @@ The headings after the table keep every section name and anchor this file had, s
 
 | Piece | Code |
 | --- | --- |
-| [Ownership: work Hide AI, a tool or a mission keeps](status-model/ownership.md) | `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/tests/tool_work.rs`, `hide-core/src/runtime/memory_promotion.rs`, `hide-core/src/coordination/started.rs`, `hide-core/src/agent_state/tally/scope.rs` |
+| [Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps](status-model/ownership.md) | `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/tests/tool_work.rs`, `hide-core/src/runtime/memory_promotion.rs`, `hide-core/src/coordination/started.rs`, `hide-core/src/agent_state/tally/scope.rs`, `hide-core/src/runtime/desk/parent.rs` |
 | [Questions and a person's turn](status-model/questions.md) | `hide-core/src/links/agent_asks.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/tests/open_asks.rs`, `hide-core/src/runtime/tests/agent_asks.rs`, `hide-core/src/runtime/tests/human_turn.rs`, `web/src/components/folded-asks.tsx`, `web/src/missions.ts` |
 | [The read axis, completion and a View to look at](status-model/read-axis.md) | `hide-core/src/runtime/look.rs`, `hide-core/src/sidebar.rs`, `hided/src/demand.rs`, `web/src/windowScreen.ts`, `web/src/agentRow.ts`, `hide-core/src/runtime/tests/read_on_look.rs` |
 | [A quiet row, where each axis comes from and the four groups](status-model/quiet-row-and-sources.md) | `hide-core/src/agent_state/turn.rs`, `hide-core/src/agent_state/sessions.rs`, `hide-core/src/runtime/checks_wait.rs`, `hide-session/src/turns.rs`, `hide-session/src/turns/wake.rs`, `hide-core/src/agent_state/tally/lineage.rs` |
@@ -36,23 +36,23 @@ The headings after the table keep every section name and anchor this file had, s
 
 ### Work Hide AI does for a home
 
-Moved to [Ownership: work Hide AI, a tool or a mission keeps](status-model/ownership.md#work-hide-ai-does-for-a-home).
+Moved to [Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps](status-model/ownership.md#work-hide-ai-does-for-a-home).
 
 ### Work an external tool keeps
 
-Moved to [Ownership: work Hide AI, a tool or a mission keeps](status-model/ownership.md#work-an-external-tool-keeps).
+Moved to [Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps](status-model/ownership.md#work-an-external-tool-keeps).
 
 ### A held Memory card is no status
 
-Moved to [Ownership: work Hide AI, a tool or a mission keeps](status-model/ownership.md#a-held-memory-card-is-no-status).
+Moved to [Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps](status-model/ownership.md#a-held-memory-card-is-no-status).
 
 ### A mission adds no status
 
-Moved to [Ownership: work Hide AI, a tool or a mission keeps](status-model/ownership.md#a-mission-adds-no-status).
+Moved to [Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps](status-model/ownership.md#a-mission-adds-no-status).
 
 ### A handed plan step adds no status
 
-Moved to [Ownership: work Hide AI, a tool or a mission keeps](status-model/ownership.md#a-handed-plan-step-adds-no-status).
+Moved to [Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps](status-model/ownership.md#a-handed-plan-step-adds-no-status).
 
 ### A plan waiting for review is a question
 

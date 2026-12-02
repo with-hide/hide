@@ -221,6 +221,9 @@ The prompt is whatever made its row `blocked`: its hook's wait for a permission 
    A pane still being restored (sequence 0, `unknown`, no session named yet, its lineage not given back yet) and a disconnected device's last row keep the block, so a device whose link comes back keeps the same start, deadline and note.
    A block that ends and returns between two reads of the agent list, about a second apart, reads as one block.
 
+A session whose parent is a Hide Bot thread is a root the thread keeps ([Work a Hide Bot thread keeps](../status-model/ownership.md#work-a-hide-bot-thread-keeps)), so neither step applies to it: the thread hears the block as part of its next message, a resting thread woken for it, with the same note whose last words say the operator is asked only by `hide thread ask` or when the thread's turn ends with the prompt still open (`NoteThen::Thread`, `runtime/desk/parent.rs`), and no grace raises anything, since the thread's one 내 차례 line is how the operator is called (PRD Hide Bot 2 D-22, B17, B19, B45).
+A child that session delegated is an ordinary delegated child of its pane parent, by the ladder above, and the root it rises to is the thread's session, which calls no one.
+
 Known limit, accepted as a rare edge that clears itself: the block's start is the core's memory, so a restart of hided while a child is blocked starts its grace again once, taking its root out of Needs You until a minute after the restored pane reads blocked, and may show its parent the cell once more.
 Keeping the start across a restart would need a durable record in the delivery ledger, which this does not add.
 
