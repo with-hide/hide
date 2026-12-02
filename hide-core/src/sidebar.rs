@@ -285,6 +285,12 @@ pub struct SessionAgentPayload {
     /// hook named it; laid with `hook`.
     #[serde(skip)]
     pub(crate) hook_asked: Option<hide_node_link::panes::HookAsked>,
+    /// The operator typed into the pane since the core last saw its agent
+    /// at rest, laid by the core's turns (`agent_turn::Turns::lay`): a menu
+    /// on the screen then is one the operator opened, such as `/model`,
+    /// not one the agent opened on its own (with-hide/hide#3346).
+    #[serde(skip)]
+    pub(crate) keyed_at_rest: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize, Eq, PartialEq)]

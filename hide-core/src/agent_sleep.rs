@@ -470,6 +470,7 @@ impl SleepRecord {
             hook: Default::default(),
             hook_refused: None,
             hook_asked: None,
+            keyed_at_rest: false,
             telemetry_stale: false,
             terminal_failed: false,
             launch_pending: false,

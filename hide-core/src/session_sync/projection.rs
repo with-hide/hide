@@ -193,6 +193,7 @@ impl ProjectionState {
                     hook: Default::default(),
                     hook_refused: None,
                     hook_asked: None,
+                    keyed_at_rest: false,
                     telemetry_stale: false,
                     // Laid on from the pane by `project_agents`.
                     terminal_failed: false,
