@@ -768,28 +768,18 @@ struct LaunchIn {
     effort: Option<String>,
 }
 
-/// The item an agent runs as: none for the built-in default.
-fn item(profile: Option<&str>) -> Option<&str> {
-    profile.filter(|id| *id != "default")
-}
-
 impl LaunchIn {
     /// A pane Hide proved no choice for is recorded with none, so a launch
     /// with neither profile, model nor effort says nothing (`runWords`).
     fn chosen(&self) -> bool {
-        item(self.profile.as_ref().map(|profile| profile.id.as_str())).is_some()
-            || self.model.is_some()
-            || self.effort.is_some()
+        self.profile.is_some() || self.model.is_some() || self.effort.is_some()
     }
 }
 
 impl WorkerIn {
     /// The plan names something to show of its worker (`runWords`).
     fn chosen(&self) -> bool {
-        item(self.profile.as_deref()).is_some()
-            || self.model.is_some()
-            || self.effort.is_some()
-            || self.effort_auto
+        self.profile.is_some() || self.model.is_some() || self.effort.is_some() || self.effort_auto
     }
 }
 
@@ -907,7 +897,7 @@ impl ModelNames {
             .providers
             .iter()
             .find(|row| row.agent == adapter.id && row.device_id.is_none())?;
-        let item = match item(profile) {
+        let item = match profile {
             None => None,
             Some(id) => {
                 let listed = self
@@ -2310,6 +2300,38 @@ mod tests {
         );
     }
 
+    /// The core's side of `contracts/fixtures/mission-card.json`: each step's
+    /// worker row and steps bar are what the desktop's card decides for the
+    /// same node (`web/src/missionCard.test.ts` reads the same cases).
+    #[test]
+    fn a_steps_card_facts_are_the_ones_the_desktop_decides() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../../../../contracts/fixtures/mission-card.json"
+        ))
+        .unwrap();
+        for case in table["cases"].as_array().unwrap() {
+            let mut extra = case["node"].clone();
+            if extra.get("worker").is_none() {
+                extra["worker"] = Value::Null;
+            }
+            let mut rest = rest(
+                vec![mission("m1", 10, "running", vec![node("a", extra)])],
+                json!({"status": {"remote": [], "background_ai": table["background_ai"]}}),
+            );
+            rest["navigator"]["devices"][0] = table["device"].clone();
+            let sent = projected(&rest).items.remove(0).nodes.remove(0);
+            assert_eq!(
+                (
+                    serde_json::to_value(&sent.run).unwrap(),
+                    serde_json::to_value(&sent.step_bar).unwrap()
+                ),
+                (case["run"].clone(), case["step_bar"].clone()),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
     /// The worker row's rule, as the desktop's `useNodeRun` and `runWords`
     /// decide it.
     #[test]
@@ -2338,10 +2360,6 @@ mod tests {
         let (launch, planned) = (PhoneRunFrom::Launch, PhoneRunFrom::Plan);
         for (launched, expected) in [
             (empty.clone(), is(planned, "codex", Some("x"))),
-            (
-                with("profile", json!({"id": "default", "name": "Default"})),
-                is(planned, "codex", Some("x")),
-            ),
             (with("effort", json!("high")), is(launch, "claude", None)),
             (
                 with("profile", json!({"id": "p1", "name": "Work"})),

@@ -170,27 +170,38 @@ function runLabel(run: ReturnType<typeof runWords>, t: TFunction<"translation">)
 
 /**
  * A node's worker as its card and its panel's head draw it (operator,
- * 2026-11-01): the agent item, model and effort the core kept on the node for
- * its current worker (`launched`, proven by that worker's own conversation,
- * so it outlives the pane and is never another session's); without it, the
- * plan's, marked planned, while the node has not finished; otherwise
- * nothing, so finished work never shows the plan as what ran. Either names
- * its profile and its model by the name that item's list shows (PRD
- * agent-profiles-phase2 B12).
+ * 2026-11-01), with each item's names already read: the agent item, model
+ * and effort the core kept on the node for its current worker (`launched`,
+ * proven by that worker's own conversation, so it outlives the pane and is
+ * never another session's); without it, the plan's, marked planned, while
+ * the node has not finished; otherwise nothing, so finished work never shows
+ * the plan as what ran. `model` is the card's model alone, null for a launch
+ * that named none (the CLI's default). The phone's frame carries the same
+ * rule from the core (`PhoneNode::run`); `contracts/fixtures/mission-card.json`
+ * holds the two equal.
  */
+export function nodeRun(node: Pick<MissionNode, "launched" | "worker" | "status">, ran: ItemNames, plan: ItemNames, words: { auto: string; defaultModel: string }) {
+  const launched = node.launched ?? null;
+  const planned = node.status !== "done" && node.status !== "dropped";
+  const launch = launched ? { launch_model: launched.model ? ran.model(launched.model) : null, launch_effort: launched.effort ?? null, profile: ran.profile } : null;
+  const shownPlan = planned ? plannedRun(node.worker, plan) : null;
+  const run = runWords(launch, shownPlan, words);
+  if (!run) return null;
+  const from: "launch" | "plan" = run.planned ? "plan" : "launch";
+  return { run, from, agent: from === "launch" ? launched!.agent : (node.worker?.agent ?? null), model: from === "launch" ? (launch?.launch_model ?? null) : (shownPlan?.model ?? null) };
+}
+
+/** `nodeRun` on the names the snapshot holds now, as the card's worker row and the panel's head draw it (PRD agent-profiles-phase2 B12). */
 export function useNodeRun(mission: Mission, node: MissionNode): { run: RunLabel; agent: string | null; model: string | null } | null {
   const { t } = useInterfaceTranslation();
   const launched = node.launched ?? null;
   const ran = useItemNames(node.machine ?? mission.device_id, launched?.agent, launched?.profile ?? null);
   const plan = useItemNames(mission.device_id, node.worker?.agent, node.worker?.profile ? { id: node.worker.profile } : null);
-  const planned = node.status !== "done" && node.status !== "dropped";
-  const launch = launched ? { launch_model: launched.model ? ran.model(launched.model) : null, launch_effort: launched.effort ?? null, profile: ran.profile } : null;
-  const shownPlan = planned ? plannedRun(node.worker, plan) : null;
-  const run = runLabel(runWords(launch, shownPlan, { auto: t("mission.auto"), defaultModel: t("conductor.defaultModel") }), t);
-  if (!run) return null;
+  const worker = nodeRun(node, ran, plan, { auto: t("mission.auto"), defaultModel: t("conductor.defaultModel") });
+  const run = worker ? runLabel(worker.run, t) : null;
+  if (!worker || !run) return null;
   // The card's worker row names the model alone (PRD mission-destination D-51): the launched one, the CLI's default when the launch named none, else the plan's.
-  const model = run.from === "launch" ? (launch?.launch_model ?? t("conductor.defaultModel")) : (shownPlan?.model ?? null);
-  return { run, agent: run.from === "launch" ? launched!.agent : (node.worker?.agent ?? null), model };
+  return { run, agent: worker.agent, model: worker.from === "launch" ? (worker.model ?? t("conductor.defaultModel")) : worker.model };
 }
 
 /** A run's words, which truncate, before its planned mark, which never does, so a planned model never reads as launched. */
