@@ -255,4 +255,24 @@ mod tests {
         assert!(names.set(session("c"), None, |_| true));
         assert!(!names.set(session("c"), None, |_| true));
     }
+
+    /// Full, a rename lets go of a name no row draws, which the ledger
+    /// keeps, and takes the new one; with every held name drawn it keeps
+    /// them and takes none.
+    #[test]
+    fn a_full_copy_lets_go_of_a_name_no_row_draws() {
+        let mut names = SessionNames::default();
+        names.restore(Vec::new());
+        for n in 0..NAME_LIMIT {
+            assert!(names.set(session(&n.to_string()), Some(named("이름", None)), |_| true));
+        }
+        let drawn = |held: &SessionIdentity| held.session_id != "7";
+        assert!(names.set(session("new"), Some(named("새 이름", None)), drawn));
+        assert_eq!(names.get(&session("7")), None);
+        assert!(names.get(&session("0")).is_some());
+        assert_eq!(names.get(&session("new")).map(|n| n.name.as_str()), Some("새 이름"));
+        assert!(!names.set(session("newer"), Some(named("더 새 이름", None)), |_| true));
+        assert_eq!(names.get(&session("newer")), None);
+        assert_eq!(names.held.len(), NAME_LIMIT);
+    }
 }

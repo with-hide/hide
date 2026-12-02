@@ -48,6 +48,14 @@ impl Runtime {
     pub(super) fn ingest_session_names(&mut self, answer: Result<LedgerAnswer, String>) -> bool {
         match answer {
             Ok(LedgerAnswer::SessionNames(saved)) => {
+                if saved.len() >= crate::session_names::NAME_LIMIT {
+                    // The read took the newest sessions' names; the older
+                    // ones stay in the ledger and its own reads.
+                    crate::diagnostic!(json!({
+                        "component": "session_names", "kind": "names.restore_capped",
+                        "limit": crate::session_names::NAME_LIMIT,
+                    }));
+                }
                 self.session_names.restore(saved);
                 // The rows were drawn without them.
                 self.read_every_machine_again();
@@ -103,11 +111,12 @@ impl Runtime {
             })
     }
 
-    /// Names `session`, or clears its name when `name` is empty: the runtime's
-    /// copy changes now, the session's machine draws it again, and the link
-    /// worker saves it. `stored_manual` is the agent's manual title as the
-    /// ledger holds it, for a session no row shows (`hide session rename`);
-    /// a session neither a row nor the ledger knows is refused.
+    /// Names `session`, or clears its name when `name` is empty: the link
+    /// worker is handed the name to save, then the runtime's copy changes and
+    /// the session's machine draws it again; a name the worker cannot take is
+    /// refused. `stored_manual` is the agent's manual title as the ledger
+    /// holds it, for a session no row shows (`hide session rename`); a
+    /// session neither a row nor the ledger knows is refused.
     pub(crate) fn rename_session(
         &mut self,
         session: &SessionIdentity,
@@ -126,6 +135,24 @@ impl Runtime {
             .client
             .clone()
             .ok_or("links_unavailable")?;
+        // Saved first, so a name the link worker cannot take is refused
+        // rather than shown until the next start; a retry of the same name
+        // saves it again and converges.
+        client
+            .ledger(LedgerUpdate::Name {
+                session: session.clone(),
+                name: name.clone(),
+            })
+            .map_err(|code| {
+                crate::diagnostic!(json!({
+                    "component": "session_names",
+                    "kind": "name.save_failed",
+                    "device_id": session.device_id,
+                    "session_id": session.session_id,
+                    "code": code,
+                }));
+                "name_not_saved"
+            })?;
         let node = self.node.to_string();
         let rows: std::collections::HashSet<(String, String)> = self
             .agent_rows()
@@ -141,20 +168,6 @@ impl Runtime {
         let moved = self.session_names.set(session.clone(), name.clone(), |held| {
             rows.contains(&(held.device_id.clone(), held.session_id.clone()))
         });
-        // Saved even when the copy held it already, so a retry of a write
-        // the worker refused converges.
-        if let Err(code) = client.ledger(LedgerUpdate::Name {
-            session: session.clone(),
-            name: name.clone(),
-        }) {
-            crate::diagnostic!(json!({
-                "component": "session_names",
-                "kind": "name.save_failed",
-                "device_id": session.device_id,
-                "session_id": session.session_id,
-                "code": code,
-            }));
-        }
         crate::diagnostic!(json!({
             "component": "session_names",
             "kind": if name.is_some() { "name.given" } else { "name.cleared" },
