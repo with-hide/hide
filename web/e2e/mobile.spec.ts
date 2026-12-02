@@ -18,8 +18,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { agentPane } from "./agent-pane";
 import { startFixture, type AgentFixture } from "./engine-fixture";
-import { checkoutAt, closePane, coreLog, focusTab, openProject, sendKeys, withControl } from "./daemon-actions";
+import { agentIn, checkoutAt, closePane, coreLog, focusTab, openProject, sendKeys, withControl } from "./daemon-actions";
 import { initGithubRepository } from "./github-remote";
 import { fakeGh, git, head, moveHead, writes } from "./work-prs-fixture";
 import { elsewhereTab, finishUnseenTurn, sessionIn, setAgentAsking, setAgentSession, setAgentState } from "./fixture-agents";
@@ -991,6 +992,57 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     }));
     expect(spills).toEqual([]);
     await screenshot(phone, "mobile-phone-mission-lines");
+  } finally {
+    for (const context of contexts) await context.close();
+    daemon?.stop();
+    fixture.stop();
+    tailscale.remove();
+  }
+});
+
+test("a View still open after its agent ended reads on the phone under the line that the agent ended", async ({ browser, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fixture = await startFixture({ agents: false });
+  fs.writeFileSync(path.join(fixture.root, "fixture", "metrics.html"), "<!doctype html><title>Metrics</title><h1 id=\"heading\">Usage metrics</h1>\n");
+  const tailscale = new FakeTailscale();
+  tailscale.install();
+  tailscale.ready();
+  let daemon: Daemon | null = null;
+  const contexts: BrowserContext[] = [];
+  try {
+    daemon = await startHided(fixture, "mobile-look-ended", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    const live = daemon;
+    const [pane] = fixture.panes;
+    const agent = await agentPane(fixture, live.stateDir, pane!);
+    await openMobileSettings(page, live);
+    await page.locator('[data-mobile-switch="true"]').click();
+    // The agent opens it once a desktop page is there to show it.
+    const opened = await agent(["file", "open", "metrics.html"]);
+    expect(opened.status, opened.out).toBe(0);
+    const context = await phoneContext(browser);
+    contexts.push(context);
+    const phone = await context.newPage();
+    await phone.goto(await shownPairingUrl(page, live));
+    await phone.locator('[data-phone-pair="true"]').tap();
+    await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
+    await phone.locator(`[data-phone-agent$="|${pane}"]`).tap();
+    const views = phone.locator('[data-phone-view="looks"]');
+    if ((await views.getAttribute("data-state")) !== "active") await views.tap();
+    await expect(phone.locator("[data-phone-look]")).toContainText("metrics.html");
+
+    // The agent ends and leaves the list; its pane and the View it opened stay open on the computer.
+    await withControl(live, (control) => sendKeys(control, pane!, "\x03"));
+    await withControl(live, (control) => control.until((rest) => (agentIn(rest, pane!) ? undefined : true), "the agent leaving the list", 20_000));
+    const ended = phone.locator("[data-phone-agent-ended]");
+    await expect(ended).toHaveText("This agent has ended. Replies can't be sent.");
+    await expect(phone.locator('[data-phone-reply="true"]')).toBeDisabled();
+
+    // The View still reads, by what the pane opened, with no refusal and no 다시.
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the View's read crosses hided and the phone's sandboxed frame
+    await expect(ended).toHaveText("This agent has ended. Replies can't be sent.");
+    await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);
+    await screenshot(phone, "mobile-phone-look-after-agent-ended");
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();
