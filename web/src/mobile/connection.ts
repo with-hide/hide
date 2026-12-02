@@ -302,7 +302,7 @@ function connect(): void {
     if (frame.type === "hello") {
       attempt = 0;
       if (relayHost) {
-        relayHost = { ...relayHost, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
+        relayHost = { ...relayHost, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
         patch({ relayError: usePhone.getState().relayError === "loadError" ? "loadError" : null });
         storeCredential(credential);
       }

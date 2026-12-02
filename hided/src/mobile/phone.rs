@@ -1168,6 +1168,11 @@ async fn run(
     // computer that says it holds them (PRD desk-queue D-11); an older
     // bundle ignores the field.
     hello["queue"] = json!(true);
+    // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
+    // holds the automations tab's place for a computer that says it sends
+    // the `automations` frame, before that frame comes; an older bundle
+    // ignores the field.
+    hello["automations"] = json!(true);
     // This computer's product device id, which another computer's
     // `machines` names it by, so the phone knows which of those it has.
     hello["machine"] = json!(mobile.node().as_str());

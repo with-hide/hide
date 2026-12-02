@@ -417,3 +417,48 @@ it("opens what a pressed address of the open computer asks in front of its detai
   expect(usePhone.getState()).toMatchObject({ detail: null, tab: "agents", listScope: "all" });
   expect(FakeSocket.all).toHaveLength(1);
 });
+
+// docs/adr/0059-mobile-companion/transport-and-app.md: a hello field may hold a screen's place before its frame.
+it.each([
+  ["a computer that says it sends automations keeps the bar's five places through the switch", true, true, 5, 5],
+  ["an older computer that says nothing of automations stays at four", undefined, undefined, 4, 4],
+  ["a saved answer the hello no longer gives drops the tab", true, undefined, 5, 4],
+] as const)("%s", async (_name, saved, said, before, after) => {
+  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
+    { room: A, name: "Mac A", protocol: 5, lastSeen: null },
+    { room: B, name: "Mac B", protocol: 5, lastSeen: null, automations: saved },
+  ]));
+  const { connection, usePhone, hosts, serve } = await pageOnA();
+  const places = () => container.querySelectorAll("[data-phone-tab]").length;
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  expect(places()).toBe(before);
+  await act(async () => b.open());
+  await serve(b, { ...hello("Mac B"), automations: said });
+  expect(places()).toBe(after);
+  await vi.waitFor(() => expect((JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1")!) as { room: string; automations?: boolean }[]).find((row) => row.room === B)!.automations).toBe(said === true));
+  await serve(b, AGENTS);
+  expect(places()).toBe(after);
+  // A lost connection changes no place.
+  await act(async () => { b.readyState = 3; b.onclose?.(); });
+  expect(usePhone.getState().connected).toBe(false);
+  expect(places()).toBe(after);
+});
+
+it("draws the automations tab's loading line when it is opened before its frame", async () => {
+  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
+    { room: A, name: "Mac A", protocol: 5, lastSeen: null },
+    { room: B, name: "Mac B", protocol: 5, lastSeen: null, automations: true },
+  ]));
+  const { connection, hosts, serve } = await pageOnA();
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="automations"]')!.click());
+  expect(container.querySelector('[data-phone-automations="true"] [data-phone-list-state="connecting"]')).not.toBeNull();
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, { ...hello("Mac B"), automations: true });
+  await serve(b, { type: "automations", items: [] });
+  expect(container.querySelector('[data-phone-automations-state="empty"]')).not.toBeNull();
+});

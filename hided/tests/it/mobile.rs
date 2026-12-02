@@ -542,6 +542,8 @@ async fn a_restart_on_a_new_port_replaces_hides_entry_and_phones_stay_paired() {
     let (_socket, hello) = phone(second_port, &credential).await;
     assert_eq!(hello["type"], "hello");
     assert_eq!(hello["mac_name"], "mac");
+    // The phone's automations tab stands on this before its frame comes.
+    assert_eq!(hello["automations"], true);
     // Mobile on with a phone paired keeps the daemon from its idle exit (B37).
     assert!(running.mobile.keep_alive());
     // A graceful stop removes hide's entry (B8).
