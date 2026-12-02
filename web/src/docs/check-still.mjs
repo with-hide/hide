@@ -23,10 +23,13 @@ const { base: origin, close } = await serveDirectory(dist);
 const base = `${origin}/docs-embed.html`;
 
 const SPAN_MS = 120_000;
+// Taller than every part: a full-page picture of a page taller than its viewport is taken through a one-pixel
+// viewport for a moment, and the map's frame, which only ever grows, keeps the height it needed there.
+const VIEWPORT = { width: 800, height: 1600 };
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
 
 async function twoPictures(browser, part, theme, reducedMotion) {
-  const context = await browser.newContext({ viewport: { width: 800, height: 900 }, reducedMotion: reducedMotion ? "reduce" : "no-preference" });
+  const context = await browser.newContext({ viewport: VIEWPORT, reducedMotion: reducedMotion ? "reduce" : "no-preference" });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -41,6 +44,8 @@ async function twoPictures(browser, part, theme, reducedMotion) {
     throw new Error(`${part} ${theme} was never drawn: a map in it stayed in plain columns, so its layout was refused or never answered`, { cause });
   });
   await page.clock.runFor(1500);
+  const tall = await page.evaluate(() => document.documentElement.scrollHeight);
+  if (tall > VIEWPORT.height) throw new Error(`${part} ${theme} is ${tall} px tall, past the ${VIEWPORT.height} px viewport its pictures need`);
   const first = await page.screenshot({ fullPage: true });
   await page.clock.runFor(SPAN_MS);
   const second = await page.screenshot({ fullPage: true });

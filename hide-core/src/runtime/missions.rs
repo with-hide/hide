@@ -5645,13 +5645,14 @@ impl Runtime {
                     wait: mission.wait_of(node),
                     waiting_on: None,
                     work: None,
-                    gate: self.gate_view(mission, node),
+                    gate: None,
                     merge: super::mission_landing::node_merge(
                         mission,
                         node,
                         github.is_some_and(|pulls| crate::mission_health::merge_ready(node, pulls)),
                     ),
                 };
+                view.gate = self.gate_view(mission, node, view.plan.as_ref());
                 view.waiting_on = waiting_on(mission, &view, &lines);
                 let activity = record.and_then(|record| self.worker_activity(record));
                 // The map draws a stop, and a worker gone, from when a

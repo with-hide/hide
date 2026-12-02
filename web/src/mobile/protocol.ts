@@ -9,10 +9,10 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
-import type { WorkerEscalation } from "../missions";
+import type { StepTone, WorkerEscalation } from "../missions";
 import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate } from "../desk";
-import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionDelivery, MissionNodeBrief, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
+import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -192,7 +192,27 @@ export type PhoneMissionNode = MissionNodeBrief & {
   /** The worker's row in the phone's list; null when the list does not hold it, so there is nothing to open. */
   agent: AgentKey | null;
   escalation: WorkerEscalation | null;
+  /**
+   * The card's worker row, decided on the Mac by the desktop's rule (`useNodeRun`): the proven launch, else the plan's while the step
+   * is not finished, its model by the name the Mac shows. Null when there is none to name; a Mac before it sends no `run` at all,
+   * and only then the row names the worker's agent.
+   */
+  run?: { from: "launch" | "plan"; agent: string; model?: string } | null;
+  /** The step's first start and last finish: the card's `n분째` or `n 걸림` (`nodeTook`); absent from a Mac before them, where it shows no time. */
+  started_at_unix_ms?: number | null;
+  finished_at_unix_ms?: number | null;
+  /** The card's steps bar: each step's tone and the current step's title (`nodeSteps` on the desktop); absent with none and from a Mac before it. */
+  step_bar?: { source: "worker" | "plan"; tones: Exclude<StepTone, "stopped">[]; now?: string };
+  /** The agents checking it, as its satellites draw them; absent with none and from a Mac before them, where the card has no satellites. */
+  checkers?: PhoneChecker[];
+  /** A finished general step's verdict and checks, or with no verdict its result line; absent on any other step and from a Mac before them. */
+  line?: string | null;
+  verdict?: MissionVerdict | null;
+  checks?: { passed: number; total: number } | null;
 };
+
+/** One checker of a step (`PhoneChecker`): the line it checks, its agent, its answer's state and whether an agent is bound; `row` opens its conversation. */
+export type PhoneChecker = { kind: "review" | "verify"; agent: string; state: MissionCriterionState; bound?: boolean; row?: AgentKey };
 
 /**
  * A step as the frame carries it (PRD node-presets D-11): a general step of the `research` or `verify` preset keeps that preset's
@@ -423,7 +443,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -855,6 +875,13 @@ export const REFUSAL_NOTICE: Record<Refusal, Notice> = {
 };
 
 export const UNREACHABLE_NOTICE = REFUSAL_NOTICE.mobile_off;
+
+/**
+ * The detail's quiet line over the conversation, 볼 것 and a View once the agent left the list (B28): no longer listed, and no
+ * reply goes. Not "ended": a row Hide AI's home or a tool keeps leaves the list when it stops calling the operator, while its
+ * agent may still run.
+ */
+export const AGENT_UNLISTED: Notice = { key: "mobile.input.agentUnlisted" };
 
 /** The detail's line for a pane hided could not read (B28). */
 export function rowsProblem(state: RowsState): Notice | null {

@@ -1,8 +1,10 @@
 // A mission's general nodes by their presets, from a plan the Conductor writes in its pane to the desktop's map and a
 // paired phone (PRD node-presets B1-B3, B5, B10, B12): the preset table, the start gate and the old kind names live in
-// the core, and the card only reads them off the snapshot and the phone's frame, so this crosses that command/socket
-// boundary as the operator meets it. The card's own drawing of each state is MissionMap.test.tsx's.
-import { expect, test, type BrowserContext } from "@playwright/test";
+// the core, and the card only reads them off the snapshot and the phone's frame, drawn on both by the one card
+// (`MissionNodeCard`), so this crosses that command/socket boundary as the operator meets it. The card's own drawing of each state is MissionMap.test.tsx's.
+import { expect, test, type BrowserContext, type Locator } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { FakeTailscale } from "./fake-tailscale";
@@ -13,6 +15,12 @@ import type { HideAnswer } from "./agent-pane";
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
 type Answer = { ok: boolean; line: string };
+/** A satellite's press against its drawn ring, width and height: a touch target (44 px) around a 20 px ring reads 2.2 at whatever scale the map draws. */
+async function pressPerRing(mark: Locator): Promise<number[]> {
+  const [press, ring] = [await mark.boundingBox(), await mark.locator("[data-node-satellite-face]").boundingBox()];
+  return [Math.round((press!.width / ring!.width) * 10) / 10, Math.round((press!.height / ring!.height) * 10) / 10];
+}
+
 async function run(hide: Hide, args: string[]): Promise<Answer> {
   const { out } = await hide(["mission", ...args]);
   const line = out.trim().split("\n").at(-1)!;
@@ -30,7 +38,8 @@ const PLAN = {
     // The kind names from before general nodes still plan, each the general node of that preset (B8).
     { key: "cause", title: "재시도 잠금 원인 찾기", kind: "research", criteria: ["원인을 한 줄로 적는다"] },
     { key: "check", title: "합친 변경 검증", kind: "general", preset: "verify", criteria: ["일곱 항목을 돌린다"] },
-    { key: "tidy", title: "사이트 문구 정리", kind: "general", criteria: ["세 곳을 고친다"] },
+    // A worker's model, the Conductor's steps and a reviewer: the card's worker row, steps bar and satellite, on both screens.
+    { key: "tidy", title: "사이트 문구 정리", kind: "general", criteria: ["세 곳을 고친다"], worker: { agent: "claude", model: "sonnet" }, steps: ["문구 모으기", "고치기"], checks: [{ as: "review", by: [{ agent: "claude", model: "opus" }] }] },
     // A deploy node asks before it starts, the preset's own gate since the plan names none (B3).
     { key: "ship", title: "1.2.8 배포", kind: "general", preset: "deploy", criteria: ["다운로드가 된다"], depends_on: ["cause"] },
     { key: "wait", title: "로그인 수정 기다림", kind: "external", external: { pr: 77 } },
@@ -105,7 +114,9 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     expect([early.ok, early.line.includes("mission_gate_before_start")], early.line).toEqual([false, true]);
     await screenshot(page, "mission-presets-asking-desktop");
 
-    // The phone reads the same presets and gate from its frame, never a result line or a verdict (B10).
+    const tidy = map.locator('[data-dependency-node="tidy"]');
+    const model = await tidy.locator("[data-node-model]").textContent();
+    // The phone reads the same presets, gate, result lines and verdicts from its frame, drawn by the desktop's card (B10).
     const paired = await pairDirectPhone(browser, daemon);
     phoneContext = paired.context;
     const phone = paired.phone;
@@ -114,15 +125,44 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     // The page opens on its step list (Doop 14); the cards are the map's, behind the head's map button.
     await phone.locator("[data-phone-mission-map-toggle]").tap();
     const phoneFoot = (key: string) => phone.locator(`[data-mission-node="${key}"] [data-node-foot] [data-node-line="result"]`);
-    for (const [key, icon, name] of [["cause", "research", "Research"], ["check", "verify", "Verify"], ["tidy", "general", "General"], ["ship", "deploy", "Deploy"]] as const) {
+    for (const [key, icon, name] of [["tidy", "general", "General"], ["ship", "deploy", "Deploy"]] as const) {
       await expect(phoneFoot(key).locator("[data-line-icon]")).toHaveAttribute("data-line-icon", icon);
       await expect(phoneFoot(key)).toHaveText(name);
     }
+    await expect(phoneFoot("cause")).toHaveText("재시도 때 잠금이 먼저 풀림");
+    await expect(phoneFoot("check")).toHaveText("Failed 5/7");
+    await expect(phone.locator('[data-mission-node="check"] [data-node-mark-failed]')).toBeVisible();
+    // The planned worker's model as the desktop names it, marked planned, the Conductor's two steps not started, and the reviewer
+    // beside the card, not bound yet so its tap opens nothing.
+    const phoneTidy = phone.locator('[data-dependency-node="tidy"]');
+    await expect(phoneTidy.locator('[data-node-model="plan"]')).toHaveText(model ?? "");
+    await expect(phoneTidy.locator("[data-run-planned]")).toBeVisible();
+    await expect(phoneTidy.locator('[data-node-steps="plan"] [data-node-steps-waiting]')).toHaveText("2 planned steps · Not started");
+    await expect(phoneTidy.locator("[data-node-satellite]")).toHaveAttribute("data-checker-state", "waiting");
+    await expect(phoneTidy.locator('[data-node-satellite="claude"]')).toHaveAttribute("aria-disabled", "true");
+    expect(await pressPerRing(phoneTidy.locator('[data-node-satellite="claude"]'))).toEqual([2.2, 2.2]);
     await expect(phone.locator('[data-mission-node="ship"] [data-node-gate="open"]')).toHaveText("whether to deploy");
     const phoneWait = phone.locator('[data-mission-node="wait"]');
     await expect(phoneWait.locator("[data-node-wait-state]")).toHaveAttribute("data-node-wait-state", /^(waiting|unread)$/);
     await expect(phoneWait.locator("[data-wait-condition]")).toHaveText("if #77 merges");
     await screenshot(phone, "mission-presets-asking-phone");
+    // A finished step's time is its stamps' on both screens.
+    const took = await map.locator('[data-mission-node="check"] [data-node-took="total"]').textContent();
+    await expect(phone.locator('[data-mission-node="check"] [data-node-took="total"]')).toHaveText(took ?? "");
+    // A worker at the step with its own plan: the bar is its steps' with the one being worked named, and a tap opens its conversation.
+    const worker = fixture.panes[1];
+    const listed = JSON.parse((await conductor(["agent", "list"])).out.trim().split("\n").at(-1)!) as { value: { items: { id: string; pane: string }[] } };
+    const workerId = listed.value.items.find((agent) => agent.pane === worker)!.id;
+    await mission(conductor, ["node", "tidy", "--status", "working", "--agent-id", workerId]);
+    const file = path.join(fixture.root, "tidy-plan.json");
+    fs.writeFileSync(file, JSON.stringify({ nodes: [{ key: "gather", title: "문구 모으기", depends_on: [], status: "working" }, { key: "edit", title: "고치기", depends_on: ["gather"], status: "planned" }] }));
+    const plan = await fixture.runAs(worker)(["task", "set", "--file", file]);
+    expect(plan.status, plan.out).toBe(0);
+    for (const card of [tidy, phoneTidy]) {
+      await expect(card.locator('[data-node-steps="worker"] [data-node-steps-now]')).toContainText("문구 모으기");
+    }
+    await phoneTidy.locator("[data-mission-node]").tap();
+    await expect(phone.locator(`[data-phone-detail$="|${worker}"]`)).toBeVisible();
   } finally {
     await phoneContext?.close();
     daemon?.stop();

@@ -200,13 +200,25 @@ it("switches to a computer of the same version in place: the old one's socket en
   expect(field()!.value).toBe("");
 });
 
+it("saves this bundle's protocol for a computer saved at an older one once its hello comes, so the start page opens it without asking", async () => {
+  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
+    { room: A, name: "Mac A", protocol: 4, lastSeen: null },
+    { room: B, name: "Mac B", protocol: 5, lastSeen: null },
+  ]));
+  await pageOnA();
+  const { PHONE_PROTOCOL } = await import("./phoneVersion");
+  const saved = () => (JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1") ?? "[]") as { room: string; protocol: number }[]).find((host) => host.room === A);
+  await vi.waitFor(() => expect(saved()?.protocol).toBe(PHONE_PROTOCOL));
+});
+
 it("loads the start page at the switched address only when the computer's join names another phone protocol", async () => {
   const { connection, hosts } = await pageOnA();
   await act(async () => connection.openAddress(hosts.missionLink({ room: B }, "m1")));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   expect(address.replace).not.toHaveBeenCalled();
   FakeSocket.all[1]!.versionMismatch(6);
-  expect(address.replace).toHaveBeenCalledWith(`/?host=${B}&mission=m1`);
+  // The join's answer goes with it, so the start page opens bundle 6 rather than the stale saved protocol's again.
+  expect(address.replace).toHaveBeenCalledWith(`/?host=${B}&mission=m1&protocol=6`);
 });
 
 it("goes through the start page for a computer this phone does not keep, and stays put for the open one", async () => {

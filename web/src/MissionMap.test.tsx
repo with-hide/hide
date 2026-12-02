@@ -661,8 +661,8 @@ it("ends every general node in its preset's icon and name until it is done, then
     general("ship", "deploy", { status: "done", line: "1.2.8 out, downloads checked" }),
     general("copy", null, { status: "working" }),
     general("judged", "research", { status: "done", line: "why", verdict: "pass", checks: { passed: 3, total: 3 } }),
-    general("gated", "deploy", { status: "working", gate: { state: "passed", look: "Fine to ship", when: "start", ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: "card", said: "ok" } }),
-    general("checked", "verify", { status: "working", gate: { state: "passed", look: "Screens before and after", ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: "card", said: "ok" } }),
+    general("gated", "deploy", { status: "working", steps: ["build", "ship"], gate: { state: "passed", look: "Fine to ship", when: "start", ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: "card", said: "ok", pin: 0 } }),
+    general("checked", "verify", { status: "working", steps: ["before", "after", "compare"], gate: { state: "passed", look: "Screens before and after", ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: "card", said: "ok", pin: 3 } }),
     // A preset a later core sends and this bundle does not know reads as a general node (D-11).
     general("later-core", "canary" as never, { status: "planned" }),
   ];
@@ -691,6 +691,11 @@ it("ends every general node in its preset's icon and name until it is done, then
     expect(document.querySelector('[data-node-hover="fail"] [data-node-mark-failed]')).not.toBeNull();
     // A start gate once passed leaves the card to the panel; a gate at the end stays grey with its check (D-09).
     expect(["gated", "checked"].map((key) => card(map, key).querySelector<HTMLElement>("[data-node-gate]")?.dataset.nodeGate ?? null)).toEqual([null, "passed"]);
+    // So does its 👤 pin; the end gate's stands after the bar's last cell, on the card and in its hover, and the card's name says where.
+    expect(["gated", "checked"].map((key) => card(map, key).querySelector<HTMLElement>("[data-step-pin]")?.dataset.stepPin ?? null)).toEqual([null, "passed"]);
+    expect(card(map, "checked").getAttribute("aria-label")).toContain("Check after step 3");
+    await act(async () => card(map, "checked").focus());
+    expect(document.querySelector<HTMLElement>('[data-node-hover="checked"] [data-step-pin]')?.dataset.stepPin).toBe("passed");
     // The icon's colour follows where the node stands, the verdict's words theirs: grey planned, blue worked, green done, red failed.
     const icon = (key: string) => card(map, key).querySelector("[data-line-icon]")?.getAttribute("class")?.match(/text-(?:mission-\w+|muted-foreground)/)?.[0];
     expect(["later", "look", "cause", "fail"].map(icon)).toEqual(["text-muted-foreground", "text-mission-working", "text-mission-done", "text-mission-failed"]);
@@ -857,20 +862,23 @@ it("names each role: a reviewer and a verifier satellite carry their role's name
   } finally { await map.unmount(); }
 });
 
-it("shows on the card and in the panel how long a node took from its events, and no number without them or while the device is gone (B4, B28, B35)", async () => {
+it("shows on the card and in the panel how long a node took from its first start to its finish, and no number before it started or while the device is gone (B4, B28, B35)", async () => {
   // The page reads its own clock, so the test holds it.
   const now = Math.floor(Date.now() / 60_000) * 60_000;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   const at = (minutes: number) => now - minutes * 60_000;
-  const nodes = [node("a", { status: "done", pr: 3, pr_state: "merged" }), node("b", { status: "working" }), node("c", { status: "working" })];
-  const move = (minutes: number, key: string, status: MissionNode["status"]): MissionEvent => ({ at_unix_ms: at(minutes), kind: "node", node: key, status });
-  const events = [move(90, "a", "working"), move(30, "a", "done"), move(40, "b", "working")];
+  // The card's time reads the node's stamps (`nodeTook`), on a desk with no events open as on one with them.
+  const nodes = [
+    node("a", { status: "done", pr: 3, pr_state: "merged", started_at_unix_ms: at(90), finished_at_unix_ms: at(30) }),
+    node("b", { status: "working", started_at_unix_ms: at(40) }),
+    node("c", { status: "working" }),
+  ];
   const facts = async (map: Awaited<ReturnType<typeof mount>>, key: string) => {
     await act(async () => card(map, key).click());
     return map.q("[data-panel-fact]")?.textContent ?? null;
   };
-  const map = await mount({ items: [mission({ nodes })] }, [], [], { mission_events: { mission: "mission-1", events, dropped: 0 } });
+  const map = await mount({ items: [mission({ nodes })] });
   try {
     // The card says it on its run line, as the panel does (operator decision 2026-11-02).
     // `took n` once it ended, `n so far` while it runs (B58).
@@ -878,11 +886,12 @@ it("shows on the card and in the panel how long a node took from its events, and
     // With no worker the line holds the time alone.
     expect(card(map, "a").querySelector("[data-node-took]")?.closest("[data-node-run]")?.getAttribute("data-node-run")).toBe("none");
     expect(await facts(map, "a")).toBe("took 1h");
-    expect(await facts(map, "b")).toBe("took 40m");
-    // A node with no event that moved it draws no time.
+    // A node at work splits its time in the panel's head (mission-82).
+    expect(await facts(map, "b")).toBe("work 40m");
+    // A node with no start draws no time.
     expect(await facts(map, "c")).toBeNull();
   } finally { await map.unmount(); }
-  const stale = await mount({ items: [mission({ nodes, device_id: "mini", stale: true })] }, [], [], { mission_events: { mission: "mission-1", events, dropped: 0 } });
+  const stale = await mount({ items: [mission({ nodes, device_id: "mini", stale: true })] });
   try {
     // The finished node's time stays; the running ones stop, and so does the head's.
     expect(await facts(stale, "a")).toBe("took 1h");
@@ -947,6 +956,10 @@ it("lights a picked card and the cards one edge away and dims the rest, and the 
 });
 
 it("opens the picked node's panel: its head, where it is, what it made, its finish lines as one list, its connections that pick, its ways out and its folded events (B31-B33)", async () => {
+  // Held, as in the B28 test: the panel reads the clock again when it draws.
+  const minute = Math.floor(Date.now() / 60_000) * 60_000;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(minute);
   const plan = {
     pane_id: "p2", session: { device_id: "mac", agent: "codex", session_id: "worker-session" },
     steps: [{ key: "parse", title: "Command parser", depends_on: [], status: "working" as const, line: null, output: null, changed: false, change: null, waiting: false, delegate: false, evidence: null, delegation: null }],
@@ -955,17 +968,13 @@ it("opens the picked node's panel: its head, where it is, what it made, its fini
   const nodes = [
     node("core", { title: "Core", pr: 1703, pr_state: "merged", status: "done" }),
     node("engine", {
-      title: "조사 에이전트: Hide가 실행하는 명령 읽기", status: "working", depends_on: ["core"], pr: 1704, base_pr: 1703, pr_state: "mergeable", pr_url: "https://github.com/o/r/pull/1704", branch: "hide-ai-engine", plan, attempts: 2,
+      title: "조사 에이전트: Hide가 실행하는 명령 읽기", status: "working", depends_on: ["core"], pr: 1704, base_pr: 1703, pr_state: "mergeable", pr_url: "https://github.com/o/r/pull/1704", branch: "hide-ai-engine", plan, attempts: 2, started_at_unix_ms: Math.floor(Date.now() / 60_000) * 60_000 - 60_000,
       worker: { agent: "claude", model: "opus", effort: "xhigh", effort_auto: false },
       criteria: [line("c1", "own", { text: "명령 읽기가 cat/rg 잡음을 걸러낸다", state: "pass" }), line("c2", "own", { text: "실제 세션 50개 replay", state: "skipped", skip: { reason: "세션이 31개뿐" } }), line("check", "check", { state: "fail", summary: "3 tests fail", evidence: "cargo nextest: 3 failed, 120 passed" }), line("ci", "ci", { state: "pass", reruns: 1 }), line("review", "review", { checkers: [checker("codex")] })],
       criteria_met: 3, criteria_skipped: 1,
     }),
     node("verify", { title: "세 PR 함께 확인", kind: "general", preset: "verify", delivery: null, depends_on: ["engine"] }),
   ];
-  // Held, as in the B28 test: the panel reads the clock again when it draws.
-  const minute = Math.floor(Date.now() / 60_000) * 60_000;
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(minute);
   const events: MissionEvent[] = [{ at_unix_ms: minute - 60_000, kind: "node", node: "engine", status: "working" }, { at_unix_ms: minute - 30_000, kind: "pr_opened", node: "engine", pr: 1704 }];
   const map = await mount({ items: [mission({ nodes })] }, [], [], { mission_events: { mission: "mission-1", events, dropped: 0 } });
   try {
@@ -985,7 +994,7 @@ it("opens the picked node's panel: its head, where it is, what it made, its fini
     expect(panel.querySelector("[data-panel-meta] [data-run]")?.getAttribute("title")).toBe("opus·xhigh (planned)");
     expect([panel.querySelector("[data-panel-meta] [data-run-words]")?.textContent, panel.querySelector("[data-panel-meta] [data-run-planned]")?.textContent]).toEqual(["opus·xhigh", "(planned)"]);
     // One line of facts: no state or kind word, which the mark already says, and the branch at its end.
-    expect([...panel.querySelectorAll("[data-panel-fact]")].map((fact) => fact.textContent)).toEqual(["took 1m", "Attempt 2"]);
+    expect([...panel.querySelectorAll("[data-panel-fact]")].map((fact) => fact.textContent)).toEqual(["work 1m", "Attempt 2"]);
     expect(panel.querySelector("[data-panel-meta]")?.textContent).not.toContain("Working");
     expect(panel.querySelector("[data-panel-meta] [data-panel-branch]")?.textContent).toBe("hide-ai-engine");
     // The worker's plan: its count and checklist, no `Now:` line, and `Larger ›` opening its map as the pane chip does.

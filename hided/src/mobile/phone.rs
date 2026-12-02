@@ -390,6 +390,9 @@ struct Open {
     /// reason as a start: the write may already be on its way and its request
     /// id must be settled. The pane call's own limits bound it.
     input: Option<tokio::task::JoinHandle<()>>,
+    /// The one-time list of the Views of a pane the agent list does not hold.
+    /// The next one replaces it, and it ends with the connection.
+    unlisted: Option<Unlisted>,
     /// The content of the one View the phone is looking at, sent as the
     /// phone confirms it. It ends with the detail or with the next request:
     /// it only reads, so nothing is owed to a request id.
@@ -418,6 +421,14 @@ fn spawn_beside_loop(
         let _ = frames.send(work.await).await;
     }));
     None
+}
+
+struct Unlisted(tokio::task::JoinHandle<()>);
+
+impl Drop for Unlisted {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 struct Detail {
@@ -555,24 +566,48 @@ fn spawn_detail(
     })
 }
 
-/// The Views the agent in `pane_id` has open, asked of the core on a blocking
-/// thread: its owner thread answers, and no worker of the runtime waits for it.
-async fn agent_looks(mobile: &Arc<Mobile>, pane_id: &str) -> Result<hide_core::LookViews, String> {
-    let (core, pane_id) = (Arc::clone(mobile.core()), pane_id.to_owned());
+/// The Views the agent in the pane `key` names has open, asked of the core on
+/// a blocking thread: its owner thread answers, and no worker of the runtime
+/// waits for it. Every look path reads the phone's pane id here first, so the
+/// id has one spelling past this point: this machine's pane by the engine's
+/// id, a device's by its device address, as the phone list spells them. A
+/// `remote:<this node>` address names no device's pane (no device is
+/// registered under the node's own id, `PaneAddress::named`), and a guest's
+/// or another core's pane is none the phone was shown, so each reads nothing;
+/// the catalog, the agent row, the tool gate and the registrations the core
+/// asks then all see the id as it was listed. A key that names a pane under
+/// another device than the pane's own reads nothing either.
+async fn agent_looks(
+    mobile: &Arc<Mobile>,
+    key: &AgentKey,
+) -> Result<Option<hide_core::LookViews>, String> {
+    let node = mobile.node();
+    let device = match hide_core::address::PaneAddress::parse(&key.pane_id) {
+        Ok(hide_core::address::PaneAddress::Node(_)) => node.as_str(),
+        Ok(hide_core::address::PaneAddress::Device { device, .. }) if device != node.as_str() => {
+            device
+        }
+        _ => return Ok(None),
+    };
+    if key.device_id != device {
+        return Ok(None);
+    }
+    let (core, pane_id) = (Arc::clone(mobile.core()), key.pane_id.clone());
     tokio::task::spawn_blocking(move || core.agent_looks(&pane_id))
         .await
         .map_err(|error| error.to_string())?
 }
 
 /// The list of Views the agent has open, when it differs from the last one
-/// sent: a View opened, closed or looked at moves it.
+/// sent: a View opened, closed or looked at moves it. A pane the phone may
+/// read nothing of lists none.
 async fn looks_step(
     mobile: &Arc<Mobile>,
     key: &AgentKey,
     told: &mut Option<hide_core::LookViews>,
 ) -> Option<Value> {
-    let looks = match agent_looks(mobile, &key.pane_id).await {
-        Ok(looks) => looks,
+    let looks = match agent_looks(mobile, key).await {
+        Ok(looks) => looks.unwrap_or_default(),
         Err(message) => {
             looks_failed(&message);
             return None;
@@ -1176,6 +1211,16 @@ async fn run(
     // This computer's product device id, which another computer's
     // `machines` names it by, so the phone knows which of those it has.
     hello["machine"] = json!(mobile.node().as_str());
+    // An addition (docs/adr/0059-mobile-companion/files-and-input.md): over
+    // the relay this loop hears only the phone's own frames, and ends a
+    // connection silent for `SILENT_LIMIT`; a phone back from the background
+    // that sent nothing for that long replaces its socket at once instead of
+    // pinging one this loop may have ended. A direct socket's browser answers
+    // the protocol ping on its own, so its page's silence says nothing and
+    // the field is left out; an older bundle ignores it.
+    if matches!(socket, Socket::Relay(_)) {
+        hello["silent_limit_ms"] = json!(SILENT_LIMIT.as_millis() as u64);
+    }
     let mut agents_omitted = 0;
     let (agents, omitted) = agents_frame(&projection.borrow_and_update());
     note_agents_omitted(phone_id, &mut agents_omitted, omitted);
@@ -1293,8 +1338,27 @@ async fn handle(
     }
     match kind {
         "open" => {
-            let Some(key) = key_of(message).filter(|key| projection.find(key).is_some()) else {
+            let asked = key_of(message);
+            let Some(key) = asked.clone().filter(|key| projection.find(key).is_some()) else {
                 refusal_logged("scope.refused", Some(phone_id), "not_an_agent");
+                // The agent left the list but the Views its pane opened may
+                // still be open: the phone is told them once, so its 볼 것
+                // list and a read of one agree (`look_target`). Sent beside
+                // the loop, which is what empties `frames`. The phone left
+                // the detail it had open.
+                if let Some(key) = asked {
+                    open.detail = None;
+                    open.look = None;
+                    mobile.set_viewing(connection, None);
+                    if mobile.still_admitted(phone_id).is_ok() {
+                        let (mobile, frames) = (Arc::clone(mobile), frames.clone());
+                        open.unlisted = Some(Unlisted(tokio::spawn(async move {
+                            if let Some(frame) = looks_step(&mobile, &key, &mut None).await {
+                                let _ = frames.send(frame).await;
+                            }
+                        })));
+                    }
+                }
                 return Some(
                     json!({"type": "rows", "device_id": message.get("device_id"), "pane_id": message.get("pane_id"), "state": "gone"}),
                 );
@@ -1377,7 +1441,7 @@ async fn handle(
             mobile.set_viewing(connection, None);
             None
         }
-        "look_open" => look_open(mobile, phone_id, message, open, frames, projection).await,
+        "look_open" => look_open(mobile, phone_id, message, open, frames).await,
         "look_ack" => {
             match (
                 message.get("request_id").and_then(Value::as_str),
@@ -1389,7 +1453,7 @@ async fn handle(
             None
         }
         "look_seen" => {
-            look_seen(mobile, phone_id, message, projection).await;
+            look_seen(mobile, phone_id, message).await;
             None
         }
         "wake_agent" => Some(wake_agent(mobile, phone_id, message, projection).await),
@@ -1609,82 +1673,115 @@ fn operator_action(kind: &str) -> bool {
     )
 }
 
+/// Why a `look_*` request goes no further than its scope, as its
+/// `look_result` state names it. Only words every phone bundle reads: a
+/// bundle from before mission-123 reads `closed` as closed and the other two
+/// as a read that failed, as it always did; this build's phone reads
+/// `refused` as turned away with no retry (`web/src/mobile/lookContent.ts`).
+/// A new word here is a wire change an older bundle would show as failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ScopeAnswer {
+    /// The request carries more than a pane and a View id, names no pane of
+    /// this computer, a pane under another device than its own or one whose
+    /// agent a tool keeps, or comes from a phone no longer let in.
+    Refused,
+    /// The core could not list the pane's Views now.
+    Unavailable,
+    /// The pane has no such View open now.
+    Closed,
+}
+
+impl ScopeAnswer {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Unavailable => "unavailable",
+            Self::Closed => "closed",
+        }
+    }
+}
+
 /// The answer to a `look_*` request that cannot go on: its state says why.
-fn look_refused(message: &Value, state: &str) -> Value {
+fn look_refused(message: &Value, answer: ScopeAnswer) -> Value {
     json!({
         "type": "look_result", "request_id": message.get("request_id"),
-        "view_id": message.get("view_id"), "state": state,
+        "view_id": message.get("view_id"), "state": answer.word(),
     })
 }
 
-/// Why a `look_*` request was turned away: the `state` its answer carries and
-/// the `reason` `scope.refused` records.
+/// Why a `look_*` request was turned away before the core is asked: the
+/// `reason` `scope.refused` records. Its answer is always `refused`.
 #[derive(Debug, Eq, PartialEq)]
 struct LookRefusal {
-    state: &'static str,
     reason: String,
 }
 
 /// The first checks of a `look_open` or `look_seen`, which need nothing from
-/// the core (PRD mobile-companion-ui D-16): the request carries no field
-/// beyond the ids, and the agent is one the phone's list holds.
-fn look_scope<'a>(
-    message: &'a Value,
-    projection: &Projection,
-) -> Result<(AgentKey, looks::Request<'a>), LookRefusal> {
+/// the core (PRD mobile-companion-ui D-16): the request names a pane and a
+/// View id and carries no field beyond them.
+///
+/// The pane need not be in the phone's agent list, nor open: an agent that
+/// ended, one the list no longer holds and one whose pane closed can each
+/// leave a View open on the desktop, and the phone may still read it
+/// (mission-123). What the phone may read is decided in `look_target`: a View
+/// the core lists now as opened by that pane's agent (`Core::agent_looks`),
+/// on a phone still let in. A View that is not open for that pane is closed
+/// there, a pane that never opened one included: the core keeps no id of a
+/// View that closed, and a phone names only panes and Views it was shown. A
+/// pane under another device's name, one whose agent a tool keeps and an id
+/// that names no pane are refused.
+fn look_scope(message: &Value) -> Result<(AgentKey, looks::Request<'_>), LookRefusal> {
     let request = looks::request(message).map_err(|error| match error {
         looks::Malformed::Beyond(field) => LookRefusal {
-            state: "refused",
             reason: format!("look_field:{field}"),
         },
         looks::Malformed::Invalid => LookRefusal {
-            state: "refused",
             reason: "look_request".to_owned(),
         },
     })?;
-    let key = key_of(message)
-        .filter(|key| projection.find(key).is_some())
-        .ok_or_else(|| LookRefusal {
-            state: "gone",
-            reason: "not_an_agent".to_owned(),
-        })?;
+    let key = key_of(message).ok_or_else(|| LookRefusal {
+        reason: "look_request".to_owned(),
+    })?;
     Ok((key, request))
 }
 
 /// The View a `look_open` or `look_seen` names, checked in the order that
-/// keeps the phone to the Views of an agent it can see: `look_scope`, the
-/// phone still let in, and the View among the Views the core lists that agent
-/// has open now. Every refusal is recorded as `scope.refused`; `Err` is the
-/// answer to send.
+/// keeps the phone to the Views an agent's pane opened: `look_scope`, the
+/// phone still let in, and the View among the Views the core lists that
+/// pane's agent has open now. Every refusal is recorded as `scope.refused`;
+/// `Err` is the answer to send.
 async fn look_target(
     mobile: &Arc<Mobile>,
     phone_id: &str,
     message: &Value,
-    projection: &Projection,
 ) -> Result<(String, hide_core::LookView), Value> {
-    let (key, request) = match look_scope(message, projection) {
+    let (key, request) = match look_scope(message) {
         Ok(scope) => scope,
         Err(refusal) => {
             refusal_logged("scope.refused", Some(phone_id), &refusal.reason);
-            return Err(look_refused(message, refusal.state));
+            return Err(look_refused(message, ScopeAnswer::Refused));
         }
     };
     if mobile.still_admitted(phone_id).is_err() {
-        return Err(look_refused(message, "refused"));
+        return Err(look_refused(message, ScopeAnswer::Refused));
     }
-    let looks = match agent_looks(mobile, &key.pane_id).await {
-        Ok(looks) => looks,
+    let looks = match agent_looks(mobile, &key).await {
+        Ok(Some(looks)) => looks,
+        Ok(None) => {
+            refusal_logged("scope.refused", Some(phone_id), "pane_not_readable");
+            return Err(look_refused(message, ScopeAnswer::Refused));
+        }
         Err(failure) => {
             looks_failed(&failure);
-            return Err(look_refused(message, "unavailable"));
+            return Err(look_refused(message, ScopeAnswer::Unavailable));
         }
     };
     match looks::find(&looks, request.view_id) {
         Some(view) => Ok((request.request_id.to_owned(), view)),
         None => {
-            // Closed since the list was drawn, or never this agent's.
+            // Closed since the list was drawn, or never this pane's.
             refusal_logged("scope.refused", Some(phone_id), "view_not_open");
-            Err(look_refused(message, "closed"))
+            Err(look_refused(message, ScopeAnswer::Closed))
         }
     }
 }
@@ -1696,15 +1793,14 @@ async fn look_open(
     message: &Value,
     open: &mut Open,
     frames: &mpsc::Sender<Value>,
-    projection: &Arc<Projection>,
 ) -> Option<Value> {
-    let (request_id, view) = match look_target(mobile, phone_id, message, projection).await {
+    let (request_id, view) = match look_target(mobile, phone_id, message).await {
         Ok(target) => target,
         Err(answer) => return Some(answer),
     };
     if request_id.is_empty() {
         refusal_logged("scope.refused", Some(phone_id), "look_request");
-        return Some(look_refused(message, "refused"));
+        return Some(look_refused(message, ScopeAnswer::Refused));
     }
     open.look = Some(looks::open(
         mobile,
@@ -1720,8 +1816,8 @@ async fn look_open(
 /// the desktop (B24). Repeating it changes nothing.
 /// The dispatch waits on the core's owner thread, so it runs on a blocking
 /// thread like every other dispatch here.
-async fn look_seen(mobile: &Arc<Mobile>, phone_id: &str, message: &Value, projection: &Projection) {
-    if let Ok((_, view)) = look_target(mobile, phone_id, message, projection).await {
+async fn look_seen(mobile: &Arc<Mobile>, phone_id: &str, message: &Value) {
+    if let Ok((_, view)) = look_target(mobile, phone_id, message).await {
         let mobile = Arc::clone(mobile);
         if let Err(error) = tokio::task::spawn_blocking(move || mobile.mark_seen(&view)).await {
             hide_core::diagnostic!(json!({
@@ -2892,8 +2988,7 @@ mod tests {
     }
 
     #[test]
-    fn a_look_request_names_an_agent_and_a_view_id_and_nothing_a_path_could_ride_in() {
-        let projection = sleeping_projection(None);
+    fn a_look_request_names_a_pane_and_a_view_id_and_nothing_a_path_could_ride_in() {
         let ask = |field: Option<&str>, pane: &str| {
             let mut message = json!({
                 "type": "look_open", "request_id": "r-1", "device_id": "test-node",
@@ -2904,30 +2999,54 @@ mod tests {
             }
             message
         };
-        let refused = |message: &Value| look_scope(message, &projection).err();
-        assert!(look_scope(&ask(None, "w1:p1"), &projection).is_ok());
+        let refused = |message: &Value| look_scope(message).err();
+        assert!(look_scope(&ask(None, "w1:p1")).is_ok());
         for field in ["path", "root", "checkout", "file"] {
             assert_eq!(
                 refused(&ask(Some(field), "w1:p1")),
                 Some(LookRefusal {
-                    state: "refused",
                     reason: format!("look_field:{field}")
                 })
             );
         }
-        // An agent the list does not hold is gone, whatever View it names.
-        assert_eq!(
-            refused(&ask(None, "w9:p9")),
-            Some(LookRefusal {
-                state: "gone",
-                reason: "not_an_agent".to_owned()
-            })
-        );
+        // A pane the agent list no longer holds passes the first checks: the
+        // core's list of what that pane opened decides the rest
+        // (`look_target`), so an ended agent's View still open is read.
+        assert!(look_scope(&ask(None, "w9:p9")).is_ok());
         let mut no_view = ask(None, "w1:p1");
         no_view.as_object_mut().unwrap().remove("view_id");
         assert_eq!(
             refused(&no_view).map(|refusal| refusal.reason),
             Some("look_request".to_owned())
+        );
+        let mut no_pane = ask(None, "w1:p1");
+        no_pane.as_object_mut().unwrap().remove("pane_id");
+        assert_eq!(
+            refused(&no_pane),
+            Some(LookRefusal {
+                reason: "look_request".to_owned()
+            })
+        );
+    }
+
+    /// mission-123 c3: the scope answers in words a phone bundle from before
+    /// this build already reads (`closed` as closed, `refused` and
+    /// `unavailable` as a failed read), so an older phone on this Mac works
+    /// as it did; `web/src/mobile/lookContent.test.ts` holds that bundle's
+    /// reading of these same words.
+    #[test]
+    fn the_scope_answers_only_in_words_every_phone_bundle_reads() {
+        let words = [
+            ScopeAnswer::Refused,
+            ScopeAnswer::Unavailable,
+            ScopeAnswer::Closed,
+        ]
+        .map(ScopeAnswer::word);
+        assert_eq!(words, ["refused", "unavailable", "closed"]);
+        let message = json!({"type": "look_open", "request_id": "r-1", "view_id": "v-1"});
+        assert_eq!(
+            look_refused(&message, ScopeAnswer::Closed),
+            json!({"type": "look_result", "request_id": "r-1", "view_id": "v-1", "state": "closed"})
         );
     }
 

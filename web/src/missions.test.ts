@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, heldNodes, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTimes, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
+import { heldLettersText, heldNodes, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
 import { kindWord } from "./missionLine";
 import { missionEntry, rowLine, rowLineText } from "./missionList";
 import { missionEntries } from "./mobile/missionModel";
@@ -415,22 +415,38 @@ describe("a node's finish lines (PRD mission-map-git-criteria B6, B12, B23, B28,
   });
 
   it("says a checker the Conductor bound is at work, and one not bound yet waits", () => {
-    expect([checkerState(checker("codex")), checkerState(checker("codex", "open", "agent-3")), checkerState(checker("codex", "pass", "agent-3")), checkerState(checker("codex", "fail", "agent-3"))]).toEqual(["waiting", "running", "pass", "fail"]);
+    expect([checkerState("open", false), checkerState("open", true), checkerState("pass", true), checkerState("fail", true)]).toEqual(["waiting", "running", "pass", "fail"]);
   });
 
 });
 
-describe("a node's times from its events (PRD mission-map-git-criteria B28)", () => {
-  const move = (at: number, status: MissionNode["status"], key = "n"): MissionEvent => ({ at_unix_ms: at, kind: "node", node: key, status });
+describe("a node's time from its stamps (PRD mission-map-git-criteria B28)", () => {
+  // The core stamps a node as it moves (`apply_patch`): its first start once, its finish on each finish, cleared on a return to work.
+  // The time is what the moves say: from the first move to work to the last finish, or to the page's end while it works.
+  const stamps = (moves: [number, MissionNode["status"]][]) => {
+    let started_at_unix_ms: number | null = null;
+    let finished_at_unix_ms: number | null = null;
+    for (const [at, status] of moves) {
+      if (status === "working" && started_at_unix_ms == null) started_at_unix_ms = at;
+      finished_at_unix_ms = status === "done" || status === "dropped" ? (finished_at_unix_ms ?? at) : null;
+    }
+    return { started_at_unix_ms, finished_at_unix_ms };
+  };
+
   it("is from its first work to its end, and to the page's end while it runs", () => {
-    const events = [move(0, "planned"), move(10, "working"), move(70, "done"), move(5, "working", "other")];
-    expect(nodeTimes(node("n"), events, 999)).toEqual({ took: 60, running: false });
-    expect(nodeTimes(node("n"), [move(10, "working")], 100)).toEqual({ took: 90, running: true });
+    expect(nodeTook(stamps([[0, "planned"], [10, "working"], [70, "done"]]), 999)).toEqual({ took: 60, running: false });
+    expect(nodeTook(stamps([[10, "working"]]), 100)).toEqual({ took: 90, running: true });
   });
 
-  it("draws no number for a node with no event that moved it, or one that never worked", () => {
-    expect(nodeTimes(node("n"), [move(5, "working", "other"), { at_unix_ms: 9, kind: "pr_opened", node: "n", pr: 3 }], 100)).toBeNull();
-    expect(nodeTimes(node("n"), [move(5, "planned")], 100)).toEqual({ took: null, running: true });
+  it("counts a node sent back to work from a finish from its first start, to its new end", () => {
+    // A defect reopened it at 70: it runs again from the page's view, and ends at 100 the second time.
+    expect(nodeTook(stamps([[10, "working"], [50, "done"], [70, "working"]]), 120)).toEqual({ took: 110, running: true });
+    expect(nodeTook(stamps([[10, "working"], [50, "done"], [70, "working"], [100, "done"]]), 999)).toEqual({ took: 90, running: false });
+  });
+
+  it("draws no number for a node that never worked, nor one of a book from before the stamps", () => {
+    expect(nodeTook(stamps([[5, "planned"]]), 100)).toBeNull();
+    expect(nodeTook({ started_at_unix_ms: null, finished_at_unix_ms: null }, 100)).toBeNull();
   });
 });
 
@@ -953,7 +969,7 @@ describe("how a node in progress moves (operator decision 2026-11-13)", () => {
     // A node the operator has to look at keeps the decision colour over its pace, on the map's head and on the chip and list row alike.
     expect(missionHeadCells(m)).toEqual(["stopped", "working", "attention"]);
     expect(missionCells(m)).toEqual(["stopped", "working", "hold"]);
-    const steps = [{ title: "a", tone: "done" as const }, { title: "b", tone: "working" as const }, { title: "c", tone: "plan" as const }];
+    const steps = ["done", "working", "plan"] as const;
     expect(pacedSteps(steps, "stopped")).toEqual(["done", "stopped", "plan"]);
     expect(pacedSteps(steps, "waiting")).toEqual(["done", "working", "plan"]);
     expect(pacedSteps(steps, null)).toEqual(["done", "working", "plan"]);

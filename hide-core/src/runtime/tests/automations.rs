@@ -1070,8 +1070,10 @@ fn lay_start(
             .unwrap()
             .clone();
         let mut child_record = record(&child);
-        // The child registers with the session its pane reports.
+        // The child registers with the session its pane reports, in the
+        // terminal its start recorded.
         child_record.session = CONVERSATION.into();
+        child_record.terminal_id = Some(format!("terminal-{pane}"));
         match made.mode {
             crate::coordination::SpawnMode::Delegation => {
                 child_record.parent = Some(made.parent.clone());
@@ -1164,6 +1166,60 @@ fn a_run_goes_from_its_start_to_its_answer_and_its_terminal_closes_once_nothing_
     );
     assert_eq!(harness.cleanups(), 0);
     assert_eq!(harness.records(&id)[0].get("pane_id"), None);
+}
+
+/// mission-123 phone-looks: the cleanup of a finished run closes its pane
+/// on the engine, which takes no View with it; the one its agent opened is
+/// still open, and the phone still reads it by the run's registration.
+#[test]
+fn a_view_a_finished_run_left_open_is_still_the_phones_once_its_terminal_closed() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.tick(1);
+    harness.show(&pane, working);
+    harness.focus_in_own_folder(&pane);
+    let view = {
+        let mut runtime = harness.runtime.lock().unwrap();
+        let own = runtime.snapshot.navigator.workspaces.last_mut().unwrap();
+        own.checkouts[0].tabs[0].panes[0].terminal_id = Some(format!("terminal-{pane}"));
+        super::unseen_views::open(&mut runtime, &pane, "report.html")
+    };
+    let listed = |harness: &Harness| -> Vec<String> {
+        let looks = harness.runtime.lock().unwrap().phone_looks(&pane);
+        let looks = looks.unwrap().expect("the pane's session is known");
+        looks
+            .views
+            .into_iter()
+            .map(|view| view.display_id)
+            .collect()
+    };
+    assert_eq!(listed(&harness), [view.as_str()]);
+
+    // Nothing waits and no screen shows it: the cleanup closes its pane, and
+    // the engine's list drops the pane and the agent.
+    harness.show(&pane, answered);
+    harness
+        .runtime
+        .lock()
+        .unwrap()
+        .snapshot
+        .navigator
+        .focused_checkout_id = None;
+    harness.tick(1);
+    harness.tick(1);
+    assert_eq!(harness.closed(), [pane.as_str()]);
+    harness.vanish(&pane);
+    harness
+        .runtime
+        .lock()
+        .unwrap()
+        .snapshot
+        .navigator
+        .workspaces
+        .retain(|workspace| workspace.id != "w-own");
+    assert_eq!(listed(&harness), [view.as_str()]);
 }
 
 /// Operator decision 2026-11-21: a finished run the operator opens in the

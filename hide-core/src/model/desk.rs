@@ -1368,8 +1368,10 @@ impl DeskThreadOpener {
     }
 }
 
-/// What a thread's row shows under its post (B7): the last reply's first
-/// line, or for a reply with no words its session card or handed letter.
+/// What a thread's row shows under its post (B7): the last reply's words
+/// from their first line, at most 200 characters, whose first line with
+/// words once Markdown marks are dropped the row draws; or for a reply with
+/// no words its session card or handed letter.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadPreview {
@@ -1396,7 +1398,14 @@ pub struct DeskThreadRow {
     pub text_cut: bool,
     /// The files its first post carried.
     pub files: u32,
+    /// The first of them, at most three, which the row draws (D-31); the
+    /// rest are counted from `files`.
+    pub attachments: Vec<DeskAttachment>,
     pub preview: Option<DeskThreadPreview>,
+    /// Hide AI's one line about the reply `preview` shows (D-30); none
+    /// before its read lands, with Hide AI off or failing, and for a reply
+    /// with no words.
+    pub summary: Option<String>,
     /// The operator's messages after the first and Hide Bot's replies.
     pub replies: u32,
     /// The sessions it started, the cancelled left out.
@@ -1406,6 +1415,17 @@ pub struct DeskThreadRow {
     pub wait: Option<u32>,
     /// Hide Bot replied since the operator last read its replies.
     pub unread: bool,
+    /// Its state as the sidebar's status mark draws a task row's (D-30):
+    /// `turn` while it asks, `going` while it thinks or a session works,
+    /// `waiting` while it waits for a seat, `quiet` otherwise (stopped is
+    /// a word on its last line). Unread is never in the mark: the row's left
+    /// dot carries it.
+    pub mark: crate::agent_state::RowMark,
+    /// A `turn` drawn hollow: the ask has left Needs You (a question Hide AI
+    /// read, once the operator read it). A waiting card, or a session it
+    /// started asking from Needs You (a native question, an approval), stays
+    /// filled until answered, read or not.
+    pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.

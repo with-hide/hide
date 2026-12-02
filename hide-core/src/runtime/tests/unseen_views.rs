@@ -686,8 +686,35 @@ fn a_view_a_tools_agent_opened_is_the_eye_on_its_row_in_the_tools_cell_only() {
             .needs_you,
         0
     );
-    let phone = guard.phone_looks("recipient");
-    assert!(phone.views.is_empty() && phone.omitted == 0);
+    assert_eq!(phone_lists(&guard, "recipient"), None);
+    // The tool's agent ends and its row leaves while the pane lives: its
+    // work stays the tool's, so its Views still do not reach the phone.
+    guard.hide_started.tool_work[0].ended = true;
+    guard
+        .snapshot
+        .navigator
+        .agents
+        .retain(|agent| agent.pane_id != "recipient");
+    assert_eq!(phone_lists(&guard, "recipient"), None);
+    // Nor once its pane closed under the View, where the registration says
+    // whose pane it was, until the operator takes the tool's work over.
+    register(
+        &mut guard,
+        &[registration("agent-1", "recipient", "recipient-session")],
+    );
+    close_pane(&mut guard, "recipient");
+    assert_eq!(phone_lists(&guard, "recipient"), None);
+    // A later agent of the same id, of another session, is not the tool's.
+    let mut later = registration("agent-2", "recipient", "later-session");
+    later.terminal_id = Some("term-recipient".into());
+    register(&mut guard, &[later]);
+    assert_eq!(phone_lists(&guard, "recipient"), Some(vec![view.clone()]));
+    register(
+        &mut guard,
+        &[registration("agent-1", "recipient", "recipient-session")],
+    );
+    guard.hide_started.tool_work.clear();
+    assert_eq!(phone_lists(&guard, "recipient"), Some(vec![view]));
 }
 
 /// PRD hide-external-control D-55 (operator decision, session based): a View
@@ -1256,7 +1283,7 @@ fn the_phones_list_is_the_views_the_agent_opened_that_are_open() {
     let notes = open(&mut guard, "recipient", "docs/notes.md");
     let login = open(&mut guard, "recipient", "src/login.ts");
     let other = open(&mut guard, "sender", "src/sender.ts");
-    let listed = guard.phone_looks("recipient");
+    let listed = guard.phone_looks("recipient").unwrap().unwrap();
     let ids: Vec<&str> = listed.views.iter().map(|v| v.display_id.as_str()).collect();
     assert_eq!(listed.omitted, 0);
     assert_eq!(ids.len(), 2);
@@ -1297,7 +1324,7 @@ fn the_phones_list_is_the_views_the_agent_opened_that_are_open() {
         "desk_output_seen",
         json!({"device_id": crate::node::TEST_NODE, "checkout": CHECKOUT, "id": notes}),
     ));
-    let listed = guard.phone_looks("recipient");
+    let listed = guard.phone_looks("recipient").unwrap().unwrap();
     let seen: Vec<(&str, bool)> = listed
         .views
         .iter()
@@ -1314,8 +1341,347 @@ fn the_phones_list_is_the_views_the_agent_opened_that_are_open() {
         })
         .unwrap();
     guard.sync_workspace_view();
-    let listed = guard.phone_looks("recipient");
+    let listed = guard.phone_looks("recipient").unwrap().unwrap();
     assert!(listed.views.iter().all(|view| view.display_id != login));
     assert_eq!(listed.views.len(), 1);
-    assert!(guard.phone_looks("no-such-pane").views.is_empty());
+}
+
+/// The Views the phone may read of `pane`, by id; `None` when it may read
+/// none, which is not a pane with no View open.
+fn phone_lists(runtime: &Runtime, pane: &str) -> Option<Vec<String>> {
+    let looks = runtime.phone_looks(pane).unwrap()?;
+    Some(
+        looks
+            .views
+            .into_iter()
+            .map(|view| view.display_id)
+            .collect(),
+    )
+}
+
+/// What a registration recorded of the agent `open` opens as in `pane`.
+fn registration(id: &str, pane: &str, session: &str) -> crate::coordination::AgentRecord {
+    crate::coordination::AgentRecord {
+        id: id.into(),
+        name: None,
+        machine: crate::node::TEST_NODE.into(),
+        host_scope: "scope".into(),
+        native_machine: "fixture-machine".into(),
+        session: format!("native-{pane}"),
+        instance: pane.into(),
+        terminal_id: Some(format!("term-{pane}")),
+        pane: pane.into(),
+        parent: None,
+        origin: None,
+        project: None,
+        actor: crate::delivery::Actor {
+            pane_id: pane.into(),
+            name: pane.into(),
+            kind: "codex".into(),
+            device_id: crate::node::TEST_NODE.into(),
+            session: Some(session.into()),
+        },
+        ended: true,
+        forked: false,
+        successor: None,
+    }
+}
+
+fn register(runtime: &mut Runtime, records: &[crate::coordination::AgentRecord]) {
+    runtime.delivery_ledger = Ok(Arc::new(crate::delivery::ledger::Ledger {
+        agents: records.to_vec(),
+        ..Default::default()
+    }));
+}
+
+/// The pane closed on the engine, as an automation's cleanup and an ended
+/// agent's close leave it: no row and no pane, and no editor close, which
+/// would have taken its Views.
+fn close_pane(runtime: &mut Runtime, pane: &str) {
+    let navigator = &mut runtime.snapshot.navigator;
+    navigator.agents.retain(|agent| agent.pane_id != pane);
+    for tab in &mut navigator.workspaces[0].checkouts[0].tabs {
+        tab.panes.retain(|shown| shown.id != pane);
+    }
+}
+
+/// mission-123 phone-looks: the phone reads a View by what the pane opened,
+/// not by the agent list. An agent that left the list while its pane lives
+/// keeps its Views listed, and so does one whose pane closed under a View
+/// still open, by the terminal or the session its registration recorded.
+#[test]
+fn a_view_still_open_is_listed_after_its_agent_left_and_after_its_pane_closed() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("sender"));
+    let page = open(&mut guard, "recipient", "docs/metrics.html");
+    let listed = Some(vec![page.clone()]);
+    register(
+        &mut guard,
+        &[registration("agent-1", "recipient", "recipient-session")],
+    );
+    guard
+        .snapshot
+        .navigator
+        .agents
+        .retain(|agent| agent.pane_id != "recipient");
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "its pane lives");
+    close_pane(&mut guard, "recipient");
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "its pane closed");
+    // Another conversation registered last in the same terminal, or the
+    // same conversation in another terminal.
+    let mut other = registration("agent-1", "recipient", "another-session");
+    register(&mut guard, &[other.clone()]);
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "by its terminal");
+    other.terminal_id = Some("term-moved".into());
+    other.actor.session = Some("recipient-session".into());
+    register(&mut guard, &[other]);
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "by its session");
+    // Closed on the desktop, the pane is known and lists nothing.
+    let place = guard.view_place(&key(), &page).unwrap();
+    guard
+        .change_view_layout(&key(), &place, |layout, _| {
+            layout.remove(&page);
+            Ok(((), true))
+        })
+        .unwrap();
+    guard.sync_workspace_view();
+    assert_eq!(phone_lists(&guard, "recipient"), Some(Vec::new()));
+}
+
+/// The fixture's panes running the terminals the own engine runs in them
+/// (`engine::own::terminal_of_pane`), as every pane does now.
+fn own_terminals(runtime: &mut Runtime) {
+    for pane in &mut runtime.snapshot.navigator.workspaces[0].checkouts[0].tabs[0].panes {
+        pane.terminal_id = Some(crate::engine::own::terminal_of_pane(&pane.id));
+    }
+}
+
+/// An agent that never registered, put to sleep or with its pane closed by
+/// the engine (its shell ended), keeps the Views it opened readable: the
+/// terminal the own engine ran in the pane names them. A pane nothing opened
+/// a View from lists none.
+#[test]
+fn an_unregistered_agents_view_is_listed_by_the_terminal_its_pane_ran() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    own_terminals(&mut guard);
+    keyboard(&mut guard, Some("sender"));
+    let page = open(&mut guard, "recipient", "docs/metrics.html");
+    let listed = Some(vec![page]);
+    register(&mut guard, &[]);
+    // Asleep: its row is the sleep's, its pane gone.
+    let asleep: crate::agent_sleep::SleepRecord = serde_json::from_value(json!({
+        "phase": "sleeping", "kind": "codex", "session_id": "native-recipient",
+        "identity_label": "Agent recipient", "last_activity": "0",
+        "workspace_label": "Fixture", "since_unix_ms": 1_000, "cwd": CHECKOUT,
+    }))
+    .unwrap();
+    guard
+        .snapshot
+        .ui_state
+        .agent_sleep
+        .records
+        .insert("recipient".into(), asleep);
+    close_pane(&mut guard, "recipient");
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "asleep");
+    // Its pane closed by the engine, with no sleep.
+    guard.snapshot.ui_state.agent_sleep.records.clear();
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "closed");
+    // A pane nothing opened a View from lists none.
+    assert_eq!(phone_lists(&guard, "w9:p9"), Some(Vec::new()));
+    // A pane listed again under the id with no terminal known yet is not
+    // asked of anything else.
+    guard.snapshot.navigator.workspaces[0].checkouts[0].tabs[0]
+        .panes
+        .push(super::pane("recipient", CHECKOUT));
+    assert_eq!(phone_lists(&guard, "recipient"), None);
+    close_pane(&mut guard, "recipient");
+    guard.delivery_ledger = Err("ledger_unavailable".into());
+    assert!(guard.phone_looks("recipient").is_err());
+}
+
+/// A registration keeps the terminal its agent ran in when a move gave the
+/// pane another id, so for a closed pane the registration is asked before
+/// the engine's rule, which would name the new id.
+#[test]
+fn a_registration_whose_pane_moved_names_the_terminal_its_views_were_opened_in() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    own_terminals(&mut guard);
+    keyboard(&mut guard, Some("sender"));
+    let page = open(&mut guard, "recipient", "docs/metrics.html");
+    close_pane(&mut guard, "recipient");
+    let mut moved = registration("agent-1", "moved", "another-session");
+    moved.terminal_id = Some(crate::engine::own::terminal_of_pane("recipient"));
+    register(&mut guard, &[]);
+    assert_eq!(
+        phone_lists(&guard, "moved"),
+        Some(Vec::new()),
+        "by the rule"
+    );
+    register(&mut guard, &[moved]);
+    assert_eq!(
+        phone_lists(&guard, "moved"),
+        Some(vec![page]),
+        "by the registration"
+    );
+}
+
+/// B40: a restarted engine gives a pane id to another agent. The id finds the
+/// newest registration naming it, whose own terminal and session are matched,
+/// so an older agent's Views are not listed as the newer one's.
+#[test]
+fn a_reused_pane_id_lists_the_newest_agents_views_only() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("sender"));
+    open(&mut guard, "recipient", "docs/older.html");
+    let older = registration("agent-1", "recipient", "recipient-session");
+    let mut newer = registration("agent-2", "recipient", "newer-session");
+    newer.terminal_id = Some("term-newer".into());
+    for pane in &mut guard.snapshot.navigator.workspaces[0].checkouts[0].tabs[0].panes {
+        if pane.id == "recipient" {
+            pane.terminal_id.clone_from(&newer.terminal_id);
+        }
+    }
+    for agent in &mut guard.snapshot.navigator.agents {
+        if agent.pane_id == "recipient" {
+            agent.lineage_session.clone_from(&newer.actor.session);
+        }
+    }
+    let page = open(&mut guard, "recipient", "docs/newer.html");
+    register(&mut guard, &[older, newer]);
+    let listed = Some(vec![page]);
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "while it is open");
+    close_pane(&mut guard, "recipient");
+    assert_eq!(phone_lists(&guard, "recipient"), listed, "once it closed");
+}
+
+/// A pane of a connected device closes as one here does: its registration
+/// keeps the device's own pane id, which the core names by its device, and
+/// the session it recorded is the one the device's row opened the View as.
+#[test]
+fn a_devices_closed_panes_view_is_listed_by_its_registration_or_its_own_pane_id() {
+    use super::read_on_look::{DEVICE, add_device, device_session, pane_id};
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    let origin = super::read_on_look::origins().into_iter().next().unwrap();
+    let _views = add_device(&mut guard, origin, false);
+    let mut session = device_session("/srv/repo", &[("p1", "working", 1)], "p1");
+    // The device's own engine runs the terminal of its own pane id.
+    session.workspaces[0].checkouts[0].tabs[0].panes[0].terminal_id =
+        Some(crate::engine::own::terminal_of_pane("p1"));
+    // As the engine lists it (`session_digest` of its native session).
+    session.agents[0].lineage_session = crate::engine::tokens::session_digest("s-p1");
+    let remote = guard
+        .snapshot
+        .status
+        .remote
+        .iter_mut()
+        .find(|remote| remote.target_id == DEVICE)
+        .unwrap();
+    remote.session = Some(session);
+    let pane = pane_id("p1");
+    let opener = guard.pane_opener(&pane).unwrap();
+    let mut record = registration("agent-1", "p1", "unused");
+    record.machine = DEVICE.into();
+    record.session = "s-p1".into();
+    record.terminal_id = Some(crate::engine::own::terminal_of_pane("p1"));
+    record.actor.device_id = DEVICE.into();
+    record.actor.pane_id.clone_from(&pane);
+    // As `validate_records` holds every registration to.
+    record.actor.session = crate::engine::tokens::session_digest(&record.session);
+    assert_eq!(opener.session, record.actor.session);
+    assert_eq!(opener.device_id, record.machine);
+    let place = crate::workspace_views::Place::Shelf;
+    let key = (DEVICE.to_owned(), "/srv/repo".to_owned());
+    let page = guard
+        .change_view_layout(&key, &place, |layout, stamp| {
+            let mut display =
+                layout.new_display("docs/metrics.html", DisplayKind::File, None, false);
+            display.opened_by(opener, stamp);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    assert_eq!(phone_lists(&guard, &pane), Some(vec![page.clone()]));
+    let remote = guard
+        .snapshot
+        .status
+        .remote
+        .iter_mut()
+        .find(|remote| remote.target_id == DEVICE)
+        .unwrap();
+    remote.session = None;
+    register(&mut guard, &[]);
+    assert_eq!(
+        phone_lists(&guard, &pane),
+        Some(vec![page.clone()]),
+        "unregistered: by the device's own pane id"
+    );
+    register(&mut guard, &[record]);
+    assert_eq!(phone_lists(&guard, &pane), Some(vec![page]), "registered");
+    // The same bare id on this machine is another pane, which opened none.
+    assert_eq!(phone_lists(&guard, "p1"), Some(Vec::new()));
+}
+
+/// Each row of `N views` carries the stamp its place in the list comes from,
+/// so the time and the order cannot disagree: two tabs of one file are one
+/// row whose time is the newest of them, and a View stored before opens were
+/// stamped has none.
+#[test]
+fn a_row_carries_the_stamp_its_place_in_the_list_comes_from() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("recipient"));
+    let old = open(&mut guard, "recipient", "src/old.ts");
+    let first = open(&mut guard, "recipient", "src/a.ts");
+    let newest = open(&mut guard, "recipient", "src/b.ts");
+    let second_area = guard
+        .change_front_layout(&key(), |layout, stamp| {
+            let area = layout.active_area().id.clone();
+            layout
+                .split(&first, &area, crate::view_layout::Edge::Right, stamp)
+                .map(|area| (area, true))
+        })
+        .unwrap();
+    let again = guard
+        .change_front_layout(&key(), |layout, stamp| {
+            let display = layout.new_display("src/a.ts", DisplayKind::File, None, false);
+            let id = display.id.clone();
+            layout.insert(&second_area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    let action = Action::OpenFile {
+        path: "src/a.ts".into(),
+    };
+    guard.stamp_control_opener(&key(), "recipient", &action, &again);
+    guard
+        .change_front_layout(&key(), |layout, _| {
+            layout.display_mut(&old).unwrap().opened_stamp = 0;
+            Ok(((), true))
+        })
+        .unwrap();
+    guard.sync_workspace_view();
+    let stamp =
+        |runtime: &Runtime, id: &str| runtime.view_display(&key(), id).unwrap().opened_stamp;
+    let a = stamp(&guard, &first).max(stamp(&guard, &again));
+    assert!(a > stamp(&guard, &newest));
+    let rows = pane_views(&guard, "recipient");
+    let listed: Vec<(&str, Option<u64>)> = rows
+        .iter()
+        .map(|row| (row.path.as_str(), row.opened_unix_ms))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("src/a.ts", Some(a)),
+            ("src/b.ts", Some(stamp(&guard, &newest))),
+            ("src/old.ts", None),
+        ]
+    );
 }

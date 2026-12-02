@@ -32,6 +32,7 @@ import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { useSentPictures } from "../../sentPictures";
+import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
@@ -74,6 +75,23 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
 /** The threads a page names that the core no longer keeps (`DeskThreadPage.gone_threads`), whose chips are dimmed and open nothing (B20). */
 export const GoneThreads = createContext<ReadonlySet<number>>(new Set());
 
+/**
+ * Files the operator sent with a Hide Bot message or post (B41, D-31), each a picture or its name: a picture this
+ * window holds no thumbnail of is read back from the core's machine, where Hide Bot keeps them, whichever window
+ * draws it, and opens large under the nearest `PicturePreview`. `small` and `more` are `SentAttachments`'. A `row`
+ * (the center list's) reads its pictures only while it is on screen and behind the open conversation's, so the
+ * pictures kept are the ones in view (`sentPictures.ts`, `KEPT_PICTURES`); one not read stays its name.
+ */
+export function SentFiles({ attachments, small, more, row = false }: { attachments: readonly DeskAttachment[]; small?: boolean; more?: number; row?: boolean }) {
+  const [place, onScreen] = useOnScreen<HTMLDivElement>();
+  const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
+  const files = useSentPictures(sent, null, row ? { read: onScreen, later: true } : undefined);
+  const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
+  const openPicture = useOpenPicture();
+  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />;
+  return row ? <div ref={place}>{list}</div> : list;
+}
+
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
 export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention }: {
   text: string;
@@ -84,11 +102,6 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   onMention?: (mention: DeskMention) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
-  // Desk's files are kept on this machine; a picture this window holds no thumbnail of is read back from there.
-  const files = useSentPictures(sent, null);
-  const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
-  const openPicture = useOpenPicture();
   const bubble = text ? (
     <p className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">
       <MentionText text={text} mentions={mentions} token={markedMention} onMention={onMention} />
@@ -97,7 +110,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   return (
     <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
       <div className={cn("flex min-w-0 flex-col items-end gap-xs", queued && "opacity-(--opacity-secondary)")}>
-        <SentAttachments files={files} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />
+        <SentFiles attachments={attachments} />
         {bubble}
       </div>
       {queued ? (

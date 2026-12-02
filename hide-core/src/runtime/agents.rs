@@ -2949,7 +2949,7 @@ impl Runtime {
                 .iter_mut()
                 .find(|old| old.id == row.id && old.device_id == row.device_id)
             {
-                Some(old) => *old = row,
+                Some(old) => *old = kept_lists(row, old),
                 // A device's rows arrive with its first read.
                 None if row.device_id.is_some() => providers.push(row),
                 None => {}
@@ -4800,4 +4800,25 @@ impl LocalHookStatuses {
                 .and_then(|(_, status)| status.clone()),
         }
     }
+}
+
+/// A provider's row as `read` answered it, with the model lists `old` had
+/// when the read asked none (`ai::NOT_OBSERVED`): a read nobody observes
+/// still answers whether the agent is signed in, and the names a model shows
+/// stay the ones last read, so a phone's mission card or a core text names a
+/// model the same whether or not a screen reads lists now.
+fn kept_lists(
+    mut read: crate::model::BackgroundAiProviderSnapshot,
+    old: &crate::model::BackgroundAiProviderSnapshot,
+) -> crate::model::BackgroundAiProviderSnapshot {
+    if read.models_unavailable_reason.as_deref() == Some(crate::ai::NOT_OBSERVED) {
+        read.models = old.models.clone();
+        read.model_labels = old.model_labels.clone();
+        read.models_fixed = old.models_fixed;
+        read.models_unavailable_reason = old.models_unavailable_reason.clone();
+        if read.profile_models.is_empty() {
+            read.profile_models = old.profile_models.clone();
+        }
+    }
+    read
 }

@@ -22,7 +22,7 @@ import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, storyJobs } from "./deskSceneData";
 
 export const HIDE_BOT_SCENES = [
-  { state: "list", label: "① Hide Bot: posts oldest first, each with its state, replies and sessions; the head's counts (B5-B9)" },
+  { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
   { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
   { state: "tabs", label: "③ A thread whose sessions overflow the strip fold into +n (B13, B52)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
@@ -41,20 +41,23 @@ const noop = () => undefined;
 function row(number: number, now: number, text: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow {
   return {
     number, opener: { kind: "operator" }, at_unix_ms: now - (60 - number) * MINUTE, last_at_unix_ms: now - (60 - number) * MINUTE, agent: "claude",
-    title: text.split("\n")[0]!, text, text_cut: false, files: 0, preview: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, blocked: null, rev: 1,
+    title: text.split("\n")[0]!, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
     ...extra,
   };
 }
 
-/** The room's posts: one of each state the list draws, and one with a reply no window has read. */
+/** The room's posts: one of each state the list draws, a question and a reply no window has read (mockup U1), and a post with files (F1). */
 function rows(now: number): DeskThreadRow[] {
+  const file = (name: string, bytes: number) => ({ name, bytes, path: `/state/desk-attachments/${name}` });
   return [
-    row(41, now, "release 노트 초안 써 줘", { replies: 2, sessions: 1, preview: { kind: "text", text: "초안을 notes.md에 썼어요. 표현만 한 번 봐 주세요." } }),
-    row(42, now, "mention 버튼 정리하고 PR까지 올려 줘", { replies: 3, sessions: 2, state: "working", preview: { kind: "job", job_id: "mention" } }),
-    row(43, now, "갤러리 캡처 라이트·다크로 비교해 줘", { replies: 4, sessions: 1, state: "asking", preview: { kind: "text", text: "다크 모드도 찍을까요, 라이트만 볼까요?" } }),
-    row(44, now, "어제 머지된 PR 요약해 줘", { replies: 1, sessions: 0, unread: true, preview: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
-    row(45, now, "record-now 다시 돌려 봐", { agent: "codex", state: "thinking" }),
-    row(46, now, "reel 자막 타이밍 맞춰 줘", { state: "waiting", wait: 1 }),
+    row(41, now, "release 노트 초안 써 줘", { replies: 2, sessions: 1, preview: { kind: "text", text: "초안을 notes.md에 썼어요. **표현**만 한 번 봐 주세요." }, summary: "notes.md에 초안을 씀 · 표현 검토 부탁" }),
+    row(42, now, "mention 버튼 정리하고 PR까지 올려 줘", { replies: 3, sessions: 2, state: "working", mark: "going", preview: { kind: "job", job_id: "mention" } }),
+    row(43, now, "갤러리 캡처 라이트·다크로 비교해 줘", { replies: 4, sessions: 1, state: "asking", unread: true, mark: "turn", preview: { kind: "text", text: "다크 모드도 찍을까요, 라이트만 볼까요?" }, summary: "다크 모드도 찍을지 정해 주세요" }),
+    row(44, now, "어제 머지된 PR 요약해 줘", { replies: 1, sessions: 0, unread: true, agent: "codex", preview: { kind: "text", text: "## 어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
+    row(45, now, "record-now 다시 돌려 봐", { agent: "codex", state: "thinking", mark: "going" }),
+    row(46, now, "reel 자막 타이밍 맞춰 줘", { state: "waiting", wait: 1, mark: "waiting" }),
+    row(47, now, "이게 뭔지 읽어봐", { replies: 1, files: 4, attachments: [file("IMG_2041.jpg", 482_113), file("계약서.pdf", 96_420), file("notes.md", 1_204)], preview: { kind: "text", text: "부동산 담보대출 준비서류 안내표예요." }, summary: "담보대출 준비서류 안내표를 읽어 정리함" }),
+    row(48, now, "온보딩 문구 두 안 비교해 줘", { replies: 2, state: "asking", mark: "turn", mark_read: true, preview: { kind: "text", text: "A안과 B안 중 어느 쪽으로 갈까요?" }, summary: "A안과 B안 중 고르기" }),
   ];
 }
 
@@ -108,7 +111,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   const list = useMemo(() => {
     const drawn = rows(now);
     if (state !== "blocked") return drawn;
-    return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, blocked: "signed_out" as const } : one));
+    return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, mark: "quiet" as const, blocked: "signed_out" as const } : one));
   }, [now, state]);
   const asks: DeskThreadAsk[] = useMemo(() => [
     { id: "desk:43:22", thread: 43, title: "갤러리 캡처 라이트·다크로 비교해 줘", since_unix_ms: now - 4 * MINUTE, ask: { kind: "approval", card: "command" } },

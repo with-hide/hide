@@ -606,6 +606,10 @@ fn draw_line(out: &mut String, line: &Value, now: u64) {
     if line["when"] == "start" {
         words.push_str(" · before start");
     }
+    // The step of the node's steps after which the operator looks.
+    if let Some(after) = line["after"].as_u64() {
+        let _ = write!(words, " · after step {after}");
+    }
     if let Some(said) = line["text"].as_str() {
         let _ = write!(words, " · {said}");
     }
@@ -1347,7 +1351,8 @@ mod tests {
     }
 
     /// PRD node-presets D-06: a start gate's line says it asks before the
-    /// start; an end gate's reads as before.
+    /// start; an end gate's reads as before, and one naming the step after
+    /// which the operator looks says which.
     #[test]
     fn a_start_gate_line_says_it_asks_before_the_start() {
         let gate_line = |gate: Value| {
@@ -1369,6 +1374,10 @@ mod tests {
         let end = gate_line(json!({"key": "gate", "kind": "human", "state": "open",
             "text": "배포된 화면"}));
         assert!(!end.contains("before start"), "{end}");
+        assert!(!end.contains("after step"), "{end}");
+        let placed = gate_line(json!({"key": "gate", "kind": "human", "state": "open",
+            "text": "배포된 화면", "after": 3}));
+        assert!(placed.contains("after step 3 · 배포된 화면"), "{placed}");
     }
 
     /// PRD mission-destination B1, B15: a mission that records where its

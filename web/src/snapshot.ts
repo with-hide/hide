@@ -1648,6 +1648,8 @@ export type MissionGate = {
   long_wait_at_unix_ms: number | null;
   via: MissionGateVia | null;
   said: string | null;
+  /** How many cells of the node's steps bar stand before its 👤 pin, decided by the core for the desktop and the phone (`gate_pin`); absent with no bar and from a core before it, which draws no pin. */
+  pin?: number;
 };
 
 /** A waiting node's pull request or branch (`external`), the shape the branch line reads. */
@@ -2199,6 +2201,8 @@ export type OpenedView = {
   comments: number;
   /** The operator has not looked at it since the agent opened it (PRD unseen-agent-views B10); absent when they have. */
   unseen?: boolean;
+  /** When it was last opened, in unix milliseconds: the stamp the list is ordered by; absent for a View stored before opens were stamped. */
+  opened_unix_ms?: number;
 };
 
 /**
@@ -3876,14 +3880,23 @@ export type DeskThreadRow = {
   /** The first post cut at 400 bytes. */
   text: string;
   text_cut: boolean;
+  /** Every file the first post carried. */
   files: number;
+  /** The first of them, at most three, which the row draws; the rest count as `+n` (D-31). */
+  attachments: DeskAttachment[];
   preview: DeskThreadPreview | null;
+  /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
+  summary: string | null;
   replies: number;
   sessions: number;
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
   unread: boolean;
+  /** Its state as the sidebar's status mark draws a task row's (D-30); unread is never in it. */
+  mark: RowMark;
+  /** A `turn` drawn hollow: its ask has left Needs You (a read question Hide AI read). */
+  mark_read: boolean;
   blocked: DeskThreadBlocked | null;
   rev: number;
 };

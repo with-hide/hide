@@ -264,6 +264,10 @@ async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
     )
     .await;
     let paired = receive(&mut device, &mut first, "paired").await;
+    // Over the relay hided hears only the phone's own frames, and says how
+    // long it keeps a silent one, which a phone back from the background reads.
+    let hello = receive(&mut device, &mut first, "hello").await;
+    assert_eq!(hello["silent_limit_ms"], 45_000);
     receive(&mut device, &mut first, "agents").await;
     let listed = state(&mut shell, |s| {
         s["phones"].as_array().is_some_and(|p| p.len() == 1)

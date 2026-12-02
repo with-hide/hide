@@ -3,16 +3,15 @@ import type { TFunction } from "i18next";
 import { useMemo, type ReactNode } from "react";
 import { AgentMark } from "./AgentMark";
 import { DeviceChip } from "./components/device-chip";
-import { formatElapsed, formatSpan } from "./components/elapsed";
+import { formatSpan } from "./components/elapsed";
 import { MissionPrMark } from "./components/mission-pr";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
-import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
-import { checkerState, itemNames, launchSession, missionNumber, nodeSpans, nodeTimes, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
+import { checkerState, checkerWords, itemNames, launchSession, missionNumber, nodeSpans, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { machineName, windowDeviceId } from "./screenMachine";
-import type { Mission, MissionChecker, MissionEvent, MissionNode, MissionWorker } from "./snapshot";
+import type { Mission, MissionChecker, MissionNode, MissionWorker } from "./snapshot";
 import { useShellStore } from "./store";
 
 // The parts a mission's map, its node panel and the Conductor pane's popover
@@ -90,15 +89,6 @@ export function markWord(node: MissionNode, look: NodeLook, t: TFunction<"transl
   return look === "working" && workerAsleep(node) && node.work?.state !== "asleep" ? `${word} · ${t("mission.worker.asleep")}` : word;
 }
 
-/** How long a node took, from its events (B28); nothing moves while its device does not answer (B35). */
-export function useNodeTimes(mission: Mission, node: MissionNode, events: MissionEvent[] | null, end: number) {
-  const { i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  const times = events ? nodeTimes(node, events, end) : null;
-  if (!times || (times.running && mission.stale)) return null;
-  return { took: times.took != null && times.took > 0 ? formatElapsed(language, times.took) : null, running: times.running };
-}
-
 /** Where a node's time went (`nodeSpans`) as one line, `작업 1.5h · 리뷰·CI 8.5h · 기다림 3h`, the words `hide mission show` prints; null when the record cannot split it, and while its device does not answer a running span says nothing (B35). */
 export function useNodeSpans(mission: Mission, node: MissionNode, end: number): string | null {
   const { t } = useInterfaceTranslation();
@@ -116,10 +106,10 @@ const CHECKER_TONE = { pass: "text-muted-foreground", fail: "text-mission-failed
 /** One checker: its agent's face, the model and effort it runs, and where its check is. */
 export function CheckerRow({ mission, kind, checker }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker }) {
   const { t } = useInterfaceTranslation();
-  const state = checkerState(checker);
+  const state = checkerState(checker.state, !!checker.agent_id);
   const run = useRunWords(mission, checker.pane_id, checker.machine, checker.worker, checker.worker.agent);
   const device = useMissionDeviceName(checker.machine);
-  const status = state === "pass" || state === "fail" ? t(`mission.checker.${state}`) : t(`mission.checker.${state}.${kind}`);
+  const status = checkerWords(kind, state, t);
   return (
     <span className="flex min-w-0 flex-col gap-xxs" data-node-checker={checker.worker.agent} data-checker-state={state}>
       <span className="flex min-w-0 items-center gap-xs">
@@ -180,27 +170,38 @@ function runLabel(run: ReturnType<typeof runWords>, t: TFunction<"translation">)
 
 /**
  * A node's worker as its card and its panel's head draw it (operator,
- * 2026-11-01): the agent item, model and effort the core kept on the node for
- * its current worker (`launched`, proven by that worker's own conversation,
- * so it outlives the pane and is never another session's); without it, the
- * plan's, marked planned, while the node has not finished; otherwise
- * nothing, so finished work never shows the plan as what ran. Either names
- * its profile and its model by the name that item's list shows (PRD
- * agent-profiles-phase2 B12).
+ * 2026-11-01), with each item's names already read: the agent item, model
+ * and effort the core kept on the node for its current worker (`launched`,
+ * proven by that worker's own conversation, so it outlives the pane and is
+ * never another session's); without it, the plan's, marked planned, while
+ * the node has not finished; otherwise nothing, so finished work never shows
+ * the plan as what ran. `model` is the card's model alone, null for a launch
+ * that named none (the CLI's default). The phone's frame carries the same
+ * rule from the core (`PhoneNode::run`); `contracts/fixtures/mission-card.json`
+ * holds the two equal.
  */
+export function nodeRun(node: Pick<MissionNode, "launched" | "worker" | "status">, ran: ItemNames, plan: ItemNames, words: { auto: string; defaultModel: string }) {
+  const launched = node.launched ?? null;
+  const planned = node.status !== "done" && node.status !== "dropped";
+  const launch = launched ? { launch_model: launched.model ? ran.model(launched.model) : null, launch_effort: launched.effort ?? null, profile: ran.profile } : null;
+  const shownPlan = planned ? plannedRun(node.worker, plan) : null;
+  const run = runWords(launch, shownPlan, words);
+  if (!run) return null;
+  const from: "launch" | "plan" = run.planned ? "plan" : "launch";
+  return { run, from, agent: from === "launch" ? launched!.agent : (node.worker?.agent ?? null), model: from === "launch" ? (launch?.launch_model ?? null) : (shownPlan?.model ?? null) };
+}
+
+/** `nodeRun` on the names the snapshot holds now, as the card's worker row and the panel's head draw it (PRD agent-profiles-phase2 B12). */
 export function useNodeRun(mission: Mission, node: MissionNode): { run: RunLabel; agent: string | null; model: string | null } | null {
   const { t } = useInterfaceTranslation();
   const launched = node.launched ?? null;
   const ran = useItemNames(node.machine ?? mission.device_id, launched?.agent, launched?.profile ?? null);
   const plan = useItemNames(mission.device_id, node.worker?.agent, node.worker?.profile ? { id: node.worker.profile } : null);
-  const planned = node.status !== "done" && node.status !== "dropped";
-  const launch = launched ? { launch_model: launched.model ? ran.model(launched.model) : null, launch_effort: launched.effort ?? null, profile: ran.profile } : null;
-  const shownPlan = planned ? plannedRun(node.worker, plan) : null;
-  const run = runLabel(runWords(launch, shownPlan, { auto: t("mission.auto"), defaultModel: t("conductor.defaultModel") }), t);
-  if (!run) return null;
+  const worker = nodeRun(node, ran, plan, { auto: t("mission.auto"), defaultModel: t("conductor.defaultModel") });
+  const run = worker ? runLabel(worker.run, t) : null;
+  if (!worker || !run) return null;
   // The card's worker row names the model alone (PRD mission-destination D-51): the launched one, the CLI's default when the launch named none, else the plan's.
-  const model = run.from === "launch" ? (launch?.launch_model ?? t("conductor.defaultModel")) : (shownPlan?.model ?? null);
-  return { run, agent: run.from === "launch" ? launched!.agent : (node.worker?.agent ?? null), model };
+  return { run, agent: worker.agent, model: worker.from === "launch" ? (worker.model ?? t("conductor.defaultModel")) : worker.model };
 }
 
 /** A run's words, which truncate, before its planned mark, which never does, so a planned model never reads as launched. */

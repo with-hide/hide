@@ -174,6 +174,15 @@ pub(crate) fn depths<N: Node>(nodes: &[N]) -> BTreeMap<&str, usize> {
     out
 }
 
+/// The nodes in the order a checklist lists them (the web's
+/// `orderByDependencies`): by depth, then as listed.
+pub(crate) fn listed_order<N: Node>(nodes: &[N]) -> Vec<&N> {
+    let depths = depths(nodes);
+    let mut order: Vec<(usize, &N)> = nodes.iter().enumerate().collect();
+    order.sort_by_key(|(index, node)| (depths.get(node.key()).copied().unwrap_or(0), *index));
+    order.into_iter().map(|(_, node)| node).collect()
+}
+
 /// The topmost node `pick` accepts: the shallowest, and of those the first
 /// in the list.
 pub(crate) fn topmost<N: Node>(nodes: &[N], pick: impl Fn(&N) -> bool) -> Option<&N> {

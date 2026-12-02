@@ -319,7 +319,7 @@ fn a_new_folder_with_no_conversation_is_empty_and_writes_nothing() {
 /// holds one none does.
 #[test]
 fn past_the_spawned_cap_the_oldest_session_without_a_place_leaves() {
-    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", 0);
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
     for at in 0..MAX_SPAWNED as u64 {
         line.add_spawned(&format!("i{at}"), at, |_| true);
     }
@@ -355,7 +355,7 @@ fn a_file_past_its_read_cap_is_not_written_and_the_one_before_stays() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("index.json");
     let index = |text: String| {
-        let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", 0);
+        let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
         line.text = text;
         ThreadFile::Index(ThreadIndex {
             next_number: 2,
@@ -368,4 +368,123 @@ fn a_file_past_its_read_cap_is_not_written_and_the_one_before_stays() {
     let past = "x".repeat(INDEX_READ_CAP as usize);
     assert!(write(&path, &index(past)).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// D-11, D-30: a verdict an earlier build wrote held only questions, so one
+/// without `question` reads as a question; a verdict about the last reply
+/// with words is the row's summary, and none about an older reply is.
+#[test]
+fn an_older_files_verdict_reads_as_a_question_and_the_summary_is_the_last_replys() {
+    let line: ThreadLine = serde_json::from_value(serde_json::json!({
+        "number": 1, "at_ms": 1, "last_at_ms": 2, "agent": "claude", "text": "글",
+        "preview": {"kind": "text", "text": "어느 쪽?"}, "last_reply": 2,
+        "verdict": {"reply": 2, "line": "A와 B 중 고르기"},
+    }))
+    .unwrap();
+    assert!(line.asks());
+    assert_eq!(line.summary(), Some("A와 B 중 고르기"));
+    assert!(line.attachments.is_empty());
+
+    let mut newer = line.clone();
+    newer.last_reply = Some(5);
+    assert_eq!(newer.summary(), None, "a newer reply shows its first line");
+    let mut handed = line;
+    handed.preview = Some(ThreadPreview::Job { job_id: "j".into() });
+    assert_eq!(handed.summary(), None, "a session card stays as it is");
+}
+
+/// D-31: a post's line counts every file and keeps the first three for its
+/// row, and a line written without them reads with none.
+#[test]
+fn a_posts_line_counts_its_files_and_keeps_the_first_three_for_its_row() {
+    let files: Vec<DeskAttachment> = (0..5)
+        .map(|at| DeskAttachment {
+            name: format!("{at}.png"),
+            bytes: at,
+            path: format!("/state/desk-attachments/{at}.png"),
+        })
+        .collect();
+    let line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &files);
+    assert_eq!(line.files, 5);
+    assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
+    let read: ThreadLine = serde_json::from_value(serde_json::to_value(&line).unwrap()).unwrap();
+    assert_eq!(read, line);
+}
+
+#[test]
+fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
+    let files: Vec<DeskAttachment> = (0..4)
+        .map(|at| DeskAttachment {
+            name: format!("{at}.png"),
+            bytes: at,
+            path: format!("/state/desk-attachments/{at}.png"),
+        })
+        .collect();
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+    line.summarize(&ThreadBody {
+        number: 1,
+        head: ThreadHead {
+            item: 1,
+            text: String::new(),
+            mentions: Vec::new(),
+            attachments: files.clone(),
+            at_ms: 1,
+        },
+        conversation: Conversation::default(),
+        queued: Vec::new(),
+    });
+    assert_eq!(line.files, 4);
+    assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
+}
+
+#[test]
+fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+    let conversation = Conversation {
+        items: vec![
+            user(1, "show me", 1),
+            reply(2, "\n```rust\nlet x = 1;\n```\nThat binds x.", Vec::new()),
+        ],
+        ..Conversation::default()
+    };
+    line.summarize(&ThreadBody {
+        number: 1,
+        head: ThreadHead {
+            item: 1,
+            text: "show me".into(),
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            at_ms: 1,
+        },
+        conversation,
+        queued: Vec::new(),
+    });
+    assert_eq!(
+        line.preview,
+        Some(ThreadPreview::Text {
+            text: "```rust\nlet x = 1;\n```\nThat binds x.".into()
+        })
+    );
+    let long = "가".repeat(PREVIEW_CHARS + 10);
+    line.summarize(&ThreadBody {
+        number: 1,
+        head: ThreadHead {
+            item: 1,
+            text: "show me".into(),
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            at_ms: 1,
+        },
+        conversation: Conversation {
+            items: vec![user(1, "show me", 1), reply(2, &long, Vec::new())],
+            ..Conversation::default()
+        },
+        queued: Vec::new(),
+    });
+    assert_eq!(
+        line.preview,
+        Some(ThreadPreview::Text {
+            text: "가".repeat(PREVIEW_CHARS)
+        })
+    );
 }
