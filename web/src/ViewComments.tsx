@@ -20,9 +20,10 @@ import { AgentRecordTitle } from "./components/agent-record-title";
 import { StatusMark } from "./components/status-mark";
 import { useInterfaceTranslation } from "./i18n/client";
 import { allAgents } from "./paneAgents";
+import { useMinuteClock } from "./components/elapsed";
 import { relativeActivity } from "./projects";
 import { areasOf } from "./areaLayout";
-import { frontCheckout, type AgentRow, type ViewLayoutSnapshot, type ViewComment, type ViewCommentAnchor, type ViewDisplaySnapshot, type ViewFeedback, type ViewFeedbackGroup, type ViewFeedbackSend, type ViewOpener, type ViewRect } from "./snapshot";
+import { frontCheckout, type AgentRow, type OpenedView, type ViewLayoutSnapshot, type ViewComment, type ViewCommentAnchor, type ViewDisplaySnapshot, type ViewFeedback, type ViewFeedbackGroup, type ViewFeedbackSend, type ViewOpener, type ViewRect } from "./snapshot";
 import { useShellStore } from "./store";
 import { cn } from "./lib/utils";
 import { displayMark } from "./ViewAreas";
@@ -151,14 +152,48 @@ export function usePaneViewRows(paneId: string) {
   return useMemo(() => (opened ?? []).filter((row) => row.pane_id === paneId), [opened, paneId]);
 }
 
+/** The grid's tracks by how many right-hand columns are drawn: the mark, the name, then the comment count, the time and the eye that are in use. */
+const PANE_VIEWS_GRID = ["grid-cols-[auto_minmax(0,1fr)]", "grid-cols-[auto_minmax(0,1fr)_auto]", "grid-cols-[auto_minmax(0,1fr)_auto_auto]", "grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]"] as const;
+
+/**
+ * The rows of the list, mounted when the menu opens so each time reads the
+ * shell's one minute clock then and ticks on it while the list is open: the
+ * menu is uncontrolled, so rows built in `PaneViews` would keep the time of
+ * the last snapshot. A fragment, so each row stays a direct child of the grid.
+ */
+function PaneViewRows({ rows, columns, actions }: { rows: OpenedView[]; columns: { comments: boolean; times: boolean; unseen: boolean }; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const now = useMinuteClock();
+  return (
+    <>
+      {rows.map((row) => {
+        const opened = relativeActivity(row.opened_unix_ms, now, t);
+        return (
+          <DropdownMenuItem key={row.view_id} data-pane-view={row.view_id} onSelect={() => actions.revealView(row.view_id)} className="col-span-full grid grid-cols-subgrid items-baseline gap-y-0">
+            <span className="flex size-(--size-icon) shrink-0 items-center justify-center self-center">{displayMark({ kind: row.kind, label: row.label })}</span>
+            <span className="truncate text-foreground">{row.label}</span>
+            {columns.comments ? <span className="text-right text-caption tabular-nums text-muted-foreground">{row.comments > 0 ? t("feedback.views.comments", { count: row.comments }) : null}</span> : null}
+            {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
+            {columns.times ? <span data-pane-view-opened={opened ? row.view_id : undefined} className="text-right font-mono text-caption tabular-nums text-muted-foreground">{opened}</span> : null}
+            {/* At the right end: a View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
+            {columns.unseen ? <span className="flex justify-end self-center">{row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}</span> : null}
+            {/* The address or path has the whole row under the name. */}
+            <span className="col-start-2 -col-end-1 truncate font-mono text-micro text-muted-foreground">{row.url ?? row.path}</span>
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
 export function PaneViews({ paneId, name, actions }: { paneId: string; name: string; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const rows = usePaneViewRows(paneId);
   if (rows.length === 0) return null;
-  // The sidebar's ages read the clock as they render, with no timer of their own; the list renders when it opens.
-  const now = Date.now();
   const label = t("feedback.views", { count: rows.length });
   const unseen = rows.some((row) => row.unseen);
+  // The right-hand columns a row can fill; a column no row fills is not drawn, so it leaves no gap.
+  const columns = { comments: rows.some((row) => row.comments > 0), times: rows.some((row) => row.opened_unix_ms !== undefined), unseen };
   return (
     <DropdownMenu>
       <Hint label={t("feedback.views.hint")}>
@@ -179,25 +214,10 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
           </button>
         </DropdownMenuTrigger>
       </Hint>
-      {/* One grid for the whole list, each row on its subgrid, so the comment counts, the 볼 것 marks and the times each line up down the list; every row fills every cell, an empty one when it has nothing to say. */}
-      <DropdownMenuContent align="start" className={cn("grid w-(--size-view-note) max-w-full gap-x-sm", unseen ? "grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]" : "grid-cols-[auto_minmax(0,1fr)_auto_auto]")} data-pane-views-list={paneId}>
+      {/* One grid for the whole list, each row on its subgrid, so the comment counts, the times and the 볼 것 eyes each line up down the list. */}
+      <DropdownMenuContent align="start" className={cn("grid w-(--size-view-note) max-w-full gap-x-sm", PANE_VIEWS_GRID[Number(columns.comments) + Number(columns.times) + Number(columns.unseen)])} data-pane-views-list={paneId}>
         <DropdownMenuLabel className="col-span-full">{t("feedback.views.header", { name })}</DropdownMenuLabel>
-        {rows.map((row) => {
-          const opened = relativeActivity(row.opened_unix_ms, now, t);
-          return (
-            <DropdownMenuItem key={row.view_id} data-pane-view={row.view_id} onSelect={() => actions.revealView(row.view_id)} className="col-span-full grid grid-cols-subgrid items-baseline gap-y-0">
-              <span className="flex size-(--size-icon) shrink-0 items-center justify-center self-center">{displayMark({ kind: row.kind, label: row.label })}</span>
-              <span className="truncate text-foreground">{row.label}</span>
-              <span className="text-right text-caption tabular-nums text-muted-foreground">{row.comments > 0 ? t("feedback.views.comments", { count: row.comments }) : null}</span>
-              {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
-              <span data-pane-view-opened={opened ? row.view_id : undefined} className="text-right font-mono text-caption tabular-nums text-muted-foreground">{opened}</span>
-              {/* At the right end, a column of its own while any row has one: a View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
-              {unseen ? <span className="flex justify-end self-center">{row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}</span> : null}
-              {/* The address or path has the whole row under the name. */}
-              <span className="col-start-2 -col-end-1 truncate font-mono text-micro text-muted-foreground">{row.url ?? row.path}</span>
-            </DropdownMenuItem>
-          );
-        })}
+        <PaneViewRows rows={rows} columns={columns} actions={actions} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
