@@ -339,6 +339,20 @@ impl Harness {
     /// and asks for another read 15 s later (`UNAVAILABLE_RETRY`), which
     /// hides whether the worker scheduled a read of its own.
     pub(crate) fn linked_worker(&self) -> (LabelWorker, Receiver<()>, Arc<CountingSource>, Links) {
+        let (client, links) = self.links();
+        let source = self.counting_source();
+        let (labels, woken) = self.spawn_with_ledger(
+            self.store(),
+            LOCAL_TARGET,
+            "local.sock",
+            source.clone(),
+            Arc::new(Mutex::new(Some(client))),
+        );
+        (labels, woken, source, links)
+    }
+
+    /// A running links ledger in this harness's state folder, opened.
+    fn links(&self) -> (crate::links::worker::LinkClient, Links) {
         use crate::links::worker::{LinkWorker, Paths};
         let home = tempfile::tempdir().unwrap();
         let worker = LinkWorker::spawn(
@@ -358,18 +372,8 @@ impl Harness {
             assert!(Instant::now() < deadline, "the links ledger did not start");
             std::thread::yield_now();
         }
-        let source = self.counting_source();
-        let (labels, woken) = self.spawn_with_ledger(
-            self.store(),
-            LOCAL_TARGET,
-            "local.sock",
-            source.clone(),
-            Arc::new(Mutex::new(Some(client))),
-        );
         (
-            labels,
-            woken,
-            source,
+            client,
             Links {
                 _worker: worker,
                 _home: home,

@@ -116,9 +116,10 @@ pub(crate) struct SessionFacts {
     #[serde(default)]
     pub(crate) custom_title: Option<String>,
     /// `custom_title` as the last read that reached the end of the records
-    /// left it (`session_names`), unread until one has; a read that stops
-    /// short of the end leaves it as it was.
-    #[serde(default)]
+    /// left it (`session_names`), unread until one has since this core
+    /// started, so it is never saved; a read that stops short of the end
+    /// leaves it as it was.
+    #[serde(skip)]
     pub(crate) custom_title_read: crate::session_names::Settled,
     /// The last request that counts as the operator's.
     #[serde(default)]

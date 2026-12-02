@@ -1450,6 +1450,10 @@ impl LabelWorker {
                         .unwrap_or_default();
                 }
                 if let Some(old) = &pane.metadata {
+                    // Before a complete read, the saved title stands.
+                    if record.facts.custom_title_read == crate::session_names::Settled::Unread {
+                        metadata.manual_title.clone_from(&old.manual_title);
+                    }
                     for pr in &old.created_prs {
                         if !metadata
                             .created_prs
