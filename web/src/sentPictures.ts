@@ -32,8 +32,12 @@ type Read =
   | { state: "gone" };
 /** Each read by machine and name, oldest first; a picture that is gone stays gone, so it is never asked again. */
 const reads = new Map<string, Read>();
-/** How many drawn rows show each picture now; one shown is never let go of. */
+/**
+ * How many drawn rows show each picture now; one shown is never let go of, save one only `later` callers show (a
+ * Hide Bot row's), which room for any other caller's read lets go of first.
+ */
 const held = new Map<string, number>();
+const heldLater = new Map<string, number>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -54,37 +58,49 @@ function pictureType(name: string): string | null {
 
 const keyOf = (device: string | null, name: string) => `${device ?? ""}\n${name}`;
 
-/** Lets go of the pictures read longest ago that no row shows until the room asked for is free; false when it is not. */
-function makeRoom(count: number, bytes: number): boolean {
+/**
+ * Lets go of the pictures read longest ago that no row shows until the room asked for is free, and, for a read that
+ * is not `later`, then of those only `later` rows show; false when it is not.
+ */
+function makeRoom(count: number, bytes: number, later: boolean): boolean {
   let kept = 0;
   for (const read of reads.values()) if (read.state === "drawn") kept += read.bytes;
-  for (const [key, read] of reads) {
-    if (reads.size + count <= KEPT_PICTURES && kept + bytes <= KEPT_PICTURE_BYTES) break;
-    if (held.has(key) || read.state === "reading") continue;
-    if (read.state === "drawn") {
-      URL.revokeObjectURL(read.url);
-      kept -= read.bytes;
+  const fits = () => reads.size + count <= KEPT_PICTURES && kept + bytes <= KEPT_PICTURE_BYTES;
+  for (const lightly of later ? [false] : [false, true]) {
+    for (const [key, read] of reads) {
+      if (fits()) return true;
+      if (held.has(key) || (!lightly && heldLater.has(key)) || read.state === "reading") continue;
+      if (read.state === "drawn") {
+        URL.revokeObjectURL(read.url);
+        kept -= read.bytes;
+      }
+      reads.delete(key);
     }
-    reads.delete(key);
   }
-  return reads.size + count <= KEPT_PICTURES && kept + bytes <= KEPT_PICTURE_BYTES;
+  return fits();
 }
 
-type Job = { key: string; name: string; device: string | null; type: string; reading: Read };
-/** One read at a time: a hided client holds two device reads and a view four, and a newer read ends an older one. */
+type Job = { key: string; name: string; device: string | null; type: string; reading: Read; later: boolean };
+/**
+ * One read at a time: a hided client holds two device reads and a view four, and a newer read ends an older one. A
+ * `later` read (a Hide Bot row's) waits behind every other, so a conversation's pictures come first.
+ */
 const waiting: Job[] = [];
 let running = false;
 
 /** Asks for one sent picture, once per machine and name, again after a failure that may pass, and never past the bound. */
-function readBack(name: string, device: string | null): void {
+function readBack(name: string, device: string | null, later: boolean): void {
   const type = pictureType(name);
   const key = keyOf(device, name);
   const known = reads.get(key);
   if (!type || (known && (known.state !== "waiting" || Date.now() < known.until))) return;
-  if (!known && !makeRoom(1, 0)) return;
+  if (!known && !makeRoom(1, 0, later)) return;
   const reading: Read = { state: "reading", tries: known?.state === "waiting" ? known.tries : 0 };
   reads.set(key, reading);
-  waiting.push({ key, name, device, type, reading });
+  const job = { key, name, device, type, reading, later };
+  const behind = later ? -1 : waiting.findIndex((one) => one.later);
+  if (behind < 0) waiting.push(job);
+  else waiting.splice(behind, 0, job);
   next();
 }
 
@@ -119,39 +135,47 @@ function failed({ reading }: Job, reason: string): Read {
 }
 
 /** Keeps what a read answered, past the bound only while rows show it. */
-function settle({ key, reading }: Job, read: Read): void {
+function settle({ key, reading, later }: Job, read: Read): void {
   if (reads.get(key) !== reading) {
     if (read.state === "drawn") URL.revokeObjectURL(read.url);
     return;
   }
   reads.delete(key);
-  if (read.state === "drawn" && !makeRoom(1, read.bytes) && !held.has(key)) URL.revokeObjectURL(read.url);
+  if (read.state === "drawn" && !makeRoom(1, read.bytes, later) && !held.has(key) && !heldLater.has(key)) URL.revokeObjectURL(read.url);
   else reads.set(key, read);
   changed();
 }
 
-function hold(key: string): () => void {
-  held.set(key, (held.get(key) ?? 0) + 1);
+function hold(key: string, later: boolean): () => void {
+  const by = later ? heldLater : held;
+  by.set(key, (by.get(key) ?? 0) + 1);
   return () => {
-    const count = (held.get(key) ?? 1) - 1;
-    if (count > 0) held.set(key, count);
-    else held.delete(key);
+    const count = (by.get(key) ?? 1) - 1;
+    if (count > 0) by.set(key, count);
+    else by.delete(key);
   };
 }
 
 /**
- * A message's sent files with a picture for each one this window holds no thumbnail of, read back from `device`
- * (this machine when null) by the name Hide gave it; a file it cannot read, gone past its folder's bounds, stays
- * its name.
+ * How a caller asks for its pictures: `read` false asks for and holds none (a Hide Bot row off screen), and `later`
+ * puts its reads behind every other caller's (a Hide Bot row's, behind the open conversation's).
  */
-export function useSentPictures(files: readonly SentAttachment[], device: string | null): readonly SentAttachment[] {
+export type PictureReads = { read?: boolean; later?: boolean };
+
+/**
+ * A message's sent files with a picture for each one this window holds no thumbnail of, read back from `device`
+ * (this machine when null) by the name Hide gave it; a file it cannot read, gone past its folder's bounds, or not
+ * read past the bound, stays its name.
+ */
+export function useSentPictures(files: readonly SentAttachment[], device: string | null, { read = true, later = false }: PictureReads = {}): readonly SentAttachment[] {
   const seen = useSyncExternalStore(subscribe, () => version);
   useEffect(() => {
+    if (!read) return;
     const wanted = files.flatMap((file) => (!file.preview && file.stored && pictureType(file.stored) ? [file.stored] : []));
-    const releases = wanted.map((name) => hold(keyOf(device, name)));
-    for (const name of wanted) readBack(name, device);
+    const releases = wanted.map((name) => hold(keyOf(device, name), later));
+    for (const name of wanted) readBack(name, device, later);
     return () => { for (const release of releases) release(); };
-  }, [files, device, seen]);
+  }, [files, device, seen, read, later]);
   return useMemo(() => {
     void seen;
     return files.map((file) => {
@@ -166,6 +190,7 @@ export function forgetSentPictures(): void {
   for (const read of reads.values()) if (read.state === "drawn") URL.revokeObjectURL(read.url);
   reads.clear();
   held.clear();
+  heldLater.clear();
   waiting.length = 0;
   running = false;
   changed();

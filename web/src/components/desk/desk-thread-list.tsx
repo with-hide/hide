@@ -27,16 +27,18 @@ import { SentFiles } from "./desk-chat";
  * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
  * else the session its reply started, else the letter it handed.
  */
-function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
+function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>, t: ReturnType<typeof useInterfaceTranslation>["t"]): { text: string; summary: boolean } | null {
   const preview = row.preview;
   if (!preview) return null;
   switch (preview.kind) {
     case "text":
-      return row.summary ?? (markdownPlainText(preview.text) || preview.text);
-    case "job":
-      return jobs[preview.job_id]?.title ?? null;
+      return row.summary !== null ? { text: row.summary, summary: true } : { text: markdownPlainText(preview.text) || preview.text, summary: false };
+    case "job": {
+      const title = jobs[preview.job_id]?.title;
+      return title ? { text: title, summary: false } : null;
+    }
     case "handed":
-      return t("desk.list.handed", { name: preview.name, line: preview.line });
+      return { text: t("desk.list.handed", { name: preview.name, line: preview.line }), summary: false };
   }
 }
 
@@ -47,11 +49,13 @@ export function ThreadClock({ at, className }: { at: number; className?: string 
 }
 
 /** A thread's state as its footer says it (D-11, B8): its mark and word, in its colour. */
-export function ThreadStateWord({ row, className }: { row: Pick<DeskThreadRow, "state" | "wait">; className?: string }) {
+export function ThreadStateWord({ row, className }: { row: Pick<DeskThreadRow, "state" | "wait" | "calling">; className?: string }) {
   const { t } = useInterfaceTranslation();
   const look = THREAD_STATE[row.state];
+  // A question whose ask has left Needs You (read, and not one that stays until answered) keeps its hue a step dimmer (D-30).
+  const dim = row.state === "asking" && !row.calling;
   return (
-    <span className={cn("inline-flex items-center gap-xs", look.tone, className)} data-desk-thread-state={row.state}>
+    <span className={cn("inline-flex items-center gap-xs", look.tone, dim && "opacity-(--opacity-read-status)", className)} data-desk-thread-state={row.state} data-desk-thread-calling={row.state === "asking" ? String(row.calling) : undefined}>
       <StatusMark mark={look.mark} read={row.state === "done" || row.state === "waiting"} />
       {threadStateWord(row.state, row.wait, t)}
     </span>
@@ -67,8 +71,9 @@ function countsText(row: Pick<DeskThreadRow, "replies" | "sessions">, t: ReturnT
 /**
  * One post (Doop ThreadRoot, mockup U1): a press opens its thread at the right; `selected` is the thread open there
  * (the hover fill and the primary edge). A thread with a reply no window read has a dot at its left edge, the
- * warning's for a question, with its words and summary bold, and a question's row a faint warning fill; reading its
- * replies takes all three away, and only a done thread with nothing unread dims (D-30, B8, B10). A post still waiting
+ * warning's for a question, with its words bold, and a question's row a faint warning fill; reading its replies takes
+ * all three away. The reply line stays a step dimmer than the words, read or not; a question whose ask has left Needs
+ * You draws its `물음` a step dimmer, and only a done thread with nothing unread dims (D-30, B8, B10). A post still waiting
  * for a seat carries `취소`, which takes it back into the box (B24).
  */
 export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; cancelFailed?: boolean; onOpen: () => void; onCancel?: () => void }) {
@@ -85,7 +90,7 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
       data-desk-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}
     >
       <RowOverlayButton aria-label={row.title} hover={false} aria-current={selected ? "true" : undefined} onClick={onOpen} data-desk-thread-open={row.number} />
-      {row.unread ? <span aria-hidden="true" className={cn("pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 rounded-full", asking ? "bg-warning" : "bg-foreground")} data-desk-thread-dot={asking ? "asking" : "unread"} /> : null}
+      {row.unread ? <StatusMark mark="unread" asks={asking} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-md -translate-x-1/2 -translate-y-1/2" data-desk-thread-dot={asking ? "asking" : "unread"} /> : null}
       <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground">{t("desk.list.me")}</span>
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">
@@ -94,14 +99,14 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
         </div>
         {row.text ? <p className={cn("mt-xxs min-w-0 truncate text-subhead text-foreground", row.unread && "font-semibold")} data-desk-thread-text="true">{row.text}</p> : null}
         {shownFiles > 0 ? (
-          <div className="pointer-events-auto mt-xs self-start" data-desk-thread-files={row.files}>
-            <SentFiles attachments={row.attachments} small more={row.files - shownFiles} />
+          <div className="mt-xs self-start [&_button]:pointer-events-auto" data-desk-thread-files={row.files}>
+            <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
         {preview ? (
-          <p className={cn("mt-xs flex min-w-0 items-center gap-sm text-body", row.unread ? "font-semibold text-foreground" : "text-subtle-foreground")} data-desk-thread-preview={row.summary !== null && row.preview?.kind === "text" ? "summary" : "line"}>
+          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>
             {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex shrink-0"><AgentMark kind={row.agent} className="size-(--size-tree-mark)" /></span> : <HideBotFace className="size-(--size-tree-mark)" />}
-            <span className="min-w-0 truncate">{preview}</span>
+            <span className="min-w-0 truncate">{preview.text}</span>
           </p>
         ) : null}
         {row.state !== "done" || counts || cancelFailed ? (

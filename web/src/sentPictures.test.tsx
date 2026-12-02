@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SentAttachment } from "./deskComposer";
 import { clearPending, configureFileBytes, receiveBytes, receiveBytesError, receiveBytesRefusal } from "./fileBytes";
-import { forgetSentPictures, KEPT_PICTURES, useSentPictures } from "./sentPictures";
+import { forgetSentPictures, KEPT_PICTURES, type PictureReads, useSentPictures } from "./sentPictures";
 
 let reads: Record<string, unknown>[];
 let roots: Root[];
@@ -34,17 +34,17 @@ afterEach(async () => {
 
 const sent = (index: number): SentAttachment => ({ name: `shot ${index}.png`, size: null, preview: null, stored: `0f8fad5b-d9cb-469f-a165-70867728950e-${index}-shot.png` });
 
-function Pictures({ files, device }: { files: readonly SentAttachment[]; device: string | null }) {
-  const drawn = useSentPictures(files, device);
+function Pictures({ files, device, options }: { files: readonly SentAttachment[]; device: string | null; options?: PictureReads }) {
+  const drawn = useSentPictures(files, device, options);
   return <ul>{drawn.map((file) => <li key={file.stored ?? file.name} data-picture={file.preview ?? ""} />)}</ul>;
 }
 
-/** Draws `files` as one message's row and answers what its pictures show now. */
-async function draw(files: readonly SentAttachment[], device: string | null = null) {
+/** Draws `files` as one message's row (a Hide Bot row's with `options`) and answers what its pictures show now. */
+async function draw(files: readonly SentAttachment[], device: string | null = null, options?: PictureReads) {
   const container = document.createElement("div");
   const root = createRoot(container);
   roots.push(root);
-  await act(async () => root.render(<Pictures files={files} device={device} />));
+  await act(async () => root.render(<Pictures files={files} device={device} options={options} />));
   return { shown: () => Array.from(container.querySelectorAll("li"), (item) => item.getAttribute("data-picture")), root };
 }
 
@@ -112,4 +112,26 @@ it("never lets go of a picture a row shows, and makes room only from the ones no
   expect(revoked).toEqual(["blob:1"]);
   await answer(reads.at(-1)!);
   expect(later.shown()).toEqual([`blob:${KEPT_PICTURES + 1}`]);
+});
+
+it("reads a Hide Bot row's pictures only while it is on screen, and behind the open conversation's", async () => {
+  const off = await draw([sent(0)], null, { read: false, later: true });
+  expect(reads).toEqual([]);
+  expect(off.shown()).toEqual([""]);
+  await draw([sent(1), sent(2)], null, { later: true });
+  await draw([sent(3)]);
+  await answer(reads[0]!);
+  expect(reads.map((read) => read.path)).toEqual([sent(1).stored, sent(3).stored]);
+});
+
+it("lets go of the pictures Hide Bot rows show so the open conversation's are still drawn at the bound", async () => {
+  const rows = await draw(Array.from({ length: KEPT_PICTURES }, (_, index) => sent(index)), null, { later: true });
+  for (let index = 0; index < KEPT_PICTURES; index += 1) await answer(reads[index]!);
+  const conversation = await draw([sent(KEPT_PICTURES)]);
+  expect(revoked).toEqual(["blob:1"]);
+  await answer(reads.at(-1)!);
+  expect(conversation.shown()).toEqual([`blob:${KEPT_PICTURES + 1}`]);
+  // The row's picture let go of stays its name: with every kept picture shown, a row's read makes no room.
+  expect(rows.shown()[0]).toBe("");
+  expect(reads).toHaveLength(KEPT_PICTURES + 1);
 });

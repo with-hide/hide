@@ -1,6 +1,6 @@
 # Hide Bot's threads
 
-- Code: `web/src/deskThreads.ts`, `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx` (`SentFiles`), `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `web/src/settings/ExternalToolsTab.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/thread_store.rs`
+- Code: `web/src/deskThreads.ts`, `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/sentPictures.ts`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `web/src/settings/ExternalToolsTab.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/thread_store.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## The name and the face
@@ -25,11 +25,14 @@ The room's head is Hide Bot's face and name, the agent a new post goes to (`새 
 Each press of a count opens the next of its threads at the right, oldest first and the oldest again after the newest (`nextThread`).
 The center is the list of posts in the order they were posted, oldest at the top, under a caption for each day (`오늘` for today); a post never moves when its thread works.
 A row is who wrote it and when, the post's words on one line, the files the post carried, Hide Bot's last reply on one line after the mark of the agent that wrote it, and a footer of the thread's state and its counts.
-The files are the conversation's sent-file tiles at the composer tray's size, a picture as its thumbnail and any other file as its name, the first three and `+n` past them; a picture this window holds no thumbnail of is read back from the core's machine, where Hide Bot keeps the files, and a press opens it large as in the conversation.
+The files are the conversation's sent-file tiles at the composer tray's size, a picture as its thumbnail and any other file as its name, the first three and `+n` past them; a picture this window holds no thumbnail of is read back from the core's machine, where Hide Bot keeps the files, only while its row is on screen and behind the open conversation's pictures, and a press opens it large as in the conversation.
+At the bound of pictures kept a row's pictures are let go of before the conversation's, so a row that loses one, or reads none, shows that file as its name.
 The reply line is Hide AI's one line about that reply, the same read that decides whether it asks (`desk_threads.rows[].summary`), so it costs no second call; before the read lands, with Hide AI off or failing, it is the reply's first line without Markdown marks, and a reply that started a session or handed a letter names that session or its receiver.
 The footer is the state in its colour, none for `끝남`, then `답글 n · 세션 n` in muted words with a zero count left out.
 The state is the core's, one of `물음`, `생각 중`, `대기 중 · n번째`, `멈춤`, `작업 중` and `끝남`; only `끝남` with nothing unread dims its row.
-A thread with a reply no window has read has a dot at the row's left edge, in the warning colour for a thread that asks and in the unread mark's colour otherwise, and its words and reply line bold; an unread thread that asks also has a faint warning fill.
+`물음` is drawn full while the thread's ask stands in 내 차례 (`desk_threads.rows[].calling`: a card that waits, a session it started asking from there, a native question or an approval until answered, or a question Hide AI read that the operator has not read) and a step dimmer, in the same warning hue, once it has left.
+A thread with a reply no window has read has a dot at the row's left edge, in the warning colour for a thread that asks and in the unread mark's colour otherwise, and its words bold; an unread thread that asks also has a faint warning fill.
+The reply line stays a step dimmer than the words, read or not.
 Reading its replies tab takes the dot, the bold and the fill away in every window, the moment its 내 차례 line leaves; `물음` stays until the thread's next turn, which keeps the last reply's line on the row while it runs.
 A post waiting for a seat carries `취소`, which takes the post back into the center box with its files.
 While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`).

@@ -3889,6 +3889,8 @@ export type DeskThreadRow = {
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
   unread: boolean;
+  /** While `asking`, its ask stands in Needs You now; its `물음` is full while this holds, dimmed after (D-30). */
+  calling: boolean;
   blocked: DeskThreadBlocked | null;
   rev: number;
 };

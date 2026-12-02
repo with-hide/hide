@@ -32,6 +32,7 @@ import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { useSentPictures } from "../../sentPictures";
+import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
@@ -77,14 +78,18 @@ export const GoneThreads = createContext<ReadonlySet<number>>(new Set());
 /**
  * Files the operator sent with a Hide Bot message or post (B41, D-31), each a picture or its name: a picture this
  * window holds no thumbnail of is read back from the core's machine, where Hide Bot keeps them, whichever window
- * draws it, and opens large under the nearest `PicturePreview`. `small` and `more` are `SentAttachments`'.
+ * draws it, and opens large under the nearest `PicturePreview`. `small` and `more` are `SentAttachments`'. A `row`
+ * (the center list's) reads its pictures only while it is on screen and behind the open conversation's, so the
+ * pictures kept are the ones in view (`sentPictures.ts`, `KEPT_PICTURES`); one not read stays its name.
  */
-export function SentFiles({ attachments, small, more }: { attachments: readonly DeskAttachment[]; small?: boolean; more?: number }) {
+export function SentFiles({ attachments, small, more, row = false }: { attachments: readonly DeskAttachment[]; small?: boolean; more?: number; row?: boolean }) {
+  const [place, onScreen] = useOnScreen<HTMLDivElement>();
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
-  const files = useSentPictures(sent, null);
+  const files = useSentPictures(sent, null, row ? { read: onScreen, later: true } : undefined);
   const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
   const openPicture = useOpenPicture();
-  return <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />;
+  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />;
+  return row ? <div ref={place}>{list}</div> : list;
 }
 
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */

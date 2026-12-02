@@ -33,7 +33,11 @@ const FILLED_VIEW = "-1 -1 14 14";
 /** Whose the badge is when an automation's run left it: a repeating automation's (the repeat arrow) or a once one's (a clock). */
 export type AutomationBadge = "repeat" | "once";
 
-export function StatusMark({ mark, label, read = false, human = false, automation = null, className, ...rest }: { mark: RowMark | null; label?: string; read?: boolean; human?: boolean; automation?: AutomationBadge | null } & HTMLAttributes<HTMLSpanElement>) {
+/**
+ * `asks` draws the unread dot in the warning colour: a Hide Bot thread whose unread reply asks the operator (PRD
+ * hide-bot-threads D-30).
+ */
+export function StatusMark({ mark, label, read = false, human = false, automation = null, asks = false, className, ...rest }: { mark: RowMark | null; label?: string; read?: boolean; human?: boolean; automation?: AutomationBadge | null; asks?: boolean } & HTMLAttributes<HTMLSpanElement>) {
   const glyph = automation && !human && (mark === "turn" || mark === "look") ? automation : null;
   const shape = (
     <span
@@ -90,7 +94,7 @@ export function StatusMark({ mark, label, read = false, human = false, automatio
           <path d="M10.05 6A4.05 4.05 0 1 1 6 1.95" fill="none" strokeWidth="1.9" className="stroke-agent-working" {...(mark === "waiting" ? { pathLength: 19, strokeDasharray: "2.2 2" } : {})} />
         </svg>
       ) : mark === "done" || mark === "unread" ? (
-        <span className={cn("size-(--size-status-mark) rounded-full", mark === "done" ? "bg-success" : "bg-foreground")} />
+        <span className={cn("size-(--size-status-mark) rounded-full", mark === "done" ? "bg-success" : asks ? "bg-warning" : "bg-foreground")} />
       ) : mark === "quiet" ? (
         <svg viewBox="0 0 12 12" className="size-full">
           <circle cx="6" cy="6" r="3.4" fill="none" strokeWidth="1.3" className="stroke-muted-foreground opacity-(--opacity-read-status)" />
