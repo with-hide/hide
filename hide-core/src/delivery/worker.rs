@@ -1688,8 +1688,16 @@ fn current(
                 if actor.code_owned() {
                     // Only the core's code-owned callers
                     // hold this authority; neither has a pane to
-                    // re-check.
-                    if !guard.code_owned_authority_current(&authority.caller, actor) {
+                    // re-check. A Hide Bot thread that left still ends
+                    // its own registration, and nothing else.
+                    if !guard.code_owned_authority_current(&authority.caller, actor)
+                        && !guard.desk_left_thread_ends_itself(
+                            &authority.caller,
+                            actor,
+                            mutation,
+                            candidate,
+                        )
+                    {
                         return Err("caller_identity_changed".into());
                     }
                     // What another core's agent changes is judged again

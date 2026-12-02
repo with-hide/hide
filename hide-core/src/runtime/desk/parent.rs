@@ -361,41 +361,8 @@ impl Runtime {
     /// line is known, so a thread is never taken for gone before its index
     /// is read.
     fn desk_end_left_threads(&self, ledger: &crate::delivery::ledger::Ledger) {
-        for (number, id) in self.desk_threads_left(ledger) {
-            let ending = std::sync::Arc::clone(&self.desk.parent.ending);
-            if !ending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(number)
-            {
-                continue;
-            }
-            let let_go = move |ending: &std::sync::Mutex<BTreeSet<u64>>| {
-                ending
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove(&number);
-            };
-            let Ok((client, authority, actor)) =
-                self.hide_delivery(&format!("{}:{number}", crate::delivery::HIDE_THREAD_ROLE))
-            else {
-                let_go(&ending);
-                continue;
-            };
-            let prepared = crate::delivery::worker::Prepared::new(
-                client,
-                authority,
-                actor,
-                None,
-                Command::Agents {
-                    command: crate::coordination::Command::End {
-                        id,
-                        actor: None,
-                        keep_pane: true,
-                    },
-                },
-            );
-            let held = std::sync::Arc::clone(&ending);
+        for (number, prepared) in self.desk_left_thread_ends(ledger) {
+            let held = std::sync::Arc::clone(&self.desk.parent.ending);
             let started = std::thread::Builder::new()
                 .name("hide-core-desk-thread-end".into())
                 .spawn(move || {
@@ -407,13 +374,88 @@ impl Runtime {
                             "error": error,
                         }));
                     }
-                    let_go(&held);
+                    let_go(&held, number);
                 })
                 .is_ok();
             if !started {
-                let_go(&ending);
+                let_go(&self.desk.parent.ending, number);
             }
         }
+    }
+
+    /// The end of each left thread's registration not already being ended,
+    /// as that thread's own identity, which may end its own registration
+    /// and nothing else once no line holds it
+    /// ([`Runtime::desk_left_thread_ends_itself`]); each is marked ending
+    /// until its run lets it go.
+    fn desk_left_thread_ends(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+    ) -> Vec<(u64, crate::delivery::worker::Prepared)> {
+        let mut ends = Vec::new();
+        for (number, id) in self.desk_threads_left(ledger) {
+            if !self
+                .desk
+                .parent
+                .ending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(number)
+            {
+                continue;
+            }
+            let Ok((client, authority, actor)) =
+                self.hide_delivery(&format!("{}:{number}", crate::delivery::HIDE_THREAD_ROLE))
+            else {
+                let_go(&self.desk.parent.ending, number);
+                continue;
+            };
+            ends.push((
+                number,
+                crate::delivery::worker::Prepared::new(
+                    client,
+                    authority,
+                    actor,
+                    None,
+                    Command::Agents {
+                        command: crate::coordination::Command::End {
+                            id,
+                            actor: None,
+                            keep_pane: true,
+                        },
+                    },
+                ),
+            ));
+        }
+        ends
+    }
+
+    /// Whether `mutation` is a Hide Bot thread that left ending its own
+    /// registration (review O3): the one change its identity still makes
+    /// once no line holds it, so the room can drop the registration, while
+    /// its spawns, letters and every other change stay refused
+    /// (`code_owned_authority_current`).
+    pub(crate) fn desk_left_thread_ends_itself(
+        &self,
+        caller: &str,
+        actor: &Actor,
+        mutation: &crate::coordination::Mutation,
+        ledger: &crate::delivery::ledger::Ledger,
+    ) -> bool {
+        let Some(thread) = actor.desk_thread_number() else {
+            return false;
+        };
+        caller == actor.pane_id
+            && *actor == Actor::desk_thread(thread, self.node.as_str())
+            && self.desk_installed()
+            && self.desk.threads.known()
+            && !self.desk_thread_exists(thread)
+            && matches!(
+                mutation,
+                crate::coordination::Mutation::End { id, actor: None }
+                    if crate::coordination::resolve_actor(ledger, id)
+                        .is_some_and(|own| own.same_identity(actor))
+            )
     }
 
     /// The live registrations, by thread and id, of this machine's Hide Bot
@@ -874,6 +916,15 @@ pub(super) enum SessionCallOf {
 
 /// Whether the row's own agent shows a prompt that waits for an answer:
 /// a question, an approval or a block of its own, not one raised to it.
+/// Thread `number`'s end is no longer under way, so the next install may
+/// try it again.
+fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
+    ending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&number);
+}
+
 fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
@@ -1986,42 +2037,86 @@ pub(super) mod tests {
         assert!(bot.send_refused(CHILD_PANE));
     }
 
-    /// Claude review round 1, O3: the registration of a thread that left is
-    /// the one the core ends, read from the ledger at each install, so an
-    /// end that failed is tried again at the next; a thread with a line is
-    /// never ended, nor any before the threads' index is read.
+    /// Review rounds 1 and 2, O3: the registration of a thread that left
+    /// is ended through the delivery worker's own checks, as that thread's
+    /// identity, read from the ledger at each install; that identity ends
+    /// nothing else, and a thread with a line is never taken for gone.
     #[test]
     fn the_registration_of_a_thread_that_left_is_ended_from_the_ledger() {
+        use std::time::Duration;
         let root = tempfile::tempdir().unwrap();
-        let mut ledger = Ledger::default();
         let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
-        assert!(super::super::tests::say(
-            &mut runtime,
-            json!({"text": "fix it"})
-        ));
-        let node = runtime.node.as_str().to_owned();
-        let id = register(&mut ledger, &Actor::desk_thread(1, &node));
-        assert!(
-            runtime.desk_threads_left(&ledger).is_empty(),
-            "its line holds it"
-        );
+        assert!(say(&mut runtime, json!({"text": "fix it"})));
+        assert!(send(&mut runtime, None, json!({"text": "and this"})));
+        assert!(runtime.desk_thread_exists(2));
+        let shared = Arc::new(std::sync::Mutex::new(runtime));
+        let (worker, client) = crate::delivery::worker::Worker::store(
+            Arc::downgrade(&shared),
+            crate::handle::ChangeNotifier::noop(),
+            root.path().join("delivery.json"),
+        )
+        .unwrap();
+        shared.lock().unwrap().install_delivery_client(client);
+        let identity = |thread: u64| {
+            shared
+                .lock()
+                .unwrap()
+                .hide_delivery(&format!("{}:{thread}", crate::delivery::HIDE_THREAD_ROLE))
+                .unwrap()
+        };
+        let registered = |thread: u64| {
+            let (client, authority, actor) = identity(thread);
+            crate::coordination::executor::register_code_owned(&client, &authority, &actor)
+                .unwrap()
+        };
+        let (one, two) = (registered(1), registered(2));
+        let ledger = || (*shared.lock().unwrap().delivery_state().unwrap()).clone();
+        let live = |id: &str| {
+            ledger()
+                .agents
+                .iter()
+                .any(|agent| agent.id == id && !agent.ended)
+        };
+        let ends = || {
+            let ledger = ledger();
+            shared.lock().unwrap().desk_left_thread_ends(&ledger)
+        };
+        assert!(ends().is_empty(), "every line holds its thread");
 
-        runtime.desk.threads.remove(1);
-        let left = runtime.desk_threads_left(&ledger);
-        assert_eq!(left, vec![(1, id.clone())]);
+        shared.lock().unwrap().desk.threads.remove(1);
+        let ending = ends();
         assert_eq!(
-            runtime.desk_threads_left(&ledger),
-            left,
-            "still live after an end that failed, so the next install ends it"
+            ending.iter().map(|(number, _)| *number).collect::<Vec<_>>(),
+            vec![1]
         );
-        let mut ended = ledger.clone();
-        ended.agents[0].ended = true;
-        assert!(runtime.desk_threads_left(&ended).is_empty());
+        assert!(ends().is_empty(), "one end of a thread at a time");
+        for (number, prepared) in ending {
+            prepared.run(Duration::from_secs(5)).unwrap();
+            let_go(&shared.lock().unwrap().desk.parent.ending, number);
+        }
+        assert!(!live(&one), "the left thread's registration is ended");
+        assert!(live(&two), "thread 2 keeps its line and its registration");
+        assert!(ends().is_empty(), "nothing is left to end");
 
-        let (unknown, _) = super::super::tests::runtime(root.path());
-        assert!(
-            unknown.desk_threads_left(&ledger).is_empty(),
-            "no thread is taken for gone before the index is read"
+        let (client, authority, actor) = identity(1);
+        let other = crate::delivery::worker::Prepared::new(
+            client,
+            authority,
+            actor,
+            None,
+            Command::Agents {
+                command: crate::coordination::Command::End {
+                    id: two.clone(),
+                    actor: None,
+                    keep_pane: true,
+                },
+            },
         );
+        assert!(
+            other.run(Duration::from_secs(5)).is_err(),
+            "a left thread ends its own registration and nothing else"
+        );
+        assert!(live(&two));
+        drop(worker);
     }
 }
