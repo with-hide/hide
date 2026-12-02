@@ -77,13 +77,22 @@ describe("the rows of a device reached over SSH or WSL alone", () => {
   });
 });
 
-describe("the sidebar's Add project row (B51)", () => {
-  const withAdd = (chord: string | null) =>
-    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: "⌘K", onSearch: () => undefined, addProject: { chord, onOpen: () => undefined } })));
+describe("the sidebar's top line: New agent and Search, half each (operator decision 2026-12-02)", () => {
+  const line = (compact: boolean, start = true) =>
+    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: "⌘K", onSearch: () => undefined, compact, ...(start ? { start: { chord: "⌘N", onOpen: () => undefined } } : {}) })));
 
-  it("is one row with the word and its chord, drawn only where the host can pick a folder", () => {
-    expect(texts(withAdd("⇧⌘N"), "data-sidebar-new-workspace")).toEqual(["Add project⇧⌘N"]);
-    expect(header()).not.toContain("data-sidebar-new-workspace");
+  it("puts New agent with its chord before Search, and no Add project row", () => {
+    const html = line(false);
+    expect(texts(html, "data-sidebar-start-agent")).toEqual(["New agent⌘N"]);
+    expect(texts(html, "data-sidebar-search")).toEqual(["Search⌘K"]);
+    expect(html.indexOf("data-sidebar-start-agent")).toBeLessThan(html.indexOf("data-sidebar-search"));
+    expect(html).not.toContain("data-sidebar-new-workspace");
+  });
+
+  it("gives Search the whole line where no agent can be started", () => {
+    const html = line(true, false);
+    expect(html).not.toContain("data-sidebar-start-agent");
+    expect(texts(html, "data-sidebar-search")).toEqual(["Search⌘K"]);
   });
 });
 
