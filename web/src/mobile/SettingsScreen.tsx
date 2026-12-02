@@ -1,4 +1,4 @@
-// The phone's Settings tab: the fourth place of the bottom bar. In this order: the computers this phone is connected to
+// The phone's Settings tab: the last place of the bottom bar. In this order: the computers this phone is connected to
 // (switch, connect another, remove after a confirmation), notifications, language and appearance as one-line values that
 // open a sheet to choose from, the privacy policy and support, and the versions. The same screen in a browser, in the
 // iOS and Android apps and in the demo; only platform permission and recovery differ, the Android app has no
