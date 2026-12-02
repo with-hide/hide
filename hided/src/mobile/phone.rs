@@ -1290,6 +1290,14 @@ async fn handle(
         "open" => {
             let Some(key) = key_of(message).filter(|key| projection.find(key).is_some()) else {
                 refusal_logged("scope.refused", Some(phone_id), "not_an_agent");
+                // The agent left the list but the Views its pane opened may
+                // still be open: the phone is told them once, so its 볼 것
+                // list and a read of one agree (`look_scope`).
+                if let Some(key) = key_of(message)
+                    && let Some(frame) = looks_step(mobile, &key, &mut None).await
+                {
+                    let _ = frames.send(frame).await;
+                }
                 return Some(
                     json!({"type": "rows", "device_id": message.get("device_id"), "pane_id": message.get("pane_id"), "state": "gone"}),
                 );
@@ -1372,7 +1380,7 @@ async fn handle(
             mobile.set_viewing(connection, None);
             None
         }
-        "look_open" => look_open(mobile, phone_id, message, open, frames, projection).await,
+        "look_open" => look_open(mobile, phone_id, message, open, frames).await,
         "look_ack" => {
             match (
                 message.get("request_id").and_then(Value::as_str),
@@ -1384,7 +1392,7 @@ async fn handle(
             None
         }
         "look_seen" => {
-            look_seen(mobile, phone_id, message, projection).await;
+            look_seen(mobile, phone_id, message).await;
             None
         }
         "wake_agent" => Some(wake_agent(mobile, phone_id, message, projection).await),
@@ -1621,12 +1629,17 @@ struct LookRefusal {
 }
 
 /// The first checks of a `look_open` or `look_seen`, which need nothing from
-/// the core (PRD mobile-companion-ui D-16): the request carries no field
-/// beyond the ids, and the agent is one the phone's list holds.
-fn look_scope<'a>(
-    message: &'a Value,
-    projection: &Projection,
-) -> Result<(AgentKey, looks::Request<'a>), LookRefusal> {
+/// the core (PRD mobile-companion-ui D-16): the request names a pane and a
+/// View id and carries no field beyond them.
+///
+/// The pane need not be in the phone's agent list: an agent that ended, or
+/// one the list no longer holds, leaves its Views open on the desktop while
+/// its pane lives, and the phone may still read them (mission-123). What the
+/// phone may read is decided in `look_target`: a View the core lists now as
+/// opened by that pane's agent (`Core::agent_looks`), on a phone still let
+/// in. A View the pane never opened, a closed View and a pane that is gone
+/// (whose close took its Views) are each refused there.
+fn look_scope(message: &Value) -> Result<(AgentKey, looks::Request<'_>), LookRefusal> {
     let request = looks::request(message).map_err(|error| match error {
         looks::Malformed::Beyond(field) => LookRefusal {
             state: "refused",
@@ -1637,27 +1650,24 @@ fn look_scope<'a>(
             reason: "look_request".to_owned(),
         },
     })?;
-    let key = key_of(message)
-        .filter(|key| projection.find(key).is_some())
-        .ok_or_else(|| LookRefusal {
-            state: "gone",
-            reason: "not_an_agent".to_owned(),
-        })?;
+    let key = key_of(message).ok_or_else(|| LookRefusal {
+        state: "refused",
+        reason: "look_request".to_owned(),
+    })?;
     Ok((key, request))
 }
 
 /// The View a `look_open` or `look_seen` names, checked in the order that
-/// keeps the phone to the Views of an agent it can see: `look_scope`, the
-/// phone still let in, and the View among the Views the core lists that agent
-/// has open now. Every refusal is recorded as `scope.refused`; `Err` is the
-/// answer to send.
+/// keeps the phone to the Views an agent's pane opened: `look_scope`, the
+/// phone still let in, and the View among the Views the core lists that
+/// pane's agent has open now. Every refusal is recorded as `scope.refused`;
+/// `Err` is the answer to send.
 async fn look_target(
     mobile: &Arc<Mobile>,
     phone_id: &str,
     message: &Value,
-    projection: &Projection,
 ) -> Result<(String, hide_core::LookView), Value> {
-    let (key, request) = match look_scope(message, projection) {
+    let (key, request) = match look_scope(message) {
         Ok(scope) => scope,
         Err(refusal) => {
             refusal_logged("scope.refused", Some(phone_id), &refusal.reason);
@@ -1677,7 +1687,8 @@ async fn look_target(
     match looks::find(&looks, request.view_id) {
         Some(view) => Ok((request.request_id.to_owned(), view)),
         None => {
-            // Closed since the list was drawn, or never this agent's.
+            // Closed since the list was drawn, its pane closed with it, or
+            // never this pane's.
             refusal_logged("scope.refused", Some(phone_id), "view_not_open");
             Err(look_refused(message, "closed"))
         }
@@ -1691,9 +1702,8 @@ async fn look_open(
     message: &Value,
     open: &mut Open,
     frames: &mpsc::Sender<Value>,
-    projection: &Arc<Projection>,
 ) -> Option<Value> {
-    let (request_id, view) = match look_target(mobile, phone_id, message, projection).await {
+    let (request_id, view) = match look_target(mobile, phone_id, message).await {
         Ok(target) => target,
         Err(answer) => return Some(answer),
     };
@@ -1715,8 +1725,8 @@ async fn look_open(
 /// the desktop (B24). Repeating it changes nothing.
 /// The dispatch waits on the core's owner thread, so it runs on a blocking
 /// thread like every other dispatch here.
-async fn look_seen(mobile: &Arc<Mobile>, phone_id: &str, message: &Value, projection: &Projection) {
-    if let Ok((_, view)) = look_target(mobile, phone_id, message, projection).await {
+async fn look_seen(mobile: &Arc<Mobile>, phone_id: &str, message: &Value) {
+    if let Ok((_, view)) = look_target(mobile, phone_id, message).await {
         let mobile = Arc::clone(mobile);
         if let Err(error) = tokio::task::spawn_blocking(move || mobile.mark_seen(&view)).await {
             hide_core::diagnostic!(json!({
@@ -2887,8 +2897,7 @@ mod tests {
     }
 
     #[test]
-    fn a_look_request_names_an_agent_and_a_view_id_and_nothing_a_path_could_ride_in() {
-        let projection = sleeping_projection(None);
+    fn a_look_request_names_a_pane_and_a_view_id_and_nothing_a_path_could_ride_in() {
         let ask = |field: Option<&str>, pane: &str| {
             let mut message = json!({
                 "type": "look_open", "request_id": "r-1", "device_id": "test-node",
@@ -2899,8 +2908,8 @@ mod tests {
             }
             message
         };
-        let refused = |message: &Value| look_scope(message, &projection).err();
-        assert!(look_scope(&ask(None, "w1:p1"), &projection).is_ok());
+        let refused = |message: &Value| look_scope(message).err();
+        assert!(look_scope(&ask(None, "w1:p1")).is_ok());
         for field in ["path", "root", "checkout", "file"] {
             assert_eq!(
                 refused(&ask(Some(field), "w1:p1")),
@@ -2910,19 +2919,24 @@ mod tests {
                 })
             );
         }
-        // An agent the list does not hold is gone, whatever View it names.
-        assert_eq!(
-            refused(&ask(None, "w9:p9")),
-            Some(LookRefusal {
-                state: "gone",
-                reason: "not_an_agent".to_owned()
-            })
-        );
+        // A pane the agent list no longer holds passes the first checks: the
+        // core's list of what that pane opened decides the rest
+        // (`look_target`), so an ended agent's View still open is read.
+        assert!(look_scope(&ask(None, "w9:p9")).is_ok());
         let mut no_view = ask(None, "w1:p1");
         no_view.as_object_mut().unwrap().remove("view_id");
         assert_eq!(
             refused(&no_view).map(|refusal| refusal.reason),
             Some("look_request".to_owned())
+        );
+        let mut no_pane = ask(None, "w1:p1");
+        no_pane.as_object_mut().unwrap().remove("pane_id");
+        assert_eq!(
+            refused(&no_pane),
+            Some(LookRefusal {
+                state: "refused",
+                reason: "look_request".to_owned()
+            })
         );
     }
 

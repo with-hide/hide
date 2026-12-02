@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { AGENT_ENDED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
 const CREDENTIAL = "a".repeat(64);
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -131,6 +131,8 @@ describe("rowsProblem", () => {
   it("names a closed pane and a device that is not connected (B28)", () => {
     expect(rowsProblem("ok")).toBeNull();
     expect(noticeText(korean, rowsProblem("gone")!)).toBe("이 터미널은 더 이상 열려 있지 않아요.");
+    // Over the conversation, 볼 것 and a View the same gone agent is an agent that ended, never a terminal.
+    expect(noticeText(korean, AGENT_ENDED)).toBe("이 에이전트는 끝났어요. 답장은 보낼 수 없어요.");
     expect(noticeText(korean, rowsProblem("device_unreachable")!)).toBe("이 에이전트의 기기가 연결돼 있지 않아요.");
   });
 });

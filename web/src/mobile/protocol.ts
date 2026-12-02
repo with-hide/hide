@@ -856,6 +856,9 @@ export const REFUSAL_NOTICE: Record<Refusal, Notice> = {
 
 export const UNREACHABLE_NOTICE = REFUSAL_NOTICE.mobile_off;
 
+/** The detail's quiet line over the conversation, 볼 것 and a View once the agent left the list: it ended, and no reply goes (B28). */
+export const AGENT_ENDED: Notice = { key: "mobile.input.agentEnded" };
+
 /** The detail's line for a pane hided could not read (B28). */
 export function rowsProblem(state: RowsState): Notice | null {
   switch (state) {

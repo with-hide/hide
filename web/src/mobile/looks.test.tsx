@@ -228,7 +228,9 @@ it("says a View is not open any more, and a failed read starts over under a new 
   try {
     await press('[data-phone-look="v1"]');
     await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state: "closed" });
-    expect(container.querySelector('[data-phone-look-state="closed"]')!.textContent).toContain("isn't open anymore");
+    expect(container.querySelector('[data-phone-look-state="closed"]')!.textContent).toBe("This result was closed on the computer");
+    // Closed is closed: reading it again cannot open it.
+    expect(container.querySelector("[data-phone-look-retry]")).toBeNull();
     // Nothing was shown, so nothing is seen.
     expect(socket.sent.some((message) => message.type === "look_seen")).toBe(false);
 
@@ -246,6 +248,57 @@ it("says a View is not open any more, and a failed read starts over under a new 
     expect(retried.view_id).toBe("v3");
     expect(retried.request_id).not.toBe(first);
     expect(container.querySelector('[data-phone-look-state="loading"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("over 볼 것 and a View, an agent that left the list is said to have ended, quietly, its View still reads, and the terminal keeps its words", async () => {
+  const { container, serve, last, press, unmount } = await openLooks();
+  try {
+    // The agent ended: the list no longer holds it, while its Views stay open on the computer.
+    await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
+    const line = () => container.querySelector<HTMLElement>('[role="status"][data-phone-rows-state]');
+    expect(line()!.textContent).toBe("This agent has ended. Replies can't be sent.");
+    expect(line()!.dataset.phoneAgentEnded).toBe("true");
+    expect(line()!.className).toContain("text-muted-foreground");
+
+    await press('[data-phone-look="v1"]');
+    const request_id = last("look_open").request_id as string;
+    const text = "본문이에요.";
+    await serve({ type: "look_head", request_id, view_id: "v1", mode: "text", size: Buffer.byteLength(text), total: Buffer.byteLength(text), truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id, seq: 0, data: base64(text) });
+    await serve({ type: "look_end", request_id, view_id: "v1" });
+    expect(container.querySelector('[data-phone-look-state="text"]')!.textContent).toContain(text);
+    expect(line()!.textContent).toBe("This agent has ended. Replies can't be sent.");
+    expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(true);
+
+    // The terminal says what became of the terminal.
+    await press('[data-phone-back="looks"]');
+    // The tab's trigger takes the press on its mouse-down, as a finger's tap starts.
+    await act(async () => container.querySelector('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
+    expect(line()!.textContent).toBe("This pane is no longer open.");
+    expect(line()!.dataset.phoneAgentEnded).toBeUndefined();
+  } finally {
+    await unmount();
+  }
+});
+
+it("says a computer that turned a read away should be updated, with nothing to retry, for its refusal and an older one's gone agent", async () => {
+  const { container, serve, last, press, socket, unmount } = await openLooks();
+  try {
+    for (const state of ["refused", "gone"] as const) {
+      await press('[data-phone-look="v1"]');
+      await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state });
+      const body = container.querySelector('[data-phone-look-state="refused"]')!;
+      expect(body.querySelector('[role="status"]')!.textContent).toBe("This computer won't open it here");
+      expect(body.textContent).toContain("Update Hide on the computer to open it on the phone");
+      expect(container.querySelector("[data-phone-look-retry]")).toBeNull();
+      await press('[data-phone-back="looks"]');
+    }
+    // Nothing of it was drawn, so it stays unseen.
+    expect(socket.sent.some((message) => message.type === "look_seen")).toBe(false);
   } finally {
     await unmount();
   }

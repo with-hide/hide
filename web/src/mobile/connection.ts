@@ -545,7 +545,7 @@ function failLoadingLook(): void {
  */
 const SEEN: Record<LookContent["state"], boolean> = {
   loading: false, text: true, image: true, changes: true, shot: true, html: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
-  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, failed: false,
+  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false,
 };
 
 function seen(content: LookContent): boolean {

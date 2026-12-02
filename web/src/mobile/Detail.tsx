@@ -47,6 +47,7 @@ import {
   inputFailure,
   noticeText,
   rowsProblem,
+  AGENT_ENDED,
   type Conversation,
   type ConversationMessage,
   type PhoneAsk,
@@ -116,8 +117,12 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const gone = rows?.state === "gone" || (groups !== null && !agent);
   // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place and nothing can be sent.
   const sleep = agent?.sleep ?? null;
-  const rowsNote = tab !== "looks" && !showsConversation && rows ? rowsProblem(rows.state) : null;
-  const note = rowsNote ?? (gone && (showsConversation || !rows || tab === "looks") ? rowsProblem("gone") : null);
+  // The terminal says what became of the terminal; over the conversation, 볼 것 and a View, a gone agent is an agent that ended,
+  // said quietly, since the Views it opened can still be read (B28).
+  const onTerminal = tab !== "looks" && !showsConversation;
+  const rowsNote = onTerminal && rows ? rowsProblem(rows.state) : null;
+  const ended = gone && !onTerminal;
+  const note = rowsNote ?? (ended ? AGENT_ENDED : gone && !rows ? rowsProblem("gone") : null);
   const offline = unreachable && !connected;
   return (
     <main className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
@@ -166,7 +171,12 @@ export function Detail({ onBack }: { onBack: () => void }) {
         </div>
       ) : null}
       {note ? (
-        <p role="status" className="shrink-0 px-lg py-sm text-subhead text-warning" data-phone-rows-state={rowsNote ? rows?.state : "gone"}>
+        <p
+          role="status"
+          className={cn("shrink-0 px-lg py-sm text-subhead", ended ? "text-muted-foreground" : "text-warning")}
+          data-phone-rows-state={rowsNote ? rows?.state : "gone"}
+          data-phone-agent-ended={ended ? "true" : undefined}
+        >
           {noticeText(t, note)}
         </p>
       ) : null}

@@ -17,13 +17,14 @@ import { deviceNameOf, splitLooks, type LookFile, type LookKind, type LookRow } 
 import { usePhone, type Looks } from "./store";
 
 const KIND_ICON: Record<LookKind, typeof FileIcon> = { changes: FileDiffIcon, doc: FileTextIcon, image: ImageIcon, page: GlobeIcon, html: AppWindowIcon, other: FileIcon };
-/** Why a file cannot be read, under its icon: a checkout file gone or outside every project folder, and an outside file the desktop app no longer holds an opening for, that became a link or a folder, or that no open desktop app can read. */
+/** Why a View cannot be read, under its icon, with nothing to retry: a checkout file gone or outside every project folder, an outside file the desktop app no longer holds an opening for, that became a link or a folder, or that no open desktop app can read, and a computer that turned the read away. */
 const FILE_REASON = {
   not_found: { Icon: FileXIcon, title: "mobile.look.notFound", reason: "mobile.look.notFoundReason" },
   outside_roots: { Icon: FileLockIcon, title: "mobile.look.outsideRoots", reason: "mobile.look.outsideRootsReason" },
   grant_expired: { Icon: FileKeyIcon, title: "mobile.look.grantExpired", reason: "mobile.look.grantExpiredReason" },
   file_replaced: { Icon: FileWarningIcon, title: "mobile.look.fileReplaced", reason: "mobile.look.fileReplacedReason" },
   no_window: { Icon: MonitorOffIcon, title: "mobile.look.noWindow", reason: "mobile.look.noWindowReason" },
+  refused: { Icon: LaptopIcon, title: "mobile.look.refused", reason: "mobile.look.refusedReason" },
 } as const;
 /** The sentence for a page whose screen cannot be taken, when hided says why. */
 const PAGE_REASON = { no_window: "mobile.look.pageNoWindow", window_elsewhere: "mobile.look.pageElsewhere", not_drawn: "mobile.look.pageNotDrawn" } as const;
@@ -179,8 +180,9 @@ export function LookViewer({ row, content, refreshing }: { row: LookRow; content
     case "outside_roots":
     case "grant_expired":
     case "file_replaced":
-    case "no_window": {
-      // Why the file cannot be read, and no retry: reading it again would only fail again.
+    case "no_window":
+    case "refused": {
+      // Why it cannot be read, and no retry: reading it again would only fail again.
       const { Icon, title, reason } = FILE_REASON[content.state];
       return (
         <Centered state={content.state}>
@@ -193,6 +195,7 @@ export function LookViewer({ row, content, refreshing }: { row: LookRow; content
       );
     }
     case "failed":
+      // The one state with 다시: a read the lost connection cut off, or one the computer could not answer now (B23).
       return (
         <Centered state="failed">
           <p role="alert" className="text-title text-foreground">

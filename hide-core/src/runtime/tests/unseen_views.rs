@@ -1319,3 +1319,34 @@ fn the_phones_list_is_the_views_the_agent_opened_that_are_open() {
     assert_eq!(listed.views.len(), 1);
     assert!(guard.phone_looks("no-such-pane").views.is_empty());
 }
+
+/// mission-123 phone-looks: the phone reads a View by what the pane opened,
+/// not by the agent list. An agent that left the list while its pane lives
+/// keeps its Views listed; a pane gone from the catalog lists none, since
+/// what it opened is no longer that pane's.
+#[test]
+fn an_agent_that_left_the_list_keeps_its_panes_views_for_the_phone() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("sender"));
+    let page = open(&mut guard, "recipient", "docs/metrics.html");
+    guard
+        .snapshot
+        .navigator
+        .agents
+        .retain(|agent| agent.pane_id != "recipient");
+    let listed = guard.phone_looks("recipient");
+    assert_eq!(
+        listed
+            .views
+            .iter()
+            .map(|view| view.display_id.as_str())
+            .collect::<Vec<_>>(),
+        [page.as_str()],
+        "the View the ended agent's pane opened is still listed"
+    );
+    for tab in &mut guard.snapshot.navigator.workspaces[0].checkouts[0].tabs {
+        tab.panes.retain(|pane| pane.id != "recipient");
+    }
+    assert!(guard.phone_looks("recipient").views.is_empty());
+}

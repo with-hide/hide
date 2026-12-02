@@ -35,11 +35,19 @@ export type LookContent =
   | { state: "grant_expired" }
   | { state: "file_replaced" }
   | { state: "no_window" }
+  /** The computer turned the read away and asking again cannot change that: an older Hide there reads only the Views of an agent
+   * still in its list, so its reason is to update Hide on that computer (no retry). */
+  | { state: "refused" }
+  /** A read that was cut off or that the computer could not answer now: the one state with a retry (B23). */
   | { state: "failed" };
 
 const PAGE_REASONS: readonly LookPageReason[] = ["no_window", "window_elsewhere", "not_drawn"];
 
-/** The state a `look_result` stands for; a refusal or an agent that left is a failed read to the reader of the screen. */
+/**
+ * The state a `look_result` stands for. A refusal, and an older computer's `gone` for an agent that left its list, is `refused`:
+ * reading again cannot help. `unavailable` (the computer could not answer now), `failed` and a state a later computer sends that
+ * this bundle does not know are a failed read, which may be tried again.
+ */
 export function resultContent(state: LookResultState, url: string | undefined, reason?: string): LookContent {
   switch (state) {
     case "page":
@@ -55,6 +63,9 @@ export function resultContent(state: LookResultState, url: string | undefined, r
     case "file_replaced":
     case "no_window":
       return { state };
+    case "refused":
+    case "gone":
+      return { state: "refused" };
     default:
       return { state: "failed" };
   }

@@ -1362,11 +1362,13 @@ async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
 }
 
 /// PRD mobile-companion-ui B27, D-16: a phone names a View by its id and
-/// nothing else. A request that carries a path, a root or a checkout, or
-/// names an agent Hide does not list, is answered with a refusal and sends no
-/// content. The reasons `scope.refused` records for each are decided in
-/// `phone.rs` (`look_scope`), where a unit test holds them: this process has
-/// no log file of its own to read them from.
+/// nothing else. A request that carries a path, a root or a checkout is
+/// refused, and a View the named pane has not open is closed, whether or not
+/// the agent list holds that pane (mission-123: an ended agent's View still
+/// open is read by what its pane opened); neither sends content. The reasons
+/// `scope.refused` records for each are decided in `phone.rs` (`look_scope`,
+/// `look_target`), where a unit test holds them: this process has no log
+/// file of its own to read them from.
 #[tokio::test]
 async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
     let dir = tempfile::tempdir().unwrap();
@@ -1398,9 +1400,31 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
         let answer = look_result(&mut socket, request_id).await;
         assert_eq!(answer["state"], "refused", "{answer}");
     }
-    // An agent that is not listed is gone, with or without a View id Hide knows.
+    // A pane the agent list does not hold is asked of the core like any
+    // other: what it has open decides, and a View it has not open is closed.
     send_phone(&mut socket, ask("agent-1", json!({}))).await;
-    assert_eq!(look_result(&mut socket, "agent-1").await["state"], "gone");
+    assert_eq!(look_result(&mut socket, "agent-1").await["state"], "closed");
+    // Opening that pane's detail is refused as gone, and the phone is told
+    // the Views the pane has open, so its list and a read agree.
+    send_phone(
+        &mut socket,
+        json!({"type": "open", "device_id": "local", "pane_id": "w9:p9"}),
+    )
+    .await;
+    let (mut rows, mut looks) = (None, None);
+    while rows.is_none() || looks.is_none() {
+        let frame = next_frame(&mut socket).await.expect("an answer to open");
+        match frame["type"].as_str() {
+            Some("rows") => rows = Some(frame),
+            Some("looks") => looks = Some(frame),
+            _ => {}
+        }
+    }
+    assert_eq!(rows.unwrap()["state"], "gone");
+    assert_eq!(
+        looks.unwrap(),
+        json!({"type": "looks", "device_id": "local", "pane_id": "w9:p9", "views": [], "omitted": 0})
+    );
     // A confirmation or a seen mark for what is not open is refused too, and nothing is read.
     send_phone(
         &mut socket,

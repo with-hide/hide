@@ -63,7 +63,8 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
   const { t } = useInterfaceTranslation();
   useLayoutEffect(() => {
     const before = usePhone.getState();
-    const groups = look || leftover ? phoneLookGroups() : phoneGroups();
+    // An ended agent is no longer in the list, which is what makes its detail say it ended (B28).
+    const groups = look === "phone-look-ended" ? [] : look || leftover ? phoneLookGroups() : phoneGroups();
     const prs = phonePrs();
     const prKey = PR_PAGE[state] ?? null;
     const page = prKey ? prs.items.find((candidate) => candidate.key === prKey) ?? null : null;
