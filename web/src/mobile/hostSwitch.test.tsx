@@ -43,6 +43,9 @@ class FakeSocket {
   }
 }
 vi.mock("./relaySocket", () => ({ RelaySocket: FakeSocket }));
+/** The pairing a QR load reads, held until a test settles it; none by default, as a page opened without a QR. */
+const pairing = vi.hoisted(() => ({ next: null as Promise<unknown> | null }));
+vi.mock("./relayRuntime", async (actual) => ({ ...await actual<typeof import("./relayRuntime")>(), takePairing: () => pairing.next ?? Promise.resolve(null) }));
 
 const A = "a".repeat(43);
 const B = "b".repeat(43);
@@ -79,6 +82,7 @@ beforeEach(() => {
   held = new Map();
   enabled = [];
   failing = false;
+  pairing.next = null;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(window.navigator, "language", "get").mockReturnValue("en-US");
   address = { protocol: "capacitor:", pathname: "/p/5/", search: `?host=${A}`, hash: "", href: `capacitor://localhost/p/5/?host=${A}`, assign: vi.fn(), replace: vi.fn(), reload: vi.fn() };
@@ -463,3 +467,38 @@ it("draws the automations tab's loading line when it is opened before its frame"
   await serve(b, { type: "automations", items: [] });
   expect(container.querySelector('[data-phone-automations-state="empty"]')).not.toBeNull();
 });
+
+// A QR load reads its pairing (the relay's WASM first) while a notification of another computer may already be opening it.
+it.each(["the pairing is read after", "the pairing is read before", "the pairing fails after"] as const)(
+  "keeps the notification's computer when %s it is opened, and never sends it the pairing's code",
+  async (order) => {
+    vi.resetModules();
+    let settle!: (pair: unknown) => void;
+    let refuse!: () => void;
+    pairing.next = new Promise((resolve, reject) => { settle = resolve; refuse = () => reject(new Error("qr")); });
+    const P = "p".repeat(43);
+    const pair = { v: 2, room: P, noise_key: "n".repeat(43), name: "Mac P", code: "one-time-code" };
+    address.search = `?host=${P}&connect=1`;
+    const connection = await import("./connection");
+    page = connection;
+    const { usePhone } = await import("./store");
+    const hosts = await import("./hosts");
+    connection.start();
+    connection.openAddress(hosts.hostLink({ room: B }));
+    if (order === "the pairing is read before") await act(async () => settle(pair));
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    if (order === "the pairing is read after") await act(async () => settle(pair));
+    if (order === "the pairing fails after") await act(async () => refuse());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(FakeSocket.all.map((socket) => socket.host.room)).toEqual([B]);
+    const b = FakeSocket.all[0]!;
+    await act(async () => b.open());
+    expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b" });
+    expect(connection.currentHost()?.room).toBe(B);
+    expect(usePhone.getState()).toMatchObject({ screen: "app", room: B, macName: "Mac B", relayError: null });
+    await act(async () => b.receive(hello("Mac B")));
+    // B's hello is saved under B, and P is not a computer this phone keeps.
+    const saved = JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1")!) as { room: string; name: string }[];
+    expect(saved.map((row) => [row.room, row.name])).toEqual([[A, "Mac A"], [B, "Mac B"]]);
+  },
+);
