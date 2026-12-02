@@ -66,6 +66,10 @@ pub(super) struct Threads {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SpawnedFacts {
     pub(super) asking: bool,
+    /// One of them asks from Needs You now: its row stands there, a native
+    /// question or an approval until answered, a question Hide AI read until
+    /// the operator read it (D-30).
+    pub(super) calling: bool,
     pub(super) working: bool,
     /// Its sessions cancelled while they waited in Desk's queue, which its
     /// row does not count (D-16).
@@ -430,6 +434,8 @@ pub(super) struct Facts {
     pub(super) owed: bool,
     /// A session it started asks the operator.
     pub(super) spawned_asking: bool,
+    /// A session it started asks from Needs You now.
+    pub(super) spawned_calling: bool,
     /// A session it started holds a place.
     pub(super) spawned_working: bool,
     /// Sessions it started that were cancelled while they waited.
@@ -510,6 +516,7 @@ impl Runtime {
         for (&number, spawned) in &self.desk.threads.spawned {
             let entry = facts.entry(number).or_default();
             entry.spawned_asking = spawned.asking;
+            entry.spawned_calling = spawned.calling;
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
         }
@@ -581,11 +588,16 @@ impl Runtime {
                 };
                 let asking = found.card.state == DeskJobState::Open
                     && found.card.activity == Some(DeskJobActivity::Asking);
+                let calling = asking
+                    && found.row.is_some_and(|row| {
+                        row.group == crate::agent_state::turn::AgentGroup::NeedsYou.name()
+                    });
                 let working = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
                 if asking || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
                     entry.asking |= asking;
+                    entry.calling |= calling;
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
                 }
@@ -679,6 +691,8 @@ impl Runtime {
                 .then_some(facts.wait)
                 .flatten(),
             unread: line.unread(),
+            calling: state == DeskThreadState::Asking
+                && (facts.spawned_calling || self.desk_thread_ask(line, facts).is_some()),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
         }
@@ -824,10 +838,12 @@ impl Runtime {
                         .and_then(|state| state.as_str().map(str::to_owned))
                         .unwrap_or_default(),
                     title: thread_title(line),
-                    result: line.preview.as_ref().map(|preview| match preview {
-                        DeskThreadPreview::Text { text } => text.clone(),
-                        DeskThreadPreview::Job { .. } => "started a session".to_owned(),
-                        DeskThreadPreview::Handed { name, line } => format!("{name}: {line}"),
+                    result: line.summary().map(str::to_owned).or_else(|| {
+                        line.preview.as_ref().map(|preview| match preview {
+                            DeskThreadPreview::Text { text } => text.clone(),
+                            DeskThreadPreview::Job { .. } => "started a session".to_owned(),
+                            DeskThreadPreview::Handed { name, line } => format!("{name}: {line}"),
+                        })
                     }),
                 }
             })

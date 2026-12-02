@@ -47,6 +47,14 @@ pub(crate) const PREVIEW_CHARS: usize = 200;
 /// The first post's files a line keeps for its row (D-31): the row draws
 /// these and counts the rest from `files`.
 pub(crate) const ROW_ATTACHMENTS: usize = 3;
+
+fn file_count(files: &[DeskAttachment]) -> u32 {
+    u32::try_from(files.len()).unwrap_or(u32::MAX)
+}
+
+fn row_attachments(files: &[DeskAttachment]) -> Vec<DeskAttachment> {
+    files.iter().take(ROW_ATTACHMENTS).cloned().collect()
+}
 /// The title of the thread `desk.json`'s one conversation becomes (D-17).
 pub(crate) const EARLIER_TITLE: &str = "이전 대화";
 
@@ -177,8 +185,8 @@ impl ThreadLine {
             session: None,
             text: text[..end].to_owned(),
             text_cut: end < text.len(),
-            files: u32::try_from(files.len()).unwrap_or(u32::MAX),
-            attachments: files.iter().take(ROW_ATTACHMENTS).cloned().collect(),
+            files: file_count(files),
+            attachments: row_attachments(files),
             preview: None,
             replies: 0,
             spawned: Vec::new(),
@@ -251,6 +259,8 @@ impl ThreadLine {
     /// Reads what the row shows of the body: the replies, the last reply
     /// and its preview, the waiting messages, the last time.
     pub(crate) fn summarize(&mut self, body: &ThreadBody) {
+        self.files = file_count(&body.head.attachments);
+        self.attachments = row_attachments(&body.head.attachments);
         let items = &body.conversation.items;
         self.replies = items
             .iter()

@@ -3229,6 +3229,39 @@ pub(super) mod tests {
         assert!(rested > asked);
     }
 
+    /// D-30: a thread whose session asks draws its `물음` full while that
+    /// ask stands in Needs You (a native question stays there after the
+    /// thread is read) and dimmed once it has left, its row moving each time.
+    #[test]
+    fn a_thread_s_question_is_full_while_its_session_asks_from_needs_you() {
+        use crate::model::DeskThreadState;
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 4, &["b0"]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        let asking = |group: &str| {
+            let mut row = session_row("p0", "s-b0", true, false);
+            row.group = group.into();
+            row
+        };
+        let read = |runtime: &Runtime| {
+            let row = thread_row(runtime, thread);
+            (row.state, row.calling, row.rev)
+        };
+
+        runtime.snapshot.navigator.agents = vec![asking("needs_you")];
+        runtime.refresh_desk_jobs();
+        let (state, calling, full) = read(&runtime);
+        assert_eq!((state, calling), (DeskThreadState::Asking, true));
+
+        runtime.snapshot.navigator.agents = vec![asking("seen")];
+        runtime.refresh_desk_jobs();
+        let (state, calling, dim) = read(&runtime);
+        assert_eq!((state, calling), (DeskThreadState::Asking, false));
+        assert!(dim > full);
+    }
+
     /// Review round 2, S3 (D-16, D-28): a spawn queued behind Desk's cap
     /// makes its thread work at once, a cancel takes it out of the row's
     /// sessions and a requeue puts it back, each with no refresh between;

@@ -410,3 +410,29 @@ fn a_posts_line_counts_its_files_and_keeps_the_first_three_for_its_row() {
     let read: ThreadLine = serde_json::from_value(serde_json::to_value(&line).unwrap()).unwrap();
     assert_eq!(read, line);
 }
+
+#[test]
+fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
+    let files: Vec<DeskAttachment> = (0..4)
+        .map(|at| DeskAttachment {
+            name: format!("{at}.png"),
+            bytes: at,
+            path: format!("/state/desk-attachments/{at}.png"),
+        })
+        .collect();
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+    line.summarize(&ThreadBody {
+        number: 1,
+        head: ThreadHead {
+            item: 1,
+            text: String::new(),
+            mentions: Vec::new(),
+            attachments: files.clone(),
+            at_ms: 1,
+        },
+        conversation: Conversation::default(),
+        queued: Vec::new(),
+    });
+    assert_eq!(line.files, 4);
+    assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
+}

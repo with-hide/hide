@@ -1413,6 +1413,11 @@ pub struct DeskThreadRow {
     pub wait: Option<u32>,
     /// Hide Bot replied since the operator last read its replies.
     pub unread: bool,
+    /// While `asking`, its ask stands in Needs You now (D-30): a card that
+    /// waits, a session it started asking from there, or a question Hide AI
+    /// read that the operator has not read. Its `물음` is drawn full while
+    /// this holds and dimmed once the ask has left Needs You.
+    pub calling: bool,
     pub blocked: Option<DeskThreadBlocked>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
