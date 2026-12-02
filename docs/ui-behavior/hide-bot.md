@@ -32,9 +32,9 @@ The reply line is Hide AI's one line about that reply, the same read that decide
 The footer is the state in its colour, none for `끝남`, then `답글 n · 세션 n` in muted words with a zero count left out.
 The state is the core's, one of `물음`, `생각 중`, `대기 중 · n번째`, `멈춤`, `작업 중` and `끝남`; no row dims as a whole, and a done thread is told only by having no state on its bottom line.
 `물음` is drawn full while the thread's ask stands in 내 차례 (`desk_threads.rows[].calling`: a card that waits, a session it started asking from there, a native question or an approval until answered, or a question Hide AI read that the operator has not read) and a step dimmer, in the same warning hue, once it has left.
-A thread with a reply no window has read has a dot at the row's left edge, in the warning colour for a thread that asks and in the unread mark's colour otherwise, and its words bold; an unread thread that asks also has a faint warning fill.
+A thread with a reply no window has read has a dot at the row's left edge, in the warning colour for a thread that asks and in the unread mark's colour otherwise, and its words bold; no row has a fill of its own in any state.
 The reply line is one type step under the words and muted, read or not, and stays stronger than the bottom line's counts at caption size.
-Reading its replies tab takes the dot, the bold and the fill away in every window, the moment its 내 차례 line leaves; `물음` stays until the thread's next turn, which keeps the last reply's line on the row while it runs.
+Reading its replies tab takes the dot and the bold away in every window, always, even while an approval or a native question of the thread still waits in 내 차례 (a question Hide AI read leaves 내 차례 in the same moment); `물음` stays until the thread's next turn, which keeps the last reply's line on the row while it runs.
 A post waiting for a seat carries `취소`, which takes the post back into the center box with its files.
 While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`).
 The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 한눈에 at the right, the new thread opens there.

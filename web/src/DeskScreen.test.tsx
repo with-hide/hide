@@ -275,9 +275,10 @@ describe("Hide Bot's room", () => {
   });
 
   // PRD D-30, B8, B10 (mockup U1): an unread reply puts a dot at the row's left edge with its words bold, the warning's
-  // dot and fill for a question, the reply line a type step under the words and muted either way; read, the dot, bold
-  // and fill go, a question whose ask left Needs You dims its `물음`, and no row dims as a whole, a done one included.
-  it("marks an unread row with a left dot and bold words, a question's in the warning colour on its fill, and drops them once read", async () => {
+  // dot for a question, no row fill in any state, the reply line a type step under the words and muted either way;
+  // read, the dot and bold go even while the ask still waits in Needs You, a question whose ask left Needs You dims
+  // its `물음`, and no row dims as a whole, a done one included.
+  it("marks an unread row with a left dot and bold words, a question's in the warning colour, and drops them once read", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const dot = () => row().querySelector("[data-desk-thread-dot]");
@@ -290,7 +291,7 @@ describe("Hide Bot's room", () => {
     expect(row().getAttribute("data-desk-thread-unread")).toBe("asking");
     expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("asking");
     expect(dot()?.querySelector("span")?.className).toContain("bg-warning");
-    expect(row().className).toContain("bg-warning/10");
+    expect(row().className, "no row has a fill of its own").not.toContain("bg-warning");
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
     dimmer(row().querySelector("[data-desk-thread-preview]"));
     expect(state().className, "a question in Needs You is full").not.toContain("opacity-");
@@ -309,9 +310,12 @@ describe("Hide Bot's room", () => {
     expect(state().getAttribute("data-desk-thread-state"), "the question stays until the next turn").toBe("asking");
     expect(state().className, "a read question that left Needs You is a step dimmer").toContain("opacity-(--opacity-read-status)");
     dimmer(row().querySelector("[data-desk-thread-preview]"));
-    // A question that stays in Needs You after the thread is read (a session's native question) stays full.
+    // A question that stays in Needs You after the thread is read (a session's native question) stays full, and its
+    // dot is gone all the same: the dot is unread alone.
     await show(desk(), thread([answered], { state: "asking", row: { preview, unread: false, calling: true } }));
     expect(state().className).not.toContain("opacity-");
+    expect(dot()).toBeNull();
+    expect(row().className).not.toContain("bg-warning");
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: false } }));
     expect(row().className, "a read done thread is not dimmed either").not.toContain("opacity-");

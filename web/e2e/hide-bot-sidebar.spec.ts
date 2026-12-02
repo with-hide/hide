@@ -113,9 +113,9 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
 });
 
 // PRD hide-bot-threads D-30, D-31, B7, B8, B10 (mockups row-polish-v2 U1, row-files F1): the thread's row reads Hide
-// AI's line as its last reply after the agent's mark, carries an unread question's warning dot and fill, and shows
+// AI's line as its last reply after the agent's mark, carries an unread question's warning dot, and shows
 // the post's picture, read back from the core's machine as a conversation reads it, and its PDF by name. Opening the
-// thread reads it: the dot and fill go in the same moment the 내 차례 line does, the question stays, and the first
+// thread reads it: the dot goes in the same moment the 내 차례 line does, the question stays, and the first
 // post's files stand in the thread's head while the post is folded.
 test("a thread's row shows Hide AI's line, an unread question's dot and its post's files, and reading it takes the dot away @platform", async ({ page }) => {
   // Two daemon starts before the first look, as the test above: the fixture engine's project, then a restart over the
@@ -153,7 +153,7 @@ test("a thread's row shows Hide AI's line, an unread question's dot and its post
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
     await expect(files.locator('[data-desk-attachment-kind="file"]')).toContainText("계약서.pdf");
 
-    // Opened, its replies are read: the dot and fill go with the 내 차례 line, the question stays.
+    // Opened, its replies are read: the dot goes with the 내 차례 line, the question stays.
     await page.locator("[data-desk-thread-open='1']").click();
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]')).toContainText(QUESTION);
     await expect(page.locator('[data-desk-ask="1"]')).toHaveCount(0);
