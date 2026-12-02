@@ -198,7 +198,7 @@ export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLi
       </span>
       {end.description ? <span className="min-w-0 truncate" title={end.description}><span aria-hidden="true">· </span>{end.description}</span> : null}
       {tail.length ? <span className="shrink-0 whitespace-nowrap"><span aria-hidden="true">· </span>{tail.join(" · ")}</span> : null}
-      {opens ? <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /> : null}
+      {opens ? <LeadMark><Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /></LeadMark> : null}
     </>
   );
   return (
