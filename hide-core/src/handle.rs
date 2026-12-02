@@ -2024,11 +2024,12 @@ impl Core {
 
     /// The Views the agent in `pane_id` opened that are open now, whether
     /// the operator has looked at each: the phone's 볼 것 tab (PRD
-    /// mobile-companion-ui D-07). One short read of the View lists under the
-    /// lock.
-    pub fn agent_looks(&self, pane_id: &str) -> crate::model::LookViews {
+    /// mobile-companion-ui D-07). `None` when the phone may read none of
+    /// them, an error when the core cannot say yet (`Runtime::phone_looks`).
+    /// One short read of the View lists under the lock.
+    pub fn agent_looks(&self, pane_id: &str) -> Result<Option<crate::model::LookViews>, String> {
         if !check_owner_thread(self, "agent_looks") {
-            return crate::model::LookViews::default();
+            return Err("not the owner thread".to_owned());
         }
         lock_recover(&self.runtime).phone_looks(pane_id)
     }

@@ -1345,6 +1345,127 @@ async fn only_a_desktop_window_turns_agent_notifications_on() {
     running.stop();
 }
 
+/// mission-123: a View an agent opened reads on the phone after its pane
+/// closed, for as long as the desktop has the View open. The state a daemon
+/// finds on disk then is seeded: the project, the View with its opener, and
+/// the opener's registration; no pane runs. What the pane has not open now is
+/// closed, and the phone's list is what it may read.
+#[tokio::test]
+async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    seed_project(dir.path());
+    let state = dir.path().join("state");
+    hide_platform::fs::private::restrict_to_owner(&state).unwrap();
+    let private = |name: &str, content: Value| {
+        let mut file = hide_platform::fs::private::create_new_file(&state.join(name)).unwrap();
+        std::io::Write::write_all(&mut file, content.to_string().as_bytes()).unwrap();
+    };
+    let node = hide_platform::host::machine_id().unwrap();
+    let work = hide_platform::fs::identity::canonical(&dir.path().join("work")).unwrap();
+    std::fs::write(work.join("metrics.html"), "<h1>Usage metrics</h1>\n").unwrap();
+    // The digest of the native session below, as every registration keeps it.
+    let digest = "78b61bd4cb4a536692684f0b0151f2017c9fd027bd5be6f38ec278960ad90bd1";
+    let opener = json!({
+        "device_id": node, "terminal_id": "term-run", "session": digest,
+        "provider": "claude", "name": "run",
+    });
+    private(
+        "workspace-views.json",
+        json!({"schema_version": 6, "workspaces": [{
+            "device_id": node, "path": work.to_string_lossy(),
+            "shelf": {
+                "root": {"area": {"id": "a1", "active": "d2", "displays": [{
+                    "id": "d2", "path": work.join("metrics.html").to_string_lossy(), "kind": "file",
+                    "opener": opener, "openers": [opener],
+                }]}},
+                "active_area": "a1", "next_id": 3,
+            },
+        }]}),
+    );
+    let ledger = hide_core::delivery::ledger::Ledger {
+        next_id: 2,
+        agents: vec![hide_core::coordination::AgentRecord {
+            id: "agent-1".into(),
+            name: None,
+            machine: node.clone(),
+            host_scope: node.clone(),
+            native_machine: node.clone(),
+            session: "native-run".into(),
+            instance: "w1:p7".into(),
+            terminal_id: Some("term-run".into()),
+            pane: "w1:p7".into(),
+            parent: None,
+            origin: None,
+            project: None,
+            actor: hide_core::delivery::Actor {
+                pane_id: "w1:p7".into(),
+                name: "w1:p7".into(),
+                kind: "claude".into(),
+                device_id: node.clone(),
+                session: Some(digest.into()),
+            },
+            ended: true,
+            forked: false,
+            successor: None,
+        }],
+        ..Default::default()
+    };
+    private(
+        "delivery-ledger.json",
+        serde_json::to_value(&ledger).unwrap(),
+    );
+    let fake = FakeTailscale::new(dir.path());
+    fake.ready();
+    let running = hided::start_daemon(env(dir.path(), &fake.bin))
+        .await
+        .unwrap();
+    let mut shell = renderer(&running).await;
+    let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let pane = |message: Value| {
+        let mut message = message;
+        message["device_id"] = json!(node);
+        message["pane_id"] = json!("w1:p7");
+        message
+    };
+    send_phone(&mut socket, pane(json!({"type": "open"}))).await;
+    let looks = loop {
+        let frame = next_frame(&mut socket).await.expect("the pane's Views");
+        if frame["type"] == "looks" {
+            break frame;
+        }
+    };
+    assert_eq!(looks["views"][0]["id"], "d2", "{looks}");
+    send_phone(
+        &mut socket,
+        pane(json!({"type": "look_open", "request_id": "read-1", "view_id": "d2"})),
+    )
+    .await;
+    let head = loop {
+        let frame = next_frame(&mut socket).await.expect("the View's content");
+        if frame["request_id"] == "read-1" {
+            break frame;
+        }
+    };
+    assert_eq!(
+        (&head["type"], &head["mode"]),
+        (&json!("look_head"), &json!("html")),
+        "{head}"
+    );
+    send_phone(
+        &mut socket,
+        pane(json!({"type": "look_open", "request_id": "read-2", "view_id": "d9"})),
+    )
+    .await;
+    let closed = loop {
+        let frame = next_frame(&mut socket).await.expect("an answer");
+        if frame["request_id"] == "read-2" {
+            break frame;
+        }
+    };
+    assert_eq!(closed["state"], "closed", "{closed}");
+    running.stop();
+}
+
 async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
     loop {
         let frame = next_frame(socket).await.expect("a look result");
@@ -1363,9 +1484,8 @@ async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
 
 /// PRD mobile-companion-ui B27, D-16: a phone names a View by its id and
 /// nothing else. A request that carries a path, a root or a checkout is
-/// refused, and a View the named pane has not open is closed, whether or not
-/// the agent list holds that pane (mission-123: an ended agent's View still
-/// open is read by what its pane opened); neither sends content. The reasons
+/// refused, and so is one for a pane the core knows no session for; neither
+/// sends content. The reasons
 /// `scope.refused` records for each are decided in `phone.rs` (`look_scope`,
 /// `look_target`), where a unit test holds them: this process has no log
 /// file of its own to read them from.
@@ -1400,10 +1520,13 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
         let answer = look_result(&mut socket, request_id).await;
         assert_eq!(answer["state"], "refused", "{answer}");
     }
-    // A pane the agent list does not hold is asked of the core like any
-    // other: what it has open decides, and a View it has not open is closed.
+    // A pane the core knows no session for is refused, not called closed:
+    // nothing says which Views were that pane's.
     send_phone(&mut socket, ask("agent-1", json!({}))).await;
-    assert_eq!(look_result(&mut socket, "agent-1").await["state"], "closed");
+    assert_eq!(
+        look_result(&mut socket, "agent-1").await["state"],
+        "refused"
+    );
     // Opening that pane's detail is refused as gone, and the phone is told
     // the Views the pane has open, so its list and a read agree.
     send_phone(

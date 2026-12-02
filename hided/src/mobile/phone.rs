@@ -390,6 +390,9 @@ struct Open {
     /// reason as a start: the write may already be on its way and its request
     /// id must be settled. The pane call's own limits bound it.
     input: Option<tokio::task::JoinHandle<()>>,
+    /// The one-time list of the Views of a pane the agent list does not hold.
+    /// The next one replaces it, and it ends with the connection.
+    unlisted: Option<Unlisted>,
     /// The content of the one View the phone is looking at, sent as the
     /// phone confirms it. It ends with the detail or with the next request:
     /// it only reads, so nothing is owed to a request id.
@@ -418,6 +421,14 @@ fn spawn_beside_loop(
         let _ = frames.send(work.await).await;
     }));
     None
+}
+
+struct Unlisted(tokio::task::JoinHandle<()>);
+
+impl Drop for Unlisted {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 struct Detail {
@@ -557,7 +568,10 @@ fn spawn_detail(
 
 /// The Views the agent in `pane_id` has open, asked of the core on a blocking
 /// thread: its owner thread answers, and no worker of the runtime waits for it.
-async fn agent_looks(mobile: &Arc<Mobile>, pane_id: &str) -> Result<hide_core::LookViews, String> {
+async fn agent_looks(
+    mobile: &Arc<Mobile>,
+    pane_id: &str,
+) -> Result<Option<hide_core::LookViews>, String> {
     let (core, pane_id) = (Arc::clone(mobile.core()), pane_id.to_owned());
     tokio::task::spawn_blocking(move || core.agent_looks(&pane_id))
         .await
@@ -565,14 +579,15 @@ async fn agent_looks(mobile: &Arc<Mobile>, pane_id: &str) -> Result<hide_core::L
 }
 
 /// The list of Views the agent has open, when it differs from the last one
-/// sent: a View opened, closed or looked at moves it.
+/// sent: a View opened, closed or looked at moves it. A pane the phone may
+/// read nothing of lists none.
 async fn looks_step(
     mobile: &Arc<Mobile>,
     key: &AgentKey,
     told: &mut Option<hide_core::LookViews>,
 ) -> Option<Value> {
     let looks = match agent_looks(mobile, &key.pane_id).await {
-        Ok(looks) => looks,
+        Ok(looks) => looks.unwrap_or_default(),
         Err(message) => {
             looks_failed(&message);
             return None;
@@ -1293,11 +1308,17 @@ async fn handle(
                 refusal_logged("scope.refused", Some(phone_id), "not_an_agent");
                 // The agent left the list but the Views its pane opened may
                 // still be open: the phone is told them once, so its 볼 것
-                // list and a read of one agree (`look_scope`).
+                // list and a read of one agree (`look_target`). Sent beside
+                // the loop, which is what empties `frames`.
                 if let Some(key) = asked
-                    && let Some(frame) = looks_step(mobile, &key, &mut None).await
+                    && mobile.still_admitted(phone_id).is_ok()
                 {
-                    let _ = frames.send(frame).await;
+                    let (mobile, frames) = (Arc::clone(mobile), frames.clone());
+                    open.unlisted = Some(Unlisted(tokio::spawn(async move {
+                        if let Some(frame) = looks_step(&mobile, &key, &mut None).await {
+                            let _ = frames.send(frame).await;
+                        }
+                    })));
                 }
                 return Some(
                     json!({"type": "rows", "device_id": message.get("device_id"), "pane_id": message.get("pane_id"), "state": "gone"}),
@@ -1621,8 +1642,9 @@ fn operator_action(kind: &str) -> bool {
 /// A new word here is a wire change an older bundle would show as failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ScopeAnswer {
-    /// The request carries more than a pane and a View id, names no pane,
-    /// or comes from a phone no longer let in.
+    /// The request carries more than a pane and a View id, names no pane or
+    /// one this computer lists no Views of for a phone, or comes from a phone
+    /// no longer let in.
     Refused,
     /// The core could not list the pane's Views now.
     Unavailable,
@@ -1659,13 +1681,14 @@ struct LookRefusal {
 /// the core (PRD mobile-companion-ui D-16): the request names a pane and a
 /// View id and carries no field beyond them.
 ///
-/// The pane need not be in the phone's agent list: an agent that ended, or
-/// one the list no longer holds, leaves its Views open on the desktop while
-/// its pane lives, and the phone may still read them (mission-123). What the
-/// phone may read is decided in `look_target`: a View the core lists now as
-/// opened by that pane's agent (`Core::agent_looks`), on a phone still let
-/// in. A View the pane never opened, a closed View and a pane that is gone
-/// (whose close took its Views) are each refused there.
+/// The pane need not be in the phone's agent list, nor open: an agent that
+/// ended, one the list no longer holds and one whose pane closed can each
+/// leave a View open on the desktop, and the phone may still read it
+/// (mission-123). What the phone may read is decided in `look_target`: a View
+/// the core lists now as opened by that pane's agent (`Core::agent_looks`),
+/// on a phone still let in. A View the pane never opened and a closed View
+/// are closed there; a pane the core knows no session for, or one whose agent
+/// a tool keeps, is refused.
 fn look_scope(message: &Value) -> Result<(AgentKey, looks::Request<'_>), LookRefusal> {
     let request = looks::request(message).map_err(|error| match error {
         looks::Malformed::Beyond(field) => LookRefusal {
@@ -1702,7 +1725,11 @@ async fn look_target(
         return Err(look_refused(message, ScopeAnswer::Refused));
     }
     let looks = match agent_looks(mobile, &key.pane_id).await {
-        Ok(looks) => looks,
+        Ok(Some(looks)) => looks,
+        Ok(None) => {
+            refusal_logged("scope.refused", Some(phone_id), "pane_not_readable");
+            return Err(look_refused(message, ScopeAnswer::Refused));
+        }
         Err(failure) => {
             looks_failed(&failure);
             return Err(look_refused(message, ScopeAnswer::Unavailable));
@@ -1711,8 +1738,7 @@ async fn look_target(
     match looks::find(&looks, request.view_id) {
         Some(view) => Ok((request.request_id.to_owned(), view)),
         None => {
-            // Closed since the list was drawn, its pane closed with it, or
-            // never this pane's.
+            // Closed since the list was drawn, or never this pane's.
             refusal_logged("scope.refused", Some(phone_id), "view_not_open");
             Err(look_refused(message, ScopeAnswer::Closed))
         }

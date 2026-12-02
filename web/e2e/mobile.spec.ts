@@ -18,9 +18,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { agentPane } from "./agent-pane";
 import { startFixture, type AgentFixture } from "./engine-fixture";
-import { agentIn, checkoutAt, closePane, coreLog, focusTab, openProject, sendKeys, withControl } from "./daemon-actions";
+import { agentIn, checkoutAt, closePane, coreLog, focusTab, openProject, sendKeys, tabOfPane, withControl } from "./daemon-actions";
 import { initGithubRepository } from "./github-remote";
 import { fakeGh, git, head, moveHead, writes } from "./work-prs-fixture";
 import { elsewhereTab, finishUnseenTurn, sessionIn, setAgentAsking, setAgentSession, setAgentState } from "./fixture-agents";
@@ -1000,11 +999,15 @@ test("the phone's mission page ends each step in the desktop's line to the missi
   }
 });
 
-// Only this flow has a real agent open a View, end while its pane lives, and the phone read that View through hided: the scope
-// is hided's, the list the core's and the line the phone's, so no lower layer sees them together.
-test("a View still open after its agent ended reads on the phone, under the line that the agent is no longer listed", async ({ browser, page }) => {
+// Only this flow has a real agent open a View, end while its pane lives, then its pane close through the engine, and the phone
+// read that View through hided each time: the scope is hided's, the list and the registration the core's and the line the
+// phone's, so no lower layer sees them together. The shell's exit stands in for an automation's cleanup: both close the pane on
+// the engine and neither is an editor's close, which takes the Views.
+test("a View still open after its agent ended, and after its pane closed, reads on the phone under the line that the agent is no longer listed", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const fixture = await startFixture({ agents: false });
+  // A family's first agent spawned the second, so it is registered, as an automation's run is.
+  const fixture = await startFixture({ family: true });
+  fs.mkdirSync(path.join(fixture.root, "fixture"), { recursive: true });
   fs.writeFileSync(path.join(fixture.root, "fixture", "metrics.html"), "<!doctype html><title>Metrics</title><h1 id=\"heading\">Usage metrics</h1>\n");
   const tailscale = new FakeTailscale();
   tailscale.install();
@@ -1015,7 +1018,7 @@ test("a View still open after its agent ended reads on the phone, under the line
     daemon = await startHided(fixture, "mobile-look-ended", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
     const live = daemon;
     const [pane] = fixture.panes;
-    const agent = await agentPane(fixture, live.stateDir, pane!);
+    const agent = fixture.runAs(pane);
     await openMobileSettings(page, live);
     await page.locator('[data-mobile-switch="true"]').click();
     // The agent opens it once a desktop page is there to show it.
@@ -1035,8 +1038,8 @@ test("a View still open after its agent ended reads on the phone, under the line
     await expect(phone.locator("[data-phone-look]")).toContainText("metrics.html");
 
     // The agent ends and leaves the list; its pane and the View it opened stay open on the computer.
-    await withControl(live, (control) => sendKeys(control, pane!, "\x03"));
-    await withControl(live, (control) => control.until((rest) => (agentIn(rest, pane!) ? undefined : true), "the agent leaving the list", 20_000));
+    await withControl(live, (control) => sendKeys(control, pane, "\x03"));
+    await withControl(live, (control) => control.until((rest) => (agentIn(rest, pane) ? undefined : true), "the agent leaving the list", 20_000));
     const line = phone.locator("[data-phone-agent-unlisted]");
     await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
     await expect(phone.locator('[data-phone-reply="true"]')).toBeDisabled();
@@ -1056,6 +1059,23 @@ test("a View still open after its agent ended reads on the phone, under the line
     await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects to the restarted hided and opens its detail again
     await phone.locator("[data-phone-look]").first().tap();
     await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the reconnect
+    await phone.locator('[data-phone-back="looks"]').tap();
+
+    // Its pane closes with the View still open: the list keeps it, and it reads.
+    await withControl(daemon, async (control) => {
+      sendKeys(control, pane, "exit\r");
+      await control.until((rest) => tabOfPane(rest, pane) === undefined || undefined, "the pane closed by its shell's exit", 30_000);
+    });
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the pane closed
+    await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
+    await screenshot(phone, "mobile-phone-look-after-pane-closed");
+    await phone.locator('[data-phone-back="looks"]').tap();
+    frames.length = 0;
+    daemon = await daemon.restart();
+    await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects and opens the closed pane's detail again
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the second reconnect
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();
