@@ -7,6 +7,7 @@ export const panesEnglish = {
   "panes.conversation.show": "View conversation",
   "panes.conversation.pending": "Finding the session",
   "panes.conversation.reclaim": "View here again",
+  "panes.conversation.showTerminal": "View terminal",
   "panes.conversation.onePlace": "Conversation is shown in one place at a time",
 
   "panes.restore.failed": "Could not restore this terminal",
@@ -261,6 +262,7 @@ const ko = {
   "panes.conversation.show": "대화로 보기",
   "panes.conversation.pending": "세션을 찾는 중",
   "panes.conversation.reclaim": "여기서 다시 보기",
+  "panes.conversation.showTerminal": "터미널로 보기",
   "panes.conversation.onePlace": "대화는 한 곳에서만 보여요",
 
   "panes.transport.disconnected": "연결 안 됨",
@@ -515,6 +517,7 @@ const zhCN = {
   "panes.conversation.show": "查看对话",
   "panes.conversation.pending": "正在查找会话",
   "panes.conversation.reclaim": "在这里重新查看",
+  "panes.conversation.showTerminal": "查看终端",
   "panes.conversation.onePlace": "对话一次只能在一处显示",
 
   "panes.transport.disconnected": "已断开连接",
@@ -769,6 +772,7 @@ const ja = {
   "panes.conversation.show": "会話を表示",
   "panes.conversation.pending": "セッションを検索中",
   "panes.conversation.reclaim": "ここでもう一度表示",
+  "panes.conversation.showTerminal": "ターミナルを表示",
   "panes.conversation.onePlace": "会話は一か所に表示されます",
 
   "panes.transport.disconnected": "切断されています",
