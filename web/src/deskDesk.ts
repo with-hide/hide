@@ -5,6 +5,7 @@
 // the core's own machine, where Desk runs and its pages load, and a folder
 // no checkout can be.
 
+import { isHtmlFile } from "./browserViews";
 import { catalogWorkspaces, checkoutAtRoot, checkoutPlaces, localDeviceId, type DeskOutput, type DeskViewSnapshot, type DetailItem, type SnapshotRest } from "./snapshot";
 import type { ViewWorkspace } from "./viewLayout";
 
@@ -91,9 +92,16 @@ export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOp
   return fileSend(rest, device, root, output.path, options);
 }
 
+/**
+ * A file of a checkout on Desk's desk: an HTML file as its page, as a
+ * terminal's click on it opens one (Desk and a terminal give the same
+ * result), placed under a display id the receipt names; any other file as
+ * itself.
+ */
 function fileSend(rest: SnapshotRest | null | undefined, device: string, root: string, path: string, options: { preview?: boolean; beside?: boolean }): DeskOpenSend {
   const place = checkoutAtRoot(rest ?? null, device, root);
   if (!place) return { refused: "desk file: its checkout is not registered" };
+  if (isHtmlFile(path)) return { send: { kind: "page", workspace_id: place.workspace, checkout_id: place.checkout.id, device_id: device, path }, focus: { receipt: true } };
   return {
     send: { kind: "file", workspace_id: place.workspace, checkout_id: place.checkout.id, device_id: device, path, preview: options.preview === true, beside: options.beside === true },
     focus: { opened: { path, kind: "file", committed: null } },

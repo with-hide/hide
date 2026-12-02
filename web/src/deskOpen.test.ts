@@ -92,6 +92,16 @@ describe("what Desk opens on its own desk", () => {
     expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk" }), browserOpen: request });
   });
 
+  // Operator decision 2026-12-02 (mission-123): Desk and a terminal give the same result, so an HTML file Desk opens,
+  // from the Explorer, a session's words or a closed View's tile, is its page, as a terminal's click on it opens one.
+  it("opens an HTML file of a checkout as its page, from a path or a session's output, with the keyboard following its receipt", () => {
+    actions.deskOpen(file("/repo/out/mockup.html"), { preview: true });
+    actions.deskOpen({ kind: "output", output: output({ id: "gone", kind: "page", label: "mockup.html", checkout: null, path: "/repo/out/mockup.html" }) });
+    const page = { kind: "page", workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", request_id: expect.stringMatching(/^follow:/) };
+    expect(opens()).toEqual([page, page]);
+    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk" }), browserOpen: opens()[1]!.request_id });
+  });
+
   it("opens nothing, and says so only in the log, for a file outside every checkout or while Desk is off", () => {
     actions.deskOpen({ kind: "file", device_id: "local", root: "/elsewhere", path: "/elsewhere/x.md" });
     expect(deskOpenSend(rest, { kind: "file", device_id: "local", root: "/elsewhere", path: "/elsewhere/x.md" }, () => false)).toEqual({ refused: "desk file: its checkout is not registered" });
