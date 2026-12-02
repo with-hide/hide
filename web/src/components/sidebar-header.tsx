@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, ServerIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { BotFace } from "./bot-mark";
@@ -10,6 +11,14 @@ import { Hint } from "./ui/tooltip";
 import { StatusMark } from "./status-mark";
 import { HideBotFace } from "../AgentMark";
 
+
+/** A row a device in front cannot use: dimmed in its place, its reason in the hint by pointer or keyboard. It stays `aria-disabled` rather than `disabled`, whose button takes no pointer events and so could show none. */
+const OFF_ROW = "aria-disabled:opacity-(--opacity-disabled) aria-disabled:hover:bg-transparent";
+
+/** The hint of a row of the sidebar's head: its name, or why it is off. */
+function rowHint(name: string, off: readonly string[] | null | undefined): { label: string; content?: ReactNode } {
+  return off ? { label: [name, ...off].join(", "), content: <span className="whitespace-pre-line">{off.join("\n")}</span> } : { label: name };
+}
 
 /** A device the hidden rail's menu lists. */
 
@@ -80,11 +89,11 @@ export function SidebarHeader({
    * While Hide Bot is in front the row is selected and marked `켜짐`, a ✕ shows on hover, and a press leaves for `leaveTo`, the tab
    * in front before it.
    */
-  desk?: { selected: boolean; unread: boolean; chord: string | null; leaveTo?: string | null; onOpen: () => void };
-  /** The mission screen's row (B1): selected while the screen shows, with no number of its own. */
-  missions?: { selected: boolean; chord: string | null; onOpen: () => void };
+  desk?: { selected: boolean; unread: boolean; chord: string | null; leaveTo?: string | null; off?: readonly string[] | null; onOpen: () => void };
+  /** The mission screen's row (B1): selected while the screen shows, with no number of its own. `off` is why the device in front cannot use a row, its lines (`directDevice.ts`). */
+  missions?: { selected: boolean; chord: string | null; off?: readonly string[] | null; onOpen: () => void };
   /** The automation screen's row (PRD automations B1): selected while the screen shows, its count the runs not looked at. */
-  automations?: { selected: boolean; count: number; onOpen: () => void };
+  automations?: { selected: boolean; count: number; off?: readonly string[] | null; onOpen: () => void };
   addProject?: { chord: string | null; onOpen: () => void };
   searchChord: string | null;
   onSearch: () => void;
@@ -116,25 +125,25 @@ export function SidebarHeader({
       ) : null}
       {desk ? (
         <Hint
-          label={desk.selected
-            ? [t("desk.leave.hint"), desk.leaveTo ? t("desk.leave.to", { place: desk.leaveTo }) : null].filter(Boolean).join(" · ")
-            : desk.unread ? `${t("desk.name")} · ${t("desk.list.unread")}` : t("desk.name")}
+          {...(desk.selected
+            ? { label: [t("desk.leave.hint"), desk.leaveTo ? t("desk.leave.to", { place: desk.leaveTo }) : null].filter(Boolean).join(" · ") }
+            : rowHint(desk.unread && !desk.off ? `${t("desk.name")} · ${t("desk.list.unread")}` : t("desk.name"), desk.off))}
           shortcut={desk.chord}
         >
-          <RowButton aria-current={desk.selected ? "page" : undefined} aria-label={desk.selected ? `${t("desk.name")} · ${t("desk.sidebar.on")} · ${t("desk.leave")}` : undefined} data-sidebar-desk="true" data-desk-sidebar-row="true" data-desk-sidebar-on={desk.selected ? "true" : undefined} onClick={desk.onOpen}
-            className={cn("group/desk h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", desk.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+          <RowButton aria-current={desk.selected ? "page" : undefined} aria-label={desk.selected ? `${t("desk.name")} · ${t("desk.sidebar.on")} · ${t("desk.leave")}` : undefined} data-sidebar-desk="true" data-desk-sidebar-row="true" data-desk-sidebar-on={desk.selected ? "true" : undefined} aria-disabled={desk.off ? true : undefined} onClick={desk.off ? undefined : desk.onOpen}
+            className={cn(OFF_ROW, "group/desk h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", desk.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <HideBotFace />
             <span className="min-w-0 flex-1 truncate text-left">{t("desk.name")}</span>
-            {desk.unread ? <StatusMark mark="unread" className="text-agent-working" data-desk-sidebar-unread="true" /> : null}
+            {desk.unread && !desk.off ? <StatusMark mark="unread" className="text-agent-working" data-desk-sidebar-unread="true" /> : null}
             {desk.selected ? <Badge variant="success" data-desk-sidebar-on-mark="true">{t("desk.sidebar.on")}</Badge> : null}
             {desk.selected ? <XIcon aria-hidden="true" className="hidden size-(--size-icon-sm) shrink-0 text-muted-foreground group-hover/desk:block group-focus-visible/desk:block" data-desk-sidebar-leave="true" /> : null}
           </RowButton>
         </Hint>
       ) : null}
       {missions ? (
-        <Hint label={t("missionScreen.title")} shortcut={missions.chord}>
-          <RowButton aria-current={missions.selected ? "page" : undefined} data-sidebar-missions="true" onClick={missions.onOpen}
-            className={cn("h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && !automations && "border-b border-border", missions.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+        <Hint {...rowHint(t("missionScreen.title"), missions.off)} shortcut={missions.off ? null : missions.chord}>
+          <RowButton aria-current={missions.selected ? "page" : undefined} aria-disabled={missions.off ? true : undefined} data-sidebar-missions="true" onClick={missions.off ? undefined : missions.onOpen}
+            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && !automations && "border-b border-border", missions.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <WaypointsIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("missionScreen.title")}</span>
             {missions.chord && !compact ? <Kbd className="sidebar-command-keycap">{missions.chord}</Kbd> : null}
@@ -142,12 +151,12 @@ export function SidebarHeader({
         </Hint>
       ) : null}
       {automations ? (
-        <Hint label={automations.count > 0 ? t("automationScreen.rowHint", { count: automations.count }) : t("automationScreen.title")}>
-          <RowButton aria-current={automations.selected ? "page" : undefined} data-sidebar-automations="true" onClick={automations.onOpen}
-            className={cn("h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && "border-b border-border", automations.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+        <Hint {...rowHint(automations.count > 0 && !automations.off ? t("automationScreen.rowHint", { count: automations.count }) : t("automationScreen.title"), automations.off)}>
+          <RowButton aria-current={automations.selected ? "page" : undefined} aria-disabled={automations.off ? true : undefined} data-sidebar-automations="true" onClick={automations.off ? undefined : automations.onOpen}
+            className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", !addProject && "border-b border-border", automations.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
             <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("automationScreen.title")}</span>
-            {automations.count > 0 ? <span data-automations-count={automations.count} className="text-caption tabular-nums text-subtle-foreground">{automations.count}</span> : null}
+            {automations.count > 0 && !automations.off ? <span data-automations-count={automations.count} className="text-caption tabular-nums text-subtle-foreground">{automations.count}</span> : null}
           </RowButton>
         </Hint>
       ) : null}

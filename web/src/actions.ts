@@ -37,10 +37,10 @@ import { draftExported, unstoredDeviceDrafts, type SettingsTab } from "./setting
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
 import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
 import { failRelation, RELATION_NOTICE } from "./relationAnswer";
-import { frontDeviceId, localDeviceId, railShown } from "./devices";
+import { directDevice, frontDeviceId, localDeviceId, missionHome, railShown } from "./devices";
 import { machineName, windowDeviceId } from "./screenMachine";
 import { allAgents, boardProjects } from "./navigation";
-import { cardOfItem } from "./overviewTasks";
+import { cardOfItem, overviewDeviceOf } from "./overviewTasks";
 import { missionOfPane, takeOverPrompt, takeOverProvider } from "./missions";
 import { planOfPane } from "./plans";
 import { backlogIntent } from "./overviewBacklog";
@@ -777,7 +777,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /**
-   * A device's tile pressed while a tool's cell is in front: the cell in
+   * A device's tile pressed while a tool's cell is in front, or a screen the
+   * device has no part in: the cell in
    * front is read from what the center shows (`frontTool`), so the center
    * comes back to the device on something no tool keeps. The device's
    * Workspace as the core holds it, unless the pane it focuses is a tool's;
@@ -785,7 +786,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * else its Overview. True when the pane's own open brings the device
    * forward, so nothing more is sent.
    */
-  const showDeviceFromTool = (deviceId: string): boolean => {
+  const showDeviceWork = (deviceId: string): boolean => {
     const now = rest();
     ui().setOverview({ deviceId: null, projectId: null, panel: null });
     const focused = now ? focusedPaneOf(now) : null;
@@ -811,6 +812,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    */
   const leaveMissionsForSlot = () => {
     if (ui().screen?.kind === "missions" && frontCheckout(rest()) && workspaceViewOf(rest())) ui().setScreen({ kind: "workspace" });
+  };
+
+  /** Hide Bot, the mission screen and automations are the core's machine's: opened by a chord, ⌘K or a notice while a device reached over SSH or WSL alone is in front, they bring that machine's tile with them. */
+  const leaveDirectDevice = () => {
+    if (directDevice(rest()?.navigator?.devices, frontDeviceId(rest()))) dispatch({ schema_version: 2, kind: "focus_device", payload: { device_id: localDeviceId(rest()) } });
   };
 
   /** Closes the lane (B15): ⌘E, the path's menu and Escape in the lane; both columns keep their shape for ⌘E's reopen. */
@@ -2073,12 +2079,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // The window shows its own screen again, told once the device it chose is sent.
       showScreen(null, () => {
         const screen = ui().screen;
+        // A device reached over SSH or WSL alone has none of these screens, which are the core's machine's (`directDevice.ts`).
+        if ((screen?.kind === "desk" || screen?.kind === "missions" || screen?.kind === "automations") && directDevice(rest()?.navigator?.devices, deviceId)) {
+          ui().setMissions({ deviceId: null });
+          if (showDeviceWork(deviceId)) return;
         // The mission screen follows the rail to the device chosen (PRD mission-screen D-06), a tool's mission screen too (B40).
-        if (screen?.kind === "missions") {
+        } else if (screen?.kind === "missions") {
           ui().setMissions({ deviceId: null });
           if (screen.tool !== undefined) ui().setScreen({ kind: "missions" });
         } else if (frontTool(rest(), screen) !== null) {
-          if (showDeviceFromTool(deviceId)) return;
+          if (showDeviceWork(deviceId)) return;
         } else if (screen?.kind === "main" && screen.deviceId !== deviceId) {
           // The rail's choice replaces a device the Overview's own switch picked earlier (D-02, D-17).
           ui().setOverview({ deviceId: null, projectId: null, panel: null });
@@ -2417,6 +2427,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** The mission screen of the scope in front: a tool's cell's lists the tool's missions (PRD hide-external-control B40). */
     openMissions() {
       const tool = frontTool(rest(), ui().screen);
+      leaveDirectDevice();
       ui().setMissions(MISSION_ENTRY);
       ui().setScreen(tool ? { kind: "missions", tool: tool.connection } : { kind: "missions" });
     },
@@ -2427,6 +2438,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * the mission screen.
      */
     openAutomations() {
+      leaveDirectDevice();
       ui().setAutomations(AUTOMATION_ENTRY);
       ui().setScreen({ kind: "automations" });
     },
@@ -2439,6 +2451,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openAutomation(id: string, run: number | null = null) {
       const state = ui();
       if (state.overviewOpen) state.setOverviewOpen(false);
+      leaveDirectDevice();
       state.setAutomations({ selected: id, run, form: null });
       if (state.screen?.kind !== "automations") state.setScreen({ kind: "automations" });
     },
@@ -2538,9 +2551,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         state.setMissions({ selected: missionId, projectId: null });
         return state.setScreen({ kind: "missions", tool: mission.tool.connection });
       }
-      if (mission.device_id !== frontDeviceId(rest())) this.focusDevice(mission.device_id);
+      const home = missionHome(rest()?.navigator?.devices, mission.device_id);
+      if (home !== frontDeviceId(rest())) this.focusDevice(home);
       // A chip that leaves this mission out lets go, so the list beside it holds the mission (B10).
-      state.setMissions({ deviceId: mission.device_id, selected: missionId, projectId });
+      state.setMissions({ deviceId: home, selected: missionId, projectId });
       if (state.screen?.kind !== "missions") state.setScreen({ kind: "missions" });
     },
 
@@ -2922,6 +2936,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const state = ui();
       // The Overview closes over it, as it does over a pane `openAgent` brings forward.
       if (state.overviewOpen) state.setOverviewOpen(false);
+      leaveDirectDevice();
       state.setScreen({ kind: "desk" });
     },
 
@@ -4080,6 +4095,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openUsageHistory() {
       // The Usage tab is the device Overview's; from a Workspace the Overview opens over it first.
       if (ui().screen?.kind !== "main" && !ui().overviewOpen) this.toggleOverview();
+      // Account usage is the core's machine's, so an Overview on a device reached over a login alone moves to it.
+      const screen = ui().screen;
+      const shown = overviewDeviceOf(rest(), ui().overview.deviceId, screen?.kind === "main" ? screen.deviceId : null);
+      if (directDevice(rest()?.navigator?.devices, shown)) ui().setOverview({ deviceId: localDeviceId(rest()), projectId: null, panel: null });
       ui().setMainView("usage");
     },
 

@@ -66,6 +66,27 @@ export function readsHere(workspace: Workspace, devices: readonly Device[] | nul
   return devices?.some((device) => device.id === workspace.device_id && device.dials_in === true) ?? false;
 }
 
+/**
+ * How a device this core dials over a login is reached: `ssh` or `wsl`, the
+ * word its Settings row wears. Null for this core's own machine, a node that
+ * dials in and a paired computer, which runs a Hide of its own.
+ */
+export function directWay(device: Pick<Device, "kind" | "dials_in" | "peer_key" | "wsl_distro" | "ssh_alias"> | null | undefined): "ssh" | "wsl" | null {
+  if (!device || device.kind !== "remote" || device.dials_in === true || device.peer_key != null) return null;
+  return device.wsl_distro ? "wsl" : device.ssh_alias ? "ssh" : null;
+}
+
+/** The device `deviceId` names when it is reached over a login alone: what it has of Hide Bot, missions and automations is this core's machine's. */
+export function directDevice(devices: readonly Device[] | null | undefined, deviceId: string): Device | null {
+  const device = devices?.find((row) => row.id === deviceId) ?? null;
+  return directWay(device) === null ? null : device;
+}
+
+/** The device whose mission screen lists a device's missions: a direct device's are this core's machine's to show, every other device's its own. */
+export function missionHome(devices: readonly Device[] | undefined, deviceId: string): string {
+  return directDevice(devices, deviceId) ? (devices?.find((device) => device.kind !== "remote")?.id ?? deviceId) : deviceId;
+}
+
 /** Whether the core reads the device now: this machine always, a remote while its connection row says connected. */
 export function deviceConnected(rest: SnapshotRest | null, deviceId: string): boolean {
   if (deviceId === localDeviceId(rest)) return true;
@@ -164,14 +185,14 @@ export function tileHint(label: string, connected: boolean, counts: TileCounts, 
 
 /**
  * The name on the sidebar's top line and the smaller word after it: the
- * device in front, named as this window calls it, then Remote for another
- * machine, or where a WSL distribution is (`WSL Ubuntu This PC`, PRD
- * wsl-device B5).
+ * device in front, named as this window calls it, then SSH for a device
+ * reached over SSH alone, where a WSL distribution is (`WSL Ubuntu This PC`,
+ * PRD wsl-device B5), or Remote for any other machine.
  */
 export function frontTitle(devices: readonly Device[] | undefined, frontId: string | null | undefined, t: TFunction<"translation">): { name: string; note: string | null } {
   const own = windowDeviceId(devices);
   const id = (frontId ? devices?.find((row) => row.id === frontId)?.id : undefined) ?? devices?.find((row) => row.kind !== "remote")?.id ?? own;
-  return { name: machineName(devices, id, t), note: id === own ? null : (wslPlace(devices, id, t) ?? t("devices.remote")) };
+  return { name: machineName(devices, id, t), note: id === own ? null : (wslPlace(devices, id, t) ?? t(directDevice(devices, id) ? "devices.badge.ssh" : "devices.remote")) };
 }
 
 /** What the sidebar's list shows: the front device's Projects, or the way to reconnect a device that cannot be read. */

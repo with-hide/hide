@@ -15,7 +15,8 @@ import { Button } from "./components/ui/button";
 import { RowButton, RowOverlayButton } from "./components/ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { Hint } from "./components/ui/tooltip";
-import { deviceConnected, frontDeviceId } from "./devices";
+import { DeviceChip } from "./components/device-chip";
+import { deviceConnected, directDevice, frontDeviceId, missionHome } from "./devices";
 import { useInterfaceTranslation } from "./i18n/client";
 import { formatDateTime } from "./i18n/format";
 import { requireInterfaceLanguage } from "./i18n/locale";
@@ -67,12 +68,13 @@ const FAILED: DeviceMissions = { state: "failed" };
 /** `deviceId`'s missions in their groups (D-06); one value per snapshot change of the missions or the workers, never per terminal frame. */
 export function useDeviceMissions(deviceId: string, tool: string | null = null): DeviceMissions {
   const missions = useShellStore((s) => s.rest?.missions);
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const escalationOf = useWorkerEscalation();
   return useMemo(() => {
     if (!missions) return LOADING;
     if (missions.failed) return FAILED;
-    return { state: "ready", entries: deviceMissions(missions.items, deviceId, tool).map((mission) => missionEntry(mission, escalationOf)) };
-  }, [missions, deviceId, tool, escalationOf]);
+    return { state: "ready", entries: deviceMissions(missions.items, deviceId, (id) => missionHome(devices, id), tool).map((mission) => missionEntry(mission, escalationOf)) };
+  }, [missions, devices, deviceId, tool, escalationOf]);
 }
 
 /** A group's name, the turn named for the tool in a tool's cell. */
@@ -86,7 +88,8 @@ export function MissionScreen({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const place = useUiStore((s) => s.missions);
   const front = useShellStore((s) => frontDeviceId(s.rest));
-  const deviceId = place.deviceId ?? front;
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const deviceId = missionHome(devices, place.deviceId ?? front);
   // The screen opened in a tool's cell names the tool and shows the missions it keeps, on every device (PRD hide-external-control B40).
   const tool = useFrontTool();
   const missions = useDeviceMissions(deviceId, tool?.connection ?? null);
@@ -340,6 +343,7 @@ function TableRow({ entry, connected, project, actions }: { entry: MissionEntry;
           <MissionNumber mission={mission} className="text-caption" />
           {closed ? <ClosedMark mission={mission} /> : <Pill mission={mission} turn={turn[0] ?? null} />}
           <span className={cn("min-w-0 truncate text-body", closed ? "text-subtle-foreground" : "font-semibold text-foreground")} title={mission.title}>{mission.title}</span>
+          <AwayDevice mission={mission} />
           <ToolMark tool={mission.tool} className="max-w-2/5" />
         </span>
         {closed ? null : (
@@ -533,6 +537,13 @@ function List({ groups, selected, connected, actions }: { groups: { group: Missi
   );
 }
 
+/** The device of a mission this screen lists for it: one reached over SSH or WSL alone, which has no mission screen of its own. */
+function AwayDevice({ mission }: { mission: Mission }) {
+  const { t } = useInterfaceTranslation();
+  const name = useShellStore((s) => (directDevice(s.rest?.navigator?.devices, mission.device_id) ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
+  return name ? <DeviceChip label={name} className="max-w-2/5" /> : null;
+}
+
 function ListRow({ entry, selected, connected, actions }: { entry: MissionEntry; selected: boolean; connected: boolean; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const { mission, group, turn } = entry;
@@ -549,6 +560,7 @@ function ListRow({ entry, selected, connected, actions }: { entry: MissionEntry;
       <span className="flex min-w-0 items-center gap-xs">
         {group === "closed" ? <ClosedMark mission={mission} /> : <KindIcon kind="mission" className="size-(--size-icon-sm)" />}
         <span className={cn("min-w-0 flex-1 truncate text-body", group === "closed" ? "text-subtle-foreground" : "text-foreground")} title={mission.title}>{mission.title}</span>
+        <AwayDevice mission={mission} />
         <ToolMark tool={mission.tool} className="max-w-2/5" />
         <span className="shrink-0 text-caption text-muted-foreground"><Time mission={mission} /></span>
       </span>

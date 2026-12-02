@@ -11,10 +11,12 @@ import { Button } from "./components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Kbd } from "./components/ui/kbd";
 import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
+import { Hint } from "./components/ui/tooltip";
 import { useEscapeLayer, useReturnFocus } from "./components/ui/layer";
 import { cn } from "./lib/utils";
 import { boardProjects, mainSections, type DeviceAvailability } from "./navigation";
 import { readsHere } from "./devices";
+import { directWords } from "./directDevice";
 import { machineName } from "./screenMachine";
 import type { Device } from "./snapshot";
 import { ageWords, scopeAgents } from "./overviewLens";
@@ -53,8 +55,11 @@ export function MainScreen({ actions, deviceId, tool = null }: { actions: Action
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((s) => s.rest);
   const agents = useShellStore((s) => s.agents);
-  const view = useUiStore((s) => s.mainView);
+  const chosenView = useUiStore((s) => s.mainView);
   const setView = useUiStore((s) => s.setMainView);
+  // Account usage is this core's machine's, so a device reached over SSH or WSL alone has no Usage tab to choose (`directDevice.ts`).
+  const usageOff = directWords(rest?.navigator?.devices, deviceId, t)?.usage ?? null;
+  const view: MainView = usageOff && chosenView === "usage" ? "work" : chosenView;
   const panel = useUiStore((s) => s.overview.panel);
   const projectId = useUiStore((s) => s.overview.projectId);
   const section = useMemo(() => mainSections(rest, deviceId)[0] ?? null, [rest, deviceId]);
@@ -96,14 +101,18 @@ export function MainScreen({ actions, deviceId, tool = null }: { actions: Action
     <InToolCell.Provider value={tool !== null}>
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={t("overview.title")} data-main-screen="true" data-main-view={view}>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-md border-b border-border px-lg py-xs" data-overview-navigation="true">
-        <Tabs className="-mb-[calc(var(--spacing-xs)+var(--size-hairline))] min-w-0 self-end overflow-x-auto" value={view} onValueChange={(value) => { setView(value as MainView); useUiStore.getState().setOverview({ panel: null }); }}>
+        <Tabs className="-mb-[calc(var(--spacing-xs)+var(--size-hairline))] min-w-0 self-end overflow-x-auto" value={view} onValueChange={(value) => { if (value === "usage" && usageOff) return; setView(value as MainView); useUiStore.getState().setOverview({ panel: null }); }}>
           <TabsList variant="underline" aria-label={t("overview.viewLabel")} className={cn("gap-md rounded-none p-0", unavailable && needsLiveDevice && "opacity-(--opacity-dimmed)")}>
-            {MAIN_VIEWS.map((choice) => (
-              <TabsTrigger key={choice} value={choice} data-main-tab={choice} className="px-xs py-sm">
-                {t(TAB_LABEL[choice])}
-                {counts[choice]}
-              </TabsTrigger>
-            ))}
+            {MAIN_VIEWS.map((choice) => {
+              const off = choice === "usage" ? usageOff : null;
+              const tab = (
+                <TabsTrigger key={choice} value={choice} data-main-tab={choice} aria-disabled={off ? true : undefined} className="px-xs py-sm aria-disabled:opacity-(--opacity-disabled)">
+                  {t(TAB_LABEL[choice])}
+                  {counts[choice]}
+                </TabsTrigger>
+              );
+              return off ? <Hint key={choice} label={[t(TAB_LABEL[choice]), ...off].join(", ")} content={<span className="whitespace-pre-line">{off.join("\n")}</span>}>{tab}</Hint> : tab;
+            })}
           </TabsList>
         </Tabs>
         {view !== "usage" ? <ProjectChip projects={projects.map(({ workspace }) => workspace)} /> : null}

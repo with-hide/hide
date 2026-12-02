@@ -3,7 +3,7 @@ import { memo, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "../actions";
 import { useInterfaceTranslation } from "../i18n/client";
-import { badgeText, deviceConnected, peerCounts, railFrontId, tileCounts, tileHint, tileMonogram, tileName, type TileCounts } from "../devices";
+import { badgeText, deviceConnected, directDevice, peerCounts, railFrontId, tileCounts, tileHint, tileMonogram, tileName, type TileCounts } from "../devices";
 import { cn } from "../lib/utils";
 import { computerName, computerTiles, numberedComputers, screenState, screenStateKey, type ComputerTile } from "../computers";
 import { numberOf } from "../numbering";
@@ -22,7 +22,7 @@ import { SidebarMenus } from "./sidebar-menus";
 
 /** `core` marks the machine the core runs on, set only while the core works with another machine (Q11). */
 /** `place` is where a WSL distribution's device is, which its hint says after the name (PRD wsl-device B5). */
-export type Tile = { id: string; label: string; icon: "local" | "remote"; place?: string | null };
+export type Tile = { id: string; label: string; icon: "local" | "remote"; place?: string | null; direct?: boolean };
 
 const NO_BOTS: AccessConnection[] = [];
 
@@ -74,6 +74,7 @@ export function DeviceRail({ actions }: { actions: Actions }) {
             label: machineName(devices, computer.id, t),
             icon: computer.id === own ? "local" : "remote",
             place: wslPlace(devices, computer.id, t),
+            direct: directDevice(devices, computer.id) !== null,
           }
         : { id: computer.id, label: computer.screen ? computerName(devices, computer.screen, t) : computer.id, icon: "remote" },
     }));
@@ -167,7 +168,8 @@ const RailTile = memo(function RailTile({ tile, selected, number, actions }: { t
  * the bottom-right instead, with no mark, since what it last reported is not
  * current (B3, B8, B41). No tile wears a crown: every computer runs a core
  * of its own, so "where the core is" marks nothing (PRD device-connect-iroh
- * D-80). While a ⌘ hold reveals the numbers, the tile's keycap floats at its
+ * D-80). A device reached over SSH or WSL alone (`direct`) is an outline where
+ * every other tile is filled. While a ⌘ hold reveals the numbers, the tile's keycap floats at its
  * top left, the corner the marks leave free.
  */
 export function RailTileView({ tile, selected, counts, connected, note = null, number = null, onSelect }: { tile: Tile; selected: boolean; counts: TileCounts; connected: boolean; note?: string | null; number?: number | null; onSelect: () => void }) {
@@ -186,7 +188,9 @@ export function RailTileView({ tile, selected, counts, connected, note = null, n
         data-rail-connected={connected ? "true" : "false"}
         className={cn(
           TILE,
-          "bg-secondary text-body font-semibold hover:text-foreground",
+          "text-body font-semibold hover:text-foreground",
+          // A device reached over SSH or WSL alone is an outline, so it never reads as a computer with a Hide of its own.
+          tile.direct ? "border border-muted-foreground/60" : "bg-secondary",
           selected ? "text-foreground ring-2 ring-foreground ring-offset-2 ring-offset-sidebar" : "text-subtle-foreground",
         )}
         onClick={onSelect}

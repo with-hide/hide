@@ -2,7 +2,7 @@ import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deviceScope } from "./agentScope";
-import { badgeText, deviceConnected, frontDeviceId, frontTitle as frontTitleIn, railFrontId, railShown, readsHere, sidebarBody, tileCounts as drawTileCounts, tileHint as tileHintIn, tileMonogram, tileName as tileNameIn } from "./devices";
+import { badgeText, deviceConnected, directWay, missionHome, frontDeviceId, frontTitle as frontTitleIn, railFrontId, railShown, readsHere, sidebarBody, tileCounts as drawTileCounts, tileHint as tileHintIn, tileMonogram, tileName as tileNameIn } from "./devices";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { computerTiles, numberedComputers } from "./computers";
 import { contextAgents, contextWorkspaces } from "./remote";
@@ -130,6 +130,24 @@ describe("the device rail's facts (quick device-rail-badges)", () => {
   });
 });
 
+describe("a device reached over SSH or WSL alone", () => {
+  const remote = { kind: "remote", ssh_alias: "box" };
+  it.each([
+    ["over SSH", remote, "ssh"],
+    ["a WSL distribution", { kind: "remote", ssh_alias: null, wsl_distro: "Ubuntu" }, "wsl"],
+    ["switched to or paired with its own Hide", { ...remote, peer_key: "k", switched: true }, null],
+    ["a node that dials this core", { ...remote, dials_in: true }, null],
+    ["this core's own machine", { kind: "local", ssh_alias: null }, null],
+  ] as const)("is told from the rest: %s", (_name, device, way) => {
+    expect(directWay(device)).toBe(way);
+  });
+
+  it("has its missions on the core's machine's screen, and every other device its own", () => {
+    const devices = [{ id: "core", kind: "local" }, { id: "box", ...remote }, { id: "mini", ...remote, peer_key: "k" }] as unknown as Device[];
+    expect(["core", "box", "mini"].map((id) => missionHome(devices, id))).toEqual(["core", "core", "mini"]);
+  });
+});
+
 // PRD wsl-device B5, B6: this PC's WSL distribution is a device like any other: named where it is, never
 // Remote, and choosing its tile scopes the lists to its own items by the same device rules as an SSH device.
 describe("this PC's WSL distribution as a device (PRD wsl-device B5, B6)", () => {
@@ -161,8 +179,8 @@ describe("this PC's WSL distribution as a device (PRD wsl-device B5, B6)", () =>
     const devices = windows("local").navigator!.devices;
     expect(frontTitle(devices, WSL)).toEqual({ name: "WSL Ubuntu", note: "This PC" });
     expect(frontTitleIn(devices, WSL, korean)).toEqual({ name: "WSL Ubuntu", note: "이 PC" });
-    // An SSH device keeps its word.
-    expect(frontTitle(devices, "mini")).toEqual({ name: "mini", note: "Remote" });
+    // An SSH device says how it is reached.
+    expect(frontTitle(devices, "mini")).toEqual({ name: "mini", note: "SSH" });
     expect(tileMonogram("WSL Ubuntu")).toBe("WU");
     expect(wslPlace(devices, WSL, korean)).toBe("이 PC");
     expect(wslPlace(devices, "mini", korean)).toBeNull();

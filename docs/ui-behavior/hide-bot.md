@@ -11,7 +11,7 @@ The rest of the room (the session beside it, its desk, 한눈에, the composer's
 
 ## The sidebar row and 내 차례
 
-While Settings › Labs › Hide Bot is on, the sidebar's Hide Bot row stands between the Overview row and the `미션` row with Hide Bot's face and name, and nothing else while no thread holds an unread reply.
+While Settings › Labs › Hide Bot is on, the sidebar's Hide Bot row stands between the Overview row and the `미션` row with Hide Bot's face and name, and nothing else while no thread holds an unread reply; on a device reached over SSH or WSL alone it is dimmed with its reason ([Device rail](devices.md#device-rail)).
 A thread that holds a reply no window has read puts one dot on the row (`desk_threads.unread`); a thread that asks is never marked there, since it stands in 내 차례 of its own.
 A thread that asks the operator is its own 내 차례 line (`SidebarDeskAskRow`), in the 프로젝트 list's Needs You and in the 태스크 list's 내 차례, ordered among the other lines by when it began to wait: the Needs You mark and Hide Bot's face, the thread's first post on one line with how long it has waited, and a warning line of what it asks.
 A waiting card's line names what it asks leave for (`명령 실행을 허락해 주세요`, `파일 수정을 허락해 주세요`, `파일 읽기를 허락해 주세요`, `작업을 허락해 주세요`), and stays until the card is answered or closed; a reply Hide AI read as a question is that question, and leaves once the thread's replies are read.

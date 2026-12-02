@@ -99,3 +99,34 @@ it("draws a device on its way or not connected in place of the live tabs, with n
     expect(tabCounts()).toEqual(["Work", "Projects", "Backlog", "History", "Usage"]);
   } finally { await act(async () => root.unmount()); }
 });
+
+// docs/ui-behavior/devices.md, Device rail: account usage is the core's machine's, so a device reached over SSH alone has no Usage tab.
+it("dims Usage with its reason for a device reached over SSH alone, and shows Work where Usage was chosen", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  initializeInterfaceI18n("en");
+  useShellStore.setState({
+    rest: {
+      navigator: { devices: [{ id: "local", kind: "local", label: "Desk" }, { id: "box", kind: "remote", label: "build-box", ssh_alias: "box" }], workspaces: [] },
+      status: { remote: [] },
+    } as unknown as SnapshotRest,
+    agents: [], connection: "live", sessionWorkSearch: null,
+  });
+  useUiStore.getState().setMainView("usage");
+  useUiStore.getState().setOverview({ projectId: null, panel: null });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const tab = (choice: string) => container.querySelector<HTMLElement>(`[data-main-tab="${choice}"]`)!;
+  const choose = (choice: string) => act(async () => { tab(choice).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); tab(choice).focus(); });
+  try {
+    await act(async () => root.render(<TooltipProvider><MainScreen actions={createActions(() => true)} deviceId="box" /></TooltipProvider>));
+    expect(tab("work").getAttribute("aria-selected")).toBe("true");
+    expect(tab("usage").getAttribute("aria-disabled")).toBe("true");
+    expect(tab("usage").getAttribute("aria-label")).toContain("This is the usage of");
+    await choose("projects");
+    expect(tab("projects").getAttribute("aria-selected")).toBe("true");
+    await choose("usage");
+    expect(tab("projects").getAttribute("aria-selected")).toBe("true");
+    expect(tab("backlog").getAttribute("aria-disabled")).toBeNull();
+  } finally { await act(async () => root.unmount()); }
+});

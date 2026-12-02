@@ -6,6 +6,7 @@ import { Note, Row, Status } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
+import { directWay } from "../devices";
 import { canRetryDevice, deviceLine, deviceProblemLine, deviceReason, helperRetries, kitProblems, retrySignsIn } from "../settings";
 import type { Device, RemoteStatus } from "../snapshot";
 import { useShellStore } from "../store";
@@ -70,7 +71,7 @@ export function DeviceRow({ device, status, place, actions, handlers }: { device
   // One button: a sign-in the device waits on, else Retry where trying again can help.
   const retry = dialed && canRetryDevice(device, status);
   // The connection a device reached over a login uses, which is what its row opens on.
-  const way = !reached ? null : device.wsl_distro ? "wsl" : device.ssh_alias ? "ssh" : null;
+  const way = !reached ? null : directWay(device);
   const open = useUiStore((s) => way !== null && s.devicesOpen.includes(device.id));
   const windows = machineSystem(device) === "Windows";
   const connected = device.state === "ready";

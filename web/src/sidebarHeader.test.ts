@@ -62,6 +62,21 @@ describe("the sidebar's Overview and Missions rows", () => {
   });
 });
 
+describe("the rows of a device reached over SSH or WSL alone", () => {
+  const why = ["Automations can't be used on a device connected over SSH", "Connect it as a server to use it on build-box"];
+  const row = (off: string[] | null) =>
+    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: null, onSearch: () => undefined, automations: { selected: false, count: 3, off, onOpen: () => undefined } })));
+
+  it("keeps its place, dimmed, named with its reason and with no count", () => {
+    expect(texts(row(why), "data-sidebar-automations")).toEqual(["Automations"]);
+    expect(tag(row(why), "data-sidebar-automations")).toContain('aria-disabled="true"');
+    expect(tag(row(why), "data-sidebar-automations")).toContain(`aria-label="Automations, ${why.join(", ").replaceAll("'", "&#x27;")}"`);
+    expect(tag(row(why), "data-sidebar-automations")).not.toMatch(/\sdisabled(?=[\s=>])/);
+    expect(texts(row(null), "data-sidebar-automations")).toEqual(["Automations3"]);
+    expect(tag(row(null), "data-sidebar-automations")).not.toContain("aria-disabled=");
+  });
+});
+
 describe("the sidebar's Add project row (B51)", () => {
   const withAdd = (chord: string | null) =>
     renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: "⌘K", onSearch: () => undefined, addProject: { chord, onOpen: () => undefined } })));

@@ -105,7 +105,7 @@ No usage state becomes a banner, toast or alert.
 The countdown advances once a minute only while the popover or Usage tab is open; the redesign adds no polling or data collection.
 With no history there is no grass section; available account rows remain, and with no visible account chips the footer's chart button opens the available history.
 
-Full history opens Overview's global Usage tab, not a per-project ledger.
+Full history opens Overview's global Usage tab, not a per-project ledger, on the core's machine when the Overview stood on a device reached over SSH or WSL alone, whose sidebar footer draws no usage ([Device rail](devices.md#device-rail)).
 The table starts at the most recent thirty days, with seven-day, ninety-day and retained-year choices and an agent filter.
 The retained year is the existing core projection's bound; Full history does not claim to expose an unlimited lifetime ledger.
 Each recorded date has a summary row, followed by agent rows when expanded; today starts expanded.
