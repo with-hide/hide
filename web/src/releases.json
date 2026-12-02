@@ -117,6 +117,15 @@
         {
           "kind": "fix",
           "text": {
+            "en": "Right-clicking a pane conversation opens the pane menu, and the find bar now appears inside the pane it searches.",
+            "ko": "패널 대화에서 우클릭하면 패널 메뉴가 열리고, 찾기 막대는 검색하는 패널 안에 떠요.",
+            "zh-CN": "右键点击窗格中的对话会打开窗格菜单，查找栏会显示在正在搜索的窗格内。",
+            "ja": "ペインの会話を右クリックするとペインのメニューが開き、検索バーは検索対象のペイン内に表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
             "en": "Conversation marks line up with the first line of text on desktop and phone.",
             "ko": "컴퓨터와 휴대폰의 대화에서 문장 앞 표시가 첫 줄 글자와 나란히 맞아요.",
             "zh-CN": "电脑和手机的对话里，文字前的标记都会对齐第一行。",
