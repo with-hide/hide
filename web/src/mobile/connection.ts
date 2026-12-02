@@ -42,7 +42,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, resetForHost, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, resetForHost, setListScope, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -260,14 +260,17 @@ function connect(): void {
   if (!demo && !pairCode && !credential) return;
   const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
   let refused = false;
-  const ws: PhoneSocket = demo ? new DemoSocket() : relayHost ? new RelaySocket(relayHost, () => {
+  const host = relayHost;
+  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, () => {
+    if (socket !== ws) return;
     // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open.
-    stopped = true;
+    stop();
     const query = new URLSearchParams(window.location.search);
     query.delete("connect");
-    query.set("host", relayHost!.room);
+    query.set("host", host.room);
     window.location.replace(`/?${query}`);
   }, (reason) => {
+    if (socket !== ws) return;
     // The relay's day is spent: an upload stops with its own line rather than starting again on every retry.
     if (reason === "daily_limit") uploadsLost(reason);
     if (["connection_limit", "room_limit", "rate_limit", "daily_limit", "frame_limit"].includes(reason)) patch({ relayError: "busy" });
@@ -386,7 +389,9 @@ function connect(): void {
 
 /** The socket is gone, closed or given up: the screen says so and the retries go on (B23). */
 function settleLoss(ws: PhoneSocket, refused: boolean): void {
-  if (socket === ws) socket = null;
+  // A socket another one has replaced settles nothing of the new one.
+  if (socket !== ws) return;
+  socket = null;
   stopWatch();
   const state = usePhone.getState();
   failPendingSleep();
@@ -992,7 +997,9 @@ function onStartResult(frame: Extract<ServerFrame, { type: "start_result" }>): v
   patch({ startSheet: CLOSED_SHEET, startedAgent: key });
   send({ type: "start_sheet", open: false });
   openStarted();
-  window.setTimeout(() => {
+  if (startedTimer !== null) window.clearTimeout(startedTimer);
+  startedTimer = window.setTimeout(() => {
+    startedTimer = null;
     if (!sameKey(usePhone.getState().startedAgent, key)) return;
     patch({ startedAgent: null });
     openDetail(key);
@@ -1285,11 +1292,13 @@ export function leaveDemo(connectReal = false): void {
 }
 
 async function startRelay(): Promise<void> {
+  // A notification that names another computer while this load still reads is the newer ask, and wins.
+  const ask = ++asked;
   try {
     try { relayPair = await takePairing(); }
     catch { patch({ screen: "unpaired", relayError: "qrError" }); return; }
     const query = new URLSearchParams(window.location.search);
-    openAsked(query);
+    if (ask === asked) openAsked(query);
     if (relayPair) {
       relayHost = { room: relayPair.room, noiseKey: relayPair.noise_key, name: relayPair.name,
         credential: null, protocol: PHONE_PROTOCOL, lastSeen: null };
@@ -1297,8 +1306,10 @@ async function startRelay(): Promise<void> {
       if (query.get("connect") === "1") pairNow();
     } else {
       const host = (await hostStore().list()).find((saved) => saved.room === query.get("host"));
-      if (!host) { window.location.replace("/"); return; }
-      enter(host);
+      if (ask === asked) {
+        if (!host) { window.location.replace("/"); return; }
+        enter(host);
+      }
     }
     window.addEventListener("online", wake);
     window.addEventListener("offline", () => { if (socket) lose(socket); });
@@ -1361,6 +1372,9 @@ function switchTo(host: PairedHost, query: URLSearchParams): void {
   enter(host);
 }
 
+/** The wait for an agent this phone just started to appear in the list. */
+let startedTimer: number | null = null;
+
 /** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
 function forgetRequests(): void {
   lastReply = null;
@@ -1372,6 +1386,8 @@ function forgetRequests(): void {
   lastDelegate = null;
   if (reopenGiveUp) clearTimeout(reopenGiveUp);
   reopenGiveUp = null;
+  if (startedTimer !== null) window.clearTimeout(startedTimer);
+  startedTimer = null;
 }
 
 /**
@@ -1384,9 +1400,9 @@ export function openAddress(address: string): void {
   const room = query.get("host");
   if (!hostedPhone() || demo || relayPair || !room) { window.location.assign(address); return; }
   if (room === relayHost?.room) {
-    // The open computer: its list, or what the address asks of it.
+    // The open computer: what the address asks of it, in front of any detail, or its list.
     asked += 1;
-    patch({ tab: "agents" });
+    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); patch({ tab: "agents" }); setListScope(listScopeOf(query)); }
     openAsked(query);
     return;
   }

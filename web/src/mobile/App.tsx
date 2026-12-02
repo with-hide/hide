@@ -1,9 +1,9 @@
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine, OfflineText } from "./OfflineText";
 // The phone app's screens (PRD mobile-companion D-08, B11-B16, B19-B23,
 // B30, B38): pairing, the refused and unpaired guidance, and the list; the
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
 
-import { Loader2Icon, PlusIcon, XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
@@ -60,6 +60,8 @@ function Screens() {
   const deviceProtocol = usePhone((s) => s.deviceProtocol);
   const tab = usePhone((s) => s.tab);
   const missionOpen = usePhone((s) => s.missionOpen);
+  const missionsRead = usePhone((s) => s.missions !== null);
+  const automationsRead = usePhone((s) => s.automations !== null);
   const prOpen = usePhone((s) => s.prOpen);
   const automationOpen = usePhone((s) => s.automationOpen);
   const pendingOpen = usePhone((s) => s.pendingOpen);
@@ -79,8 +81,9 @@ function Screens() {
   if (waiting) return <main className="min-h-full" />;
   // A worker or a Conductor opened from a mission step is the agent's own detail, on either tab (B36).
   if (detail) return <Detail onBack={closeDetail} />;
-  if (tab === "missions") return missionOpen ? <MissionDetail /> : <MissionsScreen />;
-  if (tab === "automations") return automationOpen ? <AutomationDetail /> : <AutomationsScreen />;
+  // A page asked for before its computer's list came waits on that list's screen, head and tabs drawn.
+  if (tab === "missions") return missionOpen && missionsRead ? <MissionDetail /> : <MissionsScreen />;
+  if (tab === "automations") return automationOpen && automationsRead ? <AutomationDetail /> : <AutomationsScreen />;
   if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
   if (tab === "settings") return <SettingsScreen />;
   return <ListScreen />;
@@ -180,12 +183,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         }
       />
       {/* Out of reach, or before the computer's first list (a page just opened, another computer just switched to): one line says which. */}
-      {dim || (groups === null && !(computers && activeRoom && scope === "all")) ? (
-        <div role="status" className="mt-md flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span>{dim ? <OfflineText /> : t("mobile.relay.connecting")}</span>
-        </div>
-      ) : null}
+      <ConnectionLine dim={dim} waiting={groups === null && !(computers && activeRoom && scope === "all")} className="mt-md" />
       {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}

@@ -117,22 +117,25 @@ export function appPushRefused(): void {
 export async function turnOnAppPush(): Promise<void> {
   if (useAppPush.getState().asking) return;
   set({ asking: true, failed: false });
+  const room = currentHost()?.room;
   try {
     if (usePhone.getState().demo) {
       await push.demoSample({ title: translate("mobile.demo.a1.title"), status_code: "question", state: "needs_you", detail: translate("mobile.demo.a1.ask"), place: "demo · fix/review" });
       set({ demo: true, permission: "granted" });
       return;
     }
-    const room = currentHost()?.room;
     if (!room) throw new Error("no_computer");
     const registration = await push.enable(room);
     writePref(true);
     set({ permission: "granted", outdated: false });
     // The next computer, switched to meanwhile, registers on its own `meta` (`syncAppPush`).
     if (currentHost()?.room === room) send(registrationMessage(registration));
+    // Its `meta` may have come while the choice was still off, so the computer on the page now is registered here.
+    else void syncAppPush();
   } catch (error) {
+    // A failure is that computer's; permission is the phone's, whichever computer is on the page.
     if (nativeCode(error) === "denied") set({ permission: "denied" });
-    else set({ failed: true });
+    else if (currentHost()?.room === room) set({ failed: true });
   } finally {
     set({ asking: false });
   }

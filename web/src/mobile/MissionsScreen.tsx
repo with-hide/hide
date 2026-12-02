@@ -4,7 +4,7 @@
 // it has run and, away from the Mac, its device. What waits on the operator,
 // the groups and the line are `missionList.ts`'s rules; this draws them.
 
-import { ChevronRightIcon, Loader2Icon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { PILL_TONE, ProgressCells, STATE_PILL_TONE } from "../components/mission-tone";
 import { useElapsed } from "../components/elapsed";
 import { GateAheadCount } from "../components/mission-gate";
@@ -16,7 +16,7 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { CLOSED_SHOWN, STATE_PILL, groupMissions, missionPillKey, rowLine, rowLineText, type MissionEntry, type MissionGroup } from "../missionList";
 import { gatesAhead, missionCells } from "../missions";
 import { cn } from "../lib/utils";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { missionEntries, openCount, progress, useMissionEntries } from "./missionModel";
 import type { PhoneMission } from "./protocol";
@@ -39,12 +39,7 @@ export function MissionsScreen() {
         title={t("mobile.missions.title")}
         line={entries && entries.length > 0 ? <span data-phone-missions-open={openCount(entries)}>{t("mobile.missions.running", { count: openCount(entries) })}</span> : null}
       />
-      {dim ? (
-        <div role="status" className="flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : null}
+      <ConnectionLine dim={dim} waiting={entries === null && !failed} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {failed ? (
           // The reason is in the core's log; the operator can do nothing with it here (design principle 13).

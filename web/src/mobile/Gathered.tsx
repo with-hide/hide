@@ -25,17 +25,27 @@ import { setListScope, usePhone } from "./store";
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
 
+/** What the list says of its computers, apart from when each was last seen. */
+const told = (hosts: readonly ConnectableHost[]) => JSON.stringify(hosts.map((host) => ({ ...host, lastSeen: null })));
+
 /** The computers this phone keeps that can connect, in the order it keeps them; null while they are read or when they cannot be. */
 export function useConnectableHosts(): ConnectableHost[] | null {
   const [hosts, setHosts] = useState<ConnectableHost[] | null>(null);
+  // Read again for each computer the page opens on, whose name and answers its last hello saved.
+  const room = usePhone((s) => s.room);
   useEffect(() => {
     let live = true;
     void hostStore().list().then(
-      (saved) => { if (live) setHosts(saved.filter((host): host is ConnectableHost => host.credential !== null)); },
+      (saved) => {
+        if (!live) return;
+        const next = saved.filter((host): host is ConnectableHost => host.credential !== null);
+        // The same list again keeps its identity, so reading it again reconnects no watched computer.
+        setHosts((now) => (now && told(now) === told(next) ? now : next));
+      },
       () => { if (live) setHosts(null); },
     );
     return () => { live = false; };
-  }, []);
+  }, [room]);
   return hosts;
 }
 
@@ -85,6 +95,8 @@ export type Watch = (host: ConnectableHost, changed: (presence: Presence) => voi
 function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, watch: Watch): Record<string, Presence> {
   const [presence, setPresence] = useState<Record<string, Presence>>({});
   useEffect(() => {
+    // Another computer is open: what the others last said before it is not what they say now.
+    setPresence({});
     let stops: (() => void)[] = [];
     const stop = () => { for (const close of stops) close(); stops = []; };
     const follow = () => {

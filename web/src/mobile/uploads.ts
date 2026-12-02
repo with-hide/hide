@@ -68,6 +68,9 @@ let unanswered = 0;
 /** Stages to drop on the computer, sent ahead of any other upload frame once the window has room. */
 const cancels: string[] = [];
 let fileCounter = 0;
+/** Moves on when the bar is emptied for another conversation or computer: what was picked before then goes nowhere. */
+let generation = 0;
+export const uploadGeneration = () => generation;
 
 /** The connection's sender; set once by `connection.ts`. */
 export function bindUploads(send: (message: PhoneMessage) => boolean): void {
@@ -171,6 +174,7 @@ export function retryFile(id: string): void {
 
 /** Every file leaves the bar, and the computer drops what it took: the detail closed, or the computer no longer takes files. */
 export function dropFiles(): void {
+  generation += 1;
   for (const id of held.keys()) cancel(stages.get(id));
   active = null;
   held.clear();
@@ -321,6 +325,7 @@ export function filesSent(key: AgentKey, ids: readonly string[]): void {
  * store's own lines go with the store's reset.
  */
 export function forgetUploads(): void {
+  generation += 1;
   active = null;
   unanswered = 0;
   cancels.length = 0;

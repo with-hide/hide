@@ -9,7 +9,7 @@ import { DeviceConnecting, HostList, VersionScreen } from "./HostList";
 import { Landing, DeviceIdentity } from "./Landing";
 import { scanInApp } from "./ScanQr";
 import { AddChoice, AddScreen, FirstScreen, StartSettings } from "./StartScreens";
-import { addStep, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, MAX_HOSTS, type PairedHost } from "./hosts";
+import { addStep, ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, MAX_HOSTS, type PairedHost } from "./hosts";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { RELAY_URL, relayReady, takePairing } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
@@ -120,13 +120,7 @@ function Loader() {
         if (!path) { setVersion({ device: protocol, supported }); return; }
         const query = new URLSearchParams({ host: target.room });
         const asked = new URLSearchParams(location.search);
-        const tag = asked.get("open");
-        if (tag) query.set("open", tag);
-        // A computer's chip in the gathered view opens that computer's list alone (`gather.ts`).
-        if (asked.has("one")) query.set("one", "1");
-        // So does another computer's automation that stopped for a person.
-        const automation = asked.get("automation");
-        if (automation) query.set("automation", automation);
+        for (const key of ASKED_KEYS) { const value = asked.get(key); if (value) query.set(key, value); }
         let hash = "";
         if ("code" in target) {
           query.set("connect", "1");
