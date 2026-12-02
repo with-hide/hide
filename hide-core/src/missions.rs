@@ -5218,6 +5218,63 @@ pub(crate) mod tests {
         out
     }
 
+    /// B3: a replan that changes a node's gate takes the gate's raise and
+    /// the question it asked with it; one that keeps the gate keeps both.
+    #[test]
+    fn a_replan_that_changes_an_asked_gate_takes_its_raise_and_question() {
+        let gated = |look: &str| {
+            let mut a = node("a", NodeKind::Change, &[]);
+            a.gate = Some(vec![GateInput {
+                look: look.into(),
+                when: GateWhen::End,
+                after: None,
+            }]);
+            plan(vec![a])
+        };
+        let mut asked = apply_plan(
+            &mission(),
+            &gated("the screen"),
+            2,
+            InterfaceLanguage::Korean,
+        )
+        .unwrap();
+        let cause = cause_key(AttentionReason::HumanGate, None, None);
+        asked.nodes[0].attention = Some(Attention {
+            reason: AttentionReason::HumanGate,
+            pr: None,
+            agent: None,
+            key: 1,
+            since_unix_ms: 2,
+            notified: false,
+        });
+        asked.nodes[0].handled = vec![cause.clone()];
+        asked.nodes[0]
+            .criteria
+            .iter_mut()
+            .find(|line| line.kind == crate::mission_criteria::CriterionKind::Human)
+            .unwrap()
+            .asked = Some(7);
+        asked.decision = Some("look at the screen".into());
+        asked.question = Some(Question {
+            key: 7,
+            why: None,
+            options: Vec::new(),
+            recommend: None,
+            node: Some("a".into()),
+            nodes: Vec::new(),
+            asked_at_unix_ms: 2,
+            views: Vec::new(),
+            material_asked: false,
+        });
+        let kept = apply_plan(&asked, &gated("the screen"), 3, InterfaceLanguage::Korean).unwrap();
+        assert!(kept.nodes[0].attention.is_some() && kept.question.is_some());
+        assert_eq!(kept.nodes[0].handled, [cause.clone()]);
+        let changed = apply_plan(&asked, &gated("the log"), 3, InterfaceLanguage::Korean).unwrap();
+        assert_eq!(changed.nodes[0].attention, None);
+        assert!(changed.nodes[0].handled.is_empty());
+        assert!(changed.question.is_none() && changed.decision.is_none());
+    }
+
     /// D-16, B7-B9: a guard on how a mission book is encoded. Every released
     /// mission book, and a mission this build plans and replans, is written
     /// back byte for byte as the build before the workflow split wrote it:

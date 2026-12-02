@@ -17,8 +17,9 @@ use crate::model::InterfaceLanguage;
 
 /// What a replan reads of the run it replaces: its nodes in their order,
 /// a key the run does not hold reading as planned with no lines. A book
-/// read from disk may repeat a key; a node is found by its first record, as
-/// the run finds it, and every record counts as started work.
+/// read from disk may repeat a key: a node is found by its first record, as
+/// the run finds it, while a started record of any of them keeps the key in
+/// the plan.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunSummary {
     pub nodes: Vec<NodeRun>,
@@ -278,10 +279,10 @@ pub(crate) fn plan(
     }
     // A node that ran keeps its record; one that is gone from the plan must
     // be dropped first, so a replan cannot hide work that was done (B28).
-    if before
+    if run
         .nodes
         .iter()
-        .any(|node| run.started(&node.key) && !keys.contains(node.key.as_str()))
+        .any(|node| node.started && !keys.contains(node.key.as_str()))
     {
         return Err("mission_node_in_progress".into());
     }
@@ -801,11 +802,11 @@ mod tests {
             nodes: vec![
                 NodeRun {
                     key: "a".into(),
-                    started: true,
                     ..NodeRun::default()
                 },
                 NodeRun {
                     key: "a".into(),
+                    started: true,
                     ..NodeRun::default()
                 },
             ],

@@ -28,7 +28,7 @@ The checks that need those stay with the mission: paths another open mission is 
 ### The mission applies what changed
 
 `missions::apply_plan` builds the blueprint and run summary from the mission, asks the module, and writes the answer into the run: a node keeps what its worker did while its key stays, a node the plan adds starts planned, and its finish lines are the plan's definitions joined by key with what the run recorded on them (`mission_criteria::planned_lines`); the module reads which lines a node will hold through the same function, so a dependency on a line is judged by the lines the run will have.
-The resets a change makes are the mission's: a changed gate clears its raise and the question it asked, a node made a wait loses its hold, a wait that starts over loses its outcome, and a new destination drops what Hide read of each branch in the old one.
+The resets a change makes are the mission's: a changed gate clears its raise and the question it asked, a wait node loses any hold, a wait that starts over loses its outcome, and a new destination drops what Hide read of each branch in the old one.
 
 ### The file keeps its shape
 
