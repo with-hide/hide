@@ -73,7 +73,8 @@ function registrationMessage(registration: PushRegistration): PhoneMessage {
 
 async function registerWith(room: string, create: boolean): Promise<boolean> {
   const registration = create ? await push.enable(room) : await push.registration(room);
-  if (!registration) return false;
+  // A switch to another computer while the app answered: this room's key never goes to that one.
+  if (!registration || currentHost()?.room !== room) return false;
   return send(registrationMessage(registration));
 }
 
@@ -85,6 +86,7 @@ export async function syncAppPush(): Promise<void> {
   try {
     const permission = await push.state();
     set({ permission });
+    if (currentHost()?.room !== room) return;
     const registered = usePhone.getState().notifications === "on";
     if (!readPref() || permission === "denied") {
       if (registered) send({ type: "push_permission", state: "denied" });
@@ -121,7 +123,8 @@ export async function turnOnAppPush(): Promise<void> {
     const registration = await push.enable(room);
     writePref(true);
     set({ permission: "granted", outdated: false });
-    send(registrationMessage(registration));
+    // The next computer, switched to meanwhile, registers on its own `meta` (`syncAppPush`).
+    if (currentHost()?.room === room) send(registrationMessage(registration));
   } catch (error) {
     if (nativeCode(error) === "denied") set({ permission: "denied" });
     else set({ failed: true });

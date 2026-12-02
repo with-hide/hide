@@ -6,7 +6,7 @@ import { Button } from "../components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../components/ui/context-menu";
 import { cn } from "../lib/utils";
 import { leaveHostPush } from "./appPush";
-import { hostStore, hostLink, removeHost, dropHostPush, ADD_COMPUTER_LINK, ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
+import { hostStore, removeHost, dropHostPush, ADD_COMPUTER_LINK, ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { watchHost, type Presence } from "./presence";
 import { Landing, DeviceIdentity } from "./Landing";
 import { PHONE_PROTOCOL } from "./phoneVersion";
@@ -20,7 +20,7 @@ import { linkMark, type PhoneDevice } from "./protocol";
  * name, then its state and counts), the one being viewed outlined; a long press offers 기기 지우기 (docs/UI_BEHAVIOR.md, The phone
  * app). `card` draws the rows split by hairlines, as a Settings group's card does.
  */
-export function HostList({ t, active, machines = [], activeRoom: named, card = false, choose = (host: PairedHost) => window.location.assign(hostLink(host)) }: { t: TFunction; active?: Presence; /** The Mac being viewed when the page address does not name it (the gallery). */ activeRoom?: string; /** The devices the Mac being viewed reaches, drawn under its row (PRD mobile-companion-ui B9). */ machines?: readonly PhoneDevice[]; card?: boolean; choose?: (host: PairedHost) => void }) {
+export function HostList({ t, active, machines = [], activeRoom: named, card = false, choose }: { t: TFunction; active?: Presence; /** The Mac being viewed when the page address does not name it (the gallery). */ activeRoom?: string; /** The devices the Mac being viewed reaches, drawn under its row (PRD mobile-companion-ui B9). */ machines?: readonly PhoneDevice[]; card?: boolean; /** What a press of a computer does: the start page opens it, a phone page switches to it (`openAddress`). */ choose: (host: PairedHost) => void }) {
   // Undefined while the list is read (the app reads each computer's secret from the Keychain), null when it cannot be read.
   const [hosts, setHosts] = useState<PairedHost[] | null | undefined>(undefined);
   const [error, setError] = useState(false);

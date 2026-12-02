@@ -14,6 +14,7 @@ import { StatusMark } from "../components/status-mark";
 import { AskLine, AutomationAskRows, PhoneLookLine } from "./AutomationsScreen";
 import { MissionAskRows, OtherMissionAskRow } from "./MissionsScreen";
 import { gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
+import { openAddress } from "./connection";
 import { automationLink, dropHostPush, hostLink, hostStore, missionLink, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
@@ -44,8 +45,8 @@ export function openRoom(): string | null {
 }
 
 /**
- * 모두 and each computer by name. 모두 and this computer stay on this page; another computer opens its own list through the start
- * page, which loads the bundle its protocol needs (B55).
+ * 모두 and each computer by name. 모두 and this computer stay on this page; another computer opens its own list in its place
+ * (`openAddress`), or through the start page when it needs another phone protocol's bundle (B55).
  */
 export function ComputerChoice({ hosts, activeRoom }: { hosts: readonly GatheredHost[]; activeRoom: string }) {
   const { t } = useInterfaceTranslation();
@@ -65,7 +66,7 @@ export function ComputerChoice({ hosts, activeRoom }: { hosts: readonly Gathered
         if (!value) return;
         if (value === "all") setListScope("all");
         else if (value === activeRoom) setListScope("one");
-        else window.location.assign(hostLink({ room: value }, undefined, true));
+        else openAddress(hostLink({ room: value }, undefined, true));
       }}
     >
       <ToggleGroupItem value="all" variant="pill" className="min-h-(--size-touch-target) shrink-0 px-md" data-phone-computer-choice="all">{t("mobile.gather.all")}</ToggleGroupItem>
@@ -205,7 +206,7 @@ function AskRows({ here, others, looks, missions }: { here: GatheredHost | undef
         <ul data-phone-gathered-missions={missions.length}>
           {missions.map(({ host, mission }) => (
             <li key={`${host.room}|${mission.id}`} data-phone-gathered-mission={`${host.room}|${mission.id}`}>
-              <OtherMissionAskRow mission={mission} computer={host.name} onOpen={() => window.location.assign(missionLink(host, mission.id))} />
+              <OtherMissionAskRow mission={mission} computer={host.name} onOpen={() => openAddress(missionLink(host, mission.id))} />
             </li>
           ))}
         </ul>
@@ -218,7 +219,7 @@ function OtherAskRow({ host, ask }: OtherAsk) {
   const { t } = useInterfaceTranslation();
   return (
     <li className="relative" data-phone-gathered-ask={`${host.room}|${ask.id}`}>
-      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => window.location.assign(automationLink(host, ask.id))} />
+      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, ask.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
         <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-warning" />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
@@ -235,7 +236,7 @@ function OtherLookRow({ host, look }: OtherLook) {
   const { t } = useInterfaceTranslation();
   return (
     <li className="relative" data-phone-gathered-look={`${host.room}|${look.id}`}>
-      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => window.location.assign(automationLink(host, look.id))} />
+      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, look.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
         <StatusMark mark="turn" automation="once" className="size-(--size-icon)" />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">

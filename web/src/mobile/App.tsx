@@ -179,6 +179,12 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
           <span><OfflineText /></span>
         </div>
+      ) : groups === null && !(computers && activeRoom && scope === "all") ? (
+        // Before the computer's first list (a page just opened, or another computer just switched to): its list is on its way.
+        <div role="status" className="mt-md flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-list-state="connecting">
+          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
+          <span>{t("mobile.relay.connecting")}</span>
+        </div>
       ) : null}
       {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
       {installHint && !standalone() ? <InstallHint /> : null}

@@ -7,6 +7,8 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { usePhone } from "./store";
 import { DeviceTile, HostList } from "./HostList";
+import { openAddress } from "./connection";
+import { hostLink } from "./hosts";
 import { DemoHostPanel, SamplePill } from "./Demo";
 import { headName, machinesName, shownThrough } from "./protocol";
 
@@ -39,7 +41,7 @@ export function HostPicker({ name, activeRoom, defaultOpen = false }: { name: st
         <SheetTitle className="text-subhead font-semibold text-foreground">{t("mobile.relay.devices")}</SheetTitle>
         <SheetClose asChild><Button variant="ghost" size="icon" className="size-(--size-touch-target)" aria-label={t("common.close")}><XIcon aria-hidden="true" /></Button></SheetClose>
       </SheetHeader>
-      <div className="pb-lg">{open && active.demo ? <DemoHostPanel /> : open ? <HostList t={t} machines={active.devices} activeRoom={activeRoom} active={{ online: active.connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} /> : null}</div>
+      <div className="pb-lg">{open && active.demo ? <DemoHostPanel /> : open ? <HostList t={t} choose={(host) => { setOpen(false); openAddress(hostLink(host)); }} machines={active.devices} activeRoom={activeRoom} active={{ online: active.connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} /> : null}</div>
     </SheetContent>
   </Sheet>;
 }

@@ -314,13 +314,21 @@ export function filesSent(key: AgentKey, ids: readonly string[]): void {
   patch(left.length > 0 ? { files: left } : { files: [], fileNotice: null });
 }
 
-/** Forgets what this module holds; for tests. */
-export function resetUploads(): void {
+/**
+ * Forgets every file and upload of the computer that was open, its cancels included, so nothing of it is sent to the next one; the
+ * store's own lines go with the store's reset.
+ */
+export function forgetUploads(): void {
   active = null;
   unanswered = 0;
   cancels.length = 0;
   held.clear();
   stages.clear();
+}
+
+/** Forgets what this module holds; for tests. */
+export function resetUploads(): void {
+  forgetUploads();
   patch({ sent: [] });
   sender = () => false;
 }

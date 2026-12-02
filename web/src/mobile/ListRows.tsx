@@ -21,7 +21,7 @@ import { agentProductName } from "../agentAdapters";
 import { lineText, markWords, rowDimmed } from "../agentRow";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { sleepingCaption } from "../sleeping-session";
-import { actOnSleepingSession, openDetail } from "./connection";
+import { actOnSleepingSession, openAddress, openDetail } from "./connection";
 import type { GatheredRow } from "./gather";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
@@ -344,7 +344,7 @@ function GatheredAgentRow({ agent, item }: { agent: PhoneAgent; item: GatheredRo
   const label = [words, agent.title, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
   const open = () => {
     if (item.here) openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation");
-    else window.location.assign(hostLink(item.host, keyTag(agent)));
+    else openAddress(hostLink(item.host, keyTag(agent)));
   };
   return (
     <RowButton
@@ -382,7 +382,7 @@ function GatheredSleepingRow({ session, item }: { session: PhoneSleepingSession;
     <RowButton
       aria-label={[session.title, item.host.name, agentProductName(session.agent_kind), caption].join(", ")}
       className="min-h-(--size-touch-target) rounded-none px-none py-md hover:bg-transparent active:bg-accent"
-      onClick={() => window.location.assign(hostLink(item.host, undefined, true))}
+      onClick={() => openAddress(hostLink(item.host, undefined, true))}
     >
       <TwoLineRow
         lead={<StatusMark mark="asleep" data-phone-mark="asleep" />}

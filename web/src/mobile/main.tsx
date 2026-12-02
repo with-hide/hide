@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client";
 import "../index.css";
 import "./mobile.css";
 import { App } from "./App";
-import { currentHost, openNoticed, start } from "./connection";
+import { currentHost, openAddress, openNoticed, start } from "./connection";
 import { PhoneLanguageBoundary } from "./language";
 import { openKey } from "./protocol";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
@@ -30,7 +30,7 @@ followNativeLinks((_pair, link) => window.location.assign(`/${new URL(link).hash
 followPushOpens((target) => {
   const key = openKey(target.tag);
   if (key && (currentHost()?.room ?? new URLSearchParams(location.search).get("host")) === target.room) openNoticed(key);
-  else window.location.assign(pushOpenAddress(target));
+  else openAddress(pushOpenAddress(target));
 });
 
 const followColorTheme = (value: string | null) =>

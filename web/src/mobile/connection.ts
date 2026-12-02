@@ -42,14 +42,15 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, resetForHost, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { appHost } from "./appHost";
 import { appPushRefused, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, syncPush } from "./push";
 import { RelaySocket, type PhoneSocket } from "./relaySocket";
-import { bindUploads, dropFiles, filesSent, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
@@ -260,8 +261,12 @@ function connect(): void {
   const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
   let refused = false;
   const ws: PhoneSocket = demo ? new DemoSocket() : relayHost ? new RelaySocket(relayHost, () => {
+    // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open.
     stopped = true;
-    window.location.replace(`/?host=${encodeURIComponent(relayHost!.room)}`);
+    const query = new URLSearchParams(window.location.search);
+    query.delete("connect");
+    query.set("host", relayHost!.room);
+    window.location.replace(`/?${query}`);
   }, (reason) => {
     // The relay's day is spent: an upload stops with its own line rather than starting again on every retry.
     if (reason === "daily_limit") uploadsLost(reason);
@@ -1284,37 +1289,106 @@ async function startRelay(): Promise<void> {
     try { relayPair = await takePairing(); }
     catch { patch({ screen: "unpaired", relayError: "qrError" }); return; }
     const query = new URLSearchParams(window.location.search);
-    const tag = query.get("open");
-    if (tag) {
-      const { open } = parseFragment(`#open=${encodeURIComponent(tag)}`);
-      if (open) patch({ pendingOpen: open });
-    }
-    // Another computer's automation that stopped for a person, pressed in the gathered view, opens on its page here.
-    const automation = query.get("automation");
-    if (automation) openAutomation(automation);
-    // Likewise another computer's mission that is its own 내 차례 item.
-    const mission = query.get("mission");
-    if (mission) openMission(mission);
+    openAsked(query);
     if (relayPair) {
       relayHost = { room: relayPair.room, noiseKey: relayPair.noise_key, name: relayPair.name,
         credential: null, protocol: PHONE_PROTOCOL, lastSeen: null };
       patch({ screen: "pair", macName: relayPair.name });
       if (query.get("connect") === "1") pairNow();
     } else {
-      relayHost = (await hostStore().list()).find((host) => host.room === query.get("host")) ?? null;
-      if (!relayHost) { window.location.replace("/"); return; }
-      credential = relayHost.credential;
-      // A revoked device opened from a link or a notification says so without dialing it.
-      if (!credential) { stopped = true; patch({ screen: "refused", refusal: "revoked" }); return; }
-      patch({ screen: "app", macName: relayHost.name, unreachable: !navigator.onLine });
-      connect();
+      const host = (await hostStore().list()).find((saved) => saved.room === query.get("host"));
+      if (!host) { window.location.replace("/"); return; }
+      enter(host);
     }
     window.addEventListener("online", wake);
     window.addEventListener("offline", () => { if (socket) lose(socket); });
     document.addEventListener("visibilitychange", () => { if (!hidden()) wake(); });
     window.addEventListener("pagehide", stop);
     window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
+    // Back and forward between computers this page switched to in place follow the address as a load of it would.
+    window.addEventListener("popstate", () => {
+      const query = new URLSearchParams(window.location.search);
+      if (query.get("host") === relayHost?.room) return;
+      void hostStore().list().then((hosts) => {
+        const host = hosts.find((saved) => saved.room === query.get("host"));
+        if (host) switchTo(host, query); else window.location.reload();
+      }, () => window.location.reload());
+    });
   } catch { patch({ screen: "unpaired", relayError: "storage" }); }
+}
+
+/** What a start-page address asks to open once its computer is on screen: an agent (`open`), an automation or a mission. */
+function openAsked(query: URLSearchParams): void {
+  const tag = query.get("open");
+  if (tag) {
+    const { open } = parseFragment(`#open=${encodeURIComponent(tag)}`);
+    if (open) openNoticed(open);
+  }
+  // Another computer's automation that stopped for a person, pressed in the gathered view, opens on its page here.
+  const automation = query.get("automation");
+  if (automation) openAutomation(automation);
+  // Likewise another computer's mission that is its own 내 차례 item.
+  const mission = query.get("mission");
+  if (mission) openMission(mission);
+}
+
+/** Connects this page to a saved computer: the one path a page load and an in-place switch take. */
+function enter(host: PairedHost): void {
+  relayHost = host;
+  credential = host.credential;
+  // A revoked device opened from a link or a notification says so without dialing it.
+  if (!credential) { stopped = true; patch({ screen: "refused", refusal: "revoked" }); return; }
+  stopped = false;
+  attempt = 0;
+  patch({ screen: "app", macName: host.name, unreachable: !navigator.onLine });
+  connect();
+}
+
+/**
+ * Puts another saved computer on this page in place of the open one, as a load of its address would but without loading the page:
+ * this connection ends (a late frame of it reaches nothing), every request and read it carried is forgotten, the store starts over
+ * from nothing of the old computer, and the new one is entered. A computer of another phone protocol is found at its join, before
+ * anything is sent, and loads the start page then (`connect`).
+ */
+function switchTo(host: PairedHost, query: URLSearchParams): void {
+  stop();
+  forgetRequests();
+  dropTransfer();
+  forgetUploads();
+  resetForHost(listScopeOf(query));
+  openAsked(query);
+  enter(host);
+}
+
+/** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
+function forgetRequests(): void {
+  lastReply = null;
+  lastMissionAnswer = null;
+  lastMaterial = null;
+  lastStart = null;
+  lastMerge = null;
+  lastAutomation = null;
+  lastDelegate = null;
+  if (reopenGiveUp) clearTimeout(reopenGiveUp);
+  reopenGiveUp = null;
+}
+
+/**
+ * Opens a start-page address (`hostLink`, `missionLink`, `automationLink`, `pushOpenAddress`). A computer this phone keeps opens on this
+ * page, in place; anything else (the sample, a computer it no longer keeps, a page opened from a QR) goes through the start page.
+ * The address stays the computer's, so a reload or a shared link opens the same one, and Back returns to the one before.
+ */
+export function openAddress(address: string): void {
+  const query = new URL(address, window.location.href).searchParams;
+  const room = query.get("host");
+  if (!hostedPhone() || demo || relayPair || !room) { window.location.assign(address); return; }
+  if (room === relayHost?.room) { openAsked(query); return; }
+  void hostStore().list().then((hosts) => {
+    const host = hosts.find((saved) => saved.room === room);
+    if (!host) { window.location.assign(address); return; }
+    window.history.pushState(null, "", `${window.location.pathname}?${query}`);
+    switchTo(host, query);
+  }, () => window.location.assign(address));
 }
 
 /** End timers and sockets before a host switch; no pending command crosses hosts. */

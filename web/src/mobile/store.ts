@@ -381,6 +381,15 @@ export function patch(next: Partial<PhoneState>): void {
   usePhone.setState(next);
 }
 
+/**
+ * Starts the store over for another computer, as a load of its page would: nothing the open computer sent or this phone asked of it
+ * stays. The phone's own language and theme stay until the new computer's first list says them, so the page does not flash.
+ */
+export function resetForHost(listScope: "all" | "one"): void {
+  const { interfaceLanguage, colorTheme } = usePhone.getState();
+  usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme }, true);
+}
+
 /** Switches the agents tab between every computer and this one, and keeps the choice in the address so a reload keeps it too. */
 export function setListScope(scope: "all" | "one"): void {
   patch({ listScope: scope });
