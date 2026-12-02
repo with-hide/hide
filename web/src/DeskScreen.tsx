@@ -42,7 +42,7 @@ import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
 import { leaveDesk } from "./keyboard";
-import { keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
+import { DESK_TRAY, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
@@ -291,7 +291,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState(draft.text.length);
   const box = useRef<MentionInputHandle>(null);
-  const tray = useComposerTray();
+  const tray = useComposerTray(DESK_TRAY);
   const byId = useMemo(() => Object.fromEntries(jobs.map((job) => [job.id, job])), [jobs]);
   // Older threads this window loaded with `이전 스레드 더 보기` (B46); another window's list is its own.
   const [older, setOlder] = useState<{ rows: DeskThreadRow[]; more: boolean } | null>(null);

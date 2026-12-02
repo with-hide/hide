@@ -8,7 +8,7 @@ import type { DeskJob } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
-import { fileWords, keepSent, mentionAt, pickCommand, pickWords, useComposerTray } from "../../deskComposer";
+import { fileWords, keepSent, mentionAt, pickCommand, pickWords, sessionTrayKey, useComposerTray } from "../../deskComposer";
 import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMentionFiles } from "../../sessionInput";
 import { checkoutOfPane, type DeskAgentId, type SleepingSession } from "../../snapshot";
 import { conversationSleep } from "../../sleep";
@@ -104,10 +104,12 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   };
   const [caret, setCaret] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
-  const tray = useComposerTray();
-  // The request a send is waiting on and the tiles it carried, while this panel stands; its words wait beside the
-  // pane's draft (`sessionDraftSends.ts`), so a send still unanswered when the panel closed holds the next one too.
-  const [sent, setSent] = useState<{ request: string; tiles: string[] } | null>(null);
+  // The files are the pane's too, kept as the words are (`keptTrays`): they stay while the operator is at the terminal
+  // or another session, and a send's answer takes them out wherever the panel is (`sessionDraftSends.ts`).
+  const tray = useComposerTray(paneId ? sessionTrayKey(paneId) : null, paneId ? remoteTargetOfPane(useShellStore.getState().rest, paneId) : null);
+  // The request a send is waiting on, while this panel stands; its words and files wait beside the pane's draft
+  // (`sessionDraftSends.ts`), so a send still unanswered when the panel closed holds the next one too.
+  const [sent, setSent] = useState<{ request: string } | null>(null);
   const pending = useRef<typeof sent>(null);
   const holdSent = (next: typeof sent) => { pending.current = next; setSent(next); };
   const waiting = useUiStore((s) => (paneId ? s.sessionDrafts.some((draft) => draft.pane === paneId && draft.sending) : false));
@@ -116,8 +118,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const words = (reason: string) => (INPUT_WORDS.has(reason) ? t(`desk.thread.input.${reason}` as MessageKey) : refusalText(reason, t));
 
   // A send takes the words out of the box at once, and `sessionDraftSends.ts` gives them back on a refusal or lets
-  // them go once the pane took them, whether this panel still stands or not; here only the line and the files the
-  // send carried follow its direct completion. Subscribe to every frame: React may batch two answers into one
+  // them go once the pane took them, whether this panel still stands or not, as the files it carried do; here only
+  // the line follows its direct completion. Subscribe to every frame: React may batch two answers into one
   // render, and another request's last result must never hide this request's result.
   useEffect(() => useShellStore.subscribe((state, previous) => {
     const input = state.threadInputResult;
@@ -127,17 +129,13 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     if (input && input !== previous.threadInputResult && input.request_id === current.request && input.state !== "sending") {
       pending.current = null;
       setSent(null);
-      if (input.state === "refused") setNotice(input.reason && !STRIP_REASONS.has(input.reason) ? words(input.reason) : null);
-      else {
-        current.tiles.forEach(tray.remove);
-        setNotice(null);
-      }
+      setNotice(input.state === "refused" && input.reason && !STRIP_REASONS.has(input.reason) ? words(input.reason) : null);
     } else if (refusal && refusal !== previous.composerRefusal && refusal.request_id === current.request) {
       pending.current = null;
       setSent(null);
       setNotice(words(refusal.reason));
     }
-  }), [tray.remove, t]);
+  }), [t]);
   useEffect(() => {
     if (uncertain) { holdSent(null); setNotice(words("uncertain")); }
   }, [uncertain]);
@@ -158,8 +156,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     } else if (request) {
       // The bubble the record will show names these files by their stages, here and on a device.
       files.forEach((file, index) => keepSent(`${request}-${index}`, file.name, file.image));
-      holdSent({ request, tiles: files.map((file) => file.id) });
-      useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, text);
+      holdSent({ request });
+      useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, text, false, files.map((file) => file.id));
       setNotice(null);
     } else {
       setNotice(words("forward_failed"));
@@ -236,7 +234,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     if (!canSend()) return;
     const request = actions.switchThread(thread.generation, thread.pane_id, to);
     if (request) {
-      holdSent({ request, tiles: [] });
+      holdSent({ request });
       useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
       setNotice(null);
     } else {
@@ -250,7 +248,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     if (!canSend()) return;
     const request = actions.interruptThread(thread.generation, thread.pane_id);
     if (request) {
-      holdSent({ request, tiles: [] });
+      holdSent({ request });
       useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
       setNotice(null);
     } else {
@@ -264,7 +262,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     if (!canSend()) return;
     const request = submitThreadLeftover(thread.generation, thread.pane_id, leftover.text);
     if (request) {
-      holdSent({ request, tiles: [] });
+      holdSent({ request });
       // Held beside the pane's draft as the switch and ■ are, so a dropped connection ends the wait (`sessionDraftSends.ts`).
       useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
       setNotice(null);

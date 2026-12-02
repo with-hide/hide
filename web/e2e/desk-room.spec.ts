@@ -86,7 +86,9 @@ async function startDesk(page: Page, name: string, open = true, agents = true): 
 }
 
 const room = (page: Page) => page.locator("[data-desk-room]");
-const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane}"]`);
+// An agent that needs a look is drawn in the sidebar's raised section and again in its project's tree (`projectRows`), so a
+// row is the tree's, which stays whatever the agent needs; the raised copy comes and goes as the core says it does.
+const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane}"]:not([data-raised-group] *)`);
 
 /** Opens `name` from the session's Explorer on Desk's desk, with the session beside Desk, and gives its editor. */
 async function openDeskFile(page: Page, desk: Desk, name: string) {
@@ -189,6 +191,12 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
     await expect(panel).toBeVisible();
 
+    // A file attached in the box stays through the terminal and back, as the words do (operator report 2026-12-02).
+    await panel.locator("[data-desk-composer-input]").click();
+    await page.keyboard.insertText("kept words");
+    await panel.locator("[data-desk-composer-picker]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("png") });
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveCount(1);
+
     // The pane's one terminal stands in the panel, Desk staying in front, and takes the keys typed there.
     await page.keyboard.press(chord("desk_terminal"));
     const terminal = page.locator(`[data-desk-session-terminal-view="${desk.pane}"]`);
@@ -208,6 +216,9 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
     await expect(terminal).toHaveCount(0);
     await expect(panel.locator("[data-desk-composer-input]")).toBeFocused();
     await screenshot(page, "desk-session-conversation");
+    await expect(panel.locator("[data-desk-composer-input]")).toHaveValue("kept words");
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveCount(1);
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveAttribute("data-desk-attachment-kind", "image");
 
     // ↗ is the way to the session's own tab, where the same chord toggles the pane's conversation in place.
     await page.locator("[data-desk-session-own-tab]").click();
