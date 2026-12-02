@@ -49,18 +49,20 @@ pub(crate) fn shown<'a>(agent_manual: Option<&'a str>, hide: Option<&'a HideName
     }
 }
 
-/// The agent's own manual title a Hide name is compared with: the row's
-/// last read that reached the end of the session's records, else the one
-/// the ledger keeps, which moves only with such a read while the session
-/// holds a Hide name.
+/// The agent's own manual title a Hide name is compared with: as the row's
+/// last read that reached the end of the session's records left it (a read
+/// that starts from the ledger's title, which moves only with such a read
+/// while the session holds a Hide name), else, for a row no read describes,
+/// its record's.
 pub(crate) fn agent_manual<'a>(
     facts: Option<&'a crate::request_view::RowFacts>,
     record: Option<&'a crate::links::ledger::SessionMetadata>,
 ) -> Option<&'a str> {
-    facts
-        .and_then(|facts| facts.native_custom_title_settled.as_deref())
-        .or_else(|| record.and_then(|record| record.manual_title.as_deref()))
-        .filter(|title| !title.trim().is_empty())
+    match facts {
+        Some(facts) => facts.native_custom_title_settled.as_deref(),
+        None => record.and_then(|record| record.manual_title.as_deref()),
+    }
+    .filter(|title| !title.trim().is_empty())
 }
 
 /// A name as the ledger keeps it, in its two columns.

@@ -1933,6 +1933,12 @@ impl LabelWorker {
             if record.facts.custom_title.is_none() {
                 record.facts.custom_title.clone_from(&saved.manual_title);
             }
+            // The ledger's manual title is the last settled one while the
+            // session holds a Hide name, so a read that starts again from the
+            // first records compares with it until it reaches the end.
+            if record.facts.custom_title_settled.is_none() {
+                record.facts.custom_title_settled.clone_from(&saved.manual_title);
+            }
             if record.goal.is_none() {
                 record.goal.clone_from(&saved.goal);
             }

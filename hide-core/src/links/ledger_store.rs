@@ -1707,8 +1707,6 @@ impl LinkStore {
         Ok(FoldAsk::Folded)
     }
 
-    /// Every saved plan, for the core to hold (PRD hide-plan D-30). A row
-    /// this build cannot read is left out with a diagnostic, never guessed.
     /// Every Hide name, the newest session's first, at most
     /// `session_names::NAME_LIMIT`.
     pub fn ledger_session_names(
@@ -1741,6 +1739,8 @@ impl LinkStore {
             .map_err(failed)
     }
 
+    /// Every saved plan, for the core to hold (PRD hide-plan D-30). A row
+    /// this build cannot read is left out with a diagnostic, never guessed.
     pub fn ledger_plans(&self) -> Result<Vec<crate::plans::Plan>, String> {
         let mut statement = self
             .connection
