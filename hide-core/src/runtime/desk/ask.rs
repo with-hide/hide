@@ -8,12 +8,9 @@
 use serde_json::{Value, json};
 
 use crate::desk::thread_store::ThreadAsk;
-use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem, DeskQueuedMessage};
+use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem};
 use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
-
-/// The ask's first line Needs You shows, in characters.
-const ASK_LINE_CHARS: usize = 200;
 
 impl Runtime {
     /// `hide thread ask`, its sizes already admitted
@@ -57,6 +54,8 @@ impl Runtime {
             }
             None => None,
         };
+        // The line keeps the one question that waits (`ThreadLine::ask`);
+        // the card it replaces says so.
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found".into());
         };
@@ -69,15 +68,8 @@ impl Runtime {
         {
             *replaced = true;
         }
-        let at_ms = crate::links::now_ms();
         let id = body.conversation.next_id();
-        line.ask = Some(ThreadAsk {
-            item: id,
-            at_ms,
-            line: first_line(question),
-            pane: session.as_ref().map(|session| session.pane_id.clone()),
-        });
-        body.conversation.push(DeskItem::Ask {
+        let card = DeskItem::Ask {
             id,
             question: question.to_owned(),
             choices: choices
@@ -85,10 +77,12 @@ impl Runtime {
                 .map(|choice| choice.trim().to_owned())
                 .collect(),
             session,
-            at_ms,
+            at_ms: crate::links::now_ms(),
             answer: None,
             replaced: false,
-        });
+        };
+        line.ask = ThreadAsk::of(&card);
+        body.conversation.push(card);
         self.desk_mark_item(thread, id);
         self.desk.threads.changed(thread);
         self.desk_changed();
@@ -96,24 +90,33 @@ impl Runtime {
     }
 
     /// A reply to thread `thread` while its agent asks answers the ask: the
-    /// card keeps what was answered, the bot line leaves, and the reply,
-    /// queued as `message`, carries the question to the agent.
-    pub(super) fn desk_answer_ask(&mut self, thread: u64, text: &str, message: u64) {
-        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
-            return;
-        };
-        let Some(ask) = line.ask.take() else {
-            return;
-        };
+    /// bot line leaves, the card (when the body still holds it) keeps what
+    /// was answered, and the reply, queued as `message`, goes to the agent
+    /// as the returned words: the question and its session first, from the
+    /// line's record, so the agent knows which ask it answers and whom to
+    /// pass it on to. None when no question waits.
+    pub(super) fn desk_answer_ask(
+        &mut self,
+        thread: u64,
+        text: &str,
+        message: u64,
+    ) -> Option<String> {
+        let (line, body) = self.desk.threads.parts_mut(thread)?;
+        let ask = line.ask.take()?;
         let card = body
             .conversation
             .items
             .iter_mut()
             .find(|item| item.id() == ask.item);
+        let mut named = None;
         if let Some(DeskItem::Ask {
-            choices, answer, ..
+            choices,
+            answer,
+            session,
+            ..
         }) = card
         {
+            named = session.as_ref().map(|session| session.name.clone());
             *answer = Some(DeskAskAnswer {
                 choice: choices
                     .iter()
@@ -124,51 +127,20 @@ impl Runtime {
                 message,
             });
         }
+        let about = ask.pane.map_or_else(String::new, |pane| {
+            let name = self
+                .agent_rows()
+                .find(|row| row.pane_id == pane)
+                .map(|row| row.identity_label.clone())
+                .or(named)
+                .unwrap_or_else(|| pane.clone());
+            format!(" about {name} (pane {pane})")
+        });
+        Some(format!(
+            "The operator answered your question{about}: \"{}\"\nTheir answer:\n{text}",
+            ask.line
+        ))
     }
-
-    /// What reaches the agent for `message` when it answers its question:
-    /// the question and its session first, so the agent knows which ask it
-    /// answers and whom to pass it on to; none for any other message.
-    pub(super) fn desk_answer_words(
-        &self,
-        thread: u64,
-        message: &DeskQueuedMessage,
-    ) -> Option<String> {
-        let body = self.desk.threads.body(thread)?;
-        body.conversation
-            .items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                DeskItem::Ask {
-                    question,
-                    session,
-                    answer: Some(answer),
-                    ..
-                } if answer.message == message.id => {
-                    let about = session.as_ref().map_or_else(String::new, |session| {
-                        format!(" about {} (pane {})", session.name, session.pane_id)
-                    });
-                    Some(format!(
-                        "The operator answered your question{about}: \"{}\"\nTheir answer:\n{}",
-                        first_line(question),
-                        message.text
-                    ))
-                }
-                _ => None,
-            })
-    }
-}
-
-fn first_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(ASK_LINE_CHARS)
-        .collect()
 }
 
 #[cfg(test)]
@@ -177,7 +149,7 @@ mod tests {
 
     use super::super::parent::tests::{Bot, CHILD_PANE, ended};
     use super::super::seat::{SeatReport, TurnOutcome};
-    use super::super::tests::{opened, send, sent};
+    use super::super::tests::{listed, opened, send, sent};
     use super::super::thread_call::tests::{call, rows, started};
     use crate::desk::AdapterId;
     use crate::model::{DeskItem, DeskThreadAskKind, DeskThreadState};
@@ -426,5 +398,187 @@ mod tests {
         .unwrap();
         assert!(sent(&received).text.contains(QUESTION));
         assert_ne!(rows(&runtime)[0]["state"], "asking");
+    }
+
+    /// The id of the card that asks `question`.
+    fn card_of(items: &[DeskItem], question: &str) -> u64 {
+        items
+            .iter()
+            .find_map(|item| match item {
+                DeskItem::Ask {
+                    id,
+                    question: asked,
+                    ..
+                } if asked == question => Some(*id),
+                _ => None,
+            })
+            .expect("the card")
+    }
+
+    /// Review round 1, S2 (B18, B46): a choice pressed on a card a newer
+    /// question replaced, or on one already answered from another screen,
+    /// answers nothing and queues nothing; the card that waits takes it,
+    /// once.
+    #[test]
+    fn a_choice_on_a_card_that_no_longer_waits_answers_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        let caller = desk_caller_id(bot.grant);
+        ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
+        let node = bot.runtime.node.as_str().to_owned();
+        bot.runtime
+            .desk_thread_ask_command(&node, &caller, "Which greeting?", &[], None)
+            .unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        let old = card_of(&bot.items(), QUESTION);
+        let new = card_of(&bot.items(), "Which greeting?");
+
+        assert!(!send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "Merge", "ask": old})
+        ));
+        assert!(bot.sends().is_empty(), "nothing went");
+        assert_eq!(
+            bot.asks(),
+            [DeskThreadAskKind::Bot {
+                line: "Which greeting?".into()
+            }]
+        );
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "Hello", "ask": new})
+        ));
+        let text = bot.sends().pop().expect("the answer went").1;
+        assert!(text.contains("\"Which greeting?\""), "{text}");
+        assert!(
+            !send(
+                &mut bot.runtime,
+                Some(1),
+                json!({"text": "Hello", "ask": new})
+            ),
+            "a second press on the answered card is refused"
+        );
+    }
+
+    /// Review round 1, S2 and Claude m2 (B18): words pressed on the card
+    /// are its answer whatever they look like, while an agent command typed
+    /// in the box while a card waits still runs as a command and leaves the
+    /// card waiting.
+    #[test]
+    fn a_command_typed_while_a_card_waits_stays_a_command_and_a_card_press_is_words() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        listed(&mut bot.runtime, AdapterId::CLAUDE, &["compact"]);
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        ask_as(&mut bot.runtime, &desk_caller_id(bot.grant), &[], None).unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        let card = card_of(&bot.items(), QUESTION);
+
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "/compact"})));
+        let (tag, text) = bot.sends().pop().expect("the command went");
+        assert_eq!(text, "/compact");
+        assert_eq!(
+            bot.asks(),
+            [DeskThreadAskKind::Bot {
+                line: QUESTION.into()
+            }],
+            "the card still waits"
+        );
+        ended(&mut bot.runtime, 0, tag);
+
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "/compact", "ask": card})
+        ));
+        let text = bot.sends().pop().expect("the answer went").1;
+        assert!(
+            text.contains(&format!("\"{QUESTION}\"")) && text.ends_with("/compact"),
+            "{text}"
+        );
+        assert!(bot.asks().is_empty());
+    }
+
+    /// Review round 1, S3 (B18): the waiting card outlives the
+    /// conversation's cap, and an answer carries its question to the agent
+    /// from the line's record even once its card is gone.
+    #[test]
+    fn the_waiting_card_outlives_the_cap_and_the_answer_keeps_its_question_without_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        ask_as(
+            &mut bot.runtime,
+            &desk_caller_id(bot.grant),
+            &["Merge"],
+            Some(CHILD_PANE),
+        )
+        .unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        let card = card_of(&bot.items(), QUESTION);
+        let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+        for _ in 0..crate::desk::MAX_ITEMS + 3 {
+            let id = body.conversation.next_id();
+            body.conversation.push(DeskItem::Notice {
+                id,
+                notice: crate::model::DeskNotice::CommandLeftOut,
+                agent: None,
+                detail: None,
+            });
+        }
+        assert_eq!(card_of(&bot.items(), QUESTION), card, "the card stayed");
+
+        // The card goes (a body whose file was lost): the line's record
+        // still answers with the question and its session.
+        let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+        body.conversation
+            .items
+            .retain(|item| !matches!(item, DeskItem::Ask { .. }));
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "Merge"})));
+        let text = bot.sends().pop().expect("the answer went").1;
+        assert!(
+            text.contains(&format!("\"{QUESTION}\""))
+                && text.contains(CHILD_PANE)
+                && text.ends_with("Merge"),
+            "{text}"
+        );
+    }
+
+    /// Review round 1, S3: the line's record is the one question that
+    /// waits; a card a body holds waiting past it (its line not written
+    /// before a restart) is closed when the body is read, so the thread
+    /// and Needs You agree.
+    #[test]
+    fn a_card_waiting_past_the_lines_record_is_closed_when_the_body_is_read() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        ask_as(&mut bot.runtime, &desk_caller_id(bot.grant), &[], None).unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        let mut line = bot.runtime.desk.threads.line(1).unwrap().clone();
+        let mut body = bot.runtime.desk.threads.body(1).unwrap().clone();
+        line.ask = None;
+        assert!(line.close_stray_asks(&mut body));
+        assert!(
+            !body
+                .conversation
+                .items
+                .iter()
+                .any(crate::model::DeskItem::waits_for_answer),
+            "no card waits once the line keeps none"
+        );
+        let kept = bot.runtime.desk.threads.line(1).unwrap().clone();
+        let mut body = bot.runtime.desk.threads.body(1).unwrap().clone();
+        assert!(
+            !kept.close_stray_asks(&mut body),
+            "the line's own card stays"
+        );
     }
 }

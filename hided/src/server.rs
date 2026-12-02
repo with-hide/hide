@@ -1771,6 +1771,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_intent_taken" => {
+            "Another Hide Bot thread already started a session with this intent; spawn again with an intent of your own"
+        }
         "desk_spawn_args" => {
             "Desk passes no words to an agent's own CLI after `--`; choose the model and effort with --model and --effort and run the spawn again without `--`, or ask the operator to start that session themselves"
         }

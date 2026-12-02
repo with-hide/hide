@@ -899,6 +899,16 @@ pub const NOT_OWN_WORK: &str = "access_not_own_work";
 pub const DESK_NOT_OWN_PANE: &str = "desk_pane_not_own";
 /// What a thread refused [`DESK_NOT_OWN_PANE`] is told.
 pub const DESK_NOT_OWN_PANE_NEXT: &str = "Hide Bot answers the prompts of the sessions its thread started with --parent here and of those under them only; for any other pane, ask the operator with hide thread ask";
+/// A Hide Bot thread typed into its session while the session waits on a
+/// person's step, such as a sign-in (PRD Hide Bot 2 B17).
+pub const DESK_OPERATOR_STEP: &str = "desk_pane_operator_step";
+/// What a thread refused [`DESK_OPERATOR_STEP`] is told.
+pub const DESK_OPERATOR_STEP_NEXT: &str = "This session waits on a step only the operator takes, such as a sign-in; it is on the operator's Needs You list, so leave the pane to them";
+/// A Hide Bot thread typed into its session while no prompt of the
+/// session's own waits there (PRD Hide Bot 2 B17).
+pub const DESK_NO_PROMPT: &str = "desk_pane_no_prompt";
+/// What a thread refused [`DESK_NO_PROMPT`] is told.
+pub const DESK_NO_PROMPT_NEXT: &str = "This session shows no approval, choice or question now, and Hide Bot types only into one of those; answer the session's letter with hide letter reply, or tell it something with hide letter send";
 /// What only the operator does, such as adding or removing a device.
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a bot refused [`NOT_OWN_WORK`] is told, by the core's refusals and

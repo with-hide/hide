@@ -195,6 +195,7 @@ function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof us
     case "desk_queued_full":
     case "desk_thread_blocked":
     case "desk_threads_unreadable":
+    case "desk_ask_not_waiting":
       return t(`desk.send.${code}`);
     case "desk_command_left_out":
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
@@ -269,13 +270,14 @@ function useThreadSend({ thread, draft, setDraft, tray, agent, onSent }: {
     });
   };
   /**
-   * The operator's answer to the bot's question card (PRD Hide Bot 2 B18, B46): a reply of these words alone, so the
-   * box's words and files stay; a refusal is said under the box and the card can be answered again.
+   * The operator's answer to the bot's question card `card` (PRD Hide Bot 2 B18, B46): a reply of these words alone,
+   * so the box's words and files stay. It names the card, so a card a newer question replaced, or one answered from
+   * another screen, answers nothing; a refusal is said under the box and the card can be answered again.
    */
-  const answer = (text: string): Promise<boolean> => {
+  const answer = (card: number, text: string): Promise<boolean> => {
     if (thread === null) return Promise.resolve(false);
     setNotice(null);
-    return callDeskThreads({ send: { thread, text, mentions: [] } }).then((answered) => {
+    return callDeskThreads({ send: { thread, text, mentions: [], ask: card } }).then((answered) => {
       if (!answered.ok) setNotice(sendRefusal(answered.code, agent, t));
       return answered.ok;
     });

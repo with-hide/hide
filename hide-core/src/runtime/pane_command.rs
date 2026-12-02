@@ -59,10 +59,10 @@ impl Runtime {
                 if let Caller::Desk { grant } = broad
                     && let PaneCommand::Send { pane, .. } = &command
                 {
-                    let work = self
+                    let thread = self
                         .desk_grant_thread(grant)
-                        .and_then(|thread| self.desk_thread_work_in(thread, device, pane))
                         .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
+                    let work = self.desk_thread_send_target(thread, device, pane)?;
                     thread_answer = Some((work.thread, work.agent_id.clone()));
                 }
                 self.broad_authority(device, broad, crate::access::pane_need(&command))?;

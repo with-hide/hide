@@ -9,7 +9,7 @@ import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back. */
 export type DeskThreadCall =
-  | { send: { thread?: number; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number } }
+  | { send: { thread?: number; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number } }
   | { read: { thread: number; before?: number } | { pane: string; before?: number } }
   | { list: { before: number } }
   | { cancel: { thread: number } };

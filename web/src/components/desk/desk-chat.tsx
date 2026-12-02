@@ -444,7 +444,7 @@ export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   onApproval: (id: number, option: string | null, text?: string) => void;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
-  onAsk: (text: string) => Promise<boolean>;
+  onAsk: (card: number, text: string) => Promise<boolean>;
   onNoticeAction: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
   onCopy: CopyText;
@@ -644,7 +644,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "answered":
         return <DeskAnswered item={item} onOpen={actions.onHanded} />;
       case "ask":
-        return <DeskBotAskCard item={item} onAnswer={actions.onAsk} onSession={actions.onHanded} />;
+        return <DeskBotAskCard item={item} onAnswer={(text) => actions.onAsk(item.id, text)} onSession={actions.onHanded} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} />;
       case "reply":

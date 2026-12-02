@@ -128,7 +128,7 @@ impl Runtime {
         }
         let thread = match send.thread {
             Some(thread) => {
-                self.desk_thread_reply(thread, &text, send.mentions, files, send.again)?;
+                self.desk_thread_reply(thread, &text, send.mentions, files, send.again, send.ask)?;
                 thread
             }
             None => self.desk_thread_post(&text, send.mentions, files)?,
@@ -582,14 +582,25 @@ pub(super) mod tests {
         (runtime, received)
     }
 
-    /// A call as a window writes it.
+    /// A call as a window writes it, through the path `Core::desk_thread_call`
+    /// takes: a body the threads let go once it was on disk is read first,
+    /// so a call never depends on whether the save landed before it
+    /// (issue #3401).
     pub(in crate::runtime::desk) fn call(
         runtime: &mut Runtime,
         call: Value,
     ) -> Result<Value, String> {
-        runtime
-            .desk_thread_call(serde_json::from_value(call).expect("a call"))
-            .map(|(value, _)| value)
+        let call: crate::model::DeskThreadCall = serde_json::from_value(call).expect("a call");
+        let read = runtime
+            .desk_thread_to_load(runtime.desk_thread_call_target(&call))
+            .map(|(thread, dir)| crate::runtime::DeskBodyRead {
+                thread,
+                body: crate::desk::thread_store::read_body(&dir, thread),
+            });
+        let loaded = runtime.desk_thread_read_in(read);
+        let answered = runtime.desk_thread_call(call);
+        runtime.desk_thread_let_go(loaded);
+        answered.map(|(value, _)| value)
     }
 
     pub(in crate::runtime::desk) fn rows(runtime: &Runtime) -> Vec<Value> {

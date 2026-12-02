@@ -628,17 +628,34 @@ impl Conversation {
         self.trim();
     }
 
+    /// Drops the oldest items past either cap. A question card that still
+    /// waits for the operator stays wherever it stands (PRD Hide Bot 2 B18):
+    /// the thread's Needs You line points at it, and the answer carries its
+    /// question to the agent.
     pub(crate) fn trim(&mut self) {
         let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
-        let mut cut = 0;
-        while self.items.len() - cut > MAX_ITEMS
-            || (bytes > MAX_TEXT_BYTES && self.items.len() - cut > 1)
-        {
-            bytes -= self.items[cut].text_bytes();
-            cut += 1;
-        }
-        if cut > 0 {
-            self.items.drain(..cut);
+        let mut left = self.items.len();
+        let over =
+            |left: usize, bytes: usize| left > MAX_ITEMS || (bytes > MAX_TEXT_BYTES && left > 1);
+        if over(left, bytes) {
+            let mut dropped = vec![false; self.items.len()];
+            for (at, item) in self.items.iter().enumerate() {
+                if !over(left, bytes) {
+                    break;
+                }
+                if item.waits_for_answer() {
+                    continue;
+                }
+                dropped[at] = true;
+                bytes -= item.text_bytes();
+                left -= 1;
+            }
+            let cut = self.items.len() - left;
+            let mut at = 0;
+            self.items.retain(|_| {
+                at += 1;
+                !dropped[at - 1]
+            });
             self.dropped += cut as u64;
         }
         self.trim_lines();
@@ -2977,6 +2994,7 @@ mod restart_tests {
             mentions: Vec::new(),
             attachments: Vec::new(),
             once: false,
+            to_agent: None,
         };
         let mut stored = Stored::default();
         stored
@@ -3009,6 +3027,7 @@ mod restart_tests {
             mentions: Vec::new(),
             attachments: vec![file("shot.png"), file("install.log")],
             once: false,
+            to_agent: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -3017,6 +3036,7 @@ mod restart_tests {
             mentions: Vec::new(),
             attachments: vec![file("only.png")],
             once: false,
+            to_agent: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

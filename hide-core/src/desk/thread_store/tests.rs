@@ -35,6 +35,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         mentions: Vec::new(),
         attachments: Vec::new(),
         once: false,
+        to_agent: None,
     }
 }
 

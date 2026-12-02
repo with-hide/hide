@@ -60,6 +60,9 @@ pub(super) struct Threads {
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
+    /// The index writes asked for, which a test counts.
+    #[cfg(test)]
+    index_saves: std::sync::atomic::AtomicU64,
 }
 
 /// What the sessions a thread started do (D-28): one of them asks the
@@ -105,6 +108,8 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             over_cap: false,
+            #[cfg(test)]
+            index_saves: Default::default(),
         }
     }
 }
@@ -184,8 +189,19 @@ impl Threads {
         self.revs.get(&number).copied().unwrap_or(0)
     }
 
+    #[cfg(test)]
+    pub(super) fn index_writes(&self) -> u64 {
+        self.index_saves.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(super) fn sweep_rev(&self) -> u64 {
         self.sweep_rev
+    }
+
+    /// Whether every thread's line is known: the store is installed and
+    /// its index was read, so a number with no line is a thread that left.
+    pub(super) fn known(&self) -> bool {
+        self.store.is_some() && self.unreadable.is_none()
     }
 
     /// The folder a body is read from off the lock; none before the store
@@ -214,9 +230,20 @@ impl Threads {
 
     /// A body read off the lock joins the threads, unless one is already
     /// loaded or its thread is gone.
-    pub(super) fn install_body(&mut self, body: ThreadBody) {
-        if self.lines.contains_key(&body.number) {
-            self.bodies.entry(body.number).or_insert(body);
+    pub(super) fn install_body(&mut self, mut body: ThreadBody) {
+        let Some(line) = self.lines.get(&body.number) else {
+            return;
+        };
+        if self.bodies.contains_key(&body.number) {
+            return;
+        }
+        // The line keeps the question that waits; a card the body holds
+        // waiting past it is closed (`ThreadLine::close_stray_asks`).
+        let closed = line.close_stray_asks(&mut body);
+        let number = body.number;
+        self.bodies.insert(number, body);
+        if closed {
+            self.changed(number);
         }
     }
 
@@ -266,6 +293,15 @@ impl Threads {
     pub(super) fn line_changed(&mut self, number: u64) {
         self.bump(number);
         self.save_index();
+    }
+
+    /// Only what the line shows from memory moved (what its sessions owe
+    /// it): its `rev` moves, so a window reads it again, and nothing is
+    /// written.
+    pub(super) fn moved(&mut self, number: u64) {
+        if self.lines.contains_key(&number) {
+            self.bump(number);
+        }
     }
 
     fn bump(&mut self, number: u64) {
@@ -325,6 +361,9 @@ impl Threads {
         if self.unreadable.is_some() {
             return;
         }
+        #[cfg(test)]
+        self.index_saves
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(store) = &self.store {
             store.save_index(ThreadIndex {
                 next_number: self.next_number,
@@ -1183,7 +1222,7 @@ impl Runtime {
         // agent's own, which goes as it is, or nothing holds the line.
         // An answer to its agent's question goes with the question it
         // answers (`ask.rs`), never as a command.
-        let answer = at.and_then(|at| self.desk_answer_words(number, &body.queued[at]));
+        let answer = at.and_then(|at| body.queued[at].to_agent.clone());
         let command = answer.is_none()
             && at.is_some_and(|at| {
                 hide_desk::commands::kind(
@@ -1257,6 +1296,7 @@ impl Runtime {
                 mentions: Vec::new(),
                 attachments: Vec::new(),
                 once: false,
+                to_agent: None,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Vec::new());
             told = true;

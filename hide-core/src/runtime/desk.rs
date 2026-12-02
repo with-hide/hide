@@ -206,6 +206,10 @@ struct Turn {
     /// The operator's message the turn answers; none for a turn Desk
     /// started itself to tell the agent of a plain refusal.
     message: Option<u64>,
+    /// What reached the agent in place of that message's words, an answer
+    /// to its question, which goes again with it if the agent never took
+    /// it (`DeskQueuedMessage::to_agent`).
+    to_agent: Option<String>,
     /// The words so far, with the sessions and missions they name read as
     /// each token closes.
     answer: hide_desk::Answer,
@@ -218,8 +222,8 @@ struct Turn {
     now: Option<crate::model::DeskStepKind>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
-    /// The letters of its sessions it read, confirmed once it ends done
-    /// (`parent.rs`).
+    /// The letters of its sessions it was handed, its thread's intake once
+    /// it ends done (`parent.rs`).
     letters: Vec<String>,
 }
 
@@ -889,6 +893,7 @@ impl Runtime {
             mentions,
             attachments: files,
             once: false,
+            to_agent: None,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();
@@ -907,11 +912,17 @@ impl Runtime {
         mentions: Vec<DeskMention>,
         files: Vec<DeskAttachment>,
         again: Option<u64>,
+        ask: Option<u64>,
     ) -> Result<(), &'static str> {
         let selected = self.desk.stored.selection.agent;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
+        if let Some(card) = ask
+            && line.ask.as_ref().map(|waiting| waiting.item) != Some(card)
+        {
+            return Err("desk_ask_not_waiting");
+        }
         let files = match again {
             Some(again) if files.is_empty() => body.conversation.attachments_of(again),
             _ => files,
@@ -925,8 +936,12 @@ impl Runtime {
         if self.desk_agent_state(agent) != DeskAgentState::Ready {
             return Err("agent_not_ready");
         }
-        let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
-            == hide_desk::commands::Kind::LeftOut;
+        let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
+        // A reply pressed on the question card is its answer whatever its
+        // words; one from the box answers the waiting question only when it
+        // is words, so an agent's command still runs as one (B18).
+        let answers = ask.is_some() || kind == hide_desk::commands::Kind::Message;
+        let left_out = !answers && kind == hide_desk::commands::Kind::LeftOut;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
@@ -959,6 +974,14 @@ impl Runtime {
         // It waits in its thread's line; `desk_dispatch`, the one place a
         // turn starts, sends it as soon as nothing stands before it.
         let id = body.conversation.next_id();
+        let to_agent = if answers {
+            self.desk_answer_ask(thread, text, id)
+        } else {
+            None
+        };
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return Err("thread_not_found");
+        };
         body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),
@@ -966,8 +989,8 @@ impl Runtime {
             mentions,
             attachments: files,
             once,
+            to_agent,
         });
-        self.desk_answer_ask(thread, text, id);
         self.desk.threads.changed(thread);
         Ok(())
     }
@@ -1018,12 +1041,12 @@ impl Runtime {
     /// may make the line one past its cap, since the cap only refuses what
     /// the operator sends.
     fn desk_requeue_untaken(&mut self, seat: usize) {
-        let Some((thread, message)) = self
+        let Some((thread, message, to_agent)) = self
             .desk
             .seats
             .get(seat)
             .and_then(|seat| seat.turn.as_ref())
-            .and_then(|turn| Some((turn.thread, turn.message?)))
+            .and_then(|turn| Some((turn.thread, turn.message?, turn.to_agent.clone())))
         else {
             return;
         };
@@ -1062,6 +1085,7 @@ impl Runtime {
                 mentions,
                 attachments,
                 once,
+                to_agent,
             },
         );
     }
@@ -1284,6 +1308,9 @@ impl Runtime {
             return;
         };
         let carried = (!open).then(|| body.conversation.carried()).flatten();
+        let to_agent = message
+            .as_ref()
+            .and_then(|message| message.to_agent.clone());
         let message = message.map(|message| {
             let id = body.conversation.next_id();
             // The first post follows its message into the conversation.
@@ -1321,6 +1348,7 @@ impl Runtime {
             thread,
             agent,
             message,
+            to_agent,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: crate::links::now_ms(),
@@ -1885,10 +1913,10 @@ impl Runtime {
         };
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
-        // The letters it read are its thread's intake once it ended done
-        // (`parent.rs`).
+        // The agent took the letters it was handed once its turn ended done
+        // (`parent.rs`); a turn that failed leaves them for the next.
         if state == DeskReplyState::Done {
-            self.desk_confirm_letters(thread, turn.letters.clone());
+            self.desk_letters_taken(thread, &turn.letters);
         }
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();
@@ -5193,6 +5221,7 @@ mod tests {
                 mentions: Vec::new(),
                 attachments: Vec::new(),
                 once: false,
+                to_agent: None,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {
@@ -5839,7 +5868,7 @@ mod tests {
         assert_eq!(lane(&runtime), crate::model::DeskLane::default());
     }
 
-    fn listed(runtime: &mut Runtime, adapter: AdapterId, names: &[&str]) {
+    pub(super) fn listed(runtime: &mut Runtime, adapter: AdapterId, names: &[&str]) {
         let update = json!({"sessionUpdate": "available_commands_update", "availableCommands":
             names.iter().map(|name| json!({"name": name, "description": format!("{name} it")})).collect::<Vec<_>>()});
         runtime.desk_report(Report::Commands {

@@ -791,6 +791,11 @@ pub struct DeskQueuedMessage {
     /// stay stopped (PRD desk-queue B16).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
+    /// What reaches the agent in place of `text`, for an answer to its
+    /// question (PRD Hide Bot 2 B18): the question and its session first,
+    /// fixed when the answer was taken, so it never depends on the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_agent: Option<String>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
@@ -1025,6 +1030,19 @@ impl DeskItem {
             | Self::Approval { id, .. }
             | Self::Notice { id, .. } => *id,
         }
+    }
+
+    /// Whether it is the thread's question card still waiting for the
+    /// operator: neither answered nor replaced by a newer one.
+    pub fn waits_for_answer(&self) -> bool {
+        matches!(
+            self,
+            Self::Ask {
+                answer: None,
+                replaced: false,
+                ..
+            }
+        )
     }
 
     /// The bytes the item's text holds, counted against the conversation's
@@ -1685,6 +1703,11 @@ pub struct DeskThreadSend {
     /// `다시 시도`: the message whose files go again when none are sent.
     #[serde(default)]
     pub again: Option<u64>,
+    /// The question card this reply answers, pressed on it (PRD Hide Bot 2
+    /// B18, B46): refused unless that card still waits, so a choice on a
+    /// card a newer question replaced never answers the newer one.
+    #[serde(default)]
+    pub ask: Option<u64>,
     #[serde(default)]
     pub check: bool,
     /// How many staged files the check stands for, which `files` holds

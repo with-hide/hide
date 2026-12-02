@@ -44,6 +44,9 @@ impl Runtime {
         if !args.is_empty() {
             return Err("desk_spawn_args".into());
         }
+        if self.desk_intent_taken(thread, intent) {
+            return Err("desk_intent_taken".into());
+        }
         if let Some(position) = self.desk_queue_position(intent) {
             return Ok(Some(queued_answer(intent, position)));
         }
@@ -90,6 +93,21 @@ impl Runtime {
         // Its card is drawn with the answer, not at the next refresh.
         self.compose_desk_jobs();
         Ok(Some(queued_answer(intent, waiting + 1)))
+    }
+
+    /// Whether `intent` names a session of Hide Bot's that is not the
+    /// calling thread's: an intent names one session across Hide Bot's
+    /// threads, since its queue, its cards and their marks are keyed by it
+    /// alone, while the ledger keys a spawn by its parent too. Another
+    /// thread's (queued, started or ended), or one the ledger holds under
+    /// no thread (Hide Bot's shared identity before threads, a thread that
+    /// left), is refused before any place in the queue or session is
+    /// answered; the thread that holds it asks again as before.
+    fn desk_intent_taken(&self, thread: Option<u64>, intent: &str) -> bool {
+        match self.desk_intent_thread(intent) {
+            Some(holder) => Some(holder) != thread,
+            None => thread.is_some() && self.desk_spawned(intent),
+        }
     }
 
     /// A spawn admitted fresh belongs to the calling thread from its first
@@ -227,7 +245,7 @@ impl Runtime {
                     name: observed.actor.name.clone(),
                     project: self.desk_pane_project(&observed.actor.pane_id),
                     letter_kind: kind.clone(),
-                    line: first_line(body),
+                    line: crate::desk::thread_store::first_line(body),
                     body: crate::desk::cut_text(body, crate::desk::MAX_LETTER_BYTES),
                     letter_id: None,
                     read: false,
@@ -667,21 +685,6 @@ fn has_chips(item: &crate::model::DeskItem) -> bool {
         crate::model::DeskItem::Reply { mentions, .. } => !mentions.is_empty(),
         _ => false,
     }
-}
-
-/// A letter's first line, as its conversation line shows it.
-pub(super) fn first_line(body: &str) -> String {
-    const MAX: usize = 200;
-    let line = body
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or_default()
-        .trim();
-    let mut end = line.len().min(MAX);
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    line[..end].to_owned()
 }
 
 fn queued_answer(intent: &str, position: usize) -> Value {
@@ -2257,16 +2260,18 @@ pub(super) mod tests {
     }
 
     fn admit(runtime: &mut Runtime, branch: &str) -> Option<Value> {
+        try_admit(runtime, branch).unwrap()
+    }
+
+    fn try_admit(runtime: &mut Runtime, branch: &str) -> Result<Option<Value>, String> {
         let actor = runtime.desk_actor();
-        runtime
-            .desk_spawn_admission(
-                &actor,
-                runtime.test_seated_thread(),
-                &Command::Agents {
-                    command: spawn_command(branch, None),
-                },
-            )
-            .unwrap()
+        runtime.desk_spawn_admission(
+            &actor,
+            runtime.test_seated_thread(),
+            &Command::Agents {
+                command: spawn_command(branch, None),
+            },
+        )
     }
 
     fn card(runtime: &Runtime, branch: &str) -> DeskJobSnapshot {
@@ -2689,7 +2694,7 @@ pub(super) mod tests {
                 name: "p9".into(),
                 project: None,
                 letter_kind: "request".into(),
-                line: first_line("check it\nmore"),
+                line: crate::desk::thread_store::first_line("check it\nmore"),
                 body: String::new(),
                 letter_id: Some(letter.id.clone()),
                 read: false,
@@ -3321,8 +3326,9 @@ pub(super) mod tests {
     /// Review round 2, S3 (D-16, D-28): a spawn queued behind Desk's cap
     /// makes its thread work at once, a cancel takes it out of the row's
     /// sessions and a requeue puts it back, each with no refresh between;
-    /// another thread asking for the same intent gets its place in the
-    /// queue, never its session.
+    /// another thread asking for the same intent is refused, never handed
+    /// its place or its session, and its own intent queues as its own
+    /// (PRD Hide Bot 2 B34, review round 1, S5).
     #[test]
     fn a_queued_spawn_works_its_thread_at_once_and_stays_the_thread_s_that_asked() {
         use super::super::{DeskEvent, JobPayload};
@@ -3346,11 +3352,54 @@ pub(super) mod tests {
 
         let other = runtime.test_new_thread();
         runtime.desk.test_seat_mut().thread = Some(other);
-        assert_eq!(admit(&mut runtime, "c").unwrap()["position"], 1);
+        assert_eq!(
+            try_admit(&mut runtime, "c"),
+            Err("desk_intent_taken".into())
+        );
         assert_eq!(runtime.desk_intent_thread("intent-c"), Some(thread));
+        assert_eq!(admit(&mut runtime, "d").unwrap()["position"], 2);
+        assert_eq!(runtime.desk_intent_thread("intent-d"), Some(other));
         runtime.compose_desk_sections();
-        assert_eq!(read(&runtime, other).1, 0);
+        assert_eq!(read(&runtime, other).1, 1);
         assert_eq!(read(&runtime, thread).1, 1);
+
+        runtime.desk.test_seat_mut().thread = Some(thread);
+        assert_eq!(
+            admit(&mut runtime, "c").unwrap()["position"],
+            1,
+            "the thread that holds it asks again as before"
+        );
+    }
+
+    /// Review round 1, S5 (B34): with a place free, an intent another
+    /// thread started, or one Hide Bot's shared identity started before
+    /// threads were parents, is refused before the ledger is asked; a new
+    /// intent goes to the ledger as the calling thread's.
+    #[test]
+    fn with_a_place_free_another_threads_intent_is_refused_and_a_new_one_is_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 4, &["a"]);
+        runtime.start_test_desk();
+        let first = runtime.test_seated_thread().expect("seated");
+        assert_eq!(
+            try_admit(&mut runtime, "a"),
+            Err("desk_intent_taken".into()),
+            "Hide Bot's shared identity holds it"
+        );
+        assert_eq!(admit(&mut runtime, "b"), None, "admitted to the ledger");
+        assert_eq!(runtime.desk_intent_thread("intent-b"), Some(first));
+
+        let second = runtime.test_new_thread();
+        runtime.desk.test_seat_mut().thread = Some(second);
+        assert_eq!(
+            try_admit(&mut runtime, "b"),
+            Err("desk_intent_taken".into())
+        );
+        assert_eq!(admit(&mut runtime, "e"), None);
+        assert_eq!(runtime.desk_intent_thread("intent-e"), Some(second));
+
+        runtime.desk.test_seat_mut().thread = Some(first);
+        assert_eq!(admit(&mut runtime, "b"), None, "its own again");
     }
 
     /// Review S3 (D-28, B13, B15): a thread keeps the session it started

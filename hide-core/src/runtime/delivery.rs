@@ -2834,9 +2834,9 @@ impl Runtime {
         // from before threads were parents, `hide:desk`) itself.
         if let Caller::Desk { grant } = Caller::parse(caller) {
             return self.desk_grant_live(grant)
-                && actor
-                    .desk_thread_number()
-                    .is_some_and(|thread| self.desk_grant_thread(grant) == Some(thread));
+                && self.desk_grant_thread(grant).is_some_and(|thread| {
+                    *actor == Actor::desk_thread(thread, self.node.as_str())
+                });
         }
         caller == actor.pane_id
             && (*actor == Actor::hide(crate::delivery::HIDE_MEMORY_ROLE, self.node.as_str())

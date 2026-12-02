@@ -775,6 +775,21 @@ impl Runtime {
             .flat_map(|session| session.agents.iter());
         self.snapshot.navigator.agents.iter().chain(devices)
     }
+
+    /// The agent rows that run now: this machine's and each connected
+    /// device's. A device that is not connected keeps its last session for
+    /// the lineage, but nothing there is known to ask or answer.
+    pub(super) fn reachable_agent_rows(&self) -> impl Iterator<Item = &SidebarAgentSnapshot> {
+        let devices = self
+            .snapshot
+            .status
+            .remote
+            .iter()
+            .filter(|remote| remote.state == "connected")
+            .filter_map(|remote| remote.session.as_ref())
+            .flat_map(|session| session.agents.iter());
+        self.snapshot.navigator.agents.iter().chain(devices)
+    }
     /// Moves a pane's view by a wheel's signed lines (positive shows older
     /// lines), and whether that changed the snapshot.
     ///

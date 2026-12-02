@@ -246,6 +246,8 @@ pub fn next_action(code: &str) -> Option<&'static str> {
         }
         "pane_required" => "Run the command in a pane of Hide",
         crate::access::DESK_NOT_OWN_PANE => crate::access::DESK_NOT_OWN_PANE_NEXT,
+        crate::access::DESK_OPERATOR_STEP => crate::access::DESK_OPERATOR_STEP_NEXT,
+        crate::access::DESK_NO_PROMPT => crate::access::DESK_NO_PROMPT_NEXT,
         "caller_context_changed" => "Run hide checkout show and retry from the checkout you are in",
         "purpose_no_workspace" => "Open the checkout in Hide and retry",
         "purpose_checkout_unlisted" => {
@@ -448,6 +450,18 @@ impl Prepared {
             Step::Core(forward) => return forward.run(CORE_WAIT),
             step => step,
         };
+        // A Hide Bot thread's agent types only into a prompt its session
+        // still shows, judged again right before the keys go, on this
+        // machine or a device alike (PRD Hide Bot 2 B17).
+        if let (Step::Send { .. }, Some((thread, _)), Some(typed_into), Some(shared)) =
+            (&step, &thread_answer, noted.as_deref(), runtime.upgrade())
+        {
+            shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .desk_thread_prompt_open(*thread, typed_into)
+                .map_err(str::to_owned)?;
+        }
         let engine = engine.ok_or_else(|| "engine_unavailable".to_owned())?;
         let engine = engine.as_ref();
         let wait = Wait::Each(CALL_WAIT);

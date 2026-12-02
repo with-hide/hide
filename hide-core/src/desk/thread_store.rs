@@ -160,7 +160,11 @@ pub(crate) struct ThreadLine {
     pub stopped: Option<ThreadStopped>,
     /// Its agent's question to the operator still waiting (`hide thread
     /// ask`, PRD Hide Bot 2 B18), kept on the line so Needs You reads it
-    /// without the body and it lasts across restarts.
+    /// without the body and it lasts across restarts. It is the one record
+    /// that a question waits: the answer takes its question from here, and
+    /// a card in the body that waits but is not this one is closed when the
+    /// body is read ([`ThreadLine::close_stray_asks`]), since the two files
+    /// are written apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
 }
@@ -174,6 +178,44 @@ pub(crate) struct ThreadAsk {
     pub line: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+}
+
+/// A first line's length, in characters.
+const FIRST_LINE_CHARS: usize = 200;
+
+impl ThreadAsk {
+    /// The line's record of question card `card`; none for any other item.
+    pub(crate) fn of(card: &DeskItem) -> Option<Self> {
+        match card {
+            DeskItem::Ask {
+                id,
+                question,
+                session,
+                at_ms,
+                ..
+            } => Some(Self {
+                item: *id,
+                at_ms: *at_ms,
+                line: first_line(question),
+                pane: session.as_ref().map(|session| session.pane_id.clone()),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The first line of `text` with words, on one line, at most
+/// [`FIRST_LINE_CHARS`]: a question's for Needs You, a letter's for its
+/// conversation line.
+pub(crate) fn first_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(FIRST_LINE_CHARS)
+        .collect()
 }
 
 impl ThreadLine {
@@ -310,6 +352,25 @@ impl ThreadLine {
             })
             .unwrap_or(self.at_ms);
         self.last_at_ms = self.last_at_ms.max(newest);
+    }
+
+    /// Closes each question card of `body` that waits but is not the one
+    /// the line keeps (a card whose line was not written before a restart),
+    /// so the thread shows the question Needs You shows and no other.
+    /// Whether one closed.
+    pub(crate) fn close_stray_asks(&self, body: &mut ThreadBody) -> bool {
+        let kept = self.ask.as_ref().map(|ask| ask.item);
+        let mut closed = false;
+        for item in &mut body.conversation.items {
+            if item.waits_for_answer()
+                && Some(item.id()) != kept
+                && let DeskItem::Ask { replaced, .. } = item
+            {
+                *replaced = true;
+                closed = true;
+            }
+        }
+        closed
     }
 
     pub(crate) fn unread(&self) -> bool {
@@ -675,7 +736,8 @@ pub(crate) fn restore(
     let mut rebuilt = Vec::new();
     for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
         match read_body(dir, line.number) {
-            Ok(Some(body)) => {
+            Ok(Some(mut body)) => {
+                line.close_stray_asks(&mut body);
                 bodies.insert(line.number, body);
             }
             Ok(None) => {
