@@ -159,8 +159,11 @@ it("replaces at once a socket left silent as long as hided keeps one, without as
   next.receive(RELAY_HELLO);
   socket.onclose?.();
   expect(usePhone.getState().connected).toBe(true);
-  await vi.advanceTimersByTimeAsync(30_000);
+  // The new socket stays: the old one's late close and any retry left behind open no third one and drop nothing.
+  await vi.advanceTimersByTimeAsync(15_000);
   expect(FakeSocket.all).toHaveLength(2);
+  expect(next.closed).toBe(false);
+  expect(usePhone.getState().connected).toBe(true);
 });
 
 it("asks, and keeps, a socket that sent hided something within its silence limit, however slow its answer", async () => {

@@ -326,7 +326,8 @@ test("a saved computer opens on one relay connection, and a moved protocol comes
   relay.plaintext.length = 0;
   await page.goto(relay.origin + "/");
   await expect(page.getByRole("heading", { name: "Update Hide on this device" })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/\\?host=${relay.pairing.room}&protocol=9$`));
+  // The handed-back number answered that load only; the address is the computer's again.
+  await expect(page).toHaveURL(new RegExp(`/\\?host=${relay.pairing.room}$`));
   expect(joins()).toBe(1);
 });
 

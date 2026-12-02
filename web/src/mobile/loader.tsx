@@ -9,7 +9,7 @@ import { DeviceConnecting, HostList, VersionScreen } from "./HostList";
 import { Landing, DeviceIdentity } from "./Landing";
 import { scanInApp } from "./ScanQr";
 import { AddChoice, AddScreen, FirstScreen, StartSettings } from "./StartScreens";
-import { addStep, ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, knownProtocol, MAX_HOSTS, type PairedHost } from "./hosts";
+import { addStep, ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, JOINED_PROTOCOL_KEY, knownProtocol, MAX_HOSTS, type PairedHost } from "./hosts";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { RELAY_URL, relayReady, takePairing } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
@@ -111,14 +111,21 @@ function Loader() {
         if (!response.ok) throw new Error("bundles_unavailable");
         const supported: unknown = await response.json();
         if (!Array.isArray(supported) || !supported.every((n) => Number.isSafeInteger(n) && n > 0) || supported.length > 100) throw new Error("bundles_invalid");
-        // A saved computer opens at the protocol it was last seen at, on the bundle's own one relay connection; the bundle's join
-        // checks it and hands a changed one back (`knownProtocol`). Only a pairing, or a saved protocol with no bundle here, asks
-        // the relay first; an offline paired host then opens its cached bundle so its existing reconnect path owns recovery.
+        // A saved computer opens at the protocol this build's bundle saved for it, on that bundle's own one relay connection; the
+        // bundle's join checks it and hands a changed one back (`knownProtocol`). A pairing, or a number an older bundle saved, asks the
+        // relay first; an offline paired host then opens its cached bundle so its existing reconnect path owns recovery.
         const askRelay = async () => {
           try { return await protocolOf(target.room, controller.signal); }
           catch { if ("protocol" in target) return target.protocol; throw new Error("device_unavailable"); }
         };
-        const protocol = ("protocol" in target ? knownProtocol(target, new URLSearchParams(location.search), supported) : null) ?? await askRelay();
+        const address = new URLSearchParams(location.search);
+        const known = "protocol" in target ? knownProtocol(target, address, supported) : null;
+        // The handed-back number answers this load only: the address stays the computer's, so a later load learns the number anew.
+        if (address.has(JOINED_PROTOCOL_KEY)) {
+          address.delete(JOINED_PROTOCOL_KEY);
+          window.history.replaceState(null, "", `${location.pathname}?${address}`);
+        }
+        const protocol = known ?? await askRelay();
         if (controller.signal.aborted) return;
         const path = bundlePath(protocol, supported);
         if (!path) { setVersion({ device: protocol, supported }); return; }

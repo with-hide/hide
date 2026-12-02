@@ -1,5 +1,6 @@
 import { serviceWorkerAllowed, appHost } from "./appHost";
 import { keychain } from "./appBridge";
+import { PHONE_PROTOCOL } from "./phoneVersion";
 
 /** Only paired-device identity and credentials persist, never a QR code or conversation. */
 export interface PairedHost {
@@ -219,13 +220,15 @@ export const JOINED_PROTOCOL_KEY = "protocol";
 
 /**
  * The phone protocol the start page opens a saved computer at without asking the relay: the join's answer a bundle handed back in the
- * address, else the protocol saved with the computer while this app carries its bundle. Null when only the relay can say, as for a saved
- * protocol whose bundle this app no longer carries.
+ * address, else the protocol saved with the computer when it is this start page's own one. Only a bundle of this build hands a changed
+ * number back (an older one returns to `/?host=` alone, and no build before this one rewrote the saved number), and `/p/<own>/` is
+ * always this build, so a saved number of an older bundle still asks the relay: opened without asking, its bundle would send the start
+ * page back to the same stale number for ever. Null when only the relay can say.
  */
 export function knownProtocol(host: Pick<PairedHost, "room" | "protocol">, query: URLSearchParams, supported: readonly number[]): number | null {
   const joined = Number(query.get(JOINED_PROTOCOL_KEY));
   if (query.get("host") === host.room && Number.isSafeInteger(joined) && joined > 0) return joined;
-  return bundlePath(host.protocol, supported) ? host.protocol : null;
+  return host.protocol === PHONE_PROTOCOL && bundlePath(host.protocol, supported) ? host.protocol : null;
 }
 
 /** The start page as the list of saved computers: it never opens one by itself, so a way back to the list stays there. */

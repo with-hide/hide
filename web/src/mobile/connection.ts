@@ -294,7 +294,11 @@ function connect(): void {
   }) : new WebSocket(socketUrl());
   socket = ws;
   startWatch(ws);
-  ws.onopen = () => ws.send(JSON.stringify(first));
+  ws.onopen = () => {
+    ws.send(JSON.stringify(first));
+    // hided counts a connection's silence from its first frame.
+    if (watch?.ws === ws) watch.sentAt = Date.now();
+  };
   ws.onmessage = (event) => {
     if (watch) watch.heardAt = Date.now();
     let frame: ServerFrame;

@@ -10,7 +10,7 @@ An open sheet prevents a swipe from pressing a back control behind it; swipes st
 A notification cold start keeps the launch background until its agent can open, without showing the computer or agent list on the way.
 An offline, refused or unavailable connection still shows its existing recovery actions.
 Opening a computer the phone already keeps goes straight to its own app on one connection; only a computer that moved to another phone protocol reopens once at that one.
-Coming back to the app after 45 seconds or more away reconnects at once instead of first waiting for an answer on a connection the computer may already have let go; after a shorter time away the phone asks the open connection and keeps it if it answers.
+Coming back to the app after 45 seconds or more away reconnects at once over the relay, instead of first waiting for an answer on a connection the computer may already have let go; after a shorter time away, on a direct connection, or with a computer from before this, the phone asks the open connection and keeps it if it answers.
 The browser phone app keeps its existing navigation.
 
 A reply or quick key sent while its pane is being forked waits for that fork under the same 64 KiB and 30-second holder bounds as desktop input.
