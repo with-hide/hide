@@ -1463,6 +1463,17 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
         }
     };
     assert_eq!(closed["state"], "closed", "{closed}");
+    // The same pane named under another device is not that pane.
+    let mut elsewhere = pane(json!({"type": "look_open", "request_id": "read-3", "view_id": "d2"}));
+    elsewhere["device_id"] = json!("mini");
+    send_phone(&mut socket, elsewhere).await;
+    let refused = loop {
+        let frame = next_frame(&mut socket).await.expect("an answer");
+        if frame["request_id"] == "read-3" {
+            break frame;
+        }
+    };
+    assert_eq!(refused["state"], "refused", "{refused}");
     running.stop();
 }
 
@@ -1499,10 +1510,11 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
         .unwrap();
     let mut shell = renderer(&running).await;
     let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let node = hide_platform::host::machine_id().unwrap();
     let ask = |request_id: &str, extra: Value| {
         let mut message = json!({
             "type": "look_open", "request_id": request_id,
-            "device_id": "local", "pane_id": "w9:p9", "view_id": "view-1",
+            "device_id": node, "pane_id": "w9:p9", "view_id": "view-1",
         });
         message
             .as_object_mut()
@@ -1531,7 +1543,7 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
     // the Views the pane has open, so its list and a read agree.
     send_phone(
         &mut socket,
-        json!({"type": "open", "device_id": "local", "pane_id": "w9:p9"}),
+        json!({"type": "open", "device_id": node, "pane_id": "w9:p9"}),
     )
     .await;
     let (mut rows, mut looks) = (None, None);
@@ -1546,12 +1558,12 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
     assert_eq!(rows.unwrap()["state"], "gone");
     assert_eq!(
         looks.unwrap(),
-        json!({"type": "looks", "device_id": "local", "pane_id": "w9:p9", "views": [], "omitted": 0})
+        json!({"type": "looks", "device_id": node, "pane_id": "w9:p9", "views": [], "omitted": 0})
     );
     // A confirmation or a seen mark for what is not open is refused too, and nothing is read.
     send_phone(
         &mut socket,
-        json!({"type": "look_seen", "device_id": "local", "pane_id": "w9:p9", "view_id": "view-1"}),
+        json!({"type": "look_seen", "device_id": node, "pane_id": "w9:p9", "view_id": "view-1"}),
     )
     .await;
     send_phone(

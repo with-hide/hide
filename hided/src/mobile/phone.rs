@@ -566,13 +566,19 @@ fn spawn_detail(
     })
 }
 
-/// The Views the agent in `pane_id` has open, asked of the core on a blocking
-/// thread: its owner thread answers, and no worker of the runtime waits for it.
+/// The Views the agent in the pane `key` names has open, asked of the core on
+/// a blocking thread: its owner thread answers, and no worker of the runtime
+/// waits for it. A key that names a pane under another device than the pane's
+/// own is no pane the phone was shown, so it reads nothing of it.
 async fn agent_looks(
     mobile: &Arc<Mobile>,
-    pane_id: &str,
+    key: &AgentKey,
 ) -> Result<Option<hide_core::LookViews>, String> {
-    let (core, pane_id) = (Arc::clone(mobile.core()), pane_id.to_owned());
+    let device = hide_core::address::pane_device(&key.pane_id).unwrap_or(mobile.node().as_str());
+    if key.device_id != device {
+        return Ok(None);
+    }
+    let (core, pane_id) = (Arc::clone(mobile.core()), key.pane_id.clone());
     tokio::task::spawn_blocking(move || core.agent_looks(&pane_id))
         .await
         .map_err(|error| error.to_string())?
@@ -586,7 +592,7 @@ async fn looks_step(
     key: &AgentKey,
     told: &mut Option<hide_core::LookViews>,
 ) -> Option<Value> {
-    let looks = match agent_looks(mobile, &key.pane_id).await {
+    let looks = match agent_looks(mobile, key).await {
         Ok(looks) => looks.unwrap_or_default(),
         Err(message) => {
             looks_failed(&message);
@@ -1309,16 +1315,20 @@ async fn handle(
                 // The agent left the list but the Views its pane opened may
                 // still be open: the phone is told them once, so its 볼 것
                 // list and a read of one agree (`look_target`). Sent beside
-                // the loop, which is what empties `frames`.
-                if let Some(key) = asked
-                    && mobile.still_admitted(phone_id).is_ok()
-                {
-                    let (mobile, frames) = (Arc::clone(mobile), frames.clone());
-                    open.unlisted = Some(Unlisted(tokio::spawn(async move {
-                        if let Some(frame) = looks_step(&mobile, &key, &mut None).await {
-                            let _ = frames.send(frame).await;
-                        }
-                    })));
+                // the loop, which is what empties `frames`. The phone left
+                // the detail it had open.
+                if let Some(key) = asked {
+                    open.detail = None;
+                    open.look = None;
+                    mobile.set_viewing(connection, None);
+                    if mobile.still_admitted(phone_id).is_ok() {
+                        let (mobile, frames) = (Arc::clone(mobile), frames.clone());
+                        open.unlisted = Some(Unlisted(tokio::spawn(async move {
+                            if let Some(frame) = looks_step(&mobile, &key, &mut None).await {
+                                let _ = frames.send(frame).await;
+                            }
+                        })));
+                    }
                 }
                 return Some(
                     json!({"type": "rows", "device_id": message.get("device_id"), "pane_id": message.get("pane_id"), "state": "gone"}),
@@ -1724,7 +1734,7 @@ async fn look_target(
     if mobile.still_admitted(phone_id).is_err() {
         return Err(look_refused(message, ScopeAnswer::Refused));
     }
-    let looks = match agent_looks(mobile, &key.pane_id).await {
+    let looks = match agent_looks(mobile, &key).await {
         Ok(Some(looks)) => looks,
         Ok(None) => {
             refusal_logged("scope.refused", Some(phone_id), "pane_not_readable");
