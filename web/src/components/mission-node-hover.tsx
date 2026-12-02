@@ -118,7 +118,7 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
         {work ? (
           <Row label={t("mission.popover.steps")} data="steps" column>
             <span className="flex min-w-0 items-center gap-xs">
-              <ProgressCells tones={pacedSteps(work.steps, facts.pace)} fill={STEP_FILL} size="head" className="h-(--size-mission-step-h) min-w-0 flex-1" />
+              <ProgressCells tones={pacedSteps(work.steps.map((step) => step.tone), facts.pace)} fill={STEP_FILL} size="head" className="h-(--size-mission-step-h) min-w-0 flex-1" />
               {count ? <span className="shrink-0 tabular-nums text-muted-foreground" data-node-hover-count="true">{count}</span> : null}
             </span>
             {work.now && node.status === "working" ? <span className="break-words text-subtle-foreground">{t(facts.pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} <span className="font-medium text-foreground">{work.now}</span></span> : null}

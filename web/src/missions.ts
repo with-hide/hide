@@ -15,7 +15,7 @@ import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, resultLine, waitCard, waitCardWords } from "./missionLine";
-import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionSkip, MissionNodeBrief, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWaitingOn, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
+import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionSkip, MissionNodeBrief, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWaitingOn, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
 export function missionOf(rest: SnapshotRest | null | undefined, id: string): Mission | null {
@@ -642,10 +642,15 @@ export function criterionShort(line: MissionCriterion, t: TFunction<"translation
   return t(`mission.line.short.${line.kind}`);
 }
 
+/** A checker's words for its state, the same on the satellite, the chip, the popover and the phone's card. */
+export function checkerWords(kind: "review" | "verify", state: ReturnType<typeof checkerState>, t: TFunction<"translation">): string {
+  return state === "pass" || state === "fail" ? t(`mission.checker.${state}`) : t(`mission.checker.${state}.${kind}`);
+}
+
 /** One checker on its strip (B29): its answer, else at work once the Conductor bound an agent to it, else still to start. */
-export function checkerState(checker: MissionChecker): "pass" | "fail" | "running" | "waiting" {
-  if (checker.state === "pass" || checker.state === "fail") return checker.state;
-  return checker.agent_id ? "running" : "waiting";
+export function checkerState(state: MissionCriterionState, bound: boolean): "pass" | "fail" | "running" | "waiting" {
+  if (state === "pass" || state === "fail") return state;
+  return bound ? "running" : "waiting";
 }
 
 /**
@@ -667,19 +672,18 @@ export function criterionNote(line: MissionCriterion, mission: Mission, t: TFunc
 }
 
 /**
- * How long a node took from its events (B28): from the first time it went
- * to work to when it ended, or to `end` while it has not. Null with no event
- * that moved it, as in a mission recorded before its events, so no number is
- * drawn for it.
+ * How long a node took (B28), the card's `n분째` or `n 걸림` on the desktop
+ * and the phone alike: from the first time it went to work
+ * (`started_at_unix_ms`, which a return to work keeps) to its last finish
+ * (`finished_at_unix_ms`, which a return to work clears), or to `end` while it
+ * has not finished. Null before it started, and for a node of a book from
+ * before the stamps, so no number is drawn for it.
  */
-export function nodeTimes(node: MissionNode, events: readonly MissionEvent[], end: number): { took: number | null; running: boolean } | null {
-  const moves = events.filter((event) => event.kind === "node" && event.node === node.key && event.status);
-  if (moves.length === 0) return null;
-  const start = moves.find((move) => move.status === "working");
-  const last = moves[moves.length - 1]!;
-  const running = last.status !== "done" && last.status !== "dropped";
-  const stop = running ? end : last.at_unix_ms;
-  return { took: start ? Math.max(0, stop - start.at_unix_ms) : null, running };
+export function nodeTook(node: { started_at_unix_ms?: number | null; finished_at_unix_ms?: number | null }, end: number): { took: number; running: boolean } | null {
+  const start = node.started_at_unix_ms ?? null;
+  if (start == null) return null;
+  const finished = node.finished_at_unix_ms ?? null;
+  return { took: Math.max(0, (finished ?? end) - start), running: finished == null };
 }
 
 /**
@@ -957,8 +961,8 @@ function waitingOnWord(on: MissionWaitingOn, t: TFunction<"translation">): strin
 export type StepTone = "done" | "working" | "stopped" | "plan";
 
 /** A node's step cells as its pace draws them: the step being worked turns the stopped colour while no one moves the node. */
-export function pacedSteps(steps: readonly NodeStep[], pace: NodePace | null): StepTone[] {
-  return steps.map((step) => (pace === "stopped" && step.tone === "working" ? "stopped" : step.tone));
+export function pacedSteps(tones: readonly StepTone[], pace: NodePace | null): StepTone[] {
+  return tones.map((tone) => (pace === "stopped" && tone === "working" ? "stopped" : tone));
 }
 
 /** A step of a node as the card's bar draws it. */
@@ -1063,7 +1067,7 @@ export function cardGate<G extends Pick<MissionGate, "state" | "when">>(gate: G 
 }
 
 /** Whether a general node ended on a failed verdict (PRD node-presets D-08), which its card's mark says in red. */
-export function failedVerdict(node: Pick<MissionNode, "kind" | "status" | "verdict">): boolean {
+export function failedVerdict(node: Pick<MissionNode, "kind" | "status"> & { verdict?: MissionVerdict | null }): boolean {
   return node.kind === "general" && node.status === "done" && node.verdict === "fail";
 }
 

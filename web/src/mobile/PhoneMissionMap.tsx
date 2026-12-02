@@ -1,22 +1,23 @@
+import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
-import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
+import { agentMarkOf } from "../agentLogos";
 import { useMinuteClock } from "../components/elapsed";
-import { OperatorBand } from "../components/mission-gate";
-import { NodeWaitLine, useWaitWords } from "../components/mission-hold";
-import { MissionGraphCard, MissionGraphReport } from "../components/mission-graph-card";
-import { BranchLineView, ResultLineView, WaitCardLines, WaitStateMark } from "../components/mission-line";
+import { useWaitWords } from "../components/mission-hold";
+import { MissionGraphReport } from "../components/mission-graph-card";
+import { gateWords, MissionNodeBox, MissionNodeCard, TurnTag, type NodeCardFacts, type NodeCardRun } from "../components/mission-node-card";
+import { SatelliteGroup, SatelliteMark } from "../components/mission-satellites";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { cn } from "../lib/utils";
 import { MissionGraph } from "../MissionGraph";
 import { MissionMapCanvas } from "../MissionMapCanvas";
 import { branchLine, branchLineWords, resultLine, resultLineWords, waitCard, waitCardWords } from "../missionLine";
-import { gateWaitedLong, holdReason } from "../missions";
+import { useNodeTimes } from "../missionParts";
+import { checkerState, checkerWords, failedVerdict, gateWaitedLong, holdReason } from "../missions";
 import type { MissionMapFlow } from "../snapshot";
 import { openDetail } from "./connection";
 import { phoneLineNode, stepState, workerOf } from "./missionModel";
-import type { PhoneMission, PhoneMissionNode } from "./protocol";
+import type { PhoneChecker, PhoneMission, PhoneMissionNode } from "./protocol";
 import { agentOf, usePhone } from "./store";
 
 /** Only the PRs actually sent to the phone, with no invented desktop metadata. */
@@ -55,17 +56,14 @@ export function PhoneMissionMap({ mission }: { mission: PhoneMission }) {
 }
 
 /**
- * A step's card on the phone (PRD mission-destination D-51-D-55, B59): the
- * desktop's frame and rows from what the phone's frame carries. Its title;
- * right under it the operator's band, the gate's strip and a merge that is
- * theirs now; its worker's mark and name; why it waits, when it does; the
- * wait its Conductor set, as the desktop's card says it (B21); and its
- * bottom line under a hairline, the desktop's branch line without the branch
- * name (the frame carries none) or a general step's preset icon and name, then
- * `내 차례` at its first row's end when the step waits on the operator for more than its merge. The
- * model, the time, the steps bar and a finished step's conclusion or verdict
- * are not in the frame and are not drawn (`docs/INSTALL.md`). A tap opens the
- * worker's conversation; the phone has no popover (D-38).
+ * A step's card on the phone: the desktop's card (`MissionNodeCard`, PRD
+ * mission-destination D-51-D-55, B59) read from what the phone's frame
+ * carries, its checkers beside it. What differs is the phone's alone: a tap
+ * opens the worker's conversation and a satellite's tap its checker's, while
+ * the phone lists that row (no popover, D-38); what the desktop says on hover
+ * is in the card's name; a passed gate says how it was passed under its band;
+ * and with no model known the worker row names the agent, as from a Mac
+ * before the model was sent.
  */
 function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissionNode }) {
   const { t } = useInterfaceTranslation();
@@ -79,57 +77,83 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   // A waiting step says what it waits for and how that stands, as the desktop's card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait B22); a step a Mac before waits sent with nothing it watches has none.
   const waits = useMemo(() => waitCard(line, look, minute), [line, look, minute]);
   const result = branch || waits || line.kind === "wait" ? null : resultLine(line);
-  // `내 차례` stands at the right end of the line's first row as the desktop's marks do (D-56); a long wait's words give way first, the tag's own word never.
-  const marks = turn ? (
-    <span className="flex min-w-0 items-center justify-end gap-x-xs overflow-hidden" data-node-foot-end="true">
-      <span className="flex items-center gap-x-xxs font-semibold text-mission-hold" data-node-gate-tag={gate?.state}>
-        <span className="shrink-0">{t("agents.mark.turn")}</span>
-        {long ? <span className="min-w-0 shrink-[10] truncate font-normal text-muted-foreground" data-node-gate-long="true"> · {t("mission.gate.long")}</span> : null}
-      </span>
-    </span>
-  ) : null;
   const waitLine = useWaitWords(node.wait);
+  // The time as the desktop's card counts it (`nodeTook`); a stopped step's time since it stopped stays on the Mac (operator decision 2026-11-13).
+  const times = useNodeTimes(mission, node, mission.closed_at_unix_ms ?? minute);
+  const took = node.kind === "wait" || stopped ? null : times?.took ? { text: t(times.running ? "mission.elapsed.running" : "mission.elapsed.total", { elapsed: times.took }), state: times.running ? "running" as const : "total" as const } : null;
+  const run = phoneRun(node, t);
+  const bar = node.step_bar ?? null;
+  const done = bar ? bar.tones.filter((tone) => tone === "done").length : 0;
+  // `내 차례` stands at the right end of the line's first row as the desktop's marks do (D-56).
+  const marks = turn ? <span className="flex min-w-0 items-center justify-end gap-x-xs overflow-hidden" data-node-foot-end="true"><TurnTag tag={gate?.state ?? "turn"} long={long} /></span> : null;
+  const facts: NodeCardFacts = {
+    look, word, yours: mergeDue || turn, pace, failed: failedVerdict(node), gate, mergeDue, run, took,
+    doing: stopped ? { text: stopped, state: node.work?.state ?? "stopped", stopped: true } : asleep ? { text: asleep, state: "asleep", stopped: false } : null,
+    wait: node.wait && waitLine ? { wait: node.wait, words: waitLine } : null,
+    human: null,
+    // A waiting step's foot says how its wait failed and whose turn that is, so the reason is not said twice.
+    reason: detail && !waits ? detail : null,
+    steps: bar ? { source: bar.source, tones: bar.tones, now: bar.now ?? null, planned: null } : null,
+    waits, branch, result, marks,
+  };
+  const checkers = node.checkers ?? [];
+  const card = (
+    <MissionNodeCard
+      node={node} facts={facts}
+      gateVia={gate?.state === "passed" && gate.via ? `${t(`mission.gate.via.${gate.via}`)}${gate.said ? ` · “${gate.said}”` : ""}` : null}
+      aria-label={[
+        node.title, word, run ? [run.model, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
+        bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${done}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
+        bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
+        asleep, detail, waitLine?.full ?? null,
+        // The lines are drawn for the eye, so their words and states are said here (B28).
+        branch ? `${t("mission.foot.where")}: ${branchLineWords(branch, t)}` : null,
+        waits ? waitCardWords(waits, t) : null,
+        result ? resultLineWords(result, t) : null,
+        gate ? gateWords(gate, long, t) : null,
+        mergeDue && !branch?.person ? t("mission.merge.turn") : null,
+      ].filter(Boolean).join(" · ")}
+      aria-disabled={!agent} onClick={agent ? () => openDetail(agent) : undefined}
+      data-node-attention={attention?.to}
+    />
+  );
   return (
-    <div data-dependency-node={node.key} className="flex">
-      <MissionGraphCard
-        node={node} look={look} word={word} yours={mergeDue || turn} pace={pace}
-        mark={waits ? <WaitStateMark state={waits.state} label={word} /> : undefined}
-        aria-label={[
-          node.title, word, node.worker_agent ? agentProductName(node.worker_agent) : null, asleep, detail, waitLine?.full ?? null,
-          // The lines are drawn for the eye, so their words and states are said here (B28).
-          branch ? `${t("mission.foot.where")}: ${branchLineWords(branch, t)}` : null,
-          waits ? waitCardWords(waits, t) : null,
-          result ? resultLineWords(result, t) : null,
-          gate ? `${t("mission.gate.title")} · ${gate.look}${gate.state === "passed" ? ` · ${t("mission.gate.passed")}` : gate.state === "open" ? ` · ${t("agents.mark.turn")}` : ""}${long ? ` · ${t("mission.gate.long")}` : ""}` : null,
-          mergeDue && !branch?.person ? t("mission.merge.turn") : null,
-        ].filter(Boolean).join(" · ")}
-        aria-disabled={!agent} onClick={agent ? () => openDetail(agent) : undefined}
-        data-node-attention={attention?.to}
-      >
-        <OperatorBand gate={gate} mergeDue={mergeDue} />
-        {gate?.state === "passed" && gate.via ? <span className="text-caption text-muted-foreground" data-phone-node-gate-via={gate.via}>{t(`mission.gate.via.${gate.via}`)}{gate.said ? ` · “${gate.said}”` : ""}</span> : null}
-        {node.worker_agent ? (
-          <span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-node-run="worker">
-            <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={node.worker_agent} /></span>
-            <span className="min-w-0 truncate">{agentProductName(node.worker_agent)}</span>
-          </span>
-        ) : null}
-        {stopped ? <span className="truncate text-caption text-mission-stopped" data-node-work={node.work?.state}>{stopped}</span> : null}
-        {asleep ? <span className="truncate text-caption text-muted-foreground" data-node-work="asleep">{asleep}</span> : null}
-        {node.wait && waitLine ? <NodeWaitLine wait={node.wait} words={waitLine} /> : null}
-        {/* A waiting step's foot says how its wait failed and whose turn that is, so the reason is not said twice. */}
-        {detail && !waits ? <span className="truncate text-caption text-muted-foreground" title={detail} data-phone-node-reason="true">{detail}</span> : null}
-        {waits ? <WaitCardLines card={waits} /> : branch || result || marks ? (
-          <span className={cn("min-w-0 border-t border-border pt-xs text-caption text-muted-foreground", branch ? "block" : "flex items-center justify-end gap-x-xs")} data-node-foot="true">
-            {branch ? <BranchLineView line={branch} end={marks} /> : (
-              <>
-                {result ? <ResultLineView line={result} className="flex-1" /> : null}
-                {marks}
-              </>
-            )}
-          </span>
-        ) : null}
-      </MissionGraphCard>
-    </div>
+    <MissionNodeBox
+      nodeKey={node.key}
+      card={card}
+      satellites={checkers.length > 0 ? (
+        <SatelliteGroup count={checkers.length} dimmed={false}>
+          {checkers.map((checker, index) => <PhoneSatellite key={index} checker={checker} />)}
+        </SatelliteGroup>
+      ) : null}
+    />
+  );
+}
+
+/**
+ * The worker row's run as the desktop's card names it (`useNodeRun`): the
+ * proven launch's model, the CLI's default when the launch named none, else
+ * the plan's marked planned while the step is not finished. With no model
+ * known, the agent's name stands in its place, as the phone drew it before
+ * the Mac sent the model.
+ */
+function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): NodeCardRun | null {
+  if (node.launched) return { agent: node.launched.agent, model: node.launched.model ?? t("conductor.defaultModel"), mark: null, from: "launch" };
+  if (!node.worker_agent) return null;
+  const planned = node.status !== "done" && node.status !== "dropped" && node.worker_model != null;
+  return { agent: node.worker_agent, model: (planned ? node.worker_model : null) ?? agentProductName(node.worker_agent), mark: planned ? t("mission.plannedMark") : null, from: "plan" };
+}
+
+/** A checker beside the card: its tap opens its conversation while the phone lists its row, as the card's tap opens the worker's. */
+function PhoneSatellite({ checker }: { checker: PhoneChecker }) {
+  const { t } = useInterfaceTranslation();
+  const row = usePhone((s) => checker.row && agentOf(s.groups, checker.row) ? checker.row : null);
+  const state = checkerState(checker.state, checker.bound === true);
+  const label = [agentMarkOf(checker.agent)?.label ?? checker.agent, checkerWords(checker.kind, state, t)].join(" · ");
+  return (
+    <SatelliteMark
+      agent={checker.agent} state={state} label={label} role={t(`mission.role.${checker.kind}`)}
+      aria-disabled={!row} onClick={row ? () => openDetail(row) : undefined}
+    />
   );
 }

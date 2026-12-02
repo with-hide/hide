@@ -9,10 +9,10 @@ import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
-import { checkerState, itemNames, launchSession, missionNumber, nodeSpans, nodeTimes, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
+import { checkerState, checkerWords, itemNames, launchSession, missionNumber, nodeSpans, nodeTook, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { machineName, windowDeviceId } from "./screenMachine";
-import type { Mission, MissionChecker, MissionEvent, MissionNode, MissionWorker } from "./snapshot";
+import type { Mission, MissionChecker, MissionNode, MissionWorker } from "./snapshot";
 import { useShellStore } from "./store";
 
 // The parts a mission's map, its node panel and the Conductor pane's popover
@@ -90,13 +90,13 @@ export function markWord(node: MissionNode, look: NodeLook, t: TFunction<"transl
   return look === "working" && workerAsleep(node) && node.work?.state !== "asleep" ? `${word} · ${t("mission.worker.asleep")}` : word;
 }
 
-/** How long a node took, from its events (B28); nothing moves while its device does not answer (B35). */
-export function useNodeTimes(mission: Mission, node: MissionNode, events: MissionEvent[] | null, end: number) {
+/** How long a node took (`nodeTook`, B28); nothing moves while its device does not answer (B35). */
+export function useNodeTimes(mission: Pick<Mission, "stale">, node: Parameters<typeof nodeTook>[0], end: number) {
   const { i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
-  const times = events ? nodeTimes(node, events, end) : null;
+  const times = nodeTook(node, end);
   if (!times || (times.running && mission.stale)) return null;
-  return { took: times.took != null && times.took > 0 ? formatElapsed(language, times.took) : null, running: times.running };
+  return { took: times.took > 0 ? formatElapsed(language, times.took) : null, running: times.running };
 }
 
 /** Where a node's time went (`nodeSpans`) as one line, `작업 1.5h · 리뷰·CI 8.5h · 기다림 3h`, the words `hide mission show` prints; null when the record cannot split it, and while its device does not answer a running span says nothing (B35). */
@@ -116,10 +116,10 @@ const CHECKER_TONE = { pass: "text-muted-foreground", fail: "text-mission-failed
 /** One checker: its agent's face, the model and effort it runs, and where its check is. */
 export function CheckerRow({ mission, kind, checker }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker }) {
   const { t } = useInterfaceTranslation();
-  const state = checkerState(checker);
+  const state = checkerState(checker.state, !!checker.agent_id);
   const run = useRunWords(mission, checker.pane_id, checker.machine, checker.worker, checker.worker.agent);
   const device = useMissionDeviceName(checker.machine);
-  const status = state === "pass" || state === "fail" ? t(`mission.checker.${state}`) : t(`mission.checker.${state}.${kind}`);
+  const status = checkerWords(kind, state, t);
   return (
     <span className="flex min-w-0 flex-col gap-xxs" data-node-checker={checker.worker.agent} data-checker-state={state}>
       <span className="flex min-w-0 items-center gap-xs">

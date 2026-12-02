@@ -47,7 +47,7 @@ export function MissionNodePanel({ mission, node, events, end, onSelect, onClose
   const criteria = <Criteria mission={mission} node={node} actions={actions} />;
   return (
     <MapPanel data={{ "data-mission-detail": node.key }}>
-      <Head mission={mission} node={node} events={events} end={end} onClose={onClose} actions={actions} />
+      <Head mission={mission} node={node} end={end} onClose={onClose} actions={actions} />
       {done ? made : null}
       {done ? criteria : null}
       <Gate mission={mission} node={node} />
@@ -73,12 +73,12 @@ export function MissionNodePanel({ mission, node, events, end, onSelect, onClose
  * `↻ 재계획` with the replan's reason on hover, the worker's sleep or end, and
  * its branch.
  */
-function Head({ mission, node, events, end, onClose, actions }: { mission: Mission; node: MissionNode; events: MissionEvent[] | null; end: number; onClose: () => void; actions: Actions }) {
+function Head({ mission, node, end, onClose, actions }: { mission: Mission; node: MissionNode; end: number; onClose: () => void; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const look = nodeLook(mission, node);
   const worker = useNodeRun(mission, node);
   const device = useMissionDeviceName(node.machine);
-  const times = useNodeTimes(mission, node, events, end);
+  const times = useNodeTimes(mission, node, end);
   // Where its time went (mission-82): work, review and CI, and the wait before it, in place of the one total; a node the record cannot split keeps the total.
   const spans = useNodeSpans(mission, node, end);
   const facts = [
@@ -556,7 +556,7 @@ function Verdict({ tone, word, who, children }: { tone: "fail" | "skipped"; word
 /** A checker of a review or verification as a small chip, its agent's mark and its answer, its name on hover; pressing it opens its popover (B17, B32). */
 function CheckerChip({ mission, kind, checker, actions }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const state = checkerState(checker);
+  const state = checkerState(checker.state, !!checker.agent_id);
   const status = useCheckerStatus(kind, checker);
   const name = agentMarkOf(checker.worker.agent)?.label ?? checker.worker.agent;
   const word = state === "fail" ? t("mission.verdict.rejected") : status;

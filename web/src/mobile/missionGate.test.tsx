@@ -126,7 +126,7 @@ it("counts the gates still ahead on the list row in grey, lists them over a plan
     expect(container.querySelector('[data-mission-node="c"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("ahead");
     expect(container.querySelector('[data-mission-node="c"] [data-node-gate-long]')).toBeNull();
     expect(container.querySelector('[data-mission-node="a"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("passed");
-    expect(container.querySelector('[data-mission-node="a"] [data-phone-node-gate-via="phone"]')?.textContent).toBe("Answered on the phone · “Go on”");
+    expect(container.querySelector('[data-mission-node="a"] [data-node-gate-via]')?.textContent).toBe("Answered on the phone · “Go on”");
   } finally {
     await unmount();
   }

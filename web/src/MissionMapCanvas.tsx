@@ -129,7 +129,8 @@ export function MissionMapCanvas({ wide, page, flow, onFlow, children, touch = f
       box.scrollTop = 0;
       return;
     }
-    const rects = nodes.map((node) => node.getBoundingClientRect());
+    // A card's box holds the checkers standing beside it, so framing it keeps them in view.
+    const rects = nodes.map((node) => (node.closest("[data-dependency-node]") ?? node).getBoundingClientRect());
     const now = latest.current.scale;
     const left = (Math.min(...rects.map((r) => r.left)) - origin.left) / now;
     const top = (Math.min(...rects.map((r) => r.top)) - origin.top) / now;

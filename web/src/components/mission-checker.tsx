@@ -5,7 +5,7 @@ import { agentMarkOf } from "../agentLogos";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { MissionDevice, RunText, useMissionDeviceName, useRunWords } from "../missionParts";
-import { checkerState } from "../missions";
+import { checkerState, checkerWords } from "../missions";
 import { allAgents, agentsByPane } from "../paneAgents";
 import { sessionOfAgent } from "../sessionWork";
 import type { Mission, MissionChecker } from "../snapshot";
@@ -24,8 +24,7 @@ import { Hint } from "./ui/tooltip";
 /** The checker's words for its state, the same on the satellite, the chip and the popover. */
 export function useCheckerStatus(kind: "review" | "verify", checker: MissionChecker): string {
   const { t } = useInterfaceTranslation();
-  const state = checkerState(checker);
-  return state === "pass" || state === "fail" ? t(`mission.checker.${state}`) : t(`mission.checker.${state}.${kind}`);
+  return checkerWords(kind, checkerState(checker.state, !!checker.agent_id), t);
 }
 
 /**
@@ -71,7 +70,7 @@ function useCheckerWays(checker: MissionChecker) {
 export function CheckerPopover({ mission, kind, checker, actions, hint, onNode, children }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker; actions: Actions; hint: string; onNode?: () => void; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
-  const state = checkerState(checker);
+  const state = checkerState(checker.state, !!checker.agent_id);
   const status = useCheckerStatus(kind, checker);
   const run = useRunWords(mission, checker.pane_id, checker.machine, checker.worker, checker.worker.agent);
   const device = useMissionDeviceName(checker.machine);

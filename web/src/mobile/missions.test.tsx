@@ -362,7 +362,7 @@ it("draws the raises its Conductor has not settled as one safety net card with a
     expect(net.querySelector("[data-phone-safety-net-head]")?.textContent).toBe("5 stuck items unchanged for 25m");
     expect([...net.querySelectorAll("[data-phone-held-step]")].map((row) => row.textContent)).toEqual(held.map((one) => `${one.title}Worker ended with work left · for 25m`));
     // Each held card waits on its Conductor, never the operator's turn.
-    expect(container.querySelector('[data-mission-node="a"] [data-phone-node-reason]')?.textContent).toBe("Conductor's turn · Worker ended with work left");
+    expect(container.querySelector('[data-mission-node="a"] [data-node-reason]')?.textContent).toBe("Conductor's turn · Worker ended with work left");
     expect(container.querySelector('[data-mission-node="a"] [data-node-turn]')).toBeNull();
     expect(container.querySelector('[data-phone-mission-decided="folded"]')?.textContent).toContain("Decided by the Conductor 1");
     await click('[data-phone-fold="decided:m-net"]');
@@ -700,6 +700,56 @@ const cardOf = (container: HTMLElement, key: string) => {
   };
 };
 
+// The phone's card is the desktop's (`MissionNodeCard`): from a Mac that sends them, the worker's model by the name its list gives,
+// how long the step took, its steps bar with the step being worked, its checkers as satellites beside it, and a finished general
+// step's verdict. A tap on a satellite opens that checker's conversation while the phone lists its row; one not listed opens nothing.
+it("draws a step's model, time, steps bar and checkers as the desktop's card, and a checker's tap opens its conversation", async () => {
+  const reviewer = { device_id: "local", pane_id: "w1:p7" };
+  const page = mission("m-card", { nodes: [
+    node("api", "working", {
+      launched: { agent: "claude", model: "Sonnet 5.5" }, worker_model: "opus", started_at_unix_ms: Math.floor(Date.now() / 60_000) * 60_000 - 42 * 60_000,
+      step_bar: { source: "worker", tones: ["done", "working", "plan"], now: "Wire the route" },
+      checkers: [{ kind: "review", agent: "codex", state: "pass", bound: true, row: reviewer }, { kind: "verify", agent: "claude", state: "open" }],
+    }),
+    node("plan", "planned", { worker_model: "opus", step_bar: { source: "plan", tones: ["plan", "plan"] } }),
+    node("audit", "done", { kind: "general", preset: "verify", delivery: null, verdict: "fail", checks: { passed: 3, total: 4 }, line: "two pages fail", started_at_unix_ms: 1_000, finished_at_unix_ms: 1_000 + 90 * 60_000 }),
+  ] });
+  const { container, click, serve, store, unmount } = await connect([page]);
+  try {
+    const row = {
+      kind: "agent" as const, ...reviewer, root_pane_id: reviewer.pane_id, group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "codex",
+      title: "Review the route", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working" as const, demand: "none", emphasized: false, holds_notification: false,
+    };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-card"]');
+    await click("[data-phone-mission-map-toggle]");
+    const api = container.querySelector('[data-mission-node="api"]')!;
+    // The launch's model, as the Mac named it, and the time since it first went to work.
+    expect(api.querySelector("[data-node-model]")?.textContent).toBe("Sonnet 5.5");
+    expect(api.querySelector('[data-node-took="running"]')?.textContent).toBe("· 42m so far");
+    expect(api.querySelector('[data-node-steps="worker"]')).not.toBeNull();
+    expect(api.querySelector("[data-node-steps-now]")?.textContent).toBe("Now Wire the route");
+    expect(api.getAttribute("aria-label")).toContain("Sonnet 5.5 · 42m so far · Task steps 1/3 · Now Wire the route");
+    // Not started yet: the plan's model marked planned, and the Conductor's steps with no time.
+    const planned = container.querySelector('[data-mission-node="plan"]')!;
+    expect([planned.querySelector('[data-node-model="plan"]')?.textContent, planned.querySelector("[data-run-planned]") != null, planned.querySelector("[data-node-took]")]).toEqual(["opus", true, null]);
+    expect(planned.querySelector("[data-node-steps-waiting]")?.textContent).toBe("2 planned steps · Not started");
+    // A finished check ends in its verdict, in the failure's colour.
+    const audit = container.querySelector('[data-mission-node="audit"]')!;
+    expect(audit.querySelector('[data-node-took="total"]')?.textContent).toBe("· took 1h");
+    expect([audit.getAttribute("aria-label")?.endsWith("Failed 3/4"), audit.getAttribute("data-node-look")]).toEqual([true, "done"]);
+    // The checkers stand beside the card, a listed one opening its conversation, an unbound one waiting and opening nothing.
+    const satellites = [...container.querySelectorAll<HTMLElement>('[data-dependency-node="api"] [data-node-satellite]')];
+    expect(satellites.map((mark) => [mark.dataset.nodeSatellite, mark.dataset.checkerState, mark.getAttribute("aria-disabled")])).toEqual([["codex", "pass", "false"], ["claude", "waiting", "true"]]);
+    expect(satellites[0]!.getAttribute("aria-label")).toBe("Codex · passed");
+    await act(async () => satellites[1]!.click());
+    expect(store.usePhone.getState().detail).toBeNull();
+    await act(async () => satellites[0]!.click());
+    expect(store.usePhone.getState().detail?.key).toEqual(reviewer);
+  } finally { await unmount(); }
+});
+
 /** A waiting step's card as the map draws it: what it waits on, its icon, its sentence and its foot's state; null without one. */
 const waitOf = (container: HTMLElement, key: string) => {
   const card = container.querySelector(`[data-mission-node="${key}"]`)!;
@@ -748,7 +798,7 @@ it("draws the desktop's v4 rows from the Mac's fields, without the branch name t
     // Once the core says it is theirs: the band under the title and the person yellow; the band and line say it, so no `내 차례` word.
     expect(cardOf(container, "api")).toMatchObject({ band: "Yours to merge", mark: "mergeable", person: "due", yours: true, tag: null });
     expect(cardOf(container, "api").name).toContain("Where it goes: #34 → feat/login · Mergeable · You merge it · Yours to merge");
-    expect(container.querySelector('[data-mission-node="api"] [data-phone-node-reason]')).toBeNull();
+    expect(container.querySelector('[data-mission-node="api"] [data-node-reason]')).toBeNull();
     // Stacked on another pull request it ends in that pull request's mark, lit by the state of the step that holds it, and a grey
     // number, so its own number stays the lead (D-57); a direct change is in once landed, with `No PR` at its end.
     expect(cardOf(container, "stack")).toMatchObject({ mark: "failed", to: "→31", toMark: "mergeable", bold: false });
@@ -758,7 +808,7 @@ it("draws the desktop's v4 rows from the Mac's fields, without the branch name t
     // (option A of the operator's decision on pull request 2848, PRD core-wait D-15).
     expect([cardOf(container, "sdk").worker, waitOf(container, "sdk")]).toEqual([null, { kind: "pr", icon: "pr", condition: `if #${77} merges`, foot: null }]);
     expect(waitOf(container, "lib")).toEqual({ kind: "branch", icon: "branch", condition: "if feat/lib lands in feat/login", foot: null });
-    // A general step ends in its preset's icon and name, done or not: the result line and verdict are not in the phone's frame (PRD node-presets B10).
+    // A general step from a Mac that sends no result line or verdict ends in its preset's icon and name, done or not (PRD node-presets B10).
     expect(cardOf(container, "look")).toMatchObject({ worker: "Codex", line: "result", mark: "research", text: "Research" });
     expect(cardOf(container, "check")).toMatchObject({ line: "result", mark: "verify", text: "Verify" });
     expect(cardOf(container, "copy")).toMatchObject({ line: "result", mark: "general", text: "General" });
@@ -768,10 +818,11 @@ it("draws the desktop's v4 rows from the Mac's fields, without the branch name t
     expect(cardOf(container, "ship")).toMatchObject({ band: "Fine to ship", mark: "deploy", text: "Deploy", yours: true });
     expect([container.querySelector<HTMLElement>('[data-mission-node="ship"] [data-node-gate]')?.dataset.nodeGate, cardOf(container, "ship").tag]).toEqual(["open", "Needs you"]);
     // Once passed, a start gate leaves the card, its band and where the answer came from alike (D-09).
-    expect([cardOf(container, "shipped").band, container.querySelector('[data-mission-node="shipped"] [data-phone-node-gate-via]')]).toEqual([null, null]);
-    // A planned step says how it will go: `No PR` to the destination, faint, and the card no time or steps.
+    expect([cardOf(container, "shipped").band, container.querySelector('[data-mission-node="shipped"] [data-node-gate-via]')]).toEqual([null, null]);
+    // A planned step says how it will go: `No PR` to the destination, faint.
     expect(cardOf(container, "tidy")).toMatchObject({ mark: "plan_direct", text: "No PR→feat/login" });
-    expect(container.querySelector("[data-node-steps], [data-node-took], [data-node-model]")).toBeNull();
+    // From a Mac before the model, the times, the steps and the checkers: the worker's name where its model goes, and no time, bar or satellite.
+    expect(container.querySelector("[data-node-steps], [data-node-took], [data-node-satellites]")).toBeNull();
   } finally { await unmount(); }
 });
 
