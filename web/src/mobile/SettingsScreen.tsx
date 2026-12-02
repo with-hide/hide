@@ -1,4 +1,4 @@
-// The phone's Settings tab: the fourth place of the bottom bar. In this order: the computers this phone is connected to
+// The phone's Settings tab: the last place of the bottom bar. In this order: the computers this phone is connected to
 // (switch, connect another, remove after a confirmation), notifications, language and appearance as one-line values that
 // open a sheet to choose from, the privacy policy and support, and the versions. The same screen in a browser, in the
 // iOS and Android apps and in the demo; only platform permission and recovery differ, the Android app has no
@@ -14,6 +14,8 @@ import { push } from "./appBridge";
 import { appPushRow, refreshAppPush, turnOffAppPush, turnOnAppPush, useAppPush } from "./appPush";
 import { DemoHostRows } from "./Demo";
 import { HostList } from "./HostList";
+import { openAddress } from "./connection";
+import { hostLink } from "./hosts";
 import { disableNotifications, enableNotifications, pushSupported, refreshBrowserPush, syncPush, useBrowserPush } from "./push";
 import { AboutSection, DisplaySection, ROW_INSET, Section, ValueRow } from "./SettingsParts";
 import { usePhone } from "./store";
@@ -96,6 +98,7 @@ export function SettingsScreen({ openSheet = null }: { /** The gallery's: the sh
   const { t } = useInterfaceTranslation();
   const demo = usePhone((s) => s.demo);
   const devices = usePhone((s) => s.devices);
+  const room = usePhone((s) => s.room);
   const connected = usePhone((s) => s.connected);
   const local = devices.find((device) => device.local);
   const inApp = appHost();
@@ -105,7 +108,7 @@ export function SettingsScreen({ openSheet = null }: { /** The gallery's: the sh
         <h1 className="pt-lg text-headline font-semibold text-foreground">{t("mobile.settings.title")}</h1>
       </header>
       <Section title={t("mobile.settings.computers")} data-phone-settings-section="computers" note={demo ? t("mobile.demo.panelNote") : undefined}>
-        {demo ? <DemoHostRows /> : <HostList t={t} card machines={devices} active={{ online: connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} />}
+        {demo ? <DemoHostRows /> : <HostList t={t} card choose={(host) => openAddress(hostLink(host))} activeRoom={room} machines={devices} active={{ online: connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} />}
       </Section>
       <Section title={t("mobile.settings.notifications")} data-phone-settings-section="notifications">
         {inApp ? appPushAvailable() ? <AppNotifications />

@@ -189,6 +189,8 @@ type PhoneState = {
   unreachable: boolean;
   /** Empty when the page address names no Mac. */
   macName: string;
+  /** The room of the computer this page is open on, set where it is entered (`connection.ts`); null on a page with no relay computer. */
+  room: string | null;
   otherPhones: number;
   /** The core's explicit language as the last `agents` frame carried it; null before the first frame and while unset. */
   interfaceLanguage: string | null;
@@ -219,6 +221,8 @@ type PhoneState = {
    * its saved answer stands (`PairedHost.deviceConnect`). Only then does the agents tab offer the gathered view.
    */
   deviceConnect: boolean | null;
+  /** Whether the open computer sends `automations` frames, as its hello on this page said; null until it said hello, when its saved answer stands (`PairedHost.automations`). */
+  automationsOffered: boolean | null;
   /**
    * Whether the open computer answers from the phone (`answer` in its hello on this page): a reply of several lines, the open detail's
    * question card and running line, a pick of a choice. False until it says so, so a computer before it keeps the one-line reply.
@@ -315,6 +319,7 @@ const initial: PhoneState = {
   connected: false,
   unreachable: false,
   macName: "",
+  room: null,
   otherPhones: 0,
   interfaceLanguage: null,
   colorTheme: null,
@@ -329,6 +334,7 @@ const initial: PhoneState = {
   tab: "agents",
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
+  automationsOffered: null,
   answer: false,
   takesFiles: false,
   queues: false,
@@ -381,6 +387,16 @@ export function patch(next: Partial<PhoneState>): void {
   usePhone.setState(next);
 }
 
+/**
+ * Starts the store over for another computer, as a load of its page would: nothing the open computer sent or this phone asked of it
+ * stays. The phone's own language and theme stay until the new computer's first list says them, so the page does not flash.
+ */
+export function resetForHost(listScope: "all" | "one"): void {
+  const { interfaceLanguage, colorTheme, relayError } = usePhone.getState();
+  // A page that could not load part of itself still says so: that is the page's, not the computer's.
+  usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
+}
+
 /** Switches the agents tab between every computer and this one, and keeps the choice in the address so a reload keeps it too. */
 export function setListScope(scope: "all" | "one"): void {
   patch({ listScope: scope });
@@ -407,6 +423,7 @@ export function applyFrame(frame: ServerFrame): void {
         vapidKey: frame.vapid_public_key,
         notifications: frame.notifications,
         deviceConnect: frame.device_connect === true,
+        automationsOffered: frame.automations === true,
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
         queues: frame.queue === true,

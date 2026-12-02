@@ -21,7 +21,7 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { pressAutomation, seeAutomationLook } from "./connection";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { noticeText, type PhoneAutomation } from "./protocol";
 import { TabBar } from "./TabBar";
@@ -41,12 +41,7 @@ export function AutomationsScreen() {
   return (
     <main className="flex min-h-full flex-col" data-phone-automations="true">
       <ScreenHead title={t("mobile.automations.title")} line={automations && automations.length > 0 ? t("mobile.automations.summary", { name: macName || t("mobile.mac"), count: automations.length }) : null} />
-      {dim ? (
-        <div role="status" className="flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : null}
+      <ConnectionLine dim={dim} waiting={automations === null && !unreadable} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {unreadable ? <p role="status" className="break-keep px-xl py-sm text-body text-warning wrap-anywhere" data-phone-automations-unreadable="true">{t("mobile.automations.unreadable")}</p> : null}
         {automations && automations.length === 0 ? (

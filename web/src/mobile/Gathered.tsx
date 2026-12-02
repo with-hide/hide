@@ -14,6 +14,7 @@ import { StatusMark } from "../components/status-mark";
 import { AskLine, AutomationAskRows, PhoneLookLine } from "./AutomationsScreen";
 import { MissionAskRows, OtherMissionAskRow } from "./MissionsScreen";
 import { gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
+import { openAddress } from "./connection";
 import { automationLink, dropHostPush, hostLink, hostStore, missionLink, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
@@ -24,28 +25,33 @@ import { setListScope, usePhone } from "./store";
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
 
+/** What the list says of its computers, apart from when each was last seen. */
+const told = (hosts: readonly ConnectableHost[]) => JSON.stringify(hosts.map((host) => ({ ...host, lastSeen: null })));
+
 /** The computers this phone keeps that can connect, in the order it keeps them; null while they are read or when they cannot be. */
 export function useConnectableHosts(): ConnectableHost[] | null {
   const [hosts, setHosts] = useState<ConnectableHost[] | null>(null);
+  // Read again for each computer the page opens on, whose name and answers its last hello saved.
+  const room = usePhone((s) => s.room);
   useEffect(() => {
     let live = true;
     void hostStore().list().then(
-      (saved) => { if (live) setHosts(saved.filter((host): host is ConnectableHost => host.credential !== null)); },
+      (saved) => {
+        if (!live) return;
+        const next = saved.filter((host): host is ConnectableHost => host.credential !== null);
+        // The same list again keeps its identity, so reading it again reconnects no watched computer.
+        setHosts((now) => (now && told(now) === told(next) ? now : next));
+      },
       () => { if (live) setHosts(null); },
     );
     return () => { live = false; };
-  }, []);
+  }, [room]);
   return hosts;
 }
 
-/** The room of the computer this page is open on, which its address names. */
-export function openRoom(): string | null {
-  return location.pathname.startsWith("/p/") ? new URLSearchParams(location.search).get("host") : null;
-}
-
 /**
- * 모두 and each computer by name. 모두 and this computer stay on this page; another computer opens its own list through the start
- * page, which loads the bundle its protocol needs (B55).
+ * 모두 and each computer by name. 모두 and this computer stay on this page; another computer opens its own list in its place
+ * (`openAddress`), or through the start page when it needs another phone protocol's bundle (B55).
  */
 export function ComputerChoice({ hosts, activeRoom }: { hosts: readonly GatheredHost[]; activeRoom: string }) {
   const { t } = useInterfaceTranslation();
@@ -65,7 +71,7 @@ export function ComputerChoice({ hosts, activeRoom }: { hosts: readonly Gathered
         if (!value) return;
         if (value === "all") setListScope("all");
         else if (value === activeRoom) setListScope("one");
-        else window.location.assign(hostLink({ room: value }, undefined, true));
+        else openAddress(hostLink({ room: value }, undefined, true));
       }}
     >
       <ToggleGroupItem value="all" variant="pill" className="min-h-(--size-touch-target) shrink-0 px-md" data-phone-computer-choice="all">{t("mobile.gather.all")}</ToggleGroupItem>
@@ -89,6 +95,8 @@ export type Watch = (host: ConnectableHost, changed: (presence: Presence) => voi
 function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, watch: Watch): Record<string, Presence> {
   const [presence, setPresence] = useState<Record<string, Presence>>({});
   useEffect(() => {
+    // Another computer is open: what the others last said before it is not what they say now.
+    setPresence({});
     let stops: (() => void)[] = [];
     const stop = () => { for (const close of stops) close(); stops = []; };
     const follow = () => {
@@ -205,7 +213,7 @@ function AskRows({ here, others, looks, missions }: { here: GatheredHost | undef
         <ul data-phone-gathered-missions={missions.length}>
           {missions.map(({ host, mission }) => (
             <li key={`${host.room}|${mission.id}`} data-phone-gathered-mission={`${host.room}|${mission.id}`}>
-              <OtherMissionAskRow mission={mission} computer={host.name} onOpen={() => window.location.assign(missionLink(host, mission.id))} />
+              <OtherMissionAskRow mission={mission} computer={host.name} onOpen={() => openAddress(missionLink(host, mission.id))} />
             </li>
           ))}
         </ul>
@@ -218,7 +226,7 @@ function OtherAskRow({ host, ask }: OtherAsk) {
   const { t } = useInterfaceTranslation();
   return (
     <li className="relative" data-phone-gathered-ask={`${host.room}|${ask.id}`}>
-      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => window.location.assign(automationLink(host, ask.id))} />
+      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, ask.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
         <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-warning" />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
@@ -235,7 +243,7 @@ function OtherLookRow({ host, look }: OtherLook) {
   const { t } = useInterfaceTranslation();
   return (
     <li className="relative" data-phone-gathered-look={`${host.room}|${look.id}`}>
-      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => window.location.assign(automationLink(host, look.id))} />
+      <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, look.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
         <StatusMark mark="turn" automation="once" className="size-(--size-icon)" />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">

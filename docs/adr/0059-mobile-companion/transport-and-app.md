@@ -82,7 +82,7 @@ It is 5: protocol 2 is the agents frame that carries the list as a tree (below),
 A bundle opens only against a Hide that announces its own number, so every raise sends a phone whose Hide is a build ahead of the hosted site to the update screen until the next release candidate uploads that number's bundle; that is why an addition does not raise it.
 An addition keeps the number and works in both directions:
 
-- A new frame type is ignored by an older bundle (`applyFrame` in `web/src/mobile/store.ts` passes over a type it does not know), and a newer bundle draws the screen it feeds only once that frame has arrived, so against an older Hide that never sends it the screen stays away.
+- A new frame type is ignored by an older bundle (`applyFrame` in `web/src/mobile/store.ts` passes over a type it does not know), and a newer bundle draws the screen it feeds only once that frame has arrived, so against an older Hide that never sends it the screen stays away; a field of the computer's `hello` may hold that screen's place before the frame, the last answer kept with the saved pairing until the hello says it again (`PairedHost.automations`).
 - A new field of an existing frame is optional: an older bundle ignores it, and a newer bundle reads its absence as this Hide not offering it.
 - A new request is sent only from a screen or control drawn because of such a frame or field, so an older Hide does not receive it; one it does receive is answered `refused_request` with the request's type, and the connection stays open.
 

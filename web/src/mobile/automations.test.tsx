@@ -114,6 +114,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// A page the computer itself serves keeps no saved pairing: its hello alone holds the place.
+it("shows the automations tab from the hello that says it sends them, before the first frame", async () => {
+  const { q, serve, unmount } = await connect(null);
+  expect(q('[data-phone-tab="automations"]')).toBeNull();
+  await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", automations: true });
+  expect(q('[data-phone-tab="automations"]')).not.toBeNull();
+  await unmount();
+});
+
 it("shows no automations tab against a Hide that sends none, and the one empty line once it does", async () => {
   const { container, list, serve, click, unmount } = await connect(null);
   try {

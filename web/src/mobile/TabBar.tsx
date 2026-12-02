@@ -9,6 +9,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { currentHost } from "./connection";
 import { useMissionBadge } from "./missionModel";
 import { setTab, usePhone, type PhoneTab } from "./store";
 
@@ -34,8 +35,9 @@ function useBadges(): Record<PhoneTab, number> {
 export function TabBar({ active }: { active: PhoneTab }) {
   const { t } = useInterfaceTranslation();
   const badges = useBadges();
-  // A Hide before automations sends no `automations` frame, so its tab stays away (docs/ARCHITECTURE.md, an addition keeps the number).
-  const automations = usePhone((s) => s.automations !== null);
+  // A Hide before automations sends no `automations` frame, so its tab stays away; one whose hello says it sends them, now or as last
+  // saved, keeps the place before the frame (docs/ARCHITECTURE.md, an addition keeps the number).
+  const automations = usePhone((s) => s.automations !== null || (s.automationsOffered ?? currentHost()?.automations === true));
   const tabs = PHONE_TABS.filter(({ id }) => id !== "automations" || automations);
   return (
     <nav aria-label={t("mobile.tabs")} className="phone-safe-bottom sticky bottom-0 mt-auto grid grid-flow-col auto-cols-fr border-t border-border bg-background" data-phone-tabs={active}>

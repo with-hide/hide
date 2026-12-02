@@ -85,6 +85,7 @@ export class RelaySocket implements PhoneSocket {
   }
 
   private fail(reason: string): void {
+    if (this.readyState === WebSocket.CLOSED) return;
     try { this.refused(reason); } finally { this.close(); }
   }
 
