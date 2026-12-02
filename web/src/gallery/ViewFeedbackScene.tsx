@@ -141,7 +141,8 @@ export function ViewFeedbackScene({ theme, scale, content, state }: SceneParams 
         { pane_id: "a1", view_id: "d1", kind: "browser", label: "localhost:5173/login", path: "", url: "http://localhost:5173/login", comments: count("d1"), opened_unix_ms: Date.now() - 20_000 },
         { pane_id: "a1", view_id: "d2", kind: "diff", label: "LoginForm.tsx", path: tabs[0]!.path, comments: count("d2"), unseen: true, opened_unix_ms: Date.now() - 3 * 60_000 },
         { pane_id: "a2", view_id: "d3", kind: "file", label: "onboarding.pdf", path: tabs[1]!.path, comments: count("d3"), opened_unix_ms: Date.now() - 2 * 3_600_000 },
-        { pane_id: "a1", view_id: "d4", kind: "file", label: "README.md", path: tabs[2]!.path, comments: 0, opened_unix_ms: Date.now() - 61 * 86_400_000 },
+        { pane_id: "a1", view_id: "d5", kind: "file", label: "onboarding.md", path: `${root}/docs/onboarding.md`, comments: 0, opened_unix_ms: Date.now() - 2 * 3_600_000 },
+        { pane_id: "a1", view_id: "d4", kind: "file", label: "README.md", path: tabs[2]!.path, comments: 0, unseen: true, opened_unix_ms: Date.now() - 61 * 86_400_000 },
         // More Views than the window is tall: the list stops at the window's edge and scrolls.
         ...(state === "views-list-long" ? Array.from({ length: 24 }, (_, index) => ({ pane_id: "a1", view_id: `long-${index}`, kind: "file" as const, label: `capture-${index + 1}.png`, path: `${root}/agents/runs/captures/capture-${index + 1}.png`, comments: 0 })) : []),
       ],
