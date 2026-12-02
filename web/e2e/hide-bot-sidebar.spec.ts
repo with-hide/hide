@@ -118,6 +118,9 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
 // thread reads it: the dot and fill go in the same moment the 내 차례 line does, the question stays, and the first
 // post's files stand in the thread's head while the post is folded.
 test("a thread's row shows Hide AI's line, an unread question's dot and its post's files, and reading it takes the dot away @platform", async ({ page }) => {
+  // Two daemon starts before the first look, as the test above: the fixture engine's project, then a restart over the
+  // seeded thread files the core reads at start; with the picture's read back over the core's sent-file channel, more
+  // than the default 30 s budget on a slow lane's cold start. Locally the whole test takes about 7 s.
   test.setTimeout(120_000);
   const engine = await startFixture();
   const first = await startHided(engine, "hide-bot-rows");
