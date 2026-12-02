@@ -3303,7 +3303,10 @@ fn a_request_the_operator_submitted_is_theirs_and_survives_a_restart() {
         1,
         "{reads} reads before"
     );
-    assert_eq!(harness.store().target(LOCAL_TARGET)["w1:p1"].facts, facts);
+    // The title a read ended on is this run's own and never saved.
+    let mut saved = facts;
+    saved.custom_title_read = crate::session_names::Settled::Unread;
+    assert_eq!(harness.store().target(LOCAL_TARGET)["w1:p1"].facts, saved);
     let restored = shown_row(&restarted, &idle);
     assert_eq!(restored.last_prompt_at_unix_ms, row.last_prompt_at_unix_ms);
     assert_eq!(restored.last_activity, row.last_activity);
