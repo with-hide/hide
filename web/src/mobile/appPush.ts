@@ -39,6 +39,11 @@ interface AppPushState {
 export const useAppPush = create<AppPushState>(() => ({ pref: readPref(), demo: false, permission: "unknown", asking: false, failed: false, outdated: false }));
 const set = (next: Partial<AppPushState>) => useAppPush.setState(next);
 
+/** Another computer is on the page: the last one's failed registration and its refusal were its own. */
+export function forgetAppPushResult(): void {
+  set({ failed: false, outdated: false });
+}
+
 function readPref(): boolean {
   try { return localStorage.getItem(PREF_KEY) === "on"; } catch { return false; }
 }

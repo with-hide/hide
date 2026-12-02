@@ -34,9 +34,8 @@ function useBadges(): Record<PhoneTab, number> {
 export function TabBar({ active }: { active: PhoneTab }) {
   const { t } = useInterfaceTranslation();
   const badges = useBadges();
-  // A Hide before automations sends no `automations` frame, so its tab stays away once it is connected (docs/ARCHITECTURE.md, an addition
-  // keeps the number); until then the bar keeps every place, so it does not change under a page opening or a computer switched to.
-  const automations = usePhone((s) => s.automations !== null || !s.connected);
+  // A Hide before automations sends no `automations` frame, so its tab stays away (docs/ARCHITECTURE.md, an addition keeps the number).
+  const automations = usePhone((s) => s.automations !== null);
   const tabs = PHONE_TABS.filter(({ id }) => id !== "automations" || automations);
   return (
     <nav aria-label={t("mobile.tabs")} className="phone-safe-bottom sticky bottom-0 mt-auto grid grid-flow-col auto-cols-fr border-t border-border bg-background" data-phone-tabs={active}>

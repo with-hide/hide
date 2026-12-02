@@ -101,9 +101,9 @@ describe("the phone's Settings tab", () => {
     vi.unstubAllGlobals();
   });
 
-  it("is the last place of the bottom bar, which keeps every place before a computer is connected", () => {
+  it("is the fourth place of the bottom bar", () => {
     const tabs = [...document.querySelectorAll("[data-phone-tab]")].map((node) => node.getAttribute("data-phone-tab"));
-    expect(tabs).toEqual(["agents", "missions", "automations", "prs", "settings"]);
+    expect(tabs).toEqual(["agents", "missions", "prs", "settings"]);
     expect(document.querySelector("[data-phone-tab=settings]")?.getAttribute("aria-current")).toBe("page");
   });
 });

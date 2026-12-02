@@ -139,6 +139,8 @@ export function addFile(id: string, file: PreparedFile): void {
 
 /** A picked file that is not attached leaves the bar with the line that says why: too large before it was read, or unreadable. */
 export function leaveFile(id: string, notice: FileNotice): void {
+  // A slot gone with the computer it was picked for says nothing on the next one.
+  if (!files().some((candidate) => candidate.id === id)) return;
   patch({ files: files().filter((candidate) => candidate.id !== id), fileNotice: notice });
 }
 

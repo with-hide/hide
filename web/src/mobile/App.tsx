@@ -4,7 +4,7 @@ import { OfflineText } from "./OfflineText";
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
 
 import { Loader2Icon, PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
@@ -38,7 +38,7 @@ import { VersionScreen } from "./HostList";
 import { ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
-import { ComputerChoice, GatheredList, openRoom, useConnectableHosts, type Watch } from "./Gathered";
+import { ComputerChoice, GatheredList, useConnectableHosts, type Watch } from "./Gathered";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
@@ -65,14 +65,18 @@ function Screens() {
   const pendingOpen = usePhone((s) => s.pendingOpen);
   const unreachable = usePhone((s) => s.unreachable);
   const relayError = usePhone((s) => s.relayError);
+  // A notification that opens the app opens the detail, not the list that happens to arrive before it. An offline or refused
+  // connection still exposes its normal recovery controls rather than leaving a steady surface forever. Once the page has drawn a
+  // computer's screen, another computer switched to on an agent keeps its head and tabs while the agent waits for the new list.
+  const drawn = useRef(false);
+  const waiting = appHost() && pendingOpen !== null && !detail && !unreachable && !relayError && !drawn.current;
+  useEffect(() => { if (screen === "app" && !waiting) drawn.current = true; });
   if (screen === "starting") return <main className="min-h-full" />;
   if (screen === "version") return <VersionScreen t={t} name={name} protocol={deviceProtocol} app={String(PHONE_PROTOCOL)} />;
   if (screen === "pair") return <PairScreen />;
   if (screen === "refused") return <Guidance refused />;
   if (screen === "unpaired") return <Guidance refused={false} />;
-  // A notification opens the detail, not the list that happens to arrive before it. An offline or refused
-  // connection still exposes its normal recovery controls rather than leaving a steady surface forever.
-  if (appHost() && pendingOpen && !detail && !unreachable && !relayError) return <main className="min-h-full" />;
+  if (waiting) return <main className="min-h-full" />;
   // A worker or a Conductor opened from a mission step is the agent's own detail, on either tab (B36).
   if (detail) return <Detail onBack={closeDetail} />;
   if (tab === "missions") return missionOpen ? <MissionDetail /> : <MissionsScreen />;
@@ -150,7 +154,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const scope = usePhone((s) => s.listScope);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const hosts = useConnectableHosts();
-  const activeRoom = gathered?.room ?? openRoom();
+  const room = usePhone((s) => s.room);
+  const activeRoom = gathered?.room ?? room;
   const deviceConnect = usePhone((s) => s.deviceConnect);
   const open = hosts?.find((host) => host.room === activeRoom);
   // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
@@ -174,16 +179,11 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           </Button>
         }
       />
-      {dim ? (
-        <div role="status" className="mt-md flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
+      {/* Out of reach, or before the computer's first list (a page just opened, another computer just switched to): one line says which. */}
+      {dim || (groups === null && !(computers && activeRoom && scope === "all")) ? (
+        <div role="status" className="mt-md flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
           <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : groups === null && !(computers && activeRoom && scope === "all") ? (
-        // Before the computer's first list (a page just opened, or another computer just switched to): its list is on its way.
-        <div role="status" className="mt-md flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-list-state="connecting">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span>{t("mobile.relay.connecting")}</span>
+          <span>{dim ? <OfflineText /> : t("mobile.relay.connecting")}</span>
         </div>
       ) : null}
       {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}

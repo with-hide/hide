@@ -189,6 +189,8 @@ type PhoneState = {
   unreachable: boolean;
   /** Empty when the page address names no Mac. */
   macName: string;
+  /** The room of the computer this page is open on, set where it is entered (`connection.ts`); null on a page with no relay computer. */
+  room: string | null;
   otherPhones: number;
   /** The core's explicit language as the last `agents` frame carried it; null before the first frame and while unset. */
   interfaceLanguage: string | null;
@@ -315,6 +317,7 @@ const initial: PhoneState = {
   connected: false,
   unreachable: false,
   macName: "",
+  room: null,
   otherPhones: 0,
   interfaceLanguage: null,
   colorTheme: null,
@@ -386,8 +389,9 @@ export function patch(next: Partial<PhoneState>): void {
  * stays. The phone's own language and theme stay until the new computer's first list says them, so the page does not flash.
  */
 export function resetForHost(listScope: "all" | "one"): void {
-  const { interfaceLanguage, colorTheme } = usePhone.getState();
-  usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme }, true);
+  const { interfaceLanguage, colorTheme, relayError } = usePhone.getState();
+  // A page that could not load part of itself still says so: that is the page's, not the computer's.
+  usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
 }
 
 /** Switches the agents tab between every computer and this one, and keeps the choice in the address so a reload keeps it too. */

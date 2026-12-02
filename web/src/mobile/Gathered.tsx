@@ -39,11 +39,6 @@ export function useConnectableHosts(): ConnectableHost[] | null {
   return hosts;
 }
 
-/** The room of the computer this page is open on, which its address names. */
-export function openRoom(): string | null {
-  return location.pathname.startsWith("/p/") ? new URLSearchParams(location.search).get("host") : null;
-}
-
 /**
  * 모두 and each computer by name. 모두 and this computer stay on this page; another computer opens its own list in its place
  * (`openAddress`), or through the start page when it needs another phone protocol's bundle (B55).

@@ -47,8 +47,8 @@ import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { appHost } from "./appHost";
-import { appPushRefused, syncAppPush } from "./appPush";
-import { browserPushResult, forgetPush, syncPush } from "./push";
+import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
+import { browserPushResult, forgetPush, forgetPushResult, syncPush } from "./push";
 import { RelaySocket, type PhoneSocket } from "./relaySocket";
 import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
@@ -1293,7 +1293,7 @@ async function startRelay(): Promise<void> {
     if (relayPair) {
       relayHost = { room: relayPair.room, noiseKey: relayPair.noise_key, name: relayPair.name,
         credential: null, protocol: PHONE_PROTOCOL, lastSeen: null };
-      patch({ screen: "pair", macName: relayPair.name });
+      patch({ screen: "pair", macName: relayPair.name, room: relayPair.room });
       if (query.get("connect") === "1") pairNow();
     } else {
       const host = (await hostStore().list()).find((saved) => saved.room === query.get("host"));
@@ -1308,11 +1308,10 @@ async function startRelay(): Promise<void> {
     // Back and forward between computers this page switched to in place follow the address as a load of it would.
     window.addEventListener("popstate", () => {
       const query = new URLSearchParams(window.location.search);
-      if (query.get("host") === relayHost?.room) return;
-      void hostStore().list().then((hosts) => {
-        const host = hosts.find((saved) => saved.room === query.get("host"));
-        if (host) switchTo(host, query); else window.location.reload();
-      }, () => window.location.reload());
+      if (query.get("host") === relayHost?.room) { asked += 1; return; }
+      void keptHost(query.get("host")).then((host) => {
+        if (host !== undefined) { if (host) switchTo(host, query); else window.location.reload(); }
+      });
     });
   } catch { patch({ screen: "unpaired", relayError: "storage" }); }
 }
@@ -1340,7 +1339,7 @@ function enter(host: PairedHost): void {
   if (!credential) { stopped = true; patch({ screen: "refused", refusal: "revoked" }); return; }
   stopped = false;
   attempt = 0;
-  patch({ screen: "app", macName: host.name, unreachable: !navigator.onLine });
+  patch({ screen: "app", macName: host.name, room: host.room, unreachable: !navigator.onLine });
   connect();
 }
 
@@ -1355,6 +1354,8 @@ function switchTo(host: PairedHost, query: URLSearchParams): void {
   forgetRequests();
   dropTransfer();
   forgetUploads();
+  forgetPushResult();
+  forgetAppPushResult();
   resetForHost(listScopeOf(query));
   openAsked(query);
   enter(host);
@@ -1382,13 +1383,29 @@ export function openAddress(address: string): void {
   const query = new URL(address, window.location.href).searchParams;
   const room = query.get("host");
   if (!hostedPhone() || demo || relayPair || !room) { window.location.assign(address); return; }
-  if (room === relayHost?.room) { openAsked(query); return; }
-  void hostStore().list().then((hosts) => {
-    const host = hosts.find((saved) => saved.room === room);
+  if (room === relayHost?.room) {
+    // The open computer: its list, or what the address asks of it.
+    asked += 1;
+    patch({ tab: "agents" });
+    openAsked(query);
+    return;
+  }
+  void keptHost(room).then((host) => {
+    if (host === undefined) return;
     if (!host) { window.location.assign(address); return; }
     window.history.pushState(null, "", `${window.location.pathname}?${query}`);
     switchTo(host, query);
-  }, () => window.location.assign(address));
+  });
+}
+
+/** Every ask for a computer, counted: the saved list is read before one is entered, and an ask made meanwhile replaces it. */
+let asked = 0;
+
+/** The saved computer `room` names, null when this phone keeps none (or cannot read its list), undefined when a newer ask came first. */
+async function keptHost(room: string | null): Promise<PairedHost | null | undefined> {
+  const ask = ++asked;
+  const host = await hostStore().list().then((hosts) => hosts.find((saved) => saved.room === room) ?? null, () => null);
+  return ask === asked ? host : undefined;
 }
 
 /** End timers and sockets before a host switch; no pending command crosses hosts. */

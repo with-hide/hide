@@ -46,7 +46,7 @@ const A = "a".repeat(43);
 const B = "b".repeat(43);
 const FCM = { found: true, service: "fcm", token: "c".repeat(26) + ":APA91b" + "d".repeat(120), p256dh: "P".repeat(87), auth: "A".repeat(22) };
 const listed: PhoneAgent = { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "seen", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: "메모리 사용량 측정", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false };
-const hello = (name: string) => ({ type: "hello", mac_name: name, phone_id: "phone-one", name: "Phone", vapid_public_key: "k", notifications: "on", answer: true });
+const hello = (name: string) => ({ type: "hello", mac_name: name, phone_id: "phone-one", name: "Phone", vapid_public_key: "k", notifications: "on", answer: true, attachments: true });
 const AGENTS = { type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed }] }], devices: [], interface_language: "en", color_theme: null };
 
 /** The page's address, which `history.pushState` moves as a browser does. */
@@ -165,8 +165,7 @@ it("switches to a computer of the same version in place: the old one's socket en
   // The head stays with the new name and the list says it is on its way; the old detail and its reply are gone.
   expect(container.querySelector("[data-phone-host-picker]")?.textContent).toContain("Mac B");
   expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
-  // The bar keeps every place while the new computer connects, rather than dropping the automations tab until it says it has them.
-  expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "automations", "prs", "settings"]);
+  expect(container.querySelector('[data-phone-tabs="agents"]')).not.toBeNull();
   expect(field()).toBeNull();
   // A frame of the old computer that comes late reaches nothing.
   await serve(a, AGENTS);
@@ -231,4 +230,63 @@ it("follows Back to the computer the page showed before, in place", async () => 
   expect(FakeSocket.all[1]!.closed).toBe(true);
   expect(usePhone.getState()).toMatchObject({ macName: "Mac A", groups: null, detail: null });
   expect(address.reload).not.toHaveBeenCalled();
+});
+
+it("sends the new computer nothing of the old one's uploads or replies, and its own files and replies go as new ones", async () => {
+  const { connection, usePhone, hosts, a, serve } = await pageOnA();
+  const uploads = await import("./uploads");
+  usePhone.setState({ pendingInput: null });
+  const attach = (socket: FakeSocket) => socket.sent.filter((message) => String(message.type).startsWith("attach_"));
+  const inputs = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "input");
+  // On A: a reply sent and not answered, a file uploading with the window full, and a removed file's cancel waiting behind it.
+  expect(connection.sendReply("같은 답장")).toBe(true);
+  const big = uploads.reserveFile("big.png", "photo")!;
+  await act(async () => uploads.addFile(big, { name: "big.png", bytes: new Uint8Array(uploads.CHUNK * 8), kind: "photo", thumb: null }));
+  expect(attach(a).length).toBe(uploads.WINDOW);
+  await act(async () => uploads.removeFile(big));
+  const sentOnA = attach(a).length;
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  await serve(b, AGENTS);
+  expect(attach(a).length).toBe(sentOnA);
+  expect(attach(b)).toEqual([]);
+  // A file picked on B starts uploading at once, and the same words on B are a new reply.
+  await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
+  const small = uploads.reserveFile("small.png", "photo")!;
+  await act(async () => uploads.addFile(small, { name: "small.png", bytes: new Uint8Array(10), kind: "photo", thumb: null }));
+  expect(attach(b)[0]).toMatchObject({ type: "attach_begin", name: "small.png" });
+  await act(async () => { await uploads.removeFile(small); });
+  expect(connection.sendReply("같은 답장")).toBe(true);
+  expect(inputs(b)[0]!.request_id).not.toBe(inputs(a)[0]!.request_id);
+});
+
+it("keeps the head and tabs in the app while another computer opened on one of its agents connects, then opens that agent", async () => {
+  const { connection, hosts, serve } = await pageOnA();
+  await act(async () => connection.closeDetail());
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B }, "local|w1:p1")));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  expect(container.querySelector("[data-phone-host-picker]")?.textContent).toContain("Mac B");
+  expect(container.querySelector('[data-phone-tabs="agents"]')).not.toBeNull();
+  expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  await serve(b, AGENTS);
+  expect(container.querySelector('[data-phone-detail="local|w1:p1"]')).not.toBeNull();
+  expect(b.sent.some((message) => message.type === "open" && message.pane_id === "w1:p1")).toBe(true);
+});
+
+it("enters only the computer asked last when two are pressed before the saved list is read", async () => {
+  const { connection, hosts } = await pageOnA();
+  await act(async () => {
+    connection.openAddress(hosts.hostLink({ room: B }));
+    connection.openAddress(hosts.hostLink({ room: B }));
+  });
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  expect(FakeSocket.all).toHaveLength(2);
+  expect(window.history.pushState).toHaveBeenCalledTimes(1);
 });
