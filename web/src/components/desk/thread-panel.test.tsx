@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { configureAttachments } from "../../attachments";
 import { clearPending, configureFileBytes, receiveBytes, receiveBytesRefusal } from "../../fileBytes";
 import { forgetSentPictures } from "../../sentPictures";
-import { keepSent, letGoSessionTrays } from "../../deskComposer";
+import { keepSent, letGoTrays } from "../../deskComposer";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
 import type { DeskJob } from "../../desk";
@@ -81,7 +81,7 @@ afterEach(async () => {
   for (const root of mounted) await act(async () => root.unmount());
   mounted = [];
   // The kept trays are the module's, which every test shares.
-  letGoSessionTrays(() => true);
+  letGoTrays(() => true);
   // Pictures read back and reads still out are the module's, which every test shares.
   clearPending("test_cleanup");
   forgetSentPictures();

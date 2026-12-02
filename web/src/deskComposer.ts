@@ -283,6 +283,13 @@ export const DESK_TRAY = "desk";
 export const sessionTrayKey = (device: string | null, pane: string) => `${SESSION_TRAYS}${JSON.stringify([device, pane])}`;
 const SESSION_TRAYS = "session:";
 
+/** The pane and device a session tray's key names, none for any other tray. */
+export function sessionTrayOf(key: string): { pane: string; device: string | null } | null {
+  if (!key.startsWith(SESSION_TRAYS)) return null;
+  const [device, pane] = JSON.parse(key.slice(SESSION_TRAYS.length)) as [string | null, string];
+  return { pane, device };
+}
+
 function releaseTrayFile(tray: KeptTray, file: TrayFile) {
   tray.bytes.delete(file.id);
   if (file.preview) URL.revokeObjectURL(file.preview);
@@ -309,13 +316,11 @@ export function dropTrayFiles(key: string, ids: readonly string[]): void {
   keptChanged();
 }
 
-/** The trays of the session panes `left` says are gone let go, with their files' thumbnails. */
-export function letGoSessionTrays(left: (pane: string, device: string | null) => boolean): void {
+/** The trays `gone` names let go, with their files' thumbnails. */
+export function letGoTrays(gone: (key: string) => boolean): void {
   let any = false;
   for (const [key, tray] of keptTrays) {
-    if (!key.startsWith(SESSION_TRAYS)) continue;
-    const [device, pane] = JSON.parse(key.slice(SESSION_TRAYS.length)) as [string | null, string];
-    if (!left(pane, device)) continue;
+    if (!gone(key)) continue;
     keptTrays.delete(key);
     tray.files.forEach((file) => releaseTrayFile(tray, file));
     any = true;
