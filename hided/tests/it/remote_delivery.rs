@@ -978,12 +978,11 @@ fn briefed_start(fixture: &mut Fixture, brief: &str, on_device: bool) -> Result<
     );
     let spawned = spawned.context("the spawned agent's pane")?;
     let screen_pane = agent.core_pane(&spawned);
-    // The start carried the brief, its line breaks as U+2028, after `--`,
+    // The start carried the brief, its line breaks as they are, after `--`,
     // byte for byte from the file its machine kept, and the file is gone.
     let argv = fixture::started_with(&home, &spawned)?.context("the stand-in's arguments")?;
-    let carried = brief.replace('\n', "\u{2028}");
     ensure!(
-        argv.ends_with(&["--".to_owned(), carried]),
+        argv.ends_with(&["--".to_owned(), brief.to_owned()]),
         "the start did not carry the brief whole: {argv:?}"
     );
     let account = if on_device {

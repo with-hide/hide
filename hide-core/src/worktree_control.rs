@@ -4974,7 +4974,7 @@ mod tests {
     }
 
     /// D-26, B31: a multi-line prompt still travels as the CLI's own
-    /// argument, its line breaks as U+2028 and its tabs as spaces; nothing is
+    /// argument, its line breaks as LF and its tabs as spaces; nothing is
     /// typed into the pane, where a startup question would take it.
     #[test]
     fn a_multi_line_prompt_travels_as_one_argument_and_is_never_typed() {
@@ -5008,7 +5008,7 @@ mod tests {
                 "--model",
                 "opus",
                 "--",
-                "1\u{2028}fix the tests\u{2028}    then push"
+                "1\nfix the tests\n    then push"
             ])
         );
     }

@@ -1306,7 +1306,7 @@ fn launched_input_reaches_npms_program(shell: &str) {
         assert_eq!(given, words, "{shell} changed a word on its way");
         assert_eq!(
             given.last().map(String::as_str),
-            Some(input.replace('\n', "\u{2028}").as_str()),
+            Some(input),
             "{shell} did not hand the input over as its last word"
         );
     }

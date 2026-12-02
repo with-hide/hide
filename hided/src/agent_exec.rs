@@ -580,7 +580,7 @@ mod tests {
     fn a_first_inputs_file_is_read_whole_and_removed() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("start-1");
-        let text = "한글 첫 지시: '따옴표' \"큰따옴표\" $HOME `tick`\u{2028}둘째 줄";
+        let text = "한글 첫 지시: '따옴표' \"큰따옴표\" $HOME `tick`\n\t둘째 줄";
         std::fs::write(&file, text).unwrap();
         assert_eq!(take_prompt(file.as_os_str()).unwrap(), OsString::from(text));
         assert!(!file.exists());

@@ -110,11 +110,10 @@ pub fn input_text(text: &str) -> Cow<'_, str> {
 /// line breaks (CR, LF, U+2028 and U+2029) and characters above U+FFFF are
 /// removed, and a tab reads as four spaces, before trimming. A terminal paste
 /// sends each line break as CR, an agent records LF, and Grok on Windows
-/// takes the paste without them; a start's prompt argument carries its line
-/// breaks as U+2028 and its tabs as four spaces
-/// (`worktree_control::prompt_argument`), which Codex and agy record as
-/// given and Claude Code with LF; some console readers drop characters
-/// above U+FFFF, including the leading owl.
+/// takes the paste without them; a start's prompt argument carries its tabs
+/// as four spaces (`start_prompt::prompt_argument`), which an agent records
+/// as given; some console readers drop characters above U+FFFF, including
+/// the leading owl.
 pub fn canonical_prompt(prompt: &str) -> String {
     let mut canonical = String::with_capacity(prompt.len());
     let typed = hide_session::pasted::typed_text(prompt);
@@ -817,17 +816,16 @@ mod tests {
         }
     }
 
-    /// A start's prompt argument carries line breaks as U+2028 and a tab as
-    /// four spaces; Codex records it as given and Claude Code with LF, and
-    /// each record is the brief Hide launched.
+    /// A start's prompt argument carries a tab as four spaces; an agent
+    /// records it as given, with LF or CRLF line breaks, and each record is
+    /// the brief Hide launched.
     #[test]
     fn a_launched_brief_with_a_tab_is_recognized_in_each_agents_record() {
         let brief = "# Brief\n\tstep one\nReport by letter.";
-        // What the start carried, as `worktree_control::prompt_argument`
-        // writes it.
-        let argument = "# Brief\u{2028}    step one\u{2028}Report by letter.";
-        let claude = "# Brief\n    step one\nReport by letter.";
-        for record in [argument, claude] {
+        // What the start carried, as `start_prompt::prompt_argument` writes it.
+        let argument = "# Brief\n    step one\nReport by letter.";
+        let crlf = "# Brief\r\n    step one\r\nReport by letter.";
+        for record in [argument, crlf] {
             assert!(
                 matches_prompt_digest(brief, &prompt_digest(record)),
                 "{record:?}"
