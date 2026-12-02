@@ -217,7 +217,7 @@ const SCREEN_NOTE: &str = "These commands act on the operator's screen: they nee
 const LINKS_NOTE: &str = "These commands need only a pane or shell inside a registered checkout and a running Hide, and read the project it is in unless --all-projects is given.";
 
 /// What `hide session --help` says past its lines.
-const SESSION_NOTE: &str = "These commands need a pane or shell inside a registered checkout and a running Hide, and read the sessions of the project it is in and of the connected devices' checkouts of its repository, as each checkout's origin names it (Desk, and a bot outside every checkout, read every project): list to scan one line per session, show to read one as its session record shows it, read for a few raw events around one request.";
+const SESSION_NOTE: &str = "These commands need a pane or shell inside a registered checkout and a running Hide, and read the sessions of the project it is in and of the connected devices' checkouts of its repository, as each checkout's origin names it (Desk, and a bot outside every checkout, read every project): list to scan one line per session, show to read one as its session record shows it, read for a few raw events around one request, rename to give one the name every screen calls it by (--clear goes back to its automatic name).";
 
 /// What `hide memory --help` says past its line.
 const MEMORY_NOTE: &str = "These commands read, add to and forget from the Project Memory of the project the pane or shell is in, which Hide keeps for the projects of its own device and of every linked device with a Memory reader.\nrelease ends a hold that an agent's stale report put on a card.\nrecheck has a card checked again, out of every hook until the check ends; an agent may ask only for a card its conversation was given. Run in a Hide shell pane with no agent, it also lets that card's text be reported stale once more.";
@@ -411,7 +411,10 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "session",
-        shown: Shown::Row("Project", "this project's past sessions: list, show, read"),
+        shown: Shown::Row(
+            "Project",
+            "this project's past sessions: list, show, read, rename",
+        ),
         usage: || format!("{}\n{SESSION_NOTE}", usage(crate::session_cli::USAGE)),
     },
     Topic {

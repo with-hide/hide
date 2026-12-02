@@ -286,6 +286,18 @@ const FORMS: &[(&str, &str)] = &[
         "Ok(Session(Cli { command: Read { id: \"s1\", request: Some(3), from: None, events: None }, json: false }))",
     ),
     (
+        "session rename s1 \"결제 버그 고치기\"",
+        "Ok(Session(Cli { command: Rename { id: \"s1\", name: \"결제 버그 고치기\" }, json: false }))",
+    ),
+    (
+        "session rename s1 --clear",
+        "Ok(Session(Cli { command: Rename { id: \"s1\", name: \"\" }, json: false }))",
+    ),
+    (
+        "session rename --clear s1 --json",
+        "Ok(Session(Cli { command: Rename { id: \"s1\", name: \"\" }, json: true }))",
+    ),
+    (
         "session fold-ask a1 --reason \"settled in the PR\"",
         "Ok(FoldAsk { id: \"a1\", reason: \"settled in the PR\" })",
     ),
