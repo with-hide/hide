@@ -104,13 +104,14 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
 /**
  * The files a message carried, over its bubble at the right (B41); a picture this window still draws is a press that
  * opens the `index`th file. `small` draws them at the tray's size from the left, under a Hide Bot post (PRD
- * hide-bot-threads D-31), and `more` counts the files past those drawn as `+n`.
+ * hide-bot-threads D-31), as wide as the column so three tiles and `+n` stand on one line, and `more` counts the files
+ * past those drawn as `+n`.
  */
 export function SentAttachments({ files, small = false, more = 0, onOpen }: { files: readonly SentAttachment[]; small?: boolean; more?: number; onOpen?: (index: number) => void }) {
   const { t } = useInterfaceTranslation();
   if (files.length === 0 && more === 0) return null;
   return (
-    <ul className={cn("flex max-w-(--size-pr-popover) flex-wrap gap-xs", small ? "justify-start self-start" : "justify-end self-end")} data-desk-sent-attachments={files.length}>
+    <ul className={cn("flex flex-wrap gap-xs", small ? "justify-start self-start" : "max-w-(--size-pr-popover) justify-end self-end")} data-desk-sent-attachments={files.length}>
       {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} />)}
       {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>
