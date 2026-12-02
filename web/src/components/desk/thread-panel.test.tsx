@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { configureAttachments } from "../../attachments";
 import { clearPending, configureFileBytes, receiveBytes, receiveBytesRefusal } from "../../fileBytes";
 import { forgetSentPictures } from "../../sentPictures";
-import { keepSent } from "../../deskComposer";
+import { keepSent, letGoSessionTrays } from "../../deskComposer";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
 import type { DeskJob } from "../../desk";
@@ -80,6 +80,8 @@ afterEach(async () => {
   clearPreviews();
   for (const root of mounted) await act(async () => root.unmount());
   mounted = [];
+  // The kept trays are the module's, which every test shares.
+  letGoSessionTrays(() => true);
   // Pictures read back and reads still out are the module's, which every test shares.
   clearPending("test_cleanup");
   forgetSentPictures();
@@ -518,6 +520,73 @@ it("takes dropped files above the box, holds send while one is past 20 MB withou
   expect(events.map((event) => event.kind)).toEqual(["attachment_stage", "thread_input"]);
   expect(events[0]!.payload).toMatchObject({ name: "install.log", size: 3 });
   expect(events[1]!.payload).toMatchObject({ text: "이 로그도 같이 봐 줘", stages: [events[0]!.payload.request_id] });
+});
+
+// Operator report 2026-12-02: an image attached in a session's box was gone after ⌘J to the terminal and back, while
+// its words stayed. The files are the pane's, kept as the words are (`keptTrays`).
+const attached = (container: HTMLElement) => [...container.querySelectorAll("[data-desk-attachment]")].map((tile) => tile.querySelector('[role="img"]')?.getAttribute("aria-label") ?? tile.textContent);
+
+async function attach(panel: Awaited<ReturnType<typeof mount>>, name: string) {
+  await drop(panel.container.querySelector("[data-desk-composer-frame]")!, [readable(name, new Uint8Array([1, 2, 3]))]);
+  await vi.waitFor(() => expect(panel.container.querySelector('[data-desk-attachment="ready"]')).not.toBeNull());
+}
+
+it("keeps a session's attached files while the panel is away, for the terminal or another session, and sends them from the box it comes back to", async () => {
+  const first = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section() }));
+  await first.type("이 로그 봐 줘");
+  await attach(first, "install.log");
+  await act(async () => first.root.unmount());
+  const other = await mount({ ...job, pane_id: "w1:p3" }, null, { pane: "w1:p3" });
+  expect(attached(other.container)).toEqual([]);
+  await act(async () => other.root.unmount());
+  const back = await mount();
+  expect(back.box().value).toBe("이 로그 봐 줘");
+  expect(attached(back.container)).toHaveLength(1);
+  expect(back.container.textContent).toContain("install.log");
+  await back.enter();
+  expect(events.map((event) => event.kind)).toEqual(["attachment_stage", "thread_input"]);
+  expect(events[0]!.payload).toMatchObject({ name: "install.log", size: 3 });
+});
+
+it("lets the files go once the pane took the send, wherever its panel was, and gives them back when it refused", async () => {
+  const first = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section() }));
+  await attach(first, "a.log");
+  await first.enter();
+  const refused = events.find((event) => event.kind === "thread_input")!.payload.request_id as string;
+  // The panel is away when the pane refuses: the words and the files are both in the box when it opens again.
+  await act(async () => first.root.unmount());
+  await act(async () => completeInput(section({ input: { request_id: refused, state: "refused", reason: "asleep" } })));
+  const second = await mount();
+  expect(attached(second.container)).toHaveLength(1);
+  await second.enter();
+  const taken = events.filter((event) => event.kind === "thread_input")[1]!.payload.request_id as string;
+  await act(async () => second.root.unmount());
+  await act(async () => completeInput(section({ input: { request_id: taken, state: "sent" } })));
+  expect(attached(( await mount()).container)).toEqual([]);
+});
+
+it("takes the files out of a box that is shown when the pane takes the send, and keeps one dropped meanwhile", async () => {
+  const panel = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section() }));
+  await attach(panel, "a.log");
+  await panel.enter();
+  const request = events.find((event) => event.kind === "thread_input")!.payload.request_id as string;
+  await drop(panel.container.querySelector("[data-desk-composer-frame]")!, [readable("b.log", new Uint8Array([4]))]);
+  await vi.waitFor(() => expect(attached(panel.container)).toHaveLength(2));
+  await act(async () => completeInput(section({ input: { request_id: request, state: "sent" } })));
+  expect(attached(panel.container)).toHaveLength(1);
+  expect(panel.container.textContent).toContain("b.log");
+});
+
+it("lets a pane's files go with the pane, though the box held no words", async () => {
+  const first = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section(), agents: [claudeRow] }));
+  await attach(first, "a.log");
+  await act(async () => first.root.unmount());
+  await act(async () => useShellStore.setState({ agents: [] }));
+  expect(attached((await mount()).container)).toEqual([]);
 });
 
 it("takes a file dragged anywhere over the panel into its box, lighting only the box's border, and none while the wake line stands in its place (Doop L 나)", async () => {

@@ -1,14 +1,27 @@
 // What happens to a session's draft beside Desk as the snapshot moves, whether or not its panel is drawn: a send's
-// words wait for the pane's answer (`sending` in `sessionDrafts.ts`), and a gone pane's words go with it. A panel can
-// close before the pane answers, so the answer is read here, once for the window, rather than in the panel.
+// words and files wait for the pane's answer (`sending` in `sessionDrafts.ts`), and a gone pane's words and files go
+// with it. A panel can close before the pane answers, so the answer is read here, once for the window, rather than
+// in the panel.
 //
 // Each input has its own completion frame. Display snapshots can coalesce
 // another window's refusal and a sent input, so they never settle a draft.
 
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { uncertainSessionSends } from "./sessionDrafts";
+import { dropTrayFiles, letGoSessionTrays, sessionTrayKey } from "./deskComposer";
+import { sessionPaneLeft, uncertainSessionSends } from "./sessionDrafts";
 import type { SessionThreadSection } from "./snapshot";
+
+/**
+ * The pane answered `request`: taken, its words and the tray files it carried go, so neither goes twice; refused,
+ * both stay for the box, the words by the draft (`settleSessionSend`) and the files because they never left the tray.
+ */
+function settle(request: string, taken: boolean): void {
+  const ui = useUiStore.getState();
+  const sent = ui.sessionDrafts.find((draft) => draft.sending?.request === request);
+  ui.settleSessionSend(request, taken);
+  if (taken && sent?.sending?.files.length) dropTrayFiles(sessionTrayKey(sent.device, sent.pane), sent.sending.files);
+}
 
 export function receiveThreadInputResult(input: NonNullable<SessionThreadSection["input"]>): void {
   useShellStore.setState({ threadInputResult: input });
@@ -24,16 +37,18 @@ useShellStore.subscribe((state, previous) => {
   if (input && input !== previous.threadInputResult && input.state !== "sending") {
     if (input.state === "refused" && input.reason === "uncertain") {
       useUiStore.setState((local) => ({ sessionDrafts: uncertainSessionSends(local.sessionDrafts, input.request_id) }));
-    } else useUiStore.getState().settleSessionSend(input.request_id, input.state === "sent" || input.state === "queued");
+    } else settle(input.request_id, input.state === "sent" || input.state === "queued");
   }
   // A refusal hided makes before the core (a file it never staged) names the input's request too.
   const refusal = state.composerRefusal;
-  if (refusal && refusal !== previous.composerRefusal) useUiStore.getState().settleSessionSend(refusal.request_id, false);
+  if (refusal && refusal !== previous.composerRefusal) settle(refusal.request_id, false);
   if (state.connection !== "live" && previous.connection === "live") {
     loseThreadInputConnection();
   }
   // A pane's words go once the pane's own machine, connected, no longer lists it (`sessionDraftsLeft`).
   if (state.connection === "live" && (state.agents !== previous.agents || state.rest?.status?.remote !== previous.rest?.status?.remote || state.connection !== previous.connection)) {
     useUiStore.getState().keepSessionDraftsOf(state.agents, state.rest?.status?.remote);
+    // The files in a pane's box go with the pane, as its words do, though a box with files and no words has no draft.
+    letGoSessionTrays((pane, device) => sessionPaneLeft({ pane, device }, state.agents, state.rest?.status?.remote));
   }
 });
