@@ -1176,6 +1176,16 @@ async fn run(
     // This computer's product device id, which another computer's
     // `machines` names it by, so the phone knows which of those it has.
     hello["machine"] = json!(mobile.node().as_str());
+    // An addition (docs/adr/0059-mobile-companion/files-and-input.md): over
+    // the relay this loop hears only the phone's own frames, and ends a
+    // connection silent for `SILENT_LIMIT`; a phone back from the background
+    // that sent nothing for that long replaces its socket at once instead of
+    // pinging one this loop may have ended. A direct socket's browser answers
+    // the protocol ping on its own, so its page's silence says nothing and
+    // the field is left out; an older bundle ignores it.
+    if matches!(socket, Socket::Relay(_)) {
+        hello["silent_limit_ms"] = json!(SILENT_LIMIT.as_millis() as u64);
+    }
     let mut agents_omitted = 0;
     let (agents, omitted) = agents_frame(&projection.borrow_and_update());
     note_agents_omitted(phone_id, &mut agents_omitted, omitted);

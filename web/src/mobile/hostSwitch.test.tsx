@@ -206,7 +206,8 @@ it("loads the start page at the switched address only when the computer's join n
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   expect(address.replace).not.toHaveBeenCalled();
   FakeSocket.all[1]!.versionMismatch(6);
-  expect(address.replace).toHaveBeenCalledWith(`/?host=${B}&mission=m1`);
+  // The join's answer goes with it, so the start page opens bundle 6 rather than the stale saved protocol's again.
+  expect(address.replace).toHaveBeenCalledWith(`/?host=${B}&mission=m1&protocol=6`);
 });
 
 it("goes through the start page for a computer this phone does not keep, and stays put for the open one", async () => {

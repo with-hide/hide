@@ -211,6 +211,23 @@ export function bundlePath(protocol: number, supported: readonly number[]): stri
   return Number.isSafeInteger(protocol) && protocol > 0 && supported.includes(protocol) ? `/p/${protocol}/` : null;
 }
 
+/**
+ * The address key a bundle hands the start page when the computer's join named another phone protocol (`connection.ts`): the join's
+ * own answer, so the start page opens that bundle, or its update screen, without asking the relay again or reading the stale saved one.
+ */
+export const JOINED_PROTOCOL_KEY = "protocol";
+
+/**
+ * The phone protocol the start page opens a saved computer at without asking the relay: the join's answer a bundle handed back in the
+ * address, else the protocol saved with the computer while this app carries its bundle. Null when only the relay can say, as for a saved
+ * protocol whose bundle this app no longer carries.
+ */
+export function knownProtocol(host: Pick<PairedHost, "room" | "protocol">, query: URLSearchParams, supported: readonly number[]): number | null {
+  const joined = Number(query.get(JOINED_PROTOCOL_KEY));
+  if (query.get("host") === host.room && Number.isSafeInteger(joined) && joined > 0) return joined;
+  return bundlePath(host.protocol, supported) ? host.protocol : null;
+}
+
 /** The start page as the list of saved computers: it never opens one by itself, so a way back to the list stays there. */
 export const HOST_LIST_LINK = "/?list=1";
 

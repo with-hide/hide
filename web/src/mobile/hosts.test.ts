@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { APP_HOSTS_KEY, appStore, browserStore, bundlePath, HOSTS_KEY, hostToOpen, MAX_HOSTS, readHosts, type PairedHost } from "./hosts";
+import { APP_HOSTS_KEY, appStore, browserStore, bundlePath, HOSTS_KEY, hostToOpen, knownProtocol, MAX_HOSTS, readHosts, type PairedHost } from "./hosts";
 
 // The Keychain the app's plugin keeps, as a map: what a call returns is what the native side would.
 const held = vi.hoisted(() => new Map<string, { noiseKey: string; credential: string | null }>());
@@ -60,6 +60,19 @@ it("opens only explicitly available protocol bundles, with no newest-version fal
   expect(bundlePath(1, [1, 3])).toBe("/p/1/");
   expect(bundlePath(3, [1, 3])).toBe("/p/3/");
   for (const version of [0, 2, -1, 1.5, NaN, Infinity]) expect(bundlePath(version, [1, 3])).toBeNull();
+});
+
+it("opens a saved computer at its saved protocol, or at the one its join handed back, without asking the relay", () => {
+  const saved = { room: host.room, protocol: 3 };
+  expect(knownProtocol(saved, new URLSearchParams(`host=${host.room}`), [1, 3])).toBe(3);
+  // A bundle whose join named another protocol hands it back; that wins over the stale saved one, bundle or not (the update screen).
+  expect(knownProtocol(saved, new URLSearchParams(`host=${host.room}&protocol=1`), [1, 3])).toBe(1);
+  expect(knownProtocol(saved, new URLSearchParams(`host=${host.room}&protocol=9`), [1, 3])).toBe(9);
+  // Another computer's answer, or a broken one, is not this one's.
+  expect(knownProtocol(saved, new URLSearchParams(`host=${"z".repeat(43)}&protocol=1`), [1, 3])).toBe(3);
+  for (const broken of ["0", "-1", "1.5", "x", ""]) expect(knownProtocol(saved, new URLSearchParams(`host=${host.room}&protocol=${broken}`), [1, 3])).toBe(3);
+  // A saved protocol this app carries no bundle for: only the relay can say.
+  expect(knownProtocol({ ...saved, protocol: 2 }, new URLSearchParams(`host=${host.room}`), [1, 3])).toBeNull();
 });
 
 it("keeps the app's secrets in the Keychain and nothing secret in the web storage", async () => {

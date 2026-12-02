@@ -310,6 +310,26 @@ test("one saved device opens at launch, and Choose another device keeps the list
   await expect(page).toHaveURL(relay.origin + "/?list=1");
 });
 
+// Opening a saved computer costs one relay connection: the start page opens the bundle at the protocol the computer was last seen at,
+// and the bundle's own join checks it. A computer that moved hands its new number back once, with no second ask and no reload loop.
+test("a saved computer opens on one relay connection, and a moved protocol comes back from that join once", async ({ page, relay }) => {
+  await pair(page, relay);
+  const joins = () => relay.plaintext.filter((text) => (JSON.parse(text) as { type?: string }).type === "phone").length;
+  await page.goto("about:blank");
+  relay.plaintext.length = 0;
+  await page.goto(relay.origin + "/");
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  expect(joins()).toBe(1);
+  // The computer now speaks a protocol this app carries no bundle for: its one join says so and the update screen stays.
+  relay.state.protocol = 9;
+  await page.goto("about:blank");
+  relay.plaintext.length = 0;
+  await page.goto(relay.origin + "/");
+  await expect(page.getByRole("heading", { name: "Update Hide on this device" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/\\?host=${relay.pairing.room}&protocol=9$`));
+  expect(joins()).toBe(1);
+});
+
 for (const [reason, copy] of [["code_expired", "expired"], ["phone_limit", "4"]]) {
   test(`pairing refusal ${reason} uses the existing guidance`, async ({ page, relay }) => {
     relay.state.refusal = reason!;

@@ -54,7 +54,7 @@ import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFil
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
-import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, validMachine, type PairedHost } from "./hosts";
+import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validMachine, type PairedHost } from "./hosts";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
 
 let relayHost: PairedHost | null = null;
@@ -136,7 +136,13 @@ function failPendingSleep(): void {
  * comes back to the foreground. One timer, re-armed for what is left of the
  * wait, so a frame costs one timestamp and no timer.
  */
-type Watch = { ws: PhoneSocket; ready: boolean; heardAt: number; askedAt: number | null; timer: number | null };
+type Watch = {
+  ws: PhoneSocket; ready: boolean; heardAt: number; askedAt: number | null; timer: number | null;
+  /** When this phone last sent hided anything on the socket. */
+  sentAt: number;
+  /** How long hided keeps a connection it hears nothing from, as its hello says (`silent_limit_ms`); null from a computer that does not. */
+  silentLimit: number | null;
+};
 let watch: Watch | null = null;
 let pingCounter = 0;
 
@@ -151,7 +157,7 @@ function armWatch(w: Watch, ms: number): void {
 
 function startWatch(ws: PhoneSocket): void {
   stopWatch();
-  const w: Watch = { ws, ready: false, heardAt: Date.now(), askedAt: null, timer: null };
+  const w: Watch = { ws, ready: false, heardAt: Date.now(), askedAt: null, timer: null, sentAt: Date.now(), silentLimit: null };
   watch = w;
   armWatch(w, OPEN_MS);
 }
@@ -166,6 +172,7 @@ function askHided(w: Watch): void {
   w.askedAt = Date.now();
   try {
     w.ws.send(JSON.stringify({ type: "ping", id: pingCounter } satisfies PhoneMessage));
+    w.sentAt = w.askedAt;
   } catch {
     lose(w.ws);
     return;
@@ -208,10 +215,17 @@ function lose(ws: PhoneSocket): void {
   settleLoss(ws, false);
 }
 
-/** The phone came back (foreground, network): check at once instead of trusting the last state. */
+/**
+ * The phone came back (foreground, network): check at once instead of trusting the last state. A socket this phone sent nothing on
+ * for as long as hided keeps a silent one may already be gone at hided's end, and a page that was suspended cannot tell a live socket
+ * from a dead one, so it is replaced now rather than asked and waited on; a shorter silence is asked, so a live slow socket stays.
+ */
 function wake(): void {
   if (stopped) return;
   if (!watch) {
+    retryNow();
+  } else if (watch.ready && watch.silentLimit !== null && Date.now() - watch.sentAt >= watch.silentLimit) {
+    lose(watch.ws);
     retryNow();
   } else if (watch.ready) {
     askHided(watch);
@@ -227,7 +241,7 @@ function socketUrl(): string {
 
 export function send(message: PhoneMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
-  try { socket.send(JSON.stringify(message)); return true; }
+  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); return true; }
   catch { if (socket) lose(socket); return false; }
 }
 bindUploads(send);
@@ -261,13 +275,15 @@ function connect(): void {
   const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
   let refused = false;
   const host = relayHost;
-  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, () => {
+  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, (joined) => {
     if (socket !== ws) return;
-    // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open.
+    // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open. The join's answer goes
+    // with it, so the start page opens that bundle (or its update screen) at once instead of this one again from the stale saved one.
     stop();
     const query = new URLSearchParams(window.location.search);
     query.delete("connect");
     query.set("host", host.room);
+    query.set(JOINED_PROTOCOL_KEY, String(joined));
     window.location.replace(`/?${query}`);
   }, (reason) => {
     if (socket !== ws) return;
@@ -302,11 +318,15 @@ function connect(): void {
     if (frame.type === "hello") {
       attempt = 0;
       if (relayHost) {
-        relayHost = { ...relayHost, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
+        // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
+        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
         patch({ relayError: usePhone.getState().relayError === "loadError" ? "loadError" : null });
         storeCredential(credential);
       }
-      if (watch) watch.ready = true;
+      if (watch) {
+        watch.ready = true;
+        watch.silentLimit = typeof frame.silent_limit_ms === "number" && frame.silent_limit_ms > 0 ? frame.silent_limit_ms : null;
+      }
       applyFrame(frame);
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.
       if (frame.attachments === true) uploadsConnected();

@@ -41,6 +41,8 @@ class FakeSocket {
 const HELLO = { type: "hello", mac_name: "Mac", phone_id: "p", name: "iPhone", vapid_public_key: "k", notifications: "unasked" };
 
 let visibility: "visible" | "hidden" = "visible";
+/** The test's copy of the module, stopped after it: its page listeners stay on the document, and a stopped copy answers none. */
+let current: { stop: () => void } | null = null;
 
 function setVisibility(next: "visible" | "hidden"): void {
   visibility = next;
@@ -57,6 +59,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  current?.stop();
+  current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.localStorage.clear();
@@ -67,6 +71,7 @@ afterEach(() => {
 async function connectedPhone() {
   vi.resetModules();
   const connection = await import("./connection");
+  current = connection;
   const { usePhone } = await import("./store");
   connection.start();
   const socket = FakeSocket.all[0]!;
@@ -120,6 +125,7 @@ it("stays connected while hided answers, whether with a pong or any other frame"
   expect(answered).toBeLessThanOrEqual(8);
 });
 
+// A computer whose hello offers no silence limit (an older one, or a direct socket) keeps the ping however long the page was away.
 it("asks at once on returning to the foreground and does not ask a page nobody looks at", async () => {
   const { socket, usePhone } = await connectedPhone();
   setVisibility("hidden");
@@ -133,6 +139,51 @@ it("asks at once on returning to the foreground and does not ask a page nobody l
   await vi.advanceTimersByTimeAsync(1);
   expect(usePhone.getState().connected).toBe(false);
   expect(usePhone.getState().unreachable).toBe(true);
+});
+
+/** A relay connection's hello: hided says how long it keeps a connection it hears nothing from (`SILENT_LIMIT` in `phone.rs`). */
+const RELAY_HELLO = { ...HELLO, silent_limit_ms: 45_000 };
+
+it("replaces at once a socket left silent as long as hided keeps one, without asking it first", async () => {
+  const { socket, usePhone } = await connectedPhone();
+  socket.receive(RELAY_HELLO);
+  setVisibility("hidden");
+  await vi.advanceTimersByTimeAsync(45_000);
+  setVisibility("visible");
+  expect(socket.pings()).toEqual([]);
+  expect(socket.closed).toBe(true);
+  // The new socket is opened now, not after the retry's wait.
+  expect(FakeSocket.all).toHaveLength(2);
+  const next = FakeSocket.all[1]!;
+  next.open();
+  next.receive(RELAY_HELLO);
+  socket.onclose?.();
+  expect(usePhone.getState().connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(FakeSocket.all).toHaveLength(2);
+});
+
+it("asks, and keeps, a socket that sent hided something within its silence limit, however slow its answer", async () => {
+  const { socket, usePhone } = await connectedPhone();
+  socket.receive(RELAY_HELLO);
+  setVisibility("hidden");
+  await vi.advanceTimersByTimeAsync(30_000);
+  // Sent 30 s ago is within hided's 45 s, so the foreground asks instead of replacing.
+  setVisibility("visible");
+  const [id] = socket.pings();
+  expect(id).toBeDefined();
+  await vi.advanceTimersByTimeAsync(9_000);
+  socket.receive({ type: "pong", id });
+  // The ping was a send: a second return 20 s later is within the limit again.
+  setVisibility("hidden");
+  await vi.advanceTimersByTimeAsync(20_000);
+  setVisibility("visible");
+  expect(socket.pings()).toHaveLength(2);
+  socket.receive({ type: "pong", id: socket.pings()[1] });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(socket.closed).toBe(false);
+  expect(usePhone.getState().connected).toBe(true);
+  expect(FakeSocket.all).toHaveLength(1);
 });
 
 it("keeps a socket that answers the foreground check", async () => {
