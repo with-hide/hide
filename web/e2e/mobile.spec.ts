@@ -1006,6 +1006,99 @@ test("the phone's mission page ends each step in the desktop's line to the missi
 // ends and its shell exits, so the engine closes its pane (an automation's cleanup closes a pane on the engine the same way,
 // and neither is an editor's close, which takes the Views); the other is put to sleep. Each page is loaded anew on the
 // agent, as a notification opens it.
+test("a View still open after its agent ended, and after its pane closed, reads on the phone under the line that the agent is no longer listed", async ({ browser, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // A family's first agent spawned the second, so it is registered, as an automation's run is.
+  const fixture = await startFixture({ family: true });
+  fs.mkdirSync(path.join(fixture.root, "fixture"), { recursive: true });
+  fs.writeFileSync(path.join(fixture.root, "fixture", "metrics.html"), "<!doctype html><title>Metrics</title><h1 id=\"heading\">Usage metrics</h1>\n");
+  const tailscale = new FakeTailscale();
+  tailscale.install();
+  tailscale.ready();
+  let daemon: Daemon | null = null;
+  const contexts: BrowserContext[] = [];
+  try {
+    daemon = await startHided(fixture, "mobile-look-ended", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    const live = daemon;
+    const [pane] = fixture.panes;
+    const agent = fixture.runAs(pane);
+    await openMobileSettings(page, live);
+    await page.locator('[data-mobile-switch="true"]').click();
+    // The agent opens it once a desktop page is there to show it.
+    const opened = await agent(["file", "open", "metrics.html"]);
+    expect(opened.status, opened.out).toBe(0);
+    const context = await phoneContext(browser);
+    contexts.push(context);
+    const phone = await context.newPage();
+    const frames: string[] = [];
+    phone.on("websocket", (socket) => socket.on("framereceived", (frame) => frames.push(String(frame.payload))));
+    await phone.goto(await shownPairingUrl(page, live));
+    await phone.locator('[data-phone-pair="true"]').tap();
+    await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
+    const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
+    const tag = (await row.getAttribute("data-phone-agent"))!;
+    await row.tap();
+    const views = phone.locator('[data-phone-view="looks"]');
+    if ((await views.getAttribute("data-state")) !== "active") await views.tap();
+    await expect(phone.locator("[data-phone-look]")).toContainText("metrics.html");
+
+    // The agent ends and leaves the list; its pane and the View it opened stay open on the computer.
+    await withControl(live, (control) => sendKeys(control, pane, "\x03"));
+    await withControl(live, (control) => control.until((rest) => (agentIn(rest, pane) ? undefined : true), "the agent leaving the list", 20_000));
+    const line = phone.locator("[data-phone-agent-unlisted]");
+    await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
+    await expect(phone.locator('[data-phone-reply="true"]')).toBeDisabled();
+
+    // The View still reads, by what the pane opened, with no refusal and no 다시.
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the View's read crosses hided and the phone's sandboxed frame
+    await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
+    await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);
+    await screenshot(phone, "mobile-phone-look-after-agent-ended");
+
+    // A page loaded on the agent's address finds it no longer listed, with its pane alive: the list is the pane's Views, and one reads.
+    const at = new URL(phone.url());
+    await phone.goto("about:blank");
+    await phone.goto(`${at.origin}${at.pathname}#open=${encodeURIComponent(tag)}`);
+    await expect(views).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and is told the unlisted pane's Views
+    await views.tap();
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the page load
+    await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);
+
+    // Reconnected, the phone opens the detail again; hided refuses it as gone and tells it the pane's Views once, so the list it
+    // shows is the computer's and a read of it still works.
+    await phone.locator('[data-phone-back="looks"]').tap();
+    frames.length = 0;
+    daemon = await live.restart();
+    await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects to the restarted hided and opens its detail again
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the reconnect
+    await phone.locator('[data-phone-back="looks"]').tap();
+
+    // Its pane closes with the View still open: the list keeps it, and it reads.
+    await withControl(daemon, async (control) => {
+      sendKeys(control, pane, "exit\r");
+      await control.until((rest) => tabOfPane(rest, pane) === undefined || undefined, "the pane closed by its shell's exit", 30_000);
+    });
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the pane closed
+    await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
+    await screenshot(phone, "mobile-phone-look-after-pane-closed");
+    await phone.locator('[data-phone-back="looks"]').tap();
+    frames.length = 0;
+    daemon = await daemon.restart();
+    await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects and opens the closed pane's detail again
+    await phone.locator("[data-phone-look]").first().tap();
+    await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the second reconnect
+  } finally {
+    for (const context of contexts) await context.close();
+    daemon?.stop();
+    fixture.stop();
+    tailscale.remove();
+  }
+});
+
 test("a View an unregistered agent left open reads on the phone after its pane closed and while it sleeps", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
@@ -1059,16 +1152,19 @@ test("a View an unregistered agent left open reads on the phone after its pane c
       const at = new URL(phone.url());
       await phone.goto("about:blank");
       await phone.goto(`${at.origin}${at.pathname}#open=${encodeURIComponent(tag)}`);
+      await expect(phone.locator("[data-phone-view]").first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and opens the agent
+      await screenshot(phone, `${shot}-opened`);
+      await expect(views).toBeVisible({ timeout: 20_000 }); // wait-ok: the detail's list of Views arrives
       await views.tap();
       await phone.locator("[data-phone-look]").first().tap();
       await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText(heading, { timeout: 20_000 }); // wait-ok: the loaded page's connection and the View's read through hided
       await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);
       await screenshot(phone, shot);
     };
-    await read(tags[0]!, "Usage metrics", "mobile-phone-look-after-pane-closed");
+    await read(tags[0]!, "Usage metrics", "mobile-phone-look-unregistered-pane-closed");
     await expect(phone.locator("[data-phone-agent-unlisted]")).toHaveText("This agent is no longer in the list. Replies can't be sent.");
     await expect(phone.locator('[data-phone-reply="true"]')).toBeDisabled();
-    await read(tags[1]!, "Sleep notes", "mobile-phone-look-asleep");
+    await read(tags[1]!, "Sleep notes", "mobile-phone-look-unregistered-asleep");
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();
