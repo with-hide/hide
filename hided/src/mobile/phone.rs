@@ -1613,11 +1613,40 @@ fn operator_action(kind: &str) -> bool {
     )
 }
 
+/// Why a `look_*` request goes no further than its scope, as its
+/// `look_result` state names it. Only words every phone bundle reads: a
+/// bundle from before mission-123 reads `closed` as closed and the other two
+/// as a read that failed, as it always did; this build's phone reads
+/// `refused` as turned away with no retry (`web/src/mobile/lookContent.ts`).
+/// A new word here is a wire change an older bundle would show as failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ScopeAnswer {
+    /// The request carries more than a pane and a View id, names no pane,
+    /// or comes from a phone no longer let in.
+    Refused,
+    /// The core could not list the pane's Views now.
+    Unavailable,
+    /// The pane has no such View open now.
+    Closed,
+}
+
+impl ScopeAnswer {
+    const ALL: [Self; 3] = [Self::Refused, Self::Unavailable, Self::Closed];
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Unavailable => "unavailable",
+            Self::Closed => "closed",
+        }
+    }
+}
+
 /// The answer to a `look_*` request that cannot go on: its state says why.
-fn look_refused(message: &Value, state: &str) -> Value {
+fn look_refused(message: &Value, answer: ScopeAnswer) -> Value {
     json!({
         "type": "look_result", "request_id": message.get("request_id"),
-        "view_id": message.get("view_id"), "state": state,
+        "view_id": message.get("view_id"), "state": answer.word(),
     })
 }
 
@@ -1668,17 +1697,17 @@ async fn look_target(
         Ok(scope) => scope,
         Err(refusal) => {
             refusal_logged("scope.refused", Some(phone_id), &refusal.reason);
-            return Err(look_refused(message, "refused"));
+            return Err(look_refused(message, ScopeAnswer::Refused));
         }
     };
     if mobile.still_admitted(phone_id).is_err() {
-        return Err(look_refused(message, "refused"));
+        return Err(look_refused(message, ScopeAnswer::Refused));
     }
     let looks = match agent_looks(mobile, &key.pane_id).await {
         Ok(looks) => looks,
         Err(failure) => {
             looks_failed(&failure);
-            return Err(look_refused(message, "unavailable"));
+            return Err(look_refused(message, ScopeAnswer::Unavailable));
         }
     };
     match looks::find(&looks, request.view_id) {
@@ -1687,7 +1716,7 @@ async fn look_target(
             // Closed since the list was drawn, its pane closed with it, or
             // never this pane's.
             refusal_logged("scope.refused", Some(phone_id), "view_not_open");
-            Err(look_refused(message, "closed"))
+            Err(look_refused(message, ScopeAnswer::Closed))
         }
     }
 }
@@ -1706,7 +1735,7 @@ async fn look_open(
     };
     if request_id.is_empty() {
         refusal_logged("scope.refused", Some(phone_id), "look_request");
-        return Some(look_refused(message, "refused"));
+        return Some(look_refused(message, ScopeAnswer::Refused));
     }
     open.look = Some(looks::open(
         mobile,
@@ -2932,6 +2961,25 @@ mod tests {
             Some(LookRefusal {
                 reason: "look_request".to_owned()
             })
+        );
+    }
+
+    /// mission-123 c3: the scope answers in words a phone bundle from before
+    /// this build already reads (`closed` as closed, `refused` and
+    /// `unavailable` as a failed read), so an older phone on this Mac works
+    /// as it did; `web/src/mobile/lookContent.test.ts` holds that bundle's
+    /// reading of these same words.
+    #[test]
+    fn the_scope_answers_only_in_words_every_phone_bundle_reads() {
+        let words: Vec<&str> = ScopeAnswer::ALL
+            .iter()
+            .map(|answer| answer.word())
+            .collect();
+        assert_eq!(words, ["refused", "unavailable", "closed"]);
+        let message = json!({"type": "look_open", "request_id": "r-1", "view_id": "v-1"});
+        assert_eq!(
+            look_refused(&message, ScopeAnswer::Closed),
+            json!({"type": "look_result", "request_id": "r-1", "view_id": "v-1", "state": "closed"})
         );
     }
 

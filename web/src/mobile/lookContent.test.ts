@@ -98,6 +98,24 @@ describe("the states that are not content", () => {
   });
 });
 
+describe("a phone bundle and a Mac of another build", () => {
+  // The mapping the phone bundle before mission-123 shipped (web/src/mobile/lookContent.ts as released in 1.3.0): the states it
+  // names, and a failed read with 다시 for any other. Pinned here so a newer Mac's answers are held against what that bundle does.
+  const previousBundle = (state: string): string =>
+    ["page", "other", "too_large", "closed", "device_unreachable", "not_found", "outside_roots", "grant_expired", "file_replaced", "no_window"].includes(state) ? state : "failed";
+  // What this Mac's scope answers a read it cannot serve (hided/src/mobile/phone.rs `ScopeAnswer`, whose test pins the words).
+  const scopeAnswers = ["refused", "unavailable", "closed"] as const;
+
+  it("reads this Mac's answers in an older bundle as it read them before, so nothing new reaches it", () => {
+    expect(scopeAnswers.map(previousBundle)).toEqual(["failed", "failed", "closed"]);
+  });
+
+  it("reads this Mac's answers and an older Mac's gone agent in this bundle with a reason, and a retry only where one can help", () => {
+    expect(scopeAnswers.map((state) => resultContent(state, undefined))).toEqual([{ state: "refused", update: false }, { state: "failed" }, { state: "closed" }]);
+    expect(resultContent("gone", undefined)).toEqual({ state: "refused", update: true });
+  });
+});
+
 describe("the changed files", () => {
   it("splits a path into its name and folder, and tags the file by its extension", () => {
     expect(splitPath("hide-platform/src/path.rs")).toEqual({ name: "path.rs", folder: "hide-platform/src" });
