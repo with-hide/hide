@@ -92,7 +92,8 @@ test("⌘F in a split tab draws the find bar inside the pane it searches, under 
     await expect(bar).toHaveCount(0);
 
     // Zoomed: the bar stays the zoomed pane's.
-    await view(page, left).locator('[data-pane-zoom="false"]').click();
+    await view(page, left).locator("[data-terminal-host]").click({ button: "right", position: { x: 40, y: 60 } });
+    await page.getByRole("menu").getByRole("menuitem", { name: /^Zoom terminal/ }).click();
     await expect(view(page, left).locator("[data-pane-zoom]")).toHaveAttribute("data-pane-zoom", "1");
     await focusTerminal(page, left);
     await page.keyboard.press(chord("find_in_pane"));

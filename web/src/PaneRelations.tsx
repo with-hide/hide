@@ -1,6 +1,6 @@
 import { usePaneMove } from "./PaneMoveControls";
 import { planOfPane } from "./plans";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Actions } from "./actions";
 import { Hint } from "./components/ui/tooltip";
 import { EntryPointMenu, type MenuEntry } from "./components/entry-menu";
@@ -302,6 +302,7 @@ type MenuOpen = { x: number; y: number; terminal: TerminalMenuContext | null };
 export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head?: PaneHeadOffer, onMention?: () => void, onRename?: () => void) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState<MenuOpen | null>(null);
+  const afterClose = useRef<(() => void) | null>(null);
   const move = usePaneMove();
   const select = (id: PaneMenuId) => {
     if (move?.select(id)) return;
@@ -360,9 +361,11 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
         return;
       case "select_all":
         return selectAllText(pane.id);
-      // The right-click focused this pane; each command still names it.
+      // The right-click focused this pane; each command still names it. The find bar takes the keyboard, so it opens
+      // once the menu has handed the keyboard back.
       case "find":
-        return actions.openFind(pane.id);
+        afterClose.current = () => actions.openFind(pane.id);
+        return;
       case "desk_terminal":
         return actions.togglePaneConversation(pane.id);
       case "split_right":
@@ -393,7 +396,11 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
     for (const item of items) if (["close_pane", "split_right", "split_down", "toggle_zoom", "sleep_agent", "archive_session", "fork_agent", "fork_agent_side"].includes(item.id)) item.unavailable = t("menus.paneMove.busy");
   }
   if (open && move) items.splice(Math.max(0, items.length - 1), 0, ...move.menu(pane.id) as MenuEntry<PaneMenuId>[]);
-  const menu = <EntryPointMenu title={title} label={t("panes.menu.aria", { name: title })} items={items} onSelect={select} at={open} onClose={() => setOpen(null)} />;
+  const menu = <EntryPointMenu title={title} label={t("panes.menu.aria", { name: title })} items={items} onSelect={select} at={open} onClose={() => setOpen(null)} onClosed={() => {
+    const run = afterClose.current;
+    afterClose.current = null;
+    run?.();
+  }} />;
   return {
     menu,
     open: open !== null,
