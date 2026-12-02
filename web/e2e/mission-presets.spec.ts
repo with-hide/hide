@@ -2,7 +2,7 @@
 // paired phone (PRD node-presets B1-B3, B5, B10, B12): the preset table, the start gate and the old kind names live in
 // the core, and the card only reads them off the snapshot and the phone's frame, drawn on both by the one card
 // (`MissionNodeCard`), so this crosses that command/socket boundary as the operator meets it. The card's own drawing of each state is MissionMap.test.tsx's.
-import { expect, test, type BrowserContext } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { startFixture } from "./engine-fixture";
@@ -15,6 +15,12 @@ import type { HideAnswer } from "./agent-pane";
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
 type Answer = { ok: boolean; line: string };
+/** A satellite's press against its drawn ring, width and height: a touch target (44 px) around a 20 px ring reads 2.2 at whatever scale the map draws. */
+async function pressPerRing(mark: Locator): Promise<number[]> {
+  const [press, ring] = [await mark.boundingBox(), await mark.locator("[data-node-satellite-face]").boundingBox()];
+  return [Math.round((press!.width / ring!.width) * 10) / 10, Math.round((press!.height / ring!.height) * 10) / 10];
+}
+
 async function run(hide: Hide, args: string[]): Promise<Answer> {
   const { out } = await hide(["mission", ...args]);
   const line = out.trim().split("\n").at(-1)!;
@@ -134,6 +140,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     await expect(phoneTidy.locator('[data-node-steps="plan"] [data-node-steps-waiting]')).toHaveText("2 planned steps · Not started");
     await expect(phoneTidy.locator("[data-node-satellite]")).toHaveAttribute("data-checker-state", "waiting");
     await expect(phoneTidy.locator('[data-node-satellite="claude"]')).toHaveAttribute("aria-disabled", "true");
+    expect(await pressPerRing(phoneTidy.locator('[data-node-satellite="claude"]'))).toEqual([2.2, 2.2]);
     await expect(phone.locator('[data-mission-node="ship"] [data-node-gate="open"]')).toHaveText("whether to deploy");
     const phoneWait = phone.locator('[data-mission-node="wait"]');
     await expect(phoneWait.locator("[data-node-wait-state]")).toHaveAttribute("data-node-wait-state", /^(waiting|unread)$/);

@@ -135,7 +135,7 @@ function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): NodeCard
     : { agent: run.agent, model: run.model ?? null, mark: t("mission.plannedMark"), from: "plan" };
 }
 
-/** A checker beside the card: its tap opens its conversation while the phone lists its row, as the card's tap opens the worker's. */
+/** A checker beside the card, in a press of a touch target's size: its tap opens its conversation while the phone lists its row, as the card's tap opens the worker's. */
 function PhoneSatellite({ checker }: { checker: PhoneChecker }) {
   const { t } = useInterfaceTranslation();
   const row = usePhone((s) => checker.row && agentOf(s.groups, checker.row) ? checker.row : null);
@@ -143,7 +143,7 @@ function PhoneSatellite({ checker }: { checker: PhoneChecker }) {
   const label = [agentMarkOf(checker.agent)?.label ?? checker.agent, checkerWords(checker.kind, state, t)].join(" · ");
   return (
     <SatelliteMark
-      agent={checker.agent} state={state} label={label} role={t(`mission.role.${checker.kind}`)}
+      agent={checker.agent} state={state} label={label} role={t(`mission.role.${checker.kind}`)} touch
       aria-disabled={!row} onClick={row ? () => openDetail(row) : undefined}
     />
   );
