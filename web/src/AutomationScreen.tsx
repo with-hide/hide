@@ -1,5 +1,5 @@
-import { ChevronLeftIcon, ChevronRightIcon, ChartColumnIcon, CircleAlertIcon, ClockIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, ClockIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { agentProductName } from "./agentAdapters";
@@ -498,38 +498,41 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
           <RemoveButton automation={automation} actions={actions} />
         </span>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto px-lg pb-lg" data-automation-detail-body="true">
-        <div className="flex min-w-0 shrink-0 items-start gap-md" data-automation-detail-head="true">
+      {/* Narrow: one column that scrolls as a whole (name, facts, the task cut short, runs). Wide: the runs in the left column and the facts with the task in the fixed right one, each scrolling on its own (operator choice 2026-12-02). */}
+      <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto px-lg pb-lg missions-split:grid missions-split:grid-cols-[minmax(0,1fr)_var(--size-mission-list)] missions-split:grid-rows-[auto_minmax(0,1fr)] missions-split:gap-x-lg missions-split:overflow-hidden" data-automation-detail-body="true">
+        <div className="flex min-w-0 shrink-0 items-start gap-md missions-split:col-start-1 missions-split:row-start-1" data-automation-detail-head="true">
           <span className="flex pt-xxs"><AgentLogo agent={automation.agent.kind} label={agentProductName(automation.agent.kind)} /></span>
           <div className="flex min-w-0 flex-1 flex-col gap-xs">
             <h1 className="flex min-w-0 items-center gap-xs">
               <span className="min-w-0 truncate text-headline font-semibold text-foreground" title={automation.name}>{automation.name}</span>
               <StateBadge automation={automation} />
             </h1>
-            <p className="max-w-(--size-editor-measure) whitespace-pre-wrap break-words text-body text-subtle-foreground" data-automation-task="true">{automation.task}</p>
             {automation.recent_spend ? <p className="text-caption tabular-nums text-muted-foreground" data-automation-recent-spend={automation.recent_spend.runs}>{recentSpendText(automation.recent_spend, words.language, t)}</p> : null}
           </div>
         </div>
-        <dl className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border missions-split:grid-cols-4" data-automation-facts="true">
-          <Fact label={t("automationScreen.detail.schedule")}>
-            <span className="flex min-w-0 items-center gap-xs">
-              {isOnce(automation) ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
-              <span className="truncate">{scheduleWithDate(automation.reads_as, words.language, t)}</span>
-            </span>
-          </Fact>
-          <Fact label={t("automationScreen.detail.next")}><NextTime automation={automation} words={words} /></Fact>
-          <Fact label={t("automationScreen.detail.folder")}>
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate">{automation.folder.default ? t("automationScreen.ownFolder") : lastName(automation.folder.path)}{automation.folder.worktree ? ` · ${t("automationScreen.worktree")}` : ""}</span>
-              <span className="truncate font-mono text-micro text-muted-foreground" title={automation.folder.path} data-automation-folder-path="true">{shownOwnFolder(ownRoot, automation.folder.path)}</span>
-            </span>
-          </Fact>
-          <Fact label={t("automationScreen.detail.agent")}>
-            <span className="flex min-w-0 items-center gap-xs"><AgentMark kind={automation.agent.kind} /><span className="truncate">{agent}</span></span>
-          </Fact>
-        </dl>
-        <section className="flex min-w-0 flex-col gap-xs" aria-label={t("automationScreen.detail.runs")}>
-          <h2 className="flex items-center gap-xs text-subhead font-semibold text-foreground">
+        <div className="flex min-w-0 shrink-0 flex-col gap-lg missions-split:col-start-2 missions-split:row-span-2 missions-split:row-start-1 missions-split:min-h-0 missions-split:shrink missions-split:overflow-hidden" data-automation-detail-side="true">
+          <dl className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border missions-split:grid-cols-1" data-automation-facts="true">
+            <Fact label={t("automationScreen.detail.schedule")}>
+              <span className="flex min-w-0 items-center gap-xs">
+                {isOnce(automation) ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
+                <span className="truncate">{scheduleWithDate(automation.reads_as, words.language, t)}</span>
+              </span>
+            </Fact>
+            <Fact label={t("automationScreen.detail.next")}><NextTime automation={automation} words={words} /></Fact>
+            <Fact label={t("automationScreen.detail.folder")}>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{automation.folder.default ? t("automationScreen.ownFolder") : lastName(automation.folder.path)}{automation.folder.worktree ? ` · ${t("automationScreen.worktree")}` : ""}</span>
+                <span className="truncate font-mono text-micro text-muted-foreground" title={automation.folder.path} data-automation-folder-path="true">{shownOwnFolder(ownRoot, automation.folder.path)}</span>
+              </span>
+            </Fact>
+            <Fact label={t("automationScreen.detail.agent")}>
+              <span className="flex min-w-0 items-center gap-xs"><AgentMark kind={automation.agent.kind} /><span className="truncate">{agent}</span></span>
+            </Fact>
+          </dl>
+          <TaskBox task={automation.task} />
+        </div>
+        <section className="flex min-w-0 flex-col gap-xs missions-split:col-start-1 missions-split:row-start-2 missions-split:min-h-0" aria-label={t("automationScreen.detail.runs")}>
+          <h2 className="flex shrink-0 items-center gap-xs text-subhead font-semibold text-foreground">
             {t("automationScreen.detail.runs")}
             {runCount > 0 ? <Badge className="tabular-nums">{runCount}</Badge> : null}
           </h2>
@@ -537,6 +540,43 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
         </section>
       </div>
     </>
+  );
+}
+
+/**
+ * The task as the operator wrote it, in a box of its own. Wide, the box takes
+ * what the side column has left and scrolls inside it. Narrow, the task is cut
+ * to four lines with a fade at the cut, and `전체 보기` unfolds it in place
+ * and `접기` folds it back, so the runs below stay in the first screen.
+ */
+function TaskBox({ task }: { task: string }) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const text = useRef<HTMLParagraphElement>(null);
+  // Cut only while folded: a clamped paragraph holds more than it shows, and an unfolded one is the whole.
+  useLayoutEffect(() => {
+    const box = text.current;
+    if (!box || open) return undefined;
+    const measure = () => setCut(box.scrollHeight > box.clientHeight + 1);
+    measure();
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    sized?.observe(box);
+    return () => sized?.disconnect();
+  }, [task, open]);
+  return (
+    <section className="flex min-w-0 flex-col gap-xs missions-split:min-h-0 missions-split:flex-1" aria-label={t("automationScreen.detail.task")}>
+      <h2 className="text-micro text-muted-foreground">{t("automationScreen.detail.task")}</h2>
+      <div className="min-w-0 rounded-lg border border-border px-md py-sm missions-split:min-h-0 missions-split:flex-1 missions-split:overflow-y-auto" data-automation-task-box="true">
+        <p ref={text} className={cn("whitespace-pre-wrap break-words text-body text-subtle-foreground missions-split:line-clamp-none missions-split:mask-none", !open && "line-clamp-4", !open && cut && "mask-b-from-60%")} data-automation-task="true" data-automation-task-cut={!open && cut ? "true" : undefined}>{task}</p>
+      </div>
+      {cut || open ? (
+        <Button variant="text" size="inline" className="gap-xxs self-start text-caption text-muted-foreground missions-split:hidden" aria-expanded={open} onClick={() => setOpen(!open)} data-automation-task-toggle={open ? "open" : "folded"}>
+          {open ? t("automationScreen.detail.taskLess") : t("automationScreen.detail.taskMore")}
+          {open ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
+        </Button>
+      ) : null}
+    </section>
   );
 }
 
@@ -570,7 +610,7 @@ function Runs({ automation, actions, words }: { automation: Automation; actions:
     next.focus();
   };
   return (
-    <div ref={box} className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border" onKeyDown={step} data-automation-runs={automation.records.length}>
+    <div ref={box} className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border missions-split:min-h-0 missions-split:overflow-y-auto" onKeyDown={step} data-automation-runs={automation.records.length}>
       {automation.records.map((record, index) => <RunRow key={record.kind === "run" ? `run-${record.number}` : `${record.kind}-${index}`} automation={automation} record={record} actions={actions} words={words} />)}
     </div>
   );
