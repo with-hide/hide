@@ -339,6 +339,20 @@ impl Harness {
     /// and asks for another read 15 s later (`UNAVAILABLE_RETRY`), which
     /// hides whether the worker scheduled a read of its own.
     pub(crate) fn linked_worker(&self) -> (LabelWorker, Receiver<()>, Arc<CountingSource>, Links) {
+        let (client, links) = self.links();
+        let source = self.counting_source();
+        let (labels, woken) = self.spawn_with_ledger(
+            self.store(),
+            LOCAL_TARGET,
+            "local.sock",
+            source.clone(),
+            Arc::new(Mutex::new(Some(client))),
+        );
+        (labels, woken, source, links)
+    }
+
+    /// A running links ledger in this harness's state folder, opened.
+    fn links(&self) -> (crate::links::worker::LinkClient, Links) {
         use crate::links::worker::{LinkWorker, Paths};
         let home = tempfile::tempdir().unwrap();
         let worker = LinkWorker::spawn(
@@ -358,18 +372,8 @@ impl Harness {
             assert!(Instant::now() < deadline, "the links ledger did not start");
             std::thread::yield_now();
         }
-        let source = self.counting_source();
-        let (labels, woken) = self.spawn_with_ledger(
-            self.store(),
-            LOCAL_TARGET,
-            "local.sock",
-            source.clone(),
-            Arc::new(Mutex::new(Some(client))),
-        );
         (
-            labels,
-            woken,
-            source,
+            client,
             Links {
                 _worker: worker,
                 _home: home,
@@ -3299,7 +3303,10 @@ fn a_request_the_operator_submitted_is_theirs_and_survives_a_restart() {
         1,
         "{reads} reads before"
     );
-    assert_eq!(harness.store().target(LOCAL_TARGET)["w1:p1"].facts, facts);
+    // The title a read ended on is this run's own and never saved.
+    let mut saved = facts;
+    saved.custom_title_read = crate::session_names::Settled::Unread;
+    assert_eq!(harness.store().target(LOCAL_TARGET)["w1:p1"].facts, saved);
     let restored = shown_row(&restarted, &idle);
     assert_eq!(restored.last_prompt_at_unix_ms, row.last_prompt_at_unix_ms);
     assert_eq!(restored.last_activity, row.last_activity);

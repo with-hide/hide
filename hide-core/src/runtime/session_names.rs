@@ -91,8 +91,8 @@ impl Runtime {
     /// the session's machine draws it again; a name the worker cannot take is
     /// refused. `stored` is the agent's manual title as the ledger holds it,
     /// for a session no row shows (`hide session rename`); a session neither
-    /// a row nor the ledger knows is refused, as is one of an agent no
-    /// adapter knows, and a name past `session_names::NAME_LIMIT`.
+    /// a row nor the ledger knows is refused, as is one of an agent
+    /// whose records Hide does not read, and a name past `session_names::NAME_LIMIT`.
     pub(crate) fn rename_session(
         &mut self,
         session: &SessionIdentity,

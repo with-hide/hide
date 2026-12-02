@@ -69,13 +69,6 @@ impl Runtime {
         panes
     }
 
-    /// The session `row` runs (`Runtime::row_session`), for an agent whose
-    /// records Hide reads, as a chip's thread is; none for another.
-    fn read_session(&self, row: &crate::model::SidebarAgentSnapshot) -> Option<SessionIdentity> {
-        super::super::links::session_agent(&row.agent_kind)?;
-        self.row_session(row)
-    }
-
     /// The session `row` runs, as a chip or a thread's tab keeps it: its
     /// pane, its identity, its agent and where its thread is read.
     pub(super) fn desk_named_session(
@@ -84,7 +77,7 @@ impl Runtime {
     ) -> Option<NamedSession> {
         Some(NamedSession {
             pane_id: row.pane_id.clone(),
-            session: self.read_session(row)?,
+            session: self.row_session(row)?,
             agent_kind: row.agent_kind.clone(),
             thread: self
                 .delivery_observations
@@ -116,7 +109,7 @@ impl Runtime {
     ) -> HashMap<SessionIdentity, &crate::model::SidebarAgentSnapshot> {
         let mut running = HashMap::new();
         for row in self.agent_rows() {
-            if let Some(session) = self.read_session(row) {
+            if let Some(session) = self.row_session(row) {
                 running.entry(session).or_insert(row);
             }
         }

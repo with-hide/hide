@@ -240,19 +240,12 @@ pub(super) fn session_agent(kind: &str) -> Option<&'static str> {
     hide_session::Agent::from_kind(kind).map(|agent| agent.as_str())
 }
 
-/// The agent a session of `kind` is kept under: its reader's, as
-/// [`session_agent`] names it, else its adapter's engine kind, so a session of
-/// an agent Hide reads no records of has one key too; none for a kind no
-/// adapter knows.
-pub(super) fn saved_agent(kind: &str) -> Option<&'static str> {
-    session_agent(kind).or_else(|| hide_agent_adapter::adapter(kind).map(|row| row.engine_kind))
-}
-
-/// The session a row of `kind` on `device` runs, as the ledger names it.
+/// The session a row of `kind` on `device` runs, as the ledger names it; none
+/// for an agent whose records Hide does not read.
 pub(super) fn session_of(device: &str, kind: &str, session_id: &str) -> Option<SessionIdentity> {
     Some(SessionIdentity {
         device_id: device.to_owned(),
-        agent: saved_agent(kind)?.to_owned(),
+        agent: session_agent(kind)?.to_owned(),
         session_id: session_id.to_owned(),
     })
 }
@@ -261,7 +254,7 @@ impl Runtime {
     /// The session `row` runs, as the ledger names it: its machine (read from
     /// its pane id by the one address owner, as a row's is stamped), its agent
     /// and its session id; none for a row that reported no session or an
-    /// agent no adapter knows.
+    /// agent whose records Hide does not read.
     pub(super) fn row_session(
         &self,
         row: &crate::model::SidebarAgentSnapshot,
