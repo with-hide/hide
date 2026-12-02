@@ -568,13 +568,27 @@ fn spawn_detail(
 
 /// The Views the agent in the pane `key` names has open, asked of the core on
 /// a blocking thread: its owner thread answers, and no worker of the runtime
-/// waits for it. A key that names a pane under another device than the pane's
-/// own is no pane the phone was shown, so it reads nothing of it.
+/// waits for it. Every look path reads the phone's pane id here first, so the
+/// id has one spelling past this point: this machine's pane by the engine's
+/// id, a device's by its device address, as the phone list spells them. A
+/// `remote:<this node>` address names no device's pane (no device is
+/// registered under the node's own id, `PaneAddress::named`), and a guest's
+/// or another core's pane is none the phone was shown, so each reads nothing;
+/// the catalog, the agent row, the tool gate and the registrations the core
+/// asks then all see the id as it was listed. A key that names a pane under
+/// another device than the pane's own reads nothing either.
 async fn agent_looks(
     mobile: &Arc<Mobile>,
     key: &AgentKey,
 ) -> Result<Option<hide_core::LookViews>, String> {
-    let device = hide_core::address::pane_device(&key.pane_id).unwrap_or(mobile.node().as_str());
+    let node = mobile.node();
+    let device = match hide_core::address::PaneAddress::parse(&key.pane_id) {
+        Ok(hide_core::address::PaneAddress::Node(_)) => node.as_str(),
+        Ok(hide_core::address::PaneAddress::Device { device, .. }) if device != node.as_str() => {
+            device
+        }
+        _ => return Ok(None),
+    };
     if key.device_id != device {
         return Ok(None);
     }

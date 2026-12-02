@@ -474,6 +474,9 @@ impl Runtime {
     /// Workspace's, and for one that closed under a View still open
     /// (`look_scope_of_pane`). `None` when the phone may read none of them:
     /// no session is known for the pane, or a tool keeps its agent.
+    /// `pane_id` is spelled as the phone list spells it, which hided's
+    /// `agent_looks` holds to before it asks, so every check here compares
+    /// one id.
     pub fn phone_looks(&self, pane_id: &str) -> Result<Option<crate::model::LookViews>, String> {
         let Some(scope) = self.look_scope_of_pane(pane_id)? else {
             return Ok(None);

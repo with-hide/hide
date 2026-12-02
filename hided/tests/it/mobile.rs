@@ -1474,6 +1474,23 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
         }
     };
     assert_eq!(refused["state"], "refused", "{refused}");
+    // This machine's pane spelled as a device's names no pane (no device is
+    // registered under the node's own id), so the read is refused before the
+    // core's catalog, agent row, tool gate or registrations are asked.
+    let mut alias = pane(json!({"type": "look_open", "request_id": "read-4", "view_id": "d2"}));
+    alias["pane_id"] = json!(hide_core::address::scoped_id(
+        &node,
+        hide_core::address::Kind::Pane,
+        "w1:p7"
+    ));
+    send_phone(&mut socket, alias).await;
+    let refused = loop {
+        let frame = next_frame(&mut socket).await.expect("an answer");
+        if frame["request_id"] == "read-4" {
+            break frame;
+        }
+    };
+    assert_eq!(refused["state"], "refused", "{refused}");
     running.stop();
 }
 
