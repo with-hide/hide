@@ -91,8 +91,9 @@ Each release candidate replaces its number's bundle with its own build, so the b
 Deployment retains older numbered directories and lists the available numbers in `protocols.json`.
 Only main's release-candidate CI deploys that site, before preparing the desktop release; a failed phone upload or production check stops the candidate and therefore the private publisher.
 [BUILD.md](../../BUILD.md#the-hosted-phone-release) owns retention, deployment secrets, CSP and the production check.
-The root reads only the relay's `phone_protocol` metadata and opens that exact supported bundle, never a closest or newest fallback.
-A paired device that is offline can open its saved protocol bundle and let the shared connection retry; a changed version returns through the loader.
+The root opens a saved device's bundle at the protocol saved with it when that is the root's own number, which a bundle from this build on writes from each `hello` (the join let it in only at its own number), so opening a known device costs the bundle's one relay connection; it asks the relay's `phone_protocol` first for a pairing and for any other saved number, since an older retained bundle neither rewrote the saved number nor hands a changed one back, and opens that exact supported bundle, never a closest or newest fallback.
+A paired device that is offline opens its saved protocol bundle and lets the shared connection retry.
+A changed version returns through the loader: a bundle whose join names another number hands it back in the root's address (`protocol`, `JOINED_PROTOCOL_KEY` in `hosts.ts`), and the root opens that bundle or its update screen without asking again or reading the stale saved number, then drops the key so the address stays the device's; a changed device reopens once and never in a loop.
 An unsupported number stays on the update screen with the phone and device protocol versions.
 
 `hosts.ts` owns one bounded browser storage record: at most sixteen paired devices, each with its room, plain-text display name, QR-authenticated Noise public key, credential, last protocol and last successful contact.

@@ -9,6 +9,8 @@ In the iOS app, a rightward swipe from the left edge uses the visible back contr
 An open sheet prevents a swipe from pressing a back control behind it; swipes starting inside the page keep their horizontal scrolling or panning.
 A notification cold start keeps the launch background until its agent can open, without showing the computer or agent list on the way.
 An offline, refused or unavailable connection still shows its existing recovery actions.
+Opening a computer the phone already keeps goes straight to its own app on one connection; only a computer that moved to another phone protocol reopens once at that one.
+Coming back to the app after 45 seconds or more away reconnects at once over the relay, instead of first waiting for an answer on a connection the computer may already have let go; after a shorter time away, on a direct connection, or with a computer from before this, the phone asks the open connection and keeps it if it answers.
 The browser phone app keeps its existing navigation.
 
 A reply or quick key sent while its pane is being forked waits for that fork under the same 64 KiB and 30-second holder bounds as desktop input.
@@ -73,7 +75,7 @@ The desktop does not follow a phone start: the visible tab and the keyboard stay
 Pressing 시작 again for the same text and choice after a lost answer sends the same request id, and hided starts one agent for it.
 While hided is out of reach the sheet shows the unreachable line and keeps what was written; a refused start shows its reason inside the sheet and keeps the text, which is cleared only by a start that went.
 When hided is out of reach the last list stays dimmed under "연결 안 됨 · Mac의 Hide가 꺼져 있거나 폰의 Tailscale이 꺼져 있어요. 다시 시도 중", the app retries on its own, and it shows the same line when opened without a network.
-A Mac that went to sleep shows it too: the phone asks hided when it has heard nothing for 20 seconds and shows the line 10 seconds after an unanswered ask, and on returning to the phone it asks at once, so the connected state never outlasts a hided that has stopped answering by more than 30 seconds.
+A Mac that went to sleep shows it too: the phone asks hided when it has heard nothing for 20 seconds and shows the line 10 seconds after an unanswered ask, and on returning to the phone it asks at once, or over the relay connects anew at once when hided has already let the connection go, so the connected state never outlasts a hided that has stopped answering by more than 30 seconds.
 A row opens its detail, whose head follows the desktop pane header: back, the status mark and the agent's logo, the title with the chips of what the agent belongs to at its right, and `project · branch` under it with the tabs at that line's right, so the head stays two lines tall.
 The tabs are 대화 | 터미널 | 볼 것 (each tab only when it has something to show; 볼 것 is described below), drawn a control tall and pressed a touch target tall; `project · branch` gives up its width to them first. Under the head a state strip draws the state's word in its colour, the row's line and how long ago the state changed, from what the Mac already sends.
 The strip is led by the parent's children chip, where the desktop pane header's turn row leads with it; pressing it opens the agent's children, then its subagents, in a sheet from the bottom, the same rows the list hangs under the parent, and a child's row there opens that child's detail; with nothing the phone can open the chip is drawn but does not press.

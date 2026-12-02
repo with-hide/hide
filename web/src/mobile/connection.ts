@@ -54,7 +54,7 @@ import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFil
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
-import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, validMachine, type PairedHost } from "./hosts";
+import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validMachine, type PairedHost } from "./hosts";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
 
 let relayHost: PairedHost | null = null;
@@ -136,7 +136,15 @@ function failPendingSleep(): void {
  * comes back to the foreground. One timer, re-armed for what is left of the
  * wait, so a frame costs one timestamp and no timer.
  */
-type Watch = { ws: PhoneSocket; ready: boolean; heardAt: number; askedAt: number | null; timer: number | null };
+type Watch = {
+  ws: PhoneSocket; ready: boolean; heardAt: number; askedAt: number | null; timer: number | null;
+  /** When this phone last sent hided anything on the socket. */
+  sentAt: number;
+  /** When it last sent something hided is known to have heard: a send that a frame from hided came after, which a dead link never brings. */
+  reachedAt: number;
+  /** How long hided keeps a connection it hears nothing from, as its hello says (`silent_limit_ms`); null from a computer that does not. */
+  silentLimit: number | null;
+};
 let watch: Watch | null = null;
 let pingCounter = 0;
 
@@ -151,7 +159,8 @@ function armWatch(w: Watch, ms: number): void {
 
 function startWatch(ws: PhoneSocket): void {
   stopWatch();
-  const w: Watch = { ws, ready: false, heardAt: Date.now(), askedAt: null, timer: null };
+  const now = Date.now();
+  const w: Watch = { ws, ready: false, heardAt: now, askedAt: null, timer: null, sentAt: now, reachedAt: now, silentLimit: null };
   watch = w;
   armWatch(w, OPEN_MS);
 }
@@ -166,6 +175,7 @@ function askHided(w: Watch): void {
   w.askedAt = Date.now();
   try {
     w.ws.send(JSON.stringify({ type: "ping", id: pingCounter } satisfies PhoneMessage));
+    w.sentAt = w.askedAt;
   } catch {
     lose(w.ws);
     return;
@@ -191,9 +201,35 @@ function checkWatch(w: Watch): void {
   }
   const limit = w.ready ? IDLE_MS : OPEN_MS;
   const quiet = now - w.heardAt;
-  if (quiet < limit) armWatch(w, limit - quiet);
+  // Over the relay hided hears only this phone's frames, so a phone that only listens (a busy list it never presses) sends one well
+  // inside hided's limit too; a computer without a limit (older, or a direct socket whose browser answers hided's ping) needs none.
+  const unsent = w.ready && w.silentLimit !== null ? sendEvery(w.silentLimit) - (now - w.sentAt) : Infinity;
+  const left = Math.min(limit - quiet, unsent);
+  if (left > 0) armWatch(w, left);
+  else if (dropped(w, now)) replace(w);
   else if (w.ready) askHided(w);
   else lose(w.ws);
+}
+
+/**
+ * Whether hided has let this socket go by its own rule: it ends a relay connection it heard nothing from for `silentLimit`, and the
+ * last thing this phone knows reached it is older than that. A send still unanswered does not count, so a ping into a dead link never
+ * makes the socket look heard. Without a limit (an older computer, a direct socket) only an unanswered ping tells.
+ */
+function dropped(w: Watch, now: number): boolean {
+  return w.ready && w.silentLimit !== null && now - w.reachedAt >= w.silentLimit;
+}
+
+/** How long a phone that only listens goes without sending: at most its own idle wait, and half of hided's limit, so one ask that
+ * is late or lost still leaves a second inside it. */
+function sendEvery(silentLimit: number): number {
+  return Math.min(IDLE_MS, silentLimit / 2);
+}
+
+/** Replaces a socket hided has dropped at once: asking it would only wait out the ping's answer and the retry's delay. */
+function replace(w: Watch): void {
+  lose(w.ws);
+  retryNow();
 }
 
 /** Gives up a socket hided no longer answers, without waiting for the browser to close it. */
@@ -208,11 +244,17 @@ function lose(ws: PhoneSocket): void {
   settleLoss(ws, false);
 }
 
-/** The phone came back (foreground, network): check at once instead of trusting the last state. */
+/**
+ * The phone came back (foreground, network): check at once instead of trusting the last state. A socket hided has dropped
+ * (`dropped`) is replaced now, since a page that was suspended cannot tell it from a live one by waiting; any other is asked, so a
+ * live slow socket stays.
+ */
 function wake(): void {
   if (stopped) return;
   if (!watch) {
     retryNow();
+  } else if (dropped(watch, Date.now())) {
+    replace(watch);
   } else if (watch.ready) {
     askHided(watch);
   } else {
@@ -227,7 +269,7 @@ function socketUrl(): string {
 
 export function send(message: PhoneMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
-  try { socket.send(JSON.stringify(message)); return true; }
+  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); return true; }
   catch { if (socket) lose(socket); return false; }
 }
 bindUploads(send);
@@ -261,13 +303,15 @@ function connect(): void {
   const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
   let refused = false;
   const host = relayHost;
-  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, () => {
+  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, (joined) => {
     if (socket !== ws) return;
-    // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open.
+    // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open. The join's answer goes
+    // with it, so the start page opens that bundle (or its update screen) at once instead of this one again from the stale saved one.
     stop();
     const query = new URLSearchParams(window.location.search);
     query.delete("connect");
     query.set("host", host.room);
+    query.set(JOINED_PROTOCOL_KEY, String(joined));
     window.location.replace(`/?${query}`);
   }, (reason) => {
     if (socket !== ws) return;
@@ -278,9 +322,17 @@ function connect(): void {
   }) : new WebSocket(socketUrl());
   socket = ws;
   startWatch(ws);
-  ws.onopen = () => ws.send(JSON.stringify(first));
+  ws.onopen = () => {
+    ws.send(JSON.stringify(first));
+    // hided counts a connection's silence from its first frame, which its hello answers.
+    if (watch?.ws === ws) watch.sentAt = Date.now();
+  };
   ws.onmessage = (event) => {
-    if (watch) watch.heardAt = Date.now();
+    if (watch) {
+      watch.heardAt = Date.now();
+      // A frame from hided after a send means the link carried it.
+      watch.reachedAt = watch.sentAt;
+    }
     let frame: ServerFrame;
     try {
       frame = JSON.parse(String(event.data)) as ServerFrame;
@@ -302,11 +354,15 @@ function connect(): void {
     if (frame.type === "hello") {
       attempt = 0;
       if (relayHost) {
-        relayHost = { ...relayHost, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
+        // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
+        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
         patch({ relayError: usePhone.getState().relayError === "loadError" ? "loadError" : null });
         storeCredential(credential);
       }
-      if (watch) watch.ready = true;
+      if (watch) {
+        watch.ready = true;
+        watch.silentLimit = typeof frame.silent_limit_ms === "number" && frame.silent_limit_ms > 0 ? frame.silent_limit_ms : null;
+      }
       applyFrame(frame);
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.
       if (frame.attachments === true) uploadsConnected();
