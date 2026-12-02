@@ -2499,7 +2499,7 @@ async fn scoped_client_loop(
                             admit_command(&cap, &command)?;
                             // Desk's file open waits in the core for a window
                             // showing Desk, so it needs none now.
-                            let desk = cap.pane_id == hide_core::workspace_control::DESK_CALLER;
+                            let desk = cap.is_desk();
                             let seen = screens.now();
                             if command.needs_renderer() && !desk && !seen.screen() {
                                 return Err(("renderer_unavailable".to_owned(), NO_SCREEN));
@@ -6844,6 +6844,7 @@ mod tests {
             crate::pane_auth::Registry::new(directory.path(), Default::default()).unwrap();
         let path = registry
             .issue_desk(
+                1,
                 "0123456789abcdef0123456789abcdef",
                 1,
                 hide_core::desk::desk_context("local"),

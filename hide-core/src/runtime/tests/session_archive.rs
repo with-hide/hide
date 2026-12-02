@@ -263,7 +263,7 @@ fn desk_archive(runtime: &mut Runtime) -> Result<serde_json::Value, String> {
     runtime
         .agent_archive_command(
             crate::node::TEST_NODE,
-            crate::workspace_control::DESK_CALLER,
+            &crate::runtime::desk::test_desk_caller(),
             &context,
             "agent-1",
             None,

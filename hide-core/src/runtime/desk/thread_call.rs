@@ -544,7 +544,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::tests::{event, opened, sent};
-    use super::super::worker::{Order, Report, TurnOutcome};
+    use super::super::seat::{EndCause, SeatOrder, SeatReport, TurnOutcome};
+    use super::super::worker::{Order, Report};
     use crate::desk::thread_store::{self, ThreadStore};
     use crate::desk::{AdapterId, DeskStore};
     use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
@@ -566,6 +567,9 @@ mod tests {
             &layout::desk_store_backup(&state),
             &mut stored,
         );
+        // One seat, so a thread waits in the seat line behind another; the
+        // seats' own tests run several (`desk/seats.rs`, `tests::seats`).
+        stored.settings.threads_cap = 1;
         crate::runtime::desk_transition_restore(&dir, &mut restored);
         runtime.install_desk_store(desk, stored, ThreadStore::new(dir), restored);
         // A later start reads the choice the first one kept.
@@ -603,11 +607,11 @@ mod tests {
         let send = sent(&received);
         assert_eq!((send.thread, send.text.as_str()), (1, "첫 글\n둘째 줄"));
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: "답이에요".into(),
         });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
         });
@@ -664,7 +668,7 @@ mod tests {
         call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
         let send = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Failed(Some("quota".into())),
         });
@@ -764,7 +768,7 @@ mod tests {
         assert!(
             !received
                 .try_iter()
-                .any(|order| matches!(order, Order::Send(_))),
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
             "a message went"
         );
     }
@@ -794,7 +798,7 @@ mod tests {
             Err("desk_queued_full".into())
         );
         assert!(event(&mut runtime, "desk_stop", json!({"thread": 1})));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Cancelled,
         });
@@ -812,14 +816,14 @@ mod tests {
         assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 1})));
         no_send(&received);
         assert_eq!(page(&mut runtime, 1)["row"]["state"], "waiting");
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: b.tag,
             outcome: TurnOutcome::Done,
         });
         let now = sent(&received);
         assert_eq!((now.thread, now.text.as_str()), (1, "now"));
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: now.tag,
             outcome: TurnOutcome::Done,
         });
@@ -845,14 +849,14 @@ mod tests {
             json!({"thread": 1, "id": second})
         ));
         no_send(&received);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: again.tag,
             outcome: TurnOutcome::Done,
         });
         let one = sent(&received);
         assert_eq!((one.thread, one.text.as_str()), (1, "a1"));
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: one.tag,
             outcome: TurnOutcome::Done,
         });
@@ -997,11 +1001,11 @@ mod tests {
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
         let a = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: a.tag,
             text: "A와 B 중 어느 쪽?".into(),
         });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Done,
         });
@@ -1049,10 +1053,11 @@ mod tests {
     fn a_thread_that_takes_the_seat_starts_new_and_a_late_end_of_the_last_stops_nothing() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
+        runtime.desk.stored.settings.threads_cap = 1;
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
         let a = sent(&received);
-        opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::TurnEnded {
+        let first = opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Done,
         });
@@ -1063,14 +1068,14 @@ mod tests {
         let told: Vec<u64> = b.recent.threads.iter().map(|told| told.number).collect();
         assert_eq!(told, vec![1], "a new session is told of the others");
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Ended {
-            thread: 1,
-            unexpected: true,
+        runtime.test_seat_report(SeatReport::Ended {
+            grant: first,
+            cause: EndCause::Crashed,
             detail: Some("exit 1".into()),
             turn: None,
         });
         assert_eq!(page(&mut runtime, 2)["row"]["state"], "thinking");
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: b.tag,
             outcome: TurnOutcome::Done,
         });
@@ -1123,7 +1128,7 @@ mod tests {
             json!([file])
         );
 
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: runs.tag,
             outcome: TurnOutcome::Failed(None),
         });

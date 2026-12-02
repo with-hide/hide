@@ -27,7 +27,7 @@ use hide_node_link::protocol::Call;
 use hide_session::thread::{ThreadCursor, ThreadPage, ThreadRead, ThreadRequest};
 use serde_json::{Value, json};
 
-use super::worker::Order;
+use super::seat::SeatOrder;
 use crate::node_access::NodeLink;
 
 /// How long one page of a read may take; a read takes at most
@@ -185,15 +185,15 @@ struct Ask {
 /// The thread that reads one Desk session's record. Dropping it closes its
 /// channel, and the thread ends after the read under way and one ask that
 /// waited behind it, each at most [`MAX_PAGES`] pages of [`READ_TIMEOUT`]
-/// (160 s together); the worker never waits for it.
+/// (160 s together); the seat's runner never waits for it.
 pub(super) struct Follow {
     asks: Sender<Ask>,
 }
 
 impl Follow {
-    /// Starts the thread over `record`; what it finds goes to the worker as
-    /// [`Order::Background`].
-    pub(super) fn start(record: Record, orders: Sender<Order>) -> std::io::Result<Self> {
+    /// Starts the thread over `record`; what it finds goes to the seat's
+    /// runner as [`SeatOrder::Background`].
+    pub(super) fn start(record: Record, orders: Sender<SeatOrder>) -> std::io::Result<Self> {
         let (asks, received) = mpsc::channel();
         std::thread::Builder::new()
             .name("hide-core-desk-record".into())
@@ -213,7 +213,7 @@ impl Follow {
 
 /// Reads the record on each ask. Asks that waited behind a slow read are
 /// taken as one read, since one read takes everything written until then.
-fn follow(mut record: Record, asks: &Receiver<Ask>, orders: &Sender<Order>) {
+fn follow(mut record: Record, asks: &Receiver<Ask>, orders: &Sender<SeatOrder>) {
     while let Ok(mut ask) = asks.recv() {
         record.turn(ask.tag, ask.since_ms);
         while let Ok(next) = asks.try_recv() {
@@ -221,7 +221,7 @@ fn follow(mut record: Record, asks: &Receiver<Ask>, orders: &Sender<Order>) {
             ask = next;
         }
         for mark in record.read(ask.node.as_ref()) {
-            let sent = orders.send(Order::Background {
+            let sent = orders.send(SeatOrder::Background {
                 tag: mark.tag,
                 line: mark.line,
             });

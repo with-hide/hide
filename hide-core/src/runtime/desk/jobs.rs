@@ -26,9 +26,12 @@ impl Runtime {
     /// A spawn with words for the agent's own CLI is refused
     /// `desk_spawn_args`: they can lift the agent's permissions, and Codex's
     /// rules free a `hide agent spawn` by its start without seeing them.
+    /// `thread` is the thread in the caller's seat, read once for the
+    /// command (`Runtime::desk_caller_thread`).
     pub(in crate::runtime) fn desk_spawn_admission(
         &mut self,
         actor: &Actor,
+        thread: Option<u64>,
         command: &Command,
     ) -> Result<Option<Value>, String> {
         if *actor != self.desk_actor() {
@@ -52,7 +55,6 @@ impl Runtime {
         if !args.is_empty() {
             return Err("desk_spawn_args".into());
         }
-        let thread = self.desk_caller_thread(None);
         if let Some(position) = self.desk_queue_position(intent) {
             return Ok(Some(queued_answer(intent, position)));
         }
@@ -193,16 +195,16 @@ impl Runtime {
     pub(in crate::runtime) fn desk_after(
         &self,
         actor: &Actor,
+        thread: Option<u64>,
         command: &Command,
         target: Option<&crate::runtime::delivery::Observation>,
     ) -> Option<crate::delivery::worker::After> {
         if *actor != self.desk_actor() {
             return None;
         }
-        let handle = self.desk.handle.clone()?;
         // The line goes to the thread that asked, read before the command
         // runs, never at its answer.
-        let thread = self.desk_caller_thread(None);
+        let handle = self.desk.handle.clone()?;
         let line = match command {
             Command::Agents {
                 command: spawn @ AgentCommand::Spawn { parent: None, .. },
@@ -2194,7 +2196,7 @@ impl Runtime {
     /// A start of Desk's that answered `code`, as its spawn's answer comes
     /// back to Desk.
     pub(in crate::runtime) fn fail_test_desk_start(&mut self, spawn: AgentCommand, code: &str) {
-        let asked = self.desk_caller_thread(None);
+        let asked = self.test_seated_thread();
         self.desk_spawn_answered(spawn, asked, &mut Err(code.into()));
     }
 }
@@ -2276,6 +2278,7 @@ mod tests {
         runtime
             .desk_spawn_admission(
                 &actor,
+                runtime.test_seated_thread(),
                 &Command::Agents {
                     command: spawn_command(branch, None),
                 },
@@ -2361,10 +2364,12 @@ mod tests {
     fn a_spawn_the_desk_process_asks_for_reaches_desk_s_queue() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), 2, &["a", "b"]);
-        runtime.desk.test_seat_mut().host.open = true;
+        let seat = runtime.desk.test_seat_mut();
+        seat.host.open = true;
+        seat.grant = Some(super::super::TEST_DESK_GRANT);
         let prepared = runtime.prepare_delivery(
             NODE,
-            crate::workspace_control::DESK_CALLER,
+            &super::super::test_desk_caller(),
             &crate::desk::desk_context(NODE),
             None,
             Command::Agents {
@@ -2386,7 +2391,11 @@ mod tests {
         if let AgentCommand::Spawn { parent, .. } = &mut spawn {
             *parent = Some("here".into());
         }
-        let answer = runtime.desk_spawn_admission(&actor, &Command::Agents { command: spawn });
+        let answer = runtime.desk_spawn_admission(
+            &actor,
+            runtime.test_seated_thread(),
+            &Command::Agents { command: spawn },
+        );
         assert_eq!(answer, Err("invalid_request".into()));
         assert!(runtime.desk.stored.queue.is_empty());
     }
@@ -2400,7 +2409,11 @@ mod tests {
         if let AgentCommand::Spawn { args, .. } = &mut spawn {
             *args = vec!["--dangerously-bypass-approvals-and-sandbox".into()];
         }
-        let answer = runtime.desk_spawn_admission(&actor, &Command::Agents { command: spawn });
+        let answer = runtime.desk_spawn_admission(
+            &actor,
+            runtime.test_seated_thread(),
+            &Command::Agents { command: spawn },
+        );
         assert_eq!(answer, Err("desk_spawn_args".into()));
         assert!(runtime.desk.stored.queue.is_empty());
     }
@@ -2515,7 +2528,7 @@ mod tests {
         let mut answer = Err(SPAWN_BUSY.into());
         runtime.desk_spawn_answered(
             spawn_command("b", None),
-            runtime.desk_caller_thread(None),
+            runtime.test_seated_thread(),
             &mut answer,
         );
         let answer = answer.expect("a busy spawn the queue took reads as queued");
@@ -2588,12 +2601,12 @@ mod tests {
         let mut runtime = desk(root.path(), 2, &["a"]);
         runtime.desk_spawn_answered(
             spawn_command("b", Some("mini")),
-            runtime.desk_caller_thread(None),
+            runtime.test_seated_thread(),
             &mut Err("machine_unavailable".into()),
         );
         runtime.desk_spawn_answered(
             spawn_command("c", None),
-            runtime.desk_caller_thread(None),
+            runtime.test_seated_thread(),
             &mut Err("spawn_refused".into()),
         );
         let b = card(&runtime, "b");
@@ -3103,7 +3116,7 @@ mod tests {
     /// words, so the screen draws it there and not above the turn.
     #[test]
     fn a_turn_s_reply_keeps_where_each_session_it_started_came() {
-        use super::super::{DeskEvent, Order, Report, TurnOutcome};
+        use super::super::{DeskEvent, Order, SeatOrder, SeatReport, TurnOutcome};
         use crate::model::DeskTurnLine;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::super::tests::runtime(root.path());
@@ -3115,7 +3128,7 @@ mod tests {
         }
         let tag = std::iter::from_fn(|| received.try_recv().ok())
             .find_map(|order| match order {
-                Order::Send(send) => Some(send.tag),
+                Order::Seat(_, SeatOrder::Send(send)) => Some(send.tag),
                 _ => None,
             })
             .expect("a Send order");
@@ -3124,25 +3137,25 @@ mod tests {
                 "rawInput": {"command": "hide agent spawn --intent a"}}),
             1,
         );
-        runtime.desk_report(Report::Call {
+        runtime.test_seat_report(SeatReport::Call {
             tag,
             call: call.clone(),
         });
         runtime.desk_spawn_answered(
             spawn_command("a", None),
-            runtime.desk_caller_thread(None),
+            runtime.test_seated_thread(),
             &mut Ok(json!({"id": "agent-1"})),
         );
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag,
             text: "one started".into(),
         });
         runtime.desk_spawn_answered(
             spawn_command("b", None),
-            runtime.desk_caller_thread(None),
+            runtime.test_seated_thread(),
             &mut Err("parent_unavailable".into()),
         );
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
         });

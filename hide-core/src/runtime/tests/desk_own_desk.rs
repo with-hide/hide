@@ -1,7 +1,7 @@
 use super::workspace_view::{second_checkout, with_new_views};
 use super::*;
 use crate::model::{ViewDisplaySnapshot, ViewNodeSnapshot};
-use crate::workspace_control::{Action, ActionPreparation, ActionResult, DESK_CALLER, Refusal};
+use crate::workspace_control::{Action, ActionPreparation, ActionResult, Refusal};
 
 // PRD desk-own-desk: Desk's own desk is the View areas a Workspace's Agent
 // tab keeps, kept by the core in Desk's store. A file there is its own
@@ -420,7 +420,7 @@ fn desk_action(runtime: &mut Runtime, id: &str, action: Action) -> Result<Action
     let expected = desk_context();
     let material = match runtime.workspace_control_prepare_action(
         crate::node::TEST_NODE,
-        DESK_CALLER,
+        &crate::runtime::desk::test_desk_caller(),
         &expected,
         id,
         &action,
@@ -431,7 +431,7 @@ fn desk_action(runtime: &mut Runtime, id: &str, action: Action) -> Result<Action
     };
     runtime.workspace_control_action(
         crate::node::TEST_NODE,
-        DESK_CALLER,
+        &crate::runtime::desk::test_desk_caller(),
         &expected,
         id,
         action,

@@ -23,10 +23,12 @@ pub use hide_desk::AdapterId;
 /// where it runs from. Every call may touch the disk, so the core makes them
 /// on Desk's worker, never under the runtime lock.
 pub trait DeskPlatform: Send + Sync {
-    /// Issues a capability for a Desk process about to start; its reference
-    /// file is what the process's `hide` presents. It is refused until
+    /// Issues a capability for a seat's process about to start under
+    /// `grant`, acting as `hide:desk:<grant>`
+    /// ([`crate::workspace_control::desk_caller_id`]); its reference file is
+    /// what the process's `hide` presents. It is refused until
     /// [`DeskPlatform::bind`] names the process.
-    fn issue(&self) -> Result<DeskCredential, String>;
+    fn issue(&self, grant: u64) -> Result<DeskCredential, String>;
     /// Binds the capability to the process that started, so it is valid
     /// while that process runs and never for another.
     fn bind(&self, credential: &DeskCredential, pid: u32, started: u64) -> Result<(), String>;

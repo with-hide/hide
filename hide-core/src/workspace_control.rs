@@ -26,9 +26,10 @@ pub enum Query {
 /// A desktop window's browser gateway, acting for a CDP client on a page in
 /// that checkout, is `gateway:<key>:<canonical path>`, its key one per window.
 /// The engine pane ids are `w..:p..` and remote ones `remote:<device>:pane:<id>`, so
-/// neither prefix can collide with a pane. The Desk process (PRD Desk 1차)
-/// is [`DESK_CALLER`]: it has no pane and no checkout, and acts as Hide's own
-/// `hide:desk` identity in delivery commands alone. An external tool (PRD
+/// neither prefix can collide with a pane. A process of a Hide Bot seat
+/// (ADR 0066) is `hide:desk:<grant>` ([`desk_caller_id`]), its grant one per
+/// process start: it has no pane and no checkout, and acts as Hide's own
+/// `hide:desk` identity in delivery commands alone, while its seat holds it. An external tool (PRD
 /// hide-external-control) is `access:<connection id>`, with `:<canonical
 /// path>` when the folder it ran the command in is a path: it acts as its
 /// connection's code-owned identity in delivery commands, and its Workspace
@@ -36,7 +37,9 @@ pub enum Query {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Caller<'a> {
     Pane(&'a str),
-    Desk,
+    Desk {
+        grant: u64,
+    },
     Checkout {
         key: &'a str,
         path: &'a str,
@@ -52,13 +55,26 @@ const CHECKOUT_CALLER_PREFIX: &str = "checkout:";
 const GATEWAY_CALLER_PREFIX: &str = "gateway:";
 const ACCESS_CALLER_PREFIX: &str = "access:";
 
-/// The caller id hided records for the Desk process's capability.
+/// Hide Bot's own place: the workspace and checkout of its context
+/// (`desk::desk_context`) and the key of its desk, which no pane, checkout
+/// or caller id is.
 pub const DESK_CALLER: &str = "hide:desk";
+const DESK_CALLER_PREFIX: &str = "hide:desk:";
+
+/// The caller id hided records for the capability of the Hide Bot process
+/// that started under `grant`.
+pub fn desk_caller_id(grant: u64) -> String {
+    format!("{DESK_CALLER_PREFIX}{grant}")
+}
 
 impl<'a> Caller<'a> {
     pub fn parse(id: &'a str) -> Self {
-        if id == DESK_CALLER {
-            return Caller::Desk;
+        if let Some(grant) = id
+            .strip_prefix(DESK_CALLER_PREFIX)
+            .filter(|grant| !grant.is_empty() && grant.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|grant| grant.parse().ok())
+        {
+            return Caller::Desk { grant };
         }
         if let Some(rest) = id.strip_prefix(ACCESS_CALLER_PREFIX) {
             let (connection, path) = match rest.split_once(':') {

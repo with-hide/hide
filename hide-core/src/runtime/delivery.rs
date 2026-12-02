@@ -1772,11 +1772,11 @@ impl Runtime {
         // Only Hide's pane attestation names the agent a command acts as; a
         // checkout-bound caller has no pane, and a hint cannot lend it one.
         // The Desk process acts as Hide's own `hide:desk` while it runs.
-        let (context, actor) = if Caller::parse(caller) == Caller::Desk {
+        let (context, actor) = if let Caller::Desk { grant } = Caller::parse(caller) {
             if hint.is_some() {
                 return Err("caller_identity_conflict".into());
             }
-            self.desk_authority(device)?
+            self.desk_authority(device, grant)?
         } else if let Caller::Access { connection, .. } = Caller::parse(caller) {
             // An external tool acts as its connection's own identity, as
             // Desk does (D-10): never a pane's, so no hint names it. Its
@@ -2251,8 +2251,12 @@ impl Runtime {
             }
             _ => {}
         }
+        // The Hide Bot thread a seat's command acts for, read once: the
+        // spawn and the letter it hands are that thread's whatever the seat
+        // takes next (D-06, B29).
+        let desk_thread = self.desk_caller_thread(caller);
         // A spawn of Desk's past its places waits in Desk's queue (B21).
-        let queued = self.desk_spawn_admission(&actor, &command)?;
+        let queued = self.desk_spawn_admission(&actor, desk_thread, &command)?;
         // `parent` names the sender's own parent, which a child is never told
         // by id, so its report reaches whoever answers for it; it is read
         // before the retry check, so a retry compares the same recipient. A
@@ -2387,7 +2391,7 @@ impl Runtime {
         let after = if queued.is_some() {
             self.desk_queued_after()
         } else if !repeated {
-            self.desk_after(&actor, &command, target.as_ref())
+            self.desk_after(&actor, desk_thread, &command, target.as_ref())
         } else {
             None
         };
@@ -2809,6 +2813,14 @@ impl Runtime {
         if actor.core_address().is_some() {
             return crate::engine::tokens::session_digest(caller) == actor.session
                 && self.core_actor_current(actor);
+        }
+        // A seat's process acts as Hide Bot while its seat holds it, so a
+        // command checked again after its seat closed or moved on is refused
+        // (D-06); the core's own start of a spawn Hide Bot's queue held acts
+        // as `hide:desk` itself.
+        if let Caller::Desk { grant } = Caller::parse(caller) {
+            return *actor == Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str())
+                && self.desk_grant_live(grant);
         }
         caller == actor.pane_id
             && (*actor == Actor::hide(crate::delivery::HIDE_MEMORY_ROLE, self.node.as_str())

@@ -78,8 +78,10 @@ impl Runtime {
         acting: Option<&str>,
     ) -> Result<(serde_json::Value, bool), String> {
         let actor = self.registered_agent_for(device, caller, expected, id, acting, true)?;
-        let confirmed = crate::workspace_control::Caller::parse(caller)
-            == crate::workspace_control::Caller::Desk;
+        let confirmed = matches!(
+            crate::workspace_control::Caller::parse(caller),
+            crate::workspace_control::Caller::Desk { .. }
+        );
         self.archive_registered(id, &actor, confirmed)
             .map(|answer| (answer, true))
     }

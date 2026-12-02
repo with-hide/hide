@@ -2809,7 +2809,7 @@ impl Runtime {
         // conduct (mission-87), and leads none: a Conductor it starts does
         // (PRD hide-external-control D-12).
         let tool = match Caller::parse(caller) {
-            broad @ (Caller::Access { .. } | Caller::Desk) => {
+            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
                 Some(self.broad_authority(device, broad, crate::access::mission_need(&command))?)
             }
             _ => None,
