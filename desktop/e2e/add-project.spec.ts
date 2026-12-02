@@ -57,14 +57,14 @@ test("Add a project picks a folder with the native picker, and a cancel or a ref
     const browse = page.locator("[data-add-project-browse]");
     const alert = dialog.locator("[data-registration-reason]");
 
-    // The Add project row under Overview opens the dialog on this Mac, Browse folder holding the keyboard
-    // (PRD first-run-onboarding B51); it is the window's one Add project, none beside Search or on Home's title (B52).
+    // The + on the projects head opens the dialog on this Mac, Browse folder holding the keyboard (operator decision
+    // 2026-12-02, in place of PRD first-run-onboarding B51's row under Overview); it is the window's one Add project,
+    // none beside Search or on Home's title (B52), and its name and chord are its hint's.
     const add = page.locator("[data-sidebar-new-workspace]");
     await expect(add).toHaveAccessibleName(/Add project/);
     await expect(page.locator("[data-sidebar-new-workspace]")).toHaveCount(1);
+    await expect(page.locator('[data-section="projects"] [data-sidebar-new-workspace]')).toHaveCount(1);
     await expect(page.locator("[data-sidebar-title] [data-sidebar-new-workspace], [data-main-add-project]")).toHaveCount(0);
-    // The row names itself, so it carries no tooltip.
-    await expect(add).toContainText("Add project");
     await add.click();
     await expect(dialog).toHaveAttribute("data-add-project", nodeOf(run.env));
     await expect(dialog.getByRole("heading", { name: "Add a project" })).toBeVisible();
