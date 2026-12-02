@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, routedPageRequest, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, linkedFile, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, routedPageRequest, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
 
 const rect = { x: 0, y: 40, width: 800, height: 600 };
 const display = { id: "d1", area_id: "a1", url: "https://a.test/", load: 3, rect, visible: true };
@@ -401,6 +401,25 @@ describe("another computer's screen's pages", () => {
     expect(new URL(wireFileAddress("//server/share/repo", "r.html")!).host).toBe("");
     expect(sameFileAddress("file:////server/share/repo/r.html#a", "file:////server/share/repo/r.html?b")).toBe(true);
     expect(sameFileAddress("file:////server/share/repo/r.html", "file:///server/share/repo/r.html")).toBe(false);
+  });
+
+  // A page's link to an image or a document of its checkout opens the file
+  // view beside the page; another page, a folder and a file out of the
+  // checkout move the page as before, in every system's spelling.
+  it("open a file page's link to a non-page file of its checkout in the file view, and follow the rest", () => {
+    expect(linkedFile("/Users/me/repo", "file:///Users/me/repo/out/shot.png")).toBe("/Users/me/repo/out/shot.png");
+    expect(linkedFile("/Users/me/repo/", "file:///Users/me/repo/docs/report.pdf?v=2#page=3")).toBe("/Users/me/repo/docs/report.pdf");
+    expect(linkedFile("/srv/문서", `file:///srv/${encodeURIComponent("문서")}/${encodeURIComponent("그림 1.png")}`)).toBe("/srv/문서/그림 1.png");
+    expect(linkedFile("/Users/me/repo", "file:///Users/me/repo/README")).toBe("/Users/me/repo/README");
+    expect(linkedFile("C:/repo", "file:///C:/repo/out/shot.png")).toBe("C:/repo/out/shot.png");
+    expect(linkedFile("//server/share/repo", "file:////server/share/repo/shot.png")).toBe("//server/share/repo/shot.png");
+    expect(linkedFile("//server/share/repo", "file://server/share/repo/shot.png")).toBe("//server/share/repo/shot.png");
+    for (const address of [
+      "file:///Users/me/repo/next.html", "file:///Users/me/repo/b.HTM#top", "file:///Users/me/repo/c.xhtml",
+      "file:///Users/me/repo/out/", "file:///Users/me/repository/shot.png", "file:///Users/me/other/shot.png", "file:///Users/me/repo",
+      "file:///Users/me/repo/a%5C..%5Csecret.png", "https://a.example/shot.png", "not a url",
+    ]) expect(linkedFile("/Users/me/repo", address), address).toBeNull();
+    expect(linkedFile("", "file:///shot.png")).toBeNull();
   });
 
   // TF1: a file page of that computer loads only from its own loopback over
