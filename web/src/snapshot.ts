@@ -3523,7 +3523,7 @@ export type DeskItem =
   /** A letter a session the thread started sent the thread, its parent (PRD Hide Bot 2 B16): the sender's line, not the operator's post; `body` the whole letter, absent when it is its first line. */
   | { kind: "letter"; id: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
   /** The thread's agent answered a prompt of one of its sessions in that session's pane (B17): `sent` is what it typed or pressed, one line. */
-  | { kind: "answered"; id: number; agent_id: string; pane_id: string; name: string; sent: string; at_ms: number }
+  | { kind: "answered"; id: number; agent_id: string | null; pane_id: string; name: string; sent: string; at_ms: number }
   /**
    * The thread's agent asks the operator (`hide thread ask`, B18, B46): `choices` in its order, `session` the session it
    * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
@@ -3534,7 +3534,8 @@ export type DeskItem =
   | { kind: "job"; id: number; job_id: string };
 
 /** The session a bot's ask is about. */
-export type DeskAskSession = { agent_id: string; pane_id: string; name: string };
+/** The session a bot's ask is about; `agent_id` is null while that session is still being started. */
+export type DeskAskSession = { agent_id: string | null; pane_id: string; name: string };
 /** The operator's answer to a bot's ask. */
 export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number };
 

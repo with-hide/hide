@@ -41,13 +41,15 @@ impl Runtime {
                 let work = self
                     .desk_thread_work_in(thread, device, pane)
                     .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
+                let pane_id = work.pane(self.node.as_str());
+                let agent_id = work.agent_id.clone();
                 let name = self
                     .agent_rows()
-                    .find(|row| row.pane_id == work.pane_id)
-                    .map_or_else(|| work.pane_id.clone(), |row| row.identity_label.clone());
+                    .find(|row| row.pane_id == pane_id)
+                    .map_or_else(|| pane_id.clone(), |row| row.identity_label.clone());
                 Some(DeskAskSession {
-                    agent_id: work.agent_id.clone(),
-                    pane_id: work.pane_id.clone(),
+                    agent_id,
+                    pane_id,
                     name,
                 })
             }

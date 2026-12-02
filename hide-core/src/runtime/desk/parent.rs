@@ -122,7 +122,7 @@ impl Runtime {
             conductors
                 .iter()
                 .any(|conductor| match conductor.agent_id.as_deref() {
-                    Some(id) => id == work.agent_id,
+                    Some(id) => work.agent_id.as_deref() == Some(id),
                     None => {
                         conductor.actor.pane_id == work.pane_id
                             && work.session.is_some()
@@ -132,7 +132,7 @@ impl Runtime {
         };
         let by_id: HashMap<&str, &BotWork> = work
             .iter()
-            .map(|work| (work.agent_id.as_str(), work))
+            .filter_map(|work| Some((work.agent_id.as_deref()?, work)))
             .collect();
         work.iter()
             .filter(|work| {
@@ -153,9 +153,16 @@ impl Runtime {
 
     /// Lays on each row the thread whose work it is (`bot_thread`), by its
     /// pane and the session its registration holds, so an agent that took
-    /// the pane later is not the thread's.
+    /// the pane later is not the thread's; a start's pane is the thread's
+    /// while the start waits for its agent's session (`BotWork::agent_id`).
     pub(in crate::runtime) fn lay_bot_work(&self, agents: &mut [SidebarAgentSnapshot]) {
         let kept = self.bot_work_kept();
+        let node = self.node.as_str();
+        let starting: Vec<(String, u64)> = kept
+            .iter()
+            .filter(|work| work.agent_id.is_none())
+            .map(|work| (work.pane(node), work.thread))
+            .collect();
         for agent in agents {
             agent.bot_thread = kept
                 .iter()
@@ -164,7 +171,13 @@ impl Runtime {
                         && work.session.is_some()
                         && work.session == agent.lineage_session
                 })
-                .map(|work| work.thread);
+                .map(|work| work.thread)
+                .or_else(|| {
+                    starting
+                        .iter()
+                        .find(|(pane, _)| *pane == agent.pane_id)
+                        .map(|(_, thread)| *thread)
+                });
         }
     }
 
@@ -182,7 +195,7 @@ impl Runtime {
         let node = self.node.as_str();
         let pane = crate::address::named_pane_id(node, device, key);
         self.bot_work_kept().into_iter().find(|work| {
-            work.thread == thread && crate::address::same_pane(node, node, &work.pane_id, &pane)
+            work.thread == thread && crate::address::same_pane(node, node, &work.pane(node), &pane)
         })
     }
 
@@ -191,7 +204,7 @@ impl Runtime {
     pub(crate) fn desk_answered_line(
         &mut self,
         thread: u64,
-        agent_id: &str,
+        agent_id: Option<&str>,
         pane: &str,
         sent: &str,
     ) -> bool {
@@ -206,7 +219,7 @@ impl Runtime {
         let id = body.conversation.next_id();
         body.conversation.push(DeskItem::Answered {
             id,
-            agent_id: agent_id.to_owned(),
+            agent_id: agent_id.map(str::to_owned),
             pane_id: pane.to_owned(),
             name,
             sent: crate::desk::cut_text(sent, crate::desk::MAX_ANSWERED_BYTES),
@@ -725,7 +738,7 @@ pub(super) mod tests {
     use super::super::tests::{event, opened, runtime, say, send, sent};
     use super::super::worker::{Order, Report};
     use super::*;
-    use crate::coordination::started::tests::{Child, pane_on, register, spawn};
+    use crate::coordination::started::tests::{Child, pane_on, register, spawn, waiting_start};
     use crate::delivery::ledger::Ledger;
     use crate::desk::AdapterId;
     use crate::desk::thread_store::ThreadStopped;
@@ -1021,6 +1034,48 @@ pub(super) mod tests {
         );
         assert_eq!(bot.state(), DeskThreadState::Thinking);
         assert!(bot.asks().is_empty());
+    }
+
+    /// B17, B18: a session the thread started that stops at a prompt before
+    /// its agent shows a session (Claude's folder trust comes first) is the
+    /// thread's from the moment its pane exists: its row is the thread's
+    /// work, never the operator's, the thread is told of the prompt, and its
+    /// agent may answer there.
+    #[test]
+    fn a_session_that_stops_before_its_first_session_is_the_threads_from_its_pane() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let origin = bot.ledger.agents[0].id.clone();
+        let thread = bot.thread.clone();
+        waiting_start(&mut bot.ledger, &thread, &origin, true, "w1:p3");
+        bot.install();
+        let mut rows = vec![
+            crate::sidebar::project_agents(
+                serde_json::from_value(json!({"agents": [{
+                    "pane_id": "w1:p3", "agent": "claude", "agent_status": "idle",
+                    "state_change_seq": 1,
+                }]}))
+                .unwrap(),
+            )
+            .agents
+            .remove(0),
+        ];
+        assert_eq!(rows[0].lineage_session, None, "no session shown yet");
+        asking(&mut rows[0]);
+        rows[0].changed_at_unix_ms = Some(5);
+        bot.runtime.lay_bot_work(&mut rows);
+        assert_eq!(rows[0].bot_thread, Some(1), "the thread's work");
+        assert!(!bot.send_refused("w1:p3"), "its agent answers there");
+
+        bot.runtime.snapshot.navigator.agents = rows;
+        bot.runtime.desk_note_session_asks();
+        let sends = bot.sends();
+        assert!(
+            sends
+                .iter()
+                .any(|(_, text)| text.contains("read it with `hide pane read w1:p3`")),
+            "{sends:?}"
+        );
     }
 
     /// B45: a thread whose turn ended with its session's prompt still open

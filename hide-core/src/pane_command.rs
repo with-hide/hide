@@ -400,9 +400,9 @@ pub struct Prepared {
     pub(crate) agent_kind: Option<String>,
     pub(crate) runtime: std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
     /// The Hide Bot thread whose agent sends, and the registration of its
-    /// work the pane runs: a send that landed leaves its line in the thread
-    /// (PRD Hide Bot 2 B17).
-    pub(crate) thread_answer: Option<(u64, String)>,
+    /// work the pane runs, none while that session is still starting: a send
+    /// that landed leaves its line in the thread (PRD Hide Bot 2 B17).
+    pub(crate) thread_answer: Option<(u64, Option<String>)>,
 }
 
 /// What a send typed, as a Hide Bot thread's line keeps it: the text, then
@@ -516,7 +516,7 @@ impl Prepared {
                     let mut runtime = runtime
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    runtime.desk_answered_line(thread, &agent, pane, &typed);
+                    runtime.desk_answered_line(thread, agent.as_deref(), pane, &typed);
                 }
                 match outcome {
                     Ok(_) => serde_json::to_value(sent),

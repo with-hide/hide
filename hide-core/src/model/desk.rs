@@ -904,7 +904,9 @@ pub enum DeskItem {
     /// one line, so what the bot approved stays in the thread.
     Answered {
         id: u64,
-        agent_id: String,
+        /// The session's registration, none while it was still starting.
+        #[serde(default)]
+        agent_id: Option<String>,
         pane_id: String,
         name: String,
         /// The keys pressed or the text typed, cut at
@@ -984,7 +986,9 @@ pub enum DeskItem {
 /// The session a bot's ask is about (PRD Hide Bot 2 B18: `세션으로 가기`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskAskSession {
-    pub agent_id: String,
+    /// The session's registration, none while it is still starting.
+    #[serde(default)]
+    pub agent_id: Option<String>,
     pub pane_id: String,
     pub name: String,
 }
@@ -1106,7 +1110,7 @@ impl DeskItem {
                 name,
                 sent,
                 ..
-            } => agent_id.len() + pane_id.len() + name.len() + sent.len(),
+            } => agent_id.as_ref().map_or(0, String::len) + pane_id.len() + name.len() + sent.len(),
             Self::Ask {
                 question,
                 choices,
@@ -1117,7 +1121,9 @@ impl DeskItem {
                 question.len()
                     + choices.iter().map(String::len).sum::<usize>()
                     + session.as_ref().map_or(0, |session| {
-                        session.agent_id.len() + session.pane_id.len() + session.name.len()
+                        session.agent_id.as_ref().map_or(0, String::len)
+                            + session.pane_id.len()
+                            + session.name.len()
                     })
                     + answer.as_ref().map_or(0, |answer| answer.text.len())
             }
