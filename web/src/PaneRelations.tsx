@@ -91,6 +91,7 @@ type PaneMenuId =
   | "paste"
   | "select_all"
   | "find"
+  | "desk_terminal"
   | "split_right"
   | "split_down"
   | "toggle_zoom"
@@ -208,11 +209,19 @@ export type TerminalMenuContext = {
   /** The exact target right-clicked, retained even after the pointer leaves it. */
   link?: TerminalContextLink | null;
   reveal?: RevealHost;
+  /**
+   * The right-click landed on the pane's conversation rather than its terminal: no link, nothing that goes to the
+   * program (Paste, Select all), and 터미널로 보기 with its chord. `range` is the selection inside the conversation
+   * when the menu opened, which Copy hands back to the copy ⌘C runs.
+   */
+  conversation?: { terminalChord: string; range: Range | null };
 };
 
 /**
  * A right-click in the terminal: its link first, editing the text, then the tab's
- * layout around this pane, then everything the header menu offers.
+ * layout around this pane, then everything the header menu offers. Over the pane's
+ * conversation (`context.conversation`) the same menu keeps Copy and Find, offers
+ * the terminal in its place, and leaves out what goes to the terminal's program.
  */
 export function terminalMenuItems(pane: PaneRow, title: string, context: TerminalMenuContext, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer, rename: RenameOffer = "hidden"): MenuEntry<PaneMenuId>[] {
   const { chords } = context;
@@ -234,11 +243,17 @@ export function terminalMenuItems(pane: PaneRow, title: string, context: Termina
     items.push({ id: "link_copy", icon: "copy", label: translate("workspace.menu.copyPath"), unavailable: null });
   }
   const editingStart = items.length;
+  const { conversation } = context;
   if (context.selection) items.push({ id: "copy", icon: "copy", label: translate("common.copy"), unavailable: null, shortcut: chords.copy });
+  if (!conversation) {
+    items.push(
+      { id: "paste", icon: "paste", label: translate("panes.menu.paste"), unavailable: null, shortcut: chords.paste },
+      { id: "select_all", icon: "select", label: translate("panes.menu.selectAll"), unavailable: null },
+    );
+  }
+  items.push({ id: "find", icon: "find", label: translate("panes.menu.find"), unavailable: null, shortcut: chords.find });
+  if (conversation) items.push({ id: "desk_terminal", icon: "terminal", label: translate("panes.conversation.showTerminal"), unavailable: null, shortcut: conversation.terminalChord || undefined });
   items.push(
-    { id: "paste", icon: "paste", label: translate("panes.menu.paste"), unavailable: null, shortcut: chords.paste },
-    { id: "select_all", icon: "select", label: translate("panes.menu.selectAll"), unavailable: null },
-    { id: "find", icon: "find", label: translate("panes.menu.find"), unavailable: null, shortcut: chords.find },
     { id: "split_right", icon: "split_right", label: splitLabel("right"), unavailable: null, separated: true, shortcut: chords.splitRight },
     { id: "split_down", icon: "split_down", label: splitLabel("down"), unavailable: null, shortcut: chords.splitDown },
     {
@@ -265,6 +280,19 @@ export function refuseNarrowSplits(items: MenuEntry<PaneMenuId>[], refusal: Pane
   if (!refusal) return items;
   const reason = translate(refusal === "unmeasured" ? "panes.menu.splitUnmeasured" : "panes.menu.splitTooNarrow");
   return items.map((item) => (item.id === "split_right" || item.id === "fork_agent_side") && item.unavailable === null ? { ...item, unavailable: reason } : item);
+}
+
+/**
+ * Copy over a conversation's selection: the selection the right-click found is put back (the menu took the focus)
+ * and copied by the browser's own copy, so the copy listeners ⌘C reaches decide what lands on the clipboard
+ * (a message's own Markdown, or every message a selection runs across, `useBrowserSelection` in `thread-view.tsx`).
+ */
+function copyRange(range: Range) {
+  const selection = document.getSelection();
+  if (!selection) return;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  if (!document.execCommand("copy")) useShellStore.getState().noteDiagnostic("conversation menu: the browser refused the copy");
 }
 
 /** Where the menu opened, and what a terminal right-click knew then; its items are drawn from the pane as it is now. */
@@ -321,9 +349,12 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
         return actions.forkPane(pane.id, "tab");
       case "fork_agent_side":
         return actions.forkPane(pane.id, "side");
-      case "copy":
+      case "copy": {
+        const range = open?.terminal?.conversation?.range;
+        if (range) return copyRange(range);
         void copySelection(pane.id, "pane menu");
         return;
+      }
       case "paste":
         void pasteClipboard(pane.id, "pane menu");
         return;
@@ -332,6 +363,8 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
       // The right-click focused this pane; each command still names it.
       case "find":
         return actions.openFind(pane.id);
+      case "desk_terminal":
+        return actions.togglePaneConversation(pane.id);
       case "split_right":
         return actions.split("right", pane.id);
       case "split_down":

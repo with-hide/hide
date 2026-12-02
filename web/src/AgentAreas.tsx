@@ -10,7 +10,6 @@ import { Button } from "./components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Hint } from "./components/ui/tooltip";
 import { BotIcon, ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
-import { FindBar } from "./Overlays";
 import { PaneCanvas } from "./PaneGrid";
 import { commandLabel } from "./shortcutLabels";
 import { localDeviceId, type Checkout } from "./snapshot";
@@ -86,7 +85,6 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
     // receipt says; the start's progress and failure are the start notice's
     // and the tab's status (`WorkspaceNotices`), never a form over the terminal.
     body: (item, area) => isDraft(item.id) ? startForm(item.id, area.id) : <div className="relative flex min-h-0 flex-1 flex-col">
-      {area.id === layout.active_area ? <FindBar actions={actions} /> : null}
       <PaneMovePreview areaId={area.id} />
       {remote ? remoteBody?.(single ? null : item.id) : <PaneCanvas key={item.id} tab={checkout.tabs.find((tab) => tab.id === item.id) ?? null} actions={actions} />}
     </div>,
