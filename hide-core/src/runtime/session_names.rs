@@ -130,11 +130,7 @@ impl Runtime {
             .or(stored_manual)
             .ok_or("session_unknown")?;
         let name = name.map(|name| HideName { name, over });
-        let client = self
-            .links_work
-            .client
-            .clone()
-            .ok_or("links_unavailable")?;
+        let client = self.links_work.client.clone().ok_or("links_unavailable")?;
         // Saved first, so a name the link worker cannot take is refused
         // rather than shown until the next start; a retry of the same name
         // saves it again and converges.
@@ -165,9 +161,11 @@ impl Runtime {
                 Some((device, row.session_id.clone()?))
             })
             .collect();
-        let moved = self.session_names.set(session.clone(), name.clone(), |held| {
-            rows.contains(&(held.device_id.clone(), held.session_id.clone()))
-        });
+        let moved = self
+            .session_names
+            .set(session.clone(), name.clone(), |held| {
+                rows.contains(&(held.device_id.clone(), held.session_id.clone()))
+            });
         crate::diagnostic!(json!({
             "component": "session_names",
             "kind": if name.is_some() { "name.given" } else { "name.cleared" },

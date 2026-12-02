@@ -596,7 +596,10 @@ fn drop_superseded_name(tx: &Transaction<'_>, session: &SessionIdentity) -> Resu
     let Some((manual, Some(name), over)) = held else {
         return Ok(());
     };
-    if crate::session_names::superseded(manual.as_deref(), &crate::session_names::HideName { name, over }) {
+    if crate::session_names::superseded(
+        manual.as_deref(),
+        &crate::session_names::HideName { name, over },
+    ) {
         tx.execute(
             "UPDATE ledger_titles SET hide_name=NULL,hide_over=NULL WHERE device=?1 AND agent=?2 AND id=?3",
             params![session.device_id, session.agent, session.session_id],
@@ -705,9 +708,7 @@ impl LinkStore {
             return self.ledger_plans().map(LedgerAnswer::Plans);
         }
         if let LedgerCall::SessionNames = &call {
-            return self
-                .ledger_session_names()
-                .map(LedgerAnswer::SessionNames);
+            return self.ledger_session_names().map(LedgerAnswer::SessionNames);
         }
         if let LedgerCall::FoldAsk {
             session,
@@ -2625,14 +2626,11 @@ impl LinkStore {
                     let agent: String = r.get(1)?;
                     // The person-given name, then Hide AI's goal, then the
                     // agent's automatic title, as a row names the session.
-                    let title = crate::session_names::shown_of_columns(
-                        r.get(3)?,
-                        r.get(10)?,
-                        r.get(11)?,
-                    )
-                    .or(r.get::<_, Option<String>>(12)?)
-                    .or(r.get::<_, Option<String>>(13)?)
-                    .unwrap_or_else(|| crate::sidebar::provider_name(Some(&agent)));
+                    let title =
+                        crate::session_names::shown_of_columns(r.get(3)?, r.get(10)?, r.get(11)?)
+                            .or(r.get::<_, Option<String>>(12)?)
+                            .or(r.get::<_, Option<String>>(13)?)
+                            .unwrap_or_else(|| crate::sidebar::provider_name(Some(&agent)));
                     Ok((
                         SessionSearchHit {
                             session: SessionIdentity {

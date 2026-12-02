@@ -4382,10 +4382,15 @@ fn a_hide_name_titles_the_session_until_a_complete_read_finds_a_later_agent_rena
     store
         .apply_ledger_update(&hide_name(Some(("결제 버그 고치기", "A"))))
         .unwrap();
-    let named = (Some("결제 버그 고치기".to_owned()), "결제 버그 고치기".to_owned());
+    let named = (
+        Some("결제 버그 고치기".to_owned()),
+        "결제 버그 고치기".to_owned(),
+    );
     assert_eq!(titled(&store), named);
     // A read that starts over reads the agent's older rename on its first page.
-    store.apply_ledger_update(&agent_title("A0", false)).unwrap();
+    store
+        .apply_ledger_update(&agent_title("A0", false))
+        .unwrap();
     assert_eq!(titled(&store), named);
     store.apply_ledger_update(&agent_title("A", true)).unwrap();
     assert_eq!(titled(&store), named);

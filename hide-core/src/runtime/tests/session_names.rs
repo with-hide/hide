@@ -93,7 +93,10 @@ fn a_hide_name_shows_until_the_agent_renames_the_session_later() {
     assert_eq!((&*receipt.request_id, &*receipt.phase), ("r1", "succeeded"));
     assert_eq!(
         saved_names(&client),
-        [(session(crate::node::TEST_NODE), named("결제 버그 고치기", Some("A")))]
+        [(
+            session(crate::node::TEST_NODE),
+            named("결제 버그 고치기", Some("A"))
+        )]
     );
     assert_eq!(
         title(&mut runtime, titles(Some("A"), Some("A"))),
@@ -112,12 +115,21 @@ fn a_hide_name_shows_until_the_agent_renames_the_session_later() {
 #[test]
 fn an_empty_name_takes_the_session_back_to_its_automatic_name() {
     let (mut runtime, client) = started(titles(None, None));
-    assert_eq!(runtime.snapshot.navigator.agents[0].identity_label, "자동 제목");
+    assert_eq!(
+        runtime.snapshot.navigator.agents[0].identity_label,
+        "자동 제목"
+    );
     rename(&mut runtime, "r1", "이름");
     assert_eq!(title(&mut runtime, titles(None, None)), "이름");
     rename(&mut runtime, "r2", " ");
     assert_eq!(
-        runtime.snapshot.status.session_rename.as_ref().unwrap().phase,
+        runtime
+            .snapshot
+            .status
+            .session_rename
+            .as_ref()
+            .unwrap()
+            .phase,
         "succeeded"
     );
     assert_eq!(title(&mut runtime, titles(None, None)), "자동 제목");
@@ -139,7 +151,13 @@ fn a_session_no_row_or_ledger_knows_is_refused_and_a_bad_name_too() {
             {"device_id": "", "agent": "claude", "session_id": "someone-else"}}),
     ));
     assert_eq!(
-        runtime.snapshot.status.session_rename.as_ref().unwrap().phase,
+        runtime
+            .snapshot
+            .status
+            .session_rename
+            .as_ref()
+            .unwrap()
+            .phase,
         "failed"
     );
     assert!(
@@ -160,7 +178,13 @@ fn a_session_no_row_or_ledger_knows_is_refused_and_a_bad_name_too() {
     runtime.links_work.client = Some(LinkClient::full_mailbox_for_test());
     rename(&mut runtime, "r2", "저장 못 할 이름");
     assert_eq!(
-        runtime.snapshot.status.session_rename.as_ref().unwrap().phase,
+        runtime
+            .snapshot
+            .status
+            .session_rename
+            .as_ref()
+            .unwrap()
+            .phase,
         "failed"
     );
     assert_eq!(title(&mut runtime, titles(None, None)), "자동 제목");
@@ -182,7 +206,10 @@ fn a_device_sessions_name_is_kept_here_and_laid_on_its_rows() {
     let row = crate::sidebar::project_agent(published.agents.remove(0)).unwrap();
     assert_eq!(row.identity_label, "기기 세션");
     // This machine's session of the same id is another session.
-    assert_eq!(runtime.snapshot.navigator.agents[0].identity_label, "자동 제목");
+    assert_eq!(
+        runtime.snapshot.navigator.agents[0].identity_label,
+        "자동 제목"
+    );
 }
 
 #[test]
@@ -194,10 +221,16 @@ fn renaming_a_tab_that_holds_an_agent_renames_its_session() {
         label: "탭에서 지은 이름".into(),
     });
     let receipt = runtime.snapshot.status.tab_rename.as_ref().unwrap();
-    assert_eq!((&*receipt.request_id, &*receipt.phase), ("tab", "succeeded"));
+    assert_eq!(
+        (&*receipt.request_id, &*receipt.phase),
+        ("tab", "succeeded")
+    );
     assert_eq!(
         saved_names(&client),
-        [(session(crate::node::TEST_NODE), named("탭에서 지은 이름", None))]
+        [(
+            session(crate::node::TEST_NODE),
+            named("탭에서 지은 이름", None)
+        )]
     );
     assert_eq!(title(&mut runtime, titles(None, None)), "탭에서 지은 이름");
 }

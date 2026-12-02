@@ -182,10 +182,10 @@ mod remote_views;
 mod repository_clone;
 #[path = "tests/session_archive.rs"]
 mod session_archive;
-#[path = "tests/session_navigation.rs"]
-mod session_navigation;
 #[path = "tests/session_names.rs"]
 mod session_names;
+#[path = "tests/session_navigation.rs"]
+mod session_navigation;
 #[path = "tests/session_state.rs"]
 mod session_state;
 mod settings_copy;

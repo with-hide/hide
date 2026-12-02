@@ -42,7 +42,10 @@ pub struct HideName {
 /// The person-given name the session shows: Hide's while `agent_manual` is
 /// the title it was given over (or not known), else the agent's own manual
 /// title. Every surface and every store read takes it from here.
-pub(crate) fn shown<'a>(agent_manual: Option<&'a str>, hide: Option<&'a HideName>) -> Option<&'a str> {
+pub(crate) fn shown<'a>(
+    agent_manual: Option<&'a str>,
+    hide: Option<&'a HideName>,
+) -> Option<&'a str> {
     match hide {
         Some(hide) if !superseded(agent_manual, hide) => Some(hide.name.as_str()),
         _ => agent_manual,
@@ -226,8 +229,14 @@ mod tests {
         assert_eq!(typed("  이름  "), Ok(Some("이름".to_owned())));
         assert_eq!(typed(" \t "), Ok(None));
         assert_eq!(typed("a\nb"), Err("session_name_invalid"));
-        assert_eq!(typed(&"가".repeat(NAME_CHARS)).map(|n| n.is_some()), Ok(true));
-        assert_eq!(typed(&"가".repeat(NAME_CHARS + 1)), Err("session_name_too_long"));
+        assert_eq!(
+            typed(&"가".repeat(NAME_CHARS)).map(|n| n.is_some()),
+            Ok(true)
+        );
+        assert_eq!(
+            typed(&"가".repeat(NAME_CHARS + 1)),
+            Err("session_name_too_long")
+        );
     }
 
     fn session(id: &str) -> SessionIdentity {
@@ -248,9 +257,15 @@ mod tests {
             (session("b"), named("cleared since", None)),
             (session("c"), named("kept", None)),
         ]);
-        assert_eq!(names.get(&session("a")).map(|n| n.name.as_str()), Some("new"));
+        assert_eq!(
+            names.get(&session("a")).map(|n| n.name.as_str()),
+            Some("new")
+        );
         assert_eq!(names.get(&session("b")), None);
-        assert_eq!(names.get(&session("c")).map(|n| n.name.as_str()), Some("kept"));
+        assert_eq!(
+            names.get(&session("c")).map(|n| n.name.as_str()),
+            Some("kept")
+        );
         // Once read, a clear forgets the name.
         assert!(names.set(session("c"), None, |_| true));
         assert!(!names.set(session("c"), None, |_| true));
@@ -264,13 +279,20 @@ mod tests {
         let mut names = SessionNames::default();
         names.restore(Vec::new());
         for n in 0..NAME_LIMIT {
-            assert!(names.set(session(&n.to_string()), Some(named("이름", None)), |_| true));
+            assert!(
+                names.set(session(&n.to_string()), Some(named("이름", None)), |_| {
+                    true
+                })
+            );
         }
         let drawn = |held: &SessionIdentity| held.session_id != "7";
         assert!(names.set(session("new"), Some(named("새 이름", None)), drawn));
         assert_eq!(names.get(&session("7")), None);
         assert!(names.get(&session("0")).is_some());
-        assert_eq!(names.get(&session("new")).map(|n| n.name.as_str()), Some("새 이름"));
+        assert_eq!(
+            names.get(&session("new")).map(|n| n.name.as_str()),
+            Some("새 이름")
+        );
         assert!(!names.set(session("newer"), Some(named("더 새 이름", None)), |_| true));
         assert_eq!(names.get(&session("newer")), None);
         assert_eq!(names.held.len(), NAME_LIMIT);

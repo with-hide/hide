@@ -1937,7 +1937,10 @@ impl LabelWorker {
             // session holds a Hide name, so a read that starts again from the
             // first records compares with it until it reaches the end.
             if record.facts.custom_title_settled.is_none() {
-                record.facts.custom_title_settled.clone_from(&saved.manual_title);
+                record
+                    .facts
+                    .custom_title_settled
+                    .clone_from(&saved.manual_title);
             }
             if record.goal.is_none() {
                 record.goal.clone_from(&saved.goal);
@@ -2111,7 +2114,10 @@ impl LabelWorker {
         // Only a read that reached the end says which manual title is the
         // agent's last (`session_names`).
         if !transcript.has_more && record.facts.custom_title_settled != record.facts.custom_title {
-            record.facts.custom_title_settled.clone_from(&record.facts.custom_title);
+            record
+                .facts
+                .custom_title_settled
+                .clone_from(&record.facts.custom_title);
             changed = true;
         }
         // Use the same kept requester verdict as labels. Sender envelopes

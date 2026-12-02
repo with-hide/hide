@@ -766,7 +766,11 @@ fn a_read_from_the_start_past_an_older_agent_rename_keeps_the_hide_name() {
     };
     use crate::session_names::HideName;
     let harness = Harness::new();
-    let path = harness.session("a", "native-a", &[("user", "결제 버그 봐줘"), ("assistant", "볼게요")]);
+    let path = harness.session(
+        "a",
+        "native-a",
+        &[("user", "결제 버그 봐줘"), ("assistant", "볼게요")],
+    );
     let db = harness.state.path().join("links.sqlite3");
     let named = HideName {
         name: "결제 버그 고치기".into(),
@@ -827,7 +831,10 @@ fn a_read_from_the_start_past_an_older_agent_rename_keeps_the_hide_name() {
     let observed = agent(&path, "idle", 1);
     observe(&mut worker, &observed);
     settle(&mut worker, &wake);
-    assert!(source.pages.lock().unwrap().is_empty(), "both pages were read");
+    assert!(
+        source.pages.lock().unwrap().is_empty(),
+        "both pages were read"
+    );
     let LedgerAnswer::SessionNames(names) = client.call(LedgerCall::SessionNames).unwrap() else {
         panic!("the ledger answered another call")
     };

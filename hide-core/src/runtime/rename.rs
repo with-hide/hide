@@ -161,7 +161,12 @@ impl Runtime {
                     request_id: payload.request_id,
                     tab_id: payload.tab_id,
                     label: payload.label.trim().to_owned(),
-                    phase: if renamed.is_ok() { "succeeded" } else { "failed" }.into(),
+                    phase: if renamed.is_ok() {
+                        "succeeded"
+                    } else {
+                        "failed"
+                    }
+                    .into(),
                 });
                 return true;
             }
@@ -239,9 +244,7 @@ impl Runtime {
     ) -> Option<crate::links::ledger::SessionIdentity> {
         let pane = tab.naming.focused_pane_id.as_str();
         let row = self.agent_row(pane).or_else(|| {
-            target.and_then(|device| {
-                self.agent_row(&crate::address::scoped_pane_id(device, pane))
-            })
+            target.and_then(|device| self.agent_row(&crate::address::scoped_pane_id(device, pane)))
         })?;
         Some(crate::links::ledger::SessionIdentity {
             device_id: row.device_id.0.clone(),
