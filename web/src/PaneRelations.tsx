@@ -13,7 +13,7 @@ import { copySelection, pasteClipboard, selectAllText } from "./terminals";
 import { useUiStore } from "./ui";
 import { translate, useInterfaceTranslation } from "./i18n/client";
 import { splitLabel } from "./areaLayout";
-import { isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
 import { revealHost } from "./host";
 import type { TerminalContextLink } from "./terminalLinkProvider";
 import type { RevealHost } from "./revealExternal";

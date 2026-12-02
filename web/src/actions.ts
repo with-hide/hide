@@ -90,7 +90,8 @@ import {
   type GlanceTab,
   type QueueAction,
 } from "./snapshot";
-import { fileUrl, focusBrowserDisplay, isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
+import { fileUrl, focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
 import { externalBridge, externalLineKey, notePendingGrant, useExternalStore } from "./externalFiles";
@@ -101,7 +102,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
-import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
+import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { callDeskThreads } from "./deskThreadCall";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -985,6 +986,23 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     const requestId = `follow:${remoteRequestId()}`;
     ui().setViewFocusRequest({ workspace: workspaceKey(workspace), browserOpen: requestId });
     return requestId;
+  };
+
+  /**
+   * An HTML file of a checkout as a page View (docs/ARCHITECTURE.md, A
+   * clicked path is one event): one `browser_open` of its `file:` address,
+   * in `here`, a Workspace in front that is not the file's own, else in its
+   * own checkout (`own`), brought forward. The one place an HTML file opens
+   * as a page: a terminal's link, a file a session named and the
+   * Explorer's Open in browser all come here.
+   */
+  const openHtmlPage = (path: string, own: ViewWorkspace, here: ViewWorkspace | null, opener: { opener_pane?: string }) => {
+    const request_id = followBrowserOpen(here ?? own);
+    dispatch({
+      schema_version: 2,
+      kind: "browser_open",
+      payload: here ? { url: fileUrl(path), workspace: here, request_id, ...opener } : { url: fileUrl(path), workspace: own, reveal: true, request_id, ...opener },
+    });
   };
 
   /**
@@ -2964,7 +2982,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * follows a file or a card there once the core shows it (`ViewAreas.tsx`).
      * A pull request no project lists opens its page outside Hide.
      */
-    deskOpen(open: DeskOpen, options: { preview?: boolean; beside?: boolean } = {}) {
+    deskOpen(open: DeskOpen, options: DeskOpenOptions = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const jobs = useShellStore.getState().deskJobs;
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
@@ -2986,12 +3004,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /**
      * A ⌘P pick on Desk (PRD desk-own-desk D-15, B38, B39): the file opens on
      * Desk's desk, as the area's preview tab as the app's ⌘P opens it, or in
-     * the area to the right (`beside`, ⌘↵). The Explorer column stays as it was.
+     * the area to the right (`beside`, ⌘↵), an HTML file as its source as
+     * there. The Explorer column stays as it was.
      */
     openDeskIndexEntry(hit: { device_id: string; root_path: string; path: string }, beside = false) {
       ui().closeOverlay();
       ui().setExplorerSelection(hit.path);
-      this.deskOpen({ kind: "file", device_id: hit.device_id, root: hit.root_path, path: hit.path }, beside ? { beside: true } : { preview: true });
+      this.deskOpen({ kind: "file", device_id: hit.device_id, root: hit.root_path, path: hit.path }, beside ? { beside: true, source: true } : { preview: true, source: true });
     },
 
     /** ⌘↵ on a session in Desk's ⌘K (PRD desk-2-ui D-24, B39): its tab, where ⌘J brings Desk back (B7). */
@@ -3302,7 +3321,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * screen, laid out as focus mode already, which brings what the run
      * opened forward (operator decision 2026-11-21).
      */
-    openLook(paneId: string, look: LookAt) {
+    openLook(paneId: string, look: Pick<LookAt, "view_id" | "workspace_id" | "checkout_id">) {
       const state = useShellStore.getState();
       const agent = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(paneId);
       const run = automationOpening(state.automations, agent);
@@ -3314,6 +3333,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         if (view && checkout) ui().setViewFocusRequest({ workspace: workspaceKey({ device_id: view.device_id, path: checkout.path }), displayId: look.view_id, from: null });
       }
       askPairView({ pane_id: paneId, display_id: look.view_id, bring_forward: true }, "desk");
+    },
+
+    /**
+     * A page View still open in `workspace`, the checkout a session's
+     * conversation names it in, opened as its chip opens it (`openLook`):
+     * that conversation's page tile, pressed. A display id is minted per
+     * desk, so the page is looked for by its id in that checkout alone.
+     * False when it holds no such page, for the caller to open what the page
+     * showed.
+     */
+    openPageView(paneId: string, viewId: string, workspace: ViewWorkspace): boolean {
+      const open = rest()?.browser_views?.some((one) => one.view_id === viewId && one.device_id === workspace.device_id && one.path === workspace.path);
+      const place = open ? checkoutAtRoot(rest(), workspace.device_id, workspace.path) : null;
+      if (!place) return false;
+      this.openLook(paneId, { view_id: viewId, workspace_id: place.workspace, checkout_id: place.checkout.id });
+      return true;
     },
 
     openAgent,
@@ -4482,7 +4517,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       return explorerOps(() => ({ root, ...deviceField(device, localDeviceId(rest())), desk: true }), () => device);
     },
 
-    /** A file named by a session, on the machine and checkout that own it. */
+    /** A file named by a session, on the machine and checkout that own it; an HTML file as its page. */
     openThreadFile(file: import("./answerPaths").FoundAnswerPath, paneId: string) {
       if (file.kind === "outside") {
         const bridge = hostBridge();
@@ -4491,6 +4526,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       }
       const here = checkoutAtRoot(rest(), file.device, file.root);
       if (!here) return diagnostic("thread file: checkout unavailable");
+      // An HTML file opens as the page a terminal's click on it opens.
+      if (isHtmlFile(file.path)) return openHtmlPage(file.path, { device_id: file.device, path: here.checkout.path }, null, { opener_pane: paneId });
       followOpen(file.path, "file", null, { device_id: file.device, path: here.checkout.path });
       dispatch({ schema_version: 2, kind: "file_open", payload: {
         path: file.path, workspace_id: here.checkout.workspace_id, checkout_id: here.checkout.id,
@@ -4609,17 +4646,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         // projects or an Overview; a file opened there would land out of sight.
         const front = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
         const here = found.kind === "file" && front?.device_id === deviceId && front.path !== owner.checkout.path ? front : null;
-        if (found.kind === "file" && isHtmlFile(path) && mode === "auto") {
-          const request_id = followBrowserOpen(here ?? { device_id: deviceId, path: owner.checkout.path });
-          dispatch({
-            schema_version: 2,
-            kind: "browser_open",
-            payload: here
-              ? { url: fileUrl(path), workspace: here, request_id, ...opener }
-              : { url: fileUrl(path), workspace: { device_id: deviceId, path: owner.checkout.path }, reveal: true, request_id, ...opener },
-          });
-          return;
-        }
+        if (found.kind === "file" && isHtmlFile(path) && mode === "auto") return openHtmlPage(path, { device_id: deviceId, path: owner.checkout.path }, here, opener);
         if (found.kind === "file" && line !== null) requestLine([path, found.real], line, column);
         if (found.kind === "file") followOpen(path, "file", null, here ?? { device_id: deviceId, path: owner.checkout.path });
         // A node's own checkout is its machine's path: hided leaves it to that node's helper, not the core's roots.
@@ -4698,7 +4725,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openInBrowser(path: string) {
       const target = frontViewWorkspace();
       if (!target) return diagnostic("browser_open: no Workspace in front");
-      dispatch({ schema_version: 2, kind: "browser_open", payload: { url: fileUrl(path), workspace: { device_id: target.device_id, path: target.path }, request_id: followBrowserOpen(target) } });
+      const here = { device_id: target.device_id, path: target.path };
+      openHtmlPage(path, here, here, {});
     },
 
     /**

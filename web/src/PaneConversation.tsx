@@ -33,6 +33,9 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
     onTerminal={() => actions.togglePaneConversation(paneId)}
     outputOf={(output, viewId) => outputNamed(job?.outputs ?? [], output, location, localDeviceId(useShellStore.getState().rest), viewId)}
     onOutput={(output) => {
+      // A page still open is that View; one closed opens what it showed, a file as a terminal's click on it does.
+      const holder = location ? { device_id: output.device_id ?? location.device, path: output.checkout ?? location.checkout } : null;
+      if (output.kind === "page" && holder && actions.openPageView(paneId, output.id, holder)) return;
       if (output.url) actions.openLink(output.url, false, paneId);
       else if (output.path && location) actions.openThreadFile({ kind: "project", path: output.path, device: output.device_id ?? location.device, root: output.checkout ?? location.checkout }, paneId);
     }}

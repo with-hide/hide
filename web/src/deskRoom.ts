@@ -10,7 +10,7 @@
 
 import { livePane } from "./desk";
 import type { DeskMoved, DeskOutput } from "./snapshot";
-import { absolutePathRoot, normalize, underFolder } from "./terminalLinks";
+import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 export type DeskRoomWindow = {
   /**
@@ -212,14 +212,24 @@ const SCHEMED = /^[a-z][a-z0-9+.-]*:\/\//iu;
 export function outputNamed(listed: readonly DeskOutput[], output: DeskOutput, place: { device: string; checkout: string; folder: string } | null, node: string, viewId: string | null = null): DeskOutput {
   const made = viewId !== null
     ? listed.find((one) => one.id === viewId)
-    : listed.find((one) => one.id === output.id || (output.url !== null && SCHEMED.test(output.url) && one.url === output.url) || (output.path !== null && namesView(one, output.path)));
-  if (made) return made;
+    : listed.find((one) => one.id === output.id || (output.url !== null && SCHEMED.test(output.url) && one.url === output.url) || (output.path !== null && namesView(pageAsFile(one), output.path)));
+  if (made) return pageAsFile(made);
   if (!place || output.path === null || output.device_id !== null) return output;
   const path = absolutePathRoot(place.folder) ? underFolder(place.folder, output.path) : output.path;
   if (place.device !== node) return { ...output, path, device_id: place.device, checkout: place.checkout };
   return path === output.path ? output : { ...output, path };
 }
 
+
+/**
+ * A listed page that shows a file (its address is `file:`) as that file, so a session's line draws it as a document
+ * and reads it where the View's checkout is, as a page typed by its path is (`viewOutput` in `threadView.ts`); its id,
+ * label and place stay the View's.
+ */
+function pageAsFile(made: DeskOutput): DeskOutput {
+  const file = made.kind === "page" && made.url !== null ? fileAddressPath(made.url) : null;
+  return file === null ? made : { ...made, path: file, url: null };
+}
 
 /**
  * The panels' first widths before the operator drags one, and their floors

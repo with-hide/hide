@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRow, Mission, PlanView, SessionThreadHistorySection, SessionThreadSection, ThreadPage } from "./snapshot";
-import { threadConversation, threadInputHeld, threadScreen } from "./threadView";
+import { hidePart, threadConversation, threadInputHeld, threadScreen } from "./threadView";
 
 const said = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 
@@ -114,7 +114,7 @@ describe("a thread's screen", () => {
       m: { kind: "mission", mission: { id: "mission-3", title: "Desk 1차", status: "running", done: 1, total: 2, turn: null, delay: null } },
       gone: "tool",
       // The View its answer named travels with the line, which is how the session's View is found (`outputNamed`).
-      f: { kind: "view", output: { id: "shots/dark.png", kind: "image", label: "dark.png", thumb: null, seen: true, pr_state: null }, view_id: "v3" },
+      f: { kind: "view", output: { id: "v3", kind: "image", label: "dark.png", thumb: null, seen: true, pr_state: null }, view_id: "v3" },
     });
   });
 
@@ -133,5 +133,40 @@ describe("a thread's screen", () => {
   it("is being read until the record answers, and says why when it cannot be read", () => {
     expect(threadScreen(thread({ state: "loading" }), null, {}, [])).toMatchObject({ reading: true, failure: null, lines: [] });
     expect(threadScreen(thread({ state: "failed", failure: "no_record" }), null, {}, [])).toMatchObject({ reading: false, failure: "no_record" });
+  });
+});
+
+describe("an opened page", () => {
+  const found = { session: (name: string) => ({ name, mark: null, agent_kind: null, pane_id: null }), plan: null, missions: undefined };
+  const opened = (target: string, view_id: string | null = null) => {
+    const drawn = hidePart({ kind: "view", view: "browser", target, view_id }, found);
+    return drawn?.kind === "view" ? drawn.output : null;
+  };
+
+  // `hide browser open <path>` loads the file it names, so the conversation reads the page as that file (with-hide/hide
+  // mission-123 conv-marks): a path, its file name, and the View its answer named.
+  it("is the file it shows when the call typed a path or a file address", () => {
+    expect(opened("agents/runs/m/mockup.html", "v7")).toMatchObject({ id: "v7", kind: "page", label: "mockup.html", path: "agents/runs/m/mockup.html", url: null });
+    expect(opened("/work/repo/out/index.html")).toMatchObject({ id: "/work/repo/out/index.html", label: "index.html", path: "/work/repo/out/index.html", url: null });
+    expect(opened("file:///work/repo/%EB%B3%B4%EA%B3%A0%EC%84%9C%201.html")).toMatchObject({ label: "보고서 1.html", path: "/work/repo/보고서 1.html", url: null });
+    expect(opened("file:///C:/site/index.html")).toMatchObject({ path: "C:/site/index.html", url: null });
+    expect(opened("C:\\site\\index.html")).toMatchObject({ label: "index.html", path: "C:\\site\\index.html", url: null });
+  });
+
+  it("stays a web address when the call named a scheme other than file:, a host and its port, or a host with no scheme", () => {
+    expect(opened("https://github.com/with-hide/hide/pull/1", "v2")).toMatchObject({ id: "v2", kind: "page", label: "github.com/with-hide/hide/pull/1", path: null, url: "https://github.com/with-hide/hide/pull/1" });
+    expect(opened("localhost:3000/docs")).toMatchObject({ path: null, url: "localhost:3000/docs" });
+    expect(opened("about:blank")).toMatchObject({ path: null, url: "about:blank" });
+    // `hide browser open` loads these over https unless such a file is there, which the record does not say.
+    expect(opened("example.com")).toMatchObject({ kind: "page", label: "example.com", path: null, url: "example.com" });
+    expect(opened("github.com/with-hide/hide/pull/1")).toMatchObject({ path: null, url: "github.com/with-hide/hide/pull/1" });
+    expect(opened("[::1]:5173/docs")).toMatchObject({ path: null, url: "[::1]:5173/docs" });
+  });
+
+  it("reads a host whose path ends in a page file as that file, the one spelling the record cannot settle", () => {
+    // Chosen: only the call's look at its folder tells `example.com/index.html` the file from the site.
+    expect(opened("example.com/index.html")).toMatchObject({ path: "example.com/index.html", url: null });
+    // A file address of another host names no file here.
+    expect(opened("file://server/share/a.html")).toMatchObject({ path: null, url: "file://server/share/a.html" });
   });
 });

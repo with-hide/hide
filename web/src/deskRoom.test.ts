@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
+import { hidePart } from "./threadView";
+
+/** A page line as the thread's reader makes it of a `hide browser open <target>` call whose answer named `viewId` (`hidePart`). */
+function typedPage(target: string, viewId: string | null = null): DeskOutput {
+  const drawn = hidePart({ kind: "view", view: "browser", target, view_id: viewId }, { session: (name) => ({ name, mark: null, agent_kind: null, pane_id: null }), plan: null, missions: undefined });
+  if (drawn?.kind !== "view" || !drawn.output) throw new Error(`no page line for ${target}`);
+  return drawn.output;
+}
 
 // Expected answers are PRD desk-2-ui D-05, D-15, B16-B26 and PRD
 // desk-own-desk D-02, D-03, D-05, D-14, D-16, B6, B9, B13, B16, B18,
@@ -157,21 +165,23 @@ describe("the output a session's own line names (B27)", () => {
     const notesA = file("v3", "/work/repo/a/notes.md");
     const notesB = file("v4", "/work/repo/b/notes.md");
     const listed = [pageA, pageB, notesA, notesB];
-    // As a thread's view line carries it (`threadView.ts`): the call's argument as typed.
-    const typedPage = (target: string): DeskOutput => ({ ...output(target, "page"), label: target, device_id: null, checkout: null, path: null, url: target });
     const place = { device: "mac", checkout: "/work/repo", folder: "/work/repo/a" };
-    expect(outputNamed(listed, typedPage("index.html"), place, "mac", "v2")).toBe(pageB);
-    expect(outputNamed(listed, typedPage("github.com/with-hide/hide/pull/2529/files"), place, "mac", "v1")).toBe(pageA);
+    // A listed page that shows a file is that file, read where its View's checkout is (mission-123 conv-marks).
+    expect(outputNamed(listed, typedPage("index.html", "v2"), place, "mac", "v2")).toEqual({ ...pageB, path: "/work/repo/b/index.html", url: null });
+    expect(outputNamed(listed, typedPage("github.com/with-hide/hide/pull/2529/files", "v1"), place, "mac", "v1")).toEqual({ ...pageA, path: "/work/repo/a/index.html", url: null });
+    // A page at a web address stays its page.
+    const web = page("v5", "https://github.com/with-hide/hide/pull/2529");
+    expect(outputNamed([...listed, web], typedPage("https://github.com/with-hide/hide/pull/2529", "v5"), place, "mac", "v5")).toBe(web);
     expect(outputNamed(listed, typed("notes.md"), place, "mac", "v4")).toBe(notesB);
   });
 
-  it("leaves a page line whose call named no View, or a View the card no longer lists, as the words it typed", () => {
+  it("leaves a page line whose call named no View, or a View the card no longer lists, as what it typed: its file or its address", () => {
     const pageA = { ...output("v1", "page"), path: null, url: "file:///work/repo/a/index.html" };
-    const typedPage = (target: string): DeskOutput => ({ ...output(target, "page"), label: target, device_id: null, checkout: null, path: null, url: target });
     const place = { device: "mac", checkout: "/work/repo", folder: "/work/repo/a" };
+    // A page file typed by a relative path is that file under the session's folder, as a file line is, never the View.
     const refused = typedPage("index.html");
-    expect(outputNamed([pageA], refused, place, "mac", null)).toBe(refused);
-    const closed = typedPage("github.com/with-hide/hide/pull/2529/files");
+    expect(outputNamed([pageA], refused, place, "mac", null)).toEqual({ ...refused, path: "/work/repo/a/index.html" });
+    const closed = typedPage("github.com/with-hide/hide/pull/2529/files", "v9");
     expect(outputNamed([pageA], closed, place, "mac", "v9")).toBe(closed);
   });
 
@@ -179,14 +189,14 @@ describe("the output a session's own line names (B27)", () => {
     // The pane's folder is /work/repo; the agent ran `cd b` and then `hide file open notes.md` and `hide browser open index.html`, which were refused.
     const notesA = { ...output("v3", "doc"), path: "/work/repo/notes.md", device_id: "mac", checkout: "/work/repo" };
     const pageA = { ...output("v1", "page"), path: null, url: "file:///work/repo/index.html", device_id: "mac", checkout: "/work/repo" };
-    const typedPage = (target: string): DeskOutput => ({ ...output(target, "page"), label: target, device_id: null, checkout: null, path: null, url: target });
     const place = { device: "mac", checkout: "/work/repo", folder: "/work/repo" };
     expect(outputNamed([notesA, pageA], typed("notes.md"), place, "mac", null)).not.toBe(notesA);
     const page = typedPage("index.html");
-    expect(outputNamed([notesA, pageA], page, place, "mac", null)).toBe(page);
+    expect(outputNamed([notesA, pageA], page, place, "mac", null)).toEqual({ ...page, path: "/work/repo/index.html" });
     // Words that name one View alone still find it: an absolute path, an address with its scheme.
     expect(outputNamed([notesA, pageA], typed("/work/repo/notes.md"), place, "mac", null)).toBe(notesA);
-    expect(outputNamed([notesA, pageA], typedPage("file:///work/repo/index.html"), place, "mac", null)).toBe(pageA);
+    // A page typed by its file's absolute path, as the thread reads `file:///work/repo/index.html`, finds the View showing it.
+    expect(outputNamed([notesA, pageA], typed("/work/repo/index.html"), place, "mac", null)).toMatchObject({ id: "v1", path: "/work/repo/index.html", url: null, device_id: "mac" });
   });
 
   it("leaves a file of this machine's own session as typed", () => {

@@ -14,7 +14,7 @@ const TILE_PIXELS = 300;
 const VIDEO_WAIT_MS = 10_000;
 
 /** The picture of a file of `kind` whose whole bytes are `bytes`; `path` names its type. */
-export async function drawPreview(kind: Exclude<PreviewKind, "text">, bytes: Uint8Array, path: string, signal: AbortSignal): Promise<Preview> {
+export async function drawPreview(kind: Exclude<PreviewKind, "text" | "html">, bytes: Uint8Array, path: string, signal: AbortSignal): Promise<Preview> {
   if (kind === "pdf") return await pdfPreview(bytes, signal);
   if (kind === "video") return await videoPreview(bytes, videoMime(path), signal);
   return await imagePreview(bytes, path.toLowerCase().endsWith(".svg") ? "image/svg+xml" : "image/*");

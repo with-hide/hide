@@ -10,6 +10,7 @@ import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
 import { formatElapsed, formatLength, useRunningClock } from "../elapsed";
 import { Button } from "../ui/button";
+import { LeadMark } from "./lead-mark";
 import { diffCounts } from "./diff";
 import { toolMark, type BackgroundLine, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
 
@@ -87,13 +88,13 @@ function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; 
  */
 /** A gray line's mark, held to its first line when the counts wrap. */
 function RunMark({ mark }: { mark: ToolMark }) {
-  return <span className="flex h-lh shrink-0 items-center"><ToolMarkIcon mark={mark} /></span>;
+  return <LeadMark><ToolMarkIcon mark={mark} /></LeadMark>;
 }
 
 export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number }) {
   if (!onToggle) {
     return (
-      <p className="flex max-w-full min-w-0 items-start gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
+      <p className="flex max-w-full min-w-0 items-baseline gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
         <RunMark mark={run.mark} />
         <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
       </p>
@@ -101,7 +102,7 @@ export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: 
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className="max-w-full min-w-0 items-start self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
+    <Button variant="text" size="inline" className="max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
       <RunMark mark={run.mark} />
       <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
@@ -191,23 +192,23 @@ export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLi
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   const words = (
     <>
-      <span className="flex h-lh shrink-0 items-center"><Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-background-mark={end.kind} /></span>
+      <LeadMark><Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-background-mark={end.kind} /></LeadMark>
       <span className="shrink-0 whitespace-nowrap">
         {t(`conversation.background.${end.kind}`)} <span className={cn(end.result === "failed" && "text-destructive")} data-background-result={end.result}>{t(`conversation.background.${end.result}`)}</span>
       </span>
       {end.description ? <span className="min-w-0 truncate" title={end.description}><span aria-hidden="true">· </span>{end.description}</span> : null}
       {tail.length ? <span className="shrink-0 whitespace-nowrap"><span aria-hidden="true">· </span>{tail.join(" · ")}</span> : null}
-      {opens ? <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /> : null}
+      {opens ? <LeadMark><Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /></LeadMark> : null}
     </>
   );
   return (
     <div className="flex min-w-0 flex-col" data-conversation-background={end.kind} data-background-call={end.call}>
       {opens ? (
-        <Button variant="text" size="inline" className="max-w-full min-w-0 items-start self-start gap-xs text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-background-line={open ? "open" : "folded"} onClick={onToggle}>
+        <Button variant="text" size="inline" className="max-w-full min-w-0 items-baseline self-start gap-xs text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-background-line={open ? "open" : "folded"} onClick={onToggle}>
           {words}
         </Button>
       ) : (
-        <p className="flex max-w-full min-w-0 items-start gap-xs self-start text-body text-muted-foreground" data-conversation-background-line="still">{words}</p>
+        <p className="flex max-w-full min-w-0 items-baseline gap-xs self-start text-body text-muted-foreground" data-conversation-background-line="still">{words}</p>
       )}
       {opens && open ? (
         <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">

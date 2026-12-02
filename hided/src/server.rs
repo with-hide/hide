@@ -5487,9 +5487,12 @@ fn apply_boundary(boundary: &Boundary, event: &mut Value) -> Option<Value> {
         "clone_repository" => clone_admit(boundary, event, &kind),
         "file_list" => explorer_listing(boundary, event, &kind),
         "file_open" | "reveal_path" => explorer_open(boundary, event, &kind),
-        // A file Desk's desk opens is checked as an open is.
+        // A file Desk's desk opens, as itself or as its page, is checked as an open is.
         "desk_view_open"
-            if event.pointer("/payload/kind").and_then(Value::as_str) == Some("file") =>
+            if matches!(
+                event.pointer("/payload/kind").and_then(Value::as_str),
+                Some("file" | "page")
+            ) =>
         {
             explorer_open(boundary, event, &kind)
         }
@@ -7750,6 +7753,41 @@ mod tests {
             assert_eq!(apply_boundary(&boundary, &mut event), None);
             assert_eq!(event, before);
         }
+    }
+
+    #[test]
+    fn a_page_desk_opens_reaches_the_core_only_for_a_file_under_its_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let checkout = home.path().join("check out");
+        std::fs::create_dir(&checkout).unwrap();
+        std::fs::write(checkout.join("목업.html"), "<title>ok</title>").unwrap();
+        std::fs::write(home.path().join("secret.html"), "no").unwrap();
+        let boundary = Boundary::new(home.path()).unwrap();
+        boundary.set_roots(vec![crate::boundary::Root {
+            workspace_id: "w1".to_owned(),
+            checkout_id: "c1".to_owned(),
+            path: checkout.clone(),
+        }]);
+        let page = |path: &std::path::Path| {
+            json!({"schema_version": 2, "kind": "desk_view_open", "payload": {
+                "kind": "page", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
+            }})
+        };
+        let mut inside = page(&checkout.join("목업.html"));
+        assert_eq!(apply_boundary(&boundary, &mut inside), None);
+        // It reaches the core as the checkout spells the path.
+        assert_eq!(
+            inside["payload"]["path"],
+            checkout.join("목업.html").display().to_string()
+        );
+        let mut outside = page(&home.path().join("secret.html"));
+        let answer = apply_boundary(&boundary, &mut outside).expect("refused");
+        assert_eq!(answer["type"], "path_refused", "{answer}");
+        assert_eq!(
+            answer["payload"]["reason"],
+            Refusal::OutsideCheckout.code(),
+            "{answer}"
+        );
     }
 
     #[test]

@@ -21,9 +21,9 @@ import { patch, usePhone } from "../mobile/store";
 import "../mobile/mobile.css";
 import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMissionsData";
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
-import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneLeftoverDetail, phoneLookDetail, phoneLookGroups, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
+import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneLookDetail, phoneLookGroups, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
-export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover";
+export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation";
 
 /** The pull request tab's own scenes: the list, a page, the merge confirmation and the hand-over sheet. */
 const PHONE_PR_SCENES = ["phone-prs", "phone-pr", "phone-pr-agent", "phone-pr-merge", "phone-pr-delegate"] as const;
@@ -41,7 +41,7 @@ const CATALOG = {
 };
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover"];
+export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation"];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -56,6 +56,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
   const cut = state.endsWith("-cut");
   const look = (PHONE_LOOK_SCENES as readonly string[]).includes(state) ? (state as PhoneLookScene) : null;
   const leftover = state === "phone-leftover";
+  const conversation = state === "phone-conversation";
   const missionPage = state === "phone-mission" || state === "phone-mission-views" || state === "phone-mission-presets";
   // The presets page opens the mission of general steps of each preset (PRD node-presets B10).
   const opened = state === "phone-mission-presets" ? PRESETS_MISSION : RELEASE_MISSION;
@@ -64,14 +65,14 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
   useLayoutEffect(() => {
     const before = usePhone.getState();
     // An ended agent is no longer in the list, which is what makes its detail say it ended (B28).
-    const groups = look === "phone-look-ended" ? [] : look || leftover ? phoneLookGroups() : phoneGroups();
+    const groups = look === "phone-look-ended" ? [] : look || leftover || conversation ? phoneLookGroups() : phoneGroups();
     const prs = phonePrs();
     const prKey = PR_PAGE[state] ?? null;
     const page = prKey ? prs.items.find((candidate) => candidate.key === prKey) ?? null : null;
     patch({
       screen: "app", connected: !offline, unreachable: offline, macName: PHONE_MAC, otherPhones: 0, groups, devices: phoneDevices(groups), childrenOpen: {}, foldsOpen: {}, listScope: "all", deviceConnect: state === "phone-gathered",
       otherMachines: state === "phone-add-hint" ? ADD_HINT_MACHINES : [],
-      detail: leftover ? phoneLeftoverDetail() : look ? phoneLookDetail(look) : null,
+      detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language) : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
       tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : state.startsWith("phone-settings") ? "settings" : "agents",
       missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets" }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
@@ -92,11 +93,11 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
       usePhone.setState(before, true);
       document.documentElement.style.removeProperty("--interface-scale");
     };
-  }, [state, theme, scale, look, leftover, offline, cut, opened]);
+  }, [state, theme, scale, look, leftover, conversation, language, offline, cut, opened]);
   return (
     <TooltipProvider>
       <div className={missionPage || state === "phone-prs" || state in PR_PAGE ? "h-screen w-full bg-background text-foreground" : "min-h-screen w-full bg-background text-foreground"} data-gallery-scene="mobile" data-scene-ready={ready ? "true" : undefined}>
-        {state === "phone-connecting" ? <DeviceConnecting t={t} name={PHONE_MAC} error={null} onChoose={noop} /> : state === "phone-add" ? <AddChoice t={t} onBack={noop} onComputer={noop} /> : look || leftover ? (
+        {state === "phone-connecting" ? <DeviceConnecting t={t} name={PHONE_MAC} error={null} onChoose={noop} /> : state === "phone-add" ? <AddChoice t={t} onBack={noop} onComputer={noop} /> : look || leftover || conversation ? (
           <div className="h-screen">
             <Detail onBack={noop} />
           </div>
