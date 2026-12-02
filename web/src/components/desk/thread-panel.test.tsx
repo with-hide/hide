@@ -1262,6 +1262,34 @@ it("shows a question in the agent's own sentence above the box and lights only t
   }
 });
 
+it("shows the quote's words without Markdown marks and still lights the same sentence in its message", async () => {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = () => undefined;
+  const quote = "**시간 선택지:** `1일`로 할지 [문서](https://example.com/doc)를 볼지 정해 주세요.";
+  const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "시간을 정할지", at_unix_ms: 1_500, quote }] });
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer(`먼저 라이트를 찍었어요.\n\n- ${quote}\n\n다크는 그다음에 찍을게요.`, 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const row = container.querySelector('[data-desk-thread-ask-row="missed-1-0"]')!;
+  expect(row.querySelector('[data-desk-thread-ask-words="missed-1-0"]')?.textContent).toBe("시간 선택지: 1일로 할지 문서를 볼지 정해 주세요.");
+  await act(async () => row.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
+  // Pressing lights only the sentence of the message, in its words as written, not the line's and not the text around it.
+  const lit = Array.from(container.querySelectorAll("[data-desk-thread-message] [data-markdown-lit]")).map((one) => one.textContent).join("");
+  expect(lit).toContain("시간 선택지");
+  expect(lit).toContain("문서");
+  expect(lit).not.toContain("먼저 라이트를 찍었어요");
+  expect(lit).not.toContain("다크는 그다음에");
+});
+
+it("stands the questions as a tray behind the input box's top: directly over it, tucked under it", async () => {
+  const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "다크 화면을 넣을지", at_unix_ms: 1_500, quote: "다크 화면도 넣을까요?" }] });
+  const tray = container.querySelector<HTMLElement>("[data-desk-thread-asks]")!;
+  const box = container.querySelector<HTMLElement>("[data-desk-composer]")!;
+  // The tray's wrapper and the box's wrapper are siblings in one column, the tray first, its bottom pulled under the box.
+  expect(tray.parentElement!.nextElementSibling).toBe(box.parentElement);
+  expect(tray.parentElement!.className).toContain("-mb-md");
+  expect(box.parentElement!.className).toContain("relative");
+  expect([tray.className.includes("rounded-t-lg"), tray.className.includes("rounded-b"), tray.className.includes("border-b-0")]).toEqual([true, false, true]);
+});
+
 it("goes to the answer of a question kept without its sentence, in Hide AI's words, lighting nothing", async () => {
   const scrolled: string[] = [];
   vi.stubGlobal("CSS", { escape: (value: string) => value });

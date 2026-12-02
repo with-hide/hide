@@ -700,34 +700,38 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
           </Button>
         </div>
       ) : null}
-      {onAsk ? <div className="mx-auto w-full max-w-(--size-editor-measure) min-w-0"><ThreadAsks asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} /></div> : null}
       {foot ?? (composer ? (
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) shrink-0 flex-col gap-xs px-sm pb-sm">
           {composer.queue}
-          <DeskComposer
-            value={composer.value}
-            label={t("desk.thread.composerLabel", { title: job?.title ?? "" })}
-            placeholder={t("desk.thread.placeholder")}
-            textRef={composer.textRef}
-            tray={composer.tray}
-            focused={composer.focused || composer.menus?.menuOpen}
-            held={composer.held}
-            notice={composer.notice}
-            menu={composer.menus?.menu}
-            menuOpen={composer.menus?.menuOpen}
-            menuEmpty={composer.menus?.menuEmpty}
-            onMenuOpenChange={composer.menus?.onMenuOpenChange}
-            onKeyDown={composer.menus?.onKeyDown}
-            onChange={composer.onChange}
-            onCaret={composer.onCaret}
-            onSend={composer.onSend}
-            answering={composer.onStop !== undefined}
-            stopHint={t("desk.queue.stopHint")}
-            onStop={composer.onStop}
-            escapeStops
-          >
-            {composer.bar}
-          </DeskComposer>
+          <div className="flex min-w-0 flex-col">
+            {onAsk ? <ThreadAsks asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} /> : null}
+            <div className="relative min-w-0">
+              <DeskComposer
+                value={composer.value}
+                label={t("desk.thread.composerLabel", { title: job?.title ?? "" })}
+                placeholder={t("desk.thread.placeholder")}
+                textRef={composer.textRef}
+                tray={composer.tray}
+                focused={composer.focused || composer.menus?.menuOpen}
+                held={composer.held}
+                notice={composer.notice}
+                menu={composer.menus?.menu}
+                menuOpen={composer.menus?.menuOpen}
+                menuEmpty={composer.menus?.menuEmpty}
+                onMenuOpenChange={composer.menus?.onMenuOpenChange}
+                onKeyDown={composer.menus?.onKeyDown}
+                onChange={composer.onChange}
+                onCaret={composer.onCaret}
+                onSend={composer.onSend}
+                answering={composer.onStop !== undefined}
+                stopHint={t("desk.queue.stopHint")}
+                onStop={composer.onStop}
+                escapeStops
+              >
+                {composer.bar}
+              </DeskComposer>
+            </div>
+          </div>
         </div>
       ) : null)}
     </div>
