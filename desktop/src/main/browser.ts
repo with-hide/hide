@@ -1811,7 +1811,7 @@ export class BrowserViews {
         this.log.event("browser.navigation_refused", { reason: "remote_file_boundary" });
         return;
       }
-      if (link === "follow" && this.openLinkedFile(page, url)) {
+      if (link === "follow" && this.openLinkedFile(page, contents, url)) {
         event.preventDefault();
         return;
       }
@@ -1860,7 +1860,7 @@ export class BrowserViews {
       this.log.event("browser.window_open_refused", { reason: "remote_file_boundary" });
       return { action: "deny" };
     }
-    if (link === "follow" && this.openLinkedFile(page, url)) return { action: "deny" };
+    if (link === "follow" && this.openLinkedFile(page, contents, url)) return { action: "deny" };
     // A local file page's web address, a sized popup's too, is a display
     // beside it: the file partition holds no web page.
     if (link === "beside") {
@@ -2137,11 +2137,14 @@ export class BrowserViews {
    * A file page's link to a file of its checkout that is not a page (an
    * image, a PDF, a document; `linkedFile`) opens that file in the file view
    * beside the page, which stays where it is, whether the link moves the
-   * page or asks for a new tab. Returns whether it did.
+   * page or asks for a new tab. Only from a page on screen, where the
+   * operator clicked it: a hidden page an agent drives follows the link as
+   * before, since a View it opened would land where no one looks. Returns
+   * whether it did.
    */
-  private openLinkedFile(page: Page, url: string): boolean {
+  private openLinkedFile(page: Page, contents: WebContents, url: string): boolean {
     const root = this.pageRoot(page);
-    const path = root === undefined ? null : linkedFile(root, this.sourceAddress(page, url));
+    const path = root === undefined || !this.shown(page, contents) ? null : linkedFile(root, this.sourceAddress(page, url));
     if (root === undefined || path === null) return false;
     this.emit(page.source, { kind: "open-file", workspace: page.workspace, id: page.id, root, path });
     return true;

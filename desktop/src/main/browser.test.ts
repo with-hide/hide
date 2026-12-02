@@ -1234,7 +1234,9 @@ describe("a file page's links (issue 2894)", () => {
       return event.preventDefault.mock.calls.length > 0;
     };
     const openWindow = (url: string, features = "") => (contents.setWindowOpenHandler.mock.calls[0]![0] as OpenHandler)({ url, disposition: features ? "new-window" : "foreground-tab", features, referrer: { url: "" } });
-    return { opened, files, navigate, openWindow, log };
+    // The operator's own page: on screen, as the area's sync shows it.
+    const show = () => { for (const page of (Reflect.get(subject, "pages") as Map<string, { visible: boolean }>).values()) page.visible = true; };
+    return { opened, files, navigate, openWindow, log, show };
   }
 
   it("opens a local file page's web link, a click or a window.open, as a display beside it", async () => {
@@ -1256,10 +1258,14 @@ describe("a file page's links (issue 2894)", () => {
   });
 
   // The page's tab never becomes the image a report wraps in a link to
-  // itself: the file view opens it beside the page, on this computer and on
-  // a device, whose route maps the link back to its file.
-  it("opens a file page's link to an image of its checkout in the file view beside it, a click or a window.open", async () => {
+  // itself: the file view opens it beside the page on screen, on this
+  // computer and on a device, whose route maps the link back to its file.
+  it("opens a shown file page's link to an image of its checkout in the file view beside it, a click or a window.open", async () => {
     const local = await filePage("local\u0000/checkout", "file:///checkout/report.html", "file:///checkout/report.html");
+    // A hidden page an agent drives follows the link, as it did.
+    expect(local.navigate("file:///checkout/out/shot%201.png")).toBe(false);
+    expect(local.files()).toEqual([]);
+    local.show();
     expect(local.navigate("file:///checkout/out/shot%201.png")).toBe(true);
     expect(local.openWindow("file:///checkout/docs/spec.pdf").action).toBe("deny");
     expect(local.files()).toEqual([
@@ -1268,6 +1274,7 @@ describe("a file page's links (issue 2894)", () => {
     ]);
     expect(local.opened()).toEqual([]);
     const device = await filePage("device-b\u0000/remote", "file:///remote/report.html", "http://127.0.0.1:53000/route-1/report.html");
+    device.show();
     expect(device.navigate("http://127.0.0.1:53000/route-1/img/shot.png")).toBe(true);
     expect(device.openWindow("http://127.0.0.1:53000/route-1/img/shot.png").action).toBe("deny");
     expect(device.files()).toEqual([
