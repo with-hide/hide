@@ -704,6 +704,15 @@ fn a_view_a_tools_agent_opened_is_the_eye_on_its_row_in_the_tools_cell_only() {
     );
     close_pane(&mut guard, "recipient");
     assert_eq!(phone_lists(&guard, "recipient"), None);
+    // A later agent of the same id, of another session, is not the tool's.
+    let mut later = registration("agent-2", "recipient", "later-session");
+    later.terminal_id = Some("term-recipient".into());
+    register(&mut guard, &[later]);
+    assert_eq!(phone_lists(&guard, "recipient"), Some(vec![view.clone()]));
+    register(
+        &mut guard,
+        &[registration("agent-1", "recipient", "recipient-session")],
+    );
     guard.hide_started.tool_work.clear();
     assert_eq!(phone_lists(&guard, "recipient"), Some(vec![view]));
 }

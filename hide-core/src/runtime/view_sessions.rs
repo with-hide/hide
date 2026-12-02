@@ -477,17 +477,22 @@ impl Runtime {
         // the work it started there decides, which outlives its agent
         // (D-36), with the tool's connection as it stands now.
         let device = crate::address::pane_device(pane_id).unwrap_or(self.node.as_str());
-        let tool_keeps =
-            match self
-                .machine_agents(device)
-                .iter()
-                .find(|agent| agent.pane_id == pane_id)
-            {
-                Some(agent) => crate::agent_state::tool_keeps(agent),
-                None => self.hide_started.tool_work.iter().any(|work| {
-                    work.pane_id == pane_id && self.access_keeps_work(&work.connection)
-                }),
-            };
+        let tool_keeps = match self
+            .machine_agents(device)
+            .iter()
+            .find(|agent| agent.pane_id == pane_id)
+        {
+            Some(agent) => crate::agent_state::tool_keeps(agent),
+            // By pane and, when the scope knows one, session, as the
+            // row's own mark asks (`lay_tool_work`), so a later agent of
+            // a reused id is not taken for the tool's; with no session
+            // to tell them apart the pane's work stays the tool's.
+            None => self.hide_started.tool_work.iter().any(|work| {
+                work.pane_id == pane_id
+                    && (scope.session.is_none() || work.session == scope.session)
+                    && self.access_keeps_work(&work.connection)
+            }),
+        };
         if tool_keeps {
             return Ok(None);
         }
