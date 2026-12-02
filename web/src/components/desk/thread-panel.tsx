@@ -396,7 +396,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         onTerminal={toTerminal}
         onReachTop={reachTop}
         olderLeft={thread?.has_older ?? false}
-        pages={history}
+        pages={history?.pages ?? null}
         found={found}
         onReachBottom={reachBottom}
         onLatest={thread?.detached && !taken ? () => actions.readLatestThread(thread.generation) : undefined}

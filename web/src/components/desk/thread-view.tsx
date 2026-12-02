@@ -344,7 +344,7 @@ function keepsReadingPlace(item: VirtualItem, _delta: number, instance: Virtuali
  * conversation comes back to the row the operator was reading (`keptScroll`), held there while the rows around it are
  * measured until the operator scrolls; a row the lines no longer hold leaves it at its end.
  */
-function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void, pages?: unknown) {
+function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void, pages?: readonly HeldPage[] | null) {
   const list = useRef<HTMLOListElement>(null);
   const [kept] = useState(() => (scrollKey === null ? null : keptScroll(scrollKey)));
   const anchor = useRef<ScrollPlace | null>(kept);
@@ -450,14 +450,21 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   };
   // A page read in that drew nothing, or too little to scroll, leaves the list at the edge the reader went to with no
   // scroll to say so: the next page that way is asked for at once, until rows move the list or the record's end is
-  // reached; a reader who left the end goes on up, one at the end goes on down, never both. A passive effect, so the
+  // reached. Only a page that joined the held ones goes on, above for a reader who left the end and below for one at
+  // the foot, never both; pages that replaced them (a find's jump, `최신으로`) go on nowhere. A passive effect, so the
   // rows the page drew have already moved the list (`anchorTo: "end"`) and its caller's layout effects have taken in
   // the core's answer; a failed read moves no page, so it is asked again only on a scroll.
+  const heldBefore = useRef(pages);
   useEffect(() => {
+    const before = heldBefore.current;
+    heldBefore.current = pages;
     const box = ref.current;
-    if (pages === undefined || pages === null || !box) return;
-    if (!atEnd.current && box.scrollTop < AT_END) onReachTop?.();
-    else if (atEnd.current && box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) onReachBottom?.();
+    if (!box || !pages?.length || !before?.length) return;
+    const holds = (page: HeldPage) => pages.some((held) => held.start === page.start);
+    const above = pages[0]!.start !== before[0]!.start && holds(before[0]!);
+    const below = pages.at(-1)!.start !== before.at(-1)!.start && holds(before.at(-1)!);
+    if (above && !atEnd.current && box.scrollTop < AT_END) onReachTop?.();
+    else if (below && atEnd.current && box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) onReachBottom?.();
   }, [pages]);
   // A list no taller than its box cannot scroll, so a wheel at its edge is the reader's way on.
   const onWheel = (event: { deltaY: number }) => {
@@ -480,6 +487,9 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   }, [follow]);
   return { list, onScroll, onWheel, virtualizer, toEnd };
 }
+
+/** A page the conversation holds, by where it begins in the record. */
+type HeldPage = { start: number };
 
 /** How long the sentence a question asks stays lit after the question line brought it into view (Doop N3 가). */
 const LIT_MS = 2_000;
@@ -580,8 +590,8 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   onReachTop?: () => void;
   /** The record holds pages before the ones read, which `onReachTop` reads. */
   olderLeft?: boolean;
-  /** The pages read in, by identity: pages that join and leave the list still at the edge the reader went to ask for the next page that way. */
-  pages?: unknown;
+  /** The pages held, oldest first: a page that joins them and leaves the list still at the edge the reader went to asks for the next page that way. */
+  pages?: readonly HeldPage[] | null;
   /** Which conversation this is, so the place it was left at comes back with it; none keeps no place. */
   scrollKey?: string | null;
   /** The message a find's hit is in, kept drawn and lit while the find shows it. */

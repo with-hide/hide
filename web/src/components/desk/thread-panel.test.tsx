@@ -454,6 +454,23 @@ it("goes on reading the way the reader went while pages leave the conversation a
   expect(actions.readOlderThread).toHaveBeenCalledTimes(2);
 });
 
+// A find's jump replaces the held pages with its hit's, whose list may fit its box at its end: no page joined, so
+// nothing is read on, and the hit stays held until the reader turns down.
+it("reads nothing on when a find's jump replaces the pages, until the reader scrolls down", async () => {
+  const { actions, container } = await mount();
+  const page = (start: number, words: string[]) => ({ record: "r1", start, updates: words.map(said), parts: {}, sessions: {} });
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, tail: null }), sessionThreadHistory: { generation: 4, pages: [page(9000, ["최근 답"])] } }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, tail: null, detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [page(100, ["찾은 말"])] } }));
+  expect(actions.readNewerThread).not.toHaveBeenCalled();
+  expect(actions.readOlderThread).not.toHaveBeenCalled();
+  const conversation = container.querySelector('[data-desk-thread-conversation="true"]')!;
+  await act(async () => { conversation.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true })); });
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  // The page after it drew nothing: the read goes on down.
+  await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [page(100, ["찾은 말"]), page(200, [])] } }));
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+});
+
 it("keeps the message a find over the record shows drawn, lit and brought into view, the operator's words too, wherever it stands", async () => {
   layOut({ viewport: 400, row: 100 });
   const scrolled: string[] = [];
