@@ -1,5 +1,6 @@
+import { StatusMark } from "./status-mark";
 import type { TFunction } from "i18next";
-import { CheckIcon, KeyRoundIcon, UserRoundIcon } from "lucide-react";
+import { CheckIcon, UserRoundIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -120,7 +121,7 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
       {wait ? <NodeWaitLine wait={wait.wait} words={wait.words} /> : null}
       {human ? (
         <span className="flex min-w-0 items-center gap-xxs text-caption text-warning" title={human} data-node-human-turn="true">
-          <KeyRoundIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+          <StatusMark mark="turn" />
           <span className="min-w-0 truncate">{human}</span>
         </span>
       ) : null}

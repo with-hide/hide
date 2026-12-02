@@ -327,7 +327,7 @@ function rowOf(model: AgentsModel, role: Role, paneId: string, nowMs: number): A
   if (stage === 3) {
     const what = "Run the full test suite?";
     const asked = since(model, 3);
-    // Opened, the question is read: it leaves Needs You and waits first among the resting tasks, its `!` hollow
+    // Opened, the question is read: it leaves Needs You and waits first among the resting tasks, its turn mark dimmed
     // (operator decision 2026-11-23).
     if (model.looked) {
       return agent({

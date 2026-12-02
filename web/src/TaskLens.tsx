@@ -545,7 +545,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   const menu = useTaskMenu(agent, record, go, resolvable, disabled, actions, true);
   // The row's own mark words, as the sidebar row says them (status-marks B3, B33); a fold's rows say the fold.
   // A task waiting in 다시 볼 것 wears the ★ in its mark's slot (PRD revisit-group B6). A read ask rests in
-  // 쉬는 중 with a hollow `!` and a resting row's grey line; the mark says it was read, so no word repeats it
+  // 쉬는 중 with a dimmed turn mark and a resting row's grey line; the mark says it was read, so no word repeats it
   // (operator decision 2026-11-23, replacing needs-you-cleanup B10).
   // The small ★ after the title steps aside where the time's slot shows the ☆/★ button, so the row never draws two.
   const starMark = card.state === "revisit";
@@ -796,7 +796,7 @@ function TimeSlot({ agent, since = agent.last_prompt_at_unix_ms, record, menu, r
  */
 function SecondLine({ entry, showProject, actions }: { entry: TaskEntry; showProject: boolean; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const indent = detailIndent(useAgentLogosShown() || (Boolean(entry.agent.hide_ai) && !automationRun(entry.agent)));
+  const indent = detailIndent(useAgentLogosShown() || Boolean(entry.agent.hide_ai) || botStarter(entry.agent) !== null || Boolean(entry.agent.profile));
   const toolList = useContext(InToolCell);
   const { agent, card, project } = entry;
   const names = useShellStore((s) => automationNames(s.automations));
@@ -830,7 +830,7 @@ function SecondLine({ entry, showProject, actions }: { entry: TaskEntry; showPro
 /**
  * A row's line in its parts, as the sidebar's (status-marks B7, B10, B27,
  * B29, B31): a sleeping row has none, a waking, failed or unknown one says its
- * state, a waiting ring leads with 대기 and its cause, a stop leads with how
+ * state, a waiting dot leads with 대기 and its cause, a stop leads with how
  * it ended and keeps the tail of what it left running (background tasks,
  * children still working); work in progress says its sentence. A View to
  * look at is never the line: its chip under the line names and counts it
@@ -840,7 +840,7 @@ function agentLineParts(t: ReturnType<typeof useInterfaceTranslation>["t"], agen
   const own = stateLine(agent);
   if (own === null) return null;
   const row = own ?? rowLine(agent);
-  // The eye outranks a request on the line, an external tool's question, which is no line of the operator's (PRD
+  // The View's turn outranks a request on the line, an external tool's question, which is no line of the operator's (PRD
   // hide-external-control B29): the row says nothing beside its chip.
   if (!own && agent.mark === "look" && row?.mode === "request") return null;
   if (own || row?.mode === "waiting" || row?.mode === "request") return lineParts(t, withoutLook(agent), row!);
@@ -901,7 +901,7 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
 
 function ChildLine({ child, actions }: { child: AgentRow; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const indent = detailIndent(useAgentLogosShown());
+  const indent = detailIndent(useAgentLogosShown() || Boolean(child.profile));
   // A declaring child says its person's turn and keeps Done in the tree too (PRD ask-human B14, B17).
   if (child.human_turn) {
     return <>
@@ -935,7 +935,7 @@ function TreeMoreRow({ line, onShowAll }: { line: Extract<SidebarTreeLine, { kin
 }
 
 const DETAIL_INDENT = "pl-[calc(var(--size-agent-mark)+var(--spacing-xs))]";
-/** A row that draws a mark before its title (the logo, or a Hide AI root's owl) indents its detail lines past it too. */
+/** A row that draws a mark before its title (the logo, or an automation's, a Hide AI's, a bot's or a profile's own mark while logos are hidden) indents its detail lines past it too. */
 const DETAIL_INDENT_MARKED = "pl-[calc(var(--size-agent-mark)+var(--size-agent-badge-compact)+2*var(--spacing-xs))]";
 
 function detailIndent(marked: boolean): string {
@@ -945,7 +945,7 @@ function detailIndent(marked: boolean): string {
 function BranchLine({ agent, branch }: { agent: AgentRow; branch: string }) {
   const path = useShellStore((state) => checkoutPathOfPane(state.rest, agent.pane_id));
   return (
-    <div className={cn(detailIndent(useAgentLogosShown()), "flex min-w-0 items-center gap-xs text-micro text-muted-foreground")}>
+    <div className={cn(detailIndent(useAgentLogosShown() || Boolean(agent.profile)), "flex min-w-0 items-center gap-xs text-micro text-muted-foreground")}>
       <GitBranchIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       <span className="min-w-0 truncate font-mono" data-task-branch={agent.pane_id} title={[branch, path].filter(Boolean).join("\n")}>{branch}</span>
     </div>

@@ -12,7 +12,7 @@ import { TooltipProvider } from "./ui/tooltip";
 // A row's second line as docs/status-model.md (The mark) describes it: the
 // lead word and the background tail keep their width, the sentence between
 // them is the part a narrow row cuts (status-marks B27, B29), a waiting
-// ring's line reaches assistive technology, and a sleeping row keeps its moon
+// dot's line reaches assistive technology, and a sleeping row keeps its moon
 // with no line (B31).
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(async () => {
@@ -86,7 +86,7 @@ it("draws a resting row's faint hollow ring, undimmed, and an unknown row with n
   const { container, unmount } = await render(<ul>{row(quiet)}{row(unknown)}</ul>);
   try {
     const item = (pane: string) => container.querySelector(`[data-pane="${pane}"]`)!;
-    // The ring is an outline inside the 12 px slot: a circle with no fill, thinner than the in-progress ring's 1.9.
+    // The ring is an outline inside the 12 px slot: a circle with no fill, the dots' size.
     const ring = item("q").querySelector('[data-mark="quiet"] circle')!;
     expect([ring.getAttribute("fill"), ring.getAttribute("r"), ring.getAttribute("stroke-width")]).toEqual(["none", "3.4", "1.3"]);
     expect(item("q").className).not.toContain("opacity-(--opacity-dimmed)");

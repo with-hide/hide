@@ -93,7 +93,7 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
       data-desk-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}
     >
       <RowOverlayButton aria-label={row.title} hover={false} aria-current={selected ? "true" : undefined} onClick={onOpen} data-desk-thread-open={row.number} />
-      {row.unread ? <StatusMark mark="unread" asks={asking} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-md -translate-x-1/2 -translate-y-1/2" data-desk-thread-dot={asking ? "asking" : "unread"} /> : null}
+      {row.unread ? <StatusMark mark={asking ? "turn" : "unread"} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-md -translate-x-1/2 -translate-y-1/2" data-desk-thread-dot={asking ? "asking" : "unread"} /> : null}
       <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground">{t("desk.list.me")}</span>
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">

@@ -181,7 +181,7 @@ When a relay device is unreachable, the list stays dimmed and the list, detail a
 The existing automatic reconnect resumes when the device answers.
 
 The first hosted pairing offers the home-screen hint until dismissed, once per browser storage, and keeps the existing 알림 켜기 action, denied-permission line and Safari-tab installation line.
-Each saved device owns its own notification subscription; tapping a notification selects that device and opens its agent even when another device was last shown, on 볼 것 while the agent has a View to look at, as its eye row does.
+Each saved device owns its own notification subscription; tapping a notification selects that device and opens its agent even when another device was last shown, on 볼 것 while the agent has a View to look at, as its 볼 것 row does.
 The hosted app asks for no account, login or payment and loads no external script or analytics.
 The following Tailscale-specific address and transport guidance remains for the advanced direct connection; the list, conversation, reply, quick keys, start and wake behavior is common to both transports.
 

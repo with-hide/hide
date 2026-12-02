@@ -107,7 +107,7 @@ test("the 태스크 list groups the device's tasks, folds children and resting o
     await expect(row(parent).locator("[data-task-children]")).toHaveCount(0);
     await openTaskFolds(page);
     // The question came while its new tab was in front, so the operator has read it: it is out of Needs You and
-    // waits at the top of 쉬는 중 with a hollow mark and its question as the resting line until it is answered
+    // waits at the top of 쉬는 중 with a dimmed turn mark and its question as the resting line until it is answered
     // (operator decision 2026-11-23).
     const restingFirst = tasks.locator('[data-task-fold="rest"] [data-task-row]').first();
     await expect(restingFirst).toHaveAttribute("data-task-row", question, { timeout: 30_000 });

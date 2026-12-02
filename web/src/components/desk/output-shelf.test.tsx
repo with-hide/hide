@@ -42,7 +42,7 @@ async function openList(selector: string) {
 const pr = (number: number) => `#${number}`;
 const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-desk-view-row]")).map((row) => row.dataset.deskViewRow);
 
-it("is one 뷰 N chip with the 볼 것 eye while any View is not looked at, and the PR mark beside it (B21)", async () => {
+it("is one 뷰 N chip with the 볼 것 mark while any View is not looked at, and the PR mark beside it (B21)", async () => {
   const host = await render([output("a.png", "image", false), output("b.md", "doc", true), output("page", "page", true)], [pull(41)], []);
   const chip = host.querySelector<HTMLElement>("[data-desk-views]")!;
   expect([chip.dataset.deskViews, chip.textContent, chip.dataset.deskViewsUnseen]).toEqual(["3", "Views 3", "true"]);

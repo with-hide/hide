@@ -299,6 +299,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     await list([automation("on"), signedOut], ["signed-out"]);
     const line = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-ask="signed-out"]')!;
     // `<name>` over `자동화 <why> · 고치고` and [다시 켜기] (Doop 01).
+    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "repeat"]);
     expect(line.textContent).toBe("Sort issuesAutomations Signed out · fix it, thenTurn on again");
     expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')!.textContent).toBe("1");
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");

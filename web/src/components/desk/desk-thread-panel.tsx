@@ -114,7 +114,7 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
       {card ? <AgentMark kind={card.agent_kind} className="size-(--size-icon)" /> : null}
       <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
       {card?.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
-      {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-agent-working" data-desk-thread-tab-new="true" /> : null}
+      {card && !card.read && !ENDED.has(card.state) ? <StatusMark mark="unread" className="size-(--size-tab-status-dot)" data-desk-thread-tab-new="true" /> : null}
     </>
   );
 }

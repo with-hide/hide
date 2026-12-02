@@ -54,7 +54,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
           // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.
           <span className="flex min-w-0 flex-1 items-center gap-x-xs overflow-hidden whitespace-nowrap">
             <span className="flex min-w-0 shrink items-center gap-xs" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
-              {open && mission.conductor.present ? <Loader2Icon aria-hidden="true" className="size-(--size-icon) shrink-0 text-mission-working" /> : null}
+              {open && mission.conductor.present ? <StatusMark mark="going" /> : null}
               {conductor ? (
                 <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) gap-0 text-body" data-phone-mission-chat="true" onClick={() => openDetail(conductor)}>
                   {stateWord} {t("mobile.mission.chat")}

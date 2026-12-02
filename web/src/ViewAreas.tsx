@@ -276,7 +276,7 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
   const attached = useBrowserStore((s) => display.kind === "browser" && workspace !== undefined && s.attached[hostKey(workspaceKey(workspace), display.id)] === true);
   const state = saving ? t("documents.tabSaving") : dirty ? t("documents.unsaved") : null;
   const comments = display.comments ?? 0;
-  // A View an agent opened that the operator has not looked at leads its tab with the 볼 것 eye (PRD unseen-agent-views B10); a tab only one mark wide shows the eye in its mark's place.
+  // A View an agent opened that the operator has not looked at leads its tab with the 볼 것 mark (PRD unseen-agent-views B10); a tab only one mark wide shows it in its mark's place.
   const look = display.unseen ? <StatusMark mark="look" data-view-unseen={display.id} /> : null;
   const identity = [
     displayIdentity(sent.kind === "card" ? { ...sent, label: full } : display, t),

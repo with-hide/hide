@@ -57,7 +57,7 @@ These already draw a thing Hide shows in several places; use them instead of dra
 
 | Thing | Composite |
 | --- | --- |
-| An agent's status | `StatusMark` (`status-mark.tsx`); a project's mark counts are `StatusBadge` |
+| An agent's status | `StatusMark` (`status-mark.tsx`); a project's mark counts are `StatusBadge`; an automation's mark, where a logo stands, is `AutomationMark` (`automation-mark.tsx`) |
 | A session as a row (태스크 줄) | `SessionRowBody` (`session-row.tsx`), the marks, title line and lines under it, which the sidebar's `SidebarAgentRow`, the session record's children (`size="record"`) and `SessionRow` all draw; `SessionRow` is the pressable list item of it |
 | A plan's steps | `PlanChecklist` (`plan-checklist.tsx`) |
 | A map page, a mission's or a plan's | `MapPage`, `MapSplit` (the map with the column beside it), and in that column `MapPanel` with `MapPanelHead` for the picked card (`map-page.tsx`); what a step's card, row and panel say comes from `plans.ts` (`stepStatusWord`, `stepLeft`) |

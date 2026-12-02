@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import type { Actions } from "../actions";
-import { useAgentLogosShown } from "../agentLogoMode";
 import { deviceScope } from "../agentScope";
 import { LookLine } from "../automationMarks";
 import { isOnce, pauseReasonText } from "../automationWords";
@@ -101,7 +100,6 @@ function useRowDevice(deviceId: string): string | null {
  */
 export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: AutomationAsk; inset: string; actions: Actions } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
-  const logos = useAgentLogosShown();
   const device = useRowDevice(ask.device_id);
   const reason = pauseReasonText(ask.reason, t);
   const name = [ask.automation.name, device, t("automationScreen.title"), reason].filter(Boolean).join(", ");
@@ -122,7 +120,7 @@ export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: Au
         markClassName="pointer-events-none"
         mark={<>
           <StatusMark mark="turn" />
-          {logos ? <AutomationMark /> : null}
+          <AutomationMark kind={isOnce(ask.automation) ? "once" : "repeat"} />
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.automation.name}</span>
@@ -140,12 +138,12 @@ export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: Au
 
 /**
  * A once automation whose run ended, its own Needs You row (mission-104 S-4):
- * `<이름>` with the Needs You badge carrying a clock, `자동화 · 한 번 · ✓ 끝남
+ * `<이름>` with the turn mark and the clock in the logo's place, `자동화 · 한 번 · ✓ 끝남
  * · 4분` under it and the run's answer quoted; the row opens that run in the
  * automation screen, which puts it away. The 프로젝트 list's Needs You and the
  * 태스크 list's 내 차례 both draw it, after the automations stopped for a person.
  * With `rest` it is an automation's run looked at after it came to Needs You,
- * in the 태스크 list's 쉬는 중: the badge hollow as a read ask's, the clock or
+ * in the 태스크 list's 쉬는 중: the turn mark dimmed as a read ask's, the clock or
  * the repeat arrow as the automation runs, its line in a resting row's grey,
  * and its time since the run ended.
  */

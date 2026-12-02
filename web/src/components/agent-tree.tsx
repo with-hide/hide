@@ -1,3 +1,4 @@
+import { StatusMark } from "./status-mark";
 import { ChevronDownIcon, ChevronRightIcon, EyeIcon } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -22,7 +23,7 @@ export function askWhat(t: TFunction<"translation">, verb: RaiseVerb, what: stri
 
 /**
  * An ask as a line's parts: what to do, with no verb leading it. The warning
- * colour and the row's `!` already say it is the operator's turn, and whether
+ * colour and the row's turn mark already say it is the operator's turn, and whether
  * it is a question, an approval or a decision is what the line itself says
  * (status-marks B5, B33; the verb words stay in notifications and hints).
  */
@@ -95,7 +96,7 @@ export function DescendantMark({ agent }: { agent: AgentRow }) {
       data-descendant-mark={mark.kind}
       className="inline-flex shrink-0 items-center gap-xxs font-mono text-caption font-semibold text-warning"
     >
-      <span aria-hidden="true">!</span>
+      <StatusMark mark="turn" />
       <span aria-hidden="true">{mark.count}</span>
     </span>
   );

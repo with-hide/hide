@@ -138,7 +138,7 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
       { group: "done", count: 1, rows: [row(agent("i2", "테스트 고치기", 12, { device_id: "imac", group: "done", mark: "done", status_code: "idle", emphasized: true, place: "shop-api · fix/tests", line: { text: "완료 · 바뀐 파일 4개", mode: "news", tone: "news" } }))] },
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
-    asks: [{ id: "morning-report", name: "아침 리포트", reason: "login_expired" }],
+    asks: [{ id: "morning-report", name: "아침 리포트", once: false, reason: "login_expired" }],
     omitted: 3 });
   }
   if (host.room === box.room) changed({ online: false, lastSeen: Date.now() - 90 * MINUTE });
@@ -153,7 +153,7 @@ export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "pho
 
 const LOOK_AGENT = "l1";
 
-/** The one agent the scenes open: its row carries the eye mark (B11). */
+/** The one agent the scenes open: its row carries the 볼 것 mark (B11). */
 export function phoneLookGroups(): AgentGroup[] {
   const parent = agent(LOOK_AGENT, "PR 2090 리뷰 반영", 3, {
     group: "needs_you", mark: "look", status_code: "idle", emphasized: true, place: "hide · fix/review-2090",

@@ -1,3 +1,4 @@
+import { StatusMark } from "./components/status-mark";
 import { CheckIcon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
 import { useMinuteClock } from "./components/elapsed";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -38,7 +39,7 @@ export function ToneMark({ tone, quiet = false }: { tone: RecordTone; quiet?: bo
     case "skipped":
       return <MinusIcon aria-hidden="true" className={className} />;
     case "running":
-      return <span aria-hidden="true" className="flex size-(--size-icon-sm) shrink-0 items-center justify-center"><span className="size-(--size-tab-status-dot) rounded-full bg-agent-working" /></span>;
+      return <StatusMark mark="going" />;
     case "stopped":
       // ■, filled, so it never reads as an empty checkbox.
       return <SquareIcon aria-hidden="true" className={cn(className, "fill-current")} />;

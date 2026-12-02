@@ -258,7 +258,7 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
         hover={false}
         data-phone-agent={`${agent.device_id}|${agent.pane_id}`}
         className="active:bg-accent"
-        // The eye row opens on 볼 것; a question, an approval or any other row on the conversation as before (B11).
+        // A `look` row opens on 볼 것; a question, an approval or any other row on the conversation as before (B11).
         onClick={() => openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation")}
       />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center py-md">

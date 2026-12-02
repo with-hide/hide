@@ -2,6 +2,7 @@
 // into not seen and seen, and one View opened full screen as a change list, a document, an image or the words that say why
 // there is nothing to draw. The phone holds no path: a row is a View id, and hided finds the file (D-16).
 
+import { StatusMark } from "../components/status-mark";
 import { AppWindowIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
@@ -101,7 +102,7 @@ function Tile({ row }: { row: LookRow }) {
   return (
     <span aria-hidden="true" className="relative flex size-(--size-touch-target) shrink-0 items-center justify-center overflow-hidden rounded-md bg-card text-muted-foreground">
       <Icon className="size-(--size-icon-lg)" />
-      {row.unseen ? <span className="absolute left-xxs top-xxs size-(--size-status-mark) rounded-full bg-warning" data-phone-look-dot="true" /> : null}
+      {row.unseen ? <StatusMark mark="look" className="absolute left-xxs top-xxs" data-phone-look-dot="true" /> : null}
     </span>
   );
 }

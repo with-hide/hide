@@ -1,5 +1,6 @@
 import type { NodeLook, NodePace } from "../missions";
 import { cn } from "../lib/utils";
+import { MarkDot, MarkRing } from "./mark-shapes";
 import { Hint } from "./ui/tooltip";
 
 // A mission card's state as a mark of the same family as an agent's status
@@ -25,39 +26,23 @@ export function MissionNodeMark({ look, label, pace = null, failed = false, hint
   const mark = (
     <span role="img" aria-label={label} data-node-mark={look} data-node-mark-pace={moves ?? undefined} data-node-mark-failed={(failed && look === "done") || undefined} className={cn("inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center", className)}>
       <svg viewBox="0 0 12 12" className={cn("size-full", moves === "working" && "motion-safe:animate-working-pulse")} aria-hidden="true">
-        {failed && look === "done" ? <Dot tone="fill-mission-failed" /> : moves === "stopped" ? <Dot tone="fill-mission-stopped" /> : moves !== null ? <Dot tone="fill-mission-working" /> : <Shape look={look} />}
+        {failed && look === "done" ? <MarkDot className="fill-mission-failed" /> : look === "working" ? <MarkDot className={moves === "stopped" ? "fill-mission-stopped" : "fill-mission-working"} /> : <Shape look={look} />}
       </svg>
     </span>
   );
   return hint ? <Hint label={label}>{mark}</Hint> : mark;
 }
 
-/** The ring of a node no one has moved, an agent's quiet ring (`StatusMark`), and the dot that reaches its outer edge. */
-const RING = 3.4;
-const RING_STROKE = 1.3;
-const DOT = RING + RING_STROKE / 2;
-
-function Dot({ tone }: { tone: string }) {
-  return <circle cx="6" cy="6" r={DOT} className={tone} />;
-}
-
-/** The hollow ring of a node no one has moved, its stroke inside the dot's edge as an agent's quiet ring is. */
-function Ring({ tone }: { tone: string }) {
-  return <circle cx="6" cy="6" r={RING} fill="none" strokeWidth={RING_STROKE} className={tone} />;
-}
-
-function Shape({ look }: { look: NodeLook }) {
+function Shape({ look }: { look: Exclude<NodeLook, "working"> }) {
   switch (look) {
-    case "working":
-      return <Dot tone="fill-mission-working" />;
     case "done":
-      return <Dot tone="fill-mission-done" />;
+      return <MarkDot className="fill-mission-done" />;
     case "waiting":
     case "external":
-      return <Ring tone="stroke-muted-foreground" />;
+      return <MarkRing className="stroke-muted-foreground" />;
     case "cancelled":
-      return <Ring tone="stroke-mission-cancelled" />;
+      return <MarkRing className="stroke-mission-cancelled" />;
     case "dropped":
-      return <Ring tone="stroke-muted-foreground opacity-(--opacity-dimmed)" />;
+      return <MarkRing className="stroke-muted-foreground opacity-(--opacity-dimmed)" />;
   }
 }

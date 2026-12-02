@@ -4,6 +4,7 @@
 // order and folds; this joins them and says, per computer, why its rows are
 // not there yet. Pure, so every rule is tested without a socket.
 
+import { isOnce } from "../automationWords";
 import { missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
 import type { Presence } from "./presence";
 
@@ -71,13 +72,13 @@ export function hostLine(presence: Presence | undefined): HostLine | null {
 }
 
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */
-export type GatheredAsk = { id: string; name: string; reason: NonNullable<PhoneAutomation["paused"]>["reason"] };
+export type GatheredAsk = { id: string; name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"] };
 
 /** The automations a computer's `asks` names that are paused, as its own list draws them (`AutomationAskRows`); the rest is not kept. */
 export function asksOf(automations: readonly PhoneAutomation[], asks: readonly string[]): GatheredAsk[] {
   return asks.flatMap((id) => {
     const automation = automations.find((candidate) => candidate.id === id);
-    return automation?.paused ? [{ id, name: automation.name, reason: automation.paused.reason }] : [];
+    return automation?.paused ? [{ id, name: automation.name, once: isOnce(automation), reason: automation.paused.reason }] : [];
   });
 }
 

@@ -505,7 +505,7 @@ function reopenDetail(): void {
   send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true });
 }
 
-/** Opens an agent's detail; the eye row of the list opens it on 볼 것 (B11), any other row on the conversation. */
+/** Opens an agent's detail; a `look` row of the list opens it on 볼 것 (B11), any other row on the conversation. */
 export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void {
   const state = usePhone.getState();
   if (!state.groups) {

@@ -1700,7 +1700,7 @@ it("lists the Views linked to the decision, seen or not, each bringing its View 
     const rows = () => [...linked.container.querySelectorAll<HTMLElement>("[data-mission-banner-view]")];
     expect(linked.q("[data-mission-banner-views]")?.firstElementChild?.textContent).toBe("To look at 4");
     expect(rows().map((row) => row.dataset.missionBannerView)).toEqual(["d7", "d8", "d9"]);
-    // The one not looked at wears the eye; who linked it is said on each row.
+    // The one not looked at wears the turn mark; who linked it is said on each row.
     expect(rows().map((row) => row.querySelector('[data-mark="look"]') !== null)).toEqual([false, true, false]);
     expect(rows()[0]?.dataset.missionBannerViewBy).toBe("conductor");
     await act(async () => linked.q("[data-mission-banner-views-more]")!.click());

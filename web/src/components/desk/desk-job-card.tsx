@@ -181,7 +181,7 @@ export function JobLine({ job, place = true, stateWord = true, className }: { jo
   );
 }
 
-/** The mark at a job's left (D-75): its sidebar row's status mark, hollow for an ask already read; a job with no row leaves the slot empty. */
+/** The mark at a job's left (D-75): its sidebar row's status mark, dimmed for an ask already read; a job with no row leaves the slot empty. */
 export function JobMark({ job }: { job: DeskJob }) {
   return <StatusMark mark={job.mark} read={job.mark_read} data-desk-job-mark={job.state} />;
 }
@@ -201,7 +201,7 @@ export function JobLead({ job }: { job: DeskJob }) {
   );
 }
 
-/** The mark on an output not looked at yet: the look eye the sidebar draws for a View to look at (Doop B4), named for a screen reader. */
+/** The mark on an output not looked at yet: the turn mark the sidebar draws for a View to look at (Doop B4), named for a screen reader. */
 export function UnseenMark({ className }: { className?: string }) {
   const { t } = useInterfaceTranslation();
   return <StatusMark mark="look" label={t("desk.outputs.unseen")} className={className} data-desk-output-unseen="true" />;

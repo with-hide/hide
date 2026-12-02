@@ -176,7 +176,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   };
   const unreachable = remote !== null && !remote.reachable;
   // A raised row draws what its agent opened as a chip under its line, which then says the agent's own (operator decision
-  // 2026-11-23); a tree row keeps to one line and draws none, its eye saying there is something to look at.
+  // 2026-11-23); a tree row keeps to one line and draws none, its turn mark saying there is something to look at.
   const look = !tree && !unreachable && actions ? agent.look ?? null : null;
   const line = tree ? projectTreeLine(agent) : sidebarLine(agent, { lookChip: look !== null });
   const branch = branchShown ? branchChip(agent) : null;

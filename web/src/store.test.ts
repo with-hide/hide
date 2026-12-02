@@ -190,7 +190,7 @@ describe("snapshot merge", () => {
     });
     const state = useShellStore.getState();
     expect(state.agents[0]?.unknown).toBe(true);
-    // A state Hide cannot read draws no mark rather than a `!` (status-marks B16).
+    // A state Hide cannot read draws no mark rather than a turn mark (status-marks B16).
     expect(state.agents[0]?.mark).toBe("unknown");
     expect(state.diagnostics[0]).toContain("brand_new");
   });
@@ -205,7 +205,7 @@ describe("snapshot merge", () => {
     expect(state.diagnostics.some((line) => line.includes("mark=sparkle"))).toBe(true);
   });
 
-  it("keeps a sleeping agent's moon and a waiting agent's dashed ring (status-marks D-21, D-25)", () => {
+  it("keeps a sleeping agent's moon and a waiting agent's still dot (status-marks D-21, D-25)", () => {
     useShellStore.getState().applyFrame({
       type: "snapshot",
       payload: { rest: { navigator: { agents: [
