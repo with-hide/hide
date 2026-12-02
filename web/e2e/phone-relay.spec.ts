@@ -214,6 +214,7 @@ test("choosing another computer of the same version swaps it in place, and Back 
   relay.relayEndpoints.set(second.pairing.room, second.wsUrl);
   relay.state.macName = "MacBook";
   second.state.macName = "Mac mini";
+  second.state.pane = "pane-two";
   try {
     await pair(page, relay);
     await page.goto(relay.origin + "/" + new URL(second.qr).hash);
@@ -228,6 +229,7 @@ test("choosing another computer of the same version swaps it in place, and Back 
     await expect(page.locator("[data-phone-host-picker]")).toContainText("MacBook");
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     await expect(page.locator('[data-phone-agent="test-device|pane-one"]')).toBeVisible();
+    await expect(page.locator('[data-phone-agent="test-device|pane-two"]')).toHaveCount(0);
     await expect(page.locator('[data-phone-tabs="agents"]')).toBeVisible();
     expect(await samePage()).toBe(true);
     // Back is the page the second computer was paired on, whose address still says it was a pairing.
@@ -235,6 +237,7 @@ test("choosing another computer of the same version swaps it in place, and Back 
     await expect(page).toHaveURL(new RegExp(`/p/${PHONE_PROTOCOL}/\\?host=${second.pairing.room}(&|$)`));
     await expect(page.locator("[data-phone-host-picker]")).toContainText("Mac mini");
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+    await expect(page.locator('[data-phone-agent="test-device|pane-two"]')).toBeVisible();
     expect(await samePage()).toBe(true);
     expect(relay.errors).toEqual([]);
     expect(second.errors).toEqual([]);

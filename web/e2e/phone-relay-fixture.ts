@@ -96,7 +96,9 @@ export async function startPhoneRelay(port = 0) {
     /** The Mac's explicit interface language, and whether it reaches a device over SSH, as an `agents` frame says them. */
     interfaceLanguage: null as string | null, reached: false,
     /** The computer's name as its hello says it, so two rooms read apart; the pairing's own name until a test sets one. */
-    macName: null as string | null };
+    macName: null as string | null,
+    /** The listed agent's pane, so the two rooms' rows read apart. */
+    pane: agent.pane_id };
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -113,7 +115,7 @@ export async function startPhoneRelay(port = 0) {
     }
   };
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
-    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}) } as PhoneAgent & { kind: "agent" }] },
+    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}) } as PhoneAgent & { kind: "agent" }] },
     { group: "working", count: 2, rows: [] },
   ] });
   // One mission that waits on the Conductor's question, as the core's `missions` frame lists it.
