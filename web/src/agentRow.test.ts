@@ -55,8 +55,8 @@ describe("the second line (sidebar-agent-status D-05, B7, B8)", () => {
 describe("the mark and the badge (status-marks D-01, D-02, B19)", () => {
   it("dims only a read turn; every other mark draws in its own colour", () => {
     expect(markTone(row("ask", { demand: "question", activity: "stopped", group: "needs_you", emphasized: true, unread: true }))).toBe("");
-    expect(markTone(row("asked", { demand: "question", activity: "stopped", group: "seen" }))).toBe("opacity-(--opacity-read-status)");
-    expect(markTone(row("blocked-read", { demand: "error", activity: "stopped", group: "seen" }))).toBe("opacity-(--opacity-read-status)");
+    expect(markTone(row("asked", { demand: "question", activity: "stopped", group: "seen" }))).toBe("opacity-(--opacity-read-turn)");
+    expect(markTone(row("blocked-read", { demand: "error", activity: "stopped", group: "seen" }))).toBe("opacity-(--opacity-read-turn)");
     expect(markTone(row("root", { activity: "stopped", wait: "children" }))).toBe("");
     expect(markTone(row("idle", { activity: "stopped", mark: "quiet" }))).toBe("");
   });

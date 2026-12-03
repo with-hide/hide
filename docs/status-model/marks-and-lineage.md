@@ -15,7 +15,7 @@ Four say whose move is next, told apart by shape, colour and motion; `unknown` s
 
 | Mark | Shape | When |
 | --- | --- | --- |
-| `turn` | A warning dot | The operator's turn: the row is in Needs You or carries an escalation, or it is an own question, approval or block the operator has read (drawn at `--opacity-read-status`) |
+| `turn` | A warning dot | The operator's turn: the row is in Needs You or carries an escalation, or it is an own question, approval or block the operator has read (drawn at `--opacity-read-turn`) |
 | `look` | The same warning dot | The operator's turn to look at a View the agent opened, on an unread row with nothing else asked of them (A View to look at); its hover and name read `볼 것 · <View>`; read, the row draws its own mark and the View stays as its chip |
 | `going` | A grey dot (`--status-working`) that breathes, fading to `--opacity-working-pulse` and back once every `--motion-working-pulse` seconds (still under a reduced-motion setting) | In progress: the agent works |
 | `waiting` | The quiet ring's shape in the working grey, still: the agent rests while work it started runs | In progress while the agent waits (`wait`) on children, a background task, its pull request's checks or a reply, or a delegated child's own question, approval or block waits on its parent's answer, a blocked one through its parent's grace ([delivery.md: A blocked child](../delivery.md#a-blocked-child)); its hover and name read `진행 중 · 대기`, or the request's word for a delegated child's request (`진행 중 · 막힘`) |

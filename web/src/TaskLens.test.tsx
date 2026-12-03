@@ -674,7 +674,7 @@ it("dims a read question's turn mark in 쉬는 중 and leaves an unread question
   const { container } = await render(snapshot(agents, [card("asking", "needs_you", "hide-main"), { ...card("asked", "resting", "hide-main"), read: true }]), agents);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
   const mark = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-mark="turn"]`)!;
-  expect(mark("asked").classList.contains("opacity-(--opacity-read-status)")).toBe(true);
+  expect(mark("asked").classList.contains("opacity-(--opacity-read-turn)")).toBe(true);
   expect(mark("asking").getAttribute("data-mark-read")).toBeNull();
   expect(mark("asking").className).not.toContain("opacity-");
 });

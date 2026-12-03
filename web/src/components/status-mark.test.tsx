@@ -77,7 +77,7 @@ it("changes the same circle when the mark changes, so its colour and fill move r
 
 it("dims a read turn and keeps the moon for a sleeping agent and an empty slot for an unknown row", async () => {
   const read = await draw(<StatusMark mark="turn" read />);
-  expect(read.className).toContain("opacity-(--opacity-read-status)");
+  expect(read.className).toContain("opacity-(--opacity-read-turn)");
   expect((await draw(<StatusMark mark="asleep" />)).querySelector(".lucide-moon")).not.toBeNull();
   expect((await draw(<StatusMark mark="unknown" />)).childElementCount).toBe(0);
 });

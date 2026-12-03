@@ -254,9 +254,9 @@ export function lineTone(line: RowLine, agent: Pick<AgentRow, "state">): string 
   return line.mode === "news" || line.mode === "checks_passed" ? "text-foreground" : "text-subtle-foreground";
 }
 
-/** The status mark's dimming: a read turn draws at the read-status opacity. */
+/** The status mark's dimming: a read turn draws at the read-turn opacity (`StatusMark`'s `read`). */
 export function markTone(agent: Pick<TabAgent, "state">): string {
-  return agent.state.mark_tone.read ? "opacity-(--opacity-read-status)" : "";
+  return agent.state.mark_tone.read ? "opacity-(--opacity-read-turn)" : "";
 }
 
 /** The name of a mark, in the operator's language: 내 차례, 볼 것, 진행 중, 읽을 것, 조용함, 재움. An unknown row has no mark to name. */

@@ -29,8 +29,10 @@ import { Hint } from "./ui/tooltip";
  * outside the circle (status-marks D-21). A row of unknown state, and a slot
  * with no live agent behind it (`null`: an ended session, a disconnected
  * device's row), keep the slot empty so titles line up (D-04, D-05). `read`
- * dims the mark to the read-status opacity on every surface, as a caller's
- * `markTone` class dims a read turn (operator decision 2026-11-24). A surface
+ * dims the mark to the read-turn opacity on every surface, as a caller's
+ * `markTone` class dims a read turn (operator decisions 2026-11-24,
+ * 2026-12-03): fainter than a read line, since a filled warning dot outweighs
+ * a line of grey words and a read turn otherwise still asks for a look. A surface
  * with no second line passes `label`, the mark's words, so its hover and
  * accessible name tell a waiting ring from a working one, and say the turn's
  * verb, which the one turn mark leaves to words (B36). Who started a row (an
@@ -58,7 +60,7 @@ export function StatusMark({ mark, label, read = false, human = false, className
       data-mark={mark ?? undefined}
       data-mark-read={read ? "true" : undefined}
       data-mark-human={person ? "true" : undefined}
-      className={cn("inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center", read && "opacity-(--opacity-read-status)", className)}
+      className={cn("inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center", read && "opacity-(--opacity-read-turn)", className)}
       {...rest}
     >
       {look ? (
