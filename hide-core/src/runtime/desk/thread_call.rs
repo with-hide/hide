@@ -624,6 +624,12 @@ impl Runtime {
             }
             listed => listed.is_some(),
         };
+        // A number no thread ever took is refused before anything is
+        // queued, so no removal waits on a path a later post saves its body
+        // to (review round 2, C1).
+        if !listed && (thread == 0 || thread >= self.desk.threads.next_number()) {
+            return Err("thread_not_found");
+        }
         // The line is gone from every list now; its file follows its index
         // line as a swept thread's does.
         let saving = self
@@ -822,6 +828,31 @@ pub(super) mod tests {
             Ok(json!({"thread": 1}))
         );
         assert!(!file.exists(), "the delete asked again removed it");
+    }
+
+    /// Review round 2, C1: a number no thread took, 0 or the next one, is
+    /// refused and queues nothing, so the post that takes that number next
+    /// keeps its file.
+    #[test]
+    fn a_delete_of_a_number_no_thread_took_is_refused_and_leaves_its_path_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "첫 글"}})).unwrap();
+        for number in [0, 2] {
+            assert_eq!(
+                call(&mut runtime, json!({"delete": {"thread": number}})),
+                Err("thread_not_found".into()),
+                "{number}"
+            );
+        }
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"text": "둘째 글"}})),
+            Ok(json!({"thread": 2}))
+        );
+        let index = runtime.desk.threads.changed_written(2).expect("a store");
+        assert_eq!(index.wait(crate::latest_file::DISK_WAIT), Ok(()));
+        let threads = layout::desk_threads_dir(&root.path().join("state"));
+        assert!(layout::desk_thread_file(&threads, 2).exists(), "its file stays");
     }
 
     /// A thread deleted while its agent answers stops that turn before its
