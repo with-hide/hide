@@ -327,6 +327,20 @@ pub fn desk_thread_file(threads_dir: &Path, number: u64) -> PathBuf {
     threads_dir.join(format!("{number}.json"))
 }
 
+/// Hide Bot's bots (PRD Hide Bot 2 D-06, D-09): each bot's name, face,
+/// agent, default project, words and Memory switch, beside `desk.json` and
+/// outside it, so an older Hide neither reads nor removes it; its owner is
+/// the core's bot store.
+pub fn desk_bots_store(state_dir: &Path) -> PathBuf {
+    desk_dir(state_dir).join("bots.json")
+}
+
+/// The folder a made bot's threads run in and its Memory is kept for
+/// (D-17), under Desk's folder `desk`; the default bot runs in Desk's own
+/// working folder (`hide_desk::adapter::work_dir`), where its stored
+/// sessions load. Never a Project (D-31).
+pub const DESK_BOTS_FOLDER: &str = "bots";
+
 /// `desk.json` as it was before its conversation became thread 1, written
 /// once and readable by its owner alone, so a downgrade can be put back by
 /// hand.

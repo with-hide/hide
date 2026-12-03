@@ -103,9 +103,12 @@ impl Runtime {
         thread: u64,
         text: &str,
         message: u64,
+        way: Option<crate::model::DeskAnswerWay>,
+        surface: crate::product_analytics::ActiveSurface,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         let ask = line.ask.take()?;
+        let bot = line.bot.clone();
         // Written with the answer, before the index lets the question go.
         body.settled_ask = body.settled_ask.max(ask.item);
         let card = body
@@ -114,6 +117,7 @@ impl Runtime {
             .iter_mut()
             .find(|item| item.id() == ask.item);
         let mut named = None;
+        let mut chose = false;
         if let Some(DeskItem::Ask {
             choices,
             answer,
@@ -122,15 +126,37 @@ impl Runtime {
         }) = card
         {
             named = session.as_ref().map(|session| session.name.clone());
+            // Words of the operator's own stay theirs, even when they spell
+            // a choice; a window that does not say is read by the words.
+            let choice = (way != Some(crate::model::DeskAnswerWay::Direct))
+                .then(|| choices.iter().position(|choice| choice == text))
+                .flatten()
+                .and_then(|at| u32::try_from(at).ok());
+            chose = choice.is_some();
             *answer = Some(DeskAskAnswer {
-                choice: choices
-                    .iter()
-                    .position(|choice| choice == text)
-                    .and_then(|at| u32::try_from(at).ok()),
+                choice,
                 text: text.to_owned(),
                 at_ms: crate::links::now_ms(),
                 message,
             });
+        }
+        // Counted once the index that let the question go is on disk, so
+        // an answer a stop lost and the operator gave again counts once
+        // (B52).
+        let way = if chose {
+            crate::product_analytics::AnswerWay::Choice
+        } else {
+            crate::product_analytics::AnswerWay::Direct
+        };
+        if let Some(sink) = self.product_analytics.clone() {
+            let event = crate::product_analytics::Event::DeskAskAnswered {
+                bot: self.desk_bot_kind(bot.as_deref()),
+                way,
+                surface,
+            };
+            self.desk
+                .threads
+                .after_next_index(Box::new(move || sink.capture(event)));
         }
         let about = ask
             .pane()
@@ -241,6 +267,44 @@ mod tests {
             unreachable!()
         };
         assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
+    }
+
+    /// PRD Hide Bot 2 B52: a bot's question card answered counts once, by
+    /// a choice or by words of the operator's own, and a second reply to
+    /// the thread answers no card and counts nothing.
+    #[test]
+    fn an_answered_card_counts_once_by_its_way() {
+        use crate::product_analytics::{ActiveSurface, AnswerWay, DeskBotKind, Event};
+        let answered = |way| Event::DeskAskAnswered {
+            bot: DeskBotKind::Hide,
+            way,
+            surface: ActiveSurface::Desktop,
+        };
+        for (answer, way) in [
+            ("Merge", AnswerWay::Choice),
+            ("wait for CI", AnswerWay::Direct),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let statistics =
+                std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+            bot.runtime.install_product_analytics(statistics.clone());
+            let caller = desk_caller_id(bot.grant);
+            ask_as(&mut bot.runtime, &caller, &["Merge", "Not yet"], None).unwrap();
+            statistics.take();
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": answer})));
+            assert!(send(
+                &mut bot.runtime,
+                Some(1),
+                json!({"text": "and then?"})
+            ));
+            let counted: Vec<Event> = statistics
+                .take()
+                .into_iter()
+                .filter(|event| matches!(event, Event::DeskAskAnswered { .. }))
+                .collect();
+            assert_eq!(counted, [answered(way)], "{answer}");
+        }
     }
 
     /// B18: the thread holds one question, the one its agent needs now: a

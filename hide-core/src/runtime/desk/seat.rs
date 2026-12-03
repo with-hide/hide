@@ -17,6 +17,7 @@
 //! with the process.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -352,6 +353,73 @@ pub(super) struct Send {
     /// which [`Runner::send`] writes over what the runtime put here: an end
     /// asked after it means the runtime gave the turn up.
     pub ends: u64,
+    /// What the thread's bot gives its session (PRD Hide Bot 2 D-09, D-17).
+    pub bot: Box<SeatBot>,
+}
+
+/// What a turn takes from its thread's bot.
+#[derive(Clone, Default)]
+pub(super) struct SeatBot {
+    /// The made bot whose own folder its sessions open in, made here if it
+    /// is not there yet and refused when it is not the bot's own
+    /// (`desk::bots::bot_folder`); none for the default bot, whose sessions
+    /// open in Desk's own working folder.
+    pub made: Option<String>,
+    /// What the bot adds to a new session's first message.
+    pub brief: hide_desk::BotBrief,
+    /// Where the bot's Memory is read for a new session, while it is on.
+    pub memory: Option<SeatMemory>,
+}
+
+/// The bot's Memory a new session reads (PRD Hide Bot 2 B25): its folder as
+/// a Memory project, in the store at `database`.
+#[derive(Clone)]
+pub(super) struct SeatMemory {
+    pub database: PathBuf,
+    pub node: crate::node::NodeId,
+    /// The project the bot's Memory was turned on as, read as it is, never
+    /// by the folder's path again (review round 1).
+    pub memory: crate::desk::bots::BotMemory,
+}
+
+/// The longest a new session waits for its bot's Memory, as an agent's own
+/// session-start hook does; past it the session starts without it.
+const MEMORY_READ: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl SeatMemory {
+    /// What the bot's Memory gives session `session_id` of `adapter`; none
+    /// when it holds nothing or cannot be read in time.
+    fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
+        let until = std::time::Instant::now() + MEMORY_READ;
+        let root = hide_platform::path::from_wire(&self.memory.root)
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.bot_memory_unread",
+                    "error": error.to_string(),
+                }));
+            })
+            .ok()?;
+        let identity = hide_project::ProjectIdentity {
+            id: self.memory.id.clone(),
+            checkout_root: root.clone(),
+            root,
+            device_id: self.node.as_str().to_owned(),
+            kind: hide_project::ProjectKind::Folder,
+        };
+        hide_memory::hook::context_until(
+            &self.database,
+            &identity,
+            hide_memory::hook::HookRequest {
+                runtime_id: adapter.as_str(),
+                event: hide_memory::hook::HookEvent::SessionStart,
+                session_id,
+                prompt: None,
+                task_context: None,
+            },
+            move || std::time::Instant::now() >= until,
+        )
+        .context
+    }
 }
 
 /// What a report answers, which the runtime checks against its seat first.
@@ -446,6 +514,9 @@ struct Running {
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
+    /// The folder its session opened in: Desk's working folder, or its
+    /// bot's (PRD Hide Bot 2 D-17).
+    work: PathBuf,
     /// The thread that reads the session's own record, for an agent whose
     /// record writes where its background work ended, through `node`, the
     /// core's own, as the last message carried it.
@@ -626,8 +697,15 @@ impl SeatWorker {
             return false;
         }
         if send.resume.is_none() || resume_failed {
+            let mut brief = send.bot.brief.clone();
+            brief.memory = send
+                .bot
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.context(send.adapter, &running.session_id));
             running.guide =
-                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone());
+                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
+                    .with_bot(brief);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,
@@ -686,7 +764,19 @@ impl SeatWorker {
         if let Err(error) = self.platform.bind(&credential, host.pid(), host.started()) {
             return Err(close(&self.platform, host, OpenError::Failed(error)));
         }
-        let work = adapter::work_dir(&places.desk);
+        let work = match &send.bot.made {
+            Some(bot) => match crate::desk::bots::bot_folder(&places.desk, bot, true) {
+                Ok(Some(work)) => work,
+                refused => {
+                    return Err(close(
+                        &self.platform,
+                        host,
+                        OpenError::Failed(format!("the bot's folder: {refused:?}")),
+                    ));
+                }
+            },
+            None => adapter::work_dir(&places.desk),
+        };
         let opened = match session::open(host.connection(), &work, send.resume.as_deref()) {
             Ok(opened) => opened,
             Err(error) => {
@@ -744,6 +834,7 @@ impl SeatWorker {
                 node: None,
                 since_ms: 0,
                 now: None,
+                work,
             },
             opened.resume_failed,
             choices,
@@ -1017,7 +1108,7 @@ impl SeatWorker {
         let request = permission::read_request(params, announced);
         let places = self.platform.places();
         let hide = places.hide_dir.join(hide_program());
-        let cwd = hide_platform::path::to_wire_lossy(&adapter::work_dir(&places.desk));
+        let cwd = hide_platform::path::to_wire_lossy(&running.work);
         let home = hide_platform::host::home_dir()
             .ok()
             .map(|home| hide_platform::path::to_wire_lossy(&home));
@@ -1372,6 +1463,7 @@ pub(super) mod tests {
                 node: None,
                 since_ms: 0,
                 now: None,
+                work: PathBuf::new(),
             }),
         }
     }

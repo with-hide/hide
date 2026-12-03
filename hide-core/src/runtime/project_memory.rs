@@ -1316,6 +1316,72 @@ struct MemoryActionOutcome {
     unseen: Option<(u64, u32, super::memory_promotion::PromotionStart)>,
 }
 
+/// Turns the Memory of a Hide Bot bot's folder on or off, or deletes it
+/// (PRD Hide Bot 2 D-17), by the project it was turned on as and never by
+/// its path again, so the project checked is the project changed (review
+/// round 1); the same change a Project's switch makes, on being the
+/// disclosure accepted. Off the lock. Off and delete of a store never made
+/// make none.
+pub(super) fn switch_bot_memory(
+    node: &crate::node::NodeId,
+    database: &Path,
+    memory: &crate::desk::bots::BotMemory,
+    action: MemoryAction,
+) -> Result<(), String> {
+    if action != MemoryAction::Enable && !hide_memory::MemoryStore::exists(database) {
+        return Ok(());
+    }
+    let root = hide_platform::path::from_wire(&memory.root).map_err(|error| error.to_string())?;
+    let mut store =
+        super::memory::open_memory_store(database).map_err(|error| error.to_string())?;
+    if let Some((kind, message)) = switch_project(&mut store, &memory.id, &root, node, action)? {
+        crate::diagnostic!(json!({"component": "memory", "kind": kind, "message": message}));
+    }
+    Ok(())
+}
+
+/// A Project's Memory turned on (the disclosure accepted), off, or deleted
+/// with its data; what a deletion left for later, said for the log.
+fn switch_project(
+    store: &mut hide_memory::MemoryStore,
+    id: &str,
+    root: &Path,
+    node: &crate::node::NodeId,
+    action: MemoryAction,
+) -> Result<Option<(String, String)>, String> {
+    match action {
+        MemoryAction::Enable => {
+            store
+                .ensure_project(id, root, node.as_str())
+                .map_err(|error| error.to_string())?;
+            store
+                .set_enabled(id, true, true)
+                .map_err(|error| error.to_string())?;
+            Ok(None)
+        }
+        MemoryAction::Disable => {
+            store
+                .set_enabled(id, false, false)
+                .map_err(|error| error.to_string())?;
+            Ok(None)
+        }
+        MemoryAction::Delete => {
+            let deletion = store
+                .delete_project_data(id)
+                .map_err(|error| error.to_string())?;
+            Ok(deletion.cleanup_warning.map(|warning| {
+                (
+                    "memory.delete_cleanup_deferred".to_owned(),
+                    format!(
+                        "Project Memory data was deleted; page cleanup was deferred: {warning}"
+                    ),
+                )
+            }))
+        }
+        _ => Err("not a switch of a Project's Memory".to_owned()),
+    }
+}
+
 fn mutate_memory(
     node: &crate::node::NodeId,
     sessions_node: &dyn crate::node_access::NodeLink,
@@ -1336,36 +1402,17 @@ fn mutate_memory(
     let number = payload.number;
     let named = || number.ok_or("The Memory action names no card");
     match payload.action {
-        MemoryAction::Enable => {
-            // Turning Memory on is accepting the disclosure the switch shows.
-            store
-                .ensure_project(&identity.id, &identity.root, node.as_str())
-                .map_err(|error| error.to_string())?;
-            store
-                .set_enabled(&identity.id, true, true)
-                .map_err(|error| error.to_string())?;
-            Ok(outcome())
-        }
-        MemoryAction::Disable => {
-            store
-                .set_enabled(&identity.id, false, false)
-                .map_err(|error| error.to_string())?;
-            Ok(outcome())
-        }
-        MemoryAction::Delete => {
-            let deletion = store
-                .delete_project_data(&identity.id)
-                .map_err(|error| error.to_string())?;
+        // Turning Memory on is accepting the disclosure the switch shows.
+        MemoryAction::Enable | MemoryAction::Disable | MemoryAction::Delete => {
+            let diagnostic = switch_project(
+                &mut store,
+                &identity.id,
+                &identity.root,
+                node,
+                payload.action,
+            )?;
             Ok(MemoryActionOutcome {
-                unseen: None,
-                diagnostic: deletion.cleanup_warning.map(|warning| {
-                    (
-                        "memory.delete_cleanup_deferred".to_owned(),
-                        format!(
-                            "Project Memory data was deleted; page cleanup was deferred: {warning}"
-                        ),
-                    )
-                }),
+                diagnostic,
                 ..outcome()
             })
         }

@@ -769,6 +769,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         watch: Arc::clone(&watch),
         index: Arc::clone(&index),
         attachments: Arc::clone(&attachments),
+        desk_calls: Arc::default(),
         opener,
         token: Arc::new(token.clone()),
         pane_capabilities: Arc::clone(&pane_capabilities),

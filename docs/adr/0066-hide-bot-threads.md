@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -101,6 +101,51 @@ A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, 
 A read names a chip by its name, never its hidden form, and carries no guide.
 A new session is told, before its first ordinary message, the newest 20 other threads, one line each, cleaned of control characters and cut to 120 characters (D-04), and reads one with `hide thread read` when it needs it.
 
+### Bots
+
+PRD Hide Bot 2 (mission-124) makes Hide Bot one of many bots on a machine (D-06, D-09): each has a name, a face, an agent with its model and effort, a default project, words it always keeps in mind, a Memory switch and the selection its room's box holds.
+They live in `~/.hide/state/desk/bots.json` (`hide_kit::layout::desk_bots_store`, `hide-core/src/desk/bots.rs`), beside the threads and outside `desk.json`, so an older Hide neither reads nor removes them, written by the thread store's one writer ahead of every thread file (`Tier::Base`), so no thread on disk names a bot the file does not hold; a file this build cannot read is left for the build that can, its bots the default one in memory, and no bot is made, changed or deleted meanwhile (`desk_bots_unreadable`).
+The default bot, `hide`, comes first and cannot be deleted (B29, `desk_bot_default`); its box stays `desk.json`'s `selection`, which an older Hide reads too.
+Its agent, model and effort are its record's, written together, and `desk.json`'s default agent is the copy an older Hide reads; Settings' default agent sets the three together, with no model or effort, and shows the record's (B8).
+The copy has its own worker so other bots' file work can continue during a slow write.
+The worker waits for the record and the copy target (`copy.copying` in `bots.json`) to reach disk before writing the copy.
+Only a confirmed write advances the target and records what reached disk (`copy.copied`).
+A write still running after ten seconds logs its age and the worker keeps waiting for that write.
+So a start tells a write of this build that a stop cut short, at any of those writes and across two changes in a row, from a change an older Hide made: a copy this build wrote or was writing keeps the record and is written again, and a copy naming anything else, none included, takes the record to that agent with no model or effort (`Runtime::desk_bot_copy_matched`).
+The first start of this build keeps the box's last pick as the default bot's own agent, model and effort together, so a post's one-off pick after it never becomes them; with no agent fixed at all, the bot has none of its own, the box keeps what it last picked, and a new bot starts on that pick (B8, B30).
+A made bot's id is `b<n>` from a number that only grows, so a deleted bot's id never names another; at most 32 are live and 64 recorded with those being deleted (D-36, `desk_bots_full`); a name is 1 to 24 characters, the words at most 8 KiB and a model or effort 128 bytes (`desk_bot_value_long`), and a change whose list could pass the 2 MiB the file is read with is refused before it is kept (`desk_bots_large`).
+Restoring the list drops and logs records with an id outside `hide` or `b` followed by a positive `u64` in decimal without leading zeros.
+A make and a post sent again with their window's key (`intent`) answer the bot or thread the first one made, before or after a restart, and change nothing.
+Before it commits a make's picture or a message's files, hided asks the core to admit the request (`check`, which a window never sends).
+For a keyed make or a new thread, an existing result answers this check and needs no files committed again.
+A reply's check returns the thread it will go to, and hided still commits the files and sends the reply.
+hided runs such calls one at a time per key, from that check to the core's answer, and keeps the answer of one that committed its stages, a refusal with its kept files included, so the same call sent again, or at the same time from another window, waits for the first and gets its answer without its stages asked for again (`desk_thread_call::KeyedCalls`: at most 64 running and waiting, past which `desk_thread_unavailable`, and the newest 64 answers).
+A restart of hided empties its staging folder, so a stage sent before it is `unknown_stage`, and the window uploads the files again and sends the same key; the core's record of a make or post key answers what it made, or the new files make it once.
+A make or post the operator changes takes a new key.
+A thread names its bot on its line and in its file (`bot`), and none is the default bot's, so every thread from before many bots is the default bot's with its number and no thread is written again (B30); a thread naming a bot the list does not hold is the default bot's.
+An older Hide writes the index without each line's bot and without the index's `bots` mark; the next start of this build reads each line from the first made bot's first number on (`first_thread`) that names none back from its own file, which keeps it unless the older Hide wrote that file too, and a line whose file names none stays the default bot's (`thread_store::recover_bots`).
+So a downgrade and an upgrade bring back every bot and every thread a made bot had before the downgrade untouched there, while a thread the older Hide made, or replied in and so wrote again, is the default bot's after.
+A window makes, changes and deletes a bot with `desk_thread_call` (`bot_create`, `bot_edit`, `bot_delete`), answered to it alone with the refusal's code; a picture given as a face is a staged file hided commits into Desk's sent files (`hided/src/desk_thread_call.rs`), kept on the bot (`photo`, at most 1 MiB and a picture by its name), counted in use so hided's cap never removes it, read with `file_bytes` `sent`, and removed when it is replaced or the bot is deleted; with no face picked, every screen draws the one its name gives (`DeskBotLook::of_name`, the hash `web/src/bots.ts` reads an outside bot's owl with).
+The seats, the seat line, the conversation cap and the 1,000 threads are every bot's together (B27, D-36); `desk_threads` keeps the newest 50 rows of every bot and adds each bot's unread, turn, counts and whether older rows are left out (`bots`), and `list` with `bot` pages one bot's older rows.
+A post goes on the agent, model and effort its bot's box picked, and the box then goes back to the bot's own (D-10, B8).
+A made bot's sessions open in its folder, `~/.hide/state/desk/bots/<id>`, made on the seat's thread when it is not there.
+The folder uses the `hide_kit::layout::DESK_BOTS_FOLDER` name followed by the validated bot id.
+The default bot's sessions stay in Desk's own working folder, where its stored sessions load (D-17).
+A new session's first message gets the bot's name (a made bot's), its default project unless the catalog no longer holds it (B9), its words, and what its Memory gives a session start, read on the seat's thread with Memory's own reader (`SeatMemory`, at most 2 seconds), the same for every agent (B25, B26).
+A spawn a thread's session makes with no `--repo` starts in the newest registered project of this machine the operator's words in the thread name with `@`, else in its bot's default project, by the rule every spawn follows there: a Git project takes `--branch` and gets a worktree (`Runtime::desk_bot_place`, B9).
+One worker changes what a bot keeps outside the runtime, off the lock, a bot at a time, each turn on what the bot wants when it runs (`runtime/desk/bot_files.rs`), started only once Desk's handle exists and given every bot at each start.
+A made bot's folder is used only when it is its own: from Desk's folder as the machine spells it, the bots' folder and the bot's are each a folder of this account and no link, made owner-only name by name and nothing made below one that is refused (`desk::bots::bot_folder`); its Memory, its sessions' working folder and its delete all ask this one check.
+Each bot's Memory switch uses the project of its own working folder, including Desk's working folder for the default bot (B25).
+Memory turns on only when the folder is its own and resolves to a project of that folder (else `memory_problem` `desk_bot_memory_not_own` on the bot).
+The project it was turned on as is kept on the bot (`memory_project`) and on disk before Memory turns on, and turns on only if the bot still wants it, is not being deleted and kept that project once the write landed, so every later switch, delete and session read uses it even when the folder's ownership changes (`project_memory::switch_bot_memory`); a failure stands on the bot as `desk_bot_memory_failed` until a turn succeeds.
+Hide Bot's folder is refused as a project of this machine by any spelling, its `.` and `..` read and its links followed, on Add a project and on a row's own registration (`workspace.create_bot_folder`, B31); another machine's folder of the same spelling is its own.
+A delete is steps, each after the disk holds the one before, and survives a stop at any of them (B28): the record turns `deleting` with the threads it takes (with none when their numbers would pass the 2 MiB bound, the delete then finding them by the bot their lines name, so a bot can always be deleted), and at once leaves every list and takes no message; once that is on disk the threads' seats close and their lines leave in one index write, then their files; then its Memory by the project it was turned on as, only when the bot's own folder is still that project by its id and folder, so a record another build wrote never takes another folder's Memory; its folder, removed through an open handle on Desk's folder and the bots' folder, so a link swapped in at either name takes nothing outside Desk's folder, and left with a diagnostic when it is not the bot's own; its picture (only from Desk's sent files); and its record last.
+A missing bot folder completes the folder step.
+An ownership or link refusal logs the reason and lets the delete finish with the folder untouched.
+A disappearing child, a permission error or another removal error leaves the bot marked for a retry.
+A step that fails keeps the mark, and the next start goes on from what is on disk, never while the bots or the thread index cannot be read.
+The sessions they started run on as the operator's by the rule a thread that left already follows (`Runtime::bot_work_kept`); `running` counts every live one, a mission's Conductor that one of them became and its workers among them.
+
 ### The old room on `main` until the screen lands
 
 `transition.rs` kept the room before threads working on `main` until the screen landed: the old room was the newest thread's conversation, its box's message a reply to it or a new thread, and the old `desk`, `desk_live` fields that thread's.
@@ -110,5 +155,6 @@ The screen's change deleted it with the old one-conversation fields and `desk_se
 
 Up to eight agent processes run at once, each under its own grant, so what Hide Bot holds is bounded by each process's cap, the seat cap and the memory total together.
 A downgrade hides the threads and reads `desk.json` as it was before the move; an upgrade brings them back.
+A downgrade below many bots shows every thread as Hide Bot's; an upgrade gives a made bot back the threads the older Hide did not write again ([Bots](#bots)).
 The diagnostic log names threads and seats by number and never carries a post's words (D-23).
 ADR 0032's statements of one process and one conversation point here.

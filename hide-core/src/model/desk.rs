@@ -14,11 +14,155 @@ use std::sync::Arc;
 /// The section: absent until Desk is installed in the daemon.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskSnapshot {
+    /// The default bot's selection (`bots[0].selection`), for a shell from
+    /// before many bots.
     pub selection: DeskSelection,
     /// Every agent Desk can talk to, in the order the selector lists them.
     pub agents: Vec<DeskAgentSnapshot>,
     pub settings: DeskSettings,
     pub lane: DeskLane,
+    /// This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot
+    /// first and the others in the order they were made; a bot being
+    /// deleted is left out.
+    pub bots: Vec<DeskBotSnapshot>,
+}
+
+/// The most bots one machine keeps (PRD Hide Bot 2 D-36): the 33rd is
+/// refused `desk_bots_full`.
+pub const DESK_BOTS_MAX: usize = 32;
+/// A bot's name, in characters (D-20): an empty one is refused
+/// `desk_bot_name_empty`, a longer one `desk_bot_name_long`.
+pub const DESK_BOT_NAME_CHARS: usize = 24;
+/// A bot's always-added words, in bytes: longer ones are refused
+/// `desk_bot_words_long`.
+pub const DESK_BOT_WORDS_BYTES: usize = 8 * 1024;
+/// A bot's photo, in bytes: a larger one is refused `desk_bot_photo_size`,
+/// and a file that is no picture `desk_bot_photo_type`.
+pub const DESK_BOT_PHOTO_BYTES: u64 = 1024 * 1024;
+/// A bot's model, effort or a create's intent, in bytes: a longer one is
+/// refused `desk_bot_value_long`. With every other field's cap it keeps
+/// `bots.json` within what a start reads, and a change that would still
+/// pass it is refused `desk_bots_large`.
+pub const DESK_BOT_VALUE_BYTES: usize = 128;
+
+/// One bot as Settings, the sidebar's tiles, the room's head and the `@`
+/// menu show it (PRD Hide Bot 2 B4-B9, B28, B29).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskBotSnapshot {
+    pub id: String,
+    pub name: String,
+    /// The default bot, Hide: renamed but never deleted (D-16).
+    pub default: bool,
+    /// Its face: the animal and colour picked, else read from its name, so
+    /// every screen draws the same one (D-19, B6); none for the default
+    /// bot, which wears Hide's icon.
+    pub look: Option<DeskBotLook>,
+    /// Whether the operator picked `look` rather than its name giving it.
+    pub look_picked: bool,
+    /// The picture the operator gave it, read back as a sent file by its
+    /// name (`file_bytes` with `sent`); it is drawn over `look`.
+    pub photo: Option<DeskAttachment>,
+    /// The agent, model and effort a new post takes unless its box picks
+    /// another for that post (D-10, B8).
+    pub agent: Option<AdapterId>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// What its room's box has picked for the next post; it goes back to
+    /// the three above once a post took it.
+    pub selection: DeskSelection,
+    /// Where a session of a post that names no project starts (D-15, B9).
+    pub project: Option<DeskBotProject>,
+    /// Words every new thread of it is told (B26).
+    pub words: String,
+    /// Its Memory switch (B25).
+    pub memory: bool,
+    /// Why its Memory is not kept while the switch is on:
+    /// `desk_bot_memory_not_own` (its folder is inside another project) or
+    /// `desk_bot_memory_failed`; none when it is, or the switch is off.
+    pub memory_problem: Option<&'static str>,
+    /// Its threads, and its sessions still running, a mission's Conductor
+    /// and workers among them, which a delete names (B28).
+    pub threads: u32,
+    pub running: u32,
+}
+
+/// A bot's default project as its settings show it: gone once no
+/// registered Project has its id (B9).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskBotProject {
+    pub id: String,
+    pub name: String,
+    pub gone: bool,
+}
+
+/// A bot's drawn face (D-19): one of seven animals wearing Hide's green
+/// eye mask, on one of seven tile colours.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskBotLook {
+    pub animal: DeskBotAnimal,
+    pub color: DeskBotColor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskBotAnimal {
+    Fox,
+    Cat,
+    Otter,
+    Penguin,
+    Rabbit,
+    Frog,
+    Koala,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskBotColor {
+    Slate,
+    Coral,
+    Teal,
+    Lavender,
+    Mustard,
+    Sage,
+    Charcoal,
+}
+
+impl DeskBotLook {
+    const ANIMALS: [DeskBotAnimal; 7] = [
+        DeskBotAnimal::Fox,
+        DeskBotAnimal::Cat,
+        DeskBotAnimal::Otter,
+        DeskBotAnimal::Penguin,
+        DeskBotAnimal::Rabbit,
+        DeskBotAnimal::Frog,
+        DeskBotAnimal::Koala,
+    ];
+    const COLORS: [DeskBotColor; 7] = [
+        DeskBotColor::Slate,
+        DeskBotColor::Coral,
+        DeskBotColor::Teal,
+        DeskBotColor::Lavender,
+        DeskBotColor::Mustard,
+        DeskBotColor::Sage,
+        DeskBotColor::Charcoal,
+    ];
+
+    /// The face `name` gives a bot no face was picked for (B6): FNV-1a over
+    /// its UTF-16 units, the animal from the remainder by seven and the
+    /// colour from the next base-seven digit, as an outside bot's owl is
+    /// read from its name (`botLook` in `web/src/bots.ts`).
+    pub fn of_name(name: &str) -> Self {
+        let mut hash: u32 = 0x811c_9dc5;
+        for unit in name.encode_utf16() {
+            hash ^= u32::from(unit);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        let seven = Self::ANIMALS.len() as u32;
+        Self {
+            animal: Self::ANIMALS[(hash % seven) as usize],
+            color: Self::COLORS[((hash / seven) % seven) as usize],
+        }
+    }
 }
 
 /// Desk's own desk (PRD desk-own-desk D-01, D-02): its View areas as a
@@ -1532,6 +1676,8 @@ pub enum DeskThreadPreview {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskThreadRow {
     pub number: u64,
+    /// The bot whose room it is in (PRD Hide Bot 2 D-06).
+    pub bot: String,
     pub opener: DeskThreadOpener,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
@@ -1612,6 +1758,8 @@ pub struct DeskThreadAsk {
     /// question is a new id, so a window tells each once (structure 5.3).
     pub id: String,
     pub thread: u64,
+    /// The bot whose thread asks, whose face its line wears (B18).
+    pub bot: String,
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
@@ -1653,6 +1801,25 @@ pub struct DeskThreadsSection {
     /// No thread can be read or posted: the folder holds an index this build
     /// cannot read.
     pub unreadable: bool,
+    /// Each bot's threads as its tile and its room's head show them (PRD
+    /// Hide Bot 2 B2, B7), in `desk.bots`'s order, a bot with no thread
+    /// included.
+    pub bots: Vec<DeskBotThreads>,
+}
+
+/// One bot's threads, over all of them, not only the rows the section
+/// carries.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DeskBotThreads {
+    pub bot: String,
+    /// A thread of it has a reply the operator has not read (B2).
+    pub unread: bool,
+    /// A thread of it stands in Needs You (B2's orange dot).
+    pub turn: bool,
+    pub counts: DeskThreadCounts,
+    /// Its threads older than the section's rows, which `list` with its
+    /// `bot` reads (B7).
+    pub more: bool,
 }
 
 /// The newest threads the section lists (D-18).
@@ -1681,6 +1848,76 @@ pub enum DeskThreadCall {
     Read(DeskThreadRead),
     List(DeskThreadListCall),
     Cancel(DeskThreadCancel),
+    /// A bot made (PRD Hide Bot 2 B4); answered with its id.
+    BotCreate(DeskBotEdit),
+    /// A bot's settings changed; only the fields it names change.
+    BotEdit(DeskBotEdit),
+    /// A bot deleted with its threads and Memory (B28, B29).
+    BotDelete(DeskBotDelete),
+}
+
+/// A bot's settings as its window sends them (B4, B8, B9, B25, B26): each
+/// field it names is set, each it leaves out stays (a new bot's start from
+/// the default bot's agent). `photo_file` is hided's alone: it commits the
+/// window's staged `photo` and writes the file here, so a path a window
+/// wrote never becomes a bot's face.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskBotEdit {
+    /// The bot an edit changes; a create names none.
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `null` reads the face from the name again; either drops a photo.
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub look: Option<Option<DeskBotLook>>,
+    /// The staging id of the picture the window staged for its face.
+    #[serde(default)]
+    pub photo: Option<String>,
+    #[serde(default)]
+    pub photo_file: Option<DeskAttachment>,
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub agent: Option<Option<AdapterId>>,
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub effort: Option<Option<String>>,
+    /// The registered Project's id; `null` clears it.
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub project: Option<Option<String>>,
+    #[serde(default)]
+    pub words: Option<String>,
+    #[serde(default)]
+    pub memory: Option<bool>,
+    /// A create's key from its window: a create sent again with it, before
+    /// or after a restart, answers the bot the first one made (B52).
+    #[serde(default)]
+    pub intent: Option<String>,
+    /// hided's own ask before it commits a create's picture. The bot
+    /// `intent` already made, or an empty id if the settings pass. A check
+    /// changes nothing. A window never sends it.
+    #[serde(default)]
+    pub check: bool,
+}
+
+/// A field that is `null` is `Some(None)`, one left out `None`.
+fn some_or_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskBotDelete {
+    pub id: String,
+}
+
+/// The answer to a bot's create or edit: its id.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskBotSaved {
+    pub bot: String,
 }
 
 /// A post, or with `thread` a reply (D-02). `files` and `check` are hided's
@@ -1692,6 +1929,10 @@ pub enum DeskThreadCall {
 pub struct DeskThreadSend {
     #[serde(default)]
     pub thread: Option<u64>,
+    /// The bot a post goes to (PRD Hide Bot 2 D-06); none is the default
+    /// bot, and a reply goes to its thread's.
+    #[serde(default)]
+    pub bot: Option<String>,
     pub text: String,
     #[serde(default)]
     pub mentions: Vec<DeskMention>,
@@ -1708,12 +1949,30 @@ pub struct DeskThreadSend {
     /// card a newer question replaced never answers the newer one.
     #[serde(default)]
     pub ask: Option<u64>,
+    /// How the card was answered: a choice pressed, or words of the
+    /// operator's own, which stay theirs even when they spell a choice
+    /// (B52). A window that does not say is read by the words.
+    #[serde(default)]
+    pub way: Option<DeskAnswerWay>,
+    /// A new thread's key from its window: a post sent again with it,
+    /// before or after a restart, answers the thread the first one made
+    /// (B52).
+    #[serde(default)]
+    pub intent: Option<String>,
     #[serde(default)]
     pub check: bool,
     /// How many staged files the check stands for, which `files` holds
     /// once hided committed them.
     #[serde(default)]
     pub staged: usize,
+}
+
+/// How a question card was answered (`DeskThreadSend::way`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskAnswerWay {
+    Choice,
+    Direct,
 }
 
 /// A page of a thread, by number or by a pane one of its sessions runs in
@@ -1734,6 +1993,9 @@ pub struct DeskThreadRead {
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadListCall {
     pub before: u64,
+    /// Only this bot's threads (B7); none lists every bot's.
+    #[serde(default)]
+    pub bot: Option<String>,
 }
 
 /// A post that still waits for a seat, taken back (B24).

@@ -177,6 +177,7 @@ enum Command {
     },
     DeskThreadCall {
         call: hide_core::DeskThreadCall,
+        surface: hide_core::product_analytics::ActiveSurface,
         reply: Sender<Result<serde_json::Value, String>>,
     },
     DeskThread {
@@ -1048,14 +1049,20 @@ impl CoreHandle {
     /// The automation screen's call, sent from `screen`: a focus it moves,
     /// such as giving the run's pane back, is chosen there, so one made in
     /// another machine's view counts only while that view shows.
-    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`).
+    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`),
+    /// made from `surface` (the usage statistics' D-48).
     pub fn desk_thread_call(
         &self,
         call: hide_core::DeskThreadCall,
+        surface: hide_core::product_analytics::ActiveSurface,
     ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
         self.commands
-            .send(Command::DeskThreadCall { call, reply })
+            .send(Command::DeskThreadCall {
+                call,
+                surface,
+                reply,
+            })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
         result
             .recv()
@@ -2348,8 +2355,12 @@ fn owner_loop(
             Command::Access { call, reply } => {
                 let _ = reply.send(core.access(call));
             }
-            Command::DeskThreadCall { call, reply } => {
-                let _ = reply.send(core.desk_thread_call(call));
+            Command::DeskThreadCall {
+                call,
+                surface,
+                reply,
+            } => {
+                let _ = reply.send(core.desk_thread_call(call, surface));
             }
             Command::DeskThread {
                 device,

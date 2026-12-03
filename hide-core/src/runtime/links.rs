@@ -855,6 +855,13 @@ impl Runtime {
             AgentSource::Mission
         } else if self.automation_run_agent(&record.id) {
             AgentSource::Automation
+        } else if self
+            .hide_started
+            .bot_work
+            .iter()
+            .any(|work| work.agent_id.as_deref() == id)
+        {
+            AgentSource::Bot
         } else if record.parent.is_some() || (record.origin.is_some() && !record.forked) {
             AgentSource::Spawn
         } else {

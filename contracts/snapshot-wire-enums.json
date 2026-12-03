@@ -152,6 +152,8 @@
   "desk_mention_kind": ["session", "project", "thread"],
   "desk_thread_state": ["asking", "thinking", "waiting", "stopped", "working", "done"],
   "desk_thread_blocked": ["agent_off", "not_installed", "signed_out", "node_missing", "install_failed"],
+  "desk_bot_animal": ["fox", "cat", "otter", "penguin", "rabbit", "frog", "koala"],
+  "desk_bot_color": ["slate", "coral", "teal", "lavender", "mustard", "sage", "charcoal"],
   "desk_job_state": ["queued", "starting", "open", "failed", "cancelled", "closed", "moved_out", "archived"],
   "desk_job_activity": ["working", "asking", "done", "sleeping"],
   "desk_ask_kind": ["question", "approval", "decision", "plan_review", "blocked"],

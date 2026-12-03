@@ -60,6 +60,9 @@ pub(super) struct Threads {
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
+    /// What runs once the next index write is on disk: a count a statistic
+    /// makes only of a thread or an answer that was kept (B52).
+    after_index: crate::latest_file::AfterWrites,
     /// The index writes asked for, which a test counts.
     #[cfg(test)]
     index_saves: std::sync::atomic::AtomicU64,
@@ -108,6 +111,7 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             over_cap: false,
+            after_index: crate::latest_file::AfterWrites::default(),
             #[cfg(test)]
             index_saves: Default::default(),
         }
@@ -121,6 +125,7 @@ impl Threads {
             bodies,
             unreadable,
             rebuilt,
+            marked,
         } = restored;
         self.store = Some(store);
         self.next_number = index.next_number;
@@ -137,6 +142,16 @@ impl Threads {
         for number in rebuilt {
             self.changed(number);
         }
+        // An index an older Hide wrote is written once, saying it keeps
+        // each line's bot (`thread_store::recover_bots`).
+        if marked {
+            self.save_index();
+        }
+    }
+
+    /// The number the next thread takes.
+    pub(super) fn next_number(&self) -> u64 {
+        self.next_number
     }
 
     pub(super) fn unreadable(&self) -> bool {
@@ -376,12 +391,39 @@ impl Threads {
         self.index_saves
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.store.as_ref().map(|store| {
-            store.save_index_written(ThreadIndex {
-                next_number: self.next_number,
-                migrated: self.migrated.clone(),
-                lines: self.lines.values().cloned().collect(),
-            })
+            let after = self.after_index.hand();
+            store.save_index_then(
+                ThreadIndex {
+                    next_number: self.next_number,
+                    migrated: self.migrated.clone(),
+                    bots: true,
+                    lines: self.lines.values().cloned().collect(),
+                },
+                after,
+            )
         })
+    }
+
+    /// `after` runs once the next index write, which the caller makes in
+    /// the same change, is on disk: at once with no store to wait for (a
+    /// test's), never over an index this build could not read.
+    pub(super) fn after_next_index(&self, after: crate::latest_file::After) {
+        if self.unreadable.is_some() {
+            return;
+        }
+        if self.store.is_none() {
+            after();
+            return;
+        }
+        self.after_index.add(after, "desk.thread_index");
+    }
+
+    /// The thread a post with key `intent` made, if one did.
+    pub(super) fn by_intent(&self, intent: &str) -> Option<u64> {
+        self.lines
+            .values()
+            .find(|line| line.intent.as_deref() == Some(intent))
+            .map(|line| line.number)
     }
 
     /// Thread `number` leaves: its index line first, then its file.
@@ -395,6 +437,56 @@ impl Threads {
             store.remove_body(number);
         }
         body
+    }
+
+    /// Threads `numbers` leave at once, with their bot (PRD Hide Bot 2 B28):
+    /// one index write without their lines, then their files, each one
+    /// asked again even when its line had already left, so a delete a stop
+    /// cut short takes the file it left behind; the writes to wait for.
+    /// None without a store, or with an index this build could not read.
+    pub(super) fn remove_all_written(
+        &mut self,
+        numbers: &[u64],
+    ) -> Option<Vec<crate::latest_file::Written>> {
+        if self.unreadable.is_some() {
+            return None;
+        }
+        let mut gone = false;
+        for number in numbers {
+            if self.lines.remove(number).is_some() {
+                self.bodies.remove(number);
+                self.revs.remove(number);
+                self.spawned.remove(number);
+                gone = true;
+            }
+        }
+        if gone {
+            self.sweep_rev += 1;
+        }
+        let mut waits = vec![self.save_index_written()?];
+        let store = self.store.as_ref()?;
+        waits.extend(
+            numbers
+                .iter()
+                .map(|number| store.remove_body_written(*number)),
+        );
+        Some(waits)
+    }
+
+    /// Writes the bots before any thread file waiting (`super::bots`).
+    pub(super) fn save_bots(
+        &self,
+        list: crate::desk::bots::BotList,
+        after: Vec<crate::latest_file::After>,
+    ) -> Option<crate::latest_file::Written> {
+        self.store
+            .as_ref()
+            .map(|store| store.save_bots(list, after))
+    }
+
+    /// The wait for the bots handed so far to be on disk.
+    pub(super) fn bots_written(&self) -> Option<crate::latest_file::Written> {
+        self.store.as_ref().map(ThreadStore::bots_written)
     }
 
     /// Lets go of the bodies `keep` does not hold, once each is on disk, so
@@ -761,6 +853,7 @@ impl Runtime {
         let state = desk_thread_state(line, facts);
         DeskThreadRow {
             number: line.number,
+            bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
             opener: line.opener,
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
@@ -799,13 +892,18 @@ impl Runtime {
         let none = Facts::default();
         let fact = |number: u64| facts.get(&number).unwrap_or(&none);
         let threads = &self.desk.threads;
-        let total = threads.lines.len();
+        // A deleted bot's threads leave every list at once (B28).
+        let shown: Vec<&ThreadLine> = threads
+            .lines()
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
+            .collect();
+        let total = shown.len();
         let newest = total.saturating_sub(DESK_THREAD_ROWS);
         let mut rows = Vec::new();
         let mut live = Vec::new();
         let mut states = Vec::with_capacity(total);
         let mut asks = Vec::new();
-        for (at, line) in threads.lines().enumerate() {
+        for (at, line) in shown.iter().copied().enumerate() {
             let facts = fact(line.number);
             let row = self.desk_thread_row_of(line, facts);
             states.push((line.number, row.state));
@@ -832,6 +930,8 @@ impl Runtime {
         }
         asks.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
         let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
+        let asking_threads: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
+        let bots = self.desk_bot_threads(&states, &asking_threads, newest);
         let pick = |wanted: &dyn Fn(DeskThreadState) -> bool| -> Vec<u64> {
             states
                 .iter()
@@ -856,7 +956,7 @@ impl Runtime {
             more: newest > 0,
             // Any thread's, a row left out of the section included (review
             // round 2, O4).
-            unread: threads.lines().any(ThreadLine::unread),
+            unread: shown.iter().copied().any(ThreadLine::unread),
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
@@ -871,6 +971,7 @@ impl Runtime {
             }),
             asks,
             unreadable: threads.unreadable(),
+            bots,
         };
         if self.snapshot.desk_threads.as_deref() != Some(&section) {
             self.snapshot.desk_threads = Some(Arc::new(section));
@@ -910,11 +1011,19 @@ impl Runtime {
     pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
+        // A bot's own threads alone: another bot's are not its to recall
+        // (PRD Hide Bot 2 D-06).
+        let bot = self
+            .desk
+            .threads
+            .line(thread)
+            .map(|line| self.desk.bots.owner(line.bot.as_deref()));
         let others: Vec<&ThreadLine> = self
             .desk
             .threads
             .lines()
             .filter(|line| line.number != thread)
+            .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
             .collect();
         let threads = others
             .iter()
@@ -969,12 +1078,14 @@ impl Runtime {
     /// read it.
     fn desk_thread_ask(&self, line: &ThreadLine, facts: &Facts) -> Option<DeskThreadAsk> {
         let title = thread_title(line);
+        let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
         // Its agent's own question first: it stays until answered, and a
         // card or a session's ask under it is the bot's to take up (B18).
         if let Some(ask) = &line.ask {
             return Some(DeskThreadAsk {
                 id: ask_id(line.number, ask.item),
                 thread: line.number,
+                bot,
                 title,
                 since_unix_ms: ask.at_ms,
                 ask: DeskThreadAskKind::Bot { line: ask.line() },
@@ -986,6 +1097,7 @@ impl Runtime {
             return Some(DeskThreadAsk {
                 id: ask_id(line.number, approval.item),
                 thread: line.number,
+                bot,
                 title,
                 since_unix_ms: approval.since_ms,
                 ask: DeskThreadAskKind::Approval {
@@ -997,6 +1109,7 @@ impl Runtime {
             return Some(DeskThreadAsk {
                 id: ask_id(line.number, since),
                 thread: line.number,
+                bot,
                 title,
                 since_unix_ms: since,
                 ask: self.desk_session_call_kind(call),
@@ -1009,6 +1122,7 @@ impl Runtime {
         Some(DeskThreadAsk {
             id: ask_id(line.number, verdict.reply),
             thread: line.number,
+            bot,
             title,
             since_unix_ms: line.last_at_ms,
             ask: DeskThreadAskKind::Question {
@@ -1391,6 +1505,8 @@ mod tests {
     fn line(number: u64) -> ThreadLine {
         ThreadLine {
             number,
+            bot: None,
+            intent: None,
             opener: Default::default(),
             at_ms: 0,
             last_at_ms: 0,
@@ -1584,9 +1700,13 @@ mod tests {
     #[test]
     fn past_the_thread_cap_the_oldest_without_work_leave_and_working_ones_stay() {
         let mut threads = Threads::default();
-        for _ in 0..=MAX_THREADS {
+        // Every bot's threads count toward the one cap (PRD Hide Bot 2
+        // D-36): odd numbers are a made bot's, even ones Hide's.
+        for at in 0..=MAX_THREADS {
+            let bot = (at % 2 == 0).then(|| "b1".to_owned());
             let body = ThreadBody {
                 number: 0,
+                bot: bot.clone(),
                 head: crate::desk::thread_store::ThreadHead {
                     item: 0,
                     text: "글".into(),
@@ -1598,13 +1718,15 @@ mod tests {
                 queued: Vec::new(),
                 settled_ask: 0,
             };
-            threads.create(line(0), body);
+            threads.create(ThreadLine { bot, ..line(0) }, body);
         }
         assert!(!threads.sweep(|_| true), "every one works");
         assert_eq!(threads.lines().count(), MAX_THREADS + 1);
         assert!(threads.over_cap);
 
-        assert!(threads.sweep(|line| line.number == 1));
+        // The made bot's threads all work: Hide's oldest, which is done,
+        // leaves before any of them.
+        assert!(threads.sweep(|line| line.bot.is_some()));
         assert_eq!(threads.lines().count(), MAX_THREADS);
         assert!(threads.line(1).is_some(), "the oldest works and stays");
         assert!(threads.line(2).is_none(), "the oldest without work left");

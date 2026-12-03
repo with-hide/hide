@@ -15,6 +15,7 @@ use crate::model::{
     DeskTurnLine,
 };
 
+pub(crate) mod bots;
 pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
@@ -1390,6 +1391,54 @@ pub(crate) fn decode_for_test(bytes: &[u8]) -> Result<Stored, String> {
     decode(bytes)
 }
 
+/// Desk's stores as a start reads them, before the lock: `desk.json`, the
+/// bots (`bots.json`, made from `desk.json` on the first start of a build
+/// with many bots) and the threads, whose lines get back the bot an older
+/// Hide left out ([`thread_store::restore`]).
+pub(crate) struct Restored {
+    /// Desk's folder (`hide_kit::layout::desk_dir`).
+    pub folder: std::path::PathBuf,
+    /// Desk's sent files (`hide_kit::layout::desk_attachments`), where a
+    /// bot's picture is kept.
+    pub files: std::path::PathBuf,
+    /// Desk's folder with its links followed, when it is there.
+    pub folder_canonical: Option<std::path::PathBuf>,
+    pub store: DeskStore,
+    pub stored: Stored,
+    pub bots_restored: bots::BotsRestored,
+    pub threads: thread_store::ThreadStore,
+    pub threads_restored: thread_store::ThreadsRestored,
+}
+
+/// Reads Desk's stores under `state_dir`, off the lock.
+pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
+    use hide_kit::layout;
+    let store = DeskStore::new(layout::desk_store(state_dir));
+    let mut stored = store.restore();
+    let bots_path = layout::desk_bots_store(state_dir);
+    let bots_restored = bots::restore(&bots_path, &stored);
+    // Hide Bot's threads, and the move of an older Desk's one conversation
+    // into thread 1 (D-17).
+    let threads_dir = layout::desk_threads_dir(state_dir);
+    let threads_restored = thread_store::restore(
+        &threads_dir,
+        &layout::desk_store(state_dir),
+        &layout::desk_store_backup(state_dir),
+        &mut stored,
+        bots_restored.list.first_thread,
+    );
+    Restored {
+        folder: layout::desk_dir(state_dir),
+        files: layout::desk_attachments(state_dir),
+        folder_canonical: bots::canonical_folder(&layout::desk_dir(state_dir)),
+        store,
+        stored,
+        bots_restored,
+        threads: thread_store::ThreadStore::new(threads_dir, bots_path),
+        threads_restored,
+    }
+}
+
 /// Desk's file (`hide_kit::layout::desk_store`), written off the lock.
 pub(crate) struct DeskStore {
     path: PathBuf,
@@ -1398,6 +1447,13 @@ pub(crate) struct DeskStore {
 
 impl DeskStore {
     pub(crate) fn new(path: PathBuf) -> Self {
+        Self::with_encoder(path, encode)
+    }
+
+    pub(crate) fn with_encoder(
+        path: PathBuf,
+        encode: fn(&Stored) -> Result<Vec<u8>, String>,
+    ) -> Self {
         Self {
             file: LatestFile::new(path.clone(), "hide-desk-save", "desk", "desk_store", encode),
             path,
@@ -1424,6 +1480,11 @@ impl DeskStore {
 
     pub(crate) fn save(&self, stored: Stored) {
         self.file.save(stored);
+    }
+
+    /// [`Self::save`], with the wait for that write.
+    pub(crate) fn save_written(&self, stored: Stored) -> crate::latest_file::Written {
+        self.file.save_written(stored)
     }
 }
 

@@ -74,6 +74,9 @@ pub struct AppState {
     pub index: Arc<IndexService>,
     /// Staged dropped files on their way to the core's attachment directory.
     pub attachments: Arc<Attachments>,
+    /// Hide Bot's keyed calls that commit staged files, one at a time per
+    /// key (`desk_thread_call::KeyedCalls`).
+    pub desk_calls: Arc<crate::desk_thread_call::KeyedCalls>,
     /// One bounded, daemon-owned path for OS file associations.
     pub opener: OpenHandler,
     pub token: Arc<String>,
@@ -1562,7 +1565,7 @@ async fn screen_loop(
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
                             Ok(ClientAction::DeskThread(event)) => {
-                                crate::desk_thread_call::spawn(&state.core, &state.attachments, event, device_frames_tx.clone());
+                                crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone());
                             }
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());

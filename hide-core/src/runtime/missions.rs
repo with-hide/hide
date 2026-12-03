@@ -3267,8 +3267,17 @@ impl Runtime {
                     target.started_at_unix_ms = Some(now);
                     target.updated_at_unix_ms = now;
                     let nodes = crate::product_analytics::MissionSize::of(target.nodes.len());
+                    let conductor = target.conductor.clone();
+                    let from = if self.bot_started_conductor(&conductor) {
+                        crate::product_analytics::MissionFrom::Bot
+                    } else {
+                        crate::product_analytics::MissionFrom::Other
+                    };
                     if let Some(sink) = &self.product_analytics {
-                        sink.capture(crate::product_analytics::Event::MissionStarted { nodes });
+                        sink.capture(crate::product_analytics::Event::MissionStarted {
+                            nodes,
+                            from,
+                        });
                     }
                     self.save_missions();
                     self.follow_mission_outside(&id);

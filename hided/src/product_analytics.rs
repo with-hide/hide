@@ -327,6 +327,7 @@ mod tests {
         worker.client.set_enabled(true);
         worker.client.capture(Event::MissionStarted {
             nodes: hide_core::product_analytics::MissionSize::TwoToThree,
+            from: hide_core::product_analytics::MissionFrom::Other,
         });
         let first = bodies.recv_timeout(Duration::from_secs(10)).unwrap();
         use hide_core::product_analytics::{DeviceFailure, DeviceOutcome, DevicePlatform};
@@ -409,6 +410,7 @@ mod tests {
         });
         let mut mission = common.clone();
         mission["nodes"] = "2-3".into();
+        mission["from"] = "other".into();
         assert_eq!(first["properties"], mission);
         assert_eq!(second["properties"], common);
         let mut started = common.clone();

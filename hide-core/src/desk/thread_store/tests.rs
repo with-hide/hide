@@ -89,7 +89,7 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
 
 fn start(threads: &Path, file: &Path) -> (ThreadsRestored, Stored) {
     let mut stored = super::super::DeskStore::new(file.to_owned()).restore();
-    let restored = restore(threads, file, &backup_of(file), &mut stored);
+    let restored = restore(threads, file, &backup_of(file), &mut stored, None);
     (restored, stored)
 }
 
@@ -310,7 +310,7 @@ fn a_new_folder_with_no_conversation_is_empty_and_writes_nothing() {
     let threads = root.path().join("desk/threads");
     let file = root.path().join("desk/desk.json");
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
     assert_eq!(restored.index, ThreadIndex::default());
     assert!(!threads.exists() && !file.exists());
 }
@@ -361,6 +361,7 @@ fn a_file_past_its_read_cap_is_not_written_and_the_one_before_stays() {
         ThreadFile::Index(ThreadIndex {
             next_number: 2,
             migrated: None,
+            bots: true,
             lines: vec![line],
         })
     };
@@ -424,6 +425,7 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
     let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
     line.summarize(&ThreadBody {
         number: 1,
+        bot: None,
         head: ThreadHead {
             item: 1,
             text: String::new(),
@@ -451,6 +453,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
     };
     line.summarize(&ThreadBody {
         number: 1,
+        bot: None,
         head: ThreadHead {
             item: 1,
             text: "show me".into(),
@@ -471,6 +474,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
     let long = "가".repeat(PREVIEW_CHARS + 10);
     line.summarize(&ThreadBody {
         number: 1,
+        bot: None,
         head: ThreadHead {
             item: 1,
             text: "show me".into(),
@@ -533,6 +537,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         }
         ThreadBody {
             number: 1,
+            bot: None,
             head: ThreadHead {
                 item: 0,
                 text: "글".into(),
@@ -557,12 +562,13 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             &ThreadFile::Index(ThreadIndex {
                 next_number: 2,
                 migrated: None,
+                bots: true,
                 lines: vec![line_asking(asked)],
             }),
         )
         .unwrap();
         let mut stored = Stored::default();
-        let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+        let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
         let line = restored.index.lines[0].clone();
         let body = restored.bodies.get(&1).cloned();
         (line, body, restored.rebuilt)
@@ -633,7 +639,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     let _ = started(Some(3), Vec::new(), 0);
     std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 1)).unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
     assert_eq!(
         restored.index.lines[0].ask.as_ref().map(|ask| ask.item),
         Some(3)
@@ -642,4 +648,94 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     assert_eq!(waiting(&body), [3]);
     assert!(body.conversation.next_id() > 3);
     assert_eq!(restored.rebuilt, [1]);
+}
+
+/// A thread's file as this build writes it, its line naming `bot`.
+fn written_body(threads: &Path, number: u64, bot: Option<&str>) {
+    let mut line = ThreadLine::new(number * 1000, Some(AdapterId::CLAUDE), "글", &[]);
+    line.number = number;
+    line.bot = bot.map(str::to_owned);
+    write(
+        &hide_kit::layout::desk_thread_file(threads, number),
+        &ThreadFile::Body(Box::new(ThreadBody::lost(&mut line))),
+    )
+    .unwrap();
+}
+
+/// The index exactly as the build installed when many bots came
+/// (`1.3.0-main.e0cd7134`, the shape of `ThreadIndex` and `ThreadLine` at
+/// that commit) writes it after a downgrade: it read the lines without
+/// their bot and saved them without it, and with no `bots` mark.
+const OLDER_INDEX: &str = r#"{"schema_version":1,"next_number":4,"lines":[
+{"number":1,"opener":{"kind":"operator"},"at_ms":1000,"last_at_ms":1000,"agent":"claude","text":"Hide's","text_cut":false,"files":0,"replies":0,"seen":0,"queued":0,"paused":false},
+{"number":2,"opener":{"kind":"operator"},"at_ms":2000,"last_at_ms":2000,"agent":"claude","text":"the made bot's","text_cut":false,"files":0,"replies":0,"seen":0,"queued":0,"paused":false},
+{"number":3,"opener":{"kind":"operator"},"at_ms":3000,"last_at_ms":3000,"agent":"codex","model":"gpt-5","text":"made after the downgrade","text_cut":false,"files":0,"replies":1,"seen":0,"queued":0,"paused":false}
+]}"#;
+
+/// PRD Hide Bot 2 B30 and its downgrade rule: after a downgrade and an
+/// upgrade, a thread a made bot opened is that bot's again, read back from
+/// its own file, which the older build did not write; a thread the older
+/// build made, and every thread from before the first bot, is Hide's; the
+/// index is written once with the mark that it keeps each line's bot.
+#[test]
+fn an_index_an_older_hide_wrote_gets_each_made_bot_s_line_back_from_its_file() {
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    std::fs::create_dir_all(&threads).unwrap();
+    written_body(&threads, 1, None);
+    written_body(&threads, 2, Some("b1"));
+    written_body(&threads, 3, None);
+    std::fs::write(hide_kit::layout::desk_threads_index(&threads), OLDER_INDEX).unwrap();
+    let mut stored = Stored::default();
+
+    // The first bot was made when thread 2 was next.
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, Some(2));
+    let bots: Vec<(u64, Option<&str>)> = restored
+        .index
+        .lines
+        .iter()
+        .map(|line| (line.number, line.bot.as_deref()))
+        .collect();
+    assert_eq!(bots, [(1, None), (2, Some("b1")), (3, None)]);
+    assert!(restored.marked && restored.index.bots);
+    // Nothing else of a line moved, its number above all (B30).
+    assert_eq!(restored.index.lines[2].model.as_deref(), Some("gpt-5"));
+    assert_eq!(restored.index.next_number, 4);
+
+    // Before any bot was made, every line is Hide's and no file is asked.
+    std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 2)).unwrap();
+    std::fs::write(hide_kit::layout::desk_threads_index(&threads), OLDER_INDEX).unwrap();
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    assert!(restored.index.lines.iter().all(|line| line.bot.is_none()));
+    assert!(restored.marked);
+}
+
+/// An index this build wrote keeps each line's bot as written, and a line
+/// names none for the default bot, so the bytes an older Hide reads are
+/// the ones it wrote itself.
+#[test]
+fn this_build_s_index_keeps_each_line_s_bot_and_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    let mut mine = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    mine.number = 1;
+    let mut made = mine.clone();
+    made.number = 2;
+    made.bot = Some("b1".into());
+    write(
+        &path,
+        &ThreadFile::Index(ThreadIndex {
+            next_number: 3,
+            migrated: None,
+            bots: true,
+            lines: vec![mine, made],
+        }),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("\"bot\"").count(), 1, "{text}");
+    let read: ThreadIndex = decode(text.as_bytes()).unwrap();
+    assert!(read.bots);
+    assert_eq!(read.lines[1].bot.as_deref(), Some("b1"));
 }

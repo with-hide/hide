@@ -20,6 +20,7 @@ use crate::model::{
     DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadNewest, DeskThreadPage, DeskThreadRead,
     DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
 };
+use crate::product_analytics::ActiveSurface;
 
 /// The files of a cancelled post, held for the box that took it back.
 pub(super) struct Kept {
@@ -39,14 +40,19 @@ impl Runtime {
                     .and_then(|pane| self.desk_pane_thread(pane))
             }),
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
-            DeskThreadCall::List(_) => None,
+            DeskThreadCall::List(_)
+            | DeskThreadCall::BotCreate(_)
+            | DeskThreadCall::BotEdit(_)
+            | DeskThreadCall::BotDelete(_) => None,
         }
     }
 
-    /// Answers a call: its value, and whether the screen changed.
+    /// Answers a call made from `surface`: its value, and whether the
+    /// screen changed.
     pub(crate) fn desk_thread_call(
         &mut self,
         call: DeskThreadCall,
+        surface: ActiveSurface,
     ) -> Result<(Value, bool), String> {
         if self.desk.worker.is_none() {
             return Err("desk_unavailable".into());
@@ -59,10 +65,10 @@ impl Runtime {
                 let check = send.check;
                 // Only a window's box sends one, after hided's check.
                 if !check {
-                    self.note_operator_active(crate::product_analytics::ActiveSurface::Desktop);
+                    self.note_operator_active(surface);
                 }
                 let thread = send.thread;
-                let sent = self.desk_thread_send(send).map_err(|code| {
+                let sent = self.desk_thread_send(send, surface).map_err(|code| {
                     match thread {
                         Some(thread) => crate::diagnostic!(json!({
                             "component": "desk",
@@ -85,8 +91,23 @@ impl Runtime {
                 Ok((encode(serde_json::to_value(page))?, false))
             }
             DeskThreadCall::List(list) => {
-                let page = self.desk_thread_list(list.before);
+                let page = self.desk_thread_list(list.bot.as_deref(), list.before);
                 Ok((encode(serde_json::to_value(page))?, false))
+            }
+            // A bot's settings window, answered to it alone with the
+            // refusal's code (PRD Hide Bot 2 B4, B28, B29).
+            DeskThreadCall::BotCreate(edit) => {
+                let check = edit.check;
+                let saved = self.desk_bot_create(edit).map_err(str::to_owned)?;
+                Ok((encode(serde_json::to_value(saved))?, !check))
+            }
+            DeskThreadCall::BotEdit(edit) => {
+                let saved = self.desk_bot_edit(edit).map_err(str::to_owned)?;
+                Ok((encode(serde_json::to_value(saved))?, true))
+            }
+            DeskThreadCall::BotDelete(delete) => {
+                let deleted = self.desk_bot_delete(delete).map_err(str::to_owned)?;
+                Ok((deleted, true))
             }
             DeskThreadCall::Cancel(cancel) => {
                 let cancelled = self.desk_thread_cancel(cancel.thread)?;
@@ -97,9 +118,41 @@ impl Runtime {
 
     /// A post or a reply. `check` admits it and changes nothing, so hided
     /// commits the box's files only for a message that will go.
-    fn desk_thread_send(&mut self, send: DeskThreadSend) -> Result<DeskThreadSent, &'static str> {
+    fn desk_thread_send(
+        &mut self,
+        send: DeskThreadSend,
+        surface: ActiveSurface,
+    ) -> Result<DeskThreadSent, &'static str> {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off");
+        }
+        // A deleted bot's thread is leaving and takes no message (B28).
+        if let Some(thread) = send.thread
+            && self
+                .desk
+                .threads
+                .line(thread)
+                .is_some_and(|line| self.desk.bots.leaving(line.bot.as_deref()))
+        {
+            return Err("thread_not_found");
+        }
+        if send.thread.is_none() {
+            if send
+                .intent
+                .as_ref()
+                .is_some_and(|intent| intent.len() > crate::model::DESK_BOT_VALUE_BYTES)
+            {
+                return Err("invalid_request");
+            }
+            // A post sent again answers the thread it made, before or after
+            // a restart, and changes nothing (B52).
+            if let Some(made) = send
+                .intent
+                .as_deref()
+                .and_then(|intent| self.desk.threads.by_intent(intent))
+            {
+                return Ok(DeskThreadSent { thread: made });
+            }
         }
         let text = send.text.trim().to_owned();
         let mut files = send.files;
@@ -118,6 +171,7 @@ impl Runtime {
             };
             self.desk_thread_admits(
                 send.thread,
+                send.bot.as_deref(),
                 &text,
                 &send.mentions,
                 files.len() + send.staged + again,
@@ -128,10 +182,28 @@ impl Runtime {
         }
         let thread = match send.thread {
             Some(thread) => {
-                self.desk_thread_reply(thread, &text, send.mentions, files, send.again, send.ask)?;
+                self.desk_thread_reply(
+                    thread,
+                    &text,
+                    send.mentions,
+                    files,
+                    send.again,
+                    super::Answering {
+                        ask: send.ask,
+                        way: send.way,
+                        surface,
+                    },
+                )?;
                 thread
             }
-            None => self.desk_thread_post(&text, send.mentions, files)?,
+            None => self.desk_thread_post(
+                send.bot.as_deref(),
+                &text,
+                send.mentions,
+                files,
+                send.intent,
+                surface,
+            )?,
         };
         self.desk_kept_files(&send.kept, false)?;
         self.desk_changed();
@@ -151,6 +223,7 @@ impl Runtime {
     fn desk_thread_admits(
         &self,
         thread: Option<u64>,
+        bot: Option<&str>,
         text: &str,
         mentions: &[crate::model::DeskMention],
         files: usize,
@@ -173,10 +246,14 @@ impl Runtime {
             )),
             None => None,
         };
-        let agent = parts
-            .and_then(|(line, _)| line.agent)
-            .or(self.desk.stored.selection.agent)
-            .ok_or("no_agent")?;
+        // A reply goes on its thread's agent (thread 1 moved from a
+        // `desk.json` that named none, on the default bot's pick); a post on
+        // its bot's pick.
+        let agent = match parts {
+            Some((line, _)) => line.agent.or(self.desk.stored.selection.agent),
+            None => self.desk_selection(&self.desk.bots.live(bot)?.id).agent,
+        }
+        .ok_or("no_agent")?;
         if self.desk_agent_state(agent) != crate::model::DeskAgentState::Ready {
             return Err("agent_not_ready");
         }
@@ -476,12 +553,15 @@ impl Runtime {
     }
 
     /// The threads older than `before`, oldest first.
-    pub(crate) fn desk_thread_list(&self, before: u64) -> DeskThreadListPage {
+    /// Rows older than `before`, of bot `bot`'s threads alone when it names
+    /// one (PRD Hide Bot 2: a room reads its own past the section's newest).
+    pub(crate) fn desk_thread_list(&self, bot: Option<&str>, before: u64) -> DeskThreadListPage {
         let older: Vec<&ThreadLine> = self
             .desk
             .threads
             .lines()
             .filter(|line| line.number < before)
+            .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
             .collect();
         let from = older.len().saturating_sub(DESK_THREAD_ROWS);
         let none = Facts::default();
@@ -552,8 +632,7 @@ pub(super) mod tests {
     use super::super::seat::{EndCause, SeatOrder, SeatReport, TurnOutcome};
     use super::super::tests::{event, opened, sent};
     use super::super::worker::{Order, Report};
-    use crate::desk::thread_store::{self, ThreadStore};
-    use crate::desk::{AdapterId, DeskStore};
+    use crate::desk::AdapterId;
     use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
     use crate::runtime::Runtime;
     use hide_kit::layout;
@@ -563,20 +642,12 @@ pub(super) mod tests {
     pub(in crate::runtime::desk) fn started(root: &Path) -> (Runtime, Receiver<Order>) {
         let (mut runtime, received) = super::super::tests::runtime(root);
         let state = root.join("state");
-        let desk = DeskStore::new(layout::desk_store(&state));
-        let mut stored = desk.restore();
-        stored.settings.enabled = true;
-        let dir = layout::desk_threads_dir(&state);
-        let restored = thread_store::restore(
-            &dir,
-            &layout::desk_store(&state),
-            &layout::desk_store_backup(&state),
-            &mut stored,
-        );
+        let mut desk = crate::desk::restore(&state);
+        desk.stored.settings.enabled = true;
         // One seat, so a thread waits in the seat line behind another; the
         // seats' tests below run several (`tests::seats`, `desk/seats.rs`).
-        stored.settings.threads_cap = 1;
-        runtime.install_desk_store(desk, stored, ThreadStore::new(dir), restored);
+        desk.stored.settings.threads_cap = 1;
+        runtime.install_desk_store(desk);
         // A later start reads the choice the first one kept.
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         (runtime, received)
@@ -598,7 +669,8 @@ pub(super) mod tests {
                 body: crate::desk::thread_store::read_body(&dir, thread),
             });
         let loaded = runtime.desk_thread_read_in(read);
-        let answered = runtime.desk_thread_call(call);
+        let answered =
+            runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_let_go(loaded);
         answered.map(|(value, _)| value)
     }
@@ -968,6 +1040,7 @@ pub(super) mod tests {
         use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine};
         let body = ThreadBody {
             number: 0,
+            bot: None,
             head: ThreadHead {
                 item: 1,
                 text: "글".into(),

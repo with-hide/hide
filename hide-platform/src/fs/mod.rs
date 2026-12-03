@@ -9,6 +9,7 @@
 //! `cap-std`.
 
 pub mod atomic;
+pub mod below;
 pub mod held;
 pub mod holders;
 pub mod identity;

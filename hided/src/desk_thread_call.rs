@@ -5,7 +5,9 @@
 //! after the core admitted the message, so a refused one leaves the box its
 //! words and files; the paths the agent receives are hided's own.
 
-use std::sync::Arc;
+use std::cell::Cell;
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -22,11 +24,13 @@ pub const KIND: &str = "desk_thread_call";
 pub fn spawn(
     core: &Arc<CoreHandle>,
     attachments: &Arc<Attachments>,
+    keyed: &Arc<KeyedCalls>,
     event: Value,
     frames: tokio::sync::mpsc::Sender<String>,
 ) {
     let core = Arc::clone(core);
     let attachments = Arc::clone(attachments);
+    let keyed = Arc::clone(keyed);
     tokio::spawn(async move {
         let request_id = request_id(&event);
         let frame = tokio::task::spawn_blocking(move || {
@@ -35,6 +39,7 @@ pub fn spawn(
                 &Committer {
                     core: &core,
                     attachments: &attachments,
+                    keyed: &keyed,
                 },
             )
         })
@@ -53,17 +58,125 @@ pub fn spawn(
     });
 }
 
-/// What a call needs of hided: the core, the commit of staged files, and
-/// the hold of committed files the core then refused.
+/// The most keyed calls that run at once, and the most finished answers
+/// kept ([`KeyedCalls`]).
+const KEYED_MAX: usize = 64;
+
+/// A post or a bot make sent with its window's key (`intent`) that commits
+/// staged files runs one at a time per key, and once it committed them its
+/// answer is kept for the key (PRD Hide Bot 2 B52): the same call sent again,
+/// or at the same time from another window, waits for the first and gets
+/// its answer, a refusal with the files it kept among them, and never asks
+/// for the stages a second time. A call still running is never let go; at
+/// most [`KEYED_MAX`] run or wait at once, past which a call is refused
+/// `desk_thread_unavailable`, and the newest [`KEYED_MAX`] finished answers
+/// are kept; a call that committed nothing keeps no answer, so it runs
+/// again in full. A restart of hided empties its staging folder, so a
+/// stage sent again after one is `unknown_stage`, which the window answers
+/// by uploading the files again under the same key; the core's own record
+/// of the key then answers what was made, or the new stages make it once.
+#[derive(Default)]
+pub struct KeyedCalls {
+    keys: Mutex<Keys>,
+    turn: Condvar,
+}
+
+#[derive(Default)]
+struct Keys {
+    running: HashSet<String>,
+    /// Calls waiting for a call of their key.
+    waiting: usize,
+    finished: VecDeque<(String, Result<Value, Refused>)>,
+}
+
+/// Lets a running key go however its call ends, a panic included, so the
+/// calls waiting on it go on.
+struct Running<'a> {
+    calls: &'a KeyedCalls,
+    key: &'a str,
+    answer: Option<Result<Value, Refused>>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut keys = self
+            .calls
+            .keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        keys.running.remove(self.key);
+        if let Some(answer) = self.answer.take() {
+            keys.finished.push_back((self.key.to_owned(), answer));
+            if keys.finished.len() > KEYED_MAX {
+                keys.finished.pop_front();
+            }
+        }
+        self.calls.turn.notify_all();
+    }
+}
+
+impl KeyedCalls {
+    /// `call` under key `key`; it says whether it committed its stages.
+    fn run(
+        &self,
+        key: &str,
+        call: impl FnOnce() -> (Result<Value, Refused>, bool),
+    ) -> Result<Value, Refused> {
+        let full = |keys: &Keys| keys.running.len() + keys.waiting >= KEYED_MAX;
+        let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waited = false;
+        let found = loop {
+            if let Some((_, answer)) = keys.finished.iter().find(|(held, _)| held == key) {
+                break Some(answer.clone());
+            }
+            if !keys.running.contains(key) {
+                break None;
+            }
+            if !waited {
+                if full(&keys) {
+                    return Err("desk_thread_unavailable".into());
+                }
+                keys.waiting += 1;
+                waited = true;
+            }
+            keys = self.turn.wait(keys).unwrap_or_else(PoisonError::into_inner);
+        };
+        if waited {
+            keys.waiting -= 1;
+        }
+        if let Some(answer) = found {
+            return answer;
+        }
+        if full(&keys) {
+            return Err("desk_thread_unavailable".into());
+        }
+        keys.running.insert(key.to_owned());
+        drop(keys);
+        let mut running = Running {
+            calls: self,
+            key,
+            answer: None,
+        };
+        let (answer, committed) = call();
+        if committed {
+            running.answer = Some(answer.clone());
+        }
+        answer
+    }
+}
+
+/// What a call needs of hided: the core, the commit of staged files, the
+/// hold of committed files the core then refused, and the keyed calls.
 trait Calls {
     fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String>;
     fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String>;
     fn hold(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String>;
+    fn keyed(&self) -> &KeyedCalls;
 }
 
 /// A call refused: its code, and the files a send committed before the core
 /// refused it, now held for the box to send again by path (review O5).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Refused {
     code: String,
     kept: Vec<hide_core::DeskAttachment>,
@@ -87,11 +200,13 @@ impl From<&str> for Refused {
 struct Committer<'a> {
     core: &'a CoreHandle,
     attachments: &'a Attachments,
+    keyed: &'a KeyedCalls,
 }
 
 impl Calls for Committer<'_> {
     fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
-        self.core.desk_thread_call(call)
+        self.core
+            .desk_thread_call(call, hide_core::product_analytics::ActiveSurface::Desktop)
     }
 
     /// The staged files, committed into Desk's folder beside the files it
@@ -109,6 +224,10 @@ impl Calls for Committer<'_> {
 
     fn hold(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
         self.core.desk_hold_files(files)
+    }
+
+    fn keyed(&self) -> &KeyedCalls {
+        self.keyed
     }
 }
 
@@ -131,12 +250,44 @@ fn answer(event: &Value, calls: &impl Calls) -> Value {
     let Some(call) = event.pointer("/payload/call").cloned() else {
         return result(&request_id, Err(INVALID.into()));
     };
-    result(&request_id, run(call, calls))
+    let committed = Cell::new(false);
+    let answer = match key(&call) {
+        Some(key) => calls.keyed().run(&key, || {
+            let answer = run(call, calls, &committed);
+            (answer, committed.get())
+        }),
+        None => run(call, calls, &committed),
+    };
+    result(&request_id, answer)
+}
+
+/// The key a call that commits staged files runs under: a post's or a bot
+/// make's window key, when it gives stages.
+fn key(call: &Value) -> Option<String> {
+    let keyed = |kind: &str, stages: &str| {
+        let made = call.get(kind)?;
+        let given = made.get(stages).is_some_and(|stages| {
+            stages.is_string() || stages.as_array().is_some_and(|stages| !stages.is_empty())
+        });
+        let intent = made.get("intent")?.as_str()?;
+        given.then(|| format!("{kind}:{intent}"))
+    };
+    keyed("send", "stages").or_else(|| keyed("bot_create", "photo"))
 }
 
 const INVALID: &str = "desk_thread_call_invalid";
 
-fn run(call: Value, calls: &impl Calls) -> Result<Value, Refused> {
+/// The call; `committed` turns true once its stages are committed.
+fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Value, Refused> {
+    for kind in ["bot_create", "bot_edit"] {
+        if let Some(edit) = call.get_mut(kind) {
+            // A create sent again with its key answers the bot the first one
+            // made, and its picture is not asked for again (B52).
+            if let Some(made) = bot_photo(edit, kind == "bot_create", calls, committed)? {
+                return Ok(made);
+            }
+        }
+    }
     let Some(send) = call.get("send") else {
         let call = serde_json::from_value(call).map_err(|_| Refused::from(INVALID))?;
         return Ok(calls.call(call)?);
@@ -161,8 +312,17 @@ fn run(call: Value, calls: &impl Calls) -> Result<Value, Refused> {
     let mut check = send.clone();
     check.check = true;
     check.staged = stages.len();
-    calls.call(hide_core::DeskThreadCall::Send(check))?;
+    let checked = calls.call(hide_core::DeskThreadCall::Send(check))?;
+    // A post sent again with its key answers the thread the first one made,
+    // and its stages are not asked for again (B52).
+    if send.thread.is_none()
+        && send.intent.is_some()
+        && checked["thread"].as_u64().is_some_and(|thread| thread > 0)
+    {
+        return Ok(checked);
+    }
     let files = calls.commit(&stages)?;
+    committed.set(true);
     send.files.clone_from(&files);
     // Another window's message can fill the line between the check and the
     // send: the files already left the box's stage, so they are held for
@@ -179,6 +339,50 @@ fn run(call: Value, calls: &impl Calls) -> Result<Value, Refused> {
                 code.into()
             }
         })
+}
+
+/// A bot's settings window gives a picture as its face by its stage (PRD
+/// Hide Bot 2 B6): committed here into Desk's files, so the core keeps
+/// hided's own path, and only a stage the window names. A picture the core
+/// then refuses (its size or type) is in no bot's use, so the cap of Desk's
+/// files removes it with the oldest.
+/// A create first asks the core to admit its settings, or answer with the
+/// bot its key already made, before committing the picture.
+fn bot_photo(
+    edit: &mut Value,
+    create: bool,
+    calls: &impl Calls,
+    committed: &Cell<bool>,
+) -> Result<Option<Value>, Refused> {
+    let edit = edit.as_object_mut().ok_or(INVALID)?;
+    if edit.contains_key("photo_file") || edit.contains_key("check") {
+        return Err(INVALID.into());
+    }
+    let Some(stage) = edit.remove("photo") else {
+        return Ok(None);
+    };
+    let stage = stage.as_str().ok_or(INVALID)?.to_owned();
+    if create {
+        let mut check = edit.clone();
+        check.insert("check".to_owned(), Value::Bool(true));
+        let check =
+            serde_json::from_value(Value::Object(check)).map_err(|_| Refused::from(INVALID))?;
+        let made = calls.call(hide_core::DeskThreadCall::BotCreate(check))?;
+        if made["bot"].as_str().is_some_and(|bot| !bot.is_empty()) {
+            return Ok(Some(made));
+        }
+    }
+    let photo = calls
+        .commit(&[stage])?
+        .into_iter()
+        .next()
+        .ok_or("attachments")?;
+    committed.set(true);
+    edit.insert(
+        "photo_file".to_owned(),
+        serde_json::to_value(photo).map_err(|_| Refused::from(INVALID))?,
+    );
+    Ok(None)
 }
 
 fn result(request_id: &str, answer: Result<Value, Refused>) -> Value {
@@ -208,10 +412,44 @@ mod tests {
         refuse_check: Option<&'static str>,
         refuse_send: Option<&'static str>,
         held: Mutex<Vec<hide_core::DeskAttachment>>,
+        /// The thread or bot a keyed call already made, which its check
+        /// answers.
+        made: Option<Value>,
+        /// Each commit's stages.
+        commits: Mutex<Vec<Vec<String>>>,
+        /// Stages this hided no longer has, as after a restart.
+        gone: Vec<&'static str>,
+        /// While set, a send waits for one word on it, as a core busy with
+        /// another call does.
+        hold_send: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        keyed: KeyedCalls,
     }
 
     impl Calls for Recorded {
         fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
+            if let hide_core::DeskThreadCall::BotCreate(edit) = &call {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push(json!({"create_check": edit.check}));
+                if edit.check
+                    && let Some(code) = self.refuse_check
+                {
+                    return Err(code.to_owned());
+                }
+                return Ok(match (&self.made, edit.check) {
+                    (Some(made), true) => made.clone(),
+                    (None, true) => json!({"bot": ""}),
+                    _ => json!({"bot": "b2"}),
+                });
+            }
+            if let hide_core::DeskThreadCall::BotEdit(edit) = &call {
+                self.calls.lock().unwrap().push(json!({
+                    "photo": edit.photo,
+                    "photo_file": edit.photo_file.as_ref().map(|file| file.path.clone()),
+                }));
+                return Ok(json!({"bot": "b1"}));
+            }
             let hide_core::DeskThreadCall::Send(send) = &call else {
                 self.calls.lock().unwrap().push(json!("other"));
                 return Ok(json!({"rows": [], "more": false}));
@@ -226,13 +464,27 @@ mod tests {
             } else {
                 self.refuse_send
             };
-            match refused {
-                Some(code) => Err(code.to_owned()),
-                None => Ok(json!({"thread": 4})),
+            match (refused, &self.made, send.check) {
+                (Some(code), _, _) => Err(code.to_owned()),
+                (None, Some(made), true) => Ok(made.clone()),
+                (None, None, true) => Ok(json!({"thread": send.thread.unwrap_or(0)})),
+                (None, _, false) => {
+                    if let Some(wait) = self.hold_send.lock().unwrap().take() {
+                        wait.recv().unwrap();
+                    }
+                    Ok(json!({"thread": send.thread.unwrap_or(4)}))
+                }
             }
         }
 
         fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String> {
+            if stages
+                .iter()
+                .any(|stage| self.gone.contains(&stage.as_str()))
+            {
+                return Err("unknown_stage".to_owned());
+            }
+            self.commits.lock().unwrap().push(stages.to_vec());
             Ok(stages
                 .iter()
                 .map(|stage| hide_core::DeskAttachment {
@@ -247,10 +499,40 @@ mod tests {
             self.held.lock().unwrap().extend(files);
             Ok(())
         }
+
+        fn keyed(&self) -> &KeyedCalls {
+            &self.keyed
+        }
     }
 
     fn event(call: Value) -> Value {
         json!({"schema_version": 2, "kind": KIND, "payload": {"request_id": "r1", "call": call}})
+    }
+
+    /// PRD Hide Bot 2 B6: a bot's face picked as a picture reaches the core
+    /// as the file hided committed from the window's stage, never as a path
+    /// the window wrote.
+    #[test]
+    fn a_bot_s_picture_is_the_file_hided_committed_from_its_stage() {
+        let core = Recorded::default();
+        let frame = answer(
+            &event(json!({"bot_edit": {"id": "b1", "photo": "face.png"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["ok"], true, "{frame}");
+        assert_eq!(
+            *core.calls.lock().unwrap(),
+            [json!({"photo": null, "photo_file": "/desk/face.png"})]
+        );
+
+        let core = Recorded::default();
+        let written = json!({"name": "x.png", "bytes": 1, "path": "/etc/passwd"});
+        let frame = answer(
+            &event(json!({"bot_edit": {"id": "b1", "photo_file": written}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["code"], INVALID);
+        assert!(core.calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -338,9 +620,7 @@ mod tests {
         assert_eq!(frame["payload"]["code"], INVALID);
     }
 
-    /// The frame and the call are the ones `contracts/hided-ws.schema.json`
-    /// names: the frame type, its payload's keys, and a send that holds
-    /// none of hided's own fields.
+    /// The frame and public request fields match the WebSocket contract.
     #[test]
     fn the_contract_names_the_frame_its_payload_and_a_send_without_hided_s_fields() {
         let schema: Value =
@@ -371,17 +651,20 @@ mod tests {
                 assert!(payload.contains(&key), "{key}");
             }
         }
-        let send = keys(
-            &schema["$defs"]["deskThreadCall"]["properties"]["call"]["properties"]["send"]["properties"],
-        );
+        let calls = &schema["$defs"]["deskThreadCall"]["properties"]["call"]["properties"];
+        let send = keys(&calls["send"]["properties"]);
         assert_eq!(
             send,
-            ["again", "kept", "mentions", "stages", "text", "thread"]
+            [
+                "again", "ask", "bot", "intent", "kept", "mentions", "stages", "text", "thread",
+                "way"
+            ]
         );
         let core = Recorded::default();
         answer(
             &event(
-                json!({"send": {"thread": 2, "text": "x", "mentions": [], "stages": [], "kept": [], "again": 0}}),
+                json!({"send": {"thread": 2, "bot": null, "text": "x", "mentions": [], "stages": [],
+                    "kept": [], "again": 0, "ask": 1, "way": "direct", "intent": "k"}}),
             ),
             &core,
         );
@@ -390,6 +673,33 @@ mod tests {
             1,
             "every field the contract names is read"
         );
+
+        let settings = json!({"name": "Painter", "look": {"animal": "fox", "color": "teal"},
+            "photo": "face.png", "agent": "codex", "model": null, "effort": null,
+            "project": null, "words": "be brief", "memory": true});
+        let mut create = settings.clone();
+        create["intent"] = json!("make");
+        let mut edit = settings;
+        edit["id"] = json!("b2");
+        for (kind, fields) in [
+            ("list", json!({"before": 9, "bot": "b2"})),
+            ("bot_create", create),
+            ("bot_edit", edit),
+            ("bot_delete", json!({"id": "b2"})),
+        ] {
+            let definition = &calls[kind];
+            let mut public = keys(&definition["properties"]);
+            if let Some(reference) = definition["$ref"].as_str() {
+                let shared = schema
+                    .pointer(reference.strip_prefix('#').unwrap())
+                    .unwrap();
+                public.extend(keys(&shared["properties"]));
+            }
+            public.sort();
+            assert_eq!(public, keys(&fields), "{kind}");
+            let frame = answer(&event(json!({kind: fields})), &core);
+            assert_eq!(frame["payload"]["ok"], true, "{frame}");
+        }
     }
 
     #[test]
@@ -401,5 +711,176 @@ mod tests {
             json!({"rows": [], "more": false})
         );
         assert_eq!(*core.calls.lock().unwrap(), [json!("other")]);
+    }
+
+    /// PRD Hide Bot 2 B52: a post or a bot make sent again with its key,
+    /// after the first was made, answers what the first made from the
+    /// core's record, and its stages are not asked for again.
+    #[test]
+    fn a_keyed_call_sent_again_answers_the_first_without_its_stages_again() {
+        let core = Recorded {
+            made: Some(json!({"thread": 7})),
+            ..Recorded::default()
+        };
+        let frame = answer(
+            &event(json!({"send": {"text": "x", "stages": ["a.png"], "intent": "k1"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["value"], json!({"thread": 7}), "{frame}");
+        assert!(
+            core.commits.lock().unwrap().is_empty(),
+            "no stage asked again"
+        );
+
+        let core = Recorded {
+            made: Some(json!({"bot": "b1"})),
+            ..Recorded::default()
+        };
+        let frame = answer(
+            &event(json!({"bot_create": {"name": "Painter", "photo": "face.png", "intent": "k2"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["value"], json!({"bot": "b1"}), "{frame}");
+        assert!(core.commits.lock().unwrap().is_empty());
+
+        // A window never asks the core's check itself.
+        let frame = answer(
+            &event(json!({"bot_create": {"name": "P", "photo": "f.png", "check": true}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["code"], INVALID, "{frame}");
+    }
+
+    #[test]
+    fn a_keyed_reply_checks_then_commits_and_sends_its_files_once() {
+        let core = Recorded::default();
+        let reply = event(json!({"send": {
+            "thread": 17, "text": "a reply", "stages": ["a.png"], "intent": "reply-key"
+        }}));
+        for _ in 0..2 {
+            let frame = answer(&reply, &core);
+            assert_eq!(frame["payload"]["value"], json!({"thread": 17}), "{frame}");
+        }
+        assert_eq!(*core.commits.lock().unwrap(), [vec!["a.png"]]);
+        assert_eq!(
+            *core.calls.lock().unwrap(),
+            [
+                json!({"check": true, "staged": 1, "files": []}),
+                json!({"check": false, "staged": 0, "files": ["/desk/a.png"]}),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_create_refused_in_check_leaves_its_picture_staged() {
+        let core = Recorded {
+            refuse_check: Some("desk_bot_name_empty"),
+            ..Recorded::default()
+        };
+        let frame = answer(
+            &event(json!({"bot_create": {"name": "", "photo": "face.png", "intent": "make"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["code"], "desk_bot_name_empty", "{frame}");
+        assert_eq!(*core.calls.lock().unwrap(), [json!({"create_check": true})]);
+        assert!(core.commits.lock().unwrap().is_empty());
+    }
+
+    /// PRD Hide Bot 2 B52, review round 3: a keyed post the core refused
+    /// after its files were committed, sent again with its key and stages,
+    /// gets the same refusal with the same kept files, and its stages are
+    /// committed once.
+    #[test]
+    fn a_keyed_post_refused_after_its_commit_answers_the_same_refusal_again() {
+        let core = Recorded {
+            refuse_send: Some("desk_thread_full"),
+            ..Recorded::default()
+        };
+        let post = || event(json!({"send": {"text": "x", "stages": ["a.png"], "intent": "k1"}}));
+        let first = answer(&post(), &core);
+        assert_eq!(first["payload"]["code"], "desk_thread_full", "{first}");
+        assert_eq!(first["payload"]["kept"][0]["path"], "/desk/a.png");
+        assert_eq!(answer(&post(), &core)["payload"], first["payload"]);
+        assert_eq!(core.commits.lock().unwrap().len(), 1);
+        assert_eq!(core.held.lock().unwrap().len(), 1, "held once");
+    }
+
+    /// PRD Hide Bot 2 B52, review round 3: the same keyed post from two
+    /// windows at once runs once: the second waits for the first, gets its
+    /// thread and commits nothing.
+    #[test]
+    fn the_same_keyed_post_at_the_same_time_runs_once() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let core = Arc::new(Recorded {
+            hold_send: Mutex::new(Some(wait)),
+            ..Recorded::default()
+        });
+        let post = || event(json!({"send": {"text": "x", "stages": ["a.png"], "intent": "k1"}}));
+        let first = {
+            let core = Arc::clone(&core);
+            std::thread::spawn(move || answer(&post(), core.as_ref()))
+        };
+        // The first is in the core, its stage committed.
+        let committed = std::time::Instant::now();
+        while core.commits.lock().unwrap().is_empty() {
+            assert!(committed.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        let second = {
+            let core = Arc::clone(&core);
+            std::thread::spawn(move || answer(&post(), core.as_ref()))
+        };
+        release.send(()).unwrap();
+        let (first, second) = (first.join().unwrap(), second.join().unwrap());
+        assert_eq!(first["payload"]["value"], json!({"thread": 4}), "{first}");
+        assert_eq!(second["payload"], first["payload"]);
+        assert_eq!(core.commits.lock().unwrap().len(), 1);
+    }
+
+    /// PRD Hide Bot 2 B52, review round 3: after a restart the stages a
+    /// window sent before are gone, whether or not they were committed;
+    /// that is no answer to keep, and the same post with its files uploaded
+    /// again under the same key commits them once.
+    #[test]
+    fn a_keyed_post_after_a_restart_takes_its_files_uploaded_again() {
+        let core = Recorded {
+            gone: vec!["old.png"],
+            ..Recorded::default()
+        };
+        let post =
+            |stage: &str| event(json!({"send": {"text": "x", "stages": [stage], "intent": "k1"}}));
+        assert_eq!(
+            answer(&post("old.png"), &core)["payload"]["code"],
+            "unknown_stage"
+        );
+        let again = answer(&post("new.png"), &core);
+        assert_eq!(again["payload"]["value"], json!({"thread": 4}), "{again}");
+        assert_eq!(*core.commits.lock().unwrap(), [vec!["new.png".to_owned()]]);
+    }
+
+    /// PRD Hide Bot 2 B52, review round 3: keyed calls that run and keyed
+    /// calls that wait count against one cap, past which a call is refused
+    /// before anything is asked.
+    #[test]
+    fn keyed_calls_running_and_waiting_are_capped_together() {
+        let keyed = KeyedCalls::default();
+        {
+            let mut keys = keyed.keys.lock().unwrap();
+            keys.running = (0..KEYED_MAX - 1).map(|n| format!("send:k{n}")).collect();
+            keys.waiting = 1;
+        }
+        let ran = Cell::new(false);
+        let answer = keyed.run("send:new", || {
+            ran.set(true);
+            (Ok(json!({})), true)
+        });
+        assert_eq!(answer.unwrap_err().code, "desk_thread_unavailable");
+        assert!(!ran.get());
+        keyed.keys.lock().unwrap().waiting = 0;
+        assert!(
+            keyed
+                .run("send:new", || (Ok(json!({"thread": 1})), true))
+                .is_ok()
+        );
     }
 }

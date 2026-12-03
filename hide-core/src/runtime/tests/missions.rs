@@ -1656,7 +1656,8 @@ fn a_mission_counts_its_start_and_its_first_close() {
     assert_eq!(
         statistics.take(),
         [Event::MissionStarted {
-            nodes: MissionSize::TwoToThree
+            nodes: MissionSize::TwoToThree,
+            from: crate::product_analytics::MissionFrom::Other,
         }]
     );
     without_gate(&mut runtime);

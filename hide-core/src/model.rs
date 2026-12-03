@@ -12562,6 +12562,34 @@ mod wire_enum_tests {
         checked.insert("desk_thread_blocked");
         assert_wire(
             &contract,
+            "desk_bot_animal",
+            &[
+                DeskBotAnimal::Fox,
+                DeskBotAnimal::Cat,
+                DeskBotAnimal::Otter,
+                DeskBotAnimal::Penguin,
+                DeskBotAnimal::Rabbit,
+                DeskBotAnimal::Frog,
+                DeskBotAnimal::Koala,
+            ],
+        );
+        checked.insert("desk_bot_animal");
+        assert_wire(
+            &contract,
+            "desk_bot_color",
+            &[
+                DeskBotColor::Slate,
+                DeskBotColor::Coral,
+                DeskBotColor::Teal,
+                DeskBotColor::Lavender,
+                DeskBotColor::Mustard,
+                DeskBotColor::Sage,
+                DeskBotColor::Charcoal,
+            ],
+        );
+        checked.insert("desk_bot_color");
+        assert_wire(
+            &contract,
             "desk_job_state",
             &[
                 DeskJobState::Queued,

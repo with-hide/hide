@@ -260,6 +260,21 @@ impl Prepared {
         }
     }
 
+    /// The project and branch a spawn will start its agent in, as the core
+    /// admitted it, unless Desk's queue took it.
+    #[cfg(test)]
+    pub(crate) fn spawn_place(&self) -> Option<(&str, Option<&str>)> {
+        match (&self.command, &self.answered) {
+            (
+                Command::Agents {
+                    command: crate::coordination::Command::Spawn { repo, branch, .. },
+                },
+                None,
+            ) => Some((repo.as_deref()?, branch.as_deref())),
+            _ => None,
+        }
+    }
+
     /// Called by the request worker after owner-thread preparation. Its wait
     /// never holds Runtime's mutex.
     pub fn run(self, timeout: Duration) -> Result<Value, String> {
