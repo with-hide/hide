@@ -215,8 +215,8 @@ pub struct DeskLane {
         deserialize_with = "lane_field_leniently"
     )]
     pub glance_groups: GlanceFolds,
-    /// The sidebar's bot section is folded to its first row of tiles (PRD
-    /// Hide Bot 2 B3); written only while true.
+    /// The sidebar's bot section is folded to its head, its tiles hidden
+    /// (PRD Hide Bot 2 B3); written only while true.
     #[serde(
         skip_serializing_if = "std::ops::Not::not",
         deserialize_with = "lane_field_leniently"
@@ -663,13 +663,17 @@ pub enum DeskJobActivity {
 
 impl DeskJobActivity {
     /// What the agent of `row` does, from the row's own state: the fields its
-    /// mark and the session's conversation read (`RowState`).
+    /// mark and the session's conversation read (`RowState`). It works while
+    /// its work is in progress as every parent reads a row's
+    /// (`has_work_in_progress`): its own turn, even while a View it opened
+    /// waits to be seen, or the children and subagents it still runs once that
+    /// turn ended.
     pub fn of(row: &super::SidebarAgentSnapshot) -> Self {
         if row.sleep.is_some() {
             Self::Sleeping
         } else if row.state.asking {
             Self::Asking
-        } else if row.state.working {
+        } else if row.state.working || crate::agent_state::turn::has_work_in_progress(row) {
             Self::Working
         } else {
             Self::Done

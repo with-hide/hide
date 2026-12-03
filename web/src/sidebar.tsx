@@ -304,7 +304,7 @@ export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMen
 
 /**
  * The bot section under the tool rows (PRD Hide Bot 2 D-07, B1-B3, B12): this machine's bots with their dots, the
- * one whose room is in front selected while Hide Bot is, folded to its first row as the core keeps it.
+ * one whose room is in front selected while Hide Bot is, folded to its head as the core keeps it.
  */
 function SidebarBotSection({ actions, selected, off }: { actions: Actions; selected: boolean; off: readonly string[] | null | undefined }) {
   const bots = useShellStore((s) => s.desk?.bots);

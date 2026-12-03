@@ -3038,7 +3038,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       this.openDeskBot(bot);
     },
 
-    /** The sidebar's bot section folded to its first row, or unfolded (B3): the core keeps it, the same in every window. */
+    /** The sidebar's bot section folded to its head, or unfolded (B3): the core keeps it, the same in every window. */
     deskBotsFold(folded: boolean) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { bots_folded: folded } });
     },
