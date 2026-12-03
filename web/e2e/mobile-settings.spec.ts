@@ -37,7 +37,7 @@ test("the QR window alone brings the relay up and shows a code, and the phone pa
     const address = await openPhoneQr(page);
     expect(address).toMatch(/^https:\/\/app\.withhide\.dev\/#pair=/);
     expect(relay.rooms()).toBe(1);
-    await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Code expires in [45]:\d\d/);
+    await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Expires in [45]:\d\d · Works once/);
     await closePhoneQr(page);
     await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
     await expect.poll(() => relay!.rooms()).toBe(0);

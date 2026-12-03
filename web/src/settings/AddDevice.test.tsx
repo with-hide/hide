@@ -61,14 +61,17 @@ it("asks hided for the Hosts once when it opens (B50)", async () => {
   await unmount();
 });
 
-it("lists each Host with its address, and fills the name and adds only the alias and the name once one is chosen (B50)", async () => {
+it("lists each Host with its address, and adds only the alias under the Host's name once one is chosen, with no name to write (Doop ⑥; B50)", async () => {
   const { events, q, answer, unmount } = await mount(hosts([host("studio"), host("lab")]));
   expect(q('[data-ssh-host="studio"]')?.textContent).toContain("fixture@studio.example.invalid:22");
   // No username, port or key input, and no alias input.
   expect(q("[data-device-alias]")).toBeNull();
-  expect(q('[data-add-device="true"]')?.hasAttribute("disabled")).toBe(true);
+  // Nothing to press until a Host is chosen: the card with its press opens under the chosen row.
+  expect(q("[data-add-device]")).toBeNull();
   await act(async () => { q('[data-ssh-host="lab"] [role="radio"]')?.click(); });
-  expect((q("[data-device-label]") as HTMLInputElement).value).toBe("lab");
+  expect(q('[data-ssh-host="lab"]')?.parentElement?.querySelector('[data-add-device-card="lab"]')).not.toBeNull();
+  // The device is named after the Host and renamed later from its row's ⋯.
+  expect(q("input")).toBeNull();
   await answer("look_ssh", { ok: true, alias: "lab", looked: { state: "absent" }, system: "windows", leaves: "windows" });
   await act(async () => { q('[data-add-device="true"]')?.click(); });
   const register = sent(events, "register_device");
@@ -83,14 +86,9 @@ it("connects a Host whose own Hide runs as a server, and installs nothing there 
   // Choosing the Host is the one look: an ssh that asks nobody.
   expect(sent(events, "pairing_look_ssh").map((event) => event.payload.alias)).toEqual(["lab"]);
   await answer("look_ssh", { ok: true, alias: "lab", looked: { state: "ready" }, system: "macos", leaves: null, condition: { kind: "auto_login_on" } });
-  expect(q('[data-add-way="connect"]')?.textContent).toContain("Recommended");
-  expect(q('[data-add-way="connect"] [data-device-way-headline]')?.textContent).toBe("Even when this computer sleeps,it keeps running on lab while that device is on");
   expect(q('[data-add-way-read="connect"]')?.textContent).toBe("macOS · Hide is there → connects without installing anything");
   // A Mac that logs itself in after a restart has nothing more to say.
   expect(q("[data-add-way-restart]")).toBeNull();
-  // Nothing is installed, so there is no name to give and no install to agree to.
-  expect(q("[data-device-label]")).toBeNull();
-  expect(q("[data-add-device-advanced]")).toBeNull();
   expect(q('[data-add-device="connect"]')?.textContent).toBe("Connect as a server");
   await act(async () => { q('[data-add-device="connect"]')?.click(); });
   expect(sent(events, "pairing_pair_ssh").map((event) => event.payload.alias)).toEqual(["lab"]);
@@ -132,8 +130,7 @@ it("adds a Host that could be a server over SSH from the small row under the car
   // Nothing to choose until the Host said what it is.
   expect(q("[data-add-device-over-ssh]")).toBeNull();
   await answer("look_ssh", { ok: true, alias: "lab", looked: { state: "ready" }, system: "macos", leaves: null });
-  expect(q("[data-add-device-direct]")?.textContent).toContain("Connect directly over SSH · Only a small tool goes there");
-  expect(q("[data-add-device-over-ssh]")?.textContent).toBe("Connect this way");
+  expect(q("[data-add-device-over-ssh]")?.textContent).toBe("Add over SSH only");
   await act(async () => { q("[data-add-device-over-ssh]")?.click(); });
   expect(sent(events, "register_device").map((event) => event.payload)).toEqual([{ label: "lab", ssh_alias: "lab", host_consent: true }]);
   // Nothing pairs with the Hide there, and nothing stops it.
@@ -143,7 +140,7 @@ it("adds a Host that could be a server over SSH from the small row under the car
   const other = await mount(hosts([host("studio")]));
   await act(async () => { other.q('[data-ssh-host="studio"] [role="radio"]')?.click(); });
   await other.answer("look_ssh", { ok: true, alias: "studio", looked: { state: "absent" }, system: "linux", leaves: null });
-  expect(other.q("[data-add-device-over-ssh]")?.textContent).toBe("Connect this way");
+  expect(other.q("[data-add-device-over-ssh]")?.textContent).toBe("Add over SSH only");
   await other.unmount();
 });
 
@@ -151,11 +148,7 @@ it("installs Hide on a Host with none that can take one and connects the two, it
   const { events, q, answer, rerender, paired, unmount } = await mount(hosts([host("gpu-box")]));
   await act(async () => { q('[data-ssh-host="gpu-box"] [role="radio"]')?.click(); });
   await answer("look_ssh", { ok: true, alias: "gpu-box", looked: { state: "absent" }, system: "linux", leaves: null });
-  expect(q('[data-add-way="install"]')?.textContent).toContain("Recommended");
-  expect(q('[data-add-way-read="install"]')?.textContent).toBe("Linux · No Hide yet → Hide is installed on gpu-box");
-  // The device is named, and what its helper installs is agreed to here.
-  expect((q("[data-device-label]") as HTMLInputElement).value).toBe("gpu-box");
-  expect(q('[data-add-device-advanced="true"]')).not.toBeNull();
+  expect(q('[data-add-way-read="install"]')?.textContent).toBe("Linux · No Hide there. Install Hide and connect it as a server, and it keeps running when this computer is off.");
   expect(q('[data-add-device="server"]')?.textContent).toBe("Install and connect as a server");
   await act(async () => { q('[data-add-device="server"]')?.click(); });
   // One ask: hided adds it, waits for it and starts Hide there.
@@ -211,20 +204,19 @@ it("waits for the Host's own answer before it adds, so a machine that runs Hide 
   const { events, q, answer, unmount } = await mount(hosts([host("lab"), host("studio")]));
   await act(async () => { q('[data-ssh-host="lab"] [role="radio"]')?.click(); });
   // Asked and not answered: the press does nothing yet, and the form says what it waits for.
-  expect(q('[data-ssh-look="looking"]')?.textContent).toBe("Checking for Hide there…");
-  expect(q('[data-add-device="true"]')?.hasAttribute("disabled")).toBe(true);
-  await act(async () => { q('[data-add-device="true"]')?.click(); });
+  expect(q('[data-ssh-look="looking"]')?.textContent).toContain("Checking for Hide there…");
+  // There is nothing to press yet.
+  expect(q("[data-add-device]")).toBeNull();
   expect(sent(events, "register_device")).toHaveLength(0);
   await answer("look_ssh", { ok: true, alias: "lab", looked: { state: "ready" }, system: "macos", leaves: null });
   expect(q('[data-ssh-look="looking"]')).toBeNull();
   expect(q('[data-add-device="connect"]')?.hasAttribute("disabled")).toBe(false);
   // A look hided refused looked at nothing: the Host is added over SSH as before, with no reason to give.
   await act(async () => { q('[data-ssh-host="studio"] [role="radio"]')?.click(); });
-  expect(q('[data-add-device="true"]')?.hasAttribute("disabled")).toBe(true);
+  expect(q("[data-add-device]")).toBeNull();
   await answer("look_ssh", { ok: false, reason: "ssh_busy" });
   expect(q("[data-ssh-look]")).toBeNull();
-  expect(q("[data-add-way-reason]")).toBeNull();
-  expect(q('[data-add-way="ssh"]')).not.toBeNull();
+  expect(q("[data-add-way]")).toBeNull();
   await act(async () => { q('[data-add-device="true"]')?.click(); });
   expect(sent(events, "register_device").map((event) => event.payload.ssh_alias)).toEqual(["studio"]);
   await unmount();
@@ -245,13 +237,10 @@ it("says in one line why a Host is not connected as a server, and makes SSH the 
   const reason = async (alias: string, said: Record<string, unknown>) => {
     await act(async () => { q(`[data-ssh-host="${alias}"] [role="radio"]`)?.click(); });
     await answer("look_ssh", { ok: true, alias, ...said });
-    expect(q('[data-add-way="ssh"]')?.textContent).toContain("Connect directly over SSH");
     expect(q('[data-add-device="true"]')?.textContent).toBe("Connect");
     // SSH is the way now, so it is not offered again under the card.
-    expect(q("[data-add-device-direct]")).toBeNull();
-    // A fact to read, not a warning: the line is in the muted tone.
-    expect(q("[data-add-way-reason]")?.classList.contains("text-muted-foreground")).toBe(true);
-    return q("[data-add-way-reason]")?.textContent;
+    expect(q("[data-add-device-over-ssh]")).toBeNull();
+    return q('[data-add-way-read="ssh"]')?.textContent;
   };
   expect(await reason("lab", { looked: { state: "update_there" }, system: "windows", leaves: null })).toBe("Update Hide on that PC");
   expect(await reason("studio", { looked: { state: "not_running", system: "macos" }, system: "macos", leaves: null })).toBe("Log in on that Mac");
@@ -317,45 +306,32 @@ it("points a Host or distribution this computer already reaches to its device's 
   await unmount();
 });
 
-it("keeps a name the person wrote when another Host is chosen", async () => {
-  const { q, unmount } = await mount(hosts([host("studio"), host("lab")]));
-  await act(async () => { q('[data-ssh-host="studio"] [role="radio"]')?.click(); });
-  const name = q("[data-device-label]") as HTMLInputElement;
-  expect(name.value).toBe("studio");
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    setter.call(name, "Studio Mac");
-    name.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => { q('[data-ssh-host="lab"] [role="radio"]')?.click(); });
-  expect(name.value).toBe("Studio Mac");
-  await unmount();
-});
-
 it("shows only what to add to ~/.ssh/config when there is no Host, with no form (B52)", async () => {
   const { q, container, unmount } = await mount(hosts([]));
   expect(q('[data-ssh-hosts-state="empty"]')).not.toBeNull();
   expect(container.textContent).toContain("Add a Host entry to ~/.ssh/config");
-  expect(container.querySelector("input, button")).toBeNull();
+  expect(container.querySelector('input, [role="radio"], [data-add-device]')).toBeNull();
+  // What Hide would install is still a line away.
+  expect(q("[data-add-device-installs-open]")).not.toBeNull();
   await unmount();
 });
 
 it("says it is reading until hided has answered, and keeps the earlier Hosts while it reads again", async () => {
   const first = await mount(hosts([], { state: "loading" }));
   expect(first.q('[data-ssh-hosts-state="loading"]')).not.toBeNull();
-  expect(first.q("[data-device-label]")).toBeNull();
+  expect(first.q('[role="radio"]')).toBeNull();
   await first.unmount();
   const again = await mount(hosts([host("lab")], { state: "loading" }));
   expect(again.q('[data-ssh-host="lab"]')).not.toBeNull();
   await again.unmount();
 });
 
-it("keeps what Hide installs under Advanced, three lines long, and asks for no socket (B53)", async () => {
+it("says what Hide installs behind one line under the list, three lines long, and asks for no socket (Doop ⑥; B53)", async () => {
   const { q, unmount } = await mount(hosts([host("lab")]));
-  const advanced = q('[data-add-device-advanced="true"]') as HTMLDetailsElement;
-  expect(advanced.open).toBe(false);
-  expect(q('[data-add-device-installs="true"]')?.querySelectorAll("li")).toHaveLength(3);
-  expect(advanced.querySelector("[data-device-socket]")).toBeNull();
+  expect(document.querySelector('[data-add-device-installs="true"]'), "folded until asked").toBeNull();
+  await act(async () => { q("[data-add-device-installs-open]")?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); q("[data-add-device-installs-open]")?.click(); });
+  expect(document.querySelector('[data-add-device-installs="true"]')?.querySelectorAll("li")).toHaveLength(3);
+  expect(document.querySelector("[data-device-socket]")).toBeNull();
   await unmount();
 });
 
@@ -368,7 +344,6 @@ it("keeps a refused Add enabled with its reason after the core clears last_error
   await act(async () => { q('[data-add-device="true"]')?.click(); });
   // Sent and not answered: the form waits.
   expect(q('[data-add-device="true"]')?.hasAttribute("disabled")).toBe(true);
-  expect(q("[data-device-label]")?.hasAttribute("disabled")).toBe(true);
 
   const refused = { kind: "device.duplicate", message: "Device lab is already registered", retryable: false, occurred_at: Date.now() + 1000 };
   await act(async () => { useShellStore.setState({ rest: { ...useShellStore.getState().rest, status: { ...useShellStore.getState().rest?.status, last_error: refused } } } as never); });
@@ -376,7 +351,6 @@ it("keeps a refused Add enabled with its reason after the core clears last_error
   expect(q('[data-add-device-error="true"]')?.textContent).toBe("This device has already been added.");
   expect(q('[data-add-device-error="true"]')?.getAttribute("data-core-error")).toBe("device.duplicate");
   expect(q('[data-add-device="true"]')?.hasAttribute("disabled")).toBe(false);
-  expect(q("[data-device-label]")?.hasAttribute("disabled")).toBe(false);
 
   // An unrelated event arrives and the core takes last_error: the refusal stays, and the form stays usable.
   await act(async () => { useShellStore.setState({ rest: { ...useShellStore.getState().rest, status: { ...useShellStore.getState().rest?.status, last_error: null } } } as never); });
@@ -384,7 +358,6 @@ it("keeps a refused Add enabled with its reason after the core clears last_error
   expect(q('[data-add-device-error="true"]')?.textContent).toBe("This device has already been added.");
   expect(q('[data-add-device-error="true"]')?.getAttribute("data-core-error")).toBe("device.duplicate");
   expect(q('[data-add-device="true"]')?.hasAttribute("disabled")).toBe(false);
-  expect(q("[data-device-label]")?.hasAttribute("disabled")).toBe(false);
 
   // Adding again is a new request: the refusal belonged to the last one, so the form waits again.
   await act(async () => { q('[data-add-device="true"]')?.click(); });
@@ -402,14 +375,10 @@ it("lists this PC's WSL distributions first and adds one under the core's name w
   await act(async () => { q('[data-wsl-distro="Ubuntu"] [role="radio"]')?.click(); });
   // Choosing it is the one look, through wsl.exe; Add waits for its answer.
   expect(sent(events, "pairing_look_wsl").map((event) => event.payload.distro)).toEqual(["Ubuntu"]);
-  expect(q('[data-add-device="true"]')?.hasAttribute("disabled")).toBe(true);
+  expect(q("[data-add-device]")).toBeNull();
   await answer("look_wsl", { ok: true, distro: "Ubuntu", looked: { state: "absent" } });
-  const name = q("[data-device-label]") as HTMLInputElement;
-  expect(name.value).toBe("WSL Ubuntu");
-  expect(name.hasAttribute("disabled")).toBe(true);
-  // The bridged engine is the core's to find: no socket to type for a distribution.
-  expect(q("[data-device-socket]")).toBeNull();
-  expect(q('[data-add-device-installs="true"]')?.querySelectorAll("li")).toHaveLength(3);
+  // The core names it; the bridged engine is the core's to find: nothing to type for a distribution.
+  expect(q("input")).toBeNull();
   await act(async () => { q('[data-add-device="true"]')?.click(); });
   const register = sent(events, "register_device");
   expect(register).toHaveLength(1);
@@ -424,7 +393,6 @@ it("connects to a distribution whose own Hide runs, and installs nothing there (
   await act(async () => { q('[data-wsl-distro="Ubuntu"] [role="radio"]')?.click(); });
   await answer("look_wsl", { ok: true, distro: "Ubuntu", looked: { state: "ready" } });
   expect(q('[data-ssh-look="ready"]')?.textContent).toContain("Hide is already there · this only connects");
-  expect(q("[data-device-label]")).toBeNull();
   await act(async () => { q('[data-add-device="connect"]')?.click(); });
   expect(sent(events, "pairing_pair_wsl").map((event) => event.payload.distro)).toEqual(["Ubuntu"]);
   expect(sent(events, "register_device")).toHaveLength(0);

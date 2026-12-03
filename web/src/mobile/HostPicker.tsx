@@ -6,7 +6,8 @@ import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger 
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { usePhone } from "./store";
-import { DeviceTile, HostList } from "./HostList";
+import { DeviceTile } from "../components/device-tile";
+import { HostList } from "./HostList";
 import { openAddress } from "./connection";
 import { hostLink } from "./hosts";
 import { DemoHostPanel, SamplePill } from "./Demo";
