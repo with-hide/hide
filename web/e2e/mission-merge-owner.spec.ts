@@ -157,14 +157,15 @@ test("a node the plan leaves to the operator is done once its pull request is re
     await chooseTheme(page, "light");
     await screenshot(page, "merge-owner-turn-light");
 
-    // The Mission list stands it in 내 차례 with 머지하기.
+    // The Mission list stands it in 내 차례: its orange line names the merge, and 머지하기 is the line's action.
     await page.locator("[data-sidebar-missions]").click();
     await expect(page.locator('[data-mission-screen-view="table"]')).toBeVisible();
     const row = page.locator('[data-mission-row-group="turn"]');
     await expect(row).toHaveCount(1);
-    await expect(row.locator('[data-mission-row-pill="landing"]')).toHaveText("머지하기");
-    await expect(row.locator('[data-mission-row-line="merge"]')).toContainText("#31");
-    await expect(row.locator('[data-mission-row-line="merge"]')).not.toContainText("#37");
+    const line = row.locator('[data-mission-row-line="landing"]');
+    await expect(line.locator('[data-mission-row-text="turn"]')).toContainText("머지할 차례 · #31");
+    await expect(line).not.toContainText("#37");
+    await expect(line.locator('[data-mission-row-action="landing"]')).toHaveText("머지하기");
     await screenshot(page, "merge-owner-list-light");
     await chooseTheme(page, "dark");
     await screenshot(page, "merge-owner-list-dark");

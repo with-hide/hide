@@ -141,7 +141,7 @@ it("lists missions in the desktop's four groups, badges the tab with the mission
   }
 });
 
-it("words each turn as the operator's action with no `!`, draws 지휘 다시 열기 as the pill of a mission no Conductor holds, and still opens a row on a press", async () => {
+it("draws a 내 차례 row as the desktop's, the turn mark and the line in the operator's colour with no pill and no `!`, says no Conductor holds a mission, and still opens a row on a press (list-tidy option 가)", async () => {
   const items = [
     deciding(),
     mission("m-gone", { conductor: { present: false, takes_answers: false, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [node("a", "done"), node("b", "planned")] }),
@@ -149,9 +149,13 @@ it("words each turn as the operator's action with no `!`, draws 지휘 다시 �
   const { container, click, unmount } = await connect(items);
   try {
     await click('[data-phone-tab="missions"]');
-    const pill = (id: string) => container.querySelector(`[data-phone-mission="${id}"] [data-phone-mission-pill]`)!;
-    expect([pill("m-turn").getAttribute("data-phone-mission-pill"), pill("m-turn").textContent]).toEqual(["decision", "Answer"]);
-    expect([pill("m-gone").getAttribute("data-phone-mission-pill"), pill("m-gone").textContent]).toEqual(["takeover", "Resume command"]);
+    const row = (id: string) => container.querySelector(`[data-phone-mission="${id}"]`)!;
+    for (const id of ["m-turn", "m-gone"]) {
+      expect(row(id).querySelector("[data-phone-mission-pill]"), id).toBeNull();
+      expect(row(id).querySelector("[data-phone-mission-mark]")?.getAttribute("data-mark"), id).toBe("turn");
+      expect(row(id).querySelector("[data-phone-mission-line]")?.className, id).toContain("text-mission-hold");
+    }
+    expect(row("m-gone").querySelector("[data-phone-mission-line]")?.textContent).toBe("No Conductor · Left: 1 nodes");
     for (const id of ["m-turn", "m-gone"]) expect(container.querySelector(`[data-phone-mission="${id}"]`)!.textContent).not.toContain("!");
     await click('[data-phone-mission="m-gone"]');
     expect(container.querySelector('[data-phone-mission-page="m-gone"]')).not.toBeNull();
@@ -466,6 +470,22 @@ it("sends another mission's answer while the first one's accepted answer is stil
   }
 });
 
+it("draws an answered decision's card grey with a still dot until its delivery is unconfirmed, as the desktop's banner (B3)", async () => {
+  const tone = async (answer: NonNullable<PhoneMission["answer"]>) => {
+    const { container, click, unmount } = await connect([deciding({ answer })]);
+    try {
+      await click('[data-phone-tab="missions"]');
+      await click('[data-phone-mission="m-turn"]');
+      const card = container.querySelector<HTMLElement>("[data-phone-decision]")!;
+      return [card.getAttribute("data-phone-decision-tone"), card.querySelector("[data-mark]")?.getAttribute("data-mark"), card.firstElementChild!.className.includes("text-mission-hold")];
+    } finally {
+      await unmount();
+    }
+  };
+  expect(await tone({ key: 4, text: "Merge", option: 1, state: "waiting", hold: "working" })).toEqual(["sent", "waiting", false]);
+  expect(await tone({ key: 4, text: "Merge", option: 1, state: "unconfirmed", hold: "working" })).toEqual(["turn", "turn", true]);
+});
+
 it("keeps the written answer when it is refused, shows why in words, and sends it again as a new request", async () => {
   const { container, click, serve, answers, unmount } = await connect([deciding()]);
   try {
@@ -690,8 +710,8 @@ it("names only open PRs in the phone merge turn, newest first with the additiona
   const { container, click, unmount } = await connect(items);
   try {
     await click('[data-phone-tab="missions"]');
-    expect(container.querySelector('[data-phone-mission="merge-0"] [data-phone-mission-line]')?.textContent).toBe("Merge order #33 +1");
-    expect(container.querySelector('[data-phone-mission="merge-1"] [data-phone-mission-line]')?.textContent).toBe("Merge order #31");
+    expect(container.querySelector('[data-phone-mission="merge-0"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · #33 +1");
+    expect(container.querySelector('[data-phone-mission="merge-1"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · #31");
     for (const index of [0, 1]) {
       await click(`[data-phone-mission="merge-${index}"]`);
       await click("[data-phone-mission-map-toggle]");

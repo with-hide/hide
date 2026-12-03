@@ -89,8 +89,9 @@ it("reads top down as the head, 내 차례 only when the operator has something 
     expect(running.q("[data-mission-summary]")?.firstElementChild?.getAttribute("data-mission-number")).toBe("M1");
     expect(running.q('[data-mission-stat="time"]')?.textContent).toBe("3m so far");
     expect(running.q('[data-mission-stat="done"]')?.textContent).toBe("1 / 5 done");
-    // Its cells are drawn as the cards: done green, a node someone has to look at in the decision colour (PRD mission-node-simple B5).
-    expect(running.q("[data-mission-summary] [data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("done waiting working attention waiting");
+    // Its cells are drawn as the cards: done green, and a node raised to the Conductor grey, as its card's `Conductor's turn` tag (B1).
+    expect(running.q("[data-mission-summary] [data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("done waiting working conductor waiting");
+    expect(running.q("[data-mission-summary] [data-progress-cells]")?.innerHTML).not.toContain("bg-mission-hold");
     expect(running.q("[data-mission-summary] [data-progress-cells] span")?.className).toContain("bg-mission-done");
     expect(running.q("[data-mission-turn]")).toBeNull();
     expect(running.container.querySelectorAll("[data-mission-node]")).toHaveLength(6);
@@ -163,6 +164,8 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     expect(hint()?.textContent).toBe("Selected. Press Answer to send.");
     expect(send()?.className).toContain("bg-primary");
     expect(banner.querySelector('[data-mission-option="2"]')?.getAttribute("aria-checked")).toBe("true");
+    // While the operator owes the answer, 내 차례's head is in the operator's colour.
+    expect(map.q("[data-mission-turn-head]")?.className).toContain("text-mission-hold");
     await act(async () => send()!.click());
     expect(map.events.filter((event) => event.kind === "mission_answer")).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-1", key: 3, option: 2 } }]);
     // Sent at once: the choice with a check, nothing left to press twice.
@@ -174,6 +177,14 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     await map.rerender(asked({ answer: { key: 3, text: "Wait for the API PR to merge", option: 2, state: "waiting" } }));
     expect(map.q("[data-mission-banner-sent]")?.getAttribute("data-mission-banner-sent")).toBe("waiting");
     expect(map.q("[data-mission-banner-sent]")?.textContent).toContain("Sent · waiting for its turn");
+    // Answered, the banner stays with the answer but in grey, a still grey dot and no decision colour anywhere; nothing is the operator's turn, so 내 차례's head is gone, and the Conductor's decision word is grey (B3).
+    const answered = map.q('[data-mission-banner="decision"]')!;
+    expect(answered.getAttribute("data-mission-banner-tone")).toBe("sent");
+    expect(answered.outerHTML).not.toContain("mission-hold");
+    expect(answered.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("waiting");
+    expect(map.q("[data-mission-turn-head]")).toBeNull();
+    const deciding = map.q('[data-mission-conductor-state="deciding"]')!;
+    expect([deciding.className.includes("text-muted-foreground"), deciding.className.includes("text-mission-hold")]).toEqual([true, false]);
     // The decision has no button of its own to the Conductor: the Conductor row above carries 터미널로 (PRD mission-tool B12).
     expect(map.q('[data-mission-banner="decision"] [data-mission-conversation]')).toBeNull();
     await act(async () => map.q("[data-mission-conductor-terminal]")!.click());
@@ -289,6 +300,9 @@ it("keeps an answer Herdr may have typed as unconfirmed and types it again only 
   try {
     const row = map.q('[data-mission-banner-sent="unconfirmed"]')!;
     expect(row.textContent).toContain("Stack on the API PR");
+    // Unconfirmed, it is the operator's again: the orange banner and its head come back (B3).
+    expect(map.q('[data-mission-banner="decision"]')?.getAttribute("data-mission-banner-tone")).toBe("turn");
+    expect(map.q("[data-mission-turn-head]")?.textContent).toBe("Your turn 1");
     expect(row.textContent).toContain("Delivery not confirmed");
     // Nothing else answers the question while it may already be in the conversation.
     expect(map.q("[data-mission-option]")).toBeNull();
@@ -324,6 +338,9 @@ it("ends an open mission from its head's menu: asks a present Conductor once, ca
     // Asked once: the head says so and the item stays off with its reason until the Conductor closes the mission.
     await held.rerender(mission({ end_asked: true }));
     expect(held.q("[data-mission-end-asked]")?.textContent).toBe("End asked · the Conductor is wrapping up");
+    // The Conductor does the rest, so the note is grey, never the operator's colour (B2).
+    expect(held.q("[data-mission-end-asked]")?.className).toContain("text-muted-foreground");
+    expect(held.q("[data-mission-end-asked]")?.className).not.toContain("text-mission-hold");
     expect((await openMenu(held)).getAttribute("aria-disabled")).toBe("true");
   } finally { await held.unmount(); }
   const gone = await mount({ items: [mission({ end_asked: true, conductor: { ...mission().conductor, present: false } })] });
@@ -1359,7 +1376,9 @@ it("puts in a node's panel what waits on whom with its choices, the worker's lif
     expect(map.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "ended", action: "drop", since_unix_ms: expect.any(Number) }]);
     // The Conductor's line stays readable, dimmed, once Hide raised the node after it.
     expect(panel.querySelector("[data-panel-line-behind]")?.textContent).toBe("fixing the review");
-    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-hide-event]")].map((row) => row.textContent)).toEqual([expect.stringContaining("! Conductor's turn · Worker ended with work left")]);
+    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-hide-event]")].map((row) => row.textContent)).toEqual([expect.stringContaining("Conductor's turn · Worker ended with work left")]);
+    // A raise to the Conductor is the Conductor's work, so its record carries no operator's `!` (B1).
+    expect(panel.querySelector("[data-panel-hide-event]")?.textContent).not.toContain("! Conductor's turn");
     await act(async () => card(map, "done").click());
     const done = map.q('[data-mission-detail="done"]')!;
     // The mission deletes no file; the panel has no worktree row (D-14).
