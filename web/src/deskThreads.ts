@@ -138,13 +138,3 @@ export function threadShelf(thread: number, cards: readonly DeskJob[], rows: Rea
   return { missions, outputs, pulls, pullPane, outputProject };
 }
 
-/** A mention's token in a Hide Bot message: `@session(<pane> <name>)` or `@project(<path> <name>)`. */
-const MENTION_TOKEN = /@(?:session|project)\(\S+ ([^)]*)\)/g;
-
-/**
- * A message's words with each mention token as the name its chip shows, for a line that draws words alone (a thread
- * row's last reply, drawing ①), where a chip has no place and the token's pane or path would read as noise.
- */
-export function mentionNames(text: string): string {
-  return text.replace(MENTION_TOKEN, "$1");
-}

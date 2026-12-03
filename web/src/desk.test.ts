@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -93,6 +93,14 @@ describe("a Desk message's mentions (B18)", () => {
     const session = { kind: "session" as const, id: "agent-7", name: "mention 버튼 정리" };
     const parts = mentionParts("@project(~/work/my app my app) 정리하고 @session(agent-7 mention 버튼 정리)에 알려줘 @me", [project, session], markedMention);
     expect(parts).toEqual([project, " 정리하고 ", session, "에 알려줘 @me"]);
+  });
+});
+
+describe("mentionWords", () => {
+  it("reads each session, project and thread mention as the name its chip shows, a path with spaces too, and leaves other words", () => {
+    expect(mentionWords("서명은 @session(h1:p2 release-check)에서 보고 @project(~/projects/shop-app shop-app)에 올려요")).toBe("서명은 release-check에서 보고 shop-app에 올려요");
+    expect(mentionWords("@session(w1:p3 Windows 설치 확인) 끝났어요 @someone")).toBe("Windows 설치 확인 끝났어요 @someone");
+    expect(mentionWords("@project(~/work/my app my app) 정리하고 @thread(9 1.3.1 릴리스 준비됐어?) 이어서")).toBe("my app 정리하고 1.3.1 릴리스 준비됐어? 이어서");
   });
 });
 
