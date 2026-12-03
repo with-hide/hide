@@ -150,6 +150,7 @@ impl Runtime {
             .into_iter()
             .filter_map(|work| work.agent_id.as_deref())
             .collect();
+        let parties = self.missions.book.parties();
         let mut out = Vec::new();
         for record in &ledger.agents {
             let Some(parent) = record.parent.as_deref().and_then(|id| live.get(id)) else {
@@ -205,7 +206,7 @@ impl Runtime {
                     at_ms: row.changed_at_unix_ms.unwrap_or(turn),
                 }
             };
-            if self.missions.book.takes_part(&record.id, &record.actor)
+            if parties.include(&record.id, &record.actor)
                 || spoke(ledger, &record.actor, &parent.actor(node), child.turn)
             {
                 continue;

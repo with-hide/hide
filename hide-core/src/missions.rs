@@ -2758,18 +2758,21 @@ impl MissionBook {
         changed
     }
 
-    /// Whether registration `agent` (as `actor`) takes part in a mission:
-    /// it conducts one, or a node binds it as its worker or a checker. The
-    /// mission tells its Conductor of these itself, so no parent is told of
-    /// their ends (`runtime::child_ends`).
-    pub(crate) fn takes_part(&self, agent: &str, actor: &Actor) -> bool {
-        self.missions.iter().any(|mission| {
-            mission.conductor.agent_id.as_deref() == Some(agent)
-                || mission.conductor.actor.same_identity(actor)
-                || mission
-                    .nodes()
-                    .any(|node| node.state.bound_agents().any(|bound| bound == agent))
-        })
+    /// Who takes part in a mission, read once for a pass that asks it of
+    /// many registrations: each Conductor's registration and session, and
+    /// every agent a node binds (its worker and its checkers). The mission
+    /// tells its Conductor of these itself, so no parent is told of their
+    /// ends (`runtime::child_ends`).
+    pub(crate) fn parties(&self) -> MissionParties<'_> {
+        let mut parties = MissionParties::default();
+        for mission in &self.missions {
+            parties.conductors.push(&mission.conductor.actor);
+            parties.agents.extend(mission.conductor.agent_id.as_deref());
+            for node in mission.nodes() {
+                parties.agents.extend(node.state.bound_agents());
+            }
+        }
+        parties
     }
 
     /// The line of a shelved mission `id`.
@@ -4808,6 +4811,25 @@ pub(crate) fn may_keep(before: &MissionBook, after: &MissionBook) -> bool {
             Some(was) => fits(mission) || saved_size(mission, limit) < saved_size(was, limit),
             None => fits(mission),
         })
+}
+
+/// The registrations a mission's book binds (`MissionBook::parties`).
+#[derive(Default)]
+pub(crate) struct MissionParties<'a> {
+    agents: std::collections::HashSet<&'a str>,
+    conductors: Vec<&'a Actor>,
+}
+
+impl MissionParties<'_> {
+    /// Whether the registration `agent`, running as `actor`, is a mission's
+    /// Conductor, worker or checker.
+    pub(crate) fn include(&self, agent: &str, actor: &Actor) -> bool {
+        self.agents.contains(agent)
+            || self
+                .conductors
+                .iter()
+                .any(|conductor| conductor.same_identity(actor))
+    }
 }
 
 #[cfg(test)]
