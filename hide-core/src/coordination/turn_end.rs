@@ -4,12 +4,15 @@
 //! child that ends without a word).
 //!
 //! The core sees the end (a row at rest on nothing, or a pane that went
-//! mid-turn) and hands it to the store (`Runtime::delivery_child_ends`),
-//! which records it with whether the child spoke during that turn: whether
-//! it sent its parent a ringing letter since the turn began, which the store
-//! wrote on the registration with the letter itself (`AgentRecord::said_at`,
-//! [`note_said`]), so neither how long the turn ran nor how long the ledger
-//! keeps the letter changes the answer.
+//! mid-turn), judges at that moment whether the child spoke during the turn
+//! (its last ringing letter to its parent, `AgentRecord::said_at`, is no
+//! older than the turn), and hands it to the store
+//! (`Runtime::delivery_child_ends`), which records it. The store writes
+//! `said_at` in the same change as each such letter ([`note_said`]) and
+//! publishes the ledger before the send returns, so a report sent before
+//! the turn ended is always read, and a later turn's cannot be: the turn is
+//! judged while its row still rests on it. Neither how long the turn ran nor
+//! how long the ledger keeps the letter changes the answer.
 
 use serde::{Deserialize, Serialize};
 
@@ -49,9 +52,46 @@ pub(crate) fn note_said(ledger: &mut Ledger, letter: &Letter) {
     }
 }
 
-/// Records on each registration `ends` names the end the core saw, unless
-/// its record holds that turn's end or a later one already, or it has no
-/// parent to tell. Returns the ends it recorded.
+/// Whether registration `record` spoke to its parent during the turn that
+/// began at `turn`.
+pub(crate) fn spoke(record: &super::AgentRecord, turn: u64) -> bool {
+    record.said_at.is_some_and(|said| said >= turn)
+}
+
+/// Reads `said_at` again from the letters the ledger holds for each
+/// registration `ids` names: a ledger written before `said_at` (filled once
+/// when it loads, so a report already sent this turn still counts), and a
+/// child a hand-over gave a new parent (what it said to the old one was not
+/// said to this one, unless the letter was handed on with it).
+pub(crate) fn said_from_letters(ledger: &mut Ledger, ids: &std::collections::BTreeSet<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut last: std::collections::HashMap<(&str, &str), u64> = std::collections::HashMap::new();
+    for letter in ledger.letters.iter().filter(|letter| letter.rings()) {
+        if let (Some(from), Some(to)) = (letter.from.as_deref(), letter.to.as_deref()) {
+            let at = last.entry((from, to)).or_default();
+            *at = (*at).max(letter.created_at_unix_ms);
+        }
+    }
+    let said: Vec<(usize, Option<u64>)> = ledger
+        .agents
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| ids.contains(&record.id))
+        .map(|(at, record)| {
+            let parent = record.parent.as_deref().unwrap_or_default();
+            (at, last.get(&(record.id.as_str(), parent)).copied())
+        })
+        .collect();
+    for (at, said) in said {
+        ledger.agents[at].said_at = said;
+    }
+}
+
+/// Records on each registration `ends` names the end the core saw, as the
+/// core judged it, unless its record holds that turn's end or a later one
+/// already, or it has no parent to tell. Returns the ends it recorded.
 pub(crate) fn record(
     ledger: &mut Ledger,
     ends: &std::collections::BTreeMap<String, TurnEnd>,
@@ -64,12 +104,8 @@ pub(crate) fn record(
         let Some(record) = ledger.agents.iter_mut().find(|record| &record.id == id) else {
             continue;
         };
-        let end = TurnEnd {
-            spoke: record.said_at.is_some_and(|said| said >= seen.turn),
-            ..*seen
-        };
-        record.end = Some(end);
-        recorded.push((id.clone(), end));
+        record.end = Some(*seen);
+        recorded.push((id.clone(), *seen));
     }
     recorded
 }
@@ -175,9 +211,9 @@ mod tests {
         report(&mut ledger, &child, &parent, later - 10);
         assert_eq!(said_at(&ledger, &id), Some(later - 10));
         ledger.letters.clear();
+        assert!(spoke(of(&ledger, &id), turn), "its report is its word");
         let ends = BTreeMap::from([(id.clone(), seen(turn))]);
-        let recorded = record(&mut ledger, &ends);
-        assert!(recorded[0].1.spoke, "its report is its word");
+        assert_eq!(record(&mut ledger, &ends).len(), 1);
         assert!(record(&mut ledger, &ends).is_empty(), "recorded once");
     }
 
@@ -203,15 +239,40 @@ mod tests {
         .expect("sent");
         assert_eq!(said_at(&ledger, &id), None, "progress");
         report(&mut ledger, &child, &parent, 900);
-        let first = BTreeMap::from([(id.clone(), seen(1_000))]);
-        assert!(
-            !record(&mut ledger, &first)[0].1.spoke,
-            "said before the turn"
-        );
+        assert!(!spoke(of(&ledger, &id), 1_000), "said before the turn");
         report(&mut ledger, &child, &parent, 2_002);
-        let second = BTreeMap::from([(id.clone(), seen(2_000))]);
-        assert!(unrecorded(&ledger, &id, &seen(2_000)));
-        assert!(record(&mut ledger, &second)[0].1.spoke);
+        assert!(spoke(of(&ledger, &id), 2_000));
+    }
+
+    /// Review round 3 (S1): a ledger an earlier build wrote has no record of
+    /// a child's word; the store reads it from its letters when it opens the
+    /// file (`LedgerStore::open`, for each registration with a parent and
+    /// none), so a report already sent this turn still counts, and a child
+    /// that said nothing stays silent.
+    #[test]
+    fn a_ledger_from_before_the_word_was_kept_reads_it_from_its_letters() {
+        let (mut ledger, parent, child, id) = family();
+        report(&mut ledger, &child, &parent, 1_500);
+        ledger
+            .agents
+            .iter_mut()
+            .for_each(|record| record.said_at = None);
+        let unsaid = ledger
+            .agents
+            .iter()
+            .filter(|record| record.parent.is_some())
+            .map(|record| record.id.clone())
+            .collect();
+        said_from_letters(&mut ledger, &unsaid);
+        assert_eq!(said_at(&ledger, &id), Some(1_500));
+        assert!(spoke(of(&ledger, &id), 1_000));
+        ledger.letters.clear();
+        said_from_letters(&mut ledger, &unsaid);
+        assert_eq!(said_at(&ledger, &id), None, "no letter, no word");
+    }
+
+    fn of<'a>(ledger: &'a Ledger, id: &str) -> &'a crate::coordination::AgentRecord {
+        ledger.agents.iter().find(|record| record.id == id).unwrap()
     }
 
     #[test]

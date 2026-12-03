@@ -199,11 +199,13 @@ pub(crate) struct ThreadLine {
     pub ends: ThreadEnds,
 }
 
-/// The ends a thread's record keeps unread, and keeps to draw, at most: past
-/// it, one a newer end of the same session supersedes goes first, then the
-/// oldest, logged (engineering #15). It fills only while the thread's agent
-/// cannot take a turn, since a waiting end wakes it.
-pub(crate) const UNREAD_ENDS: usize = 64;
+/// The ends a thread's record keeps unread at most: past it, one already
+/// drawn goes first, superseded by a newer end of the same session before
+/// the oldest, and one not drawn yet only when none is, logged (engineering
+/// #15). It fills only while the thread's agent cannot take a turn, since a
+/// waiting end wakes it, and a body away is read in to draw at once; at a
+/// thousand threads the lists stay near 2 MB of the index's 16 MiB.
+pub(crate) const UNREAD_ENDS: usize = 16;
 
 /// A delegated session's end its parent is told (`runtime::child_ends`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -219,6 +221,12 @@ pub(crate) struct ChildEnd {
     pub turn: u64,
     /// When it ended, as far as Hide knows.
     pub at_ms: u64,
+    /// On a thread's record: its conversation does not draw it yet, its body
+    /// being away. A read that brings the body in draws it, unless the
+    /// conversation holds it already (a stop between the body's write and
+    /// the index's).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_draw: bool,
 }
 
 /// The ends of its sessions a thread was told (`runtime::child_ends`), on
@@ -234,20 +242,22 @@ pub(crate) struct ThreadEnds {
     /// again. A registration the ledger no longer has is let go.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub told: BTreeMap<String, u64>,
-    /// The ends no turn of its agent read yet, oldest first; a turn that read
-    /// them and ended done lets them go.
+    /// The ends no turn of its agent read yet, oldest first, each marked
+    /// while its conversation does not draw it; a turn that read them and
+    /// ended done lets them go. A turn runs with its body in, which draws
+    /// first, so an end not drawn is always unread too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<ChildEnd>,
-    /// The ends its conversation does not draw yet, its body being away: a
-    /// read that brings the body in draws them, unless the conversation
-    /// holds one already (a stop between the body's write and the index's).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub undrawn: Vec<ChildEnd>,
 }
 
 impl ThreadEnds {
     pub(crate) fn is_empty(&self) -> bool {
-        self.told.is_empty() && self.unread.is_empty() && self.undrawn.is_empty()
+        self.told.is_empty() && self.unread.is_empty()
+    }
+
+    /// Whether an end waits for its conversation to draw it.
+    pub(crate) fn to_draw(&self) -> bool {
+        self.unread.iter().any(|end| end.to_draw)
     }
 
     /// Whether the end of `agent`'s turn `turn` is held already.

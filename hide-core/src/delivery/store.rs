@@ -123,7 +123,17 @@ impl LedgerStore {
         if opened == Opened::Existing {
             opened = upgrade(&mut store.connection, path)?;
         }
-        let ledger = read_from(&store.connection).map_err(|code| refused(path, &code))?;
+        let mut ledger = read_from(&store.connection).map_err(|code| refused(path, &code))?;
+        // A ledger an earlier build wrote has no record of a child's word to
+        // its parent: it is read from the letters the ledger holds, so a
+        // report a child already sent this turn still counts.
+        let unsaid = ledger
+            .agents
+            .iter()
+            .filter(|record| record.said_at.is_none() && record.parent.is_some())
+            .map(|record| record.id.clone())
+            .collect();
+        crate::coordination::turn_end::said_from_letters(&mut ledger, &unsaid);
         Ok((store, ledger, opened))
     }
 

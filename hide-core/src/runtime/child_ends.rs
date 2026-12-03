@@ -53,18 +53,21 @@ pub(in crate::runtime) enum Parent {
 
 #[derive(Default)]
 pub(in crate::runtime) struct ChildEnds {
-    /// The rows (`Runtime::reachable_agent_rows`) and the ledger the ends
-    /// were last read at, so a pass that moved neither reads nothing. The
-    /// rows are the core's own as it applies them, compared as the
-    /// snapshot's sections are, never the last snapshot a window took: with
-    /// no window open an end is still seen.
+    /// The rows (`Runtime::reachable_agent_rows`), the machines whose rows
+    /// the core reads (`Runtime::device_reached`) and the ledger the ends
+    /// were last read at, so a pass that moved none reads nothing. The rows
+    /// are the core's own as it applies them, compared as the snapshot's
+    /// sections are (one walk a tick while nothing moves), never the last
+    /// snapshot a window took: with no window open an end is still seen.
     rows: Vec<SidebarAgentSnapshot>,
+    reached: Vec<String>,
     read_for: Option<Weak<Ledger>>,
     /// The ends the core saw that the store has still to record, by
     /// registration and turn (`Runtime::delivery_child_ends`): a row at rest
     /// on its turn's end and a pane that went mid-turn, each kept until the
     /// ledger holds it or a later end, so a session's next end never takes
-    /// the place of one its parent was not told yet.
+    /// the place of one its parent was not told yet. At most
+    /// [`SEEN_LIMIT`]: past it the oldest goes, logged.
     seen: BTreeMap<(String, u64), TurnEnd>,
     /// The cells about an end posted to pane parents, by subject, so one no
     /// longer owed is taken back.
@@ -74,6 +77,11 @@ pub(in crate::runtime) struct ChildEnds {
     /// full set that does not move reads nothing again.
     refused: Vec<(Actor, ChildEnd)>,
 }
+
+/// The ends the core keeps for the store to record ([`ChildEnds::seen`]):
+/// the store records each within a pass of its upkeep, so more wait only
+/// while the store refuses to save.
+const SEEN_LIMIT: usize = 256;
 
 /// The subject of a pane parent's cell about the end of its child in `pane`.
 pub(crate) fn end_subject(pane: &str) -> String {
@@ -157,6 +165,7 @@ impl Runtime {
         for record in live.values().filter(|record| {
             !record.actor.code_owned() && record.actor.desk_thread_number().is_none()
         }) {
+            // No row on a machine whose rows the core reads: its pane went.
             let at_work = match row_of(record) {
                 Some(row) => !crate::agent_state::turn::rests_on_nothing(row),
                 None => !self.device_reached(&record.actor.device_id),
@@ -200,12 +209,16 @@ impl Runtime {
                 continue;
             }
             let row = row_of(record);
+            // Judged as it is seen, while the row still rests on that turn,
+            // so a later turn's word cannot count for it; a rest that waits
+            // for input Hide sent is no end.
             if let Some(row) = row
                 && let (Some(end), Some(turn)) = (
                     crate::agent_state::turn::turn_end(row),
                     row.turn.rested_start_unix_ms,
                 )
                 && record.end.is_none_or(|recorded| recorded.turn < turn)
+                && !crate::delivery::typed::awaits_record(&ledger, &record.id)
             {
                 seen.push((
                     record.id.clone(),
@@ -213,7 +226,7 @@ impl Runtime {
                         turn,
                         end,
                         at: row.changed_at_unix_ms.unwrap_or(turn),
-                        spoke: false,
+                        spoke: turn_end::spoke(record, turn),
                     },
                 ));
             }
@@ -257,6 +270,7 @@ impl Runtime {
                     end: end.end,
                     turn: end.turn,
                     at_ms: end.at.max(end.turn),
+                    to_draw: false,
                 },
             ));
         }
@@ -268,7 +282,17 @@ impl Runtime {
 
     /// The store is to record `end` on registration `id`.
     fn child_saw(&mut self, id: String, end: TurnEnd) {
-        self.child_ends.seen.entry((id, end.turn)).or_insert(end);
+        let seen = &mut self.child_ends.seen;
+        seen.entry((id, end.turn)).or_insert(end);
+        if seen.len() > SEEN_LIMIT
+            && let Some(oldest) = seen.keys().min_by_key(|(_, turn)| *turn).cloned()
+        {
+            seen.remove(&oldest);
+            crate::diagnostic!(json!({
+                "component": "delivery", "kind": "child_end.seen_dropped",
+                "agent_id": oldest.0, "turn": oldest.1, "cap": SEEN_LIMIT,
+            }));
+        }
     }
 
     /// Registration `id`'s pane went: when its row, as the rows stand, still
@@ -298,23 +322,41 @@ impl Runtime {
             turn,
             end: SessionEnd::Exited,
             at: crate::observed::now_unix_ms(),
-            spoke: false,
+            spoke: turn_end::spoke(record, turn),
         };
         if turn_end::unrecorded(ledger, id, &end) {
             self.child_saw(id.to_owned(), end);
         }
     }
 
-    /// Whether the core reads `device`'s rows now: this machine, or a
-    /// connected device.
+    /// Whether the core reads `device`'s rows now: the machine's panes were
+    /// read (this machine's), or the device is connected and its session
+    /// read arrived. Before that, a registration with no row may still work.
     fn device_reached(&self, device: &str) -> bool {
-        device == self.node.as_str()
-            || self
-                .snapshot
-                .status
-                .remote
-                .iter()
-                .any(|remote| remote.target_id == device && remote.state == "connected")
+        if device == self.node.as_str() {
+            return self
+                .delivery_panes
+                .get(device)
+                .is_some_and(|read| read.panes.is_some());
+        }
+        self.snapshot.status.remote.iter().any(|remote| {
+            remote.target_id == device && remote.state == "connected" && remote.session.is_some()
+        })
+    }
+
+    /// The machines whose rows the core reads now ([`Self::device_reached`]).
+    fn reached_devices(&self) -> impl Iterator<Item = &str> {
+        let node = self.node.as_str();
+        std::iter::once(node)
+            .filter(move |node| self.device_reached(node))
+            .chain(
+                self.snapshot
+                    .status
+                    .remote
+                    .iter()
+                    .filter(|remote| remote.state == "connected" && remote.session.is_some())
+                    .map(|remote| remote.target_id.as_str()),
+            )
     }
 
     /// The ends the store records next (`coordination::turn_end`): each
@@ -340,7 +382,12 @@ impl Runtime {
             return;
         };
         let rows_moved = !self.reachable_agent_rows().eq(self.child_ends.rows.iter());
+        let reached_moved =
+            !self
+                .reached_devices()
+                .eq(self.child_ends.reached.iter().map(String::as_str));
         let same = !rows_moved
+            && !reached_moved
             && self
                 .child_ends
                 .read_for
@@ -348,13 +395,6 @@ impl Runtime {
                 .and_then(Weak::upgrade)
                 .is_some_and(|was| Arc::ptr_eq(&was, &ledger));
         if same {
-            if !self.child_ends.seen.is_empty() {
-                // Recorded, or no longer the store's to record: the store
-                // does not look again.
-                self.child_ends
-                    .seen
-                    .retain(|(id, _), seen| turn_end::unrecorded(&ledger, id, seen));
-            }
             // As many refused cells as there is room for now, oldest first.
             let room = self.status_room().min(self.child_ends.refused.len());
             let retry: Vec<(Actor, ChildEnd)> = self.child_ends.refused.drain(..room).collect();
@@ -365,6 +405,9 @@ impl Runtime {
         }
         if rows_moved {
             self.child_ends.rows = self.reachable_agent_rows().cloned().collect();
+        }
+        if reached_moved {
+            self.child_ends.reached = self.reached_devices().map(str::to_owned).collect();
         }
         self.child_ends.read_for = Some(Arc::downgrade(&ledger));
         let ended = self.child_ends();

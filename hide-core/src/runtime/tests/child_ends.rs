@@ -579,3 +579,156 @@ fn an_end_waits_while_work_below_it_goes_on_anywhere_in_the_lineage() {
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
     assert!(!family.stands(), "work out of reach may still go on");
 }
+
+/// The panes of this machine's engine read once, `panes` among them.
+fn read_panes(family: &mut Family, panes: &[&str]) {
+    let read: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+        "agents": [],
+        "panes": panes.iter().map(|pane| json!({"pane_id": pane})).collect::<Vec<_>>(),
+    }))
+    .unwrap();
+    let _ = family.runtime.observe_delivery(NODE, &read, None, None);
+}
+
+/// Review round 3 (S1): a turn is judged while its row still rests on it,
+/// so a word the child sends after it, its next turn's, does not make the
+/// silent turn spoken however late the store records it.
+#[test]
+fn a_turn_is_judged_silent_before_a_later_word_lands() {
+    let mut family = Family::new();
+    let resting = row(CHILD, &family.child, Some(TurnEnd::Done), 20);
+    family.runtime.snapshot.navigator.agents.push(resting);
+    family.runtime.drive_child_ends();
+    family.letter("report", 45);
+    family.settle();
+    let end = family
+        .ledger
+        .agents
+        .iter()
+        .find(|record| record.id == family.child_id)
+        .and_then(|record| record.end)
+        .expect("recorded");
+    assert_eq!((end.turn, end.spoke), (20, false));
+    assert_eq!(family.told().len(), 1);
+}
+
+/// Verify round 3 (Codex CLI, twice): an agent can show its last turn's end for
+/// a moment after Hide sent its brief and before it set to work. A rest
+/// while input Hide sent waits for the child's own record of it ends no
+/// turn; once its record took the brief, its turn's end is told.
+#[test]
+fn a_rest_before_the_child_took_its_brief_ends_no_turn() {
+    use crate::delivery::typed::{SendRoute, TypedInput};
+    let mut family = Family::new();
+    let child_id = family.child_id.clone();
+    let brief = |ledger: &mut Ledger| {
+        ledger
+            .spawns
+            .iter_mut()
+            .find(|spawn| spawn.child.as_deref() == Some(child_id.as_str()))
+            .expect("the child's spawn")
+            .brief_input
+            .get_or_insert_with(Default::default)
+            .clone_from(&TypedInput {
+                attempts: 1,
+                typed_at_unix_ms: 15,
+                route: SendRoute::Launch,
+                ..Default::default()
+            });
+    };
+    brief(&mut family.ledger);
+    family.install();
+    family.child_row(Some(TurnEnd::Done), 15, |_| {});
+    assert!(
+        family.told().is_empty() && !family.stands(),
+        "not taken yet"
+    );
+
+    let spawn = family
+        .ledger
+        .spawns
+        .iter_mut()
+        .find(|spawn| spawn.child.as_deref() == Some(child_id.as_str()))
+        .unwrap();
+    spawn.brief_input.as_mut().unwrap().confirmed_at_unix_ms = Some(16);
+    family.install();
+    family.child_row(None, 16, |_| {});
+    family.child_row(Some(TurnEnd::Done), 16, |_| {});
+    assert_eq!(family.told().len(), 1, "the turn on the brief ended");
+}
+
+/// Review round 3 (S5): a registration with no row holds its parent's end
+/// until the core read its machine: this machine's first pane read, or a
+/// device's session read after it connected; reading it moves the pass.
+#[test]
+fn a_registration_with_no_row_holds_the_end_until_its_machine_was_read() {
+    let mut family = Family::new();
+    let (child, child_id) = (family.child.clone(), family.child_id.clone());
+    let here = Child {
+        machine: NODE,
+        pane: GRAND,
+        session: "grand-session",
+    };
+    spawn(
+        &mut family.ledger,
+        &child,
+        &child_id,
+        true,
+        None,
+        "sub",
+        here,
+    )
+    .unwrap();
+    family.install();
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
+    assert!(!family.stands(), "this machine's panes not read yet");
+    read_panes(&mut family, &[PARENT, CHILD, GRAND]);
+    family.settle();
+    assert!(family.stands(), "read: nothing works below");
+
+    let mut family = Family::new();
+    let (child, child_id) = (family.child.clone(), family.child_id.clone());
+    let far = Child {
+        machine: "device-b",
+        pane: "w2:p1",
+        session: "far-session",
+    };
+    spawn(
+        &mut family.ledger,
+        &child,
+        &child_id,
+        true,
+        None,
+        "far",
+        far,
+    )
+    .unwrap();
+    family.install();
+    let status = |read: bool| crate::model::RemoteStatusSnapshot {
+        target_id: "device-b".into(),
+        state: "connected".into(),
+        message: None,
+        files: crate::model::RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        session: read.then(|| crate::model::RemoteSessionSnapshot {
+            workspaces: Vec::new(),
+            agents: Vec::new(),
+            active_tab_ids: Default::default(),
+            focused_workspace_id: None,
+            focused_checkout_id: None,
+            focused_tab_id: None,
+            focused_pane_id: None,
+            pane_layouts: Vec::new(),
+            pane_hook_tokens: Default::default(),
+            issue_tokens: Default::default(),
+            issue_links: Default::default(),
+        }),
+        unreachable_since_unix_ms: None,
+    };
+    family.runtime.snapshot.status.remote = vec![status(false)];
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
+    assert!(!family.stands(), "connected, its session not read yet");
+    family.runtime.snapshot.status.remote = vec![status(true)];
+    family.settle();
+    assert!(family.stands(), "read, with no row there");
+}

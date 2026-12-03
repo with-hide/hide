@@ -658,8 +658,10 @@ impl Runtime {
                     "agent_id": end.agent_id, "pane_id": end.pane_id, "end": end.end,
                 }));
                 record.told.insert(end.agent_id.clone(), end.turn);
-                record.unread.push(end.clone());
-                record.undrawn.push(end);
+                record.unread.push(ChildEnd {
+                    to_draw: true,
+                    ..end
+                });
                 written = true;
             }
             if !written {
@@ -668,16 +670,11 @@ impl Runtime {
             if !known.is_empty() {
                 record.told.retain(|agent, _| known.contains(agent));
             }
-            for (list, kind) in [
-                (&mut record.unread, "child_end.unread_dropped"),
-                (&mut record.undrawn, "child_end.undrawn_dropped"),
-            ] {
-                for dropped in shed(list) {
-                    crate::diagnostic!(json!({
-                        "component": "desk", "kind": kind, "thread": number,
-                        "agent_id": dropped.agent_id, "cap": UNREAD_ENDS,
-                    }));
-                }
+            for dropped in shed(&mut record.unread) {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "child_end.unread_dropped", "thread": number,
+                    "agent_id": dropped.agent_id, "drawn": !dropped.to_draw, "cap": UNREAD_ENDS,
+                }));
             }
             moved.insert(number);
             if !self.desk_draw_ends(number) {
@@ -698,10 +695,17 @@ impl Runtime {
         if self.desk.threads.body(number).is_none() {
             return false;
         }
-        let undrawn = match self.desk.threads.line_mut(number) {
-            Some(line) if !line.ends.undrawn.is_empty() => std::mem::take(&mut line.ends.undrawn),
-            _ => return false,
+        let Some(line) = self.desk.threads.line_mut(number) else {
+            return false;
         };
+        let mut undrawn = Vec::new();
+        for end in line.ends.unread.iter_mut().filter(|end| end.to_draw) {
+            end.to_draw = false;
+            undrawn.push(end.clone());
+        }
+        if undrawn.is_empty() {
+            return false;
+        }
         let Some(body) = self.desk.threads.body_mut(number) else {
             return false;
         };
@@ -1135,7 +1139,9 @@ impl Runtime {
             .lines()
             .filter(|line| self.desk.threads.body(line.number).is_none())
             .filter(|line| !self.desk.parent.loading.contains(&line.number))
-            .filter(|line| self.desk_owes(line) && self.desk_thread_can_move(line))
+            .filter(|line| {
+                (self.desk_owes(line) && self.desk_thread_can_move(line)) || line.ends.to_draw()
+            })
             .map(|line| line.number)
             .collect();
         if wanted.is_empty() {
@@ -1181,6 +1187,15 @@ impl Runtime {
         let changed = self.desk_dispatch();
         if changed {
             self.compose_desk_live();
+        }
+        // A body read in only to draw its ends (a thread that does not go)
+        // leaves again once they are drawn.
+        if let Some(line) = self.desk.threads.line(number)
+            && !self.desk_goes(line)
+            && self.desk.threads.body(number).is_some()
+            && !self.desk.parent.told.contains_key(&number)
+        {
+            self.desk.threads.drop_body(number);
         }
         self.compose_desk_threads();
         true
@@ -1287,16 +1302,26 @@ fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
     asks
 }
 
-/// Keeps `ends` within [`UNREAD_ENDS`]: past it, an end a newer one of the
-/// same session supersedes goes first, then the oldest. The ones let go.
+/// Keeps `ends` within [`UNREAD_ENDS`]: past it, one already drawn goes
+/// first (its line stays in the conversation), and of those one a newer end
+/// of the same session supersedes before the oldest; one not drawn yet only
+/// when none is. The ones let go.
 fn shed(ends: &mut Vec<ChildEnd>) -> Vec<ChildEnd> {
     let mut dropped = Vec::new();
     while ends.len() > UNREAD_ENDS {
-        let at = (0..ends.len())
-            .find(|at| {
-                ends[at + 1..]
-                    .iter()
-                    .any(|later| later.agent_id == ends[*at].agent_id)
+        let superseded = |at: &usize| {
+            ends[at + 1..]
+                .iter()
+                .any(|later| later.agent_id == ends[*at].agent_id)
+        };
+        let at = [false, true]
+            .into_iter()
+            .find_map(|to_draw| {
+                let kind = |at: &usize| ends[*at].to_draw == to_draw;
+                (0..ends.len())
+                    .filter(kind)
+                    .find(superseded)
+                    .or_else(|| (0..ends.len()).find(kind))
             })
             .unwrap_or(0);
         dropped.push(ends.remove(at));
@@ -2922,32 +2947,80 @@ pub(super) mod tests {
         let child = bot.child.clone();
         bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
         assert_eq!(bot.end_lines().len(), 1);
-        let end = bot.runtime.desk.threads.line(1).unwrap().ends.unread[0].clone();
-        bot.runtime.desk.threads.line_mut(1).unwrap().ends.undrawn = vec![end];
+        bot.runtime.desk.threads.line_mut(1).unwrap().ends.unread[0].to_draw = true;
         assert!(bot.runtime.desk_draw_ends(1));
         assert_eq!(bot.end_lines().len(), 1, "drawn once");
     }
 
-    /// Past the cap, an end a newer one of the same session supersedes goes
-    /// first, then the oldest.
+    /// Past the cap, an end already drawn goes first, one a newer end of the
+    /// same session supersedes before the oldest; an end not drawn yet goes
+    /// only when none is drawn.
     #[test]
-    fn past_the_cap_a_superseded_end_goes_before_the_oldest() {
-        let end = |agent: &str, turn: u64| ChildEnd {
+    fn past_the_cap_a_drawn_end_goes_before_a_line_not_drawn_yet() {
+        let end = |agent: &str, turn: u64, to_draw: bool| ChildEnd {
             agent_id: agent.into(),
             pane_id: "w1:p2".into(),
             name: agent.into(),
             end: crate::model::SessionEnd::Done,
             turn,
             at_ms: turn,
+            to_draw,
         };
         let mut ends: Vec<ChildEnd> = (0..UNREAD_ENDS as u64)
-            .map(|turn| end(&format!("agent-{turn}"), turn))
+            .map(|turn| end(&format!("agent-{turn}"), turn, turn == 0))
             .collect();
-        ends.push(end("agent-5", 100));
-        let dropped = shed(&mut ends);
-        assert_eq!(dropped, [end("agent-5", 5)], "superseded first");
-        ends.push(end("agent-new", 101));
-        assert_eq!(shed(&mut ends), [end("agent-0", 0)], "then the oldest");
+        ends.push(end("agent-5", 100, false));
+        assert_eq!(
+            shed(&mut ends),
+            [end("agent-5", 5, false)],
+            "superseded first"
+        );
+        ends.push(end("agent-new", 101, false));
+        assert_eq!(
+            shed(&mut ends),
+            [end("agent-1", 1, false)],
+            "then the oldest drawn, past the one not drawn"
+        );
+        for end in &mut ends {
+            end.to_draw = true;
+        }
+        ends.push(end("agent-last", 102, true));
+        assert_eq!(
+            shed(&mut ends),
+            [end("agent-0", 0, true)],
+            "none drawn: the oldest"
+        );
         assert_eq!(ends.len(), UNREAD_ENDS);
+    }
+
+    /// Review round 3 (O1): a paused thread with its body away still draws
+    /// every end its record takes: the body is read in to draw them (here in
+    /// place of the read off the lock, `desk_load_owed_bodies`) and leaves
+    /// again; past the cap a drawn end goes, never a line.
+    #[test]
+    fn a_paused_threads_ends_are_all_drawn_past_the_cap() {
+        use crate::model::TurnEnd;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path()).restart(root.path());
+        bot.runtime.desk.threads.line_mut(1).unwrap().paused = true;
+        let child = bot.child.clone();
+        let dir = bot.runtime.desk.threads.dir().unwrap();
+        for at in 1..=UNREAD_ENDS as u64 + 1 {
+            bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), at * 20)]);
+            if bot.runtime.desk.threads.body(1).is_none() {
+                let line = bot.runtime.desk.threads.line(1).unwrap();
+                assert!(line.ends.to_draw(), "an end waits to be drawn");
+                assert!(!bot.runtime.desk_goes(line), "paused");
+                let body = crate::desk::thread_store::read_body(&dir, 1);
+                bot.runtime.desk_owed_body_read(1, body);
+            }
+        }
+        let line = bot.runtime.desk.threads.line(1).unwrap();
+        assert_eq!(line.ends.unread.len(), UNREAD_ENDS);
+        assert!(!line.ends.to_draw());
+        if bot.runtime.desk.threads.body(1).is_none() {
+            bot.read_in();
+        }
+        assert_eq!(bot.end_lines().len(), UNREAD_ENDS + 1, "every line drawn");
     }
 }

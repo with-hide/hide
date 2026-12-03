@@ -127,6 +127,27 @@ fn is_zero_ms(value: &u64) -> bool {
     *value == 0
 }
 
+/// Whether registration `id` has input Hide sent it that its own record has
+/// not taken yet and no notice called untaken: its spawn's brief, or a
+/// letter's bell. Its rest then waits for that input and ends no turn
+/// (`runtime::child_ends`): an agent can show the end of its last turn for a
+/// moment after the next input arrived and before it set to work.
+pub(crate) fn awaits_record(ledger: &crate::delivery::ledger::Ledger, id: &str) -> bool {
+    let waits = |input: Option<TypedInput>| {
+        input.is_some_and(|input| {
+            input.attempts > 0 && input.confirmed_at_unix_ms.is_none() && input.noticed == 0
+        })
+    };
+    ledger
+        .spawns
+        .iter()
+        .any(|spawn| spawn.child.as_deref() == Some(id) && waits(spawn.brief_input.clone()))
+        || ledger
+            .letters
+            .iter()
+            .any(|letter| letter.to.as_deref() == Some(id) && waits(letter.typed_input()))
+}
+
 /// What the record and the pane say about one typed input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {

@@ -3645,17 +3645,22 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
     // The report of a start the old agent asked another machine for is the
     // successor's to take.
     ledger.hand_core_starts(&old.id, successor);
+    let mut adopted = std::collections::BTreeSet::new();
     for record in &mut ledger.agents {
         if record.id == successor {
             continue;
         }
         if record.parent.as_deref() == Some(old.id.as_str()) {
             record.parent = Some(successor.to_owned());
+            adopted.insert(record.id.clone());
         }
         if record.origin.as_deref() == Some(old.id.as_str()) {
             record.origin = Some(successor.to_owned());
         }
     }
+    // A child's word to its old parent was not said to this one, unless
+    // its letter was handed on above.
+    turn_end::said_from_letters(ledger, &adopted);
     for watch in &mut ledger.watches {
         let mut moved = false;
         for party in [&mut watch.parent, &mut watch.target] {
@@ -7323,6 +7328,52 @@ mod tests {
         let settled = ledger.clone();
         assert!(succeed(&mut ledger, &successions, 6, &Held::default()).is_empty());
         assert_eq!(ledger, settled);
+    }
+
+    /// Review round 3 (S1): a child's word to the parent a hand-over
+    /// replaced was not said to the successor, unless its letter was handed
+    /// on with it.
+    #[test]
+    fn a_hand_over_reads_a_childs_word_again_for_its_new_parent() {
+        for handed in [false, true] {
+            let (mut ledger, parent, child, _) = succession_fixture();
+            let report = crate::delivery::mailbox::send(
+                &mut ledger,
+                &child.actor,
+                &parent.actor,
+                "done",
+                "body",
+                "report",
+                None,
+                3,
+            )
+            .unwrap()
+            .id;
+            let said = |ledger: &Ledger| {
+                ledger
+                    .agents
+                    .iter()
+                    .find(|record| record.id == child.id)
+                    .unwrap()
+                    .said_at
+            };
+            assert_eq!(said(&ledger), Some(3));
+            if !handed {
+                let letter = ledger.letters.iter_mut().find(|l| l.id == report).unwrap();
+                letter.state = crate::delivery::ledger::State::Delivered;
+                letter.hook_confirmed = Some(true);
+            }
+            let next = record("p1", "second-conversation", None);
+            let successions = std::collections::BTreeMap::from([(
+                parent.id.clone(),
+                Succession { successor: next },
+            )]);
+            assert_eq!(
+                succeed(&mut ledger, &successions, 5, &Held::default()).len(),
+                1
+            );
+            assert_eq!(said(&ledger), handed.then_some(3), "handed on: {handed}");
+        }
     }
 
     /// PRD letters-missions-simplify D-24, B2: the next agent in a pane
