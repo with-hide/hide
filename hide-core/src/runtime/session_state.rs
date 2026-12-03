@@ -547,13 +547,15 @@ impl Runtime {
                 &self.delivery_holds.letters,
                 at,
             );
-            // A mission worker that stands as its own root raises its own
-            // step or block to its mission, never to Needs You on its row.
-            if row.escalation.is_none() && !row.delegated && mission_workers.contains(&row.pane_id)
-            {
+            // A mission worker that stands as its own root, its Conductor
+            // gone, is its mission's work for as long as it is one: its row
+            // never calls from Needs You, a block's grace included, and its
+            // own step, or its block once the grace is over, is its
+            // mission's ask.
+            row.mission_carried = !row.delegated && mission_workers.contains(&row.pane_id);
+            if row.mission_carried {
                 row.escalation = escalation::own(row, at);
             }
-            row.mission_carried = !row.delegated && row.escalation.is_some();
             // A blocked child's grace ends on the same clock as the
             // Resolved window.
             if let Some(end) = escalation::grace_end(row).filter(|&end| end > at) {

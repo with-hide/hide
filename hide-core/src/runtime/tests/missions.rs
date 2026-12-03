@@ -7588,17 +7588,26 @@ fn an_orphaned_workers_own_step_and_block_stay_on_its_missions_row_and_count_onc
         (shown.delegated, shown.mission_carried, shown.group.as_str()),
         (false, true, "seen")
     );
+    assert_eq!(device_needs_you(&runtime), 1);
 
     // Its block, once the grace a parent would have had is over.
     worker.declared_human_turn = None;
     worker.blocked = true;
     runtime.snapshot.navigator.agents = vec![worker];
     runtime.sync_session_state();
+    // During the grace the block is no one's yet: the row stays out of
+    // Needs You, and the mission asks to be taken over alone.
     let blocked = worker_shown(&mut runtime);
     assert_eq!(
-        (blocked.mission_carried, blocked.group.as_str()),
-        (false, "needs_you")
+        (blocked.mission_carried, blocked.group == "needs_you"),
+        (true, false)
     );
+    let (asks, kinds) = mission_turn(&mut runtime);
+    assert_eq!(
+        (asks, kinds),
+        (vec!["mission-1".to_owned()], vec![MissionAskKind::Takeover])
+    );
+    assert_eq!(device_needs_you(&runtime), 1);
     // The grace a parent would have had ends on the session window's clock.
     let after = blocked.blocked_since_unix_ms.unwrap() + escalation_grace();
     assert!(runtime.tick_session_window(after));
@@ -7611,14 +7620,21 @@ fn an_orphaned_workers_own_step_and_block_stay_on_its_missions_row_and_count_onc
         (true, false)
     );
     // One demand, one row: the device's Needs You counts the mission alone.
-    let device = runtime
+    assert_eq!(device_needs_you(&runtime), 1);
+}
+
+/// This device's Needs You number, the mission rows counted in.
+fn device_needs_you(runtime: &Runtime) -> usize {
+    runtime
         .snapshot
         .navigator
         .devices
         .iter()
         .find(|device| device.id == crate::node::TEST_NODE)
-        .unwrap();
-    assert_eq!(device.agent_scope.groups.needs_you, 1);
+        .unwrap()
+        .agent_scope
+        .groups
+        .needs_you
 }
 
 fn escalation_grace() -> u64 {
