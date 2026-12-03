@@ -13,7 +13,7 @@ import { BotFace, HideBotFace } from "./bot-mark";
 import type { DeskBot } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { deskAskLine, deskAsks, frontDeskAsks, type DeskAsk } from "../ownAsks";
+import { askBotLine, deskAsks, frontDeskAsks, type DeskAsk } from "../ownAsks";
 import { useShellStore } from "../store";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
@@ -43,8 +43,7 @@ export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {
 export function useAskBot(ask: DeskAsk): { bot: DeskBot | null; line: string } {
   const { t } = useInterfaceTranslation();
   const bot = useShellStore((s) => (ask.bot === undefined ? null : s.desk?.bots?.find((one) => one.id === ask.bot) ?? null));
-  const line = deskAskLine(ask, t);
-  return { bot, line: bot ? `${bot.name} · ${line}` : line };
+  return { bot, line: askBotLine(ask, bot, t) };
 }
 
 /** The face an ask's line wears: its bot's, else Hide's. */
@@ -67,7 +66,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, .
           data-desk-ask-open={ask.thread}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openDeskThread(ask.thread)}
+          onClick={() => actions.openDeskThread(ask.thread, undefined, { reply: true })}
         />
       </Hint>
       <SessionRowBody

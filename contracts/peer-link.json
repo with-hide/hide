@@ -383,6 +383,7 @@
       "name",
       "replaces",
       "supersedes",
+      "system",
       "update"
     ],
     "frames": {

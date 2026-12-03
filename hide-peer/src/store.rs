@@ -119,6 +119,10 @@ pub struct Grant {
     /// under instead of `name` ([`Grant::shown_name`]); none until they do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_name: Option<String>,
+    /// The system the guest said it runs on (`Hello::system`), such as
+    /// `windows x86_64`; none until a hello names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
     pub state: GrantStatus,
     /// The generation its streams run under. It moves on every change.
     pub generation: u64,
@@ -137,6 +141,31 @@ impl Host {
     /// The name the machine is shown under: the operator's choice, else its own.
     pub fn shown_name(&self) -> &str {
         self.chosen_name.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// What a machine says of itself in its hello, as the records kept of it
+/// take it: its name and its system, each already made showable. A part it
+/// does not say keeps what the record has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Told<'a> {
+    pub name: Option<&'a str>,
+    pub system: Option<&'a str>,
+}
+
+impl Told<'_> {
+    /// Writes what was told over `name` and `system`. Whether either moved.
+    fn keep(self, name: &mut String, system: &mut Option<String>) -> bool {
+        let mut changed = false;
+        if let Some(told) = self.name.filter(|told| *told != name) {
+            *name = told.to_owned();
+            changed = true;
+        }
+        if let Some(told) = self.system.filter(|told| system.as_deref() != Some(*told)) {
+            *system = Some(told.to_owned());
+            changed = true;
+        }
+        changed
     }
 }
 
@@ -294,6 +323,7 @@ impl Grants {
             device: device.to_owned(),
             name: name.to_owned(),
             chosen_name,
+            system: None,
             state: GrantStatus::Pending,
             generation: 0,
             created_unix_ms: now_unix_ms,
@@ -386,17 +416,14 @@ impl Grants {
         }))
     }
 
-    /// Keeps `name`, what the guest under `key` calls itself now, as the
-    /// name of its grants. A name opens nothing, so the generation stays
-    /// and no stream is told. Whether anything changed.
-    pub fn take_name(&mut self, key: &PeerKey, name: &str) -> Result<bool, StoreError> {
+    /// Keeps what the guest under `key` says of itself now, its name and
+    /// its system, in its grants. Neither opens anything, so the generation
+    /// stays and no stream is told. Whether anything changed.
+    pub fn take_told(&mut self, key: &PeerKey, told: Told<'_>) -> Result<bool, StoreError> {
         let mut next = self.record.clone();
         let mut changed = false;
         for grant in next.grants.iter_mut().filter(|grant| grant.key == *key) {
-            if grant.name != name {
-                grant.name = name.to_owned();
-                changed = true;
-            }
+            changed |= told.keep(&mut grant.name, &mut grant.system);
         }
         if changed {
             self.commit(next)?;
@@ -542,6 +569,10 @@ pub struct Host {
     /// under instead of `name` ([`Host::shown_name`]); none until they do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_name: Option<String>,
+    /// The system the host said it runs on (`Hello::system`), such as
+    /// `macos aarch64`; none until a hello names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
     /// The grant the host gave.
     pub grant: String,
     pub state: KnownState,
@@ -733,19 +764,18 @@ impl Known {
         Ok(true)
     }
 
-    /// Keeps `name`, what the host under `key` calls itself now, as its
-    /// name. A name the operator chose, or the one its device had here when
-    /// this machine switched it (B36), is its `chosen_name` and stays shown.
-    /// Whether anything changed.
-    pub fn take_name(&mut self, key: &PeerKey, name: &str) -> Result<bool, StoreError> {
+    /// Keeps what the host under `key` says of itself now, its name and its
+    /// system. A name the operator chose, or the one its device had here
+    /// when this machine switched it (B36), is its `chosen_name` and stays
+    /// shown. Whether anything changed.
+    pub fn take_told(&mut self, key: &PeerKey, told: Told<'_>) -> Result<bool, StoreError> {
         let mut next = self.record.clone();
         let Some(host) = next.hosts.iter_mut().find(|host| host.key == *key) else {
             return Ok(false);
         };
-        if host.name == name {
+        if !told.keep(&mut host.name, &mut host.system) {
             return Ok(false);
         }
-        host.name = name.to_owned();
         self.commit(next)?;
         Ok(true)
     }
@@ -811,6 +841,14 @@ mod tests {
     use super::*;
 
     const MINUTE: u64 = 60_000;
+
+    /// What a hello that names only `name` tells.
+    fn named(name: &str) -> Told<'_> {
+        Told {
+            name: Some(name),
+            system: None,
+        }
+    }
 
     fn key(byte: u8) -> PeerKey {
         PeerKey::from_bytes([byte; 32])
@@ -1041,6 +1079,7 @@ mod tests {
             device: "host-device".into(),
             name: "Windows PC".into(),
             chosen_name: None,
+            system: None,
             grant: "g1".into(),
             state: KnownState::Confirming,
             candidates: vec![Candidate::Relay("https://relay.example".into())],
@@ -1089,14 +1128,30 @@ mod tests {
             .unwrap();
         store.confirm(&key(1), &pending.id, 1).unwrap();
         let before = store.state_of(&key(1), 1);
-        assert!(store.take_name(&key(1), "작업용 MacBook Pro").unwrap());
-        assert!(!store.take_name(&key(1), "작업용 MacBook Pro").unwrap());
-        assert!(!store.take_name(&key(2), "nobody").unwrap());
+        assert!(
+            store
+                .take_told(&key(1), named("작업용 MacBook Pro"))
+                .unwrap()
+        );
+        assert!(
+            !store
+                .take_told(&key(1), named("작업용 MacBook Pro"))
+                .unwrap()
+        );
+        let windows = Told {
+            name: None,
+            system: Some("windows x86_64"),
+        };
+        assert!(store.take_told(&key(1), windows).unwrap());
+        assert!(!store.take_told(&key(1), windows).unwrap());
+        assert!(!store.take_told(&key(2), named("nobody")).unwrap());
         assert_eq!(store.state_of(&key(1), 1), before);
         let reopened = Grants::open(dir.path().join("grants.json")).unwrap();
+        let grant = reopened.current(&key(1)).unwrap();
+        // A system told keeps the name, and the next start reads both.
         assert_eq!(
-            reopened.current(&key(1)).unwrap().shown_name(),
-            "작업용 MacBook Pro"
+            (grant.shown_name(), grant.system.as_deref()),
+            ("작업용 MacBook Pro", Some("windows x86_64"))
         );
 
         let path = dir.path().join("known.json");
@@ -1106,6 +1161,7 @@ mod tests {
             device: "host-device".into(),
             name: "mini".into(),
             chosen_name: chosen_name.map(str::to_owned),
+            system: None,
             grant: "g1".into(),
             state: KnownState::Active,
             candidates: Vec::new(),
@@ -1114,9 +1170,23 @@ mod tests {
         };
         known.put(host(key(7), None)).unwrap();
         known.put(host(key(8), Some("작업실 Mac mini"))).unwrap();
-        assert!(known.take_name(&key(7), "studio의 Mac mini").unwrap());
-        assert!(known.take_name(&key(8), "studio의 Mac mini").unwrap());
-        assert!(!known.take_name(&key(9), "nobody").unwrap());
+        assert!(
+            known
+                .take_told(&key(7), named("studio의 Mac mini"))
+                .unwrap()
+        );
+        let mac = Told {
+            name: None,
+            system: Some("macos aarch64"),
+        };
+        assert!(known.take_told(&key(7), mac).unwrap());
+        assert!(!known.take_told(&key(7), mac).unwrap());
+        assert!(
+            known
+                .take_told(&key(8), named("studio의 Mac mini"))
+                .unwrap()
+        );
+        assert!(!known.take_told(&key(9), named("nobody")).unwrap());
         let reopened = Known::open(path).unwrap();
         let shown = |key: PeerKey| {
             let host = reopened.of(&key).unwrap();
@@ -1125,6 +1195,10 @@ mod tests {
         assert_eq!(
             shown(key(7)),
             ("studio의 Mac mini".into(), "studio의 Mac mini".into())
+        );
+        assert_eq!(
+            reopened.of(&key(7)).unwrap().system.as_deref(),
+            Some("macos aarch64")
         );
         assert_eq!(
             shown(key(8)),
@@ -1145,6 +1219,7 @@ mod tests {
             device: "host-device".into(),
             name: "WSL Ubuntu".into(),
             chosen_name: None,
+            system: None,
             grant: "g1".into(),
             state: KnownState::Active,
             candidates: Vec::new(),
@@ -1161,8 +1236,8 @@ mod tests {
         std::fs::write(&path, text.replace(r#""version": 2"#, r#""version": 1"#)).unwrap();
 
         let mut known = Known::open(path.clone()).unwrap();
-        assert!(known.take_name(&key(7), "DESKTOP-7Q2").unwrap());
-        assert!(known.take_name(&key(8), "DESKTOP-7Q2").unwrap());
+        assert!(known.take_told(&key(7), named("DESKTOP-7Q2")).unwrap());
+        assert!(known.take_told(&key(8), named("DESKTOP-7Q2")).unwrap());
         let reopened = Known::open(path.clone()).unwrap();
         let switched = reopened.of(&key(7)).unwrap();
         assert_eq!(
@@ -1212,6 +1287,7 @@ mod tests {
             device: "host-device".into(),
             name: "Windows PC".into(),
             chosen_name: None,
+            system: None,
             grant: "g1".into(),
             state: KnownState::Active,
             candidates: Vec::new(),
@@ -1241,6 +1317,7 @@ mod tests {
             device: "studio".into(),
             name: "Studio".into(),
             chosen_name: None,
+            system: None,
             grant: "g9".into(),
             state: KnownState::Active,
             candidates: vec![Candidate::Relay("https://relay.example./".into())],

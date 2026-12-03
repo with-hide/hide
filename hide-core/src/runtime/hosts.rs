@@ -1051,7 +1051,7 @@ impl Runtime {
                     device_id,
                     node.hello.machine_identity.clone().into_result(),
                 );
-                let platform = format!("{} {}", node.hello.os, node.hello.arch);
+                let platform = hide_platform::host::system_of(&node.hello.os, &node.hello.arch);
                 self.device_connect_platform(device_id, &node.hello.os, &node.hello.arch);
                 let mut bound_now = false;
                 let mut helper_path = None;
@@ -1776,6 +1776,11 @@ impl Runtime {
         };
         snapshot.state = state.to_owned();
         snapshot.message = message;
+        // A paired machine's system is known from its hello before its node
+        // answers, and while it is away.
+        if snapshot.platform.is_none() {
+            snapshot.platform = self.peer_system(device_id);
+        }
         snapshot
     }
 

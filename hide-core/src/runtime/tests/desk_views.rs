@@ -3674,6 +3674,9 @@ fn runs_in_panes(runtime: &mut Runtime, runs: &[(&str, u64)]) {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         });
         records.push(serde_json::json!({
             "kind": "run", "number": number, "trigger": "manual",

@@ -2316,7 +2316,7 @@ fn sent(delivered: super::ladder::Delivered) -> Result<Outcome, SendFailure> {
 /// `agent.prompt` is asked, a failed or timed-out reply or one Hide cannot
 /// read may follow a typed answer, so it is never typed again on its own.
 /// The name a status ring gives its writer: Hide itself.
-const STATUS_SENDER: &str = "Hide";
+const STATUS_SENDER: &str = hide_session::bell_line::BELL_HIDE_SENDER;
 
 /// Types a status ring's line into a resting receiver's pane, with every
 /// guard a letter's bell has but the letter's own reservation: what the
@@ -4829,6 +4829,9 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         });
         assert_eq!(
             line(&ledger, &letter),

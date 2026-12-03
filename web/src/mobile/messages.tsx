@@ -7,6 +7,7 @@ import { threadLines, type DeskSessionRef, type ThreadHidePart, type ThreadLine 
 import { hidePart } from "../threadView";
 import { AgentText } from "../components/conversation/agent-text";
 import { LetterBand } from "../components/conversation/letter-band";
+import { SessionEndLine } from "../components/conversation/session-end-line";
 import { QuestionLineView } from "../components/conversation/question-line";
 import { BackgroundEndLine, ToolRunLine } from "../components/conversation/tool-lines";
 import { Button } from "../components/ui/button";
@@ -164,6 +165,10 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
         const name = row.letter.peer?.name ?? null;
         const press = name ? onSession(name) : null;
         return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={press && name ? <Button variant="text" size="inline" className="pointer-events-auto min-w-0 truncate font-semibold underline-offset-2 hover:underline" data-phone-letter-session onClick={press}>{name}</Button> : undefined} />;
+      }
+      case "end": {
+        const press = onSession(row.end.session.name);
+        return <SessionEndLine end={row.end} name={press ? <Button variant="text" size="inline" className="min-w-0 truncate underline-offset-2 hover:underline" data-phone-end-session onClick={press}>{row.end.session.name}</Button> : undefined} />;
       }
       case "text":
         return <PhoneAgentText text={row.line.text} at={timed ? row.line.atMs : null} />;

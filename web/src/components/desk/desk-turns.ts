@@ -35,8 +35,8 @@ export type DeskSegment = {
 };
 
 export type DeskRow =
-  /** One of Desk's own items, drawn as Desk draws it. */
-  | { key: string; kind: "item"; item: DeskItem; index: number }
+  /** One of Desk's own items, drawn as Desk draws it; `turn` is the reply's key when it came inside that reply. */
+  | { key: string; kind: "item"; item: DeskItem; index: number; turn?: string }
   /** A run of a turn's words, calls and the sessions and letters it came with, drawn by the row rule. */
   | { key: string; kind: "segment"; segment: DeskSegment }
   /** A turn with no words, its stop or finished command said alone. */
@@ -177,7 +177,7 @@ export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null
     const segments: DeskSegment[] = [];
     pieces.forEach((piece, at) => {
       if (!Array.isArray(piece)) {
-        rows.push({ key: `${source.key}~item${piece.id}`, kind: "item", item: piece, index: items.indexOf(piece) });
+        rows.push({ key: `${source.key}~item${piece.id}`, kind: "item", item: piece, index: items.indexOf(piece), turn: source.key });
         return;
       }
       const last = at === pieces.length - 1;

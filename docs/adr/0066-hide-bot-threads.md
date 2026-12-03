@@ -27,7 +27,8 @@ No file is written past the cap its read takes (16 MiB for the index, 8 MiB for 
 A line whose file is gone at a start or a read gets its body made again with its first post, the question its line holds, and nothing waiting (`desk.thread_body_lost`).
 Numbers only grow and a removed number is never used again (D-17).
 At most 1,000 threads are kept: past it the oldest with no work left goes, and none with work does, so the folder may hold more until one ends (D-18).
-A thread's conversation keeps ADR 0032's caps: 500 items and 2 MiB of text, the oldest dropped first.
+A thread's conversation keeps 500 items and up to a ledger's worth of child-session end lines (2048), with ADR 0032's shared 2 MiB of text cap.
+The oldest go first at each cap and the conversation reports the number dropped.
 
 ### The move from one conversation
 
@@ -98,9 +99,11 @@ A thread that asks the operator is one Needs You line (`agent_scope.desk_asks`, 
 A row carries the first post's first three files with the count of all of them, kept on the index line when the post is made, so the list draws them without a body.
 It carries the registered projects its sessions went to, each once in the order they started (`projects`, PRD Hide Bot 2 D-14, B10): each session's place is read from its card in the same pass that reads what it does and kept on its spawned entry in the index (`ThreadSpawned::project`), so the row still names it once the card is gone; a session in no registered project, such as a bot's own folder, names none, and one cancelled while it waited went nowhere.
 The snapshot section `desk_threads` carries the newest 50 rows, the live rows past them that still have work (at most 200), the counts, the asks and a sweep mark; a body never rides the snapshot.
-A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
+A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`, `delete`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
 `hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item>]` (the first post, then replies newest first up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
 A read names a chip by its name, never its hidden form, and carries no guide.
+A row also counts its sessions that still run (`running`, `Runtime::desk_running_by_thread`), the one count its bot's card sums.
+`delete` (a row's `스레드 지우기…`, operator 2026-12-03) takes one thread out through the step a bot's delete takes its threads by (`desk_threads_leave` in `hide-core/src/runtime/desk/bots.rs`): a turn under way stops, its seat closes (`thread_deleted`), its line leaves in one index write and its file follows, so its sessions are the operator's from the next read of the rows (`bot_work_kept`) and their registrations end at the next ledger install (`desk_end_left_threads`); its bot and that bot's Memory stay, and a deleted bot's thread is refused `thread_not_found`.
 A new session is told, before its first ordinary message, the newest 20 other threads, one line each, cleaned of control characters and cut to 120 characters (D-04), and reads one with `hide thread read` when it needs it.
 
 ### Bots

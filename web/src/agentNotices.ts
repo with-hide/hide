@@ -187,7 +187,7 @@ export function useAgentNotifications(actions: Actions) {
         else if (own.kind === "automation") actions.showScreen(null, () => actions.openAutomation(own.id, null));
         else if (own.kind === "bot") {
           const thread = deskThread(own.id);
-          if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread));
+          if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread, undefined, { reply: true }));
         }
         return;
       }

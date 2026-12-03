@@ -11,7 +11,7 @@ import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
 import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
-import type { AcpSessionUpdate } from "../desk";
+import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { DeskAgentId, DeskApprovalState, DeskAskAnswer, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
@@ -661,6 +661,8 @@ export type PhoneItem =
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   | { kind: "answered"; id: number; name: string; sent: string; at_ms: number }
+  /** Hide's line for a session the thread started that ended its turn without a word to it. */
+  | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }

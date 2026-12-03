@@ -148,6 +148,7 @@
   "desk_option_kind": ["allow_once", "allow_always", "reject_once", "reject_always", "other"],
   "desk_permission": ["allow_all", "agent"],
   "desk_notice": ["preparing", "host_stopped", "resume_failed", "login_needed", "install_failed", "turn_failed", "attachments_gone", "command_left_out"],
+  "session_end": ["done", "interrupted", "error", "limit", "exited"],
   "desk_location": ["desk", "worktree", "checkout"],
   "desk_mention_kind": ["session", "project", "thread"],
   "desk_thread_state": ["asking", "thinking", "waiting", "stopped", "working", "done"],

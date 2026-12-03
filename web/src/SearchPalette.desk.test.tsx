@@ -94,6 +94,22 @@ describe("⌘K on Desk", () => {
     expect(groups()).toEqual(["agents", "pull-requests", "missions"]);
   });
 
+  // Letter 55650, review round 1 (C6): a bot's ask leads ⌘K as the sidebar's 내 차례 line does, and ↵ opens its
+  // thread with the keyboard in its reply box.
+  it("leads with a bot's ask, which opens its thread with the keyboard in its reply box", async () => {
+    useShellStore.setState({
+      desk: { settings: { enabled: true }, bots: [{ id: "b-deploy", name: "Deploy" }] } as unknown as DeskSection,
+      deskThreads: { asks: [{ id: "desk:3:9", thread: 3, bot: "b-deploy", title: "Sign the build", since_unix_ms: 0, ask: { kind: "question", line: "Make a new key?" } }] } as never,
+    });
+    await open("");
+    expect(groups()[0]).toBe("needs-you");
+    expect(document.querySelector('[data-palette-group="needs-you"]')?.textContent).toContain("Deploy · Make a new key?");
+    await highlight("needs-you");
+    await press({});
+    expect(useUiStore.getState().deskRoom.thread).toBe(3);
+    expect(useUiStore.getState().deskRoom.reply, "the keyboard goes to its reply box").toBe(3);
+  });
+
   it("opens a session beside Desk on ↵ and goes to its tab on ⌘↵", async () => {
     system("MacIntel");
     await open("login");

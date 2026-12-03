@@ -96,6 +96,6 @@ export const DESK_SEARCH_SHOWN = 8;
  * `DESK_SEARCH_SHOWN` rows.
  */
 export function deskSections(entries: readonly SearchEntry[]): SearchSection[] {
-  const kept = entries.filter((entry) => entry.kind === "agent" || (entry.kind === "pr" && !entry.external) || entry.kind === "mission");
+  const kept = entries.filter((entry) => entry.kind === "thread" || entry.kind === "agent" || (entry.kind === "pr" && !entry.external) || entry.kind === "mission");
   return groupEntries(kept).map((section) => ({ ...section, entries: section.entries.slice(0, DESK_SEARCH_SHOWN) }));
 }

@@ -23,16 +23,13 @@ use serde_json::json;
 
 use super::jobs::DeskHandle;
 use crate::desk::bots::{BotMemory, DEFAULT_BOT, FolderRefused};
-use crate::latest_file::Written;
+use crate::latest_file::{DISK_WAIT, Written};
 use crate::model::MemoryAction;
 
 /// Pictures waiting to be removed, at most; past it the oldest is left
 /// and said in the log, since a picture left among Desk's sent files is
 /// one more file, never a lost bot.
 const PHOTOS_MAX: usize = 64;
-/// The longest a delete step waits for the disk before it stops and
-/// leaves the rest to the next start.
-const DISK_WAIT: Duration = Duration::from_secs(10);
 /// The longest the folder's project is asked for when Memory is turned on.
 const PROJECT_WAIT: Duration = Duration::from_secs(5);
 

@@ -3615,6 +3615,38 @@ pub enum TurnEnd {
     NeverRan,
 }
 
+/// How a delegated session's turn ended, as the parent that started it is
+/// told when the session ended it without a word to that parent
+/// (`runtime::child_ends`): done, or stopped and why. A Hide Bot thread's
+/// line (`DeskItem::SessionEnd`) and a pane parent's Hide cell carry it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEnd {
+    Done,
+    /// A key in its terminal or Hide's stop ended the turn, or it was
+    /// cancelled before it did anything.
+    Interrupted,
+    /// The provider failed or refused the turn.
+    Error,
+    /// The account's usage limit refused the turn.
+    Limit,
+    /// Its program ended and its pane went with it.
+    Exited,
+}
+
+impl SessionEnd {
+    /// The word an agent reads for a stop, none for a finished turn.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Done => None,
+            Self::Interrupted => Some("interrupted"),
+            Self::Error => Some("error"),
+            Self::Limit => Some("limit"),
+            Self::Exited => Some("exited"),
+        }
+    }
+}
+
 /// The work a turn left running.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkLeft {
@@ -12522,6 +12554,18 @@ mod wire_enum_tests {
             ],
         );
         checked.insert("desk_notice");
+        assert_wire(
+            &contract,
+            "session_end",
+            &[
+                SessionEnd::Done,
+                SessionEnd::Interrupted,
+                SessionEnd::Error,
+                SessionEnd::Limit,
+                SessionEnd::Exited,
+            ],
+        );
+        checked.insert("session_end");
         assert_wire(
             &contract,
             "desk_location",

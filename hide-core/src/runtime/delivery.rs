@@ -372,6 +372,12 @@ impl Runtime {
                 .delivery_observations
                 .get(&pane_id)
                 .filter(|old| old.actor.same_identity(&actor));
+            if previous.is_none()
+                && let Some(old) = self.delivery_observations.get(&pane_id)
+            {
+                self.child_ends
+                    .remember_agent(self.delivery_ledger.as_deref().ok(), old);
+            }
             let terminal_id = terminals.get(pane).copied().flatten().map(str::to_owned);
             let observed_since_unix_ms = previous
                 .filter(|old| {
@@ -515,8 +521,14 @@ impl Runtime {
             self.sync_composer_mark(&pane_id, now);
         }
         self.delivery_observations.retain(|pane, observation| {
-            observation.actor.device_id != device || present.contains(pane)
+            let keep = observation.actor.device_id != device || present.contains(pane);
+            if !keep {
+                self.child_ends
+                    .remember_agent(self.delivery_ledger.as_deref().ok(), observation);
+            }
+            keep
         });
+        self.child_ends.read_departures(device, payload);
         let observed = &self.delivery_observations;
         self.delivery_input_traced
             .retain(|pane, _| observed.contains_key(pane));
@@ -797,6 +809,7 @@ impl Runtime {
             .as_ref()
             .ok()
             .map(|ledger| ledger.next_id);
+        self.child_ends.panes_read += 1;
         self.delivery_panes.insert(
             device.to_owned(),
             crate::coordination::PaneRead {
@@ -844,7 +857,7 @@ impl Runtime {
         }
         // A transition judged without the ledger would be lost, so the
         // previous read stays until a ledger can judge it.
-        let Ok(ledger) = self.delivery_ledger.as_ref() else {
+        let Ok(ledger) = self.delivery_ledger.as_ref().map(Arc::clone) else {
             return;
         };
         let held = self.carried_registrations();
@@ -860,11 +873,19 @@ impl Runtime {
         let previous = read
             .panes
             .replace(panes.into_iter().map(str::to_owned).collect());
-        self.registrations_gone.extend(
-            crate::coordination::gone_registrations(ledger, device, read, previous.as_ref())
-                .into_iter()
-                .filter(|(id, _)| !held.contains(id)),
-        );
+        self.child_ends.panes_read += 1;
+        let gone =
+            crate::coordination::gone_registrations(&ledger, device, read, previous.as_ref());
+        // The rows are still the ones before this read, so a pane that left
+        // mid-turn says so, one Reopen closed carries included: its program
+        // ended while it worked (`runtime::child_ends`).
+        for (id, reason) in &gone {
+            if *reason == crate::coordination::PaneGone::Left {
+                self.child_exited(&ledger, id);
+            }
+        }
+        self.registrations_gone
+            .extend(gone.into_iter().filter(|(id, _)| !held.contains(id)));
     }
 
     /// The registrations Hide carries over to a pane of their own agent's,
@@ -4526,6 +4547,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         }
@@ -4602,6 +4626,9 @@ pub(crate) mod tests {
                     terminal_id: Some(format!("{pane}-terminal")),
                     forked: false,
                     successor: None,
+                    end: None,
+                    said_at: None,
+                    child_turn: None,
                 });
             }
             ledger.next_id = 3;
@@ -4710,6 +4737,9 @@ pub(crate) mod tests {
                     terminal_id: None,
                     forked: false,
                     successor: None,
+                    end: None,
+                    said_at: None,
+                    child_turn: None,
                 });
             }
             ledger.next_id = 3;
@@ -4797,6 +4827,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
             ledger.next_id = 2;
             let reserve = Mutation::Reserve {
@@ -4953,6 +4986,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         };
@@ -6120,6 +6156,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
         }
         ledger.next_id = 3;

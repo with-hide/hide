@@ -86,8 +86,12 @@ pub struct DeskPlaces {
     pub hide_dir: PathBuf,
 }
 
-/// Items the conversation keeps; older ones are dropped from the front.
+/// Items other than child-session ends the conversation keeps.
 pub(crate) const MAX_ITEMS: usize = 500;
+/// Child-session ends can arrive together when a thread's body loads, at
+/// most one per ledger registration. Keep room for that batch. Older ends
+/// go first beyond it, counted in the conversation's dropped items.
+pub(crate) const MAX_END_ITEMS: usize = crate::coordination::AGENT_LIMIT;
 /// Text the conversation keeps, summed over its items.
 pub(crate) const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 /// One message's text; a longer message is refused.
@@ -643,29 +647,27 @@ impl Conversation {
     /// question to the agent.
     pub(crate) fn trim(&mut self) {
         let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
-        let mut left = self.items.len();
-        let over =
-            |left: usize, bytes: usize| left > MAX_ITEMS || (bytes > MAX_TEXT_BYTES && left > 1);
-        if over(left, bytes) {
-            let mut dropped = vec![false; self.items.len()];
-            for (at, item) in self.items.iter().enumerate() {
-                if !over(left, bytes) {
-                    break;
+        let is_end = |item: &DeskItem| matches!(item, DeskItem::SessionEnd { .. });
+        let mut ends = self.items.iter().filter(|item| is_end(item)).count();
+        let mut others = self.items.len() - ends;
+        let before = self.items.len();
+        if ends > MAX_END_ITEMS || others > MAX_ITEMS || bytes > MAX_TEXT_BYTES {
+            self.items.retain(|item| {
+                let over_bytes = bytes > MAX_TEXT_BYTES && ends + others > 1;
+                let (count, limit) = if is_end(item) {
+                    (&mut ends, MAX_END_ITEMS)
+                } else {
+                    (&mut others, MAX_ITEMS)
+                };
+                if (*count > limit || over_bytes) && !item.waits_for_answer() {
+                    *count -= 1;
+                    bytes -= item.text_bytes();
+                    false
+                } else {
+                    true
                 }
-                if item.waits_for_answer() {
-                    continue;
-                }
-                dropped[at] = true;
-                bytes -= item.text_bytes();
-                left -= 1;
-            }
-            let cut = self.items.len() - left;
-            let mut at = 0;
-            self.items.retain(|_| {
-                at += 1;
-                !dropped[at - 1]
             });
-            self.dropped += cut as u64;
+            self.dropped += (before - self.items.len()) as u64;
         }
         self.trim_lines();
     }

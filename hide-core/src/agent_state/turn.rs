@@ -651,6 +651,61 @@ pub(crate) fn has_work_in_progress(agent: &SidebarAgentSnapshot) -> bool {
         || super::axes::subagents_running(agent)
 }
 
+/// Whether the row's turn rests on nothing of its own: at rest, asking
+/// nothing (`asks`), and nothing it started still runs (its settled wait,
+/// `has_work_in_progress`). The one reading a mission's stopped worker
+/// (`Runtime::worker_row_stopped`) and a delegated child's end
+/// (`runtime::child_ends`) share.
+pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
+    agent.turn.phase == crate::model::TurnPhase::Resting
+        && !asks(agent)
+        && !has_work_in_progress(agent)
+}
+
+/// Whether the row waits on someone: a question or approval of its own, a
+/// block, a wait it declared, a person's turn or a sleep.
+fn asks(agent: &SidebarAgentSnapshot) -> bool {
+    matches!(agent.demand.as_str(), "question" | "approval")
+        || agent.blocked
+        || agent.wait.is_some()
+        || agent.human_turn.is_some()
+        || agent.declared_human_turn.is_some()
+        || agent.sleep.is_some()
+}
+
+/// Whether a pane that goes with this row ends its program mid-turn
+/// (`runtime::child_ends`): something of it still works, its own turn or
+/// what it started, and it asks nothing ([`rests_on_nothing`]'s other
+/// side).
+pub(crate) fn exited_mid_turn(agent: &SidebarAgentSnapshot) -> bool {
+    has_work_in_progress(agent) && !asks(agent)
+}
+
+/// How the row's last turn ended, once it rests on nothing
+/// (`rests_on_nothing`): refused by its provider (its hook's word, or an
+/// error the screen shows), stopped by a key or before it ran, or done.
+/// None while anything of it goes on, and for a rest that shows no end, such
+/// as a pane that never took a turn.
+pub(crate) fn turn_end(agent: &SidebarAgentSnapshot) -> Option<crate::model::SessionEnd> {
+    use crate::model::{SessionEnd, TurnEnd};
+    if !rests_on_nothing(agent) {
+        return None;
+    }
+    if let Some(refused) = &agent.refused {
+        return Some(match refused.refusal.kind {
+            hide_node_link::panes::RefusalKind::Limit => SessionEnd::Limit,
+            hide_node_link::panes::RefusalKind::Error => SessionEnd::Error,
+        });
+    }
+    if agent.demand == "error" {
+        return Some(SessionEnd::Error);
+    }
+    match agent.turn.ended? {
+        TurnEnd::Done => Some(SessionEnd::Done),
+        TurnEnd::Interrupted | TurnEnd::NeverRan => Some(SessionEnd::Interrupted),
+    }
+}
+
 pub(crate) fn is_waiting_for_operator(agent: &SidebarAgentSnapshot) -> bool {
     agent.demand != "none" || agent.blocked
 }

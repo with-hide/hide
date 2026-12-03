@@ -857,6 +857,7 @@ impl<T: PeerTransport> Pairings<T> {
                 device: accepted.device,
                 name: accepted.name,
                 chosen_name: None,
+                system: None,
                 grant: accepted.grant,
                 state: KnownState::Confirming,
                 candidates,
@@ -1069,6 +1070,7 @@ impl<T: PeerTransport> Inner<T> {
     fn adopt_host(&self, host: Host) -> Result<(), StoreError> {
         let (key, device) = (host.key, host.device.clone());
         self.peers.known(|known| known.put(host))?;
+        self.peers.take_live_told(&key);
         for earlier in self.peers.hosts() {
             if earlier.device == device
                 && earlier.key != key
@@ -1653,6 +1655,7 @@ impl<T: PeerTransport> Inner<T> {
             device: link.device.clone(),
             name,
             chosen_name: None,
+            system: None,
             grant: grant.clone(),
             state: KnownState::Confirming,
             candidates: link.candidates(),
@@ -1913,6 +1916,7 @@ impl<T: PeerTransport> Inner<T> {
             device: expected.device().to_owned(),
             name,
             chosen_name: None,
+            system: None,
             grant: grant.clone(),
             state: KnownState::Confirming,
             candidates,

@@ -471,6 +471,7 @@ pub fn shape() -> Value {
         contract: Some(String::new()),
         update: true,
         name: Some(String::new()),
+        system: Some(String::new()),
         dial: 1,
         replaces: 1,
         supersedes: vec![1],

@@ -22,6 +22,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `  ${row.line.id}`;
       case "letter":
         return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
+      case "end":
+        return `end:${row.end.session.name}:${row.end.stopped ? "stopped" : "done"}:${row.end.reason ?? "-"}`;
       case "question":
         return `question:${row.line.questions.map((question) => `${question.text}=${question.answer ?? "?"}`).join("|")}`;
       case "foot":
@@ -110,6 +112,18 @@ describe("letters (mockup v3 section 5)", () => {
     expect(shape(rows)).toEqual(["text:한 곳만 더 막으라고 할게요.", "letter:sent:request:실행 부분 맨 앞에서도 확인해 주세요.", "letter:sent:request:하나 더요", "run:c1", "letter:received:reply:1) 지웠어요", "text:확인했어요."]);
     const band = rows.find((row) => row.kind === "letter" && row.letter.direction === "sent")!;
     expect(band.kind === "letter" && band.letter.text).toBe("실행 부분 맨 앞에서도 확인해 주세요.\n둘째 줄");
+  });
+
+  // Operator decision 2026-12-03: Hide's own ring for a delegated session that ended without a word is that end's
+  // line, with the session the screen knows by the name the ring wrote; a letter of the same shape from a session is
+  // still its band.
+  it("draws Hide's ring for a session's end as that end's line, not a letter's band", () => {
+    const known: DeskSessionRef = { name: "fix-login", mark: null, agent_kind: "claude", pane_id: "w1:p2" };
+    const ring = (from: string, notice?: { name: string; stopped: boolean; reason: string | null }): AcpSessionUpdate => ({ sessionUpdate: "user_message_chunk", messageId: from, content: { type: "text", text: `🦉 ${from} 진행: ■ fix-login (error) · hide inbox` }, _meta: { hide: { origin: "letter", from, kind: "progress", summary: "■ fix-login (error)", notice } } });
+    const turns = conversationTurns(threadLines([ring("Hide", { name: "fix-login", stopped: true, reason: "error" }), say("agent_message_chunk", "화면을 볼게요."), ring("lead")], {}, (name) => (name === known.name ? known : { name, mark: null, agent_kind: null })));
+    const rows = conversationRows(turns, { working: false, open: new Set(), handed: false, foot: false });
+    expect(shape(rows)).toEqual(["end:fix-login:stopped:error", "text:화면을 볼게요.", "letter:received:progress:■ fix-login (error)"]);
+    expect(rows[0]?.kind === "end" && rows[0].end.session).toBe(known);
   });
 
   it("opens a letter in place by its key", () => {

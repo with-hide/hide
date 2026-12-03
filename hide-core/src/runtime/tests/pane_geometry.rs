@@ -56,6 +56,7 @@ fn session(right: Option<f32>, zoomed: bool) -> SessionSnapshotPayload {
             terminal_id: None,
             failed_terminal_id: None,
             foreground_process: None,
+            shell_foreground: false,
             pane_id: RIGHT.to_owned(),
             tokens: Default::default(),
             cwd: Some(CHECKOUT.to_owned()),
