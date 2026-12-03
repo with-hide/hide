@@ -1,7 +1,7 @@
 import { UserIcon } from "lucide-react";
 import { useMemo } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
-import { AgentMark } from "../AgentMark";
+import { AgentLogo } from "../AgentLogo";
 import { useInterfaceTranslation } from "../i18n/client";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, type BotModeKind } from "../bots";
 import { sentAttachment } from "../deskComposer";
@@ -35,7 +35,7 @@ const SIZE = {
 
 /**
  * The agent's logo a `message` or `bar` face wears at its lower-right corner, a small corner mark (operator
- * 2026-12-04); `!` because `AgentMark` joins its own height and width after a caller's class rather than merging them.
+ * 2026-12-04); `!` because `AgentLogo` joins its own height and width after a caller's class rather than merging them.
  */
 const AGENT_BADGE: Partial<Record<BotFaceSize, string>> = { message: "size-(--size-bot-face-badge-message)!", bar: "size-(--size-bot-face-badge-bar)!" };
 
@@ -70,7 +70,7 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
       <span aria-hidden="true" className={cn("relative flex shrink-0", className)} data-bot-face-agent={agent ?? undefined}>
         {bot ? <BotFace bot={bot} size={size} /> : <BotFace name={name} size={size} />}
         <span className="pointer-events-none absolute -right-xxs -bottom-xxs flex rounded-xs bg-background ring-2 ring-background">
-          <AgentMark kind={agent} className={badge} />
+          <AgentLogo kind={agent} className={badge} />
         </span>
       </span>
     );
