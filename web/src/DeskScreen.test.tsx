@@ -1553,6 +1553,55 @@ describe("Hide Bot's room", () => {
     expect(asks).toEqual([[7], [7]]);
   });
 
+  // Review round 4 (C3): a check whose call a closing socket refused resumes when the connection comes back, the thread
+  // quiet and its row and sweep unchanged, and on the next earlier page read in.
+  it("resumes a sweep's check that a closed socket refused when the connection comes back, the thread quiet", async () => {
+    let gone = new Set<number>();
+    let closed = false;
+    const asks: number[][] = [];
+    fakeThreads(() => earlierPage([naming]), () => gone, asks);
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("gone" in (call as DeskThreadCall) && closed ? (asks.push([]), { ok: false, code: "socket_closed" }) : answer(call));
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    gone = new Set([7]);
+    closed = true;
+    await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+    await sweepOnce();
+    expect(chipGone(), "the check's call was refused").toBeNull();
+    closed = false;
+    await act(async () => useShellStore.setState({ connection: "live" }));
+    await settle();
+    expect(chipGone(), "the connection back, the check ran").not.toBeNull();
+    expect(asks, "once refused, once answered").toEqual([[], [7]]);
+  });
+
+  it("resumes a sweep's refused check when the next earlier page is read in", async () => {
+    let gone = new Set<number>();
+    let refuse = true;
+    const asks: number[][] = [];
+    const older: DeskItem = { kind: "user", id: 3, text: "older", at_ms: 0, mentions: [] };
+    fakeThreads((before) => (before === 10 ? earlierPage([naming], true) : earlierPage([older])), () => gone, asks);
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      if (!("gone" in (call as DeskThreadCall)) || !refuse) return answer(call);
+      refuse = false;
+      return { ok: false, code: "socket_closed" };
+    };
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    gone = new Set([7]);
+    await sweepOnce();
+    expect(chipGone(), "the check's call was refused").toBeNull();
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='3']`), "the next page is read in").not.toBeNull();
+    expect(chipGone(), "and the check ran").not.toBeNull();
+    expect(asks).toEqual([[7]]);
+  });
+
   it("drops an earlier read asked before a sweep, and the next scroll up reads it again", async () => {
     const waiting: ((answer: unknown) => void)[] = [];
     const answer = threadCalls.answer;

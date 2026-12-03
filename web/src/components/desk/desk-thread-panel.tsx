@@ -17,6 +17,7 @@ import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskItem, DeskJob, DeskThreadPage, DeskThreadRow } from "../../snapshot";
+import { useShellStore } from "../../store";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
@@ -52,9 +53,11 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * threads their chips name (review rounds 2 and 3, C3): each number once,
  * less the ones known gone, a hundred a `gone` call, one call after another,
  * which reaches replies on pages cut short by bytes and replies the core no
- * longer keeps alike. The newest reads do not end it; a failed call leaves
- * it pending, and the hook's next read starts it again; a newer sweep starts
- * it over and another thread drops it. An earlier read asked before a sweep
+ * longer keeps alike. The newest reads do not end it; a failed call (a
+ * socket that closed refuses it) leaves it pending, and the connection
+ * coming back, the hook's next read or an earlier page read in resumes it,
+ * one check at a time (review round 4, C3); a newer sweep starts it over and
+ * another thread drops it. An earlier read asked before a sweep
  * is dropped when it answers after it, and the next scroll up asks again.
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
@@ -82,6 +85,15 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   useEffect(() => {
     page.current = held.page;
   }, [held.page]);
+  // A pending check resumes once nothing else runs it: on the hook's next read, an earlier page read in, or the
+  // connection coming back, which a check's call failed on when the socket closed (review round 4, C3).
+  const resume = () => {
+    if (pending.current === sweeps.current && checking.current !== sweeps.current && page.current) check(sweeps.current, namedThreads(page.current));
+  };
+  const live = useShellStore((state) => state.connection === "live");
+  useEffect(() => {
+    if (live) resume();
+  }, [live]);
   const check = (round: number, numbers: readonly number[]) => {
     if (numbers.length === 0) {
       pending.current = null;
@@ -115,7 +127,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
       });
     });
     // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
-    if (pending.current === sweeps.current && checking.current !== sweeps.current && page.current) check(sweeps.current, namedThreads(page.current));
+    resume();
   }, [thread, rev, sweep]);
   const earlier = useCallback(() => {
     const before = held.page?.items[0]?.id;
@@ -131,6 +143,8 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
         earlierLoaded.current = true;
         return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more, gone_threads: goneOf(page, answer.value) } };
       });
+      // This page's chips are named by its own read; the ones held before it wait on the sweep's check.
+      resume();
     });
   }, [held.page, thread]);
   useEffect(() => {
