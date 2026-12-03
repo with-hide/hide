@@ -485,11 +485,11 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
 
     // The phone owns receiving: turning its switch on registers the subscription.
     await choosePush(page, "always");
-    await phone.locator('[data-phone-back="true"]').tap(); await phone.locator('[data-phone-tab="settings"]').tap();
+    await phone.locator('[data-phone-back="true"]').tap(); await phone.locator('[data-phone-settings-open]').tap();
     const enable = phone.getByRole("switch", { name: "Receive notifications", exact: true });
     await expect(enable).toBeVisible({ timeout: 20_000 });
     await enable.tap();
-    await expect(enable).toHaveAttribute("aria-checked", "true", { timeout: 20_000 }); await phone.locator('[data-phone-tab="agents"]').tap();
+    await expect(enable).toHaveAttribute("aria-checked", "true", { timeout: 20_000 }); await phone.locator('[data-phone-back="settings"]').tap();
     await expect(page.locator("[data-mobile-phone-line]")).toHaveText("Receiving notifications");
 
     // B31, B33 (always): two finishes, then asks; a finish is never pushed (2026-11-11), so the one push is the question.
@@ -597,7 +597,7 @@ test("a directly connected phone retries failed notification cleanup and can rec
     await phone.goto(await shownPairingUrl(page, daemon));
     await phone.locator('[data-phone-pair="true"]').tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible();
-    await phone.locator('[data-phone-tab="settings"]').tap();
+    await phone.locator('[data-phone-settings-open]').tap();
     const receive = phone.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.tap();
     await expect(receive).toHaveAttribute("aria-checked", "true");

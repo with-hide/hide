@@ -100,7 +100,7 @@ async function settingsOfConnectedApp() {
   socket.receive(HELLO);
   socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
   expect(usePhone.getState().connected).toBe(true);
-  await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen /></>));
+  await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen onBack={() => undefined} /></>));
   const row = () => document.querySelector<HTMLElement>("[data-phone-notifications]")!;
   const turnOn = () => act(async () => row().querySelector<HTMLElement>('[role="switch"]')!.click());
   const registrations = () => socket.sent.filter((message) => String(message.type).endsWith("_registration"));

@@ -1,4 +1,4 @@
-// The phone's Settings tab: the last place of the bottom bar. In this order: the computers this phone is connected to
+// The phone's Settings page, opened by the button at the top of each list (PRD Hide Bot 2 B35). In this order: the computers this phone is connected to
 // (switch, connect another, remove after a confirmation), notifications, language and appearance as one-line values that
 // open a sheet to choose from, the privacy policy and support, and the versions. The same screen in a browser, in the
 // iOS and Android apps and in the demo; only platform permission and recovery differ, the Android app has no
@@ -19,7 +19,7 @@ import { hostLink } from "./hosts";
 import { disableNotifications, enableNotifications, pushSupported, refreshBrowserPush, syncPush, useBrowserPush } from "./push";
 import { AboutSection, DisplaySection, ROW_INSET, Section, ValueRow } from "./SettingsParts";
 import { usePhone } from "./store";
-import { TabBar } from "./TabBar";
+import { PageHead } from "./layout";
 
 /** The browser keeps its own receiving choice, independently of the desktop's pause switch. */
 function BrowserNotifications() {
@@ -94,7 +94,8 @@ function AppNotifications() {
   );
 }
 
-export function SettingsScreen({ openSheet = null }: { /** The gallery's: the sheet already open. */ openSheet?: "language" | "theme" | null }) {
+/** Settings, a page over the list it was opened from by the button at its top (PRD Hide Bot 2 B35); back returns to that list. */
+export function SettingsScreen({ openSheet = null, onBack }: { /** The gallery's: the sheet already open. */ openSheet?: "language" | "theme" | null; onBack: () => void }) {
   const { t } = useInterfaceTranslation();
   const demo = usePhone((s) => s.demo);
   const devices = usePhone((s) => s.devices);
@@ -104,9 +105,7 @@ export function SettingsScreen({ openSheet = null }: { /** The gallery's: the sh
   const inApp = appHost();
   return (
     <main className="flex min-h-full flex-col" data-phone-settings="true">
-      <header className="phone-safe-top px-xl">
-        <h1 className="pt-lg text-headline font-semibold text-foreground">{t("mobile.settings.title")}</h1>
-      </header>
+      <PageHead back={{ label: t("common.back"), onClick: onBack, tag: "settings" }} title={t("mobile.settings.title")} />
       <Section title={t("mobile.settings.computers")} data-phone-settings-section="computers" note={demo ? t("mobile.demo.panelNote") : undefined}>
         {demo ? <DemoHostRows /> : <HostList t={t} card choose={(host) => openAddress(hostLink(host))} activeRoom={room} machines={devices} active={{ online: connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} />}
       </Section>
@@ -120,7 +119,6 @@ export function SettingsScreen({ openSheet = null }: { /** The gallery's: the sh
       <DisplaySection t={t} openSheet={openSheet} />
       <AboutSection t={t} />
       <div className="min-h-lg flex-1" />
-      <TabBar active="settings" />
     </main>
   );
 }

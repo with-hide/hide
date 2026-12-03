@@ -136,7 +136,12 @@ const CARD_ASK: Record<DeskCardKind, MessageKey> = {
 };
 
 /** What a Hide Bot thread asks, as its 내 차례 line's second line and its notice's body say it (D-29). */
-export function deskAskLine(ask: Pick<DeskAsk, "ask">, t: (key: MessageKey) => string): string {
+/** What a Hide Bot line asks, as far as its words go: a session's pane is not one of them, so a phone, which gets none, words it too. */
+export type DeskAskWords =
+  | Extract<DeskThreadAsk["ask"], { kind: "approval" | "question" | "bot" }>
+  | Omit<Extract<DeskThreadAsk["ask"], { kind: "session" }>, "pane_id">;
+
+export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => string): string {
   switch (ask.ask.kind) {
     case "approval":
       return t(CARD_ASK[ask.ask.card]);

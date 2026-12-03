@@ -437,9 +437,9 @@ it("opens what a pressed address of the open computer asks in front of its detai
 
 // docs/adr/0059-mobile-companion/transport-and-app.md: a hello field may hold a screen's place before its frame.
 it.each([
-  ["a computer that says it sends automations keeps the bar's five places through the switch", true, true, 5, 5],
-  ["an older computer that says nothing of automations stays at four", undefined, undefined, 4, 4],
-  ["a saved answer the hello no longer gives drops the tab", true, undefined, 5, 4],
+  ["a computer that says it sends automations keeps the bar's four places through the switch", true, true, 4, 4],
+  ["an older computer that says nothing of automations stays at three", undefined, undefined, 3, 3],
+  ["a saved answer the hello no longer gives drops the tab", true, undefined, 4, 3],
 ] as const)("%s", async (_name, saved, said, before, after) => {
   localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
     { room: A, name: "Mac A", protocol: 5, lastSeen: null },

@@ -18,7 +18,8 @@ import { PrDetail } from "./PrDetail";
 import { PrsScreen } from "./PrsScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { StartSheet } from "./StartSheet";
-import { TabBar } from "./TabBar";
+import { SettingsButton, TabBar } from "./TabBar";
+import { BotAskRows, BotsTab } from "./BotsScreen";
 import { ScreenHead } from "./layout";
 import {
   GROUP_TITLE,
@@ -27,9 +28,10 @@ import {
   headerLine,
   machinesName,
   noticeText,
+  type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
-import { patch, usePhone } from "./store";
+import { closeSettings, ownListed, patch, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
 import { HostPicker } from "./HostPicker";
@@ -59,6 +61,7 @@ function Screens() {
   const name = usePhone((s) => s.macName);
   const deviceProtocol = usePhone((s) => s.deviceProtocol);
   const tab = usePhone((s) => s.tab);
+  const settingsOpen = usePhone((s) => s.settingsOpen);
   const missionOpen = usePhone((s) => s.missionOpen);
   const missionsRead = usePhone((s) => s.missions !== null);
   const automationsRead = usePhone((s) => s.automations !== null);
@@ -85,7 +88,8 @@ function Screens() {
   if (tab === "missions") return missionOpen && missionsRead ? <MissionDetail /> : <MissionsScreen />;
   if (tab === "automations") return automationOpen && automationsRead ? <AutomationDetail /> : <AutomationsScreen />;
   if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
-  if (tab === "settings") return <SettingsScreen />;
+  if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
+  if (tab === "bots") return <BotsTab />;
   return <ListScreen />;
 }
 
@@ -153,7 +157,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const installHint = usePhone((s) => s.installHint);
   const relayError = usePhone((s) => s.relayError);
   // The automations that stopped for a person and the missions that are their own item are lines of 내 차례 too (PRD automations D-12, B23).
-  const asks = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length);
+  // A Hide Bot thread that asks is one line too, its bot's (PRD Hide Bot 2 B37).
+  const asks = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
   const scope = usePhone((s) => s.listScope);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const hosts = useConnectableHosts();
@@ -164,9 +169,11 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
   const offered = deviceConnect ?? open?.deviceConnect === true;
   const computers = offered && hosted && open && hosts && hosts.length > 1 ? hosts : null;
+  // A notice of a line that is no agent's stands while its own frame lists it (PRD Hide Bot 2 B37).
+  const listed = usePhone((s) => JSON.stringify(ownListed(s)));
   useEffect(() => {
-    if (groups && connected) void closeStaleNotifications(groups);
-  }, [groups, connected]);
+    if (groups && connected) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed);
+  }, [groups, connected, listed]);
   const dim = unreachable && !connected;
   return (
     <main className="flex min-h-full flex-col">
@@ -177,9 +184,12 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         title={computers && activeRoom ? "hide" : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : macName ? machinesName(macName, devices) : "hide"}
         line={computers && activeRoom ? <ComputerChoice hosts={computers} activeRoom={activeRoom} /> : otherPhones > 0 ? t("mobile.otherPhonesLine", { count: otherPhones }) : null}
         action={
-          <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="-mr-sm size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
-            <PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-          </Button>
+          <>
+            <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
+              <PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+            </Button>
+            <SettingsButton />
+          </>
         }
       />
       {/* Out of reach, or before the computer's first list (a page just opened, another computer just switched to): one line says which. */}
@@ -196,6 +206,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         {groups && asks > 0 && !groups.some((group) => group.group === "needs_you") ? (
           <section className="px-xl pt-lg" data-phone-group="needs_you">
             <GroupHead id="needs_you" count={asks} />
+            <BotAskRows />
             <AutomationAskRows />
             <MissionAskRows />
           </section>
@@ -210,6 +221,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
               <GroupHead id={id} count={count} />
               {id === "needs_you" ? (
                 <>
+                  <BotAskRows />
                   <AutomationAskRows />
                   <MissionAskRows />
                 </>

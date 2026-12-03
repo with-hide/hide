@@ -586,7 +586,7 @@ test("the phone keeps receiving Off across reload and reconnect, and On register
     };
   });
   await pair(page, relay);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(receive).toHaveAttribute("aria-checked", "true");
@@ -614,7 +614,7 @@ test("the phone keeps receiving Off across reload and reconnect, and On register
   relay.disconnect();
   await expect.poll(off).toBe(3);
   expect(subscriptions()).toBe(1);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   await expect(receive).toHaveAttribute("aria-checked", "false");
   await receive.click();
   await expect.poll(subscriptions).toBe(2);
@@ -647,7 +647,7 @@ for (const cleanup of [true, false]) test(`turning receiving Off handles late su
   }, cleanup);
   await pair(page, relay);
   await expect.poll(() => page.evaluate(() => "finishSubscription" in window)).toBe(true);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await expect(receive).toHaveAttribute("aria-checked", "true");
   await receive.click();
@@ -664,14 +664,14 @@ test("a receiving choice that cannot be saved survives visibility and Settings r
   await pair(page, relay);
   await expect.poll(() => relay.state.notifications).toBe("on");
   await page.evaluate(() => { localStorage.setItem("hide.phone.web-push", "on"); localStorage.setItem("fixture.storage-fail", "true"); });
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(page.locator('[data-phone-notifications="off"]')).toContainText("Could not save on this phone");
   const registrations = relay.received.filter((frame) => frame.type === "push_subscription").length;
   await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new StorageEvent("storage")); });
-  await page.locator('[data-phone-tab="agents"]').click();
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-back="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   await expect(receive).toHaveAttribute("aria-checked", "false");
   await expect.poll(() => relay.received.filter((frame) => frame.type === "push_permission" && frame.state === "denied").length).toBeGreaterThan(1);
   expect(relay.received.filter((frame) => frame.type === "push_subscription")).toHaveLength(registrations);
@@ -687,14 +687,14 @@ test("receiving Off retries an inactive computer's failed cleanup after reload",
     await expect.poll(() => second.state.notifications).toBe("on");
     const scope = `/push/${relay.pairing.room}/`;
     await page.evaluate((scope) => localStorage.setItem("fixture.cleanup-refuse", scope), scope);
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.click();
     await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
     expect(await page.evaluate((room) => localStorage.getItem(`fixture.push:/push/${room}/`), second.pairing.room)).toBeNull();
     await page.reload();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     await expect.poll(() => page.evaluate((scope) => Number(localStorage.getItem(`fixture.cleanup:${scope}`)), scope)).toBeGreaterThan(1);
     await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
     await page.evaluate(() => localStorage.removeItem("fixture.cleanup-refuse"));
@@ -714,7 +714,7 @@ test("receiving On restores the inactive computer even when its saved state is o
     await expect.poll(() => relay.state.notifications).toBe("on");
     await pair(page, { ...second, origin: relay.origin });
     await expect.poll(() => second.state.notifications).toBe("on");
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.click();
     await expect(receive).toHaveAttribute("aria-checked", "false");
@@ -734,7 +734,7 @@ test("Off cleanup is shared across reconnects and finishes before a newer On", a
   await expect.poll(() => relay.state.notifications).toBe("on");
   const scope = `/push/${relay.pairing.room}/`;
   await page.evaluate((scope) => localStorage.setItem("fixture.cleanup-hold", scope), scope);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(page.locator('[data-phone-notifications="stopping"]')).toBeVisible();
@@ -769,7 +769,7 @@ for (const reason of ["unchanged", "gone", "key_changed"]) test(`reconnecting re
   relay.disconnect();
   await expect.poll(() => relay.received.filter((frame) => frame.client_kind === "phone").length).toBeGreaterThan(connections);
   if (reason === "unchanged") {
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     await expect(page.getByRole("switch", { name: "Receive notifications", exact: true })).toHaveAttribute("aria-checked", "true");
     expect(await page.evaluate((room) => localStorage.getItem(`fixture.cleanup:/push/${room}/`), relay.pairing.room)).toBeNull();
     expect(relay.received.filter((frame) => frame.type === "push_subscription")).toHaveLength(1);
@@ -789,7 +789,7 @@ for (const permission of ["denied", "unsupported"]) {
       else Object.defineProperty(Notification, "permission", { configurable: true, get: () => "denied" });
     }, permission);
     await pair(page, relay);
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     await expect(page.locator(`[data-phone-notifications="${permission === "denied" ? "denied" : "install_first"}"]`)).toBeVisible();
   });
 }
@@ -950,7 +950,7 @@ test.describe("the Android app's notifications", () => {
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     expect(await page.evaluate(() => window.location.origin)).toBe("https://localhost");
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     return page.getByRole("switch", { name: "Receive notifications", exact: true });
   }
 
@@ -973,7 +973,7 @@ test.describe("the Android app's notifications", () => {
     await expect.poll(() => registrations(relay).map((frame) => frame.type)).toEqual(["fcm_registration"]);
     await expect(page.locator("[data-phone-notifications]")).toContainText("Update Hide on the computer");
     // The same session: the agents list is still live, and the phone never joined again.
-    await page.locator('[data-phone-tab="agents"]').click();
+    await page.locator('[data-phone-back="settings"]').click();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     expect(sessions(relay)).toBe(1);
   });

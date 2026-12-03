@@ -20,7 +20,7 @@ import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { missionEntries, openCount, progress, useMissionEntries } from "./missionModel";
 import type { PhoneMission } from "./protocol";
-import { TabBar } from "./TabBar";
+import { SettingsButton, TabBar } from "./TabBar";
 import { ScreenHead, TwoLineRow } from "./layout";
 import { openMission, setMissionFold, usePhone } from "./store";
 
@@ -38,6 +38,7 @@ export function MissionsScreen() {
       <ScreenHead
         title={t("mobile.missions.title")}
         line={entries && entries.length > 0 ? <span data-phone-missions-open={openCount(entries)}>{t("mobile.missions.running", { count: openCount(entries) })}</span> : null}
+        action={<SettingsButton />}
       />
       <ConnectionLine dim={dim} waiting={entries === null && !failed} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>

@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { translate } from "../i18n/translator";
 import { attentionReasonText } from "../missions";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
-import { staleTags, type AgentGroup } from "./protocol";
+import { staleTags, type AgentGroup, type OwnListed } from "./protocol";
 import { patch, usePhone } from "./store";
 import { send, currentHost } from "./connection";
 import { serviceWorkerAllowed } from "./appHost";
@@ -268,12 +268,12 @@ export async function forgetPush(): Promise<void> {
 }
 
 /** Closes the notifications of agents no longer waiting or done, once the list is known (D-21). */
-export async function closeStaleNotifications(groups: AgentGroup[]): Promise<void> {
+export async function closeStaleNotifications(groups: AgentGroup[], own?: OwnListed): Promise<void> {
   const worker = await registration();
   if (!worker) return;
   try {
     const shown = await worker.getNotifications();
-    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups));
+    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups, own));
     for (const notification of shown) if (stale.has(notification.tag)) notification.close();
   } catch {
     // getNotifications is missing on some engines; the next push closes them instead.

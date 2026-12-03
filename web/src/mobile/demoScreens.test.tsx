@@ -128,7 +128,7 @@ describe("the sample host's screens", () => {
 
 describe("the Settings tab", () => {
   it("links to the privacy policy, opened outside the app", async () => {
-    await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen /></>));
+    await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen onBack={() => undefined} /></>));
     const link = document.querySelector<HTMLAnchorElement>("[data-phone-setting=privacy]")!;
     expect(link.textContent).toBe("Privacy policy");
     expect(link.getAttribute("href")).toBe("https://withhide.dev/privacy");
@@ -138,7 +138,7 @@ describe("the Settings tab", () => {
   });
 
   it("shows the sample computer with a way out that only leaves the demo, and no notification control", async () => {
-    await act(async () => { usePhone.setState({ demo: true }); root.render(<><PhoneLanguageBoundary /><SettingsScreen /></>); });
+    await act(async () => { usePhone.setState({ demo: true }); root.render(<><PhoneLanguageBoundary /><SettingsScreen onBack={() => undefined} /></>); });
     const computers = document.querySelector('[data-phone-settings-section="computers"]')!;
     expect(computers.querySelector("[data-phone-demo-sample]")).not.toBeNull();
     expect(computers.querySelector("[data-phone-demo-connect]")?.textContent).toBe("Connect a real computer");
