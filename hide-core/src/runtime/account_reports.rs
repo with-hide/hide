@@ -74,8 +74,24 @@ impl Runtime {
             let tokens = facts.lay(payload, &key, &owns);
             (tokens, facts.take_laid_moved())
         };
+        self.lay_turns(payload, key, owns, crate::links::now_ms());
+        if moved {
+            self.refresh_reported_accounts();
+        }
+        tokens
+    }
+
+    pub(in crate::runtime) fn lay_turns(
+        &mut self,
+        payload: &mut crate::sidebar::SessionSnapshotPayload,
+        key: impl Fn(&str) -> String,
+        owns: impl Fn(&str) -> bool,
+        now: u64,
+    ) {
         let waited = self.panes_shown_waiting();
         let observations = &self.delivery_observations;
+        let ledger = self.delivery_ledger.as_ref().ok();
+        let node = self.node.as_str();
         self.turns.lay(
             payload,
             key,
@@ -86,12 +102,28 @@ impl Runtime {
                     .get(pane)
                     .map_or(0, |observation| observation.last_input_at_unix_ms)
             },
-            crate::links::now_ms(),
+            |pane, agent| {
+                let session = agent.lineage_session.as_deref()?;
+                let record = ledger?.agents.iter().find(|record| {
+                    !record.ended
+                        && record.parent.is_some()
+                        && record.actor.session.as_deref() == Some(session)
+                        && record.pane_on(node) == pane
+                })?;
+                record.child_turn.or_else(|| {
+                    // Candidates before the checkpoint stored the start as the
+                    // end key. Reuse it and the saved end's rest boundary.
+                    let end = record.end?;
+                    Some(crate::agent_state::agent_turn::TurnCheckpoint {
+                        number: end.turn,
+                        started_at: Some(end.began_at.unwrap_or(end.turn)),
+                        rested_at: Some(end.at.max(end.turn)),
+                        waiting: false,
+                    })
+                })
+            },
+            now,
         );
-        if moved {
-            self.refresh_reported_accounts();
-        }
-        tokens
     }
 
     /// The panes whose rows were last published waiting

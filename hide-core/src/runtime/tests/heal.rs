@@ -45,6 +45,7 @@ fn record(id: &str, actor: &Actor, parent: Option<&str>) -> AgentRecord {
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     }
 }
 

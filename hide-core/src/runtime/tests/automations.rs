@@ -1017,6 +1017,7 @@ fn lay_start(
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     };
     let apply = |ledger: &mut crate::delivery::ledger::Ledger, mutation: &Mutation| {
         crate::coordination::apply(ledger, &hide, mutation, 1).unwrap()

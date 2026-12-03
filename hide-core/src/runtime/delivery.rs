@@ -372,9 +372,11 @@ impl Runtime {
                 .delivery_observations
                 .get(&pane_id)
                 .filter(|old| old.actor.same_identity(&actor));
-            if previous.is_none() {
-                // Another agent in the pane (`runtime::child_ends`).
-                self.child_ends.panes_read += 1;
+            if previous.is_none()
+                && let Some(old) = self.delivery_observations.get(&pane_id)
+            {
+                self.child_ends
+                    .remember_agent(self.delivery_ledger.as_deref().ok(), old);
             }
             let terminal_id = terminals.get(pane).copied().flatten().map(str::to_owned);
             let observed_since_unix_ms = previous
@@ -518,13 +520,15 @@ impl Runtime {
                 .insert(pane_id.clone(), observation);
             self.sync_composer_mark(&pane_id, now);
         }
-        let observed = self.delivery_observations.len();
         self.delivery_observations.retain(|pane, observation| {
-            observation.actor.device_id != device || present.contains(pane)
+            let keep = observation.actor.device_id != device || present.contains(pane);
+            if !keep {
+                self.child_ends
+                    .remember_agent(self.delivery_ledger.as_deref().ok(), observation);
+            }
+            keep
         });
-        if self.delivery_observations.len() != observed {
-            self.child_ends.panes_read += 1;
-        }
+        self.child_ends.read_departures(device, payload);
         let observed = &self.delivery_observations;
         self.delivery_input_traced
             .retain(|pane, _| observed.contains_key(pane));
@@ -805,6 +809,7 @@ impl Runtime {
             .as_ref()
             .ok()
             .map(|ledger| ledger.next_id);
+        self.child_ends.panes_read += 1;
         self.delivery_panes.insert(
             device.to_owned(),
             crate::coordination::PaneRead {
@@ -4545,6 +4550,7 @@ pub(crate) mod tests {
                 successor: None,
                 end: None,
                 said_at: None,
+                child_turn: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         }
@@ -4623,6 +4629,7 @@ pub(crate) mod tests {
                     successor: None,
                     end: None,
                     said_at: None,
+                    child_turn: None,
                 });
             }
             ledger.next_id = 3;
@@ -4733,6 +4740,7 @@ pub(crate) mod tests {
                     successor: None,
                     end: None,
                     said_at: None,
+                    child_turn: None,
                 });
             }
             ledger.next_id = 3;
@@ -4822,6 +4830,7 @@ pub(crate) mod tests {
                 successor: None,
                 end: None,
                 said_at: None,
+                child_turn: None,
             });
             ledger.next_id = 2;
             let reserve = Mutation::Reserve {
@@ -4980,6 +4989,7 @@ pub(crate) mod tests {
                 successor: None,
                 end: None,
                 said_at: None,
+                child_turn: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         };
@@ -6149,6 +6159,7 @@ pub(crate) mod tests {
                 successor: None,
                 end: None,
                 said_at: None,
+                child_turn: None,
             });
         }
         ledger.next_id = 3;

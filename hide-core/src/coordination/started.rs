@@ -439,6 +439,7 @@ pub(crate) mod tests {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         }
     }
 

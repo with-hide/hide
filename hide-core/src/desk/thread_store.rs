@@ -201,9 +201,9 @@ pub(crate) struct ThreadLine {
 
 /// The ends a thread's record keeps unread that its conversation draws
 /// already, at most: past it, one superseded by a newer end of the same
-/// session goes before the oldest, logged (engineering #15). Ends not drawn
-/// yet keep their own cap, the sessions a line remembers ([`MAX_SPAWNED`]),
-/// since a body away is read in to draw them at once. It fills only while
+/// session goes before the oldest, logged (engineering #15). Each session
+/// keeps its latest undrawn end until the body is read in to draw it. The
+/// drawn record fills only while
 /// the thread's agent cannot take a turn, since a waiting end wakes it.
 pub(crate) const UNREAD_ENDS: usize = 16;
 
@@ -216,8 +216,8 @@ pub(crate) struct ChildEnd {
     pub pane_id: String,
     pub name: String,
     pub end: crate::model::SessionEnd,
-    /// When the turn that ended began: with the registration, which end this
-    /// is; for a pane parent, its cell's revision.
+    /// The core's turn number: with the registration, which end this is;
+    /// for a pane parent, its cell's revision.
     pub turn: u64,
     /// When it ended, as far as Hide knows.
     pub at_ms: u64,

@@ -22,9 +22,12 @@ use crate::model::SessionEnd;
 /// The last turn end of a registration, as its store recorded it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TurnEnd {
-    /// When the turn began (the session's request, which a restart reads the
-    /// same): with the registration, which end this is.
+    /// The number assigned by the core's turn reader, with the registration
+    /// identifying one end.
     pub turn: u64,
+    /// Fixes which letters count, even while an end waits to be recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began_at: Option<u64>,
     pub end: SessionEnd,
     /// When it ended, as far as Hide knows.
     pub at: u64,
@@ -53,9 +56,11 @@ pub(crate) fn note_said(ledger: &mut Ledger, letter: &Letter) {
 }
 
 /// Whether registration `record` spoke to its parent during the turn that
-/// began at `turn`.
-pub(crate) fn spoke(record: &super::AgentRecord, turn: u64) -> bool {
-    record.said_at.is_some_and(|said| said >= turn)
+/// began at `began_at`.
+pub(crate) fn spoke(record: &super::AgentRecord, began_at: Option<u64>) -> bool {
+    began_at
+        .zip(record.said_at)
+        .is_some_and(|(began, said)| said >= began)
 }
 
 /// Reads `said_at` again from the letters the ledger holds for each
@@ -89,6 +94,24 @@ pub(crate) fn said_from_letters(ledger: &mut Ledger, ids: &std::collections::BTr
     }
 }
 
+/// Saves the changed turns on their registrations in the end upkeep transaction.
+pub(crate) fn checkpoint(
+    ledger: &mut Ledger,
+    turns: &std::collections::BTreeMap<String, crate::agent_state::agent_turn::TurnCheckpoint>,
+) -> bool {
+    let mut changed = false;
+    for agent in &mut ledger.agents {
+        if let Some(&turn) = turns.get(&agent.id)
+            && !agent.ended
+            && agent.child_turn != Some(turn)
+        {
+            agent.child_turn = Some(turn);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Records on each registration `ends` names the end the core saw, as the
 /// core judged it, unless its record holds that turn's end or a later one
 /// already, or it has no parent to tell. A turn the core judged spoken is
@@ -108,7 +131,7 @@ pub(crate) fn record(
             continue;
         };
         let end = TurnEnd {
-            spoke: seen.spoke && spoke(record, seen.turn),
+            spoke: seen.spoke && spoke(record, seen.began_at),
             ..*seen
         };
         record.end = Some(end);
@@ -173,6 +196,7 @@ mod tests {
     fn seen(turn: u64) -> TurnEnd {
         TurnEnd {
             turn,
+            began_at: Some(turn),
             end: SessionEnd::Done,
             at: turn + 5,
             spoke: false,
@@ -218,7 +242,10 @@ mod tests {
         report(&mut ledger, &child, &parent, later - 10);
         assert_eq!(said_at(&ledger, &id), Some(later - 10));
         ledger.letters.clear();
-        assert!(spoke(of(&ledger, &id), turn), "its report is its word");
+        assert!(
+            spoke(of(&ledger, &id), Some(turn)),
+            "its report is its word"
+        );
         let ends = BTreeMap::from([(id.clone(), seen(turn))]);
         assert_eq!(record(&mut ledger, &ends).len(), 1);
         assert!(record(&mut ledger, &ends).is_empty(), "recorded once");
@@ -246,9 +273,12 @@ mod tests {
         .expect("sent");
         assert_eq!(said_at(&ledger, &id), None, "progress");
         report(&mut ledger, &child, &parent, 900);
-        assert!(!spoke(of(&ledger, &id), 1_000), "said before the turn");
+        assert!(
+            !spoke(of(&ledger, &id), Some(1_000)),
+            "said before the turn"
+        );
         report(&mut ledger, &child, &parent, 2_002);
-        assert!(spoke(of(&ledger, &id), 2_000));
+        assert!(spoke(of(&ledger, &id), Some(2_000)));
     }
 
     /// Review round 3 (S1): a ledger an earlier build wrote has no record of
@@ -272,7 +302,7 @@ mod tests {
             .collect();
         said_from_letters(&mut ledger, &unsaid);
         assert_eq!(said_at(&ledger, &id), Some(1_500));
-        assert!(spoke(of(&ledger, &id), 1_000));
+        assert!(spoke(of(&ledger, &id), Some(1_000)));
         ledger.letters.clear();
         said_from_letters(&mut ledger, &unsaid);
         assert_eq!(said_at(&ledger, &id), None, "no letter, no word");

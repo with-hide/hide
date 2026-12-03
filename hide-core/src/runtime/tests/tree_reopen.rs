@@ -80,6 +80,7 @@ pub(super) fn registered_tree() -> Runtime {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         });
     }
     ledger.next_id = 6;

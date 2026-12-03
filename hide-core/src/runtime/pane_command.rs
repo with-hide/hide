@@ -1396,6 +1396,7 @@ pub(in crate::runtime) mod tests {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         });
         runtime.delivery_ledger = Ok(Arc::new(ledger));
         for key in ["agent-7", "reviewer"] {

@@ -630,6 +630,8 @@ pub struct AgentRecord {
     /// (`turn_end::note_said`), so whether a turn spoke is read from it
     /// however long the turn ran or the letter stays.
     pub said_at: Option<u64>,
+    /// The delegated session's last turn, from the core's one turn reader.
+    pub child_turn: Option<crate::agent_state::agent_turn::TurnCheckpoint>,
 }
 
 /// `AgentRecord` as the ledger file spells it, with the wire name in `name`.
@@ -659,6 +661,8 @@ struct AgentRecordOnDisk {
     end: Option<turn_end::TurnEnd>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     said_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    child_turn: Option<crate::agent_state::agent_turn::TurnCheckpoint>,
 }
 
 impl From<AgentRecord> for AgentRecordOnDisk {
@@ -682,6 +686,7 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             successor: record.successor,
             end: record.end,
             said_at: record.said_at,
+            child_turn: record.child_turn,
         }
     }
 }
@@ -710,6 +715,7 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             successor: disk.successor,
             end: disk.end,
             said_at: disk.said_at,
+            child_turn: disk.child_turn,
         };
         record.forget_pane_name();
         record
@@ -3744,6 +3750,7 @@ mod tests {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         }
     }
     fn register(ledger: &mut Ledger, record: AgentRecord, caller: &Actor) -> String {
@@ -3791,6 +3798,7 @@ mod tests {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         };
         let gone_id = register(&mut ledger, tool_record(&gone), &gone);
         let kept_id = register(&mut ledger, tool_record(&kept), &kept);

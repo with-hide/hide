@@ -1373,18 +1373,19 @@ fn run(
                     guard.delivery_core_machines(),
                     guard.delivery_own_connections(),
                     guard.delivery_child_ends(),
+                    guard.delivery_turn_checkpoints(),
                 ))
             });
-        let (state, gone, rebinds, successions, closed, tools, cores, own_tools, ends) = match state
-        {
-            Ok(state) => state,
-            Err(code) => {
-                for request in batch {
-                    let _ = request.reply.send(Err(code.clone()));
+        let (state, gone, rebinds, successions, closed, tools, cores, own_tools, ends, checkpoints) =
+            match state {
+                Ok(state) => state,
+                Err(code) => {
+                    for request in batch {
+                        let _ = request.reply.send(Err(code.clone()));
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         let now = now();
         if batch.is_empty() {
             if now.saturating_sub(maintenance_at) < 1_000 {
@@ -1393,6 +1394,7 @@ fn run(
             maintenance_at = now;
             if gone.is_empty()
                 && ends.is_empty()
+                && checkpoints.is_empty()
                 && rebinds.is_empty()
                 && successions.is_empty()
                 && !closed_letters_wait(&state, &closed)
@@ -1414,6 +1416,7 @@ fn run(
         let upkeep = Upkeep {
             gone,
             ends,
+            checkpoints,
             rebinds,
             successions,
             closed,
@@ -1845,6 +1848,7 @@ struct Upkeep {
     /// The turn ends the core saw that the ledger does not hold yet, judged
     /// and recorded here (`coordination::turn_end::record`).
     ends: std::collections::BTreeMap<String, crate::coordination::turn_end::TurnEnd>,
+    checkpoints: std::collections::BTreeMap<String, crate::agent_state::agent_turn::TurnCheckpoint>,
     rebinds: std::collections::BTreeMap<String, crate::coordination::Rebind>,
     /// The registrations whose pane now runs another agent, which takes
     /// their place (`coordination::succeed`).
@@ -1926,6 +1930,7 @@ impl Upkeep {
         ledger.end_overdue_answer_waits(now);
         let moved = crate::coordination::rebind(ledger, &self.rebinds);
         let succeeded = crate::coordination::succeed(ledger, &self.successions, now, holds);
+        crate::coordination::turn_end::checkpoint(ledger, &self.checkpoints);
         // Recorded before the gone end, which may end the registration.
         let judged = crate::coordination::turn_end::record(ledger, &self.ends);
         let ended = crate::coordination::end_gone(ledger, &self.gone, now);
@@ -3246,6 +3251,7 @@ mod tests {
         Upkeep {
             gone: Default::default(),
             ends: Default::default(),
+            checkpoints: Default::default(),
             rebinds: Default::default(),
             successions: Default::default(),
             closed: Default::default(),
@@ -3833,6 +3839,7 @@ mod tests {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         };
         let mut ledger = Ledger {
             agents: vec![

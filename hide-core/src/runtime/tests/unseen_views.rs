@@ -1386,6 +1386,7 @@ fn registration(id: &str, pane: &str, session: &str) -> crate::coordination::Age
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     }
 }
 

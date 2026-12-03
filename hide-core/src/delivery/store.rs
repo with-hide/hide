@@ -124,16 +124,18 @@ impl LedgerStore {
             opened = upgrade(&mut store.connection, path)?;
         }
         let read = read_from(&store.connection).map_err(|code| refused(path, &code))?;
-        let ledger = store.fill_said(read);
+        let ledger = store
+            .fill_said(read)
+            .map_err(|error| refused(path, error.code()))?;
         Ok((store, ledger, opened))
     }
 
     /// A ledger an earlier build wrote has no record of a child's word to
     /// its parent (`AgentRecord::said_at`): it is read from the letters the
     /// ledger holds and written at once, so a report a child already sent
-    /// this turn still counts, after its letter is let go too. A write that
-    /// fails keeps the ledger as the file holds it, logged.
-    fn fill_said(&mut self, read: Ledger) -> Ledger {
+    /// this turn still counts, after its letter is let go too. The ledger
+    /// cannot open until the fill is durable.
+    fn fill_said(&mut self, read: Ledger) -> Result<Ledger, SaveError> {
         let unsaid: std::collections::BTreeSet<String> = read
             .agents
             .iter()
@@ -142,19 +144,10 @@ impl LedgerStore {
             .collect();
         let mut filled = read.clone();
         crate::coordination::turn_end::said_from_letters(&mut filled, &unsaid);
-        if filled == read {
-            return read;
+        if filled != read {
+            self.write(&read, &filled)?;
         }
-        match self.write(&read, &filled) {
-            Ok(()) => filled,
-            Err(error) => {
-                crate::diagnostic!(json!({
-                    "component": "delivery", "kind": "ledger.said_fill_failed",
-                    "code": error.code(),
-                }));
-                read
-            }
-        }
+        Ok(filled)
     }
 
     /// The file at `path` with this build's tables, as [`Self::open`] makes
@@ -1438,6 +1431,20 @@ mod tests {
             .for_each(|record| record.said_at = None);
         let (mut store, empty, _) = LedgerStore::open(&path).unwrap();
         store.write(&empty, &ledger).unwrap();
+        store.connection.execute_batch(
+            "CREATE TRIGGER refuse_said BEFORE UPDATE ON agents              BEGIN SELECT RAISE(ABORT, 'cannot write said_at'); END;",
+        ).unwrap();
+        assert!(
+            LedgerStore::open(&path).is_err(),
+            "refuse an undurable fill"
+        );
+        let refused = read_from(&store.connection).unwrap();
+        assert_eq!(record(&refused).said_at, None);
+        assert_eq!(refused.letters, ledger.letters, "keep the source letter");
+        store
+            .connection
+            .execute_batch("DROP TRIGGER refuse_said")
+            .unwrap();
         drop(store);
         let (mut store, opened, _) = LedgerStore::open(&path).unwrap();
         assert_eq!(record(&opened).said_at, Some(7));

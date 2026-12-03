@@ -898,6 +898,7 @@ pub(crate) fn registration(
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     }
 }
 
@@ -1167,6 +1168,7 @@ pub(crate) fn register_code_owned(
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     };
     let registered = mutate(
         client,
@@ -3718,6 +3720,7 @@ mod tests {
                         successor: None,
                         end: None,
                         said_at: None,
+                        child_turn: None,
                         actor: actor.clone(),
                     },
                     check: false,
@@ -3955,6 +3958,7 @@ mod tests {
                 successor: None,
                 end: None,
                 said_at: None,
+                child_turn: None,
                 actor: Actor {
                     pane_id: "sender".into(),
                     name: "sender".into(),
@@ -4070,6 +4074,7 @@ mod tests {
                 successor: None,
                 end: None,
                 said_at: None,
+                child_turn: None,
             };
             let child_id = super::super::apply(
                 &mut state,

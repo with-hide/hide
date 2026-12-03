@@ -25,7 +25,7 @@
 //! What is owed is the ledger's, so a restart reads it the same. What was
 //! told is kept where each parent reads it: the thread's index line's record
 //! of its ends (`thread_store::ThreadEnds`), and the cell's revision (the
-//! turn's start) in the ledger's `seen` table. A restart never loses an end
+//! core's turn number) in the ledger's `seen` table. A restart never loses an end
 //! owed; it can give one cell once more when it lands after the bell was
 //! typed and before the store saved that the parent saw the cell, as for
 //! every status cell.
@@ -36,6 +36,7 @@ use std::sync::{Arc, Weak};
 use serde_json::json;
 
 use super::Runtime;
+use crate::agent_state::agent_turn::TurnCheckpoint;
 use crate::coordination::turn_end::{self, TurnEnd};
 use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
@@ -75,6 +76,10 @@ pub(in crate::runtime) struct ChildEnds {
     /// the place of one its parent was not told yet. At most
     /// [`SEEN_LIMIT`]: past it the oldest goes, logged.
     seen: BTreeMap<(String, u64), TurnEnd>,
+    checkpoints: BTreeMap<String, TurnCheckpoint>,
+    /// A registration that this core saw in this pane before its observation
+    /// changed or disappeared. Pruned with the ledger and bound by its cap.
+    observed: HashMap<String, SeenAgent>,
     /// The cells about an end posted to pane parents, by subject, so one no
     /// longer owed is taken back.
     posted: BTreeSet<String>,
@@ -82,6 +87,71 @@ pub(in crate::runtime) struct ChildEnds {
     /// `POSTED_LIMIT`): posted again, alone, once a cell is taken back, so a
     /// full set that does not move reads nothing again.
     refused: Vec<(Actor, ChildEnd)>,
+}
+
+struct SeenAgent {
+    actor: Actor,
+    raw_pane: String,
+    left: bool,
+}
+
+impl ChildEnds {
+    pub(super) fn remember_agent(
+        &mut self,
+        ledger: Option<&Ledger>,
+        observation: &super::delivery::Observation,
+    ) {
+        let actor = &observation.actor;
+        if observation.observed_at_unix_ms != 0
+            && actor.session.is_some()
+            && let Some(id) =
+                ledger.and_then(|ledger| crate::coordination::registered_id(ledger, actor))
+        {
+            self.observed.insert(
+                id,
+                SeenAgent {
+                    actor: actor.clone(),
+                    raw_pane: observation.raw_pane_id.clone(),
+                    left: false,
+                },
+            );
+        }
+    }
+
+    pub(super) fn read_departures(
+        &mut self,
+        device: &str,
+        payload: &crate::sidebar::SessionSnapshotPayload,
+    ) {
+        let mut seen = self
+            .observed
+            .values_mut()
+            .filter(|seen| seen.actor.device_id == device)
+            .peekable();
+        if seen.peek().is_none() {
+            return;
+        }
+        // Inspect the raw agents, including agents without a delivery
+        // observation. An unnamed or stale agent could still be the one seen.
+        let agents: HashMap<_, _> = payload
+            .agents
+            .iter()
+            .filter_map(|agent| Some((agent.pane_id.as_deref().or(agent.id.as_deref())?, agent)))
+            .collect();
+        for seen in seen {
+            let left = agents.get(seen.raw_pane.as_str()).is_none_or(|agent| {
+                !agent.telemetry_stale
+                    && agent
+                        .lineage_session
+                        .as_ref()
+                        .is_some_and(|session| Some(session) != seen.actor.session.as_ref())
+            });
+            if seen.left != left {
+                seen.left = left;
+                self.panes_read += 1;
+            }
+        }
+    }
 }
 
 /// The ends the core keeps for the store to record ([`ChildEnds::seen`]):
@@ -144,15 +214,6 @@ impl Runtime {
             .seen
             .retain(|(id, _), seen| turn_end::unrecorded(&ledger, id, seen));
         let node = self.node.as_str();
-        let rows: HashMap<&str, &SidebarAgentSnapshot> = self
-            .reachable_agent_rows()
-            .map(|row| (row.pane_id.as_str(), row))
-            .collect();
-        let row_of = |record: &crate::coordination::AgentRecord| {
-            rows.get(record.pane_on(node).as_str())
-                .copied()
-                .filter(|row| !record.ended && row.lineage_session == record.actor.session)
-        };
         let live: HashMap<&str, &crate::coordination::AgentRecord> = ledger
             .agents
             .iter()
@@ -168,6 +229,19 @@ impl Runtime {
             .iter()
             .map(|record| (record.id.as_str(), record))
             .collect();
+        self.child_ends.observed.retain(|id, seen| {
+            live.get(id.as_str())
+                .is_some_and(|record| record.actor.same_identity(&seen.actor))
+        });
+        let rows: HashMap<&str, &SidebarAgentSnapshot> = self
+            .reachable_agent_rows()
+            .map(|row| (row.pane_id.as_str(), row))
+            .collect();
+        let row_of = |record: &crate::coordination::AgentRecord| {
+            rows.get(record.pane_on(node).as_str())
+                .copied()
+                .filter(|row| !record.ended && row.lineage_session == record.actor.session)
+        };
         let mut busy: BTreeSet<&str> = BTreeSet::new();
         // A tool's or a thread's registration has no row and runs nothing.
         for record in live.values().filter(|record| {
@@ -197,6 +271,7 @@ impl Runtime {
         let mut awaiting: Option<BTreeSet<&str>> = None;
         let mut seen = Vec::new();
         let mut out = Vec::new();
+        let mut checkpoints = BTreeMap::new();
         for record in &ledger.agents {
             let Some(parent) = record.parent.as_deref().and_then(|id| live.get(id)) else {
                 continue;
@@ -218,28 +293,33 @@ impl Runtime {
                 continue;
             }
             let row = row_of(record);
-            // Judged as it is seen, while the row still rests on that turn,
-            // so a later turn's word cannot count for it; a rest that waits
-            // for input Hide sent is no end.
-            if let Some(row) = row
-                && let (Some(end), Some(turn)) = (
-                    crate::agent_state::turn::turn_end(row),
-                    row.turn.rested_start_unix_ms,
-                )
-                && record.end.is_none_or(|recorded| recorded.turn < turn)
-                && !awaiting
-                    .get_or_insert_with(|| crate::delivery::typed::awaiting_record(&ledger))
-                    .contains(record.id.as_str())
-            {
-                seen.push((
-                    record.id.clone(),
-                    TurnEnd {
-                        turn,
-                        end,
-                        at: row.changed_at_unix_ms.unwrap_or(turn),
-                        spoke: turn_end::spoke(record, turn),
-                    },
-                ));
+            if let Some(row) = row {
+                let checkpoint = self.turns.checkpoint(row);
+                if let Some(checkpoint) = checkpoint.filter(|turn| Some(*turn) != record.child_turn)
+                {
+                    checkpoints.insert(record.id.clone(), checkpoint);
+                }
+                if row.turn.number != 0
+                    && record.end.is_none_or(|end| end.turn < row.turn.number)
+                    && let Some(how) = crate::agent_state::turn::turn_end(row)
+                    && let Some(began_at) = checkpoint
+                        .and_then(|turn| turn.started_at)
+                        .or(row.turn.rested_start_unix_ms)
+                    && !awaiting
+                        .get_or_insert_with(|| crate::delivery::typed::awaiting_record(&ledger))
+                        .contains(record.id.as_str())
+                {
+                    seen.push((
+                        record.id.clone(),
+                        TurnEnd {
+                            turn: row.turn.number,
+                            began_at: Some(began_at),
+                            end: how,
+                            at: row.changed_at_unix_ms.unwrap_or(began_at),
+                            spoke: turn_end::spoke(record, Some(began_at)),
+                        },
+                    ));
+                }
             }
             let Some(end) = record.end.filter(|end| !end.spoke) else {
                 continue;
@@ -248,14 +328,9 @@ impl Runtime {
                 continue;
             }
             if matches!(parent, Parent::Agent(_)) {
-                // Still at rest on that turn, which a restart may read as
-                // starting at the session's earlier request; a later turn
-                // takes the cell back.
                 let stands = match row {
                     Some(row) => {
-                        row.turn
-                            .rested_start_unix_ms
-                            .is_some_and(|start| start <= end.turn)
+                        row.turn.number == end.turn
                             && crate::agent_state::turn::rests_on_nothing(row)
                     }
                     None => end.end == SessionEnd::Exited,
@@ -280,11 +355,12 @@ impl Runtime {
                     ),
                     end: end.end,
                     turn: end.turn,
-                    at_ms: end.at.max(end.turn),
+                    at_ms: end.at,
                     to_draw: false,
                 },
             ));
         }
+        self.child_ends.checkpoints = checkpoints;
         for (id, end) in seen {
             self.child_saw(id, end);
         }
@@ -323,47 +399,66 @@ impl Runtime {
         else {
             return;
         };
-        let Some(turn) = self
+        let Some(row) = self
             .agent_row(&record.pane_on(self.node.as_str()))
             .filter(|row| row.lineage_session == record.actor.session)
-            .filter(|row| crate::agent_state::turn::exited_mid_turn(row))
-            .and_then(|row| {
-                row.turn
-                    .started_at_unix_ms
-                    .or(row.turn.rested_start_unix_ms)
-            })
+            .filter(|row| row.turn.number != 0 && crate::agent_state::turn::exited_mid_turn(row))
         else {
             return;
         };
+        let began_at = self
+            .turns
+            .checkpoint(row)
+            .and_then(|turn| turn.started_at)
+            .or(row.turn.started_at_unix_ms)
+            .or(row.turn.rested_start_unix_ms);
         let end = TurnEnd {
-            turn,
+            turn: row.turn.number,
+            began_at,
             end: SessionEnd::Exited,
             at: crate::observed::now_unix_ms(),
-            spoke: turn_end::spoke(record, turn),
+            spoke: turn_end::spoke(record, began_at),
         };
         if turn_end::unrecorded(ledger, id, &end) {
             self.child_saw(id.to_owned(), end);
         }
     }
 
-    /// Whether a live registration that shows no row may still work: no
-    /// read of its machine's panes has come yet, or the last one still has
-    /// its agent in its pane (`delivery_observations`) while its row is not
-    /// projected yet. A read without its pane, or with only a shell or
-    /// another session there, says its program rests.
+    /// A missing row proves nothing until a valid pane read shows the
+    /// pane gone or that a session this core saw there has left it.
     fn may_work_unseen(&self, record: &crate::coordination::AgentRecord) -> bool {
-        let Some(panes) = self
-            .delivery_panes
-            .get(&record.actor.device_id)
-            .and_then(|read| read.panes.as_ref())
-        else {
+        let device = &record.actor.device_id;
+        if device != self.node.as_str()
+            && !self
+                .snapshot
+                .status
+                .remote
+                .iter()
+                .any(|remote| remote.target_id == *device && remote.state == "connected")
+        {
+            return true;
+        }
+        let Some(read) = self.delivery_panes.get(device).filter(|read| {
+            self.delivery_connected.contains(device)
+                && read
+                    .host_scope
+                    .as_ref()
+                    .is_none_or(|scope| *scope == record.host_scope)
+        }) else {
             return true;
         };
-        panes.contains(&record.pane)
-            && self
-                .delivery_observations
-                .get(&record.pane_on(self.node.as_str()))
-                .is_some_and(|observed| observed.actor.same_identity(&record.actor))
+        let Some(panes) = &read.panes else {
+            return true;
+        };
+        let seen = self.child_ends.observed.get(&record.id);
+        if !panes.contains(&record.pane) {
+            return seen.is_none() && !self.registrations_gone.contains_key(&record.id);
+        }
+        !seen.is_some_and(|seen| seen.left)
+    }
+
+    pub(crate) fn delivery_turn_checkpoints(&self) -> BTreeMap<String, TurnCheckpoint> {
+        self.child_ends.checkpoints.clone()
     }
 
     /// The ends the store records next (`coordination::turn_end`): each
@@ -438,7 +533,7 @@ impl Runtime {
 
     /// Posts each pane parent its cell about an end it is owed, standing
     /// while the child rests on it, and takes back the ones no longer owed.
-    /// The cell's revision is the turn's start, so the ledger's record of
+    /// The cell's revision is the turn number, so the ledger's record of
     /// what the parent saw keeps a restart from giving it again.
     /// The cells no longer owed go first, so their room is free for the new.
     fn tell_panes(&mut self, ended: &[(Parent, ChildEnd)]) {
@@ -489,6 +584,7 @@ mod tests {
     fn end(turn: u64) -> TurnEnd {
         TurnEnd {
             turn,
+            began_at: Some(turn),
             end: SessionEnd::Done,
             at: turn,
             spoke: false,

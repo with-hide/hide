@@ -209,6 +209,7 @@ pub(super) fn row(
     row.identity_label = "fix-login".into();
     row.lineage_session = actor.session.clone();
     row.changed_at_unix_ms = Some(turn + 5);
+    row.turn.number = turn;
     match end {
         Some(end) => {
             row.set_activity("stopped");
@@ -347,7 +348,9 @@ fn a_restart_neither_repeats_a_told_end_nor_loses_one_owed() {
         .insert(family.parent_id.clone(), seen);
     family.runtime = runtime();
     family.install();
-    family.child_row(Some(TurnEnd::Done), 18, |_| {});
+    family.child_row(Some(TurnEnd::Done), 20, |row| {
+        row.turn.rested_start_unix_ms = Some(18);
+    });
     assert!(family.stands(), "the end is still owed");
     assert!(family.told().is_empty(), "and was seen before the restart");
     assert!(
@@ -585,7 +588,13 @@ fn an_end_waits_while_work_below_it_goes_on_anywhere_in_the_lineage() {
 fn read_panes(family: &mut Family, panes: &[&str], agents: &[(&str, &str)]) {
     let agents: Vec<_> = agents
         .iter()
-        .map(|(pane, session)| super::agent_sleep::delivery_agent(pane, pane, "claude", session))
+        .map(|(pane, session)| {
+            let mut agent = super::agent_sleep::delivery_agent(pane, pane, "claude", session);
+            if session.is_empty() {
+                agent.as_object_mut().unwrap().remove("lineage_session");
+            }
+            agent
+        })
         .collect();
     let read: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
         "agents": agents,
@@ -688,6 +697,33 @@ fn a_registration_with_no_row_holds_the_end_until_its_pane_is_read_gone() {
     family.install();
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
     assert!(!family.stands(), "this machine's panes not read yet");
+    read_panes(&mut family, &[PARENT, CHILD, GRAND], &[]);
+    family.settle();
+    assert!(!family.stands(), "a listed pane with no agent seen yet");
+    read_panes(&mut family, &[PARENT, CHILD], &[]);
+    family.settle();
+    assert!(family.stands(), "the pane was read gone");
+
+    // In a pane that stays, a shell proves departure only after the
+    // registration's own session was seen there.
+    let mut family = Family::new();
+    let (child, child_id) = (family.child.clone(), family.child_id.clone());
+    spawn(
+        &mut family.ledger,
+        &child,
+        &child_id,
+        true,
+        None,
+        "sub",
+        Child {
+            machine: NODE,
+            pane: GRAND,
+            session: "grand-session",
+        },
+    )
+    .unwrap();
+    family.install();
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
     read_panes(
         &mut family,
         &[PARENT, CHILD, GRAND],
@@ -698,6 +734,9 @@ fn a_registration_with_no_row_holds_the_end_until_its_pane_is_read_gone() {
         !family.stands(),
         "its agent is in its pane, its row not yet"
     );
+    read_panes(&mut family, &[PARENT, CHILD, GRAND], &[(GRAND, "")]);
+    family.settle();
+    assert!(!family.stands(), "the pane's agent has no proven identity");
     read_panes(&mut family, &[PARENT, CHILD, GRAND], &[]);
     family.settle();
     assert!(family.stands(), "a shell is left in its pane");

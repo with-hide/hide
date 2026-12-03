@@ -1128,6 +1128,17 @@ pub(crate) struct Turns {
     panes: HashMap<String, Pane>,
 }
 
+/// The part of a delegated session's turn its registration keeps across
+/// restarts. The number identifies it. The times are evidence for when a
+/// word belongs to it and when a newly read request starts another one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct TurnCheckpoint {
+    pub number: u64,
+    pub started_at: Option<u64>,
+    pub rested_at: Option<u64>,
+    pub waiting: bool,
+}
+
 #[derive(Debug)]
 struct Pane {
     who: Who,
@@ -1143,6 +1154,10 @@ struct Pane {
     typed: bool,
     /// The turn's number (`AgentTurnSnapshot::number`).
     number: u64,
+    /// The start as first known, held for letter attribution.
+    word_since: Option<u64>,
+    /// A saved wait still applies until the pane is read again.
+    restored_wait: bool,
     /// When the agent last took input and set to work
     /// (`AgentTurn::took_input_at_unix_ms`).
     took_input_at: Option<u64>,
@@ -1164,6 +1179,7 @@ fn next_number(last: u64, now_unix_ms: u64) -> u64 {
 struct Who {
     agent: Option<String>,
     session: Option<String>,
+    lineage: Option<String>,
 }
 
 impl Who {
@@ -1174,6 +1190,7 @@ impl Who {
                 .agent_session
                 .as_ref()
                 .map(|session| session.value.clone()),
+            lineage: agent.lineage_session.clone(),
         }
     }
 
@@ -1182,7 +1199,13 @@ impl Who {
     /// session only once its first turn is under way, and that turn is the
     /// one already kept.
     fn goes_on_as(&self, next: &Self) -> bool {
-        self.agent == next.agent && (self.session.is_none() || self.session == next.session)
+        self.agent == next.agent
+            && match (&self.lineage, &next.lineage) {
+                (Some(before), Some(after)) => before == after,
+                _ => {
+                    self.session.is_none() || next.session.is_none() || self.session == next.session
+                }
+            }
     }
 }
 
@@ -1265,7 +1288,7 @@ impl Kept {
             && matches!(
                 self,
                 Self::Resting {
-                    before: Some(Some(_)),
+                    before: Some(_),
                     ..
                 }
             );
@@ -1341,6 +1364,7 @@ impl Turns {
     /// a kept pane last took input the operator typed, which lays
     /// `SessionAgentPayload::keyed_at_rest`. Call it after the hook facts
     /// and the labels are laid, since the turn reads both.
+    #[allow(clippy::too_many_arguments)] // pane keys, inputs and saved turns have separate owners
     pub(crate) fn lay(
         &mut self,
         payload: &mut SessionSnapshotPayload,
@@ -1348,6 +1372,7 @@ impl Turns {
         owns: impl Fn(&str) -> bool,
         waited: impl Fn(&str) -> bool,
         keyed: impl Fn(&str) -> u64,
+        restore: impl Fn(&str, &SessionAgentPayload) -> Option<TurnCheckpoint>,
         now_unix_ms: u64,
     ) {
         let mut listed = HashSet::new();
@@ -1365,9 +1390,26 @@ impl Turns {
             {
                 self.panes.remove(&pane);
             }
+            // Some engines name the session after the first pane pass.
+            // Pick up its saved turn when that identity first becomes known.
+            let saved = if self
+                .panes
+                .get(&pane)
+                .is_none_or(|kept| kept.who.lineage.is_none() && who.lineage.is_some())
+            {
+                restore(&pane, agent)
+            } else {
+                None
+            };
+            if saved.is_some() {
+                self.panes.remove(&pane);
+            }
             if let Some(kept) = self.panes.get_mut(&pane) {
                 forget_end_read_before(agent, kept.began);
-                kept.who = Who::of(agent);
+                let mut who = Who::of(agent);
+                who.session = who.session.or_else(|| kept.who.session.take());
+                who.lineage = who.lineage.or_else(|| kept.who.lineage.take());
+                kept.who = who;
             }
             agent.keyed_at_rest = self.panes.get(&pane).is_some_and(
                 |kept| matches!(kept.kept, Kept::Resting { since, .. } if keyed(&pane) >= since),
@@ -1375,17 +1417,28 @@ impl Turns {
             let mut turn = make(agent, Kept::Unseen);
             let mut first = false;
             let kept = self.panes.entry(pane.clone()).or_insert_with(|| {
-                first = true;
-                let kept = Kept::first(Moment::of(turn.shown.phase), now_unix_ms);
+                first = saved.is_none();
+                let kept = match saved {
+                    Some(saved) => match saved.rested_at {
+                        Some(since) => Kept::Resting {
+                            before: Some(saved.started_at),
+                            since,
+                        },
+                        None => Kept::Unseen,
+                    },
+                    None => Kept::first(Moment::of(turn.shown.phase), now_unix_ms),
+                };
                 Pane {
                     who,
                     kept,
-                    began: (kept == Kept::Unseen)
+                    began: (first && kept == Kept::Unseen)
                         .then_some(agent.state_change_seq)
                         .flatten(),
                     screen: None,
                     typed: false,
-                    number: now_unix_ms,
+                    number: saved.map_or(now_unix_ms, |saved| saved.number),
+                    word_since: saved.and_then(|saved| saved.started_at),
+                    restored_wait: saved.is_some_and(|saved| saved.waiting),
                     took_input_at: None,
                     known: turn.shown.phase,
                 }
@@ -1396,16 +1449,32 @@ impl Turns {
                     typed: kept.typed,
                     request_at: session_request_at(agent),
                 };
-                let (next, began) = kept.kept.step(
-                    Moment::of(turn.shown.phase),
-                    now_unix_ms,
-                    waited(&pane),
-                    asked,
-                );
+                // An unreadable pass proves no new work. In particular a
+                // pane restored at rest can first be listed as unknown.
+                let (next, began) = if turn.shown.phase == TurnPhase::Unknown {
+                    (kept.kept, false)
+                } else {
+                    kept.kept.step(
+                        Moment::of(turn.shown.phase),
+                        now_unix_ms,
+                        kept.restored_wait || waited(&pane),
+                        asked,
+                    )
+                };
                 kept.kept = next;
+                if turn.shown.phase != TurnPhase::Unknown {
+                    kept.restored_wait = false;
+                }
                 if began {
                     kept.began = agent.state_change_seq;
                     kept.number = next_number(kept.number, now_unix_ms);
+                    kept.word_since = match next {
+                        Kept::Seen { at, .. } => Some(at),
+                        Kept::Resting {
+                            before: Some(at), ..
+                        } => at,
+                        _ => None,
+                    };
                     kept.took_input_at = Some(now_unix_ms);
                 }
                 // The agent set to work after an answer, a wait or a rest:
@@ -1423,6 +1492,11 @@ impl Turns {
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
             turn.shown.rested_start_unix_ms =
                 rested_start(agent, kept.kept, turn.shown.phase, kept.began);
+            if kept.word_since.is_none() {
+                kept.word_since = turn_start(agent, kept.kept)
+                    .or(turn.shown.rested_start_unix_ms)
+                    .or_else(|| (turn.shown.phase == TurnPhase::Working).then_some(now_unix_ms));
+            }
             turn.shown.number = kept.number;
             turn.took_input_at_unix_ms = kept.took_input_at;
             turn.rested_at_unix_ms = match kept.kept {
@@ -1431,7 +1505,7 @@ impl Turns {
             };
             // The first pass that does not read the agent at rest after the
             // typing is the turn the words began.
-            if turn.shown.phase != TurnPhase::Resting {
+            if matches!(turn.shown.phase, TurnPhase::Working | TurnPhase::Asking) {
                 kept.typed = false;
             }
             agent.turn = Some(turn);
@@ -1439,6 +1513,19 @@ impl Turns {
         }
         self.panes
             .retain(|pane, _| !owns(pane) || listed.contains(pane));
+    }
+
+    pub(crate) fn checkpoint(&self, row: &SidebarAgentSnapshot) -> Option<TurnCheckpoint> {
+        let pane = self.panes.get(&row.pane_id)?;
+        (pane.number == row.turn.number).then_some(TurnCheckpoint {
+            number: pane.number,
+            started_at: pane.word_since,
+            rested_at: match pane.kept {
+                Kept::Resting { since, .. } => Some(since),
+                _ => None,
+            },
+            waiting: pane.restored_wait || row.turn.phase == TurnPhase::Waiting,
+        })
     }
 
     /// The engine that read the panes `owns` speaks for ended with its
@@ -1561,7 +1648,15 @@ mod tests {
         mut payload: SessionSnapshotPayload,
         now: u64,
     ) -> AgentTurnSnapshot {
-        starts.lay(&mut payload, str::to_owned, |_| true, |_| false, |_| 0, now);
+        starts.lay(
+            &mut payload,
+            str::to_owned,
+            |_| true,
+            |_| false,
+            |_| 0,
+            |_, _| None,
+            now,
+        );
         payload.agents[0].turn.take().expect("a laid turn").shown
     }
 
@@ -1580,6 +1675,7 @@ mod tests {
             |_| true,
             |_| waited,
             |_| 0,
+            |_, _| None,
             now,
         );
         payload.agents[0].turn.take().expect("a laid turn")
@@ -1788,6 +1884,7 @@ mod tests {
             |_| true,
             |_| waited,
             |_| 0,
+            |_, _| None,
             now,
         );
         payload.agents[0].turn.take().expect("a laid turn").shown
@@ -2010,6 +2107,7 @@ mod tests {
             |_| true,
             |_| false,
             |_| 0,
+            |_, _| None,
             2_000,
         );
         let mut row = crate::sidebar::project_agents(rested).agents.remove(0);
@@ -2047,6 +2145,7 @@ mod tests {
             |_| true,
             |_| false,
             |_| 0,
+            |_, _| None,
             1_000,
         );
         let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
@@ -2356,10 +2455,19 @@ mod tests {
             |pane| pane != PANE,
             |_| false,
             |_| 0,
+            |_, _| None,
             2_000,
         );
         assert!(starts.panes.contains_key(PANE));
-        starts.lay(&mut other, str::to_owned, |_| true, |_| false, |_| 0, 3_000);
+        starts.lay(
+            &mut other,
+            str::to_owned,
+            |_| true,
+            |_| false,
+            |_| 0,
+            |_, _| None,
+            3_000,
+        );
         assert!(starts.panes.is_empty());
     }
 }

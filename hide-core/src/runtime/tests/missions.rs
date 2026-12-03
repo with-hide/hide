@@ -736,6 +736,7 @@ impl Resumed {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         };
         self.submit(
             by,
@@ -936,6 +937,7 @@ fn a_new_conversation_in_the_conductors_pane_takes_its_mission_over() {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         };
         client
             .submit(
@@ -4953,6 +4955,7 @@ fn with_worker_and_reviewer(runtime: &mut Runtime) {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         });
     }
     runtime.delivery_ledger = Ok(Arc::new(ledger));
@@ -8841,6 +8844,7 @@ fn a_raise_is_on_a_row_only_while_a_row_shown_carries_it() {
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     });
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
@@ -9836,6 +9840,7 @@ fn far_agent(id: &str, pane: &str) -> (Actor, crate::coordination::AgentRecord) 
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     };
     (actor, record)
 }
@@ -13314,6 +13319,7 @@ fn a_decision_lists_the_views_named_or_opened_for_it_and_nothing_else() {
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     };
     let worker = Actor {
         pane_id: "worker".into(),
@@ -13499,6 +13505,7 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     };
     let worker = Actor {
         pane_id: "worker".into(),
@@ -16963,6 +16970,7 @@ fn a_closed_missions_map_draws_after_its_ended_workers_registration_was_dropped(
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     });
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     // Until the book is read, even a registration with no mission spawn
@@ -20034,6 +20042,7 @@ fn what_a_registered_conductor_saw_outlives_a_restart_of_the_core() {
         successor: None,
         end: None,
         said_at: None,
+        child_turn: None,
     };
     let (_worker, client) =
         Worker::spawn(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
@@ -20425,6 +20434,7 @@ fn a_blocked_childs_cell_the_parent_read_is_not_handed_again_after_a_restart() {
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         };
         let registered = client
             .submit(
@@ -21247,6 +21257,7 @@ fn a_checkers_record_ends_its_parents_watch_and_sleeps_it_until_the_next_round()
             successor: None,
             end: None,
             said_at: None,
+            child_turn: None,
         });
     }
     ledger.next_id = 4;
