@@ -216,7 +216,7 @@ class PhoneReleaseCli(unittest.TestCase):
                       const [root, api] = process.argv.slice(1);
                       const dist = join(root, 'dist');
                       await mkdir(join(dist, 'p/2/assets'), { recursive: true });
-                      const page = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://relay.withhide.dev">`;
+                      const page = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://relay.withhide.dev wss://*.ts.net:47443">`;
                       for (const path of ['index.html', 'p/2/index.html']) await writeFile(join(dist, path), page);
                       await writeFile(join(dist, 'protocols.json'), '[2]');
                       await writeFile(join(dist, 'p/2/assets/fixture.js'), 'prebuilt bytes');

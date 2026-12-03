@@ -7,11 +7,13 @@
       "title": "Transport, the phone app and pairing",
       "code": [
         "hided/src/mobile/relay.rs",
+        "hided/src/mobile/direct.rs",
         "hided/src/mobile/tailscale.rs",
         "hided/src/mobile/phones.rs",
         "hide-relay-protocol/",
         "web/src/mobile/loader.tsx",
-        "web/src/mobile/hosts.ts"
+        "web/src/mobile/hosts.ts",
+        "web/src/mobile/relaySocket.ts"
       ],
       "sections": [
         "Decision"

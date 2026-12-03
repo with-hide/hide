@@ -7,8 +7,8 @@ import path from "node:path";
 import { expect, test, type BrowserContext, type Locator } from "@playwright/test";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { FakeTailscale } from "./fake-tailscale";
-import { pairDirectPhone } from "./phone-direct-pair";
+import { startLoopbackRelay } from "./loopback-relay";
+import { pairPhone } from "./phone-pair";
 import { enterWorkspace, screenshot } from "./wire";
 import { withControl } from "./daemon-actions";
 import type { HideAnswer } from "./agent-pane";
@@ -28,13 +28,11 @@ test.describe.configure({ timeout: 120_000 }); // wait-ok: two registered stand-
 test("a planned review stays quiet until arrival and the phone's answer passes the desktop gate", async ({ page, browser }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   let phoneContext: BrowserContext | null = null;
   try {
-    daemon = await startHided(fixture, "mission-gate", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mission-gate", undefined, relay.env);
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     const conductor = fixture.runAs(fixture.panes[0]);
@@ -53,7 +51,7 @@ test("a planned review stays quiet until arrival and the phone's answer passes t
     await expect(map.locator('[data-node-gate="ahead"]')).toHaveText("계획과 결과 화면");
     await expect(map.locator("[data-node-gate-tag]")).toHaveCount(0);
     await screenshot(page, "mission-gate-plan-desktop");
-    const paired = await pairDirectPhone(browser, daemon);
+    const paired = await pairPhone(browser, daemon, relay);
     phoneContext = paired.context;
     const phone = paired.phone;
     await phone.locator('[data-phone-tab="missions"]').tap();
@@ -91,7 +89,7 @@ test("a planned review stays quiet until arrival and the phone's answer passes t
     await phoneContext?.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
@@ -113,13 +111,11 @@ async function expectPins(map: Locator, pins: Record<string, [string, number]>) 
 test("a gate's pin stands after the step the plan names and stays there when the worker puts its own plan up, on the desktop and the phone", async ({ page, browser }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   let phoneContext: BrowserContext | null = null;
   try {
-    daemon = await startHided(fixture, "mission-gate-pin", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mission-gate-pin", undefined, relay.env);
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     const conductor = fixture.runAs(fixture.panes[0]);
@@ -139,7 +135,7 @@ test("a gate's pin stands after the step the plan names and stays there when the
     await expectPins(map, planned);
     await expect(map.locator('[data-mission-node="screen"]')).toHaveAttribute("aria-label", /2단계 뒤 확인|Check after step 2/);
     await screenshot(page, "mission-gate-pin-plan-desktop");
-    const paired = await pairDirectPhone(browser, daemon);
+    const paired = await pairPhone(browser, daemon, relay);
     phoneContext = paired.context;
     const phone = paired.phone;
     await phone.locator('[data-phone-tab="missions"]').tap();
@@ -186,6 +182,6 @@ test("a gate's pin stands after the step the plan names and stays there when the
     await phoneContext?.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });

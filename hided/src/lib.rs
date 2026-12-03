@@ -633,10 +633,13 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         home: env.home.clone(),
         port,
         relay_url: env.relay_url.clone(),
-        cli: mobile::tailscale::CliSource {
-            pinned: env.tailscale_bin.clone(),
-            search_path: env.search_path.clone(),
-        },
+        direct_check_loopback: env.direct_check_loopback,
+        cli: mobile::tailscale::CliSource::new(
+            env.tailscale_bin.clone(),
+            env.account_state_folder,
+            &env.home,
+            env.search_path.clone(),
+        ),
         host_name: host_name(),
         core: Arc::clone(&core),
         input_gate: core.input_gate()?,

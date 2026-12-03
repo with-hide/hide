@@ -1540,13 +1540,13 @@ impl Core {
         lock_recover(&self.runtime).prepare_memory(device, caller, expected, command)
     }
 
-    /// The operator acted from `surface` somewhere the core does not see
-    /// (a phone's action): its first action of a UTC day counts once.
-    pub fn note_operator_active(&self, surface: crate::product_analytics::ActiveSurface) {
+    /// The operator acted from a phone, somewhere the core does not see,
+    /// over `road`: its first action of a UTC day counts once.
+    pub fn note_phone_active(&self, road: crate::product_analytics::PhoneRoad) {
         if !check_owner_thread(self, "product_analytics.active") {
             return;
         }
-        lock_recover(&self.runtime).note_operator_active(surface);
+        lock_recover(&self.runtime).note_phone_active(road);
     }
 
     /// The operator used a main feature somewhere the core does not see (a

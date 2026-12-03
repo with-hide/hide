@@ -85,7 +85,7 @@ The gaps that matter on a first day:
 
 - Signing is not supported. The packages are unsigned.
 - An update of the deb is checked in CI; an rpm update is unverified.
-- Connecting your phone directly through Tailscale is not supported on Linux; use the relay instead.
+- A phone reaches a Linux computer over Tailscale only after `sudo tailscale set --operator=$USER` once; without it the relay carries the phone, as everywhere.
 - The Needs You count on the app icon is unverified: it shows only on a desktop that draws launcher counts.
 
 Next: [First 10 minutes](/docs/start/first-10-minutes/).

@@ -20,8 +20,8 @@ export function askSubjectText(t: TFunction<"translation">, subject: AskSubject)
     case "mission_attention":
       return `${subject.node} · ${attentionReasonText(subject.reason, null, t, subject.unmet)}`;
     case "input_unconfirmed": {
-      // Not received only when the composer was read still holding it; else not confirmed.
-      const what = t(`agents.input.${subject.input}${subject.held ? "Held" : ""}`);
+      // Not received only when the composer was read still holding it; else Hide cannot tell whether it went in, in the words a stuck mission worker's cause says it (B4).
+      const what = subject.held ? t(`agents.input.${subject.input}Held`) : t("mission.turn.cause.input_unconfirmed");
       return subject.spent ? t("agents.input.spent", { what }) : what;
     }
     case "human_turn":

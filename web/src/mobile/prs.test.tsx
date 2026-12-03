@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import { HEAD, card, keyOf, pr, project, standing } from "./prFixture";
 import type { PhonePr, PhonePrFeedback, ServerFrame } from "./protocol";
+import { pairOn, pairingPage } from "./pairingPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -48,6 +49,7 @@ async function connect(items: PhonePr[], feedback: PhonePrFeedback | null = null
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
+  pairingPage();
   vi.resetModules();
   const { App } = await import("./App");
   const connection = await import("./connection");
@@ -55,8 +57,7 @@ async function connect(items: PhonePr[], feedback: PhonePrFeedback | null = null
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  store.patch({ screen: "pair", pair: { v: 1, endpoint: "https://mac.example.ts.net", code: "code" } });
-  connection.pairNow();
+  await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
   const socket = FakeSocket.instances[0]!;

@@ -422,15 +422,11 @@ pub fn mode_allows(mode: PushMode, computer_in_use: bool) -> bool {
 /// The first reason an operator notice cannot reach a phone, before sending.
 pub fn notice_route(
     mode: PushMode,
-    mobile_on: bool,
     computer_in_use: bool,
     subscriptions: usize,
 ) -> Result<(), &'static str> {
     if !mode_allows(mode, computer_in_use) {
         return Err("computer_in_use");
-    }
-    if !mobile_on {
-        return Err("mobile_off");
     }
     if subscriptions == 0 {
         return Err("no_subscription");
@@ -2614,22 +2610,11 @@ pub(super) mod tests {
     #[test]
     fn a_notice_goes_to_a_phone_only_when_every_condition_holds() {
         let route = notice_route;
-        assert_eq!(route(PushMode::Always, true, true, 1), Ok(()));
-        assert_eq!(route(PushMode::AppClosed, true, false, 1), Ok(()));
-        assert_eq!(
-            route(PushMode::AppClosed, true, true, 1),
-            Err("computer_in_use")
-        );
-        assert_eq!(route(PushMode::Always, false, false, 1), Err("mobile_off"));
-        assert_eq!(
-            route(PushMode::Always, true, false, 0),
-            Err("no_subscription")
-        );
+        assert_eq!(route(PushMode::Always, true, 1), Ok(()));
+        assert_eq!(route(PushMode::AppClosed, false, 1), Ok(()));
+        assert_eq!(route(PushMode::AppClosed, true, 1), Err("computer_in_use"));
+        assert_eq!(route(PushMode::Always, false, 0), Err("no_subscription"));
         // Several causes at once report the first in the documented order.
-        assert_eq!(
-            route(PushMode::AppClosed, false, true, 0),
-            Err("computer_in_use")
-        );
-        assert_eq!(route(PushMode::Always, false, false, 0), Err("mobile_off"));
+        assert_eq!(route(PushMode::AppClosed, true, 0), Err("computer_in_use"));
     }
 }

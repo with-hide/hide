@@ -3,12 +3,12 @@
 import { spawn } from "node:child_process";
 import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { fixtureExecutable } from "./platform-fixture.ts";
 import { ownUntilWorkerExit } from "./worker-owned.ts";
+import { servePhoneDist } from "./loopback-relay.ts";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import type { LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, ServerFrame } from "../src/mobile/protocol";
 
@@ -126,17 +126,7 @@ export async function startPhoneRelay(port = 0) {
     conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null },
     nodes: [{ key: "a", title: "Bump the version", kind: "change", depends_on: [], status: "done", blocked: null, delivery: "pr", pr: 7, pr_state: "merged", base_pr: null, stage: null, attention: null, landing: null, agent_runtime: "ended", worker_agent: "claude", agent: null, escalation: null }],
   }] });
-  const server = createServer((request, response) => {
-    void (async () => {
-      const pathname = new URL(request.url!, "http://localhost").pathname;
-      const file = path.resolve(repo, "web/phone-dist", "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname));
-      if (!file.startsWith(path.join(repo, "web/phone-dist") + path.sep)) { response.writeHead(403).end(); return; }
-      const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json", ".css": "text/css", ".png": "image/png", ".woff2": "font/woff2" };
-      response.setHeader("Content-Type", types[path.extname(file)] ?? "application/octet-stream");
-      response.setHeader("Cache-Control", "no-store");
-      response.end(await readFile(file));
-    })().catch(() => { response.writeHead(404).end(); });
-  });
+  const server = createServer(servePhoneDist);
   const relay = new WebSocketServer({ server, maxPayload: 65_536 });
   const send = async (id: number, frame: ServerFrame) => {
     const response = await peer.call({ op: "send", connection: id, text: JSON.stringify(frame) });

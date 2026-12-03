@@ -21,13 +21,9 @@ export default defineConfig({
   // The dev server's prebundle would hand the addon to esbuild past the
   // plugin above; the addon is one self-contained module, so it needs none.
   optimizeDeps: { exclude: ["@xterm/addon-webgl"] },
-  build: {
-    rollupOptions: {
-      // The desktop shell and the phone app (PRD mobile-companion D-16): hided
-      // serves `mobile.html` at `/m/` and both share `/assets`.
-      input: { main: "index.html", mobile: "mobile.html" },
-    },
-  },
+  // The desktop shell alone: the phone app is its own build (`phone.config.ts`),
+  // which reads `public/m/` as its sources, so nothing of it lands in `dist/`.
+  publicDir: false,
   server: {
     host: "127.0.0.1",
     port: 5173,

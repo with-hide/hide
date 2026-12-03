@@ -6,6 +6,8 @@ import { cn } from "../lib/utils";
 
 // One colour per node state (PRD mission-plan-visibility D-11, B35): a chip's
 // cell and the sidebar's mission chip read the `--mission-*` tokens here. The
+// decision colour is only for what the operator does; a node raised to the
+// Conductor is the Conductor's work and draws in the quiet grey. The
 // mission page's head draws its cells as its cards (`HEAD_FILL`, PRD
 // mission-map-git-criteria B26): finished work green, in main or not, so it
 // reads apart from what waits or works at a glance.
@@ -17,17 +19,19 @@ export const TONE_FILL: Record<CellTone, string> = {
   working: "bg-mission-working",
   stopped: "bg-mission-stopped",
   hold: "bg-mission-hold",
+  conductor: "bg-mission-waiting",
   waiting: "bg-muted",
   cancelled: "bg-mission-cancelled",
 };
 
-/** A mission page head cell, as its card looks, and a node someone has to look at in the decision colour (PRD mission-node-simple B5): an outside node waits as an empty cell. */
+/** A mission page head cell, as its card looks: a node raised to the operator in the decision colour (PRD mission-node-simple B5), one raised to the Conductor in grey, and an outside node waits as an empty cell. */
 export const HEAD_FILL: Record<HeadCell, string> = {
   waiting: "bg-muted",
   external: "bg-muted",
   working: "bg-mission-working",
   stopped: "bg-mission-stopped",
   attention: "bg-mission-hold",
+  conductor: "bg-mission-waiting",
   done: "bg-mission-done",
   cancelled: "bg-mission-cancelled",
 };
@@ -47,6 +51,7 @@ export const TONE_TEXT: Record<CellTone, string> = {
   working: "text-mission-working",
   stopped: "text-mission-stopped",
   hold: "text-mission-hold",
+  conductor: "text-mission-waiting",
   waiting: "text-muted-foreground",
   cancelled: "text-mission-cancelled",
 };

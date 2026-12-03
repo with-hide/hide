@@ -1,6 +1,7 @@
 // The production phone site is assembled in main CI, never by the host's builder.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, lstat, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -120,11 +121,20 @@ export function framePolicy(html) {
   if (/'self'/.test(policy)) throw new Error("Phone look frame must not reach the app's own origin.");
   return policy;
 }
-export function contentPolicy(html) {
+// The port of the direct door on a computer's tailnet name, named once in the phone build's version file.
+const DIRECT_PORT = Number(readFileSync(new URL('../web/src/mobile/phoneVersion.ts', import.meta.url), 'utf8')
+  .match(/^export const DIRECT_PORT = ([1-9][0-9]*);$/m)?.[1]);
+if (!Number.isSafeInteger(DIRECT_PORT) || DIRECT_PORT > 65535) throw new Error('web/src/mobile/phoneVersion.ts must name DIRECT_PORT');
+// A page reaches its own origin and the production relay; the current bundle also reaches the direct door on a
+// tailnet name (mission-127). A retained older bundle keeps the policy it was built with.
+const RELAY_CONNECT = "'self' wss://relay.withhide.dev";
+export const DIRECT_CONNECT = `${RELAY_CONNECT} wss://*.ts.net:${DIRECT_PORT}`;
+export function contentPolicy(html, { current = false } = {}) {
   const policy = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/)?.[1];
   const directives = new Map(policy?.split(';').map(d => { const [key, ...values] = d.trim().split(/\s+/); return [key, values.join(' ')]; }));
+  const connect = directives.get('connect-src');
   if (directives.get('script-src') !== "'self' 'wasm-unsafe-eval'" ||
-      directives.get('connect-src') !== "'self' wss://relay.withhide.dev" ||
+      !(connect === DIRECT_CONNECT || (!current && connect === RELAY_CONNECT)) ||
       directives.get('default-src') !== "'none'") throw new Error('Phone build must block external scripts and use the production relay.');
   return policy;
 }
@@ -167,8 +177,8 @@ export async function preparePhone({ source, dist, stage, secrets, fetcher = fet
   const protocols = JSON.parse(await readFile(resolve(dist, 'protocols.json'), 'utf8'));
   if (!Array.isArray(protocols) || protocols.length !== 1 || !Number.isSafeInteger(protocols[0]) || protocols[0] < 1) throw new Error('Build must contain exactly its phone protocol');
   const protocol = protocols[0];
-  const policy = contentPolicy(await readFile(resolve(dist, 'index.html'), 'utf8'));
-  if (contentPolicy(await readFile(resolve(dist, `p/${protocol}/index.html`), 'utf8')) !== policy) throw new Error('Phone pages disagree on CSP');
+  const policy = contentPolicy(await readFile(resolve(dist, 'index.html'), 'utf8'), { current: true });
+  if (contentPolicy(await readFile(resolve(dist, `p/${protocol}/index.html`), 'utf8'), { current: true }) !== policy) throw new Error('Phone pages disagree on CSP');
   for (const path of Object.keys(ASSOCIATIONS)) association(path, await readFile(resolve(dist, path), 'utf8'));
   let size = Object.values(files).reduce((sum, entry) => sum + entry.size, 0);
   for (const path of await localFiles(dist)) {

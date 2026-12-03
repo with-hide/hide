@@ -1,11 +1,14 @@
 // The phone's missions tab (PRD mobile-companion-ui B28, B31, B32, B45, D-14):
 // every mission this Mac holds in the Mission tool's own four groups, each
-// row with its state, title, one line, a cell per step with `n/m`, the time
-// it has run and, away from the Mac, its device. What waits on the operator,
+// row drawn as the desktop's (list-tidy option 가, operator decision
+// 2026-12-04): the sidebar's status mark, the title, one line, a cell per step
+// with `n/m`, the time it has run and, away from the Mac, its device; the
+// group's head says the state, so no row draws a pill. What waits on the operator,
 // the groups and the line are `missionList.ts`'s rules; this draws them.
 
-import { ChevronRightIcon } from "lucide-react";
-import { PILL_TONE, ProgressCells, STATE_PILL_TONE } from "../components/mission-tone";
+import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import { ProgressCells } from "../components/mission-tone";
+import { StatusMark } from "../components/status-mark";
 import { useElapsed } from "../components/elapsed";
 import { GateAheadCount } from "../components/mission-gate";
 import { RowButton } from "../components/ui/row-button";
@@ -13,7 +16,7 @@ import { Button } from "../components/ui/button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
-import { CLOSED_SHOWN, STATE_PILL, groupMissions, missionPillKey, rowLine, rowLineText, type MissionEntry, type MissionGroup } from "../missionList";
+import { CLOSED_SHOWN, STATE_PILL, groupMissions, rowLine, rowLineText, rowMark, type MissionEntry, type MissionGroup } from "../missionList";
 import { gatesAhead, missionCells } from "../missions";
 import { cn } from "../lib/utils";
 import { ConnectionLine } from "./OfflineText";
@@ -116,20 +119,19 @@ export function OtherMissionAskRow({ mission, computer, onOpen }: { mission: Pho
 }
 
 /**
- * An open mission's row (B31): its state, title, one line of what waits, works
- * or merges, a cell per step with `n/m`, and its time; a mission whose device
+ * An open mission's row (B31): its status mark, title, one line of what waits,
+ * works or merges, in the operator's colour only in 내 차례, a cell per step with `n/m`, and its time; a mission whose device
  * does not answer keeps its last values dimmed and counts no time. It opens the
  * mission's page here unless `onOpen` says otherwise.
  */
 function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission>; computer?: string; onOpen?: () => void }) {
   const { t } = useInterfaceTranslation();
-  const { mission, group, turn } = entry;
+  const { mission, group, lead } = entry;
   const { done, total } = progress(mission);
   const elapsed = useElapsed(mission.stale ? null : (mission.started_at_unix_ms ?? mission.created_at_unix_ms));
-  const first = turn[0] ?? null;
-  const line = rowLine(mission, first);
+  const line = rowLine(mission, lead);
   const text = line ? rowLineText(line, t) : null;
-  const pill = t(missionPillKey(mission, first));
+  const mark = rowMark(entry);
   return (
     <RowButton
       aria-label={t("missionScreen.open", { title: mission.title })}
@@ -139,22 +141,13 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
       onClick={onOpen ?? (() => openMission(mission.id))}
     >
       <TwoLineRow
-        head={
-          <>
-            <span
-              className={cn("flex shrink-0 items-center rounded-sm px-sm text-caption font-semibold", first ? PILL_TONE.hold : STATE_PILL_TONE[mission.status])}
-              data-phone-mission-pill={first?.kind ?? mission.status}
-            >
-              {pill}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{mission.title}</span>
-          </>
-        }
+        lead={<StatusMark mark={mark} data-phone-mission-mark={mark ?? undefined} />}
+        head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{mission.title}</span>}
         end={elapsed}
         line={
           <span className="flex min-w-0 flex-1 flex-col gap-xs">
             {/* A question wraps in full; the other lines keep to two. */}
-            {text ? <span className={cn("break-keep text-subtle-foreground wrap-anywhere", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
+            {text ? <span className={cn("break-keep wrap-anywhere", group === "turn" ? "text-mission-hold" : "text-subtle-foreground", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
             {mission.nodes.length > 0 || mission.device_label || computer ? (
               <span className="flex min-w-0 flex-wrap items-center gap-sm text-muted-foreground">
                 {mission.nodes.length > 0 ? (
@@ -175,7 +168,7 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
   );
 }
 
-/** A finished or cancelled mission (B31, Doop 13): its state's pill, its title and the day it closed, then its cells. */
+/** A finished or cancelled mission (B31, Doop 13): its ✓ or grey ✕, as the desktop's row, its title and the day it closed, then its cells. */
 function ClosedRow({ mission }: { mission: PhoneMission }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
@@ -190,14 +183,10 @@ function ClosedRow({ mission }: { mission: PhoneMission }) {
       onClick={() => openMission(mission.id)}
     >
       <TwoLineRow
-        head={
-          <>
-            <span className={cn("flex shrink-0 items-center rounded-sm px-sm text-caption font-semibold", STATE_PILL_TONE[mission.status])} data-phone-mission-pill={mission.status}>
-              {t(STATE_PILL[mission.status])}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-title font-medium text-subtle-foreground">{mission.title}</span>
-          </>
-        }
+        lead={mission.status === "done"
+          ? <CheckIcon role="img" aria-label={t(STATE_PILL.done)} className="size-full text-mission-done" data-phone-mission-closed="done" />
+          : <XIcon role="img" aria-label={t(STATE_PILL.cancelled)} className="size-full text-muted-foreground" data-phone-mission-closed="cancelled" />}
+        head={<span className="min-w-0 flex-1 truncate text-title font-medium text-subtle-foreground">{mission.title}</span>}
         end={closed != null ? formatDateTime(language, closed, { month: "numeric", day: "numeric" }) : null}
         line={
           mission.nodes.length > 0 || mission.device_label ? (

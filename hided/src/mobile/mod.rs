@@ -1,10 +1,12 @@
 //! Mobile: this daemon on the operator's phone (PRD mobile-companion).
 //!
-//! The daemon keeps listening on loopback only; the transport module
-//! (`tailscale.rs`) publishes that port inside the operator's tailnet while
-//! 폰에서 Hide 열기 (Settings › Devices) is on. A phone pairs with a five-minute code from the QR,
-//! holds a credential of its own, and talks only over `/ws` (`phone.rs`): it
-//! sees the agent list (`projection.rs`), reads and answers one pane
+//! The daemon keeps listening on loopback only. A phone pairs with a
+//! five-minute code from the relay's QR, holds a credential of its own, and
+//! talks only inside an end-to-end Noise session that reaches this daemon by
+//! one of two roads: Hide's relay (`relay.rs`), or the direct door on the
+//! operator's tailnet (`direct.rs`) when the two share one. Both run only
+//! while a phone is paired or the QR window wants a code. In the session
+//! (`phone.rs`) a phone sees the agent list (`projection.rs`), reads and answers one pane
 //! (`pane.rs`), reads its agent's conversation (`conversation.rs`), and
 //! receives Web Push (`push.rs`). The core knows nothing of
 //! phones; this module reads its snapshot like any other client.
@@ -21,6 +23,7 @@ mod bots;
 pub mod calls;
 pub mod command;
 pub mod conversation;
+pub mod direct;
 pub mod html_look;
 pub mod looks;
 pub mod page_shot;
@@ -39,7 +42,7 @@ pub mod uploads;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -54,10 +57,10 @@ use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
 use projection::{AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection};
 use store::{
-    ApnsRegistration, FcmRegistration, Method, MobileSettings, Notifications, PhoneOrigin,
-    PhoneRecord, PushMode, PushSubscription, ServeRecord,
+    ApnsRegistration, FcmRegistration, MobileSettings, Notifications, PhoneRecord, PushMode,
+    PushSubscription,
 };
-use tailscale::{Checklist, CliSource, CommandFailure, Ownership, StepState};
+use tailscale::CliSource;
 
 fn projection_failed(stage: &str, message: &str) {
     hide_core::diagnostic!(
@@ -85,13 +88,13 @@ fn automation_asks(rest: &Value) -> (Vec<String>, Vec<String>) {
     (ids("automation_asks"), ids("automation_looks"))
 }
 
-/// How often the checklist is read again while Settings › Devices is open.
+/// How often the resident loop wakes for its owed notices.
 const OBSERVE_INTERVAL: Duration = Duration::from_secs(3);
 /// How often the seven-day sweep runs.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
-/// How often Mobile is reconciled with no one watching Settings › Devices:
-/// while on, to expose once Tailscale is ready and to notice what changed
-/// under an exposed entry (a Funnel); while off, to finish a failed removal.
+/// How often the direct door is reconciled: while it is wanted, to open it
+/// once Tailscale is ready and to notice what changed under it; otherwise to
+/// finish a removal that failed.
 const BACKGROUND_INTERVAL: Duration = Duration::from_secs(60);
 /// How many input request ids per phone are remembered to refuse a repeat.
 const REMEMBERED_INPUTS: usize = 64;
@@ -105,26 +108,40 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Where the Mac stands with the phone.
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum Exposure {
-    Off,
-    Checking,
+/// The road a phone's session came by: Hide's relay, or the direct door on
+/// the tailnet both machines share (`direct.rs`). The session is the same
+/// Noise session on both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Road {
     Relay,
-    /// A checklist step fails; the checklist says which.
-    Blocked,
-    /// Someone else serves port 443; hide leaves it alone.
-    Foreign {
-        target: String,
-    },
-    /// A serve command failed.
-    Failed {
-        step: &'static str,
-        message: String,
-    },
-    Exposed {
-        dns_name: String,
-    },
+    Direct,
+}
+
+impl Road {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Relay => "relay",
+            Self::Direct => "direct",
+        }
+    }
+
+    /// The live connection id a session of this road takes: the carrier's
+    /// number, with a bit of the road's own, so the two roads' ids never meet
+    /// each other or the loopback server's counter.
+    pub(super) fn connection_id(self, connection: u32) -> u64 {
+        u64::from(connection)
+            | match self {
+                Self::Relay => 1 << 63,
+                Self::Direct => 1 << 62,
+            }
+    }
+
+    fn analytics(self) -> hide_core::product_analytics::PhoneRoad {
+        match self {
+            Self::Relay => hide_core::product_analytics::PhoneRoad::Relay,
+            Self::Direct => hide_core::product_analytics::PhoneRoad::Direct,
+        }
+    }
 }
 
 /// Where a phone's notices go: its Web Push subscription, or the relay for an
@@ -272,14 +289,26 @@ fn held_expired(at: std::time::Instant, now: std::time::Instant) -> bool {
 struct Inner {
     settings: MobileSettings,
     phones: Phones,
-    exposure: Exposure,
-    checklist: Option<Checklist>,
+    /// Until when the QR window (or `hide phone pair`) wants a code: the
+    /// relay comes up for it with no phone paired, and a code is made once it
+    /// connects. It ends with the code's life, so an asker that left without
+    /// saying so keeps nothing running.
+    pairing: Option<u64>,
+    /// The tailnet name the phones' `hello` names as the direct door, once
+    /// this daemon's own check through it answered (`direct.rs`).
+    direct: Option<String>,
+    /// The name and daemon port whose door this daemon last opened itself.
+    door_checked: Option<(String, u16)>,
+    /// The last reason the door gave for not opening, recorded once
+    /// (`Mobile::say`), and how many passes in a row it has not opened,
+    /// which slow the background clock (`direct::door_interval`).
+    door_said: Option<Value>,
+    door_failures: u32,
     relay_state: relay::State,
     relay_keys: Option<Arc<relay::Keys>>,
     /// The running relay socket's push path, while it runs; the only way an
     /// iOS app phone's notice reaches Apple (`docs/RELAY_PROTOCOL.md`).
     relay_link: Option<relay::Link>,
-    relay_cleanup_failure: Option<String>,
     /// Renderer connections with Settings › Devices open.
     observers: HashSet<u64>,
     /// Closes owned by each phone until transport preparation succeeds (PRD D-21).
@@ -291,9 +320,6 @@ struct Inner {
     phone_notices: push::PhoneNotices,
     /// Input request ids each phone sent, and how each ended (PRD B27).
     inputs: HashMap<String, VecDeque<(String, InputState)>>,
-    /// An exposed Mobile's last pass could not read Tailscale; one such miss
-    /// keeps the exposure, the next one in a row drops it.
-    missed_check: bool,
     /// Whether a pass is owed for a change no pass has read yet.
     reconcile_owed: PassOwed,
     /// The last code a phone paired with, by its `command::code_id`, and
@@ -324,9 +350,13 @@ impl PassOwed {
     }
 
     /// Whether a pass that reads the settings now should run, and the debt it
-    /// settles by running. A forced pass (the observation clock, Settings
-    /// opening) runs whatever is owed, because it asks Tailscale again rather
-    /// than act on a change of ours.
+    /// settles by running. A forced pass (the background clock) runs whatever
+    /// is owed, because it asks Tailscale again rather than act on a change
+    /// of ours.
+    fn owed(&self) -> bool {
+        self.0
+    }
+
     fn take(&mut self, forced: bool) -> bool {
         let run = forced || self.0;
         if run {
@@ -337,11 +367,23 @@ impl PassOwed {
 }
 
 impl Inner {
-    fn relay_desired(&self, network: bool) -> bool {
-        self.settings.enabled
-            && self.settings.method() == Method::Relay
-            && self.settings.serve.is_none()
-            && network
+    /// The QR window closed: its code goes, and with it the roads' reason to
+    /// run for a pairing. True when a pairing was wanted.
+    fn end_pairing(&mut self) -> bool {
+        self.phones.clear_code();
+        self.pairing.take().is_some()
+    }
+
+    /// Whether the phones' roads are needed: a phone that can connect is
+    /// paired, or the QR window wants a code. With neither, nothing runs
+    /// (mission-127).
+    fn needed(&self) -> bool {
+        self.pairing.is_some() || !self.phones.none_current()
+    }
+
+    /// Whether the roads run: they are needed and this host reaches out.
+    fn wanted(&self, network: bool) -> bool {
+        network && self.needed()
     }
 }
 
@@ -369,6 +411,8 @@ pub enum Reservation {
 /// A phone on a live connection.
 struct LivePhone {
     phone_id: String,
+    /// The road its session came by, which Settings › Devices shows.
+    road: Road,
     viewing: Option<AgentKey>,
     close: Arc<Notify>,
     /// When it registered, so a phone's newest connection wins.
@@ -441,6 +485,9 @@ pub struct Config {
     pub home: PathBuf,
     pub port: u16,
     pub relay_url: String,
+    /// Checks the direct door on loopback, for a test or a development run
+    /// whose tailnet name does not resolve (`HIDE_DIRECT_CHECK_LOOPBACK`).
+    pub direct_check_loopback: bool,
     pub cli: CliSource,
     pub host_name: Option<String>,
     pub core: Arc<CoreHandle>,
@@ -471,12 +518,13 @@ pub struct Config {
 pub struct Mobile {
     config: Config,
     inner: Mutex<Inner>,
-    /// One reconcile at a time, so a double toggle or two startup passes
-    /// converge on one serve entry (`Inner::reconcile_owed` keeps the second
-    /// from running at all when the first has read the settings it was asked
+    /// One pass of the direct door at a time, so two changes or two startup
+    /// passes converge on one serve entry (`Inner::reconcile_owed` keeps the
+    /// second from running at all when the first has read what it was asked
     /// about).
     reconcile_lock: tokio::sync::Mutex<()>,
-    origin: RwLock<Option<String>>,
+    /// The direct door's sockets and their numbers (`direct.rs`).
+    door: direct::Door,
     frame: watch::Sender<Arc<Value>>,
     projection: watch::Sender<Arc<Projection>>,
     /// The missions a phone lists, built from the same inputs as `projection`.
@@ -511,17 +559,6 @@ pub struct Mobile {
     resident_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-fn record_transport_failure(failure: &CommandFailure, step: &str) {
-    hide_core::diagnostic!(json!({
-        "component": "mobile_transport",
-        "kind": "serve.failed",
-        "step": step,
-        "command": failure.command,
-        "exit_code": failure.exit_code,
-        "stderr": failure.stderr.chars().take(2000).collect::<String>(),
-    }));
-}
-
 /// What a reply the write refused tells the core of the terminal's input, for
 /// the strip above every conversation box (`docs/delivery.md`, Words left in
 /// the terminal's input): the words it held, an empty string where
@@ -543,10 +580,6 @@ impl Mobile {
 
     pub fn start(config: Config) -> Arc<Self> {
         let mut settings: MobileSettings = store::read(&store::settings_path(&config.state_dir));
-        settings.method = Some(settings.method());
-        if settings.last_tailnet.is_none() {
-            settings.last_tailnet = settings.serve.as_ref().map(|serve| serve.dns_name.clone());
-        }
         let vapid = match settings
             .vapid_pkcs8
             .as_deref()
@@ -568,18 +601,24 @@ impl Mobile {
                 }
             },
         };
-        let mut phones = Phones::load(
-            store::phones_path(&config.state_dir),
-            settings.last_tailnet.as_deref(),
-        );
-        if settings.method() == Method::Relay {
-            phones.set_scope(Some(PhoneOrigin::Relay));
+        let mut phones = Phones::load(store::phones_path(&config.state_dir));
+        // The switch is gone (mission-127): phones an operator had switched
+        // off would otherwise connect again with nothing asked. They end
+        // here, before anything can let them in, and the settings are written
+        // after them, so a crash in between ends them again on the next start.
+        if settings.enabled == Some(false) {
+            let ids: Vec<String> = phones.all().map(|phone| phone.id.clone()).collect();
+            for id in ids {
+                if let Some(phone) = phones.revoke(&id) {
+                    hide_core::diagnostic!(json!({
+                        "component": "mobile_phone", "kind": "phone.revoked", "phone_id": phone.id,
+                        "reason": "phones_were_off", "had_subscription": phone.reachable(),
+                    }));
+                }
+            }
+            settings.enabled = None;
+            store::write_logged(&store::settings_path(&config.state_dir), &settings);
         }
-        let exposure = if settings.enabled {
-            Exposure::Checking
-        } else {
-            Exposure::Off
-        };
         let push_mode = settings.push_mode;
         let starts = start::Desk::new({
             let desktop = Arc::clone(&config.desktop);
@@ -589,19 +628,20 @@ impl Mobile {
             inner: Mutex::new(Inner {
                 settings,
                 phones,
-                exposure,
-                checklist: None,
+                pairing: None,
+                direct: None,
+                door_checked: None,
+                door_said: None,
+                door_failures: 0,
                 relay_state: relay::State::Off,
                 relay_keys: None,
                 relay_link: None,
-                relay_cleanup_failure: None,
                 observers: HashSet::new(),
                 pending_clear: HashMap::new(),
                 held: HashMap::new(),
                 live: LiveNotices::default(),
                 phone_notices: push::PhoneNotices::default(),
                 inputs: HashMap::new(),
-                missed_check: false,
                 reconcile_owed: PassOwed(true),
                 paired_code: None,
                 paired_notices: VecDeque::new(),
@@ -609,7 +649,7 @@ impl Mobile {
             }),
             config,
             reconcile_lock: tokio::sync::Mutex::new(()),
-            origin: RwLock::new(None),
+            door: direct::Door::default(),
             frame: watch::channel(Arc::new(Value::Null)).0,
             projection: watch::channel(Arc::new(Projection::default())).0,
             missions: watch::channel(Arc::new(PhoneMissions::default())).0,
@@ -688,15 +728,13 @@ impl Mobile {
         );
     }
 
-    /// Makes the relay keys before anything needs them, while the relay is on: a notice's room, a
-    /// pairing QR and the relay link all read the one pair. Called wherever Mobile starts using the
-    /// relay (a start, the switch, the method), so no delivery is the first caller to make the pair.
+    /// Makes the relay keys before anything needs them, while a road is wanted: a notice's room, a
+    /// pairing QR, the relay link and the direct door all read the one pair. Called wherever the roads
+    /// come to be wanted (a start, the QR window), so no delivery is the first caller to make the pair.
     fn prepare_relay_keys(&self) {
-        let inner = self.lock();
-        if !inner.settings.enabled || inner.settings.method() != Method::Relay {
+        if !self.lock().needed() {
             return;
         }
-        drop(inner);
         // A pair that cannot be made leaves no room for a notice, so the relay line says so
         // (`key_unavailable`, with its retry) instead of a notice failing later on its own.
         if self.relay_keys().is_err() {
@@ -707,7 +745,7 @@ impl Mobile {
         }
     }
 
-    fn relay_keys(&self) -> Result<Arc<relay::Keys>, ()> {
+    pub(super) fn relay_keys(&self) -> Result<Arc<relay::Keys>, ()> {
         let mut inner = self.lock();
         if let Some(keys) = &inner.relay_keys {
             return Ok(Arc::clone(keys));
@@ -730,21 +768,24 @@ impl Mobile {
         Ok(keys)
     }
 
-    fn relay_desired(&self) -> bool {
-        self.lock().relay_desired(self.config.network)
+    /// Whether the phones' roads run (`Inner::wanted`): the relay link and
+    /// the direct door are up only then.
+    fn wanted(&self) -> bool {
+        self.lock().wanted(self.config.network)
     }
 
     fn relay_state(&self, state: relay::State) {
         let mut inner = self.lock();
-        if !inner.relay_desired(self.config.network) || inner.relay_state == state {
+        if !inner.wanted(self.config.network) || inner.relay_state == state {
             return;
         }
-        inner.exposure = if state == relay::State::Connected {
-            Exposure::Relay
+        if state == relay::State::Connected {
+            // The QR window asked before the relay was up: its code is made now.
+            if inner.pairing.is_some() && inner.phones.code().is_none() {
+                let (_, expires) = inner.phones.new_code(now_ms());
+                inner.pairing = Some(expires);
+            }
         } else {
-            Exposure::Checking
-        };
-        if state != relay::State::Connected {
             inner.phones.clear_code();
         }
         inner.relay_state = state;
@@ -757,33 +798,49 @@ impl Mobile {
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
-    /// The mac's name on the phone: its tailnet name, else the system's.
-    pub fn mac_name(&self) -> Option<String> {
-        let inner = self.lock();
-        inner
-            .checklist
-            .as_ref()
-            .and_then(|checklist| checklist.host_name.clone())
-            .or_else(|| self.config.host_name.clone())
-    }
-
-    /// Whether a WebSocket Origin is this Mac's tailnet address while it is
-    /// exposed. Only phone handshakes are accepted from it.
-    pub fn origin_allowed(&self, origin: Option<&str>) -> bool {
-        let Some(origin) = origin else {
-            return false;
+    /// Whether the roads are wanted may have changed (a phone paired or left,
+    /// the QR window opened or closed): the relay supervisor reads it again
+    /// and the direct door owes a pass, which the resident loop runs.
+    fn roads_changed(&self) {
+        let wanted = {
+            let mut inner = self.lock();
+            let wanted = inner.wanted(self.config.network);
+            if !wanted {
+                inner.relay_state = relay::State::Off;
+                inner.phones.clear_code();
+            }
+            wanted
         };
-        self.origin
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_deref()
-            == Some(origin)
+        if wanted {
+            self.prepare_relay_keys();
+        }
+        self.relay_changed();
+        self.owe_pass();
     }
 
-    /// Mobile on with a phone paired keeps the daemon from its idle exit (D-10).
+    /// The machine's name on the phone.
+    pub fn mac_name(&self) -> Option<String> {
+        self.config.host_name.clone()
+    }
+
+    /// The tailnet name the direct door answers at, while it does: the
+    /// `direct` of every `hello` (`direct.rs`).
+    pub fn direct_host(&self) -> Option<String> {
+        self.lock().direct.clone()
+    }
+
+    /// The operator acted on the phone of live `connection`: the core counts
+    /// the phone's day with the road its session came by.
+    pub fn note_phone_active(&self, connection: u64) {
+        let road = self.live().get(&connection).map(|phone| phone.road);
+        if let Some(road) = road {
+            self.config.core.note_phone_active(road.analytics());
+        }
+    }
+
+    /// A phone that can connect keeps the daemon from its idle exit (D-10).
     pub fn keep_alive(&self) -> bool {
-        let inner = self.lock();
-        inner.settings.enabled && !inner.phones.is_empty()
+        !self.lock().phones.none_current()
     }
 
     /// The follower reads the core for the phones while Mobile is on with a
@@ -932,93 +989,60 @@ impl Mobile {
     }
 
     fn frame_value(&self, inner: &Inner) -> Value {
-        let step = |state: StepState| match state {
-            StepState::Ok => "ok",
-            StepState::Failed => "failed",
-            StepState::Waiting => "waiting",
-        };
-        let checklist = inner.checklist.as_ref().map(|checklist| {
-            json!({
-                "installed": step(checklist.installed),
-                "logged_in": step(checklist.logged_in),
-                "https": step(checklist.https),
-                "host_name": checklist.host_name,
-            })
-        });
-        let (exposure, foreign, failure, dns) = match &inner.exposure {
-            Exposure::Off => ("off", None, None, None),
-            Exposure::Checking => ("checking", None, None, None),
-            Exposure::Relay => ("exposed", None, None, None),
-            Exposure::Blocked => ("blocked", None, None, None),
-            Exposure::Foreign { target } => ("foreign", Some(target.clone()), None, None),
-            Exposure::Failed { step, message } => (
-                "failed",
-                None,
-                Some(json!({"step": step, "message": message})),
-                None,
-            ),
-            Exposure::Exposed { dns_name } => ("exposed", None, None, Some(dns_name.clone())),
-        };
-        let code = matches!(inner.exposure, Exposure::Exposed { .. } | Exposure::Relay)
+        let code = (inner.relay_state == relay::State::Connected)
             .then(|| inner.phones.code())
             .flatten()
             .filter(|(_, expiry)| now_ms() < *expiry);
-        let qr = if inner.settings.method() == Method::Relay {
-            code.and_then(|(code, _)| {
-                inner.relay_keys.as_ref().and_then(|keys| {
-                    keys.qr(code, self.config.host_name.as_deref().unwrap_or("Hide"))
-                        .ok()
-                })
+        let qr = code.and_then(|(code, _)| {
+            inner.relay_keys.as_ref().and_then(|keys| {
+                keys.qr(code, self.config.host_name.as_deref().unwrap_or("Hide"))
+                    .ok()
             })
-        } else {
-            match (&dns, code) {
-                (Some(dns), Some((code, _))) => {
-                    let endpoint = format!("https://{dns}");
-                    let pair = URL_SAFE_NO_PAD
-                        .encode(json!({"v": 1, "endpoint": endpoint, "code": code}).to_string());
-                    Some(format!("{endpoint}/m/#pair={pair}"))
-                }
-                _ => None,
+        });
+        // A phone with two live sockets (one replacing the other) shows the
+        // road of its newest.
+        let mut live: HashMap<String, (u64, Road)> = HashMap::new();
+        for phone in self.live().values() {
+            let newest = live
+                .get(&phone.phone_id)
+                .is_none_or(|(since, _)| *since <= phone.since);
+            if newest {
+                live.insert(phone.phone_id.clone(), (phone.since, phone.road));
             }
+        }
+        let row = |phone: &PhoneRecord, rescan: bool| {
+            let road = live.get(&phone.id).map(|(_, road)| road.as_str());
+            json!({
+                "id": phone.id,
+                "name": phone.shown_name(),
+                // The name it was paired under, once the operator chose
+                // another, which a rename's empty field takes it back to.
+                "own_name": phone.chosen_name.as_ref().map(|_| phone.name.as_str()),
+                "last_seen_ms": phone.last_seen_ms,
+                "connected": road.is_some(),
+                // The road its session came by while it is connected
+                // (mission-127): `direct` or `relay`, none while it is not.
+                "road": road,
+                // Paired the old Tailscale way: it connects no more until it
+                // scans the QR again (`Phones::rescan`).
+                "rescan": rescan,
+                "notifications": match (phone.notifications, phone.reachable()) {
+                    (_, true) => "on",
+                    (Notifications::Off, false) => "off",
+                    _ => "unasked",
+                },
+                "revoke_at_ms": phone.last_seen_ms + phones::INACTIVE_REVOKE_MS,
+            })
         };
-        let live: HashSet<String> = self
-            .live()
-            .values()
-            .map(|phone| phone.phone_id.clone())
-            .collect();
         let phones: Vec<Value> = inner
             .phones
             .current()
-            .map(|phone| {
-                json!({
-                    "id": phone.id,
-                    "name": phone.shown_name(),
-                    // The name it was paired under, once the operator chose
-                    // another, which a rename's empty field takes it back to.
-                    "own_name": phone.chosen_name.as_ref().map(|_| phone.name.as_str()),
-                    "last_seen_ms": phone.last_seen_ms,
-                    "connected": live.contains(&phone.id),
-                    "notifications": match (phone.notifications, phone.reachable()) {
-                        (_, true) => "on",
-                        (Notifications::Off, false) => "off",
-                        _ => "unasked",
-                    },
-                    "revoke_at_ms": phone.last_seen_ms + phones::INACTIVE_REVOKE_MS,
-                })
-            })
+            .map(|phone| row(phone, false))
+            .chain(inner.phones.rescan().map(|phone| row(phone, true)))
             .collect();
         json!({
-            "enabled": inner.settings.enabled,
-            "method": inner.settings.method(),
             "relay": inner.relay_state.value(),
-            "exposure": exposure,
-            "checklist": checklist,
-            "download_url": tailscale::DOWNLOAD_URL,
-            "admin_url": tailscale::ADMIN_DNS_URL,
-            "foreign_target": foreign,
-            "failure": failure.or_else(|| inner.relay_cleanup_failure.as_ref().map(|message| json!({"step":"remove", "message":message}))),
-            "url": if inner.settings.method() == Method::Relay { Some(hide_relay_protocol::qr::APP_URL.to_owned()) }
-                else { dns.as_ref().map(|dns| format!("https://{dns}")) },
+            "url": hide_relay_protocol::qr::APP_URL,
             "qr": qr,
             "code_expires_at_ms": code.map(|(_, expires)| expires),
             "phones": phones,
@@ -1028,399 +1052,28 @@ impl Mobile {
         })
     }
 
-    fn set_origin(&self, dns_name: Option<&str>) {
-        if let Some(dns_name) = dns_name {
-            let mut inner = self.lock();
-            if inner.settings.method() != Method::Tailscale {
-                return;
-            }
-            inner.phones.set_origin(dns_name);
-            if inner.settings.last_tailnet.as_deref() != Some(dns_name) {
-                inner.settings.last_tailnet = Some(dns_name.to_owned());
-                self.save_settings(&inner);
-            }
-        }
-        *self
-            .origin
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            dns_name.map(|dns| format!("https://{dns}"));
-    }
-
-    /// Brings the serve entry in line with the switch (PRD D-06, D-07):
-    /// on, the Mac's three checks pass and port 443 holds hide's own entry
-    /// for this port; off, hide's recorded entry is gone. Runs one at a time.
+    /// Reads the direct door again now (`direct.rs`), one pass at a time.
     pub async fn reconcile(&self) {
         self.pass(true).await;
     }
 
-    /// A change of this daemon's own settings asks for a pass: it runs one
-    /// unless a pass that read those settings already ran.
-    fn owe_pass(self: &Arc<Self>) {
+    /// A change of what the roads need asks for a pass: the resident loop
+    /// runs one on its next tick unless a pass that read that change already
+    /// ran.
+    fn owe_pass(&self) {
         self.lock().reconcile_owed.owe();
-        let mobile = Arc::clone(self);
-        tokio::spawn(async move { mobile.reconcile_if_owed().await });
     }
 
     async fn reconcile_if_owed(&self) {
         self.pass(false).await;
     }
 
-    async fn pass(&self, forced: bool) {
-        let _running = self.reconcile_lock.lock().await;
-        // Once the daemon is stopping, shutdown owns the serve entry.
-        if *self.stopping.borrow() || !self.config.network {
-            return;
-        }
-        let (enabled, method, record) = {
-            let mut inner = self.lock();
-            if !inner.reconcile_owed.take(forced) {
-                return;
-            }
-            (
-                inner.settings.enabled,
-                inner.settings.method(),
-                inner.settings.serve.clone(),
-            )
-        };
-        let record_was_present = record.is_some();
-        let program = self.config.cli.resolve();
-        if !enabled || method == Method::Relay {
-            self.set_origin(None);
-            if !enabled {
-                self.close_phones("mobile_off");
-            }
-            let removal = match (record, program.as_deref()) {
-                (Some(record), Some(program)) => self.remove_recorded(program, &record).await,
-                (Some(_), None) => {
-                    let message =
-                        "the tailscale CLI is gone; hide's serve entry may remain".to_owned();
-                    self.set_record(None);
-                    self.lock().relay_cleanup_failure = Some(message.clone());
-                    Err(("remove", message))
-                }
-                (None, _) => Ok(()),
-            };
-            let mut inner = self.lock();
-            if !inner.settings.enabled || inner.settings.method() == Method::Relay {
-                // A removal that failed stays on screen while the switch is
-                // off, and the background pass tries it again (PRD B6).
-                inner.exposure = match removal {
-                    Ok(()) if inner.settings.enabled => {
-                        if inner.relay_state == relay::State::Connected {
-                            Exposure::Relay
-                        } else {
-                            Exposure::Checking
-                        }
-                    }
-                    Ok(()) => Exposure::Off,
-                    Err((step, message)) => Exposure::Failed { step, message },
-                };
-                if !matches!(inner.exposure, Exposure::Relay) {
-                    inner.phones.clear_code();
-                }
-            }
-            drop(inner);
-            self.publish();
-            // Wake only when removing an old Serve entry made relay eligible.
-            if method == Method::Relay && record_was_present {
-                self.relay_changed();
-            }
-            return;
-        }
-        let Some(program) = program else {
-            self.settle(Exposure::Blocked, Some(Checklist::not_installed()));
-            return;
-        };
-        let status = match tailscale::status(&program).await {
-            Ok(status) => status,
-            Err(failure) => {
-                record_transport_failure(&failure, "status");
-                if self.tolerate_missed_check() {
-                    return;
-                }
-                self.set_origin(None);
-                // A CLI that cannot answer reads as not logged in: the
-                // Tailscale app is not running or not signed in.
-                self.settle(
-                    Exposure::Blocked,
-                    Some(Checklist::from_status(&tailscale::Status::default())),
-                );
-                return;
-            }
-        };
-        let checklist = Checklist::from_status(&status);
-        let Some(dns_name) = checklist.dns_name.clone().filter(|_| checklist.passed()) else {
-            self.set_origin(None);
-            self.settle(Exposure::Blocked, Some(checklist));
-            return;
-        };
-        let port = self.config.port;
-        let exposure = match self
-            .expose(&program, &dns_name, record.as_ref(), port)
-            .await
-        {
-            Ok(()) => Exposure::Exposed {
-                dns_name: dns_name.clone(),
-            },
-            Err(exposure) => exposure,
-        };
-        if matches!(exposure, Exposure::Failed { step: "check", .. })
-            && self.tolerate_missed_check()
-        {
-            return;
-        }
-        let exposed = matches!(exposure, Exposure::Exposed { .. });
-        self.set_origin(exposed.then_some(dns_name.as_str()));
-        if matches!(exposure, Exposure::Failed { step: "funnel", .. }) {
-            // Funnel publishes whatever serves this name to the internet:
-            // hide's own entry comes down and every phone is closed until
-            // the operator turns Funnel off (PRD D-16).
-            self.close_phones("mobile_off");
-            let record = self.lock().settings.serve.clone();
-            if let Some(record) = record
-                && let Err((step, message)) = self.remove_recorded(&program, &record).await
-            {
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.funnel_withdraw_failed",
-                    "step": step, "message": message,
-                }));
-            }
-        }
-        {
-            let mut inner = self.lock();
-            // A code is minted only by `mobile_show_code`; a pass here only
-            // lets an expired one go, so the frame never offers a QR no
-            // phone can pair with.
-            if inner
-                .phones
-                .code()
-                .is_some_and(|(_, expires)| expires <= now_ms())
-            {
-                inner.phones.clear_code();
-            }
-        }
-        self.settle(exposure, Some(checklist));
-    }
-
-    /// A read of Tailscale failed: an exposed Mobile stays exposed through
-    /// one such miss, so a single slow `tailscale` call does not refuse
-    /// phones until the next pass. True when this miss is tolerated.
-    fn tolerate_missed_check(&self) -> bool {
-        let mut inner = self.lock();
-        let exposed = matches!(inner.exposure, Exposure::Exposed { .. } | Exposure::Relay);
-        let tolerated = exposed && !inner.missed_check;
-        inner.missed_check = tolerated;
-        tolerated
-    }
-
-    fn settle(&self, exposure: Exposure, checklist: Option<Checklist>) {
-        {
-            let mut inner = self.lock();
-            if !inner.settings.enabled || inner.settings.method() != Method::Tailscale {
-                return;
-            }
-            if !matches!(exposure, Exposure::Exposed { .. }) {
-                inner.phones.clear_code();
-            }
-            // A pass that reached an answer ends any run of missed checks.
-            inner.missed_check = false;
-            inner.exposure = exposure;
-            inner.checklist = checklist;
-        }
-        self.publish();
-        self.wake.notify_one();
-    }
-
-    fn set_record(&self, record: Option<ServeRecord>) {
-        let mut inner = self.lock();
-        inner.settings.serve = record;
-        self.save_settings(&inner);
-    }
-
-    /// Removes hide's recorded entry; the error names the step and why.
-    async fn remove_recorded(
-        &self,
-        program: &std::path::Path,
-        record: &ServeRecord,
-    ) -> Result<(), (&'static str, String)> {
-        let serve = match tailscale::serve_status(program).await {
-            Ok(serve) => serve,
-            Err(failure) => {
-                record_transport_failure(&failure, "check");
-                return Err(("check", failure.message()));
-            }
-        };
-        match tailscale::ownership(&serve, &record.dns_name, Some(record)) {
-            Ok(Ownership::Ours { .. }) | Ok(Ownership::Foreign { ours_too: true, .. }) => {
-                match tailscale::serve_remove(program).await {
-                    Ok(()) => {
-                        hide_core::diagnostic!(json!({
-                            "component": "mobile_transport", "kind": "serve.removed",
-                            "dns_name": record.dns_name, "port": record.port,
-                        }));
-                        self.set_record(None);
-                        Ok(())
-                    }
-                    Err(failure) => {
-                        record_transport_failure(&failure, "remove");
-                        Err(("remove", failure.message()))
-                    }
-                }
-            }
-            // Gone already, or someone else's now: nothing of hide's is left.
-            Ok(_) => {
-                self.set_record(None);
-                Ok(())
-            }
-            Err(message) => {
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.unreadable", "message": message,
-                }));
-                Err(("check", message))
-            }
-        }
-    }
-
-    /// Adds, keeps or replaces hide's entry, then confirms it with a fresh
-    /// `serve status` read before the QR may show.
-    async fn expose(
-        &self,
-        program: &std::path::Path,
-        dns_name: &str,
-        record: Option<&ServeRecord>,
-        port: u16,
-    ) -> Result<(), Exposure> {
-        let failed = |step: &'static str, failure: &CommandFailure| {
-            record_transport_failure(failure, step);
-            Exposure::Failed {
-                step,
-                message: failure.message(),
-            }
-        };
-        let funnel = |serve: &Value| {
-            let on = tailscale::funnel_on(serve, dns_name);
-            if on {
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.funnel_on", "dns_name": dns_name,
-                }));
-            }
-            on
-        };
-        let serve = tailscale::serve_status(program)
-            .await
-            .map_err(|failure| failed("check", &failure))?;
-        if funnel(&serve) {
-            return Err(Exposure::Failed {
-                step: "funnel",
-                message: tailscale::FUNNEL_MESSAGE.to_owned(),
-            });
-        }
-        let owned =
-            tailscale::ownership(&serve, dns_name, record).map_err(|message| Exposure::Failed {
-                step: "check",
-                message,
-            })?;
-        match owned {
-            Ownership::Foreign { target, ours_too } => {
-                if ours_too {
-                    match tailscale::serve_remove(program).await {
-                        Ok(()) => self.set_record(None),
-                        Err(failure) => record_transport_failure(&failure, "remove"),
-                    }
-                }
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.foreign", "target": target,
-                }));
-                return Err(Exposure::Foreign { target });
-            }
-            Ownership::Ours { port: current } if current == port => {}
-            Ownership::Ours { .. } => {
-                tailscale::serve_remove(program)
-                    .await
-                    .map_err(|failure| failed("remove", &failure))?;
-                self.set_record(None);
-                self.add(program, dns_name, port)
-                    .await
-                    .map_err(|failure| failed("add", &failure))?;
-            }
-            Ownership::Free => {
-                self.add(program, dns_name, port)
-                    .await
-                    .map_err(|failure| failed("add", &failure))?;
-            }
-        }
-        let record = ServeRecord {
-            dns_name: dns_name.to_owned(),
-            port,
-            added_at: now_ms() / 1000,
-        };
-        let confirmed = tailscale::serve_status(program)
-            .await
-            .map_err(|failure| failed("check", &failure))?;
-        if funnel(&confirmed) {
-            return Err(Exposure::Failed {
-                step: "funnel",
-                message: tailscale::FUNNEL_MESSAGE.to_owned(),
-            });
-        }
-        match tailscale::ownership(&confirmed, dns_name, Some(&record)) {
-            Ok(Ownership::Ours { port: current }) if current == port => Ok(()),
-            Ok(other) => {
-                let failure = CommandFailure {
-                    command: "tailscale serve status --json".to_owned(),
-                    stderr: format!("hide's entry is not there after adding it ({other:?})"),
-                    exit_code: Some(0),
-                };
-                Err(failed("check", &failure))
-            }
-            Err(message) => Err(Exposure::Failed {
-                step: "check",
-                message,
-            }),
-        }
-    }
-
-    async fn add(
-        &self,
-        program: &std::path::Path,
-        dns_name: &str,
-        port: u16,
-    ) -> Result<(), CommandFailure> {
-        // Recorded before the command runs: a `serve --bg` that applies the
-        // entry and then times out or fails must still leave hide owning it,
-        // or the next pass would read hide's own entry as someone else's.
-        let record = ServeRecord {
-            dns_name: dns_name.to_owned(),
-            port,
-            added_at: now_ms() / 1000,
-        };
-        self.set_record(Some(record.clone()));
-        if let Err(failure) = tailscale::serve_add(program, port).await {
-            // Cleared only when a fresh read shows the entry absent; a record
-            // with no entry behind it reads as Free on the next pass.
-            let absent = tailscale::serve_status(program).await.is_ok_and(|serve| {
-                !matches!(
-                    tailscale::ownership(&serve, dns_name, Some(&record)),
-                    Ok(Ownership::Ours { port: current }) if current == port
-                )
-            });
-            if absent {
-                self.set_record(None);
-            }
-            return Err(failure);
-        }
-        hide_core::diagnostic!(json!({
-            "component": "mobile_transport", "kind": "serve.added", "dns_name": dns_name, "port": port,
-        }));
-        Ok(())
-    }
-
-    /// Removes hide's serve entry as the daemon stops (a graceful exit);
-    /// a crash leaves it to the next start's reconcile.
+    /// Ends the phones' sessions and the relay link, and removes hide's
+    /// serve entry as the daemon stops (a graceful exit); a crash leaves it to
+    /// the next start's pass.
     pub async fn shutdown(&self) {
         self.stopping.send_replace(true);
-        self.close_phones("mobile_off");
+        self.close_phones("stopping");
         let resident = self
             .resident_task
             .lock()
@@ -1438,17 +1091,7 @@ impl Mobile {
             let _ = task.await;
         }
         self.touch_live();
-        // After any reconcile in flight: an add it finishes is recorded, so
-        // the record read here is the entry actually there.
-        let _running = self.reconcile_lock.lock().await;
-        if !self.config.network {
-            return;
-        }
-        let record = self.lock().settings.serve.clone();
-        let (Some(record), Some(program)) = (record, self.config.cli.resolve()) else {
-            return;
-        };
-        let _ = self.remove_recorded(&program, &record).await;
+        self.close_door().await;
     }
 
     /// A phone on a live connection is being seen now: its last-seen time
@@ -1465,15 +1108,16 @@ impl Mobile {
         }
     }
 
-    /// Rechecks every three seconds while Settings › Devices is open, and
-    /// once a minute otherwise when Mobile is on but not exposed (Tailscale
-    /// may come up after hided) or a removal is still owed after switching off.
+    /// Sends the owed notices, and reads the direct door again once a minute
+    /// while it is wanted (Tailscale may come up after hided, or its entry be
+    /// removed by hand) or a removal of hide's entry is still owed.
     async fn observe_loop(self: Arc<Self>) {
         let mut stopping = self.stopping.subscribe();
         let mut since_background = Duration::ZERO;
         let mut since_delivery = BACKGROUND_INTERVAL;
         let mut pending_delivery: Option<tokio::task::JoinHandle<()>> = None;
         let mut pending_paired: Option<tokio::task::JoinHandle<()>> = None;
+        let mut pending_pass: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             // `wait_for` reads the flag as it is now, so a stop that came
             // before this loop first ran ends it too, and `shutdown` never
@@ -1519,23 +1163,44 @@ impl Mobile {
                     }));
                 }
             }
-            let (observed, owed) = {
-                let inner = self.lock();
-                let observed = inner.settings.enabled
-                    && inner.settings.method() == Method::Tailscale
-                    && !inner.observers.is_empty();
-                // While on, the minute pass also catches what changed under an
-                // exposed entry (a Funnel turned on, the entry removed by hand).
-                let owed = (inner.settings.enabled && inner.settings.method() == Method::Tailscale)
-                    || inner.settings.serve.is_some();
-                (observed, owed)
-            };
-            if observed || (owed && since_background >= BACKGROUND_INTERVAL) {
-                since_background = Duration::ZERO;
-                self.reconcile().await;
+            self.expire_pairing();
+            if pending_pass
+                .as_ref()
+                .is_some_and(tokio::task::JoinHandle::is_finished)
+                && let Some(pending) = pending_pass.take()
+            {
+                let _ = pending.await;
+            }
+            if pending_pass.is_none() {
+                let (background, owed, interval) = {
+                    let inner = self.lock();
+                    (
+                        inner.wanted(self.config.network) || inner.settings.serve.is_some(),
+                        inner.reconcile_owed.owed(),
+                        direct::door_interval(inner.door_failures),
+                    )
+                };
+                // The clock that asks Tailscale again, slower after passes
+                // that could not open the door; a change of what the roads
+                // need is read within a tick.
+                let forced = background && since_background >= interval;
+                if forced {
+                    since_background = Duration::ZERO;
+                }
+                if forced || owed {
+                    let mobile = Arc::clone(&self);
+                    // One pass at a time, off this loop: a pass that waits on
+                    // Tailscale (its own check of the door takes up to 30 s)
+                    // never holds the notices and the delivery pass behind it.
+                    // Joined below before this owner ends.
+                    pending_pass = Some(tokio::spawn(async move { mobile.pass(forced).await }));
+                }
             }
         }
-        for pending in [pending_delivery, pending_paired].into_iter().flatten() {
+        for pending in [pending_delivery, pending_paired, pending_pass]
+            .into_iter()
+            .flatten()
+        {
             // The stop flag prevents another channel call, and this owner
             // joins the one already started before releasing its resources.
             let _ = pending.await;
@@ -1589,23 +1254,18 @@ impl Mobile {
         clear: &BTreeSet<AgentKey>,
     ) -> Result<Value, &'static str> {
         let mut payload = push::payload(notice, clear);
-        // One lock and one clone on the path every notice takes: the pair is made when the relay
-        // is turned on (`prepare_relay_keys`), and this reads what that left. A delivery that still
-        // finds none makes it rather than dropping the notice over its room, because the notice
-        // carries the closes: a start whose key write failed, or a method change racing a delivery,
-        // would otherwise lose both. That one write is the price of not losing the notice, and
-        // only a daemon that never made its pair pays it.
-        let prepared = {
-            let inner = self.lock();
-            (inner.settings.method() == Method::Relay).then(|| inner.relay_keys.clone())
+        // One lock and one clone on the path every notice takes: the pair is made when the roads
+        // come to be wanted (`prepare_relay_keys`), and this reads what that left. A delivery that
+        // still finds none makes it rather than dropping the notice over its room, because the
+        // notice carries the closes: a start whose key write failed would otherwise lose both.
+        // That one write is the price of not losing the notice, and only a daemon that never made
+        // its pair pays it.
+        let prepared = self.lock().relay_keys.clone();
+        let keys = match prepared {
+            Some(keys) => keys,
+            None => self.relay_keys().map_err(|()| "relay_key_unavailable")?,
         };
-        if let Some(prepared) = prepared {
-            let keys = match prepared {
-                Some(keys) => keys,
-                None => self.relay_keys().map_err(|()| "relay_key_unavailable")?,
-            };
-            payload["room"] = json!(keys.room());
-        }
+        payload["room"] = json!(keys.room());
         Ok(payload)
     }
 
@@ -1636,7 +1296,6 @@ impl Mobile {
             let targets = Self::routes(&inner, None);
             push::notice_route(
                 inner.settings.push_mode,
-                inner.settings.enabled,
                 self.config.desktop.rests_phone(),
                 targets.len(),
             )?;
@@ -1692,9 +1351,6 @@ impl Mobile {
         let title = self.mac_name().unwrap_or_else(|| "Hide".to_owned());
         let (targets, subject) = {
             let inner = self.lock();
-            if !inner.settings.enabled {
-                return;
-            }
             (
                 Self::routes(&inner, Some(&phone.id)),
                 Self::push_subject(&inner),
@@ -1817,6 +1473,7 @@ impl Mobile {
             }));
         }
         if !revoked.is_empty() {
+            self.roads_changed();
             self.publish();
         }
     }
@@ -1826,88 +1483,6 @@ impl Mobile {
         let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
         let payload = event.get("payload").cloned().unwrap_or(Value::Null);
         match kind {
-            "mobile_enable" => {
-                let enabled = payload
-                    .get("enabled")
-                    .and_then(Value::as_bool)
-                    .ok_or("mobile_enable.enabled must be a boolean")?;
-                {
-                    let mut inner = self.lock();
-                    if !enabled {
-                        // No phone may pair from here on, before the serve
-                        // entry is even gone.
-                        inner.phones.clear_code();
-                    }
-                    if inner.settings.enabled != enabled {
-                        inner.settings.enabled = enabled;
-                        inner.exposure = if enabled {
-                            Exposure::Checking
-                        } else {
-                            Exposure::Off
-                        };
-                        inner.relay_state = if enabled {
-                            relay::State::Connecting
-                        } else {
-                            relay::State::Off
-                        };
-                        self.save_settings(&inner);
-                        self.relay_changed();
-                    }
-                }
-                if !enabled {
-                    self.close_phones("mobile_off");
-                }
-                // Switching the relay on means a notice can now need its room.
-                self.prepare_relay_keys();
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "mobile.switched", "enabled": enabled,
-                }));
-                self.publish();
-                self.owe_pass();
-            }
-            "mobile_method" => {
-                let method = match payload.get("method").and_then(Value::as_str) {
-                    Some("relay") => Method::Relay,
-                    Some("tailscale") => Method::Tailscale,
-                    _ => return Err("mobile_method.method must be relay or tailscale".to_owned()),
-                };
-                {
-                    let mut inner = self.lock();
-                    if inner.settings.method() == method {
-                        return Ok(());
-                    }
-                    inner.settings.method = Some(method);
-                    let scope = match method {
-                        Method::Relay => Some(PhoneOrigin::Relay),
-                        Method::Tailscale => inner
-                            .settings
-                            .last_tailnet
-                            .as_ref()
-                            .map(|name| PhoneOrigin::Paired(name.clone())),
-                    };
-                    inner.phones.set_scope(scope);
-                    inner.checklist = None;
-                    inner.relay_cleanup_failure = None;
-                    inner.exposure = if inner.settings.enabled {
-                        Exposure::Checking
-                    } else {
-                        Exposure::Off
-                    };
-                    inner.relay_state = if method == Method::Relay && inner.settings.enabled {
-                        relay::State::Connecting
-                    } else {
-                        relay::State::Off
-                    };
-                    self.save_settings(&inner);
-                }
-                // The new method's first notice needs the room the relay keys name.
-                self.prepare_relay_keys();
-                self.set_origin(None);
-                self.close_phones("method_changed");
-                self.relay_changed();
-                self.publish();
-                self.owe_pass();
-            }
             "mobile_retry" => {
                 if self.lock().relay_state != relay::State::Connected {
                     self.relay_changed();
@@ -1918,40 +1493,31 @@ impl Mobile {
                     .get("observing")
                     .and_then(Value::as_bool)
                     .ok_or("mobile_observe.observing must be a boolean")?;
-                let reread = {
+                let ended = {
                     let mut inner = self.lock();
                     if observing {
                         // Opening Settings › Devices issues no code and voids
                         // none (B58); only `mobile_show_code` does.
                         inner.observers.insert(connection);
-                        inner.settings.enabled
+                        false
                     } else {
                         inner.observers.remove(&connection);
                         // The last Mobile page closing takes the QR with it.
-                        if inner.observers.is_empty() {
-                            inner.phones.clear_code();
-                        }
-                        false
+                        inner.observers.is_empty() && inner.end_pairing()
                     }
                 };
-                self.publish();
-                if reread {
-                    let mobile = Arc::clone(self);
-                    tokio::spawn(async move { mobile.reconcile().await });
+                if ended {
+                    self.roads_changed();
                 }
+                self.publish();
             }
             "mobile_show_code" => {
-                {
-                    let mut inner = self.lock();
-                    if !matches!(inner.exposure, Exposure::Exposed { .. } | Exposure::Relay) {
-                        return Err("a pairing code needs Mobile exposed".to_owned());
-                    }
-                    inner.phones.new_code(now_ms());
-                }
-                self.publish();
+                self.show_code();
             }
             "mobile_hide_code" => {
-                self.lock().phones.clear_code();
+                if self.lock().end_pairing() {
+                    self.roads_changed();
+                }
                 self.publish();
             }
             "mobile_revoke" => {
@@ -1991,16 +1557,53 @@ impl Mobile {
         Ok(())
     }
 
-    /// A renderer connection closed: it no longer watches Settings › Devices.
-    pub fn release(&self, connection: u64) {
-        let removed = {
+    /// The QR window (or `hide phone pair`) wants a code: the roads come up
+    /// for it, and a fresh code, which voids any earlier one, is made now
+    /// while the relay is connected, or as soon as it connects.
+    pub(super) fn show_code(&self) {
+        let started = {
             let mut inner = self.lock();
-            let removed = inner.observers.remove(&connection);
-            if removed && inner.observers.is_empty() {
+            let started = inner.pairing.is_none();
+            let now = now_ms();
+            inner.pairing = Some(now + phones::CODE_TTL_MS);
+            if inner.relay_state == relay::State::Connected {
+                let (_, expires) = inner.phones.new_code(now);
+                inner.pairing = Some(expires);
+            } else {
                 inner.phones.clear_code();
             }
-            removed
+            started
         };
+        if started {
+            self.roads_changed();
+        }
+        self.publish();
+    }
+
+    /// A pairing whose code ran out ends, with the roads it kept up.
+    fn expire_pairing(&self) {
+        let ended = {
+            let mut inner = self.lock();
+            let over = inner.pairing.is_some_and(|until| now_ms() >= until);
+            over && inner.end_pairing()
+        };
+        if ended {
+            self.roads_changed();
+            self.publish();
+        }
+    }
+
+    /// A renderer connection closed: it no longer watches Settings › Devices.
+    pub fn release(&self, connection: u64) {
+        let (removed, ended) = {
+            let mut inner = self.lock();
+            let removed = inner.observers.remove(&connection);
+            let ended = removed && inner.observers.is_empty() && inner.end_pairing();
+            (removed, ended)
+        };
+        if ended {
+            self.roads_changed();
+        }
         if removed {
             self.publish();
         }
@@ -2054,6 +1657,7 @@ impl Mobile {
             {
                 live.close.notify_one();
             }
+            self.roads_changed();
         }
         self.publish();
         self.wake.notify_one();
@@ -2071,42 +1675,35 @@ impl Mobile {
         }
     }
 
-    /// Pairs a phone with the live code (the phone's `pair` handshake). A
-    /// code exists only while Mobile is exposed.
+    /// Pairs a phone with the live code (the phone's `pair` handshake), on
+    /// whichever road it came by. A code exists only while the QR window
+    /// wants one and the relay is connected.
     pub fn pair(
         self: &Arc<Self>,
         code: &str,
         user_agent: &str,
     ) -> Result<(PhoneRecord, String), PairRefusal> {
-        let (result, route) = {
-            use hide_core::product_analytics::PhoneRoute;
+        let result = {
             let mut inner = self.lock();
-            let route = match inner.exposure {
-                Exposure::Exposed { .. } => Some(PhoneRoute::Tailnet),
-                Exposure::Relay => Some(PhoneRoute::Relay),
-                _ => None,
-            };
             let spent = inner.phones.code().map(|(code, _)| command::code_id(code));
-            let result = match route {
-                Some(_) if inner.settings.enabled => inner.phones.pair(code, user_agent, now_ms()),
-                _ => Err(PairRefusal::CodeExpired),
-            };
+            let result = inner.phones.pair(code, user_agent, now_ms());
             if let (Ok((phone, _)), Some(spent)) = (&result, spent) {
                 inner.paired_code = Some((spent, phone.name.clone()));
+                // The code is spent and the phone keeps the roads up; the
+                // next phone needs `mobile_show_code`.
+                inner.pairing = None;
             }
-            // The code is spent; the next phone needs `mobile_show_code`.
-            (result, route)
+            result
         };
         match &result {
             Ok((phone, _)) => {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_pairing", "kind": "phone.paired", "phone_id": phone.id, "name": phone.name,
                 }));
-                if let Some(route) = route {
-                    self.config.core.capture_product_event(
-                        hide_core::product_analytics::Event::PhonePaired { route },
-                    );
-                }
+                self.config
+                    .core
+                    .capture_product_event(hide_core::product_analytics::Event::PhonePaired);
+                self.roads_changed();
                 self.owe_paired_notice(phone.clone());
             }
             Err(refusal) => hide_core::diagnostic!(json!({
@@ -2118,29 +1715,21 @@ impl Mobile {
         result
     }
 
-    /// The phone a credential belongs to. `mobile_off` while the switch is
-    /// off (the phone stays paired); `revoked` for a credential no phone
-    /// holds, which is what a revoked phone's credential is.
+    /// The phone a credential belongs to; `revoked` for a credential no
+    /// current phone holds, which is what a revoked phone's credential is.
     pub fn authenticate(&self, credential: &str) -> Result<PhoneRecord, &'static str> {
         let mut inner = self.lock();
-        // A phone paired where the core ran before a move stays paired and
-        // reads the core as unreachable until it pairs here (B17).
-        let phone =
-            inner.phones.authenticate(credential).cloned().map_err(
-                |unadmitted| match unadmitted {
-                    phones::Unadmitted::Unknown => "revoked",
-                    phones::Unadmitted::Elsewhere => "mobile_off",
-                },
-            )?;
+        let phone = inner
+            .phones
+            .authenticate(credential)
+            .cloned()
+            .ok_or("revoked")?;
         // The seven-day rule holds at the door too, not only at the hourly
         // sweep, whose timer does not run while the Mac sleeps.
         if now_ms().saturating_sub(phone.last_seen_ms) >= phones::INACTIVE_REVOKE_MS {
             drop(inner);
             self.revoke(&phone.id, "inactive_7_days");
             return Err("revoked");
-        }
-        if !inner.settings.enabled {
-            return Err("mobile_off");
         }
         inner.phones.touch(&phone.id, now_ms());
         Ok(phone)
@@ -2156,14 +1745,10 @@ impl Mobile {
 
     pub fn still_admitted(&self, phone_id: &str) -> Result<(), &'static str> {
         let inner = self.lock();
-        if inner.phones.get(phone_id).is_none() {
-            Err("revoked")
-        } else if !inner.settings.enabled
-            || !inner.phones.current().any(|phone| phone.id == phone_id)
-        {
-            Err("mobile_off")
-        } else {
+        if inner.phones.current().any(|phone| phone.id == phone_id) {
             Ok(())
+        } else {
+            Err("revoked")
         }
     }
 
@@ -2171,7 +1756,7 @@ impl Mobile {
         self.lock().phones.get(id).cloned()
     }
 
-    pub fn register(&self, connection: u64, phone_id: &str) -> Arc<Notify> {
+    pub fn register(&self, connection: u64, phone_id: &str, road: Road) -> Arc<Notify> {
         let close = Arc::new(Notify::new());
         {
             let mut live = self.live();
@@ -2194,6 +1779,7 @@ impl Mobile {
                 connection,
                 LivePhone {
                     phone_id: phone_id.to_owned(),
+                    road,
                     viewing: None,
                     close: Arc::clone(&close),
                     since: now_ms(),
@@ -2202,6 +1788,7 @@ impl Mobile {
         }
         hide_core::diagnostic!(json!({
             "component": "mobile_phone", "kind": "phone.connected", "phone_id": phone_id,
+            "road": road.as_str(),
         }));
         self.publish();
         self.wake.notify_one();
@@ -3532,11 +3119,10 @@ pub(super) fn test_mobile_from(
         state_dir: directory.join("state"),
         home: directory.to_path_buf(),
         port: 0,
-        relay_url: crate::env::RELAY_URL.to_owned(),
-        cli: tailscale::CliSource {
-            pinned: None,
-            search_path: None,
-        },
+        // A discard port that refuses: no test dials the production relay.
+        relay_url: "ws://127.0.0.1:9/ws".to_owned(),
+        direct_check_loopback: false,
+        cli: tailscale::CliSource::Off,
         host_name: None,
         core: Arc::clone(&core),
         input_gate: Arc::clone(gate),
@@ -4156,6 +3742,63 @@ mod tests {
             mobile.send_jobs(vec![job(first), job(second)], "mailto:hide@localhost"),
             [Handoff::Withdrawn, Handoff::Tried]
         );
+    }
+
+    /// An older build's settings that say phone access was off end the
+    /// phones they kept at the first start: none of their credentials lets a
+    /// phone in, and the switch leaves the file, so a phone paired after it
+    /// stays through the next start. A file whose switch was on keeps its
+    /// phones (mission-127).
+    #[tokio::test]
+    async fn phones_an_operator_had_switched_off_end_at_the_first_start() {
+        let credential = "a".repeat(64);
+        let write_phone = |state: &std::path::Path| {
+            let record = json!({
+                "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+                "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+            });
+            std::fs::write(
+                store::phones_path(state),
+                serde_json::to_vec(&json!({ "phones": [record] })).unwrap(),
+            )
+            .unwrap();
+        };
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        for (enabled, method) in [
+            (false, "relay"),
+            (false, "tailscale"),
+            (true, "relay"),
+            (true, "tailscale"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let state = directory.path().join("state");
+            std::fs::create_dir_all(&state).unwrap();
+            // Every field main's `MobileSettings` wrote.
+            let older = json!({
+                "enabled": enabled, "method": method, "last_tailnet": "mac.tailnet.ts.net",
+                "relay_keys": null, "push_mode": "always", "serve": null, "vapid_pkcs8": null,
+            });
+            std::fs::write(
+                store::settings_path(&state),
+                serde_json::to_vec(&older).unwrap(),
+            )
+            .unwrap();
+            write_phone(&state);
+            let mobile = test_mobile(directory.path(), &gate);
+            assert_eq!(mobile.authenticate(&credential).is_ok(), enabled, "{older}");
+            assert_eq!(mobile.lock().phones.all().count(), usize::from(enabled));
+            let saved: Value =
+                serde_json::from_slice(&std::fs::read(store::settings_path(&state)).unwrap())
+                    .unwrap();
+            assert_eq!(saved.get("enabled"), None, "{older}");
+            assert_eq!(saved["push_mode"], "always");
+            drop(mobile);
+            if !enabled {
+                write_phone(&state);
+                let again = test_mobile(directory.path(), &gate);
+                assert!(again.authenticate(&credential).is_ok());
+            }
+        }
     }
 
     /// A notice held for the relay link is neither kept nor sent once its

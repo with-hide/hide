@@ -1,17 +1,19 @@
 // The mobile companion on an isolated engine and a debug hided, either engine (PRD
-// mobile-companion D-11): Settings › Devices' phone group walks a fake
-// `tailscale` through its four checklist states to a QR; an iPhone-sized touch page pairs with the
-// QR's code, lists the agents in four groups, opens a detail, and its reply
-// and quick keys reach the pane's PTY; a loopback push endpoint decrypts
-// what hided sends and proves the pause switch, the viewing rule and the Seen
-// clear; revoke, the phone limit, the seven-day revoke, the unreachable line
-// and the empty list follow; the start sheet starts an agent in a checkout and
-// in Home and keeps its text while the phone is away; and no code, credential
-// or key reaches the log.
+// mobile-companion D-11; mission-127): Settings › Devices' QR window shows the
+// one relay QR; an iPhone-sized touch page on the built phone app pairs with
+// its code over a loopback relay, lists the agents in four groups, opens a
+// detail, and its reply and quick keys reach the pane's PTY; a loopback push
+// endpoint decrypts what hided sends and proves the pause switch, the viewing
+// rule and the Seen clear; revoke, the phone limit, the seven-day revoke, the
+// unreachable line and the empty list follow; the start sheet starts an agent
+// in a checkout and in Home and keeps its text while the phone is away; and
+// no code, credential or key reaches the log.
 //
-// Nothing here runs the operator's Tailscale: HIDE_TAILSCALE_BIN names a
-// script in the test's own directory, and the push endpoint is a local server
-// only a debug hided accepts.
+// Nothing here reaches the production relay or the operator's Tailscale: the
+// relay is `loopback-relay.ts`, the fixture daemon runs no tailscale CLI, and
+// the push endpoint is a local server only a debug hided accepts. The session
+// is encrypted end to end, so what the phone was told is read in its page
+// (`recordPhoneFrames`).
 
 import { devices, expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import crypto from "node:crypto";
@@ -25,10 +27,11 @@ import { initGithubRepository } from "./github-remote";
 import { fakeGh, git, head, moveHead, writes } from "./work-prs-fixture";
 import { elsewhereTab, finishUnseenTurn, sessionIn, setAgentAsking, setAgentSession, setAgentState } from "./fixture-agents";
 import { claudeProjects, continueFixtureTranscript, labelMarker } from "./pane-fixture";
-import { DNS, FakeTailscale } from "./fake-tailscale";
+import { startLoopbackRelay, routeToRelay, type LoopbackRelay } from "./loopback-relay";
+import { connectButton, forgetPhoneFrames, phoneFrames, qrName, recordPhoneFrames } from "./phone-pair";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot, THIS_MACHINE } from "./wire";
-import { chooseDirect, closePhoneQr, disconnectPhone, openPhoneConnection, openPhoneGroup, openPhoneQr } from "./phone-settings";
+import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
 
 test.describe.configure({ timeout: 240_000 });
@@ -82,12 +85,13 @@ async function pushService() {
 }
 
 /**
- * An iPhone-sized touch page. Chromium has no push service of its own here,
- * so the page's PushManager hands out the loopback endpoint's subscription
- * and the permission answer is "granted" once asked. The phone's own language
- * is English unless a test asks for another.
+ * An iPhone-sized touch page on the built phone app, whose relay is `relay`.
+ * Chromium has no push service of its own here, so the page's PushManager
+ * hands out the loopback endpoint's subscription and the permission answer is
+ * "granted" once asked. The phone's own language is English unless a test
+ * asks for another.
  */
-async function phoneContext(browser: Browser, push?: { endpoint: string; p256dh: string; auth: string }, locale = "en-US"): Promise<BrowserContext> {
+async function phoneContext(browser: Browser, relay: LoopbackRelay, push?: { endpoint: string; p256dh: string; auth: string }, locale = "en-US"): Promise<BrowserContext> {
   const iphone = devices["iPhone 13"];
   const context = await browser.newContext({
     viewport: iphone.viewport,
@@ -98,6 +102,8 @@ async function phoneContext(browser: Browser, push?: { endpoint: string; p256dh:
     colorScheme: "dark",
     locale,
   });
+  await routeToRelay(context, relay);
+  await recordPhoneFrames(context);
   if (push) {
     await context.addInitScript((subscription) => {
       const record = { subscribed: 0, unsubscribed: 0, permission: "default" as NotificationPermission };
@@ -169,14 +175,13 @@ async function work(daemon: Daemon, pane: string): Promise<void> {
   await setAgentState(daemon, pane, "working");
 }
 
-/** Settings › Devices' phone group on a fresh page, with the direct Tailscale way chosen in Phone connection. */
+/** Settings › Devices' phone group on a fresh page. */
 async function openMobileSettings(page: Page, daemon: Daemon): Promise<void> {
   // A fresh document: the same address with only a new fragment would not reload.
   await page.goto("about:blank");
   await page.goto(`${daemon.origin}/#token=${daemon.token}`);
   await expect(page.locator("[data-sidebar-overview]")).toBeVisible({ timeout: 20_000 });
   await openPhoneGroup(page);
-  await chooseDirect(page);
 }
 
 /** Changes the phone pause switch on Settings > Notifications (PRD settings-left-nav B6), and returns to Devices. */
@@ -197,19 +202,15 @@ async function expectPush(page: Page, rest: boolean): Promise<void> {
   await expect(page.locator('[data-mobile-tab="true"]')).toBeVisible();
 }
 
-/** The QR's `#pair=...` fragment, opened on this loopback daemon instead of the ts.net address. */
-async function pairingUrl(page: Page, daemon: Daemon): Promise<string> {
-  const qr = page.locator("[data-mobile-qr]");
-  await expect(qr).toBeVisible({ timeout: 20_000 });
-  const url = (await qr.getAttribute("data-mobile-qr")) ?? "";
-  expect(url.startsWith(`https://${DNS}/m/#pair=`)).toBe(true);
-  return `${daemon.origin}/m/${url.slice(url.indexOf("#"))}`;
+/** The relay QR's `#pair=...` fragment, opened on the loopback relay's copy of the app's origin. */
+function pairingUrl(address: string, relay: LoopbackRelay): string {
+  expect(address.startsWith("https://app.withhide.dev/#pair=")).toBe(true);
+  return `${relay.origin}/${new URL(address).hash}`;
 }
 
 /** Opens the QR window from Add device › Phone, the one action that makes a pairing code (B58), and reads the address it shows. */
-async function shownPairingUrl(page: Page, daemon: Daemon): Promise<string> {
-  await openPhoneQr(page);
-  return pairingUrl(page, daemon);
+async function shownPairingUrl(page: Page, relay: LoopbackRelay): Promise<string> {
+  return pairingUrl(await openPhoneQr(page), relay);
 }
 
 type Listed = { kind: string; pane_id?: string; read?: boolean; children?: Listed[]; more_children?: Listed[] };
@@ -262,66 +263,41 @@ function noPushBeyond(received: Push[], count: number): void {
 test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push rules and revoke", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture();
-  const tailscale = new FakeTailscale();
+  const relay = await startLoopbackRelay();
   const push = await pushService();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile", undefined, relay.env);
     const [one, two] = fixture.panes;
     // The engine's clients look here while a turn ends, so it ends unseen.
     const elsewhere = await elsewhereTab(fixture, daemon);
     const finish = (pane: string) => finishUnseenTurn(fixture, daemon!, pane, elsewhere);
 
-    // B1: off by default, and nothing asked Tailscale anything.
+    // B1: nothing to turn on, no code and no relay until the QR window; push rests while the computer is in use by default.
     await openMobileSettings(page, daemon);
-    const toggle = page.locator('[data-mobile-switch="true"]');
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(page.locator('[data-mobile-tab="true"]').getByRole("switch")).toHaveCount(0);
+    await expect(page.locator("[data-mobile-pairing], [data-mobile-qr]")).toHaveCount(0);
     await expect(page.locator("[data-phone-push-rest]")).toHaveCount(0);
     await expectPush(page, true);
-    expect(tailscale.calls()).toBe("");
+    expect(relay.rooms()).toBe(0);
 
-    // B2: the CLI is missing, so the first step carries the download link and the rest wait; Phone connection holds the steps.
-    await toggle.click();
-    const connection = await openPhoneConnection(page);
-    const step = (id: string) => page.locator(`[data-mobile-step="${id}"]`);
-    await expect(step("installed")).toHaveAttribute("data-step-state", "failed", { timeout: 20_000 });
-    await expect(page.locator('[data-mobile-step-link="installed"]')).toHaveAttribute("href", "https://tailscale.com/download");
-    // B57: only the failing step shows; the ones after it wait unseen, and there is nothing to pair with yet.
-    for (const id of ["logged_in", "https"]) await expect(step(id)).toHaveCount(0);
-    await expect(page.locator("[data-mobile-pairing]")).toHaveCount(0);
-
-    // B3: installed and logged out, then HTTPS off, each seen without reopening the tab.
-    tailscale.loggedOut();
-    tailscale.install();
-    await expect(step("installed")).toHaveCount(0, { timeout: 20_000 });
-    await expect(step("logged_in")).toHaveAttribute("data-step-state", "failed");
-    await expect(step("logged_in")).toContainText("Sign in in the Tailscale app");
-    tailscale.httpsOff();
-    await expect(step("https")).toHaveAttribute("data-step-state", "failed", { timeout: 20_000 });
-    await expect(page.locator('[data-mobile-step-link="https"]')).toHaveAttribute("href", "https://login.tailscale.com/admin/dns");
-    await screenshot(page, "mobile-settings-blocked");
-
-    // B4, B57, B58: every Mac step passes, the checks fold into one line, hided adds its serve entry, and the QR appears only in the QR window.
-    tailscale.ready();
-    await expect(connection.locator('[data-mobile-ready="true"]')).toContainText("Tailscale is ready", { timeout: 20_000 });
-    expect(tailscale.proxy()).toBe(daemon.origin);
-    await page.keyboard.press("Escape");
-    await expect(connection).toHaveCount(0);
-    await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
-    const firstUrl = await shownPairingUrl(page, daemon);
-    await expect(page.locator("[data-mobile-url]")).toHaveAttribute("data-mobile-url", `https://${DNS}`);
+    // B58: the QR window brings the relay up and shows the one relay QR with its countdown.
+    const firstUrl = await shownPairingUrl(page, relay);
+    expect(relay.rooms()).toBe(1);
+    await expect(page.locator("[data-mobile-url]")).toHaveAttribute("data-mobile-url", "https://app.withhide.dev/");
     await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Code expires in [45]:\d\d/);
+    await screenshot(page, "mobile-settings-qr");
 
     // B10, B58: closing the QR window takes the code out of the page, and opening it again makes a new one that voids the one before it.
     await closePhoneQr(page);
     await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
-    const pairUrl = await shownPairingUrl(page, daemon);
+    const pairUrl = await shownPairingUrl(page, relay);
     expect(pairUrl).not.toBe(firstUrl);
-    const stale = await (await phoneContext(browser, undefined, "ko-KR")).newPage();
+    const stale = await (await phoneContext(browser, relay, undefined, "ko-KR")).newPage();
     contexts.push(stale.context());
     await stale.goto(firstUrl);
-    await stale.locator('[data-phone-pair="true"]').tap();
+    await connectButton(stale).tap();
     await expect(stale.locator('[data-phone-guidance="code_expired"]')).toHaveText("코드가 만료됐어요. Mac에서 QR을 다시 여세요.", { timeout: 20_000 });
 
     // Agent states before the phone opens, another tab shown so one's ask is not read on look: one asks, two works.
@@ -330,16 +306,15 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await work(daemon!, two);
 
     // B11: the QR opens the pairing page; Connect lands on the list and the Mac lists the phone.
-    const phoneContextOne = await phoneContext(browser, push);
+    const phoneContextOne = await phoneContext(browser, relay, push);
     contexts.push(phoneContextOne);
     const phone = await phoneContextOne.newPage();
-    const frames: string[] = [];
-    phone.on("websocket", (socket) => socket.on("framereceived", (frame) => frames.push(String(frame.payload))));
+    const macName = qrName((await page.locator("[data-mobile-qr]").getAttribute("data-mobile-qr"))!);
     await phone.goto(pairUrl);
-    await expect(phone.getByRole("heading", { name: "mac", exact: true })).toBeVisible();
+    await expect(phone.getByRole("heading", { name: macName, exact: true })).toBeVisible();
     await expect(phone.getByText("QR expires in 5 minutes. Reopen it on your device if it expires.")).toBeVisible();
     await screenshot(phone, "mobile-phone-pair");
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
     await expect(phone.locator('[data-phone-install-hint="true"]')).toBeVisible();
     await expect(page.locator("[data-mobile-phones]")).toHaveAttribute("data-mobile-phones", "1");
@@ -348,16 +323,17 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(page.locator("[data-mobile-pair-dialog]")).toHaveCount(0);
     await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
     // B10: the code that paired is spent.
-    const again = await (await phoneContext(browser)).newPage();
+    const again = await (await phoneContext(browser, relay)).newPage();
     contexts.push(again.context());
     await again.goto(pairUrl);
-    await again.locator('[data-phone-pair="true"]').tap();
+    await connectButton(again).tap();
     await expect(again.locator('[data-phone-guidance="code_expired"]')).toBeVisible({ timeout: 20_000 });
-    // The credential is in the page address for Add to Home Screen, never the code.
-    expect(new URL(phone.url()).hash).toMatch(/^#k=[0-9a-f]{64}$/);
+    // Neither the code nor the credential is in the page address: the page keeps the computer, and its address names its room.
+    expect(new URL(phone.url()).hash).toBe("");
 
     // B19, B20: the header and the four groups in order, each row's request line.
-    await expect(phone.locator("[data-phone-header]")).toHaveAttribute("data-phone-header", "mac");
+    // The header names the computer, without the `.local` a macOS network name ends with (`headName`).
+    await expect(phone.locator("[data-phone-host-picker]")).toContainText(macName.replace(/\.local$/i, ""));
     const oneRow = phone.locator(`[data-phone-agent$="|${one}"]`);
     const twoRow = phone.locator(`[data-phone-agent$="|${two}"]`);
     await expect(phone.locator('[data-phone-group="needs_you"]').locator(`[data-phone-agent$="|${one}"]`)).toBeVisible({ timeout: 20_000 });
@@ -369,10 +345,10 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await ask(fixture, daemon!, two, "어느 브랜치에 올릴까요?");
     await expect(phone.locator('[data-phone-group="needs_you"] [data-phone-group-count]')).toHaveText("2", { timeout: 20_000 });
     // B41: an idle list sends nothing; the phone hears only changes.
-    const agentFrames = () => frames.filter((frame) => frame.includes('"type":"agents"')).length;
-    const idleStart = agentFrames();
+    const agentFrames = async () => (await phoneFrames(phone)).filter((frame) => frame.includes('"type":"agents"')).length;
+    const idleStart = await agentFrames();
     await quietFor(page, 3_000, "an idle phone list is sent no agents frame");
-    expect(agentFrames() - idleStart).toBeLessThanOrEqual(1);
+    expect((await agentFrames()) - idleStart).toBeLessThanOrEqual(1);
     await screenshot(phone, "mobile-phone-list");
 
     // The agent's conversation: the pane reports one's Claude session, whose
@@ -421,7 +397,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     fs.appendFileSync(transcript, `${turn("assistant", "turn 70 arrived", 70)}\n`);
     await expect(conversation.locator("[data-phone-message]").last()).toContainText("turn 70 arrived", { timeout: 20_000 });
     // Tool output and injected context never leave the Mac.
-    expect(frames.some((frame) => frame.includes("SECRET-TOOL-OUTPUT") || frame.includes("INJECTED-CONTEXT"))).toBe(false);
+    expect((await phoneFrames(phone)).some((frame) => frame.includes("SECRET-TOOL-OUTPUT") || frame.includes("INJECTED-CONTEXT"))).toBe(false);
     expect(await conversation.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     await conversation.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
@@ -507,11 +483,11 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await oneRow.tap();
     await expect(detail).toBeVisible();
     await work(daemon!, one);
-    await expect.poll(() => groupOf(frames, one)).toBe("working");
+    await expect.poll(async () => groupOf(await phoneFrames(phone), one)).toBe("working");
     await ask(fixture, daemon!, one, "정말 배포할까요?");
-    await expect.poll(() => groupOf(frames, one)).toBe("seen");
+    await expect.poll(async () => groupOf(await phoneFrames(phone), one)).toBe("seen");
     // The ask is listed read, so the daemon raises no notice and logs no decision: the read row is the state to wait for.
-    await expect.poll(() => readOf(frames, one)).toBe(true);
+    await expect.poll(async () => readOf(await phoneFrames(phone), one)).toBe(true);
     noPushBeyond(push.received, 1);
     await phone.locator('[data-phone-back="true"]').tap();
 
@@ -519,18 +495,18 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // so the pause switch still sends here. Reading two clears its notice (B34).
     await choosePush(page, "app_closed");
     await work(daemon!, two);
-    await expect.poll(() => groupOf(frames, two)).toBe("working");
+    await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("working");
     await ask(fixture, daemon!, two, "브라우저가 열려 있을 때");
     await expect.poll(() => push.received.length, { timeout: 20_000 }).toBe(2); // wait-ok: the browser-open question reaches the phone push endpoint
-    await expect.poll(() => groupOf(frames, two)).toBe("needs_you");
+    await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("needs_you");
     await page.keyboard.press("Escape");
     await expect(page.locator('[data-mobile-tab="true"]')).toHaveCount(0);
     await page.locator(`nav[data-sidebar] [data-project] [data-agent-open="${two}"]`).click();
-    await expect.poll(() => readOf(frames, two), { timeout: 20_000 }).toBe(true);
-    await expect.poll(() => groupOf(frames, two)).toBe("seen"); // a read ask leaves Needs You (operator decision 2026-11-23)
+    await expect.poll(async () => readOf(await phoneFrames(phone), two), { timeout: 20_000 }).toBe(true);
+    await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("seen"); // a read ask leaves Needs You (operator decision 2026-11-23)
     await page.close();
     await work(daemon!, one);
-    await expect.poll(() => groupOf(frames, one)).toBe("working");
+    await expect.poll(async () => groupOf(await phoneFrames(phone), one)).toBe("working");
     await ask(fixture, daemon!, one, "데스크톱이 닫혔을 때");
     await expect.poll(() => push.received.length, { timeout: 20_000 }).toBe(3);
     const closed = push.received[2]!;
@@ -559,16 +535,16 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     expect(phones.phones).toHaveLength(0);
     await screenshot(phone, "mobile-phone-revoked");
 
-    // B7: switching off removes only hide's own serve entry.
-    await desk.locator('[data-mobile-switch="true"]').click();
-    await expect.poll(() => tailscale.proxy(), { timeout: 20_000 }).toBeNull();
-    expect(tailscale.calls()).toContain("serve --yes --https=443 --set-path=/ off");
+    // With no phone left and no QR window open, the relay link goes.
+    await expect.poll(() => relay.rooms(), { timeout: 20_000 }).toBe(0);
 
     // B40: each kind is its own record, and no secret reaches the log.
     const log = coreLog(daemon);
-    for (const component of ["mobile_transport", "mobile_pairing", "mobile_phone", "mobile_push"]) expect(log).toContain(`"component":"${component}"`);
+    for (const component of ["mobile_pairing", "mobile_phone", "mobile_push"]) expect(log).toContain(`"component":"${component}"`);
     const code = new URLSearchParams(pairUrl.slice(pairUrl.indexOf("#") + 1)).get("pair") ?? "";
-    const credential = new URL(phone.url()).hash.slice(3);
+    const paired = (await phoneFrames(phone)).map((frame) => JSON.parse(frame) as { type?: string; credential?: string }).find((frame) => frame.type === "paired");
+    const credential = paired?.credential ?? "";
+    expect(credential).not.toBe("");
     for (const secret of [code, JSON.parse(Buffer.from(code, "base64url").toString("utf8")).code as string, credential, push.p256dh, push.auth]) {
       if (secret) expect(log).not.toContain(secret);
     }
@@ -577,25 +553,24 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     push.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
-// The direct phone uses the real daemon and /m/ worker; components cannot observe worker lookup and cleanup.
-test("a directly connected phone retries failed notification cleanup and can receive again", async ({ browser, page }) => {
+// The phone uses the real daemon and its computer's push worker; components cannot observe worker lookup and cleanup.
+test("a phone retries failed notification cleanup and can receive again", async ({ browser, page }) => {
   const fixture = await startFixture({ agents: false });
-  const tailscale = new FakeTailscale(); tailscale.install(); tailscale.ready();
+  const relay = await startLoopbackRelay();
   const push = await pushService();
   let daemon: Daemon | null = null;
   let context: BrowserContext | null = null;
   try {
-    daemon = await startHided(fixture, "mobile-receiving", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile-receiving", undefined, relay.env);
     await openMobileSettings(page, daemon);
-    await page.locator('[data-mobile-switch="true"]').click();
-    context = await phoneContext(browser, push);
+    context = await phoneContext(browser, relay, push);
     const phone = await context.newPage();
-    await phone.goto(await shownPairingUrl(page, daemon));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible();
     await phone.locator('[data-phone-settings-open]').tap();
     const receive = phone.getByRole("switch", { name: "Receive notifications", exact: true });
@@ -618,27 +593,24 @@ test("a directly connected phone retries failed notification cleanup and can rec
     await expect(receive).toHaveAttribute("aria-checked", "true");
     await expect.poll(() => phone.evaluate(() => (window as unknown as { __push: { subscribed: number } }).__push.subscribed)).toBe(2);
   } finally {
-    await context?.close(); push.close(); daemon?.stop(); fixture.stop(); tailscale.remove();
+    await context?.close(); push.close(); daemon?.stop(); fixture.stop(); await relay.stop();
   }
 });
 
 test("the phone caches group and row status words in the desktop language", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   let context: BrowserContext | null = null;
   try {
-    daemon = await startHided(fixture, "mobile-language", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile-language", undefined, relay.env);
     await openMobileSettings(page, daemon);
-    await page.locator('[data-mobile-switch="true"]').click();
     await choosePush(page, "app_closed");
-    context = await phoneContext(browser);
+    context = await phoneContext(browser, relay);
     const phone = await context.newPage();
-    await phone.goto(await shownPairingUrl(page, daemon));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator("[data-phone-empty]")).toHaveText("No agents are running", { timeout: 20_000 });
 
     // The core's explicit language reaches the phone and gives way to the phone's own once unset.
@@ -651,7 +623,8 @@ test("the phone caches group and row status words in the desktop language", asyn
     await expect
       .poll(() =>
         phone.evaluate(async () => {
-          const hit = await (await caches.open("hide-phone-words")).match("/m/words.json");
+          const room = new URLSearchParams(location.search).get("host");
+          const hit = await (await caches.open("hide-phone-words")).match(`/push/${room}/words.json`);
           return hit ? ((await hit.json()) as unknown) : null;
         }),
       )
@@ -699,28 +672,25 @@ test("the phone caches group and row status words in the desktop language", asyn
     await context?.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
 test("an empty list, the unreachable line, the phone limit and the seven-day revoke", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-limits", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile-limits", undefined, relay.env);
     await openMobileSettings(page, daemon);
-    await page.locator('[data-mobile-switch="true"]').click();
     await choosePush(page, "app_closed");
-    const phoneContextA = await phoneContext(browser);
+    const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
     const phone = await phoneContextA.newPage();
-    await phone.goto(await shownPairingUrl(page, daemon));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
 
     // B22: no agents, one line.
     await expect(phone.locator('[data-phone-empty="true"]')).toHaveText("No agents are running", { timeout: 20_000 });
@@ -735,13 +705,11 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     // B23, B8: the daemon goes away; the list dims under the unreachable line,
     // and the phone comes back on its own with the same credential.
     daemon = await daemon.restart(async () => {
-      await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("Not connected · hide on your Mac or Tailscale on your phone is off. Retrying", { timeout: 20_000 });
+      await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("has Hide turned off or is asleep · Retrying", { timeout: 20_000 });
       await screenshot(phone, "mobile-phone-unreachable");
     });
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 30_000 });
     await expect(phone.locator('[data-phone-unreachable="true"]')).toHaveCount(0);
-    const restarted = daemon.origin;
-    await expect.poll(() => tailscale.proxy(), { timeout: 20_000 }).toBe(restarted);
 
     // A Mac gone to sleep: hided stops answering and the phone's socket stays open. The phone asks
     // after 20 s of silence, hears nothing for 10 s, and shows the same line (30 s at most), then
@@ -749,7 +717,7 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     if (process.platform !== "win32") {
       process.kill(daemon.pid, "SIGSTOP");
       try {
-        await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("Not connected · hide on your Mac or Tailscale on your phone is off. Retrying", { timeout: 45_000 });
+        await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("has Hide turned off or is asleep · Retrying", { timeout: 45_000 });
         await expect(phone.locator('[data-phone-connected="false"]')).toBeVisible();
         await screenshot(phone, "mobile-phone-silent-hided");
       } finally {
@@ -772,8 +740,10 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     await openMobileSettings(page, daemon);
     await expectPush(page, true);
 
-    // B14: three more phones on record make four; a fifth is refused with the reason.
+    // B14: three more phones on record make four; a fifth is refused with the reason. They paired with the relay's QR
+    // (`origin`), which every current phone did; a phone an older build paired through Tailscale counts toward no limit.
     const record = (id: string, lastSeen: number) => ({
+      origin: "relay",
       id,
       name: `폰 ${id}`,
       credential_sha256: crypto.createHash("sha256").update(id).digest("hex"),
@@ -790,16 +760,16 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     });
     await openMobileSettings(page, daemon);
     await expect(page.locator("[data-mobile-phones]")).toHaveAttribute("data-mobile-phones", "4", { timeout: 20_000 });
-    const fifth = await (await phoneContext(browser)).newPage();
+    const fifth = await (await phoneContext(browser, relay)).newPage();
     contexts.push(fifth.context());
-    await fifth.goto(await shownPairingUrl(page, daemon));
-    await fifth.locator('[data-phone-pair="true"]').tap();
+    await fifth.goto(await shownPairingUrl(page, relay));
+    await connectButton(fifth).tap();
     await expect(fifth.locator('[data-phone-guidance="phone_limit"]')).toHaveText("You can connect up to 4 phones. Disconnect one in Settings > Devices on your Mac.", { timeout: 20_000 });
     await screenshot(page, "mobile-settings-ready");
 
     // B16: a phone away for eight days is revoked at start and told so when it opens.
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 30_000 });
-    const phoneId = (JSON.parse(fs.readFileSync(path.join(daemon.stateDir, "phones.json"), "utf8")) as { phones: { id: string; name: string }[] }).phones.find((entry) => entry.name === "iPhone")?.id;
+    const phoneId = (JSON.parse(fs.readFileSync(path.join(daemon.stateDir, "phones.json"), "utf8")) as { phones: { id: string; name: string }[] }).phones.find((entry) => !["b", "c", "d"].includes(entry.id))?.id;
     expect(phoneId).toBeTruthy();
     await phoneContextA.setOffline(true);
     daemon = await daemon.restart((stateDir) => {
@@ -816,27 +786,24 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     for (const context of contexts) await context.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
 test("the phone's start sheet starts an agent in a checkout, lists no Home, and keeps its text while the phone is away", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-start", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile-start", undefined, relay.env);
     await openMobileSettings(page, daemon);
-    await page.locator('[data-mobile-switch="true"]').click();
-    const phoneContextA = await phoneContext(browser);
+    const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
     const phone = await phoneContextA.newPage();
-    await phone.goto(await shownPairingUrl(page, daemon));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
 
     // B42: + opens the sheet; where is a checkout on This Mac (no Home is listed), who the remembered kind and model.
@@ -898,7 +865,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     for (const context of contexts) await context.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
@@ -921,9 +888,7 @@ const LINE_PLAN = {
 test("the phone's mission page ends each step in the desktop's line to the mission's destination from the core's frame", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ family: true });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
@@ -931,7 +896,7 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     fs.mkdirSync(repo, { recursive: true });
     initGithubRepository(repo);
     const gh = fakeGh(fixture.root);
-    daemon = await startHided(fixture, "mobile-mission-lines", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin, PATH: `${gh.bin}${path.delimiter}${fixture.fixturePath}` });
+    daemon = await startHided(fixture, "mobile-mission-lines", undefined, { ...relay.env, PATH: `${gh.bin}${path.delimiter}${fixture.fixturePath}` });
     const live = daemon;
     const checkout = fs.realpathSync(repo);
     const origin = path.join(fixture.root, "origin.git");
@@ -955,12 +920,11 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     });
 
     await openMobileSettings(page, live);
-    await page.locator('[data-mobile-switch="true"]').click();
-    const phoneContextA = await phoneContext(browser);
+    const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
     const phone = await phoneContextA.newPage();
-    await phone.goto(await shownPairingUrl(page, live));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
     await phone.locator('[data-phone-tab="missions"]').tap();
     await phone.locator("[data-phone-mission]").first().tap();
@@ -996,7 +960,7 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     for (const context of contexts) await context.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
@@ -1012,28 +976,23 @@ test("a View still open after its agent ended, and after its pane closed, reads 
   const fixture = await startFixture({ family: true });
   fs.mkdirSync(path.join(fixture.root, "fixture"), { recursive: true });
   fs.writeFileSync(path.join(fixture.root, "fixture", "metrics.html"), "<!doctype html><title>Metrics</title><h1 id=\"heading\">Usage metrics</h1>\n");
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-look-ended", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile-look-ended", undefined, relay.env);
     const live = daemon;
     const [pane] = fixture.panes;
     const agent = fixture.runAs(pane);
     await openMobileSettings(page, live);
-    await page.locator('[data-mobile-switch="true"]').click();
     // The agent opens it once a desktop page is there to show it.
     const opened = await agent(["file", "open", "metrics.html"]);
     expect(opened.status, opened.out).toBe(0);
-    const context = await phoneContext(browser);
+    const context = await phoneContext(browser, relay);
     contexts.push(context);
     const phone = await context.newPage();
-    const frames: string[] = [];
-    phone.on("websocket", (socket) => socket.on("framereceived", (frame) => frames.push(String(frame.payload))));
-    await phone.goto(await shownPairingUrl(page, live));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
     const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
     const tag = (await row.getAttribute("data-phone-agent"))!;
@@ -1059,7 +1018,7 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     // A page loaded on the agent's address finds it no longer listed, with its pane alive: the list is the pane's Views, and one reads.
     const at = new URL(phone.url());
     await phone.goto("about:blank");
-    await phone.goto(`${at.origin}${at.pathname}#open=${encodeURIComponent(tag)}`);
+    await phone.goto(`${at.origin}/?host=${at.searchParams.get("host")}&open=${encodeURIComponent(tag)}`);
     await expect(views).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and is told the unlisted pane's Views
     await views.tap();
     await phone.locator("[data-phone-look]").first().tap();
@@ -1069,9 +1028,9 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     // Reconnected, the phone opens the detail again; hided refuses it as gone and tells it the pane's Views once, so the list it
     // shows is the computer's and a read of it still works.
     await phone.locator('[data-phone-back="looks"]').tap();
-    frames.length = 0;
+    await forgetPhoneFrames(phone);
     daemon = await live.restart();
-    await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects to the restarted hided and opens its detail again
+    await expect.poll(async () => (await phoneFrames(phone)).some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects to the restarted hided and opens its detail again
     await phone.locator("[data-phone-look]").first().tap();
     await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the reconnect
     await phone.locator('[data-phone-back="looks"]').tap();
@@ -1086,16 +1045,16 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     await expect(line).toHaveText("This agent is no longer in the list. Replies can't be sent.");
     await screenshot(phone, "mobile-phone-look-after-pane-closed");
     await phone.locator('[data-phone-back="looks"]').tap();
-    frames.length = 0;
+    await forgetPhoneFrames(phone);
     daemon = await daemon.restart();
-    await expect.poll(() => frames.some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects and opens the closed pane's detail again
+    await expect.poll(async () => (await phoneFrames(phone)).some((frame) => frame.includes('"type":"looks"') && frame.includes("metrics.html")), { timeout: 30_000 }).toBe(true); // wait-ok: the phone reconnects and opens the closed pane's detail again
     await phone.locator("[data-phone-look]").first().tap();
     await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the second reconnect
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
@@ -1105,29 +1064,26 @@ test("a View an unregistered agent left open reads on the phone after its pane c
   const write = (name: string, heading: string) => fs.writeFileSync(path.join(fixture.root, "fixture", name), `<!doctype html><title>${heading}</title><h1 id="heading">${heading}</h1>\n`);
   write("metrics.html", "Usage metrics");
   write("notes.html", "Sleep notes");
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-look-ended", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile-look-ended", undefined, relay.env);
     const live = daemon;
     const [closing, sleeping] = fixture.panes;
     const closer = await agentPane(fixture, live.stateDir, closing);
     const sleeper = await agentPane(fixture, live.stateDir, sleeping);
     await openMobileSettings(page, live);
-    await page.locator('[data-mobile-switch="true"]').click();
     // The agents open them once a desktop page is there to show them.
     for (const [agent, file] of [[closer, "metrics.html"], [sleeper, "notes.html"]] as const) {
       const opened = await agent(["file", "open", file]);
       expect(opened.status, opened.out).toBe(0);
     }
-    const context = await phoneContext(browser);
+    const context = await phoneContext(browser, relay);
     contexts.push(context);
     const phone = await context.newPage();
-    await phone.goto(await shownPairingUrl(page, live));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
     const tags: string[] = [];
     for (const pane of [closing, sleeping]) {
@@ -1151,7 +1107,7 @@ test("a View an unregistered agent left open reads on the phone after its pane c
     const read = async (tag: string, heading: string, shot: string) => {
       const at = new URL(phone.url());
       await phone.goto("about:blank");
-      await phone.goto(`${at.origin}${at.pathname}#open=${encodeURIComponent(tag)}`);
+      await phone.goto(`${at.origin}/?host=${at.searchParams.get("host")}&open=${encodeURIComponent(tag)}`);
       await expect(phone.locator("[data-phone-view]").first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and opens the agent
       await screenshot(phone, `${shot}-opened`);
       await expect(views).toBeVisible({ timeout: 20_000 }); // wait-ok: the detail's list of Views arrives
@@ -1169,28 +1125,25 @@ test("a View an unregistered agent left open reads on the phone after its pane c
     for (const context of contexts) await context.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
 test("the phone's automations tab lists, runs, pauses and turns on again, keeps its list while the computer is away, and fills it again", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-automations", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mobile-automations", undefined, relay.env);
     const live = daemon;
     await openMobileSettings(page, live);
-    await page.locator('[data-mobile-switch="true"]').click();
-    const phoneContextA = await phoneContext(browser);
+    const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
     const phone = await phoneContextA.newPage();
-    await phone.goto(await shownPairingUrl(page, live));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
 
     // B35: none yet, one line, and no button makes one.
@@ -1250,16 +1203,14 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     for (const context of contexts) await context.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });
 
 test("the phone's PR tab lists a GitHub project's pull requests, refuses a merge whose head moved, then merges once on the head it read again", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
@@ -1271,18 +1222,17 @@ test("the phone's PR tab lists a GitHub project's pull requests, refuses a merge
     git(repo, ["add", "README.md"]);
     git(repo, ["commit", "-m", "initial"]);
     const gh = fakeGh(fixture.root);
-    daemon = await startHided(fixture, "mobile-prs", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin, PATH: `${gh.bin}${path.delimiter}${fixture.fixturePath}` });
+    daemon = await startHided(fixture, "mobile-prs", undefined, { ...relay.env, PATH: `${gh.bin}${path.delimiter}${fixture.fixturePath}` });
     await withControl(daemon, async (control) => {
       const project = await openProject(control, repo, "repo");
       control.send("github_request", { workspace_id: project.workspace, refresh: true });
     });
     await openMobileSettings(page, daemon);
-    await page.locator('[data-mobile-switch="true"]').click();
-    const phoneContextA = await phoneContext(browser);
+    const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
     const phone = await phoneContextA.newPage();
-    await phone.goto(await shownPairingUrl(page, daemon));
-    await phone.locator('[data-phone-pair="true"]').tap();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
 
     // B37: the open pull requests in the four groups, the merged one left out.
@@ -1328,6 +1278,6 @@ test("the phone's PR tab lists a GitHub project's pull requests, refuses a merge
     for (const context of contexts) await context.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });

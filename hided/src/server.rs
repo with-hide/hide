@@ -278,6 +278,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/ws", get(ws_upgrade))
+        .route(crate::mobile::direct::DOOR_PATH, get(phone_door))
         .route("/relay", get(relay_upgrade))
         .route("/relay/browser-source", post(relay_browser_source))
         .route(
@@ -327,9 +328,6 @@ pub fn router(state: AppState) -> Router {
             "/peer-screen/{device}/{*path}",
             get(crate::remote_screen::guest_asset),
         )
-        .route("/m", get(mobile_asset))
-        .route("/m/", get(mobile_asset))
-        .route("/m/{*path}", get(mobile_asset))
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(axum::middleware::from_fn(tailnet_gate))
         .with_state(state)
@@ -354,20 +352,25 @@ pub fn via_tailnet(headers: &HeaderMap) -> bool {
     !matches!(name, "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// A request from the tailnet reaches only the phone app's static shell,
-/// its hashed assets and `/ws`, where only a phone handshake is accepted.
+/// A request from the tailnet reaches only the phone's direct door, where
+/// only the phone half of the relay is spoken and the session is the same
+/// end-to-end Noise session as through the relay (mission-127).
 async fn tailnet_gate(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    if via_tailnet(request.headers()) {
-        let path = request.uri().path();
-        let allowed = path == "/ws"
-            || path == "/m"
-            || path.starts_with("/m/")
-            || path.starts_with("/assets/");
-        if !allowed {
-            return StatusCode::NOT_FOUND.into_response();
-        }
+    if via_tailnet(request.headers()) && request.uri().path() != crate::mobile::direct::DOOR_PATH {
+        return StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await
+}
+
+/// The phone's direct door (`mobile/direct.rs`). It asks for no Origin or
+/// token: what lets a phone in is the Noise session against this machine's
+/// key and the credential inside it, as through the relay, and nothing
+/// about the request (its forwarded address or tailnet login) is read.
+async fn phone_door(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    let mobile = Arc::clone(&state.mobile);
+    ws.max_message_size(hide_relay_protocol::frame::MAX_FRAME)
+        .max_frame_size(hide_relay_protocol::frame::MAX_FRAME)
+        .on_upgrade(move |socket| crate::mobile::direct::serve(socket, mobile))
 }
 
 /// Whether `headers` carry this daemon's token, as the desktop host sends
@@ -678,63 +681,6 @@ pub(crate) async fn ui_asset(ui_dir: Option<&Path>, path: &str) -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-/// One file of the built web app by its path under `web/dist`: embedded in
-/// a release build, read from the confined UI folder in a debug build.
-async fn ui_file(state: &AppState, relative: &str) -> Option<Response> {
-    let (content_type, bytes): (&'static str, Vec<u8>) = if has_embedded_ui() {
-        let (name, bytes) = embedded_file(relative)?;
-        (mime_for(std::path::Path::new(name)), bytes.to_vec())
-    } else {
-        let candidate = confined_file(state.ui_dir.as_deref()?, relative)?;
-        if !candidate.is_file() {
-            return None;
-        }
-        (
-            mime_for(&candidate),
-            tokio::fs::read(&candidate).await.ok()?,
-        )
-    };
-    let mut response = Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", content_type);
-    // The service worker and the manifest are read fresh so a new build
-    // replaces the cached app (PRD D-16).
-    if relative.ends_with("sw.js")
-        || relative.ends_with(".webmanifest")
-        || relative.ends_with(".html")
-    {
-        response = response.header("cache-control", "no-cache");
-    }
-    Some(
-        response
-            .body(Body::from(bytes))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
-    )
-}
-
-/// The phone app (PRD D-16): `/m/` is `mobile.html` and `/m/<file>` is
-/// `m/<file>` (manifest, service worker, icons); its scripts and styles are
-/// the shared `/assets`. Runtime data never comes from here, only over `/ws`.
-async fn mobile_asset(uri: Uri, State(state): State<AppState>) -> Response {
-    let path = uri.path();
-    if path == "/m" {
-        return Response::builder()
-            .status(StatusCode::PERMANENT_REDIRECT)
-            .header(header::LOCATION, "/m/")
-            .body(Body::empty())
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    }
-    let rest = path.trim_start_matches("/m/");
-    let relative = if rest.is_empty() {
-        "mobile.html".to_owned()
-    } else {
-        format!("m/{rest}")
-    };
-    ui_file(&state, &relative)
-        .await
-        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
-}
-
 async fn ws_upgrade(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
@@ -744,22 +690,8 @@ async fn ws_upgrade(
         .get("origin")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let user_agent = headers
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .chars()
-        .take(512)
-        .collect::<String>();
     let proxied = via_tailnet(&headers);
-    // A phone's frames are small; a tailnet caller may not buffer more.
-    let ws = if proxied {
-        ws.max_message_size(TAILNET_MAX_MESSAGE)
-            .max_frame_size(TAILNET_MAX_MESSAGE)
-    } else {
-        ws
-    };
-    ws.on_upgrade(move |socket| client_loop(socket, state, origin, user_agent, proxied))
+    ws.on_upgrade(move |socket| client_loop(socket, state, origin, proxied))
 }
 
 /// Serves one device pane's command stream (`node_panes`): HTTP over the
@@ -844,8 +776,6 @@ async fn link_client_loop(mut socket: WebSocket, route: LinkRoute) {
     }
 }
 
-/// The largest message a WebSocket that came through `tailscale serve` may send.
-const TAILNET_MAX_MESSAGE: usize = 64 * 1024;
 /// How long a new WebSocket may wait before its first frame.
 pub(crate) const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -867,18 +797,13 @@ async fn client_loop(
     mut socket: WebSocket,
     state: AppState,
     origin: Option<String>,
-    user_agent: String,
     proxied: bool,
 ) {
-    // This Mac's tailnet address is an allowed Origin only while Mobile is
-    // exposed, and only for a phone: the shell token is never accepted from
-    // it, nor from anything that came through `tailscale serve` (PRD D-16).
-    // A proxied request is never loopback, whatever Origin it claims: a
-    // client outside a browser can write any Origin, so through serve only
-    // the Mac's tailnet Origin counts, and only while Mobile is exposed.
+    // Only a window of this machine: nothing that came through `tailscale
+    // serve` (the tailnet gate keeps it off `/ws` already), whatever Origin it
+    // claims, since a client outside a browser can write any Origin.
     let loopback = !proxied && check_origin(origin.as_deref(), &state.allowed_origins).is_ok();
-    let tailnet = !loopback && state.mobile.origin_allowed(origin.as_deref());
-    if !loopback && !tailnet {
+    if !loopback {
         refuse(&mut socket, CloseReason::OriginNotAllowed, None).await;
         return;
     }
@@ -897,32 +822,7 @@ async fn client_loop(
             return;
         }
     };
-    let first_value = serde_json::from_str::<Value>(&first).unwrap_or(Value::Null);
-    if crate::mobile::phone::is_phone(&first_value) {
-        let _seat = match LocalSeat::take(&state) {
-            Ok(seat) => seat,
-            Err(count) => {
-                refuse(&mut socket, CloseReason::ClientLimit, Some(count)).await;
-                return;
-            }
-        };
-        state.clients.fetch_add(1, Ordering::SeqCst);
-        crate::mobile::phone::serve(
-            socket,
-            first_value,
-            Arc::clone(&state.mobile),
-            connection,
-            user_agent,
-        )
-        .await;
-        client_gone(&state, connection, false, false);
-        return;
-    }
-    if !loopback {
-        refuse(&mut socket, CloseReason::OriginNotAllowed, None).await;
-        return;
-    }
-    let handshake: Handshake = match serde_json::from_value(first_value) {
+    let handshake: Handshake = match serde_json::from_str(&first) {
         Ok(value) => value,
         Err(_) => {
             refuse(&mut socket, CloseReason::InvalidToken, None).await;

@@ -335,7 +335,7 @@ async fn before_the_relays_first_pass() {
     let registration = AppKey::new().registration(&"ab".repeat(32));
     assert!(store::write_logged(
         &store::settings_path(&state),
-        &json!({"enabled": true, "method": "relay", "push_mode": "always"}),
+        &json!({"push_mode": "always"}),
     ));
     assert!(store::write_logged(
         &store::phones_path(&state),
@@ -350,14 +350,14 @@ async fn before_the_relays_first_pass() {
     let mobile = test_mobile(directory.path(), &Arc::default());
     assert!(
         mobile.lock().relay_keys.is_some(),
-        "the keys are made where the relay is turned on, not by its first pass"
+        "the keys are made where a paired phone needs the roads, not by the relay's first pass"
     );
     let payload = mobile
         .push_payload(&notice("a"), &BTreeSet::new())
         .expect("a notice carries its room without waiting for the relay");
     assert_eq!(payload["room"], json!(room(&mobile)));
-    // A method change can race a delivery, and a start whose key write failed leaves
-    // none either: the delivery makes the pair rather than dropping the notice and
+    // A start whose key write failed leaves none: the delivery makes the pair
+    // rather than dropping the notice and
     // the closes it carries.
     {
         let mut inner = mobile.lock();
