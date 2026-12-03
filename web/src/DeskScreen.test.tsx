@@ -619,6 +619,64 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(`${OPEN} [data-desk-sent-attachments]`)?.textContent).toContain("install.log");
   });
 
+  // B52 (bots-contract-for-screens): a new post carries the window's key, the same on a resend of the same post, so
+  // the core makes one thread whether it saved the first send (its answer lost with the link) or hided lost the
+  // staging before it saved (`unknown_stage`, staged again once under the same key); a changed post takes a new key.
+  it("sends a post again after a lost answer with its first key, and a changed post with a new one (B52)", async () => {
+    useUiStore.setState({ deskDrafts: { hide: { text: "배포 점검해 줘", mentions: [] } } });
+    await render(withBots());
+    sendAnswer = () => ({ ok: false, code: "socket_closed" });
+    await press("[data-desk-composer-send]");
+    await settle();
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("배포 점검해 줘");
+    sendAnswer = () => ({ ok: true, value: { thread: 1 } });
+    await press("[data-desk-composer-send]");
+    await settle();
+    const [lost, again] = posts() as { intent: string; bot: string }[];
+    expect(lost!.bot).toBe("hide");
+    expect(lost!.intent).toMatch(/^[0-9a-f-]{36}$/);
+    expect(again!.intent).toBe(lost!.intent);
+    expect(useUiStore.getState().deskRoom.thread).toBe(1);
+
+    // The new post goes from the room's own box, the thread now open at the right.
+    await act(async () => useUiStore.getState().setDeskDraft("hide", { text: "서명도 봐 줘", mentions: [] }));
+    sendAnswer = () => ({ ok: true, value: { thread: 2 } });
+    await press("[data-desk-chat-column] [data-desk-composer-send]");
+    await settle();
+    expect(posts()).toHaveLength(3);
+    expect((posts().at(-1) as { intent: string }).intent).not.toBe(lost!.intent);
+  });
+
+  it("stages a post's files again once under the same key when hided lost its staging (B52)", async () => {
+    configureAttachments({ dispatch: (event) => { events.push(event); return true; }, sendBinary: () => undefined });
+    useUiStore.setState({ deskDrafts: { hide: { text: "로그 봐 줘", mentions: [] } } });
+    await render(withBots());
+    await dropFile("install.log", [7, 8]);
+    let sends = 0;
+    sendAnswer = () => (++sends === 1 ? { ok: false, code: "unknown_stage" } : { ok: true, value: { thread: 1 } });
+    await press("[data-desk-composer-send]");
+    await settle();
+    await settle();
+    const [first, restaged] = posts() as { intent: string; stages: string[] }[];
+    expect(posts()).toHaveLength(2);
+    expect(restaged!.intent).toBe(first!.intent);
+    expect(restaged!.stages[0]).not.toBe(first!.stages[0]);
+    expect(sent("attachment_stage")).toHaveLength(2);
+    expect(useUiStore.getState().deskRoom.thread).toBe(1);
+  });
+
+  // Review round 1: one tray served every room, so a file attached in one bot's room stood in every room's box.
+  it("keeps a file attached in one bot's room in that room's box alone", async () => {
+    configureAttachments({ dispatch: (event) => { events.push(event); return true; }, sendBinary: () => undefined });
+    await render(withBots());
+    await dropFile("install.log", [7, 8]);
+    expect(tiles()).toHaveLength(1);
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    expect(tiles()).toEqual([]);
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "hide")));
+    expect(tiles()).toHaveLength(1);
+  });
+
   // Operator report 2026-12-02 for the session box, the same rule here: leaving Desk and coming back keeps the files, as the words.
   it("keeps the files in Hide Bot's own box while Desk is left and comes back, and lets them go once the post is taken", async () => {
     configureAttachments({ dispatch: (event) => { events.push(event); return true; }, sendBinary: () => undefined });

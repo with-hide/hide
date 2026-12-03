@@ -14,6 +14,7 @@ import { callDeskThreads } from "./deskThreadCall";
 import { useInterfaceTranslation } from "./i18n/client";
 import { catalogWorkspaces, localDeviceId } from "./snapshot";
 import { useShellStore } from "./store";
+import { resendKey, STAGE_LOST } from "./resendKey";
 import { useUiStore, type BotSettingsOpen } from "./ui";
 
 const REFUSALS = new Set([
@@ -46,8 +47,9 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
   const [picture, setPicture] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // One key for this window's create, so a create sent again after a lost answer makes no second bot (B52).
-  const [intent] = useState(() => crypto.randomUUID());
+  // One key per bot this window makes (B52): a create sent again unchanged, after a lost answer or a staging hided
+  // emptied, keeps it and makes no second bot; a draft changed since takes a new one.
+  const [makeKey] = useState(resendKey);
   const words = useRefusalWords();
   const close = () => useUiStore.getState().setBotSettings(null);
   // The bot this window edits was deleted elsewhere: the window has nothing to edit.
@@ -60,7 +62,7 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
   }, [draft.photo]);
   if (!desk || gone) return null;
   const projects = catalogWorkspaces(rest).filter((workspace) => workspace.device_id === localDeviceId(rest)).map((workspace) => ({ id: workspace.id, name: workspace.label }));
-  const save = () => {
+  const save = (restaged = false) => {
     setError(null);
     let stage: string | null = null;
     if (draft.photo.kind === "new" && picture) {
@@ -71,13 +73,18 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
     }
     const edit = botEditOf(bot, draft, stage);
     setBusy(true);
-    const call = bot ? callDeskThreads({ bot_edit: { ...edit, id: bot.id } }) : callDeskThreads({ bot_create: { ...edit, intent } });
+    // A core before many bots takes no `intent`.
+    const intent = desk.bots !== undefined ? makeKey.of(JSON.stringify({ draft, picture: picture?.name ?? null })) : null;
+    const call = bot ? callDeskThreads({ bot_edit: { ...edit, id: bot.id } }) : callDeskThreads({ bot_create: intent === null ? edit : { ...edit, intent } });
     void call.then((answer) => {
       setBusy(false);
+      // Hided let its staging go (a restart): the picture is staged again and goes with the same key, once.
+      if (!answer.ok && answer.code === STAGE_LOST && stage !== null && !restaged) return save(true);
       if (!answer.ok) {
         useShellStore.getState().noteDiagnostic(`desk bot save: ${answer.code}`);
         return setError(words(answer.code));
       }
+      makeKey.taken();
       close();
       // A new bot's room comes forward, as the press that made it asked for it (B4, B7).
       if (!bot) actions.openDeskBot(answer.value.bot);
@@ -108,7 +115,7 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
       error={error}
       onDraft={setDraft}
       onPhoto={choosePhoto}
-      onSave={save}
+      onSave={() => save()}
       onDelete={() => bot && useUiStore.getState().setBotDelete(bot.id)}
       onClose={close}
       onAgentSettings={() => {
