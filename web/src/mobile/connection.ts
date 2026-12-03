@@ -50,13 +50,13 @@ import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
-import { RelaySocket, type PhoneSocket } from "./relaySocket";
+import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
 import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
-import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validMachine, type PairedHost } from "./hosts";
+import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validDirect, validMachine, type PairedHost } from "./hosts";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
 
 let relayHost: PairedHost | null = null;
@@ -359,7 +359,9 @@ function connect(): void {
       pushConnected();
       if (relayHost) {
         // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
-        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
+        // The direct door goes with the hello that names it and is dropped by one that names none (mission-127).
+        const direct = frame.direct?.host;
+        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined, direct: validDirect(direct) ? direct : undefined };
         patch({ relayError: usePhone.getState().relayError === "loadError" ? "loadError" : null });
         storeCredential(credential);
       }
@@ -1397,9 +1399,10 @@ async function startRelay(): Promise<void> {
 
 /** What the hosted page follows for as long as it is open: the network, the foreground, leaving, and Back between computers. */
 function listenToPage(): void {
-  window.addEventListener("online", wake);
+  // A network change ends every direct door's rest after a failure: the next attempt tries it first again.
+  window.addEventListener("online", () => { directMayRetry(); wake(); });
   window.addEventListener("offline", () => { if (socket) lose(socket); });
-  document.addEventListener("visibilitychange", () => { if (!hidden()) wake(); });
+  document.addEventListener("visibilitychange", () => { if (!hidden()) { directMayRetry(); wake(); } });
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
   // Back and forward between computers this page switched to in place follow the address as a load of it would.

@@ -1,7 +1,10 @@
-//! Settings › Devices and the phone socket against a real daemon and a fake
-//! `tailscale` CLI (PRD mobile-companion B1-B10, B13-B18, B36, B37). The fake
-//! keeps its whole state in files in the test's own folder, so nothing here
-//! reaches the machine's Tailscale.
+//! Settings › Devices, the direct door and the phone's session against a real
+//! daemon, a fixture relay that only admits it and hands out the pairing QR
+//! (`mobile_relay`), and a fake `tailscale` CLI (PRD mobile-companion B1-B18,
+//! B36, B37; mission-127). The fake keeps its whole state in files in the
+//! test's own folder, so nothing here reaches the machine's Tailscale. A phone
+//! here reaches the daemon by the direct door on loopback, which speaks the
+//! phone half of the relay and carries the same Noise session.
 // A daemon starts only where it can listen for panes locally, which Windows
 // cannot yet (#315).
 #![cfg(unix)]
@@ -9,19 +12,28 @@
 use std::path::Path;
 use std::time::Duration;
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
+use hide_relay_protocol::{
+    admission::{ClientMessage, ServerMessage},
+    noise::Session,
+    qr::PairingQr,
+};
 use hided::env::Env;
+use hided::mobile::direct::DIRECT_PORT;
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 
+use crate::mobile_relay::Device;
 use crate::support::fake_tailscale::{DNS, FakeTailscale};
 
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-fn env(dir: &Path, tailscale: &Path) -> Env {
+fn env(dir: &Path, tailscale: &Path, relay_port: u16) -> Env {
     Env {
         home: dir.to_path_buf(),
         state_dir: dir.join("state"),
@@ -38,7 +50,10 @@ fn env(dir: &Path, tailscale: &Path) -> Env {
         host_cli_dir: None,
         pane_id: None,
         tailscale_bin: Some(tailscale.to_path_buf()),
-        relay_url: "ws://127.0.0.1:9/ws".to_owned(),
+        relay_url: format!("ws://127.0.0.1:{relay_port}/ws"),
+        // The fake's tailnet name resolves nowhere: the door is checked on
+        // the daemon's own port.
+        direct_check_loopback: true,
         peer_direct: None,
         peer_relay: None,
         peer_relay_only: false,
@@ -56,12 +71,6 @@ async fn connect(port: u16, origin: &str) -> Socket {
     request
         .headers_mut()
         .insert(ORIGIN, origin.parse().unwrap());
-    request.headers_mut().insert(
-        "user-agent",
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"
-            .parse()
-            .unwrap(),
-    );
     tokio_tungstenite::connect_async(request)
         .await
         .expect("ws connect")
@@ -72,14 +81,203 @@ fn loopback(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-async fn next_frame(socket: &mut Socket) -> Option<Value> {
-    loop {
-        match tokio::time::timeout(Duration::from_secs(15), socket.next()).await {
-            Ok(Some(Ok(Message::Text(text)))) => return serde_json::from_str(&text).ok(),
-            Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Err(_) => return None,
-            Ok(Some(Ok(_))) => {}
-            Ok(Some(Err(_))) => return None,
+/// What reads one JSON frame at a time: a window's socket, or a phone's
+/// session. `None` once it closed or went quiet for 15 s.
+trait Frames {
+    async fn frame(&mut self) -> Option<Value>;
+}
+
+impl Frames for Socket {
+    async fn frame(&mut self) -> Option<Value> {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(15), self.next()).await {
+                Ok(Some(Ok(Message::Text(text)))) => return serde_json::from_str(&text).ok(),
+                Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Err(_) => return None,
+                Ok(Some(Ok(_))) => {}
+                Ok(Some(Err(_))) => return None,
+            }
         }
+    }
+}
+
+async fn next_frame(socket: &mut impl Frames) -> Option<Value> {
+    socket.frame().await
+}
+
+/// A phone on the direct door: the room its QR names, then the Noise
+/// session against the key in that QR, as the phone app opens it.
+struct Phone {
+    socket: Socket,
+    session: Session,
+}
+
+impl Phone {
+    async fn open(port: u16, qr: &PairingQr) -> Self {
+        Self::open_with(port, qr, &[]).await
+    }
+
+    /// Opens the door with `headers` on the upgrade, as `tailscale serve`
+    /// adds its own.
+    async fn open_with(port: u16, qr: &PairingQr, headers: &[(&'static str, &str)]) -> Self {
+        let mut request = format!("ws://127.0.0.1:{port}/phone")
+            .into_client_request()
+            .unwrap();
+        for (name, value) in headers {
+            request.headers_mut().insert(*name, value.parse().unwrap());
+        }
+        let mut socket = tokio_tungstenite::connect_async(request)
+            .await
+            .expect("the door opens")
+            .0;
+        let join = ClientMessage::Phone {
+            version: 1,
+            room: qr.room.clone(),
+        };
+        socket
+            .send(Message::Text(join.encode().unwrap().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Text(text))) = socket.next().await else {
+            panic!("the door answers the join");
+        };
+        let ServerMessage::Joined { connection, .. } = ServerMessage::decode(&text).unwrap() else {
+            panic!("joined, not {text}");
+        };
+        let public: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(&qr.noise_key)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let mut session = Session::initiator(&public, connection).unwrap();
+        socket
+            .send(Message::Binary(session.write_handshake().unwrap().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Binary(bytes))) = socket.next().await else {
+            panic!("the Noise response");
+        };
+        session.read_handshake(&bytes).unwrap();
+        Self { socket, session }
+    }
+
+    async fn try_send(&mut self, message: Value) -> Result<(), String> {
+        let frames = self
+            .session
+            .send_message(message.to_string().as_bytes())
+            .map_err(|error| format!("{error:?}"))?;
+        for frame in frames {
+            self.socket
+                .send(Message::Binary(frame.into()))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+impl Frames for Phone {
+    async fn frame(&mut self) -> Option<Value> {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(15), self.socket.next()).await {
+                Ok(Some(Ok(Message::Binary(bytes)))) => {
+                    if let Some(plain) = self.session.recv_message(&bytes, 0).ok()? {
+                        return serde_json::from_slice(&plain).ok();
+                    }
+                }
+                Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Err(_) => return None,
+                Ok(Some(Ok(_))) => {}
+                Ok(Some(Err(_))) => return None,
+            }
+        }
+    }
+}
+
+async fn send_phone(socket: &mut Phone, message: Value) {
+    socket.try_send(message).await.unwrap();
+}
+
+/// A daemon with its window's socket, the fixture relay it dials and the
+/// fake Tailscale it runs.
+struct Daemon {
+    running: hided::RunningDaemon,
+    shell: Socket,
+    relay: TcpListener,
+    link: Option<Device>,
+    fake: FakeTailscale,
+}
+
+impl Daemon {
+    /// Starts a daemon whose Tailscale is ready.
+    async fn start(dir: &Path) -> Self {
+        let fake = FakeTailscale::new(dir);
+        fake.ready();
+        Self::start_with(dir, fake).await
+    }
+
+    async fn start_with(dir: &Path, fake: FakeTailscale) -> Self {
+        let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let running = hided::start_daemon(env(dir, &fake.bin, relay.local_addr().unwrap().port()))
+            .await
+            .unwrap();
+        let shell = renderer(&running).await;
+        Self {
+            running,
+            shell,
+            relay,
+            link: None,
+            fake,
+        }
+    }
+
+    fn port(&self) -> u16 {
+        self.running.port
+    }
+
+    /// Asks for a code as the QR window does, admits the relay the first
+    /// time it dials, and returns the QR once it is shown.
+    async fn show_qr(&mut self) -> PairingQr {
+        event(&mut self.shell, "mobile_show_code", json!({})).await;
+        if self.link.is_none() {
+            self.link = Some(crate::mobile_relay::accept(&self.relay).await);
+        }
+        let shown = mobile_frame(&mut self.shell, |frame| frame["qr"].is_string()).await;
+        let link = shown["qr"].as_str().unwrap();
+        assert!(
+            link.starts_with("https://app.withhide.dev/#pair="),
+            "{link}"
+        );
+        PairingQr::decode(link).unwrap()
+    }
+
+    /// Pairs one phone on the door; returns its session after `hello`, the
+    /// QR it scanned, its id and its credential.
+    async fn paired_phone(&mut self) -> (Phone, PairingQr, String, String) {
+        let qr = self.show_qr().await;
+        let (mut socket, answer) = pair(self.port(), &qr).await;
+        assert_eq!(answer["type"], "paired", "{answer}");
+        let phone_id = answer["phone_id"].as_str().unwrap().to_owned();
+        let credential = answer["credential"].as_str().unwrap().to_owned();
+        let hello = loop {
+            let frame = next_frame(&mut socket).await.expect("hello");
+            if frame["type"] == "hello" {
+                break frame;
+            }
+        };
+        assert_eq!(hello["silent_limit_ms"], 45_000);
+        // The frames queued before the pairing list no phone; reading up to
+        // the one that lists this phone leaves a later "no phones" frame to a
+        // revoke.
+        mobile_frame(&mut self.shell, |frame| {
+            frame["phones"]
+                .as_array()
+                .is_some_and(|phones| phones.iter().any(|phone| phone["id"] == phone_id.as_str()))
+        })
+        .await;
+        (socket, qr, phone_id, credential)
+    }
+
+    fn stop(self) {
+        self.running.stop();
     }
 }
 
@@ -89,14 +287,6 @@ async fn renderer(running: &hided::RunningDaemon) -> Socket {
     socket
         .send(Message::Text(
             json!({"token": running.token, "schema_version": 2, "client_kind": "desktop"})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-    socket
-        .send(Message::Text(
-            json!({"schema_version":2,"kind":"mobile_method","payload":{"method":"tailscale"}})
                 .to_string()
                 .into(),
         ))
@@ -136,66 +326,78 @@ async fn event(socket: &mut Socket, kind: &str, payload: Value) {
         .unwrap();
 }
 
-fn pair_code(qr: &str) -> String {
-    pair_code_at(qr, DNS)
-}
-
-fn pair_code_at(qr: &str, dns: &str) -> String {
-    use base64::Engine;
-    let encoded = qr.split("#pair=").nth(1).unwrap();
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(encoded)
-        .unwrap();
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["v"], 1);
-    assert_eq!(value["endpoint"], format!("https://{dns}"));
-    value["code"].as_str().unwrap().to_owned()
-}
-
-async fn pair(port: u16, origin: &str, code: &str) -> (Socket, Value) {
-    let mut socket = connect(port, origin).await;
-    socket
-        .send(Message::Text(
-            json!({"client_kind": "phone", "pair": code, "name": "Mozilla/5.0 (iPhone)"})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+/// Pairs on the door with the code in `qr`; the session and its first answer.
+async fn pair(port: u16, qr: &PairingQr) -> (Phone, Value) {
+    let mut socket = Phone::open(port, qr).await;
+    send_phone(
+        &mut socket,
+        json!({"client_kind": "phone", "pair": qr.code, "name": "iPhone"}),
+    )
+    .await;
     let first = next_frame(&mut socket).await.expect("an answer");
     (socket, first)
 }
 
-async fn phone(port: u16, credential: &str) -> (Socket, Value) {
-    phone_at(port, DNS, credential).await
-}
-
-async fn phone_at(port: u16, dns: &str, credential: &str) -> (Socket, Value) {
-    let mut socket = connect(port, &format!("https://{dns}")).await;
-    socket
-        .send(Message::Text(
-            json!({"client_kind": "phone", "token": credential, "schema_version": 2})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+/// Connects a paired phone on the door; the session and its first answer.
+async fn phone(port: u16, qr: &PairingQr, credential: &str) -> (Phone, Value) {
+    let mut socket = Phone::open(port, qr).await;
+    send_phone(
+        &mut socket,
+        json!({"client_kind": "phone", "token": credential}),
+    )
+    .await;
     let first = next_frame(&mut socket).await.expect("an answer");
     (socket, first)
 }
 
-async fn close_code(socket: &mut Socket) -> Option<u16> {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while let Some(frame) = socket.next().await {
-            if let Ok(Message::Close(Some(close))) = frame {
-                return Some(close.code.into());
+/// Revokes the phone in Settings and returns once the shell's list no longer
+/// has it. The phone was listed first (`paired_phone`), so the list without
+/// it that this waits for is the revoke's own.
+async fn revoke_from_settings(shell: &mut Socket, phone_id: &str) {
+    event(shell, "mobile_revoke", json!({"phone_id": phone_id})).await;
+    mobile_frame(shell, |frame| {
+        frame["phones"]
+            .as_array()
+            .is_some_and(|phones| phones.iter().all(|phone| phone["id"] != phone_id))
+    })
+    .await;
+}
+
+/// Returns once hided closed its relay link, with what it sent before passed
+/// over.
+async fn link_closed(link: &mut Device) {
+    let closed = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match link.next().await {
+                None | Some(Ok(Message::Close(_))) | Some(Err(_)) => return,
+                Some(Ok(_)) => {}
             }
         }
-        None
     })
-    .await
-    .ok()
-    .flatten()
+    .await;
+    assert!(closed.is_ok(), "the relay link stayed");
+}
+
+async fn http_status(port: u16, path: &str, headers: &[&str]) -> String {
+    let url = format!("http://127.0.0.1:{port}{path}");
+    let mut args = vec![
+        "-s",
+        "-o",
+        "/dev/null",
+        "-w",
+        "%{http_code}",
+        "--path-as-is",
+    ];
+    for header in headers {
+        args.extend(["-H", header]);
+    }
+    args.push(&url);
+    let output = tokio::process::Command::new("/usr/bin/curl")
+        .args(&args)
+        .output()
+        .await
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap()
 }
 
 /// The macOS app's executable answers as the CLI only when asked to, and
@@ -259,463 +461,475 @@ async fn a_process_left_holding_the_command_s_output_does_not_hold_its_answer() 
     assert_eq!(status.dns_name.as_deref(), Some(DNS));
 }
 
-/// Changes of Mobile's own settings that meet a pass already running cost one
+/// Changes of what the door needs that meet a pass already running cost one
 /// pass more, not one each: the pass that follows reads them all (`PassOwed`).
-/// The first pass is held inside `tailscale status` so both changes arrive
-/// while it runs. Each change spawns a pass of its own, which waits on the
-/// pass lock behind it; a forced pass asked for after them is handed the lock
-/// after them (the lock goes in the order it was asked for), so the count is
-/// final once a second one returns. What can run: the held pass, one pass for
-/// the debt the two changes left (a stale pass of the start may take it before
-/// the forced one does, or the forced one settles it), and the two forced
-/// ones, so four at most; a pass for each change is at least five.
+/// The first pass is held inside `tailscale status` so the changes arrive
+/// while it runs. A change only owes a pass, which the resident loop or a
+/// forced pass runs; the two forced passes asked for after the release run
+/// in the order they were asked for, so the count is final once the second
+/// one returns. What can run: the held pass, one pass for the debt the
+/// changes left, and the two forced ones, so four at most; a pass for each
+/// change is at least five.
 #[tokio::test]
 async fn two_changes_that_meet_a_running_pass_cost_one_pass_more() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
+    let daemon = Daemon::start(dir.path()).await;
     let change =
         |kind: &str, payload: Value| json!({"schema_version": 2, "kind": kind, "payload": payload});
-    let mobile = &running.mobile;
-    mobile
-        .handle_event(0, &change("mobile_method", json!({"method": "tailscale"})))
-        .unwrap();
+    let mobile = &daemon.running.mobile;
     mobile.reconcile().await;
-    assert_eq!(fake.status_runs(), 0, "off never runs tailscale (B1)");
+    assert_eq!(
+        daemon.fake.status_runs(),
+        0,
+        "with no phone and no QR asked for, tailscale never runs (B1)"
+    );
 
-    fake.hold_status();
+    daemon.fake.hold_status();
     mobile
-        .handle_event(0, &change("mobile_enable", json!({"enabled": true})))
+        .handle_event(0, &change("mobile_show_code", json!({})))
         .unwrap();
-    fake.wait_for_status_runs(1).await;
+    let held = mobile.clone();
+    let first = tokio::spawn(async move { held.reconcile().await });
+    daemon.fake.wait_for_status_runs(1).await;
     mobile
-        .handle_event(0, &change("mobile_enable", json!({"enabled": false})))
+        .handle_event(0, &change("mobile_hide_code", json!({})))
         .unwrap();
     mobile
-        .handle_event(0, &change("mobile_enable", json!({"enabled": true})))
+        .handle_event(0, &change("mobile_show_code", json!({})))
         .unwrap();
-    fake.release_status();
+    daemon.fake.release_status();
+    first.await.unwrap();
     mobile.reconcile().await;
     mobile.reconcile().await;
 
-    let runs = fake.status_runs();
+    let runs = daemon.fake.status_runs();
     assert!(
         runs <= 4,
         "tailscale status ran {runs} times; the two changes should cost one pass"
     );
-    running.stop();
+    daemon.running.mobile.shutdown().await;
+    daemon.stop();
 }
 
+/// With no phone paired and no QR window asking for a code, nothing runs:
+/// no relay link, no `tailscale` command, and Settings opening starts
+/// neither (mission-127, B1).
 #[tokio::test]
-async fn mobile_is_off_by_default_and_never_runs_tailscale() {
+async fn nothing_runs_without_a_phone_or_a_qr_window() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let frame = mobile_frame(&mut shell, |_| true).await;
-    assert_eq!(frame["enabled"], false);
-    assert_eq!(frame["exposure"], "off");
+    let mut daemon = Daemon::start(dir.path()).await;
+    let frame = mobile_frame(&mut daemon.shell, |_| true).await;
+    assert_eq!(frame["relay"]["state"], "off");
     assert!(frame["qr"].is_null());
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(fake.calls(), "", "off never runs tailscale (B1)");
-    // The tailnet origin is not allowed while off (B18).
-    let mut outside = connect(running.port, &format!("https://{DNS}")).await;
-    outside
-        .send(Message::Text(
-            json!({"client_kind": "phone", "pair": "x"})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(close_code(&mut outside).await, Some(4002));
-    running.stop();
+    assert_eq!(frame["phones"], json!([]));
+    assert_eq!(frame["url"], "https://app.withhide.dev/");
+    event(
+        &mut daemon.shell,
+        "mobile_observe",
+        json!({"observing": true}),
+    )
+    .await;
+    daemon.running.mobile.reconcile().await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), daemon.relay.accept())
+            .await
+            .is_err(),
+        "no relay link"
+    );
+    assert_eq!(daemon.fake.calls(), "", "no tailscale command (B1)");
+    daemon.stop();
 }
 
+/// mission-127: while a phone is paired or the QR window wants a code, hide's
+/// entry stands on the door's port of this machine's tailnet name, and once
+/// its own check through it answered, every phone's `hello` names that name;
+/// a phone that came in by the door runs the same session there, and its row
+/// says so. With no phone left the entry goes.
 #[tokio::test]
-async fn the_checklist_advances_and_the_qr_follows_a_confirmed_serve_entry() {
+async fn the_door_opens_on_its_port_and_a_phone_runs_its_session_there() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.logged_out();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    mobile_frame(&mut shell, |_| true).await;
-    event(&mut shell, "mobile_observe", json!({"observing": true})).await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    let blocked = mobile_frame(&mut shell, |frame| frame["exposure"] == "blocked").await;
-    assert_eq!(blocked["checklist"]["installed"], "ok");
-    assert_eq!(blocked["checklist"]["logged_in"], "failed");
-    assert_eq!(blocked["checklist"]["https"], "waiting");
-    assert!(blocked["qr"].is_null());
-    // Logging in without reopening Settings moves the list on (B3).
-    fake.https_off();
-    let https = mobile_frame(&mut shell, |frame| frame["checklist"]["https"] == "failed").await;
-    assert_eq!(https["checklist"]["logged_in"], "ok");
-    assert_eq!(https["checklist"]["host_name"], "mac");
-    assert!(
-        fake.proxy().is_none(),
-        "no serve entry before every check passes"
+    let mut daemon = Daemon::start(dir.path()).await;
+    let port = daemon.port();
+    let qr = daemon.show_qr().await;
+    daemon.running.mobile.reconcile().await;
+    assert_eq!(
+        daemon.fake.proxy(DIRECT_PORT),
+        Some(format!("http://127.0.0.1:{port}"))
     );
-    fake.ready();
-    let exposed = mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
-    let port = running.port;
-    assert_eq!(fake.proxy(), Some(format!("http://127.0.0.1:{port}")));
-    assert_eq!(exposed["url"], format!("https://{DNS}"));
-    // Opening Settings › Devices and exposing issue no code (B58).
-    assert!(exposed["qr"].is_null());
-    assert!(exposed["code_expires_at_ms"].is_null());
-    event(&mut shell, "mobile_show_code", json!({})).await;
-    let shown = mobile_frame(&mut shell, |frame| frame["qr"].is_string()).await;
-    let qr = shown["qr"].as_str().expect("a QR once shown (B4)");
-    assert!(qr.starts_with(&format!("https://{DNS}/m/#pair=")));
-    assert!(shown["code_expires_at_ms"].as_u64().unwrap() > shown["now_ms"].as_u64().unwrap());
-    // Observing again keeps the shown code and the last page closing takes it.
-    event(&mut shell, "mobile_observe", json!({"observing": true})).await;
-    let kept = mobile_frame(&mut shell, |_| true).await;
-    assert_eq!(kept["qr"], shown["qr"]);
-    event(&mut shell, "mobile_hide_code", json!({})).await;
-    mobile_frame(&mut shell, |frame| frame["qr"].is_null()).await;
-    event(&mut shell, "mobile_show_code", json!({})).await;
-    let qr_frame = mobile_frame(&mut shell, |frame| frame["qr"].is_string()).await;
-    let qr = qr_frame["qr"].as_str().unwrap();
-    // Enabling again converges on the same single entry (B9).
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(fake.calls().matches("serve --bg").count(), 1);
-    // A new code voids the one in the QR (B10).
-    let old = pair_code(qr);
-    event(&mut shell, "mobile_show_code", json!({})).await;
-    let renewed = mobile_frame(&mut shell, |frame| {
-        frame["qr"].as_str().is_some_and(|next| next != qr)
-    })
-    .await;
-    let (mut stale, answer) = pair(port, &format!("https://{DNS}"), &old).await;
-    assert_eq!(answer, json!({"type": "refused", "reason": "code_expired"}));
-    assert_eq!(close_code(&mut stale).await, Some(4001));
-    // The shell token is never accepted from the tailnet origin.
-    let mut shell_from_tailnet = connect(port, &format!("https://{DNS}")).await;
-    shell_from_tailnet
-        .send(Message::Text(
-            json!({"token": running.token, "schema_version": 2})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(close_code(&mut shell_from_tailnet).await, Some(4002));
-    let code = pair_code(renewed["qr"].as_str().unwrap());
-    let (_paired, answer) = pair(port, &format!("https://{DNS}"), &code).await;
-    assert_eq!(answer["type"], "paired");
+    assert!(
+        daemon.fake.proxy(443).is_none(),
+        "443 is the person's own, never hide's"
+    );
+    assert!(
+        daemon.fake.calls().contains(&format!(
+            "serve --bg --yes --https={DIRECT_PORT} http://127.0.0.1:{port}"
+        )),
+        "{}",
+        daemon.fake.calls()
+    );
+    let (mut socket, answer) = pair(port, &qr).await;
+    assert_eq!(answer["type"], "paired", "{answer}");
     assert_eq!(answer["name"], "iPhone");
-    let listed = mobile_frame(&mut shell, |frame| {
-        frame["phones"]
-            .as_array()
-            .is_some_and(|phones| phones.len() == 1)
-    })
-    .await;
-    assert_eq!(listed["phones"][0]["name"], "iPhone");
-    assert_eq!(listed["phones"][0]["connected"], true);
-    // Turning it off removes only hide's entry and forgets the origin (B7).
-    event(&mut shell, "mobile_enable", json!({"enabled": false})).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "off").await;
-    fake.wait_until_removed().await;
-    let mut refused = connect(port, &format!("https://{DNS}")).await;
-    refused
-        .send(Message::Text(
-            json!({"client_kind": "phone", "token": "x"})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(close_code(&mut refused).await, Some(4002));
-    running.stop();
-}
-
-#[tokio::test]
-async fn a_foreign_entry_or_a_failed_command_leaves_mobile_unexposed() {
-    let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let theirs = json!({"TCP": {"443": {"HTTPS": true}}, "Web": {format!("{DNS}:443"): {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}});
-    fake.set_serve(theirs.clone());
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    let foreign = mobile_frame(&mut shell, |frame| frame["exposure"] == "foreign").await;
-    assert!(
-        foreign["foreign_target"]
-            .as_str()
-            .unwrap()
-            .contains("http://127.0.0.1:3000")
-    );
-    assert!(foreign["qr"].is_null());
-    assert_eq!(
-        fake.serve(),
-        theirs,
-        "hide never touches an entry it did not add (B5)"
-    );
-    assert!(!fake.calls().contains("off"));
-    // A serve command that fails names its step and shows no QR (B6).
-    fake.set_serve(json!({}));
-    std::fs::write(fake.state.join("fail-serve"), "").unwrap();
-    event(&mut shell, "mobile_enable", json!({"enabled": false})).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "off").await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    let failed = mobile_frame(&mut shell, |frame| frame["exposure"] == "failed").await;
-    assert_eq!(failed["failure"]["step"], "add");
-    assert_eq!(
-        failed["failure"]["message"],
-        "serve config denied: access denied"
-    );
-    assert!(failed["qr"].is_null());
-    // Fixed, then switched on again, it goes on (B6).
-    std::fs::remove_file(fake.state.join("fail-serve")).unwrap();
-    event(&mut shell, "mobile_enable", json!({"enabled": false})).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "off").await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
-    running.stop();
-}
-
-#[tokio::test]
-async fn a_restart_on_a_new_port_replaces_hides_entry_and_phones_stay_paired() {
-    let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let first_port = running.port;
-    let mut shell = renderer(&running).await;
-    // Settings › Devices is open, as it is whenever the switch is used.
-    event(&mut shell, "mobile_observe", json!({"observing": true})).await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
-    event(&mut shell, "mobile_show_code", json!({})).await;
-    let exposed = mobile_frame(&mut shell, |frame| frame["qr"].is_string()).await;
-    let code = pair_code(exposed["qr"].as_str().unwrap());
-    let (mut paired, answer) = pair(first_port, &loopback(first_port), &code).await;
     let credential = answer["credential"].as_str().unwrap().to_owned();
-    let phones = std::fs::read_to_string(dir.path().join("state/phones.json")).unwrap();
-    assert!(
-        !phones.contains(&credential),
-        "only the credential's hash is stored"
+    let phone_id = answer["phone_id"].as_str().unwrap().to_owned();
+    let hello = loop {
+        let frame = next_frame(&mut socket).await.expect("hello");
+        if frame["type"] == "hello" {
+            break frame;
+        }
+    };
+    assert_eq!(hello["direct"], json!({"host": DNS}), "{hello}");
+    let listed = mobile_frame(&mut daemon.shell, |frame| {
+        frame["phones"][0]["connected"] == true
+    })
+    .await;
+    assert_eq!(listed["phones"][0]["road"], "direct");
+    assert_eq!(listed["phones"][0]["rescan"], false);
+    assert!(listed["qr"].is_null(), "single use code");
+    send_phone(&mut socket, json!({"type": "ping", "id": 41})).await;
+    assert_eq!(
+        next_pong(&mut socket).await,
+        json!({"type": "pong", "id": 41})
     );
-    assert!(hide_platform::fs::private::is_private(&dir.path().join("state/phones.json")).unwrap());
-    // A crash: the process goes without its graceful stop.
-    let _ = paired.close(None).await;
-    drop(shell);
-    running.stop();
-    drop(running);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(fake.proxy(), Some(format!("http://127.0.0.1:{first_port}")));
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let second_port = running.port;
-    assert_ne!(first_port, second_port);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    while fake.proxy() != Some(format!("http://127.0.0.1:{second_port}")) {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the old port's entry was not replaced: {:?}",
-            fake.serve()
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    // A pass that finds its own entry in place adds nothing and checks the
+    // door again only when the name or the port changed.
+    daemon.running.mobile.reconcile().await;
+    assert_eq!(daemon.fake.calls().matches("serve --bg").count(), 1);
+    // A stale code is refused on the door as on the relay.
+    let (_stale, answer) = pair(port, &qr).await;
+    assert_eq!(answer, json!({"type": "refused", "reason": "code_expired"}));
+
+    revoke_from_settings(&mut daemon.shell, &phone_id).await;
+    let mut revoked = None;
+    while let Some(frame) = next_frame(&mut socket).await {
+        if frame["type"] == "refused" {
+            revoked = Some(frame);
+        }
     }
-    // The serve command writes its config before Mobile admits the new Origin.
-    // The exposed frame confirms the daemon's admission state.
-    let mut shell = renderer(&running).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
-    // The phone's credential outlives the restart and the port change (B8).
-    let (_socket, hello) = phone(second_port, &credential).await;
-    assert_eq!(hello["type"], "hello");
-    assert_eq!(hello["mac_name"], "mac");
-    // The phone's automations tab stands on this before its frame comes.
-    assert_eq!(hello["automations"], true);
-    // A direct socket's browser answers hided's ping on its own, so the page's
-    // silence says nothing there and no silence limit is offered.
-    assert!(hello.get("silent_limit_ms").is_none());
-    // Mobile on with a phone paired keeps the daemon from its idle exit (B37).
-    assert!(running.mobile.keep_alive());
-    // A graceful stop removes hide's entry (B8).
-    running.mobile.shutdown().await;
-    assert!(fake.proxy().is_none());
-    running.stop();
+    assert_eq!(
+        revoked,
+        Some(json!({"type": "refused", "reason": "revoked"}))
+    );
+    let (_again, answer) = phone(port, &qr, &credential).await;
+    assert_eq!(answer, json!({"type": "refused", "reason": "revoked"}));
+    daemon.running.mobile.reconcile().await;
+    assert!(daemon.fake.proxy(DIRECT_PORT).is_none());
+    assert!(
+        daemon.fake.calls().contains(&format!(
+            "serve --yes --https={DIRECT_PORT} --set-path=/ off"
+        )),
+        "{}",
+        daemon.fake.calls()
+    );
+    link_closed(daemon.link.as_mut().unwrap()).await;
+    daemon.stop();
 }
 
-/// Pairs a phone with the core `running` exposes at `dns`, where `paired`
-/// phones are listed already, and answers its credential.
-async fn pair_at(
-    running: &hided::RunningDaemon,
-    shell: &mut Socket,
-    dns: &str,
-    paired: usize,
-) -> String {
-    event(shell, "mobile_show_code", json!({})).await;
-    // A frame published before the last pairing can still be unread and
-    // carries the code that pairing spent; the pairing that spent it also
-    // listed its phone, so the code shown for this one is the first beside
-    // `paired` phones.
-    let shown = mobile_frame(shell, |frame| {
-        frame["qr"].is_string()
-            && frame["phones"]
-                .as_array()
-                .is_some_and(|phones| phones.len() == paired)
-    })
-    .await;
-    let code = pair_code_at(shown["qr"].as_str().unwrap(), dns);
-    let (_paired, answer) = pair(running.port, &loopback(running.port), &code).await;
-    answer["credential"].as_str().unwrap().to_owned()
-}
-
-/// The state folder moved to a machine with another tailnet name lets in
-/// only the phones paired there: one paired where the core ran before is
-/// told the core is unreachable and stays paired, the Settings list and the
-/// four-phone limit leave it out, and a move back lets it in again (PRD
-/// core-host-node-move B17).
+/// An entry an older build left on 443 for the `/m/` page is removed, only
+/// when it is still hide's own; someone else's entry there stays untouched.
 #[tokio::test]
-async fn a_moved_core_lets_in_only_the_phones_paired_at_its_address() {
-    const MINI: &str = "mini.tailnet-name.ts.net";
-    let dir = tempfile::tempdir().unwrap();
-    let mac = FakeTailscale::new(&dir.path().join("mac"));
-    let mini = FakeTailscale::named(&dir.path().join("mini"), MINI);
-    mac.ready();
-    mini.ready();
-    let start = |fake: &FakeTailscale| hided::start_daemon(env(dir.path(), &fake.bin));
-    let exposed = |frame: &Value| frame["exposure"] == "exposed";
-
-    let running = start(&mac).await.unwrap();
-    let mut shell = renderer(&running).await;
-    event(&mut shell, "mobile_observe", json!({"observing": true})).await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    mobile_frame(&mut shell, exposed).await;
-    let at_mac = pair_at(&running, &mut shell, DNS, 0).await;
-    running.mobile.shutdown().await;
-    running.stop();
-    drop((shell, running));
-
-    let running = start(&mini).await.unwrap();
-    let mut shell = renderer(&running).await;
-    event(&mut shell, "mobile_observe", json!({"observing": true})).await;
-    let frame = mobile_frame(&mut shell, exposed).await;
-    assert_eq!(frame["phones"], json!([]), "{frame}");
-    let (_socket, answer) = phone_at(running.port, MINI, &at_mac).await;
-    assert_eq!(answer, json!({"type": "refused", "reason": "mobile_off"}));
-    for paired in 0..4 {
-        pair_at(&running, &mut shell, MINI, paired).await;
+async fn an_entry_an_older_build_left_on_443_is_removed_only_when_it_is_hides() {
+    for (target, ours) in [
+        ("http://127.0.0.1:40123", true),
+        ("http://127.0.0.1:3000", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("mobile.json"),
+            json!({"enabled": true, "method": "tailscale",
+                "serve": {"dns_name": DNS, "port": 40123, "added_at": 1}})
+            .to_string(),
+        )
+        .unwrap();
+        let fake = FakeTailscale::new(dir.path());
+        fake.ready();
+        fake.add_entry(443, target);
+        let daemon = Daemon::start_with(dir.path(), fake).await;
+        daemon.running.mobile.reconcile().await;
+        assert_eq!(
+            daemon.fake.proxy(443).is_none(),
+            ours,
+            "{target}: {}",
+            daemon.fake.calls()
+        );
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(state.join("mobile.json")).unwrap()).unwrap();
+        assert!(saved["serve"].is_null(), "the record goes either way");
+        assert!(
+            daemon.fake.proxy(DIRECT_PORT).is_none(),
+            "no door with no phone"
+        );
+        daemon.stop();
     }
-    let frame = mobile_frame(&mut shell, |frame| {
-        frame["phones"]
-            .as_array()
-            .is_some_and(|phones| phones.len() == 4)
+}
+
+/// Someone else's entry on the door's port, a refused command or a logged
+/// out Tailscale leaves the door closed and unnamed, and the relay carries
+/// the phone; an add that took but then reported a failure is recognised as
+/// hide's own on the next pass. None of it reaches the screen.
+#[tokio::test]
+async fn a_door_that_cannot_open_is_never_named_and_the_relay_carries_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut daemon = Daemon::start(dir.path()).await;
+    let port = daemon.port();
+    let theirs = json!({"TCP": {DIRECT_PORT.to_string(): {"HTTPS": true}},
+        "Web": {format!("{DNS}:{DIRECT_PORT}"): {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}});
+    daemon.fake.set_serve(theirs);
+    let (_socket, qr, _phone_id, credential) = daemon.paired_phone().await;
+    daemon.running.mobile.reconcile().await;
+    assert!(
+        !daemon.fake.calls().contains("--bg"),
+        "nothing added over theirs"
+    );
+    let hello = |answer: Value| {
+        assert_eq!(answer["type"], "hello", "{answer}");
+        answer
+    };
+    let (_first, answer) = phone(port, &qr, &credential).await;
+    assert!(hello(answer).get("direct").is_none());
+    event(
+        &mut daemon.shell,
+        "mobile_observe",
+        json!({"observing": true}),
+    )
+    .await;
+    let frame = mobile_frame(&mut daemon.shell, |frame| {
+        frame["relay"]["state"] == "connected"
     })
     .await;
-    assert_eq!(frame["max_phones"], 4);
-    running.mobile.shutdown().await;
-    running.stop();
-    drop((shell, running));
+    assert!(frame.get("failure").is_none() && frame.get("exposure").is_none());
 
-    let running = start(&mac).await.unwrap();
-    let mut shell = renderer(&running).await;
-    mobile_frame(&mut shell, exposed).await;
-    let (_socket, hello) = phone(running.port, &at_mac).await;
-    assert_eq!(hello["type"], "hello", "{hello}");
-    running.stop();
+    // A refused add: nothing is left behind, and no name is given.
+    std::fs::remove_file(daemon.fake.state.join("serve.json")).unwrap();
+    std::fs::write(daemon.fake.state.join("fail-serve"), "").unwrap();
+    daemon.running.mobile.reconcile().await;
+    assert!(daemon.fake.proxy(DIRECT_PORT).is_none());
+    let (_second, answer) = phone(port, &qr, &credential).await;
+    assert!(hello(answer).get("direct").is_none());
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
+            .unwrap();
+    assert!(saved["serve"].is_null(), "{saved}");
+
+    // An add that took and then failed is hide's own on the next pass.
+    std::fs::remove_file(daemon.fake.state.join("fail-serve")).unwrap();
+    std::fs::write(daemon.fake.state.join("apply-then-fail"), "").unwrap();
+    daemon.running.mobile.reconcile().await;
+    std::fs::remove_file(daemon.fake.state.join("apply-then-fail")).unwrap();
+    daemon.running.mobile.reconcile().await;
+    assert_eq!(
+        daemon.fake.calls().matches("--bg").count(),
+        2,
+        "the refused add and the one that took, not a third"
+    );
+    let (_third, answer) = phone(port, &qr, &credential).await;
+    assert_eq!(hello(answer)["direct"]["host"], DNS);
+
+    // Logged out: the name is withdrawn from the next hello.
+    daemon.fake.logged_out();
+    daemon.running.mobile.reconcile().await;
+    let (_fourth, answer) = phone(port, &qr, &credential).await;
+    assert!(hello(answer).get("direct").is_none());
+    daemon.running.mobile.shutdown().await;
+    daemon.stop();
+}
+
+/// A restart on another port finds hide's own entry there and points it at
+/// the new port, once.
+#[tokio::test]
+async fn a_restart_on_a_new_port_moves_hides_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("mobile.json"),
+        json!({"serve": {"dns_name": DNS, "https_port": DIRECT_PORT, "port": 40999, "added_at": 1}})
+            .to_string(),
+    )
+    .unwrap();
+    let fake = FakeTailscale::new(dir.path());
+    fake.ready();
+    fake.add_entry(DIRECT_PORT, "http://127.0.0.1:40999");
+    let mut daemon = Daemon::start_with(dir.path(), fake).await;
+    let port = daemon.port();
+    daemon.show_qr().await;
+    daemon.running.mobile.reconcile().await;
+    assert_eq!(
+        daemon.fake.proxy(DIRECT_PORT),
+        Some(format!("http://127.0.0.1:{port}"))
+    );
+    let calls = daemon.fake.calls();
+    assert_eq!(calls.matches("off").count(), 1, "{calls}");
+    assert_eq!(calls.matches("--bg").count(), 1, "{calls}");
+    daemon.running.mobile.shutdown().await;
+    assert!(
+        daemon.fake.proxy(DIRECT_PORT).is_none(),
+        "a graceful stop takes hide's entry down"
+    );
+    daemon.stop();
+}
+
+/// Through `tailscale serve` only the door answers: the windows' socket,
+/// the page, its assets and the health check are not there, whatever Host
+/// or Origin the caller claims, and the `/m/` page is gone everywhere.
+#[tokio::test]
+async fn the_tailnet_reaches_only_the_phone_door() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut daemon = Daemon::start(dir.path()).await;
+    let port = daemon.port();
+    let tailnet_host = format!("Host: {DNS}");
+    for path in ["/health", "/", "/ws", "/m/", "/assets/app.js", "/relay"] {
+        assert_eq!(
+            http_status(port, path, &[&tailnet_host]).await,
+            "404",
+            "{path}"
+        );
+    }
+    // Tailscale routes by TLS name, so a tailnet caller can claim a loopback
+    // Host; the forwarded-for header serve always adds still gives it away.
+    let loopback_host = format!("Host: 127.0.0.1:{port}");
+    assert_eq!(
+        http_status(
+            port,
+            "/health",
+            &[&loopback_host, "X-Forwarded-For: 100.64.0.7"]
+        )
+        .await,
+        "404"
+    );
+    assert_eq!(http_status(port, "/health", &[]).await, "200");
+    assert_eq!(http_status(port, "/m/missing.js", &[]).await, "404");
+    let mut forged = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    forged
+        .headers_mut()
+        .insert(ORIGIN, loopback(port).parse().unwrap());
+    forged.headers_mut().insert(
+        "tailscale-user-login",
+        "someone@example.com".parse().unwrap(),
+    );
+    assert!(
+        tokio_tungstenite::connect_async(forged).await.is_err(),
+        "the windows' socket is not on the tailnet"
+    );
+    // The door is, with the headers serve adds.
+    let qr = daemon.show_qr().await;
+    let mut socket = Phone::open_with(
+        port,
+        &qr,
+        &[
+            ("x-forwarded-for", "100.64.0.7"),
+            ("tailscale-user-login", "someone@example.com"),
+        ],
+    )
+    .await;
+    send_phone(
+        &mut socket,
+        json!({"client_kind": "phone", "pair": qr.code, "name": "iPhone"}),
+    )
+    .await;
+    assert_eq!(next_frame(&mut socket).await.unwrap()["type"], "paired");
+    daemon.stop();
+}
+
+/// The door speaks only the phone half of the relay: a join that names
+/// another room, or anything but a join, is refused before any session.
+#[tokio::test]
+async fn the_door_refuses_a_join_for_another_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(dir.path()).await;
+    for first in [
+        ClientMessage::Phone {
+            version: 1,
+            room: "A".repeat(43),
+        }
+        .encode()
+        .unwrap(),
+        json!({"client_kind": "phone", "pair": "x"}).to_string(),
+    ] {
+        let (mut socket, _) =
+            tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{}/phone", daemon.port()))
+                .await
+                .unwrap();
+        socket.send(Message::Text(first.into())).await.unwrap();
+        let Some(Ok(Message::Text(text))) = socket.next().await else {
+            panic!("a refusal");
+        };
+        assert!(
+            matches!(
+                ServerMessage::decode(&text),
+                Ok(ServerMessage::Refused { .. })
+            ),
+            "{text}"
+        );
+    }
+    daemon.stop();
 }
 
 #[tokio::test]
 async fn the_last_mobile_page_closing_takes_the_shown_code_with_it() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut page = renderer(&running).await;
-    event(&mut page, "mobile_observe", json!({"observing": true})).await;
-    event(&mut page, "mobile_enable", json!({"enabled": true})).await;
-    mobile_frame(&mut page, |frame| frame["exposure"] == "exposed").await;
-    event(&mut page, "mobile_show_code", json!({})).await;
-    mobile_frame(&mut page, |frame| frame["qr"].is_string()).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    event(
+        &mut daemon.shell,
+        "mobile_observe",
+        json!({"observing": true}),
+    )
+    .await;
+    daemon.show_qr().await;
     // Another window that never opened Settings › Devices is not an observer.
-    let mut other = renderer(&running).await;
+    let mut other = renderer(&daemon.running).await;
     mobile_frame(&mut other, |frame| frame["qr"].is_string()).await;
-    drop(page);
+    let Daemon {
+        running,
+        shell,
+        mut link,
+        ..
+    } = daemon;
+    drop(shell);
     mobile_frame(&mut other, |frame| frame["qr"].is_null()).await;
+    // With no phone, the relay link goes with the code.
+    link_closed(link.as_mut().unwrap()).await;
     running.mobile.shutdown().await;
     running.stop();
 }
 
 #[tokio::test]
-async fn phones_are_capped_revoked_and_scoped() {
+async fn phones_are_capped_and_revoked() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let port = running.port;
-    let mut shell = renderer(&running).await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let port = daemon.port();
     let mut credentials = Vec::new();
     for _ in 0..4 {
-        event(&mut shell, "mobile_show_code", json!({})).await;
-        let paired = credentials.len();
-        let frame = mobile_frame(&mut shell, |frame| {
-            frame["qr"].is_string()
-                && frame["phones"]
-                    .as_array()
-                    .is_some_and(|phones| phones.len() == paired)
-        })
-        .await;
-        let (mut socket, answer) = pair(
-            port,
-            &format!("https://{DNS}"),
-            &pair_code(frame["qr"].as_str().unwrap()),
-        )
-        .await;
-        assert_eq!(answer["type"], "paired", "{answer}");
-        credentials.push((
-            answer["phone_id"].as_str().unwrap().to_owned(),
-            answer["credential"].as_str().unwrap().to_owned(),
-        ));
-        let _ = socket.close(None).await;
+        let (socket, _qr, phone_id, credential) = daemon.paired_phone().await;
+        drop(socket);
+        credentials.push((phone_id, credential));
     }
-    event(&mut shell, "mobile_show_code", json!({})).await;
-    let frame = mobile_frame(&mut shell, |frame| {
+    let qr = daemon.show_qr().await;
+    event(
+        &mut daemon.shell,
+        "mobile_observe",
+        json!({"observing": true}),
+    )
+    .await;
+    let frame = mobile_frame(&mut daemon.shell, |frame| {
         frame["phones"]
             .as_array()
             .is_some_and(|phones| phones.len() == 4)
-            && frame["qr"].is_string()
     })
     .await;
     assert_eq!(frame["max_phones"], 4);
-    let (_fifth, answer) = pair(
-        port,
-        &format!("https://{DNS}"),
-        &pair_code(frame["qr"].as_str().unwrap()),
-    )
-    .await;
+    let (_fifth, answer) = pair(port, &qr).await;
     assert_eq!(
         answer,
         json!({"type": "refused", "reason": "phone_limit"}),
         "B14"
     );
     // A phone's vocabulary: everything else is refused (B17).
-    let (mut socket, hello) = phone(port, &credentials[0].1).await;
+    let (mut socket, hello) = phone(port, &qr, &credentials[0].1).await;
     assert_eq!(hello["type"], "hello");
     for request in [
         json!({"type": "file_open", "path": "/etc/hosts"}),
@@ -723,10 +937,7 @@ async fn phones_are_capped_revoked_and_scoped() {
         json!({"type": "snapshot"}),
         json!({"type": "open", "device_id": "local", "pane_id": "w9:p9"}),
     ] {
-        socket
-            .send(Message::Text(request.to_string().into()))
-            .await
-            .unwrap();
+        send_phone(&mut socket, request).await;
     }
     let mut refused = 0;
     let mut gone = 0;
@@ -746,13 +957,13 @@ async fn phones_are_capped_revoked_and_scoped() {
     }
     // Revoking closes its live connection and a second revoke is quiet (B15, B9).
     event(
-        &mut shell,
+        &mut daemon.shell,
         "mobile_revoke",
         json!({"phone_id": credentials[0].0}),
     )
     .await;
     event(
-        &mut shell,
+        &mut daemon.shell,
         "mobile_revoke",
         json!({"phone_id": credentials[0].0}),
     )
@@ -767,13 +978,13 @@ async fn phones_are_capped_revoked_and_scoped() {
         revoked,
         Some(json!({"type": "refused", "reason": "revoked"}))
     );
-    let (_again, answer) = phone(port, &credentials[0].1).await;
+    let (_again, answer) = phone(port, &qr, &credentials[0].1).await;
     assert_eq!(
         answer,
         json!({"type": "refused", "reason": "revoked"}),
         "B16"
     );
-    let frame = mobile_frame(&mut shell, |frame| {
+    let frame = mobile_frame(&mut daemon.shell, |frame| {
         frame["phones"]
             .as_array()
             .is_some_and(|phones| phones.len() == 3)
@@ -786,45 +997,43 @@ async fn phones_are_capped_revoked_and_scoped() {
             .iter()
             .all(|phone| phone["id"] != credentials[0].0)
     );
-    running.stop();
+    daemon.stop();
 }
 
+/// The seven-day rule holds at start for every phone, and a phone paired the
+/// old Tailscale way that is still within it is listed to scan the QR again,
+/// outside the four-phone cap, and is not let in (mission-127).
 #[tokio::test]
-async fn a_phone_unseen_for_seven_days_is_revoked_at_start() {
+async fn a_phone_unseen_for_seven_days_is_revoked_at_start_and_an_old_one_is_listed_to_scan_again()
+{
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
     let state = dir.path().join("state");
     std::fs::create_dir_all(&state).unwrap();
     let week = 7 * 24 * 60 * 60 * 1000_u64;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = hided::mobile::now_ms();
     let hash = |credential: &str| hided::mobile::phones::credential_hash(credential);
     std::fs::write(
         state.join("phones.json"),
         json!({"phones": [
             {"id": "old", "name": "iPad", "credential_sha256": hash("old-credential"), "paired_at_ms": 0, "last_seen_ms": now - week - 1000,
-             "notifications": "on", "push": {"endpoint": "https://web.push.apple.com/x", "p256dh": "k", "auth": "a"}},
-            {"id": "recent", "name": "iPhone", "credential_sha256": hash("recent-credential"), "paired_at_ms": 0, "last_seen_ms": now - 3 * 24 * 60 * 60 * 1000},
+             "notifications": "on", "origin": "relay", "push": {"endpoint": "https://web.push.apple.com/x", "p256dh": "k", "auth": "a"}},
+            {"id": "recent", "name": "iPhone", "credential_sha256": hash("recent-credential"), "paired_at_ms": 0, "last_seen_ms": now - 3 * 24 * 60 * 60 * 1000, "origin": "relay"},
+            {"id": "tailnet", "name": "Galaxy", "credential_sha256": hash("tailnet-credential"), "paired_at_ms": 0, "last_seen_ms": now, "origin": {"paired": DNS}},
         ]})
         .to_string(),
     )
     .unwrap();
-    std::fs::write(
-        state.join("mobile.json"),
-        json!({"enabled": true}).to_string(),
-    )
-    .unwrap();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let frame = mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let port = daemon.port();
+    let frame = mobile_frame(&mut daemon.shell, |_| true).await;
     let phones = frame["phones"].as_array().unwrap();
-    assert_eq!(phones.len(), 1);
-    assert_eq!(phones[0]["id"], "recent");
+    assert_eq!(
+        phones
+            .iter()
+            .map(|phone| (phone["id"].as_str().unwrap(), phone["rescan"] == true))
+            .collect::<Vec<_>>(),
+        [("recent", false), ("tailnet", true)]
+    );
     assert_eq!(
         phones[0]["revoke_at_ms"],
         phones[0]["last_seen_ms"].as_u64().unwrap() + week
@@ -834,227 +1043,16 @@ async fn a_phone_unseen_for_seven_days_is_revoked_at_start() {
         !file.contains("web.push.apple.com"),
         "the subscription went with it (B36)"
     );
-    let (_socket, answer) = phone(running.port, "old-credential").await;
-    assert_eq!(answer, json!({"type": "refused", "reason": "revoked"}));
-    running.stop();
-}
-
-#[tokio::test]
-async fn the_phone_app_is_served_under_m_and_nothing_else_leaks() {
-    let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let status = |path: &str| {
-        let url = format!("http://127.0.0.1:{}{path}", running.port);
-        async move {
-            let output = tokio::process::Command::new("/usr/bin/curl")
-                .args([
-                    "-s",
-                    "-o",
-                    "/dev/null",
-                    "-w",
-                    "%{http_code}",
-                    "--path-as-is",
-                    &url,
-                ])
-                .output()
-                .await
-                .unwrap();
-            String::from_utf8(output.stdout).unwrap()
-        }
-    };
-    assert_eq!(status("/m").await, "308");
-    assert_eq!(status("/m/../hided.json").await, "404");
-    assert_eq!(status("/m/missing.js").await, "404");
-    running.stop();
-}
-
-async fn http_status(port: u16, path: &str, headers: &[&str]) -> String {
-    let url = format!("http://127.0.0.1:{port}{path}");
-    let mut args = vec!["-s", "-o", "/dev/null", "-w", "%{http_code}"];
-    for header in headers {
-        args.extend(["-H", header]);
+    let qr = daemon.show_qr().await;
+    for credential in ["old-credential", "tailnet-credential"] {
+        let (_socket, answer) = phone(port, &qr, credential).await;
+        assert_eq!(answer, json!({"type": "refused", "reason": "revoked"}));
     }
-    args.push(&url);
-    let output = tokio::process::Command::new("/usr/bin/curl")
-        .args(&args)
-        .output()
-        .await
-        .unwrap();
-    String::from_utf8(output.stdout).unwrap()
-}
-
-#[tokio::test]
-async fn the_tailnet_reaches_only_the_phone_app_and_transport_trouble_stays_visible() {
-    let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    // Funnel publishes the address to the internet: hide stays unexposed.
-    fake.set_serve(json!({"AllowFunnel": {format!("{DNS}:443"): true}}));
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let port = running.port;
-    let mut shell = renderer(&running).await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    let funnel = mobile_frame(&mut shell, |frame| frame["exposure"] == "failed").await;
-    assert_eq!(funnel["failure"]["step"], "funnel");
-    assert!(funnel["qr"].is_null());
-    assert!(
-        !fake.calls().contains("--bg"),
-        "nothing is added under a Funnel"
-    );
-
-    // An add that took but then failed is still hide's own on the next pass.
-    fake.set_serve(json!({}));
-    std::fs::write(fake.state.join("apply-then-fail"), "").unwrap();
-    event(&mut shell, "mobile_enable", json!({"enabled": false})).await;
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "off").await;
-    event(&mut shell, "mobile_enable", json!({"enabled": true})).await;
-    let failed = mobile_frame(&mut shell, |frame| frame["exposure"] == "failed").await;
-    assert_eq!(failed["failure"]["step"], "add");
-    std::fs::remove_file(fake.state.join("apply-then-fail")).unwrap();
-    event(&mut shell, "mobile_observe", json!({"observing": true})).await;
-    let exposed = mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
-    assert_eq!(
-        fake.calls().matches("--bg").count(),
-        1,
-        "the entry it had added is recognised, not added again or called foreign"
-    );
-
-    // Through `tailscale serve` only the phone app and /ws answer, and /ws
-    // takes only a phone, whatever Origin the caller claims.
-    let tailnet_host = format!("Host: {DNS}");
-    assert_eq!(http_status(port, "/health", &[&tailnet_host]).await, "404");
-    assert_eq!(http_status(port, "/", &[&tailnet_host]).await, "404");
-    // Tailscale routes by TLS name, so a tailnet caller can claim a loopback
-    // Host; the forwarded-for header serve always adds still gives it away.
-    let loopback_host = format!("Host: 127.0.0.1:{port}");
-    assert_eq!(
-        http_status(
-            port,
-            "/health",
-            &[&loopback_host, "X-Forwarded-For: 100.64.0.7"]
-        )
-        .await,
-        "404"
-    );
-    assert_eq!(http_status(port, "/health", &[]).await, "200");
-    let mut request = format!("ws://127.0.0.1:{port}/ws")
-        .into_client_request()
-        .unwrap();
-    request
-        .headers_mut()
-        .insert(ORIGIN, loopback(port).parse().unwrap());
-    request.headers_mut().insert("host", DNS.parse().unwrap());
-    let mut forged = tokio_tungstenite::connect_async(request)
-        .await
-        .expect("ws connect")
-        .0;
-    forged
-        .send(Message::Text(
-            json!({"token": running.token, "schema_version": 2})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(
-        close_code(&mut forged).await,
-        Some(4002),
-        "the shell token is refused through serve even with a loopback Origin"
-    );
-    let _ = exposed;
-    event(&mut shell, "mobile_show_code", json!({})).await;
-    let shown = mobile_frame(&mut shell, |frame| frame["qr"].is_string()).await;
-    let code = pair_code(shown["qr"].as_str().unwrap());
-    let (mut paired, answer) = pair(port, &format!("https://{DNS}"), &code).await;
-    assert_eq!(answer["type"], "paired");
-
-    // A Funnel turned on after exposure takes hide's entry down and closes
-    // every phone; turned off again, the entry comes back.
-    std::fs::write(fake.state.join("funnel"), "").unwrap();
-    let mut serve = fake.serve();
-    serve["AllowFunnel"] = json!({format!("{DNS}:443"): true});
-    fake.set_serve(serve);
-    let funnel = mobile_frame(&mut shell, |frame| frame["failure"]["step"] == "funnel").await;
-    assert!(funnel["qr"].is_null());
-    assert_eq!(close_code(&mut paired).await, Some(4001));
-    fake.wait_until_removed().await;
-    std::fs::remove_file(fake.state.join("funnel")).unwrap();
-    fake.set_serve(json!({}));
-    mobile_frame(&mut shell, |frame| frame["exposure"] == "exposed").await;
-
-    // A removal that fails at switch-off stays on screen, and the next pass
-    // finishes it.
-    std::fs::write(fake.state.join("fail-remove"), "").unwrap();
-    event(&mut shell, "mobile_enable", json!({"enabled": false})).await;
-    let stuck = mobile_frame(&mut shell, |frame| {
-        frame["exposure"] == "failed" && frame["enabled"] == false
-    })
-    .await;
-    assert_eq!(stuck["failure"]["step"], "remove");
-    assert!(fake.proxy().is_some());
-    std::fs::remove_file(fake.state.join("fail-remove")).unwrap();
-    event(&mut shell, "mobile_enable", json!({"enabled": false})).await;
-    fake.wait_until_removed().await;
-    running.stop();
-}
-
-/// Turns Mobile on and pairs one phone; returns its socket after `hello`,
-/// its id and its credential.
-async fn paired_phone(
-    running: &hided::RunningDaemon,
-    shell: &mut Socket,
-) -> (Socket, String, String) {
-    event(shell, "mobile_enable", json!({"enabled": true})).await;
-    mobile_frame(shell, |frame| frame["exposure"] == "exposed").await;
-    event(shell, "mobile_show_code", json!({})).await;
-    let frame = mobile_frame(shell, |frame| frame["qr"].is_string()).await;
-    let (_pairing, answer) = pair(
-        running.port,
-        &format!("https://{DNS}"),
-        &pair_code(frame["qr"].as_str().unwrap()),
-    )
-    .await;
-    assert_eq!(answer["type"], "paired", "{answer}");
-    let phone_id = answer["phone_id"].as_str().unwrap().to_owned();
-    let credential = answer["credential"].as_str().unwrap().to_owned();
-    let (socket, hello) = phone(running.port, &credential).await;
-    assert_eq!(hello["type"], "hello");
-    // The frames queued before the pairing list no phone; reading up to the
-    // one that lists this phone leaves a later "no phones" frame to a revoke.
-    mobile_frame(shell, |frame| {
-        frame["phones"]
-            .as_array()
-            .is_some_and(|phones| phones.iter().any(|phone| phone["id"] == phone_id.as_str()))
-    })
-    .await;
-    (socket, phone_id, credential)
-}
-
-/// Revokes the phone in Settings and returns once the shell's list no longer
-/// has it. The phone was listed first (`paired_phone`), so the empty list
-/// this waits for is the revoke's own.
-async fn revoke_from_settings(shell: &mut Socket, phone_id: &str) {
-    event(shell, "mobile_revoke", json!({"phone_id": phone_id})).await;
-    mobile_frame(shell, |frame| {
-        frame["phones"].as_array().is_some_and(Vec::is_empty)
-    })
-    .await;
-}
-
-async fn send_phone(socket: &mut Socket, message: Value) {
-    socket
-        .send(Message::Text(message.to_string().into()))
-        .await
-        .unwrap();
+    daemon.stop();
 }
 
 /// Opens the start sheet and returns the catalog hided sends for it.
-async fn open_sheet(socket: &mut Socket) -> Value {
+async fn open_sheet(socket: &mut Phone) -> Value {
     send_phone(socket, json!({"type": "start_sheet", "open": true})).await;
     loop {
         let frame = next_frame(socket).await.expect("a start catalog");
@@ -1066,7 +1064,7 @@ async fn open_sheet(socket: &mut Socket) -> Value {
     }
 }
 
-async fn start_result(socket: &mut Socket, request_id: &str) -> Value {
+async fn start_result(socket: &mut Phone, request_id: &str) -> Value {
     loop {
         let frame = next_frame(socket).await.expect("a start result");
         if frame["type"] == "start_result" && frame["request_id"] == request_id {
@@ -1100,41 +1098,36 @@ async fn core_answers(shell: &mut Socket, request_id: &str, window: Duration) ->
 async fn a_start_from_an_unadmitted_phone_is_refused_and_nothing_reaches_the_core() {
     let dir = tempfile::tempdir().unwrap();
     seed_project(dir.path());
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let (mut socket, phone_id, credential) = paired_phone(&running, &mut shell).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, qr, phone_id, credential) = daemon.paired_phone().await;
+    let _ = &qr;
     let catalog = open_sheet(&mut socket).await;
     let target = first_target(&catalog);
     let start = |request_id: &str| json!({"type": "start_agent", "request_id": request_id, "text": "테스트 고쳐줘", "target": target.as_str(), "kind": "claude"});
     // A connection with no credential never reaches the vocabulary (B45).
-    let (mut stranger, refused) = phone(running.port, &"0".repeat(64)).await;
+    let (mut stranger, refused) = phone(daemon.port(), &qr, &"0".repeat(64)).await;
     assert_eq!(refused["type"], "refused");
-    let _ = stranger
-        .send(Message::Text(start("stranger-1").to_string().into()))
-        .await;
+    let _ = stranger.try_send(start("stranger-1")).await;
     // A phone revoked after it connected is refused before anything is dispatched.
-    revoke_from_settings(&mut shell, &phone_id).await;
-    let answer = running
+    revoke_from_settings(&mut daemon.shell, &phone_id).await;
+    let answer = daemon
+        .running
         .mobile
         .start_agent(&phone_id, &start("revoked-1"))
         .await;
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reason"], "revoked");
-    let (_again, answer) = phone(running.port, &credential).await;
+    let (_again, answer) = phone(daemon.port(), &qr, &credential).await;
     assert_eq!(answer, json!({"type": "refused", "reason": "revoked"}));
     for request_id in ["stranger-1", "revoked-1"] {
-        let answers = core_answers(&mut shell, request_id, Duration::from_millis(800)).await;
+        let answers = core_answers(&mut daemon.shell, request_id, Duration::from_millis(800)).await;
         assert!(answers.is_empty(), "the core saw {request_id}: {answers:?}");
     }
-    running.stop();
+    daemon.stop();
 }
 
 /// The next `pong` the phone receives, with the other frames passed over.
-async fn next_pong(socket: &mut Socket) -> Value {
+async fn next_pong(socket: &mut Phone) -> Value {
     loop {
         let frame = next_frame(socket).await.expect("a pong");
         if frame["type"] == "pong" {
@@ -1146,13 +1139,9 @@ async fn next_pong(socket: &mut Socket) -> Value {
 #[tokio::test]
 async fn a_ping_gets_its_number_back_until_the_phone_is_revoked() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let (mut socket, phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, qr, phone_id, _credential) = daemon.paired_phone().await;
+    let _ = &qr;
     send_phone(&mut socket, json!({"type": "ping", "id": 41})).await;
     assert_eq!(
         next_pong(&mut socket).await,
@@ -1185,32 +1174,24 @@ async fn a_ping_gets_its_number_back_until_the_phone_is_revoked() {
         json!({"type": "pong", "id": 42})
     );
     // A phone no longer let in is never answered with a pong.
-    revoke_from_settings(&mut shell, &phone_id).await;
-    let _ = socket
-        .send(Message::Text(
-            json!({"type": "ping", "id": 43}).to_string().into(),
-        ))
-        .await;
+    revoke_from_settings(&mut daemon.shell, &phone_id).await;
+    let _ = socket.try_send(json!({"type": "ping", "id": 43})).await;
     let mut refused = false;
     while let Some(frame) = next_frame(&mut socket).await {
         assert_ne!(frame["type"], "pong", "{frame}");
         refused |= frame == json!({"type": "refused", "reason": "revoked"});
     }
     assert!(refused, "a revoked phone is told why");
-    running.stop();
+    daemon.stop();
 }
 
 #[tokio::test]
 async fn a_repeated_start_request_id_starts_once_and_returns_the_first_answer() {
     let dir = tempfile::tempdir().unwrap();
     seed_project(dir.path());
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, qr, _phone_id, _credential) = daemon.paired_phone().await;
+    let _ = &qr;
     let target = first_target(&open_sheet(&mut socket).await);
     let start = json!({"type": "start_agent", "request_id": "retry-1", "text": "테스트 고쳐줘", "target": target.as_str(), "kind": "claude"});
     send_phone(&mut socket, start.clone()).await;
@@ -1218,30 +1199,26 @@ async fn a_repeated_start_request_id_starts_once_and_returns_the_first_answer() 
     assert_ne!(first["reason"], "unknown_target", "{first}");
     // The core answered the request id once; a network retry of the same id
     // changes nothing and gets the same answer.
-    let before = core_answers(&mut shell, "retry-1", Duration::from_millis(500)).await;
+    let before = core_answers(&mut daemon.shell, "retry-1", Duration::from_millis(500)).await;
     assert!(!before.is_empty(), "the core never saw the start");
     send_phone(&mut socket, start).await;
     let second = start_result(&mut socket, "retry-1").await;
     assert_eq!(second, first);
-    let after = core_answers(&mut shell, "retry-1", Duration::from_millis(800)).await;
+    let after = core_answers(&mut daemon.shell, "retry-1", Duration::from_millis(800)).await;
     assert!(
         after.iter().all(|value| before.contains(value)),
         "a second start reached the core: {after:?}"
     );
-    running.stop();
+    daemon.stop();
 }
 
 #[tokio::test]
 async fn a_start_the_sheet_never_offered_is_refused_by_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
     seed_project(dir.path());
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, qr, _phone_id, _credential) = daemon.paired_phone().await;
+    let _ = &qr;
     let offered = first_target(&open_sheet(&mut socket).await);
     for (request_id, target, kind, reason) in [
         ("bad-target", "/etc", "claude", "unknown_target"),
@@ -1259,7 +1236,7 @@ async fn a_start_the_sheet_never_offered_is_refused_by_the_daemon() {
             (json!(false), json!(reason))
         );
         assert!(
-            core_answers(&mut shell, request_id, Duration::from_millis(300))
+            core_answers(&mut daemon.shell, request_id, Duration::from_millis(300))
                 .await
                 .is_empty()
         );
@@ -1276,7 +1253,7 @@ async fn a_start_the_sheet_never_offered_is_refused_by_the_daemon() {
             break;
         }
     }
-    running.stop();
+    daemon.stop();
 }
 
 /// A project registered in the state folder before the daemon starts, so the
@@ -1311,11 +1288,8 @@ fn first_target(catalog: &Value) -> String {
 #[tokio::test]
 async fn only_a_desktop_window_turns_agent_notifications_on() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
+    let daemon = Daemon::start(dir.path()).await;
+    let running = &daemon.running;
     let mut tab = connect(running.port, &loopback(running.port)).await;
     tab.send(Message::Text(
         json!({"token": running.token, "schema_version": 2, "client_kind": "web"})
@@ -1334,7 +1308,7 @@ async fn only_a_desktop_window_turns_agent_notifications_on() {
         }
     }
 
-    let mut window = renderer(&running).await;
+    let mut window = renderer(running).await;
     event(&mut window, "desktop_notices", json!({"wanted": true})).await;
     event(&mut window, "desktop_notices", json!({"wanted": "yes"})).await;
     loop {
@@ -1347,7 +1321,7 @@ async fn only_a_desktop_window_turns_agent_notifications_on() {
             break;
         }
     }
-    running.stop();
+    daemon.stop();
 }
 
 /// mission-123: a View an agent opened reads on the phone after its pane
@@ -1419,13 +1393,9 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
         "delivery-ledger.json",
         serde_json::to_value(&ledger).unwrap(),
     );
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, qr, _phone_id, _credential) = daemon.paired_phone().await;
+    let _ = &qr;
     let pane = |message: Value| {
         let mut message = message;
         message["device_id"] = json!(node);
@@ -1496,10 +1466,10 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
         }
     };
     assert_eq!(refused["state"], "refused", "{refused}");
-    running.stop();
+    daemon.stop();
 }
 
-async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
+async fn look_result(socket: &mut Phone, request_id: &str) -> Value {
     loop {
         let frame = next_frame(socket).await.expect("a look result");
         assert!(
@@ -1525,13 +1495,9 @@ async fn look_result(socket: &mut Socket, request_id: &str) -> Value {
 #[tokio::test]
 async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = FakeTailscale::new(dir.path());
-    fake.ready();
-    let running = hided::start_daemon(env(dir.path(), &fake.bin))
-        .await
-        .unwrap();
-    let mut shell = renderer(&running).await;
-    let (mut socket, _phone_id, _credential) = paired_phone(&running, &mut shell).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, qr, _phone_id, _credential) = daemon.paired_phone().await;
+    let _ = &qr;
     let node = hide_platform::host::machine_id().unwrap();
     let ask = |request_id: &str, extra: Value| {
         let mut message = json!({
@@ -1595,5 +1561,5 @@ async fn a_phone_asking_for_a_path_is_refused_and_no_content_is_sent() {
         next_pong(&mut socket).await,
         json!({"type": "pong", "id": 7})
     );
-    running.stop();
+    daemon.stop();
 }

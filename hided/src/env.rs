@@ -46,6 +46,9 @@ pub const HIDE_BOT: &str = "HIDE_BOT";
 pub const HIDE_ACCESS: &str = "HIDE_ACCESS";
 pub const HIDE_TAILSCALE_BIN: &str = "HIDE_TAILSCALE_BIN";
 pub const HIDE_RELAY_URL: &str = "HIDE_RELAY_URL";
+/// Development and tests: the phone's direct door is checked on the daemon's
+/// own loopback port, not through its tailnet name (`mobile::direct`).
+pub const HIDE_DIRECT_CHECK_LOOPBACK: &str = "HIDE_DIRECT_CHECK_LOOPBACK";
 pub const RELAY_URL: &str = "wss://relay.withhide.dev/ws";
 pub const HIDE_MACHINE_ID: &str = host::MACHINE_ID_VARIABLE;
 /// Development and tests: the one address this machine's endpoint for other
@@ -231,6 +234,12 @@ pub const REGISTRY: &[EnvKey] = &[
         absent_behavior: "Mobile connects to wss://relay.withhide.dev/ws",
     },
     EnvKey {
+        key: HIDE_DIRECT_CHECK_LOOPBACK,
+        required: false,
+        format: "1 for development or tests: hided checks the phone's direct door at ws://127.0.0.1:<its port>/phone, for a run whose tailnet name does not resolve; 0 is the same as unset",
+        absent_behavior: "hided checks the door through this machine's tailnet name, wss://<name>:47443/phone, before a phone is told of it",
+    },
+    EnvKey {
         key: HIDE_PEER_DIRECT,
         required: false,
         format: "an IP address and UDP port such as 127.0.0.1:0, for development or tests: the endpoint other Hides connect to binds that one address and uses no relay and no local network search",
@@ -343,6 +352,9 @@ pub struct Env {
     /// The only tailscale CLI Mobile runs, when set (`HIDE_TAILSCALE_BIN`).
     pub tailscale_bin: Option<PathBuf>,
     pub relay_url: String,
+    /// Whether the phone's direct door is checked on loopback
+    /// (`HIDE_DIRECT_CHECK_LOOPBACK=1`).
+    pub direct_check_loopback: bool,
     /// The one address the endpoint for other Hides binds, with no relay
     /// (`HIDE_PEER_DIRECT`); `None` is the product's endpoint.
     pub peer_direct: Option<SocketAddr>,
@@ -636,6 +648,17 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         }
         None => RELAY_URL.to_owned(),
     };
+    let direct_check_loopback = match read(HIDE_DIRECT_CHECK_LOOPBACK).as_deref() {
+        None | Some("0") => false,
+        Some("1") => true,
+        Some(_) => {
+            errors.push(EnvError {
+                key: HIDE_DIRECT_CHECK_LOOPBACK,
+                kind: "invalid",
+            });
+            false
+        }
+    };
     let peer_direct = match read(HIDE_PEER_DIRECT) {
         None => None,
         Some(value) => match value.parse::<SocketAddr>() {
@@ -701,6 +724,7 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         access,
         tailscale_bin,
         relay_url,
+        direct_check_loopback,
         peer_direct,
         peer_relay,
         peer_relay_only,

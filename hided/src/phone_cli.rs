@@ -442,19 +442,20 @@ fn qr_lines(link: &str) -> Option<Picture> {
 /// The paired phones, one line each, for a person.
 fn list_lines(value: &Value, now_ms: u64) -> String {
     let mut lines = String::new();
-    if value["enabled"] != true {
-        lines.push_str(
-            "Mobile is off on this computer, so no phone can connect: hide phone pair turns it on.\n",
-        );
-    }
     let phones = value["phones"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     if phones.is_empty() {
         lines.push_str("No phone is connected to this computer. hide phone pair adds one.\n");
         return lines;
     }
     for phone in phones {
-        let seen = if phone["connected"] == true {
-            "connected now".to_owned()
+        let seen = if phone["rescan"] == true {
+            // Paired the old Tailscale way, it connects no more (mission-127).
+            "scan the QR again: hide phone pair".to_owned()
+        } else if phone["connected"] == true {
+            match phone["road"].as_str() {
+                Some("direct") => "connected now, direct over Tailscale".to_owned(),
+                _ => "connected now".to_owned(),
+            }
         } else {
             let last = phone["last_seen_ms"].as_u64().unwrap_or(now_ms);
             format!("last seen {}", ago(now_ms.saturating_sub(last)))
@@ -629,17 +630,22 @@ mod tests {
         let value = json!({
             "enabled": true,
             "phones": [
-                {"id": "a1", "name": "iPhone", "connected": true, "last_seen_ms": 0, "notifications": "on"},
+                {"id": "a1", "name": "iPhone", "connected": true, "road": "direct", "last_seen_ms": 0, "notifications": "on"},
                 {"id": "b2", "name": "Pixel", "connected": false, "last_seen_ms": 1_000, "notifications": "unasked"},
+                {"id": "c3", "name": "Galaxy", "connected": false, "rescan": true, "last_seen_ms": 1_000, "notifications": "on"},
+                {"id": "d4", "name": "iPad", "connected": true, "road": "relay", "last_seen_ms": 0, "notifications": "off"},
             ],
         });
         assert_eq!(
             list_lines(&value, 1_000 + 3 * 3_600_000),
-            "iPhone  connected now  notifications on  id a1\nPixel  last seen 3 h ago  notifications not asked  id b2\n"
+            "iPhone  connected now, direct over Tailscale  notifications on  id a1\n\
+             Pixel  last seen 3 h ago  notifications not asked  id b2\n\
+             Galaxy  scan the QR again: hide phone pair  notifications on  id c3\n\
+             iPad  connected now  notifications off  id d4\n"
         );
         assert_eq!(
-            list_lines(&json!({"enabled": false, "phones": []}), 0),
-            "Mobile is off on this computer, so no phone can connect: hide phone pair turns it on.\nNo phone is connected to this computer. hide phone pair adds one.\n"
+            list_lines(&json!({"enabled": true, "phones": []}), 0),
+            "No phone is connected to this computer. hide phone pair adds one.\n"
         );
     }
 }

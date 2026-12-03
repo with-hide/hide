@@ -36,13 +36,13 @@ pub enum Event {
         stage: PracticeStage,
     },
     /// A phone paired with this core.
-    PhonePaired {
-        route: PhoneRoute,
-    },
+    PhonePaired,
     /// The operator acted from `surface` for the first time in a UTC day
-    /// ([`ActiveDays`]).
+    /// ([`ActiveDays`]); from a phone's own action, with the road its
+    /// session came by (mission-127).
     Active {
         surface: ActiveSurface,
+        road: Option<PhoneRoad>,
     },
     /// An automation was made, with the example its form started from and
     /// whether it runs once or repeats (mission-104).
@@ -407,10 +407,12 @@ pub enum PracticeStage {
     Finished,
 }
 
+/// The road a phone's session came by: Hide's relay, or the direct door on
+/// a tailnet both machines share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PhoneRoute {
+pub enum PhoneRoad {
     Relay,
-    Tailnet,
+    Direct,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -521,7 +523,7 @@ impl Event {
             Self::MissionStarted { .. } => "hide_mission_started",
             Self::MissionEnded { .. } => "hide_mission_ended",
             Self::Practice { .. } => "hide_practice",
-            Self::PhonePaired { .. } => "hide_phone_paired",
+            Self::PhonePaired => "hide_phone_paired",
             Self::Active { .. } => "hide_active",
             Self::AutomationCreated { .. } => "hide_automation_created",
             Self::AutomationRunEnded { .. } => "hide_automation_run_ended",
@@ -645,14 +647,20 @@ impl Event {
                     },
                 ),
             ],
-            Self::PhonePaired { route } => vec![(
-                "route",
-                match route {
-                    PhoneRoute::Relay => "relay",
-                    PhoneRoute::Tailnet => "tailnet",
-                },
-            )],
-            Self::Active { surface } => vec![("surface", surface_name(surface))],
+            Self::PhonePaired => Vec::new(),
+            Self::Active { surface, road } => {
+                let mut properties = vec![("surface", surface_name(surface))];
+                if let Some(road) = road {
+                    properties.push((
+                        "road",
+                        match road {
+                            PhoneRoad::Relay => "relay",
+                            PhoneRoad::Direct => "direct",
+                        },
+                    ));
+                }
+                properties
+            }
             Self::AutomationCreated { start, schedule } => vec![
                 (
                     "start",

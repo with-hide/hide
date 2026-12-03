@@ -180,7 +180,7 @@ export function DevicesTab({ actions }: { actions: Actions }) {
         {empty ? <Row label={canAdd ? <FirstDeviceGuide machine={ownName} /> : <Note>{t("devices.empty.none")}</Note>} data-devices-empty="true" /> : null}
       </Group>
       <div ref={phonesRef} className="scroll-mt-md">
-        <PhoneGroup actions={actions} pairing={pairingPhone} onPairingClose={() => setPairingPhone(false)} />
+        <PhoneGroup actions={actions} pairing={pairingPhone} onPair={() => setPairingPhone(true)} onPairingClose={() => setPairingPhone(false)} />
       </div>
       {sharing && ownScreen ? <ShareDialog actions={actions} onClose={() => setSharing(false)} /> : null}
       {renaming ? (

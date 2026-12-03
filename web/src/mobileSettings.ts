@@ -1,9 +1,9 @@
 // The pure rules behind Settings › Devices' phone group (PRD mobile-companion
-// B1-B7, B10, B14, B15, B29; settings-cleanup B57-B59; operator review
-// 2026-11-23): which Tailscale steps show and with what fix, how the code
-// countdown and a phone's row read, when the group says why phones cannot
-// connect, and the phone push setting. hided owns every value; this only
-// words what its `mobile` frame reported, so each rule is tested without a browser.
+// B10, B14, B15, B29; settings-cleanup B58-B59; operator review 2026-11-23;
+// mission-127): how the code countdown and a phone's row read, the road a
+// connected phone came by, when the group says why phones cannot connect,
+// and the phone push setting. hided owns every value; this only words what
+// its `mobile` frame reported, so each rule is tested without a browser.
 
 import type { TFunction } from "i18next";
 import { formatRelativeTime } from "./i18n/format";
@@ -13,19 +13,10 @@ import type { InterfaceLanguage } from "./i18n/locale";
 /** The iPhone app's App Store page, the same address the site's downloads page links (`site/public/downloads.js`, `APP_STORE_URL`). */
 export const APP_STORE_URL = "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181";
 
-export type StepState = "ok" | "failed" | "waiting";
-
 /** The daemon's `mobile` frame (hided/src/mobile/mod.rs `frame_value`). */
 export type MobileState = {
-  enabled: boolean;
-  method: "relay" | "tailscale";
+  /** The relay link, which runs only while a phone is paired or the QR window wants a code. */
   relay: { state: "off" | "connecting" | "connected" | "retrying" | "refused" | "key_unavailable"; reason?: string };
-  exposure: "off" | "checking" | "blocked" | "foreign" | "failed" | "exposed";
-  checklist: { installed: StepState; logged_in: StepState; https: StepState; host_name: string | null } | null;
-  download_url: string;
-  admin_url: string;
-  foreign_target: string | null;
-  failure: { step: string; message: string } | null;
   url: string | null;
   qr: string | null;
   code_expires_at_ms: number | null;
@@ -43,71 +34,20 @@ export type PhoneRow = {
   own_name?: string | null;
   last_seen_ms: number;
   connected: boolean;
+  /** The road its session came by while it is connected (mission-127); absent from an older daemon. */
+  road?: "direct" | "relay" | null;
+  /** Paired the old Tailscale way: it connects no more until it scans the QR again (mission-127). */
+  rescan?: boolean;
   notifications: "on" | "off" | "unasked";
   revoke_at_ms: number;
 };
 
 export type PushMode = "app_closed" | "always";
 
-/** A Tailscale step that needs the operator: what is wrong, what to do, and where to do it. */
-export type FailedStep = {
-  id: "installed" | "logged_in" | "https";
-  title: string;
-  action: string;
-  link: { label: string; href: string } | null;
-};
-
-/**
- * What the Tailscale checks show (PRD settings-cleanup B57): one ready line
- * when all three Mac steps passed, only the failing steps with their fix when
- * some failed, and nothing while a step is still being read (the exposure
- * line says it is checking). The phone-side step is guidance hide cannot
- * check; it lives in the pairing row's description.
- */
-export type ChecklistView = { kind: "ready" } | { kind: "failed"; steps: FailedStep[] } | { kind: "pending" };
-
-/** `machine`: the core's machine as this window names it, which runs Tailscale for the phone (`coreMachineName`). */
-export function checklistView(state: MobileState, machine: string, t: TFunction<"translation">): ChecklistView {
-  const steps = state.checklist ?? { installed: "waiting", logged_in: "waiting", https: "waiting", host_name: null };
-  const failed: FailedStep[] = [];
-  if (steps.installed === "failed") {
-    failed.push({ id: "installed", title: t("mobileSetup.installMissing", { machine }), action: t("mobileSetup.installAction"), link: { label: t("mobileSetup.download"), href: state.download_url } });
-  }
-  if (steps.logged_in === "failed") {
-    failed.push({ id: "logged_in", title: t("mobileSetup.loginMissing"), action: t("mobileSetup.loginAction"), link: null });
-  }
-  if (steps.https === "failed") {
-    failed.push({ id: "https", title: t("mobileSetup.httpsMissing"), action: t("mobileSetup.httpsAction"), link: { label: t("mobileSetup.adminConsole"), href: state.admin_url } });
-  }
-  if (failed.length > 0) return { kind: "failed", steps: failed };
-  return steps.installed === "ok" && steps.logged_in === "ok" && steps.https === "ok" ? { kind: "ready" } : { kind: "pending" };
-}
-
-/** The one line beside the checks when hide itself has something to say about the serve entry, or null. */
-export function exposureLine(state: MobileState, machine: string, t: TFunction<"translation">): { tone: "pending" | "warn" | "error"; text: string } | null {
-  switch (state.exposure) {
-    case "checking":
-      return { tone: "pending", text: t("mobileSetup.checking") };
-    case "foreign":
-      return { tone: "warn", text: t("mobileSetup.foreign", { machine, target: state.foreign_target ?? t("mobileSetup.unknownTarget") }) };
-    case "failed":
-      return { tone: "error", text: t("mobileSetup.failed", { step: t(failureStep(state.failure?.step)), message: state.failure?.message ?? "" }).trim() };
-    default:
-      return null;
-  }
-}
-
-function failureStep(step: string | undefined): MessageKey {
-  switch (step) {
-    case "add":
-      return "mobileSetup.failure.add";
-    case "remove":
-      return "mobileSetup.failure.remove";
-    case "funnel":
-      return "mobileSetup.failure.funnel";
-    default:
-      return "mobileSetup.failure.inspect";
-  }
+/** What 연결 정보 names as a connected phone's road, or null while it is not connected. */
+export function phoneRoad(phone: PhoneRow, t: TFunction<"translation">): string | null {
+  if (!phone.connected || !phone.road) return null;
+  return t(phone.road === "direct" ? "mobileSetup.roadDirect" : "mobileSetup.roadRelay");
 }
 
 /** `m:ss` until the code expires, from the daemon's clock; null once expired. */
@@ -154,23 +94,13 @@ export type PhoneProblemAction = "retry" | "update" | null;
 
 /**
  * Why no phone can connect now, said once over the phone rows, or null
- * (operator review 2026-11-23): only while 폰에서 Hide 열기 is on (or a
- * failed removal is still owed) and the selected way is down or refused;
- * a relay still connecting, or a connection that works, says nothing.
- * `machine`: the core's machine as this window names it.
+ * (operator review 2026-11-23): only while the relay runs (a phone is paired
+ * or the QR window wants a code) and it is down or refused; a relay still
+ * connecting, or a connection that works, says nothing. The direct road's
+ * trouble is never here: the relay carries the phone, and hided records it.
  */
-export function phoneProblem(state: MobileState, machine: string, t: TFunction<"translation">): { text: string; action: PhoneProblemAction } | null {
-  if (!state.enabled && state.exposure !== "failed") return null;
-  if (state.method === "tailscale") {
-    const line = exposureLine(state, machine, t);
-    if (line && line.tone !== "pending") return { text: line.text, action: null };
-    const view = checklistView(state, machine, t);
-    return view.kind === "failed" ? { text: view.steps[0]!.title, action: null } : null;
-  }
+export function phoneProblem(state: MobileState, t: TFunction<"translation">): { text: string; action: PhoneProblemAction } | null {
   const status = state.relay.state;
-  if (state.failure) {
-    return { text: status === "connected" ? t("mobileSetup.relay.cleanupFailed") : (exposureLine({ ...state, exposure: "failed" }, machine, t)?.text ?? t("mobileSetup.relay.refused")), action: null };
-  }
   if (status === "retrying") return { text: t("mobileSetup.relay.retrying"), action: "retry" };
   if (status === "key_unavailable") return { text: t("mobileSetup.relay.keyUnavailable"), action: "retry" };
   if (status === "refused") {

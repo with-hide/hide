@@ -8,7 +8,7 @@ import { preparePhone, confirmPhone, credentials, requireMain, SECRETS, ORIGIN, 
 
 const runs = resolve('agents/runs/phone-release-tests');
 const source = 'a'.repeat(40);
-const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://relay.withhide.dev";
+const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://relay.withhide.dev wss://*.ts.net:47443";
 const page = `<head><meta http-equiv="Content-Security-Policy" content="${policy}"></head>`;
 // An older bundle was built with an older policy, and keeps being served with it.
 const oldPolicy = policy.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'");
@@ -198,11 +198,12 @@ for (const failure of ['missing inventory', 'missing asset', 'corrupt asset', 'm
   });
 }
 
-test('unsafe production CSP and a development relay fail before deployment', async t => {
-  for (const replacement of ["script-src *", "connect-src 'self' ws://localhost:8787"]) {
+test('unsafe production CSP, a development relay and a build without the direct road fail before deployment', async t => {
+  // The last: the current bundle must reach a computer's direct door (mission-127); only a retained bundle keeps the relay alone.
+  for (const replacement of ["script-src *", "connect-src 'self' ws://localhost:8787", "connect-src 'self' wss://relay.withhide.dev"]) {
     const f = await fixture(t);
     const html = replacement.startsWith('script') ? page.replace("script-src 'self' 'wasm-unsafe-eval'", replacement)
-      : page.replace("connect-src 'self' wss://relay.withhide.dev", replacement);
+      : page.replace("connect-src 'self' wss://relay.withhide.dev wss://*.ts.net:47443", replacement);
     await writeFile(resolve(f.dist, 'index.html'), html);
     await assert.rejects(f.prepare(), /block external scripts/);
   }

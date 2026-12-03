@@ -13,14 +13,7 @@ vi.hoisted(() => {
 });
 
 const mobile = (push_mode: MobileState["push_mode"]): MobileState => ({
-  method: "tailscale", relay: { state: "connected" },
-  enabled: false,
-  exposure: "off",
-  checklist: null,
-  download_url: "https://tailscale.com/download",
-  admin_url: "https://login.tailscale.com/admin/dns",
-  foreign_target: null,
-  failure: null,
+  relay: { state: "connected" },
   url: null,
   qr: null,
   code_expires_at_ms: null,
