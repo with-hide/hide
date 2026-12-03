@@ -35,12 +35,13 @@ export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {
   return useMemo(() => (deviceId && ids ? deskAsks(section, ids, deviceId) : []), [section, ids, deviceId]);
 }
 
-export function SidebarDeskAskRow({ ask, inset, actions, className, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string } & Record<`data-${string}`, string>) {
+/** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
+export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const line = deskAskLine(ask, t);
   const name = [ask.title, t("desk.name"), line].join(", ");
   return (
-    <li data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"

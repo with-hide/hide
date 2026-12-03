@@ -15,7 +15,7 @@ import { Elapsed } from "./elapsed";
 export function SubagentMark({ className, ...rest }: HTMLAttributes<HTMLSpanElement>) {
   return (
     <span aria-hidden="true" data-subagent-mark="" className={cn("inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center", className)} {...rest}>
-      <span className="size-(--size-subagent-dot) rounded-full bg-agent-working opacity-(--opacity-secondary)" />
+      <span className="size-(--size-subagent-dot) rounded-full bg-status-working opacity-(--opacity-secondary)" />
     </span>
   );
 }

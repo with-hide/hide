@@ -99,6 +99,7 @@
   --color-pair-view-band: var(--pair-view-band);
   --color-status-foreground: var(--status-foreground);
   --color-status-seen: var(--status-seen);
+  --color-status-working: var(--status-working);
   --color-swatch-hide: var(--swatch-hide);
   --color-swatch-neutral: var(--swatch-neutral);
   --color-file-neutral: var(--file-neutral);
@@ -467,9 +468,11 @@
   --motion-update-pulse: 1.2;
   --motion-owl-look: 2.4;
   --size-working-owl: 24px;
-  --motion-working-glow: 3;
-  --scale-working-glow: 1.7;
-  --blur-working-glow: 1.4px;
+  --motion-working-pulse: 1.8;
+  --opacity-working-pulse: 0.3;
+  --motion-status-change: 0.7;
+  --motion-row-arrive: 1.4;
+  --motion-list-move: 0.5;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;
@@ -621,6 +624,7 @@
   --pair-view-band: #eaf0fc;
   --status-foreground: var(--gray-100);
   --status-seen: var(--gray-46);
+  --status-working: var(--gray-53);
   --swatch-hide: #b7c9cc;
   --swatch-neutral: #7a7c80;
   --file-neutral: #6e6e73;
@@ -754,6 +758,7 @@
   --pair-view-band: #1e2738;
   --status-foreground: var(--gray-17);
   --status-seen: var(--gray-70);
+  --status-working: var(--gray-70);
   --swatch-hide: #b7c9cc;
   --swatch-neutral: #7a7c80;
   --file-neutral: #9c9c9d;

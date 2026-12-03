@@ -98,13 +98,14 @@ function useRowDevice(deviceId: string): string | null {
  * automation's mark in the logo's place. The 프로젝트 list's Needs You and the
  * 태스크 list's 내 차례 both draw it.
  */
-export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: AutomationAsk; inset: string; actions: Actions } & Record<`data-${string}`, string>) {
+/** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
+export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }: { ask: AutomationAsk; inset: string; actions: Actions; motionKey?: string } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const device = useRowDevice(ask.device_id);
   const reason = pauseReasonText(ask.reason, t);
   const name = [ask.automation.name, device, t("automationScreen.title"), reason].filter(Boolean).join(", ");
   return (
-    <li data-automation-ask={ask.automation.id} data-automation-ask-reason={ask.reason} className="group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-automation-ask={ask.automation.id} data-automation-ask-reason={ask.reason} className="group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
@@ -147,7 +148,7 @@ export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: Au
  * the repeat arrow as the automation runs, its line in a resting row's grey,
  * and its time since the run ended.
  */
-export function SidebarAutomationLookRow({ look, rest = false, inset, actions, ...data }: { look: AutomationLook; rest?: boolean; inset: string; actions: Actions } & Record<`data-${string}`, string>) {
+export function SidebarAutomationLookRow({ look, rest = false, inset, actions, motionKey, ...data }: { look: AutomationLook; rest?: boolean; inset: string; actions: Actions; motionKey?: string } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const device = useRowDevice(look.device_id);
   const once = isOnce(look.automation);
@@ -155,7 +156,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, .
   const name = [look.automation.name, device, kind].filter(Boolean).join(", ");
   const item = rest ? { "data-automation-rest": look.automation.id } : { "data-automation-look": look.automation.id };
   return (
-    <li {...item} data-automation-look-run={look.run?.number} className="group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
+    <li {...item} data-motion-key={motionKey} data-automation-look-run={look.run?.number} className="group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
