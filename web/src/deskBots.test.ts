@@ -20,6 +20,12 @@ describe("a bot's room", () => {
     expect(filterChoices(ROWS, "b1")).toEqual({ projects: [{ id: "ws-app", label: "app", count: 2 }, { id: "ws-api", label: "api", count: 1 }], none: 1, all: 3 });
   });
 
+  // Review round 1: a filter to a project none of the listed rows went to read `모든 프로젝트`.
+  it("keeps the project the room is filtered to as a choice by its name while no listed row went there", () => {
+    expect(filterChoices(ROWS, "b1", { id: "ws-web", label: "web" }).projects.at(-1)).toEqual({ id: "ws-web", label: "web", count: 0 });
+    expect(filterChoices(ROWS, "b1", { id: "ws-app", label: "app" }).projects).toHaveLength(2);
+  });
+
   it("comes forward on its tile with 개요 at the right, and a thread or a session of another bot brings that bot's room", () => {
     const open = openThread(DESK_ROOM_CLOSED, 4, "b1");
     expect(open).toMatchObject({ bot: "b1", thread: 4, session: null });

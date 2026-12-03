@@ -56,7 +56,7 @@ export function roomRows(rows: readonly DeskThreadRow[], bot: string, filter: De
 /** A room's project filter menu (B11): each project its rows went to, with how many, then how many went to none. */
 export type FilterChoices = { projects: { id: string; label: string; count: number }[]; none: number; all: number };
 
-export function filterChoices(rows: readonly DeskThreadRow[], bot: string): FilterChoices {
+export function filterChoices(rows: readonly DeskThreadRow[], bot: string, picked: { id: string; label: string } | null = null): FilterChoices {
   const projects = new Map<string, { id: string; label: string; count: number }>();
   let none = 0;
   let all = 0;
@@ -71,6 +71,8 @@ export function filterChoices(rows: readonly DeskThreadRow[], bot: string): Filt
       else projects.set(project.id, { ...project, count: 1 });
     }
   }
+  // The project the room is filtered to stays a choice, by its name, while none of the rows listed went there (B11).
+  if (picked && !projects.has(picked.id)) projects.set(picked.id, { ...picked, count: 0 });
   return { projects: [...projects.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)), none, all };
 }
 

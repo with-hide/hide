@@ -368,7 +368,10 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   useEffect(() => setOlder(null), [sweep]);
   const listed = useMemo(() => (threads ? listRows(older?.rows ?? NO_ROWS, threads) : NO_ROWS), [threads, older]);
   const rows = useMemo(() => roomRows(listed, botId, filter), [listed, botId, filter]);
-  const choices = useMemo(() => filterChoices(listed, botId), [listed, botId]);
+  const rest = useShellStore((s) => s.rest);
+  // A filter to a project no listed row went to still names it: the catalog's name, else the bot's own project's.
+  const picked = filter?.kind === "project" ? { id: filter.id, label: catalogWorkspaces(rest).find((one) => one.id === filter.id)?.label ?? (bot?.project?.id === filter.id ? bot.project.name : filter.id) } : null;
+  const choices = useMemo(() => filterChoices(listed, botId, picked), [listed, botId, picked?.id, picked?.label]);
   const own = botThreads(threads, botId);
   const more = older ? older.more : (own?.more ?? threads?.more ?? false);
   const rowOf = (number: number) => threadRow(number, threads, older?.rows ?? NO_ROWS);

@@ -3022,7 +3022,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskMentionInBox(mention: DeskMention) {
       const state = ui();
-      const box = state.deskLastBox;
+      const desk = useShellStore.getState().desk;
+      // The box written in last, while its thread and its bot still are (a core before many bots has the one room): a
+      // deleted bot's box, or a thread no list knows any more, gives way to the room in front.
+      const live = (bot: string | null) => bot !== null && (desk?.bots === undefined || desk.bots.some((one) => one.id === bot));
+      const last = state.deskLastBox;
+      const box = last && live(last.kind === "thread" ? knownThreadBot(last.thread) : last.bot) ? last : null;
       if (box?.kind === "thread") {
         state.setDeskThreadDraft(box.thread, appendMention(state.deskThreadDrafts[box.thread] ?? { text: "", mentions: [] }, mention));
         this.openDeskThread(box.thread);
