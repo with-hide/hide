@@ -14,9 +14,29 @@ import { composingKey } from "../../keys";
 import type { DeskItem } from "../../snapshot";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { cn } from "../../lib/utils";
 import { SessionChip } from "./session-chip";
 
 export type DeskBotAsk = Extract<DeskItem, { kind: "ask" }>;
+
+/** The frame of a question that waits, the desktop's and the phone's: the operator's turn in the warning colour. */
+export const BOT_ASK_FRAME = "flex min-w-0 flex-col border border-warning/50";
+
+/**
+ * A question once answered, or replaced by the agent's next one: one dim line, what became of it and the question, the
+ * desktop's at its text size (`compact`) and the phone's at a touch screen's (`touch`).
+ */
+export function BotAskFold({ answered, question, size, ...data }: { answered: boolean; question: string; size: "compact" | "touch" } & Record<`data-${string}`, string | undefined>) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <p className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", size === "compact" ? "text-micro" : "text-body")} title={question} {...data}>
+      <MessageCircleQuestionIcon aria-hidden="true" className={cn("shrink-0", size === "compact" ? "size-(--size-icon-sm)" : "size-(--size-icon)")} />
+      <span className="shrink-0">{t(answered ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
+      <span aria-hidden="true">·</span>
+      <span className="min-w-0 truncate">{question}</span>
+    </p>
+  );
+}
 
 export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
   item: DeskBotAsk;
@@ -34,14 +54,7 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
   const [sending, setSending] = useState(false);
   if (item.answer || item.replaced) {
     const answer = item.answer;
-    return (
-      <p className="flex min-w-0 items-center gap-xs text-micro text-muted-foreground" title={item.question} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined}>
-        <MessageCircleQuestionIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-        <span className="shrink-0">{t(answer ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
-        <span aria-hidden="true">·</span>
-        <span className="min-w-0 truncate">{item.question}</span>
-      </p>
-    );
+    return <BotAskFold answered={answer !== null} question={item.question} size="compact" data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
   const answer = (text: string) => {
@@ -53,7 +66,7 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
     });
   };
   return (
-    <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t("desk.botAsk.title")} data-desk-item="ask" data-desk-ask-card="waiting">
+    <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm")} aria-label={t("desk.botAsk.title")} data-desk-item="ask" data-desk-ask-card="waiting">
       <p className="flex min-w-0 items-baseline gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning">{t("desk.botAsk.kind")}</span>
         <span className="min-w-0 shrink-0 font-medium text-foreground">{t("desk.botAsk.title")}</span>

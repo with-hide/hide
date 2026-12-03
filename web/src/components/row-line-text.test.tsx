@@ -52,7 +52,7 @@ it("keeps the lead and the tail whole and cuts only the sentence, with one separ
   }
 });
 
-it("draws a waiting ring still and names it by its whole line, and draws a sleeping row's moon with no line, undimmed", async () => {
+it("draws a waiting dot still and names it by its whole line, and draws a sleeping row's moon with no line, undimmed", async () => {
   await clientI18n.changeLanguage("ko");
   const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
   const waiting: AgentRow = legacyAgentRow({ id: "w", pane_id: "w", identity_label: "CI 확인", agent_kind: "claude", mark: "waiting", group: "working", status_code: "waiting", wait: "checks", activity: "stopped", changed_at_unix_ms: null, emphasized: false, unread: false });
@@ -63,10 +63,11 @@ it("draws a waiting ring still and names it by its whole line, and draws a sleep
   try {
     const item = (pane: string) => container.querySelector(`[data-pane="${pane}"]`)!;
     expect(item("w").querySelector("[data-agent-line]")!.textContent).toBe("CI 기다림 · PR #58");
-    // A waiting agent is a ring in the working colour, standing still, and says so (status-marks D-25, B36; operator decision 2026-12-02).
+    // A waiting agent is the working grey dot standing still, and says so (status-marks D-25, B36; operator decisions 2026-12-02, 2026-12-03).
     expect(item("w").querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("waiting");
     expect(item("w").querySelector("[data-mark] svg")?.innerHTML).not.toContain("animate");
-    expect(item("w").querySelector("[data-mark] circle")?.getAttribute("class")).toBe("stroke-agent-working");
+    const dot = item("w").querySelector("[data-mark] circle");
+    expect([dot?.getAttribute("fill-opacity"), dot?.getAttribute("class")?.includes("stroke-status-working")]).toEqual(["1", true]);
     expect(item("w").querySelector("[data-agent-open]")!.getAttribute("aria-label")).toContain("진행 중 · CI 기다림");
     expect(item("w").querySelector("[data-agent-open]")!.getAttribute("aria-label")).toContain("CI 기다림 · PR #58");
     expect(item("s").querySelector('[data-mark="asleep"]')).not.toBeNull();
@@ -89,7 +90,7 @@ it("draws a resting row's faint hollow ring, undimmed, and an unknown row with n
     const item = (pane: string) => container.querySelector(`[data-pane="${pane}"]`)!;
     // The ring is an outline inside the 12 px slot: a circle with no fill, the dots' size.
     const ring = item("q").querySelector('[data-mark="quiet"] circle')!;
-    expect([ring.getAttribute("fill"), ring.getAttribute("r"), ring.getAttribute("stroke-width")]).toEqual(["none", "3.4", "1.3"]);
+    expect([ring.getAttribute("fill-opacity"), ring.getAttribute("r"), ring.getAttribute("stroke-width")]).toEqual(["0", "3.4", "1.3"]);
     expect(item("q").className).not.toContain("opacity-(--opacity-dimmed)");
     expect(item("q").querySelector("[data-agent-open]")!.getAttribute("aria-label")).toContain("조용함");
     // The unknown row keeps the slot but draws nothing in it, and says why.

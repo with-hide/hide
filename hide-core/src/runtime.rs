@@ -151,7 +151,7 @@ pub(crate) mod typed_input;
 #[cfg(test)]
 pub(crate) use status_cells::Cell as StatusCell;
 pub(crate) use status_cells::{
-    child_subject as status_subject_child, letter_subject as status_subject_letter,
+    StatusRing, child_subject as status_subject_child, letter_subject as status_subject_letter,
     recipient_key as status_recipient, render as status_text, with_status,
 };
 mod unreadable_letters;
@@ -163,6 +163,7 @@ mod view_callers;
 mod view_feedback;
 mod view_sessions;
 mod waits;
+mod worker_resume;
 mod workspace_control;
 mod workspace_view;
 mod worktree_command;

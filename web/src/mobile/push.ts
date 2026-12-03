@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { translate } from "../i18n/translator";
 import { attentionReasonText } from "../missions";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
-import { staleTags, type AgentGroup } from "./protocol";
+import { NOTICE_OPENS, staleTags, type AgentGroup, type OwnListed, type PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 import { send, currentHost } from "./connection";
 import { serviceWorkerAllowed } from "./appHost";
@@ -119,6 +119,22 @@ async function unsubscribe(subscription: PushSubscription | null | undefined): P
   if (subscription && !(await subscription.unsubscribe())) throw new Error("unsubscribe_failed");
 }
 
+/**
+ * Whether this connection's computer was given this phone's subscription with what it opens. A subscription made before
+ * the phone said `opens` was never given again, so the first sync of each connection gives it once (`pushConnected`).
+ */
+let given = false;
+
+/** A new connection's hello: its computer is told this phone's subscription again at the next sync. */
+export function pushConnected(): void {
+  given = false;
+}
+
+/** The message that gives the computer this phone's Web Push subscription and the notices it opens. */
+function subscriptionMessage(endpoint: string, p256dh: string, auth: string): PhoneMessage {
+  return { type: "push_subscription", subscription: { endpoint, keys: { p256dh, auth } }, opens: NOTICE_OPENS };
+}
+
 async function subscribe(): Promise<boolean> {
   const host = currentHost();
   const key = usePhone.getState().vapidKey;
@@ -139,8 +155,15 @@ async function subscribe(): Promise<boolean> {
       if (!current()) return false;
       const previousKey = subscription?.options?.applicationServerKey;
       const sameKey = previousKey && previousKey.byteLength === wantedKey.length && new Uint8Array(previousKey).every((byte, index) => byte === wantedKey[index]);
-      // A valid existing subscription belongs to its host, not this attempt.
-      if (subscription && usePhone.getState().notifications === "on" && sameKey) { void postWords(worker); return true; }
+      // A valid existing subscription belongs to its host, not this attempt. It is given again as it is once a connection,
+      // so the computer learns what this phone opens (`opens`), which an older phone's registration did not say; the
+      // computer keeps the same subscription and nothing is asked of the browser.
+      if (subscription && usePhone.getState().notifications === "on" && sameKey) {
+        void postWords(worker);
+        const json = subscription.toJSON();
+        if (!given && json.endpoint && json.keys?.p256dh && json.keys.auth) given = send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
+        return true;
+      }
       // unasked also covers 404/410: never register that expired endpoint again.
       await unsubscribe(subscription);
       if (!current()) return false;
@@ -150,8 +173,8 @@ async function subscribe(): Promise<boolean> {
       const json = owned.toJSON();
       if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return false;
       void postWords(worker);
-      const sent = send({ type: "push_subscription", subscription: { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } } });
-      if (sent) owned = null;
+      const sent = send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
+      if (sent) { owned = null; given = true; }
       return sent;
     } catch {
       return false;
@@ -268,12 +291,12 @@ export async function forgetPush(): Promise<void> {
 }
 
 /** Closes the notifications of agents no longer waiting or done, once the list is known (D-21). */
-export async function closeStaleNotifications(groups: AgentGroup[]): Promise<void> {
+export async function closeStaleNotifications(groups: AgentGroup[], own?: OwnListed): Promise<void> {
   const worker = await registration();
   if (!worker) return;
   try {
     const shown = await worker.getNotifications();
-    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups));
+    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups, own));
     for (const notification of shown) if (stale.has(notification.tag)) notification.close();
   } catch {
     // getNotifications is missing on some engines; the next push closes them instead.

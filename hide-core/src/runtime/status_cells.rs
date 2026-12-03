@@ -84,7 +84,7 @@ fn bound(subjects: &mut BTreeMap<String, u64>, live: &BTreeSet<String>) -> bool 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Cell {
     /// What the cell is about: `node:<mission>:<node>`, `mission:<mission>`,
-    /// `child:<pane>` or `letter:<id>`.
+    /// `child:<pane>`, `letter:<id>`, `heal:<line>` or `resume:<worker>`.
     pub subject: String,
     /// What the receiver reads.
     pub line: String,
@@ -689,6 +689,40 @@ impl Runtime {
             .into_iter()
             .map(|(agent, (actor, revision))| (agent, actor, revision))
             .collect()
+    }
+
+    /// The last memory check before `ring`'s line is typed, as a letter's
+    /// bell has (`delivery_bell_current`): its receiver has not taken every
+    /// cell of the ring since the verdict (a prompt pull or `hide inbox`
+    /// between the two), the pane is as the verdict read it, no operator
+    /// line waits there, and the verdict still holds at `now`.
+    pub(crate) fn status_ring_current(
+        &mut self,
+        ring: &StatusRing,
+        observed: &super::delivery::Observation,
+        patience: crate::delivery::doorbell::Patience,
+        now: u64,
+    ) -> Result<(), crate::delivery::doorbell::Hold> {
+        use crate::delivery::doorbell::Hold;
+        let unseen = self.status_seen().is_some_and(|seen| {
+            let looked = seen.get(&ring.recipient);
+            ring.subjects
+                .iter()
+                .zip(&ring.episodes)
+                .any(|(subject, &episode)| {
+                    looked
+                        .and_then(|looked| looked.get(subject))
+                        .is_none_or(|&at| at < episode)
+                })
+        });
+        if !unseen {
+            return Err(Hold::Letter);
+        }
+        let current = self.delivery_pane_unmoved(observed)?;
+        if self.input_queue_holds_bell(current) {
+            return Err(Hold::Queued);
+        }
+        crate::delivery::doorbell::judge(current, patience, now)
     }
 
     /// The doorbell rang `ring`'s recipient for its subjects: none of them

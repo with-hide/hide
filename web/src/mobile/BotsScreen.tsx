@@ -1,0 +1,264 @@
+// The phone's bot tab (PRD Hide Bot 2 B35-B37, B40; Doop P1, P2, P4, P5): the
+// bots as tiles with their dots, a bot's room with its threads oldest first
+// under their day and a box for a new post, and the bot rows of 내 차례 on
+// the agents tab. No `+` and no count on this tab (D-38): bots are made on the
+// desktop, and a question is counted in 내 차례 only. Everything drawn is the
+// core's (`bots` frame); the words are the desktop's.
+
+import { Fragment, useEffect } from "react";
+import { AgentMark } from "../AgentMark";
+import { agentProductName } from "../agentAdapters";
+import { useElapsed } from "../components/elapsed";
+import { StatusMark } from "../components/status-mark";
+import { Button } from "../components/ui/button";
+import { RowOverlayButton } from "../components/ui/row-button";
+import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
+import { formatDateTime } from "../i18n/format";
+import { requireInterfaceLanguage } from "../i18n/locale";
+import { useInterfaceTranslation } from "../i18n/translator";
+import { cn } from "../lib/utils";
+import { deskAskLine } from "../ownAsks";
+import { BotFace } from "./BotFace";
+import { BotThread } from "./BotThread";
+import { BotBoxComposer } from "./BotBox";
+import type { BotFaceOf } from "./gather";
+import { DeviceTag } from "./parts";
+import { readOlderRows } from "./botThreads";
+import { HostPicker } from "./HostPicker";
+import { ConnectionLine } from "./OfflineText";
+import { PageHead, ROW_INSET, ScreenHead, TwoLineRow } from "./layout";
+import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
+import { hostedPhone } from "./relayRuntime";
+import { closeBot, openBot, openThread, usePhone } from "./store";
+import { SettingsButton, TabBar } from "./TabBar";
+
+/** The bot tab's place: the tiles, a bot's room, or a thread's page in it. */
+export function BotsTab() {
+  const bot = usePhone((s) => s.bots?.bots.find((one) => one.id === s.botOpen) ?? null);
+  const thread = usePhone((s) => s.threadOpen);
+  if (bot && thread !== null) return <BotThread bot={bot} thread={thread} />;
+  if (bot) return <BotRoom bot={bot} />;
+  return <BotsScreen />;
+}
+
+/** The tiles (Doop P1): each bot's face and name, a blue dot while a reply is unread, an orange one while its question waits. */
+export function BotsScreen({ hosted = hostedPhone() }: { hosted?: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const macName = usePhone((s) => s.macName);
+  const bots = usePhone((s) => s.bots);
+  const connected = usePhone((s) => s.connected);
+  const unreachable = usePhone((s) => s.unreachable);
+  const dim = unreachable && !connected;
+  const list = bots?.bots ?? [];
+  return (
+    <main className="flex min-h-full flex-col" data-phone-bots={list.length}>
+      <ScreenHead
+        title={hosted ? <HostPicker name={macName} /> : macName || t("mobile.mac")}
+        line={list.length > 0 ? t("mobile.bots.count", { count: list.length }) : null}
+        action={<SettingsButton />}
+      />
+      <ConnectionLine dim={dim} waiting={bots === null} />
+      {bots?.unreadable ? <p role="status" className="px-xl py-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
+      <ul className={cn("grid flex-1 grid-cols-3 content-start gap-x-md gap-y-xl px-xl pt-xl", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+        {list.map((bot) => <BotTile key={bot.id} bot={bot} />)}
+      </ul>
+      <TabBar active="bots" />
+    </main>
+  );
+}
+
+function BotTile({ bot }: { bot: PhoneBot }) {
+  const { t } = useInterfaceTranslation();
+  const dot = bot.turn ? "turn" : bot.unread ? "unread" : null;
+  return (
+    <li className="relative flex min-w-0 flex-col items-center gap-sm" data-phone-bot={bot.id} data-phone-bot-dot={dot ?? undefined}>
+      <RowOverlayButton
+        aria-label={dot === "turn" ? t("mobile.bots.turn", { name: bot.name }) : dot === "unread" ? t("mobile.bots.unread", { name: bot.name }) : t("mobile.bots.open", { name: bot.name })}
+        hover={false}
+        className="rounded-xl active:bg-accent"
+        onClick={() => openBot(bot.id)}
+      />
+      <span className="pointer-events-none relative">
+        <BotFace bot={bot} size="tile" />
+        {/* The desktop sidebar's dot (B2, B36): orange while a thread asks, blue while a reply is unread. */}
+        {dot ? <span aria-hidden="true" className={cn("absolute -top-xs -right-xs size-(--size-status-mark) rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : "bg-agent-working")} /> : null}
+      </span>
+      <span className="pointer-events-none line-clamp-2 max-w-full break-keep text-center text-subhead text-foreground wrap-anywhere">{bot.name}</span>
+    </li>
+  );
+}
+
+/** A bot's threads: the frame's own with any older ones read on a press, oldest first, each once. */
+function roomRows(bot: string, rows: readonly PhoneThreadRow[], older: readonly PhoneThreadRow[]): PhoneThreadRow[] {
+  const live = rows.filter((row) => row.bot === bot);
+  const shown = new Set(live.map((row) => row.number));
+  return [...older.filter((row) => !shown.has(row.number)), ...live].sort((a, b) => a.number - b.number);
+}
+
+/** A bot's room (Doop P2, P4): its face, name and counts at the top, its threads oldest first, and a box for a new post. */
+function BotRoom({ bot }: { bot: PhoneBot }) {
+  const { t } = useInterfaceTranslation();
+  const frameRows = usePhone((s) => s.bots?.rows);
+  const older = usePhone((s) => (s.botRoomOlder?.bot === bot.id ? s.botRoomOlder : null));
+  const connected = usePhone((s) => s.connected);
+  const unreachable = usePhone((s) => s.unreachable);
+  const dim = unreachable && !connected;
+  const rows = roomRows(bot.id, frameRows ?? [], older?.rows ?? []);
+  const more = older ? older.more : bot.more;
+  // A bot none of whose threads the frame carries reads its newest ones itself, so its room is never an empty page with more.
+  const unread = rows.length === 0 && more && !older && connected;
+  useEffect(() => {
+    if (unread) readOlderRows(bot.id);
+  }, [unread, bot.id]);
+  const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
+  return (
+    <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
+      <PageHead back={{ label: t("common.back"), onClick: closeBot, tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
+      <ConnectionLine dim={dim} waiting={false} />
+      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain pb-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+        {rows.length === 0 && older?.reading ? (
+          <p role="status" className="px-xl py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
+        ) : more ? (
+          <div className="flex flex-col items-center gap-xs px-xl pt-lg">
+            <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={older?.reading === true || !connected} data-phone-bot-more="true" onClick={() => readOlderRows(bot.id)}>{t("desk.list.more")}</Button>
+            {older?.failed ? <p className="text-caption text-warning" data-phone-bot-more-failed="true">{t("desk.list.readFailed")}</p> : null}
+          </div>
+        ) : null}
+        {rows.length === 0 && !more ? (
+          <div className="flex flex-col gap-xs px-xl py-xxl text-center" data-phone-bot-room-empty="true">
+            <p className="text-title text-muted-foreground">{t("mobile.bots.empty")}</p>
+            <p className="text-body text-subtle-foreground">{t("mobile.bots.emptyHint", { name: bot.name })}</p>
+          </div>
+        ) : null}
+        {rows.map((row, index) => (
+          <Fragment key={row.number}>
+            {index === 0 || !sameDay(rows[index - 1]!.at_unix_ms, row.at_unix_ms) ? <DayCaption at={row.at_unix_ms} /> : null}
+            <ThreadRow row={row} onOpen={() => openThread(bot.id, row.number)} />
+          </Fragment>
+        ))}
+      </div>
+      <BotBoxComposer box={{ kind: "post", bot: bot.id }} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} chip={<ModelChip bot={bot} />} />
+    </main>
+  );
+}
+
+/** The agent and model the bot's next post goes on (Doop P4), read only: they are changed on the desktop. */
+function ModelChip({ bot }: { bot: PhoneBot }) {
+  const { t } = useInterfaceTranslation();
+  if (!bot.agent && !bot.model) return null;
+  const words = [bot.model ?? (bot.agent ? agentProductName(bot.agent) : null), bot.effort].filter(Boolean).join(" · ");
+  return (
+    <span className="inline-flex min-h-(--size-touch-target) max-w-full items-center gap-sm self-start rounded-full bg-secondary px-md text-body text-foreground" title={t("mobile.bots.modelHint")} data-phone-bot-model={words}>
+      {bot.agent ? <AgentMark kind={bot.agent} className="size-(--size-icon-lg)" /> : null}
+      <span className="min-w-0 truncate">{words}</span>
+    </span>
+  );
+}
+
+/** One day's caption over its first thread, the newest day `오늘`. */
+function DayCaption({ at }: { at: number }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const today = sameDay(at, Date.now());
+  return (
+    <div className="flex items-center gap-md px-xl pt-md pb-xs text-caption text-muted-foreground" data-phone-bot-day="true">
+      <span className="shrink-0">{today ? t("desk.list.today") : formatDateTime(requireInterfaceLanguage(i18n.language), at, { month: "long", day: "numeric" })}</span>
+      <span aria-hidden="true" className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+/** A row's counts after its state: `답글 n · 세션 n`, a zero count left out. */
+function countsText(row: Pick<PhoneThreadRow, "replies" | "sessions">, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
+  const counts = [row.replies > 0 ? t("desk.list.replies", { count: row.replies }) : null, row.sessions > 0 ? t("desk.list.sessions", { count: row.sessions }) : null].filter(Boolean);
+  return counts.length ? counts.join(" · ") : null;
+}
+
+/**
+ * One thread (Doop P2), as the desktop's center list draws it: who wrote it and when, its first post (bold while a reply is
+ * unread), the core's mark for its state, the agent and the last reply's line, or the state's word while none came; then
+ * `답글 n · 세션 n`. A dot at its left edge while a reply is unread, the turn's colour while its question waits.
+ */
+function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const counts = countsText(row, t);
+  const asking = row.unread && row.state === "asking";
+  const stopped = row.state === "stopped";
+  const line = row.line
+    ? row.line.kind === "text" ? row.line.text : t("desk.list.handed", { name: row.line.name, line: row.line.line })
+    : row.state === "done" || stopped ? null : threadStateWord(row.state, row.wait, t);
+  return (
+    <div className="relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number} data-phone-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}>
+      <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
+      {row.unread ? <StatusMark mark={asking ? "turn" : "unread"} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-sm -translate-x-1/2 -translate-y-1/2" /> : null}
+      <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground">{t("desk.list.me")}</span>
+      <div className="pointer-events-none relative flex min-w-0 flex-col">
+        <div className="flex items-baseline gap-sm">
+          <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
+          <span className="text-caption text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+        </div>
+        <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-subhead text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
+        {row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
+        {line ? (
+          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
+            <StatusMark mark={row.mark} read={row.mark_read} data-phone-thread-state={row.state} />
+            {row.agent ? <AgentMark kind={row.agent} className="size-(--size-tree-mark)" /> : null}
+            <span className="min-w-0 truncate">{line}</span>
+          </p>
+        ) : null}
+        {stopped || counts ? (
+          <div className="mt-sm flex min-w-0 items-center gap-md text-caption text-muted-foreground">
+            {stopped ? <span className={cn("font-medium", THREAD_STATE.stopped.tone)}>{threadStateWord("stopped", null, t)}</span> : null}
+            {counts ? <span data-phone-thread-replies={row.replies} data-phone-thread-sessions={row.sessions}>{counts}</span> : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The bot rows of 내 차례 on the agents tab (Doop P5, B37): one row per thread that asks, its bot's face and name and what it
+ * asks, the thread's first post as its title; a press opens the thread with its card in sight. A session the bot started
+ * has no row of its own here (B20).
+ */
+/** `computer` is the gathered view's: the name of the computer these bots run on, drawn under each line. */
+export function BotAskRows({ computer }: { computer?: string } = {}) {
+  const asks = usePhone((s) => s.bots?.asks);
+  const bots = usePhone((s) => s.bots?.bots);
+  if (!asks?.length) return null;
+  return (
+    <ul data-phone-bot-asks={asks.length}>
+      {asks.map((ask) => {
+        const bot = bots?.find((one) => one.id === ask.bot);
+        return bot ? <BotAskRow key={ask.id} ask={ask} bot={bot} computer={computer} onOpen={() => openThread(bot.id, ask.thread)} /> : null;
+      })}
+    </ul>
+  );
+}
+
+/** One bot's question as a line of 내 차례; another computer's in the gathered view opens on that computer (`onOpen`). */
+export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; computer?: string; onOpen: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const since = useElapsed(ask.since_unix_ms);
+  return (
+    <li className="relative" data-phone-bot-ask={ask.id}>
+      <RowOverlayButton aria-label={`${ask.title} · ${bot.name} · ${deskAskLine(ask, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <div className="pointer-events-none relative flex min-h-(--size-touch-target) flex-col justify-center gap-xs py-md">
+        <TwoLineRow
+          lead={<StatusMark mark="turn" />}
+          head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>}
+          end={since}
+          line={
+            <span className="flex min-w-0 items-center gap-sm">
+              <BotFace bot={bot} size="line" />
+              <span className="shrink-0 text-muted-foreground">{bot.name}</span>
+              <span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>
+            </span>
+          }
+        />
+        {computer ? <span className={ROW_INSET}><DeviceTag label={computer} computer /></span> : null}
+      </div>
+    </li>
+  );
+}
+

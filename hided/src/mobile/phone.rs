@@ -121,10 +121,20 @@ async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool 
     }
 }
 
+/// Whether a notice registration says the phone's app opens a notice of a
+/// line that is no agent's (`opens: ["own"]`); an older app's says nothing.
+fn opens_own(message: &Value) -> bool {
+    message
+        .get("opens")
+        .and_then(Value::as_array)
+        .is_some_and(|opens| opens.iter().any(|one| one == "own"))
+}
+
 /// The failure a phone already reads for the request a frame past the limit
 /// answers, or none when that kind has none to give: `rows` (an open or a
 /// `more`) reads `unavailable`, `look_changes` (a `look_open`) reads the
-/// View as `too_large`. Every other frame is bounded where it is built, or
+/// View as `too_large`, and a `bot_thread_result` is refused `too_large`
+/// under its request id, which the phone reads as a failed read or send. Every other frame is bounded where it is built, or
 /// its kind has no failure the phone knows, and is only logged.
 fn over_limit_answer(frame: &Value) -> Option<Value> {
     match frame.get("type").and_then(Value::as_str)? {
@@ -135,6 +145,10 @@ fn over_limit_answer(frame: &Value) -> Option<Value> {
         "look_changes" => Some(json!({
             "type": "look_result", "request_id": frame.get("request_id"),
             "view_id": frame.get("view_id"), "state": "too_large",
+        })),
+        "bot_thread_result" => Some(json!({
+            "type": "bot_thread_result", "request_id": frame.get("request_id"),
+            "ok": false, "code": "too_large",
         })),
         _ => None,
     }
@@ -245,7 +259,7 @@ impl Socket {
     }
 }
 
-fn refusal_logged(kind: &str, phone_id: Option<&str>, reason: &str) {
+pub(super) fn refusal_logged(kind: &str, phone_id: Option<&str>, reason: &str) {
     hide_core::diagnostic!(json!({
         "component": "mobile_phone", "kind": kind, "phone_id": phone_id, "reason": reason,
     }));
@@ -390,6 +404,12 @@ struct Open {
     /// reason as a start: the write may already be on its way and its request
     /// id must be settled. The pane call's own limits bound it.
     input: Option<tokio::task::JoinHandle<()>>,
+    /// Hide Bot calls the core has not answered, at most
+    /// [`super::bots::CALLS_MAX`]; past it the next is answered `busy`. Not
+    /// aborted when the connection ends, for the same reason as `input`: a
+    /// send's request id is settled by its own call, which ends with the
+    /// core's answer.
+    bot_calls: Vec<tokio::task::JoinHandle<()>>,
     /// The one-time list of the Views of a pane the agent list does not hold.
     /// The next one replaces it, and it ends with the connection.
     unlisted: Option<Unlisted>,
@@ -1163,6 +1183,7 @@ async fn run(
     let mut missions = mobile.subscribe_missions();
     let mut prs = mobile.subscribe_prs();
     let mut automations = mobile.subscribe_automations();
+    let mut bots = mobile.subscribe_bots();
     let mut meta = mobile.subscribe_meta();
     let (frames_tx, mut frames) = mpsc::channel::<Value>(8);
     let mut open = Open::default();
@@ -1231,6 +1252,9 @@ async fn run(
         missions_frame(&missions.borrow_and_update()),
         prs_frame(&prs.borrow_and_update()),
         automations_frame(&automations.borrow_and_update()),
+        // An addition: an older bundle passes an unknown frame by, and draws
+        // no bot tab (PRD Hide Bot 2 B35).
+        super::bots::bots_frame(&bots.borrow_and_update()),
     ];
     for frame in &first {
         if !send_frame(socket, frame, phone_id).await {
@@ -1263,6 +1287,11 @@ async fn run(
             changed = automations.changed() => {
                 if changed.is_err() { return; }
                 let frame = automations_frame(&automations.borrow_and_update());
+                if !send_frame(socket, &frame, phone_id).await { return; }
+            }
+            changed = bots.changed() => {
+                if changed.is_err() { return; }
+                let frame = super::bots::bots_frame(&bots.borrow_and_update());
                 if !send_frame(socket, &frame, phone_id).await { return; }
             }
             changed = meta.changed() => {
@@ -1466,6 +1495,32 @@ async fn handle(
         }
         "automation" => Some(automation_request(mobile, phone_id, message).await),
         "queue" => Some(queue_request(mobile, phone_id, message, projection).await),
+        "bot_thread" => {
+            if message.pointer("/call/send").is_some() {
+                mobile
+                    .config
+                    .core
+                    .note_operator_active(hide_core::product_analytics::ActiveSurface::Phone);
+            }
+            super::bots::bot_thread(mobile, phone_id, message, frames, &mut open.bot_calls)
+        }
+        "bot_seen" => {
+            match super::bots::seen_event(message, &mobile.bots()) {
+                Ok(event) => {
+                    if mobile.config.core.dispatch(event).is_err() {
+                        refusal_logged("scope.refused", Some(phone_id), "bot_seen:unavailable");
+                    }
+                }
+                Err(reason) => {
+                    refusal_logged(
+                        "scope.refused",
+                        Some(phone_id),
+                        &format!("bot_seen:{reason}"),
+                    );
+                }
+            }
+            None
+        }
         "delegate_pr" => {
             let busy = json!({"type": "start_result", "request_id": message.get("request_id"), "ok": false, "reason": "in_flight"});
             // Answered once the core says how the start went, like a start from the sheet.
@@ -1542,7 +1597,7 @@ async fn handle(
                 p256dh: field("/keys/p256dh"),
                 auth: field("/keys/auth"),
             };
-            let stored = mobile.set_subscription(phone_id, push);
+            let stored = mobile.set_subscription(phone_id, push, opens_own(message));
             Some(push_state(stored))
         }
         // The iOS app's notifications: Apple's device token and the key this
@@ -1566,6 +1621,7 @@ async fn handle(
                         p256dh,
                         auth,
                     },
+                    opens_own(message),
                 )
             });
             Some(push_state(stored))
@@ -1588,6 +1644,7 @@ async fn handle(
                     p256dh,
                     auth,
                 },
+                opens_own(message),
             );
             Some(push_state(stored))
         }

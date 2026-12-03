@@ -47,7 +47,7 @@ A failure the operator cannot act on stays in the diagnostic log; the screen sen
 General has the Appearance group.
 Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
 Interface text, 11 to 17 pt with 13 the default, sizes every text outside the terminals and the editor's code, the sidebar included.
-Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul only.
+Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul and for circled numbers and letters (① to ⑳, Ⓐ), which it draws at 125% so the digit inside reads at the smallest size; Inter's own ① is nearly twice the capital height and stops at ⑨.
 Kana and Han characters, and any character neither face has, come from the system's own face for the language Language chose, so a Han character takes the form its reader expects.
 On macOS that text is drawn with grayscale smoothing, so light text on a dark ground keeps the face's weight; the terminals keep the system's smoothing.
 Terminal text, 10 to 24 pt with 14 the default, is every terminal's size; it carries one note that a single pane is sized with Larger text and Smaller text in that pane (⌘= and ⌘- on macOS) and the editor's text with the same keys in a document.
@@ -62,7 +62,7 @@ Color theme chooses the palette every window draws in, Hide or Neutral, as a seg
 Hide is the landing page's Owl Field palette and the default, including for an install that never chose; Neutral is the grey chrome.
 Both have their own sixteen terminal colors, each readable at 4.5:1 on its background, and the choice changes the sidebar, tabs, pane headers, terminals, editors, sheets and popovers at once, keeping a terminal's content, scroll position, half-typed line and selection.
 Status colors, the accent choices and what uses them, the destructive color, and the diff, PR and file icon colors are the same in both.
-The status marks' colours (the turn's warning ring and dot, the working dot, the green and the plain dot) are the same in both, while quiet text beside them, such as a read request line, follows the palette's `--subtle-foreground`; a quiet row's faint ring follows the palette's `--muted-foreground`.
+The status marks' colours (the turn's warning dot, the working grey, the green and the plain dot) are the same in both, while quiet text beside them, such as a read request line, follows the palette's `--subtle-foreground`; a quiet row's faint ring follows the palette's `--muted-foreground`.
 Mode is the former Theme row unchanged: System, Light or Dark, each color theme having both.
 The choice is the core's, one for every window attached to it, and survives a restart of the app or of hided; the first paint, the desktop window before the page draws and the host status page are Hide Dark, and a paired phone draws the operator's color theme in its own light or dark.
 A stored value this build does not know opens Hide with only the `ui_state.color_theme_unknown` diagnostic.

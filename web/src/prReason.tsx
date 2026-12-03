@@ -13,7 +13,7 @@ import { cn } from "./lib/utils";
 /** The tone a group's reason is drawn in; the leading word stays in the text colour. */
 export const GROUP_TONE: Record<PrGroupId, string> = {
   needs_you: "text-warning",
-  working: "text-agent-working",
+  working: "text-status-working",
   blocked: "text-pr-failed",
   waiting: "text-subtle-foreground",
   drafts: "text-subtle-foreground",

@@ -1,6 +1,6 @@
-//! Reading the composer of a pane whose letters, or whose Conductor's
-//! mission answer, wait on a possible draft (`docs/delivery.md`, Reading the
-//! composer).
+//! Reading the composer of a pane whose letters, whose Conductor's mission
+//! answer, or whose status ring wait on a possible draft (`docs/delivery.md`,
+//! Reading the composer).
 //!
 //! Hide routes every key to a pane but cannot see the composer, so any key
 //! not followed by a submission holds the bell as a draft, and typing then
@@ -87,7 +87,8 @@ struct Again {
 
 /// What the reader keeps between doorbell passes. Each map is keyed by a pane
 /// and pruned to the panes of the pass (`retain`) or of the observations, so
-/// it is bounded by the open letters and answers and the observation limit.
+/// it is bounded by the open letters, answers and status rings and the
+/// observation limit.
 #[derive(Default)]
 pub(crate) struct Reader {
     /// The draft episode each pane's composer was read for and, when that

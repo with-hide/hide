@@ -1,4 +1,3 @@
-import type { MenuPresentation } from "./components/menu-symbols";
 // The pure rules behind the sidebar's row menus: which actions a project,
 // checkout or agent row offers and why one is disabled, the purpose field's
 // limits, and what the worktree dialogs read out of a task or removal the
@@ -12,7 +11,7 @@ import type { MessageKey } from "./i18n/catalogs";
 import { shownPullRequest } from "./projects";
 import { revealExternalEntry, type RevealHost } from "./revealExternal";
 import { issueSourceChoices } from "./settings";
-import type { AgentRow, Checkout, TaskOperation, Workspace, WorktreeRemoval } from "./snapshot";
+import type { Checkout, TaskOperation, Workspace, WorktreeRemoval } from "./snapshot";
 
 /** The native purpose field's limits (`PurposeInputPresentation`). */
 export const PURPOSE_RECOMMENDED = 40;
@@ -276,31 +275,6 @@ export function checkoutMenu(workspace: Workspace, checkout: Checkout, host: Men
   if (checkout.is_worktree) items.push({ id: "delete_worktree", label: t("workspace.menu.deleteWorktree"), unavailable: null, separated: true, destructive: true });
   else items.push({ id: "remove_project", label: t("workspace.menu.removeProject"), unavailable: null, separated: true });
   return items;
-}
-
-export type AgentMenuItem = MenuPresentation & {
-  id: "show_agent" | "rename_session" | "copy_reference" | "copy_session_id" | "close_tab";
-  label: string;
-  unavailable: string | null;
-  separated?: boolean;
-  shortcut?: string;
-};
-
-/**
- * An agent row's menu (PRD sidebar-context-menus D-04, D-06): go to its pane,
- * rename its session in the row, copy its reference (name and pane id) or its session id, close the tab it is in through the tab close
- * confirmation. `showChord` is the ⌥n that selects the same row, or "" when
- * it holds no number on this host. The engine can neither mark a pane seen
- * nor stop an agent from this menu, so neither is offered (D-05).
- */
-export function agentMenu(agent: AgentRow, showChord: string, t: TFunction<"translation">): AgentMenuItem[] {
-  return [
-    { id: "show_agent", icon: "terminal", label: t("workspace.menu.showAgent"), unavailable: null, shortcut: showChord },
-    { id: "rename_session", icon: "rename", label: t("panes.agent.rename"), unavailable: agent.session_id ? null : t("workspace.unavailable.noSession") },
-    { id: "copy_reference", icon: "copy", label: t("panes.menu.copyReference"), unavailable: null, separated: true },
-    { id: "copy_session_id", icon: "id", label: t("workspace.menu.copySession"), unavailable: agent.session_id ? null : t("workspace.unavailable.noSession") },
-    { id: "close_tab", icon: "close", label: t("workspace.menu.closeTab"), unavailable: null, separated: true },
-  ];
 }
 
 /**

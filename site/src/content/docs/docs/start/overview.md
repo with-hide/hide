@@ -26,9 +26,9 @@ The mark on the row says whose move it is.
 
 <iframe src="/embed/docs-embed.html?part=status-colors&theme=dark" title="The four state colors, live component" height="220" loading="lazy"></iframe>
 
-Look at the yellow one.
+Look at the orange one.
 That is an agent asking you something, and it is the only state you have to act on.
-Green means confirmed finished and not looked at yet, blue means at work, and grey means you looked and nothing is waiting.
+Green means confirmed finished and not looked at yet, a breathing grey dot means at work, and a faint grey ring means you looked and nothing is waiting.
 
 ## Pick a way in
 

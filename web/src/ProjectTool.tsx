@@ -549,7 +549,7 @@ export function TaskResultMark({ task, projectId, numbered = false }: { task: Ta
   const openState = result.kind === "pr" && result.state === "open" ? listed?.state ?? null : null;
   if (task.kind === "mission" && task.mission) return <span className="min-w-0 truncate text-micro text-muted-foreground" data-task-result="mission">{t("projectTool.task.missionPrs", { count: task.mission.prs, merged: task.mission.merged })}</span>;
   if (result.kind === "pr" && result.number != null) return <PrMark state={result.state === "merged" ? "merged" : result.state === "closed" ? "closed" : (openState ?? "pending")} label={pullLabel({ number: result.number, reference: listed?.reference })} compact={!numbered} className={numbered ? "text-micro" : undefined} />;
-  return <span className={cn("min-w-0 truncate text-micro", result.kind === "working" ? "text-agent-working" : result.kind === "none" ? "text-warning" : "text-muted-foreground")} data-task-result={result.kind}>{t(`projectTool.task.result.${result.kind}`)}</span>;
+  return <span className={cn("min-w-0 truncate text-micro", result.kind === "working" ? "text-status-working" : result.kind === "none" ? "text-warning" : "text-muted-foreground")} data-task-result={result.kind}>{t(`projectTool.task.result.${result.kind}`)}</span>;
 }
 
 /** Hide AI 제안 N (B26): one row under a rule at the column's end, opening the Hide AI tool's 제안 tab; none while Hide AI is off or has nothing. */

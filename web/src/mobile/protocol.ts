@@ -12,6 +12,9 @@ import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
 import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate } from "../desk";
+import type { BotLook } from "../bots";
+import type { DeskAskWords } from "../ownAsks";
+import type { DeskAgentId, DeskApprovalState, DeskAskAnswer, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -462,6 +465,13 @@ export type ServerFrame =
   | { type: "prs"; projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted?: number }
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
   | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; unreadable?: boolean }
+  /**
+   * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › Labs › Hide Bot is on (none while
+   * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
+   */
+  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; unreadable?: boolean }
+  /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
+  | { type: "bot_thread_result"; request_id: string; ok: boolean; value?: unknown; code?: string }
   /** hided's answer to an `automation` press: whether it sent the core's event; what the core did comes back on the automation. */
   | { type: "automation_result"; request_id?: string; action: AutomationAction | "look_seen" | null; id?: string | null; ok: boolean; reason: string | null }
   /** hided's answer to a read or a merge: whether it sent the core's request; what GitHub did comes back on the card. */
@@ -564,20 +574,98 @@ export type PhoneMessage =
   | { type: "automation"; request_id: string; action: AutomationAction; id: string }
   /** A once automation's line of 내 차례 was opened: its ended run `run` is looked at, and the core takes the line away (mission-104). */
   | { type: "automation"; request_id: string; action: "look_seen"; id: string; run: number }
+  /** One call on Hide Bot's threads, the desktop window's own (`desk_thread_call`), answered by a `bot_thread_result`. */
+  | { type: "bot_thread"; request_id: string; call: BotThreadCall }
+  /** A thread's replies shown up to item `through`: read here and on the desktop. */
+  | { type: "bot_seen"; thread: number; through: number }
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
   | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string }
   | { type: "start_sheet"; open: boolean }
   | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string }
-  | { type: "push_subscription"; subscription: { endpoint: string; keys: { p256dh: string; auth: string } } }
+  /**
+   * Each registration says which notices this phone opens beyond an agent's: `own`, a Hide Bot, mission or automation line of
+   * 내 차례 (`ownTarget`). A computer sends those only to a phone that said so; an older phone opened them as an agent's.
+   */
+  | { type: "push_subscription"; subscription: { endpoint: string; keys: { p256dh: string; auth: string } }; opens: NoticeOpens }
   | { type: "push_permission"; state: "denied" | "default" }
   /** The iOS app's notifications: Apple's token for this install and the key this computer encrypts each notice with. */
-  | { type: "apns_registration"; token: string; environment: "sandbox" | "production"; key: { p256dh: string; auth: string } }
+  | { type: "apns_registration"; token: string; environment: "sandbox" | "production"; key: { p256dh: string; auth: string }; opens: NoticeOpens }
   /** The Android app's notifications: Google's FCM token for this install and the same per-computer key; FCM has one host, so no environment. */
-  | { type: "fcm_registration"; token: string; key: { p256dh: string; auth: string } }
+  | { type: "fcm_registration"; token: string; key: { p256dh: string; auth: string }; opens: NoticeOpens }
   /** Asks whether hided still answers; the phone gives up the socket when nothing comes back. */
   | { type: "ping"; id: number };
 
 export type AgentKey = { device_id: string; pane_id: string };
+
+/** The notices a phone opens beyond an agent's, as its registration says (`push_subscription`). */
+export type NoticeOpens = ["own"];
+
+export const NOTICE_OPENS: NoticeOpens = ["own"];
+
+/** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
+export type PhoneBot = {
+  id: string;
+  name: string;
+  /** The default bot, Hide, which wears Hide's icon. */
+  default: boolean;
+  look: BotLook | null;
+  agent: DeskAgentId | null;
+  /** The agent's own names for the model and effort a post takes. */
+  model: string | null;
+  effort: string | null;
+  unread: boolean;
+  /** A thread of it is in 내 차례: its dot is the warning one. */
+  turn: boolean;
+  counts: { asking: number; active: number };
+  /** It has threads older than the frame's rows, which `list` reads. */
+  more: boolean;
+};
+
+/** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> & {
+  bot: string;
+  /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
+  line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
+};
+
+/** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask"> & { bot: string; ask: DeskAskWords };
+
+/** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
+export type BotThreadCall =
+  | { read: { thread: number; before?: number } }
+  | { list: { bot: string; before: number } }
+  | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string } };
+
+/** A chip in the operator's words, drawn as `@<name>`. */
+export type PhoneMention = { kind: DeskMention["kind"]; name: string };
+/** A session a line names: its name, its agent and its mark now. */
+export type PhoneSession = { pane_id: string; name: string; agent_kind: string | null; mark: RowMark | null };
+
+/** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
+export type PhoneItem =
+  /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
+  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[] }
+  | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
+  | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
+  | { kind: "answered"; id: number; name: string; sent: string; at_ms: number }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
+  | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
+  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
+  | { kind: "job"; id: number; title: string | null; agent_kind: string | null; mark: RowMark | null };
+
+/** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
+export type PhoneThreadPage = {
+  row: PhoneThreadRow;
+  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: string[]; at_unix_ms: number };
+  items: PhoneItem[];
+  /** Older items of the thread exist before `items`. */
+  more: boolean;
+  queued: { id: number; text: string }[];
+  /** How many queued replies were cut to their start (`…`) to fit one frame; each is still listed. */
+  queued_cut?: number;
+};
 
 /** The target a pane's wake is answered under (`AgentKey::tag` in hided): one id per pane, as a SleepId is per conversation. */
 export function sleepTarget(key: AgentKey): string {
@@ -1132,12 +1220,47 @@ export function headerLine(t: TFunction<"translation">, macName: string, otherPh
 }
 
 /** Tags whose notifications the open app closes (D-21): agents no longer waiting or done. */
-export function staleTags(tags: readonly string[], groups: readonly AgentGroup[]): string[] {
+export function staleTags(tags: readonly string[], groups: readonly AgentGroup[], own: OwnListed = NO_OWN): string[] {
   const live = new Set<string>();
   for (const agent of listedAgents(groups)) {
     if (agent.holds_notification) live.add(keyTag({ device_id: agent.device_id, pane_id: agent.root_pane_id }));
   }
-  return tags.filter((tag) => !live.has(tag));
+  return tags.filter((tag) => {
+    if (live.has(tag)) return false;
+    const key = openKey(tag);
+    const target = key ? ownTarget(key) : null;
+    if (!target) return true;
+    // A line that is no agent's is stale once its own frame no longer lists it; before that frame came, it stands.
+    const listed = own[target.kind];
+    return listed !== null && !listed.includes(target.id);
+  });
+}
+
+/**
+ * A notice of a line of 내 차례 that is no agent's names what it opens as its `device|pane` pair: its kind as the device
+ * and its id as the pane (`hided/src/mobile/push.rs`, `OwnLines`). No device id has a `:`, so none is read as an agent.
+ */
+const OWN_KINDS = { "hide:bot": "bot", "hide:mission": "mission", "hide:automation": "automation" } as const;
+export type OwnTarget = { kind: (typeof OWN_KINDS)[keyof typeof OWN_KINDS]; id: string };
+
+/** The tag a Hide Bot question's notice and link carry (`hostLink`'s `open`): its ask's id under `hide:bot`. */
+export function botAskTag(id: string): string {
+  return `hide:bot|${id}`;
+}
+
+export function ownTarget(key: AgentKey): OwnTarget | null {
+  const kind = (OWN_KINDS as Record<string, OwnTarget["kind"]>)[key.device_id];
+  return kind ? { kind, id: key.pane_id } : null;
+}
+
+/** The ids each kind's frame lists in 내 차례 now (a bot line by its ask's id); null before that frame came. */
+export type OwnListed = Record<OwnTarget["kind"], readonly string[] | null>;
+const NO_OWN: OwnListed = { bot: null, mission: null, automation: null };
+
+/** The thread a Hide Bot ask's id names (`desk:<thread>:<item>`), or null for an id of another shape. */
+export function askThread(id: string): number | null {
+  const match = /^desk:(\d+):/.exec(id);
+  return match ? Number(match[1]) : null;
 }
 
 /** The unseen Views first and then the seen ones, each in hided's order (newest first): what the 볼 것 list draws (B12). */

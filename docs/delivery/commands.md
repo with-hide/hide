@@ -13,7 +13,7 @@ Only a pane-bound caller is accepted: a checkout-bound caller (a plain terminal,
 Hide's own code-owned identities are the exceptions, each with a credential of its own: Desk ([Desk](identities-and-views.md#desk)) and a bot the operator approved ([Bots](identities-and-views.md#bots)).
 A pane hint cannot replace that binding: a pane-bound caller whose hint names another pane is refused `caller_identity_conflict`, and an absent, ambiguous or changed occupant returns an explicit error.
 Each queued command revalidates the caller's pane against the prepared Workspace and checkout context before applying or saving; a moved checkout returns `caller_context_changed`.
-Mailbox callers and new recipients require a positive native-session binding; a missing binding returns `native_identity_required`.
+Mailbox callers and new recipients require a positive native-session binding; a missing binding returns `native_identity_required`, whose next action (`delivery::NATIVE_IDENTITY_NEXT_ACTION`, a mission command's too) is to start that agent again in its pane, resuming its conversation, since the same command fails the same way until its hook reports a session (with-hide/hide#3394).
 On the core's own engine every supported agent's integration reports the pane's session when it starts or the pane switches to another, so its mailbox identity is there before its first turn ([agent-hooks.md](../agent-hooks.md#which-session-is-the-panes)).
 Two missing native references in the same pane never authorize retained mail.
 A pane's public address can change while its native terminal and session stay the same.

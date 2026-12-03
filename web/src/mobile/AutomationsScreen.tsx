@@ -25,7 +25,7 @@ import { pressAutomation, seeAutomationLook } from "./connection";
 import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { noticeText, type PhoneAutomation } from "./protocol";
-import { TabBar } from "./TabBar";
+import { SettingsButton, TabBar } from "./TabBar";
 import { ScreenHead, TwoLineRow } from "./layout";
 import { automationOf, openAutomation, usePhone } from "./store";
 
@@ -41,7 +41,7 @@ export function AutomationsScreen() {
   const dim = unreachable && !connected;
   return (
     <main className="flex min-h-full flex-col" data-phone-automations="true">
-      <ScreenHead title={t("mobile.automations.title")} line={automations && automations.length > 0 ? t("mobile.automations.summary", { name: macName || t("mobile.mac"), count: automations.length }) : null} />
+      <ScreenHead title={t("mobile.automations.title")} line={automations && automations.length > 0 ? t("mobile.automations.summary", { name: macName || t("mobile.mac"), count: automations.length }) : null} action={<SettingsButton />} />
       <ConnectionLine dim={dim} waiting={automations === null && !unreadable} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {unreadable ? <p role="status" className="break-keep px-xl py-sm text-body text-warning wrap-anywhere" data-phone-automations-unreadable="true">{t("mobile.automations.unreadable")}</p> : null}
@@ -95,7 +95,7 @@ function Row({ automation, connected }: { automation: PhoneAutomation; connected
 }
 
 /** The schedule line's colour by what it says: a run going, a stop a person must fix, or the plain schedule. */
-const LINE_TONE = { working: "text-agent-working", warning: "text-warning", quiet: "text-muted-foreground" } as const;
+const LINE_TONE = { working: "text-status-working", warning: "text-warning", quiet: "text-muted-foreground" } as const;
 
 /**
  * The schedule as it reads and what comes next, the whole line in the state's colour (B3, B25, Doop 15): `· 도는 중` while a run

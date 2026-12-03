@@ -3448,25 +3448,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "set_primary_checkout", payload: { workspace_id: workspaceId, checkout_id: checkoutId } });
     },
 
-    /**
-     * Closes the tab that holds a pane, wherever that tab is, through the tab
-     * close confirmation (D-06): an agent row's tab need not be the one on
-     * screen, nor on this machine.
-     */
-    closeTabOfPane(paneId: string) {
-      const targetId = remoteTargetOfPane(rest(), paneId);
-      const status = targetId ? rest()?.status?.remote?.find((row) => row.target_id === targetId) : null;
-      const workspaces = targetId ? status?.session?.workspaces : rest()?.navigator?.workspaces;
-      const tab = workspaces?.flatMap((row) => row.checkouts).flatMap((row) => row.tabs).find((row) => row.panes.some((pane) => pane.id === paneId));
-      if (!tab?.id) return diagnostic(`close_tab: no tab holds ${paneId}`);
-      if (targetId && status?.state !== "connected") {
-        const label = machineName(rest()?.navigator?.devices, targetId, translate);
-        ui().showNotice({ level: "info", text: translate("shell.deviceNotConnected", { device: label, command: translate("shell.command.closeTab") }), refreshable: false });
-        return;
-      }
-      requestClose("tab", tab.id, tab.panes, targetId);
-    },
-
     /** Puts text on the clipboard, answering whether it took it; a refused write is the log's, not a notice (design principle 13). */
     copyText(text: string, what: string): Promise<boolean> {
       return board.write(text, what);
@@ -3739,8 +3720,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * 세션 닫기 on a task row: the row's pane on whichever host holds it,
-     * through the same consequence flow as the pane menu's close.
+     * 세션 닫기 on a session's row in any list (`sessionRowMenu.ts`): the
+     * row's pane on whichever host holds it, through the same consequence flow
+     * as the pane menu's close.
      */
     closeSession(paneId: string) {
       const targetId = remoteTargetOfPane(rest(), paneId);

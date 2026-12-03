@@ -80,7 +80,7 @@
       "capture": "notification",
       "steps": [
         "[data-phone-demo-entry]",
-        "[data-phone-tab=\"settings\"]",
+        "[data-phone-settings-open]",
         "[data-phone-notifications=\"off\"] [role=\"switch\"]"
       ],
       "settleSeconds": 11,

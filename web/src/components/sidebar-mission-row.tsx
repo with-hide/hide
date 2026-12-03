@@ -139,7 +139,8 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
  * `place` is false where the group already names the project, and `data-*`
  * lands on the row's open button, such as the 태스크 list's arrow-key mark.
  */
-export function SidebarMissionRow({ ask, inset, actions, place: placed = true, ...data }: { ask: MissionAsk; inset: string; actions: Actions; place?: boolean } & Record<`data-${string}`, string>) {
+/** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
+export function SidebarMissionRow({ ask, inset, actions, place: placed = true, motionKey, ...data }: { ask: MissionAsk; inset: string; actions: Actions; place?: boolean; motionKey?: string } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const logos = useAgentLogosShown();
   const project = useMissionPlace(ask);
@@ -150,7 +151,7 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, .
   const more = t("taskLens.more", { name: ask.mission.title });
   return (
     <EntryContextMenu asChild label={more} title={ask.mission.title} items={menu.items} onSelect={menu.select} data-mission-ask-context={ask.mission.id}>
-    <li data-mission-ask={ask.mission.id} data-mission-ask-node={ask.kind === "net" ? undefined : ask.node.key} data-mission-ask-net={ask.kind === "net" || undefined} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent")} style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-mission-ask={ask.mission.id} data-mission-ask-node={ask.kind === "net" ? undefined : ask.node.key} data-mission-ask-net={ask.kind === "net" || undefined} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent")} style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"

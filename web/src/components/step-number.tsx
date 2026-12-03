@@ -3,8 +3,9 @@ import { cn } from "../lib/utils";
 import type { PlanStepStatus } from "../snapshot";
 
 // A plan step's number drawn as its state (hide-private tasks-and-pr-list, A
-// plan's map): a green disc for a finished step, a ring in the working colour
-// for the one at work, a dashed ring for one still ahead, a plain faint ring
+// plan's map): a green disc for a finished step, a ring in the mission blue
+// for the one at work (a plan keeps work in progress blue as a mission does,
+// operator decision 2026-12-03), a dashed ring for one still ahead, a plain faint ring
 // for one dropped. Where a mission's card leads with a state mark and its
 // worker, a plan's card leads with this, since one agent carries the steps in
 // order. The number is read from the shape alone; the step's state word is the

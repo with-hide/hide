@@ -242,7 +242,7 @@ export type AgentRow = {
   /** What every live descendant is doing, counted by state; unknown activity is in none. */
   descendant_counts?: DescendantCounts;
   direct_child_counts?: DescendantCounts;
-  /** Why a quiet row waits instead of being done or stopped: drawn as a ring in Working (docs/status-model.md); absent when it does not. */
+  /** Why a quiet row waits instead of being done or stopped: drawn as the still working dot in Working (docs/status-model.md); absent when it does not. */
   wait?: AgentWait;
   /** The background tasks a finished turn left running, which its line ends with (status-marks D-19); absent when none. */
   background_left?: number;
@@ -1867,7 +1867,8 @@ export type MissionNodeWait = { why: string; until_unix_ms: number; mission: boo
 /** A node in progress as the core reads its worker (`NodeWork`): working, resting while the node waits on `on`, asleep while Hide holds its worker asleep (a sleep, not a wait), stopped with nothing to wait on since `since_unix_ms` (why when its hook said), or with no worker since `since_unix_ms` (absent until a warning judgment saw it, and from a core before it). */
 export type MissionNodeWork =
   | { state: "working" }
-  | { state: "waiting"; on: MissionWaitingOn }
+  /** A waiting node has no worker and no work (`node_work`), so a worker never waits on a target. */
+  | { state: "waiting"; on: Exclude<MissionWaitingOn, { kind: "target" }> }
   | { state: "asleep" }
   | { state: "stopped"; cause: MissionStopCause | null; since_unix_ms: number }
   | { state: "no_worker"; since_unix_ms?: number | null };
@@ -1888,6 +1889,8 @@ export type MissionWaitingOn =
   | { kind: "nodes"; keys: string[] }
   /** The merge of the pull request it stacks on comes first (`WaitingOn::Below`). */
   | { kind: "below"; node: string }
+  /** A waiting node's target while its wait is open (`WaitingOn::Target`); its card says the target from `wait_target`. */
+  | { kind: "target"; target: MissionWaitTarget }
   | { kind: "decision" | "blocked" | "start" | "worker" | "review" | "verify" | "ci" | "merge" | "conductor" };
 
 /** A node's review or verification rounds (`ReviewRounds`): the line, the distinct heads its checkers answered, and the rounds the mission's strength allows. */

@@ -295,8 +295,8 @@ function AgentStrip({ agent }: { agent: PhoneAgent }) {
 
 /** The strip's word takes the colour of the row's mark. */
 const STRIP_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
-  going: "text-agent-working",
-  waiting: "text-agent-working",
+  going: "text-status-working",
+  waiting: "text-status-working",
   turn: "text-warning",
   look: "text-warning",
   done: "text-success",

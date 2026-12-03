@@ -328,7 +328,7 @@ function StateBadge({ automation }: { automation: Automation }) {
   const { t } = useInterfaceTranslation();
   if (automation.running) {
     return (
-      <Badge variant="outline" className="text-agent-working" data-automation-state="running">
+      <Badge variant="outline" className="text-status-working" data-automation-state="running">
         <StatusMark mark="going" />
         {t("automation.next.running")}
       </Badge>

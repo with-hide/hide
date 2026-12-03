@@ -1,6 +1,6 @@
 # Missions, pull requests, automations and push
 
-- Code: `hided/src/mobile/prs.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `web/src/mobile/appPush.ts`
+- Code: `hided/src/mobile/prs.rs`, `hided/src/mobile/bots.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `web/src/mobile/appPush.ts`
 - Index: [0059-mobile-companion.md](../0059-mobile-companion.md)
 
 ## Missions, pull requests and automations
@@ -39,12 +39,19 @@ Of the scope the follower keeps only the lists a phone frame reads, in one place
 The tab is drawn only once the frame arrived, so a phone against a Hide before automations shows four places; `web/src/mobile/AutomationsScreen.tsx` draws the list and `AutomationDetail.tsx` the page, worded by `web/src/automationWords.ts`, the desktop's own.
 A project the core marks `unlisted` (an automation's own folder) is in neither the start sheet's targets nor the PR tab's projects (`phone::listed_project`).
 
+The `bots` frame carries Hide Bot's bots and the newest thread rows trimmed for the phone (`PhoneBots::project`, `hide-core/src/agent_state/tally/phone/bots.rs`, PRD Hide Bot 2 B35-B37): each bot's id, name, whether it is the default, its look, agent, model and effort, its dots (`unread`, `turn`) and counts, each row with its title, counts, state and mark and its last reply's one line, and `asks`, the thread lines of 내 차례 (`desk_threads.asks`); never a first post's whole words, a file, a path, a pane or a session's conversation.
+The follower builds it only when the snapshot's `desk` or `desk_threads` section moved, sends it on its own `watch` channel and lists no bot while Hide Bot is off, so a phone with Hide Bot off, or against a Hide from before it that sends no `bots` frame, has no bot tab.
+A thread's page, a room's older rows and a send are one `bot_thread {request_id, call}` each (`hided/src/mobile/bots.rs`): `read` and `list` go to the core's own `desk_thread_call` and come back through the same whitelist (`PhoneThreadPage::of_wire`, which drops the oldest items past the list budget and says `more`), and `send` posts, replies or answers a card (`ask` with `way` `choice` or `direct`) as the desktop's box does, claimed by its request id like a merge, so the same press again reaches the core once; a post to a bot the frame does not list is `gone`, and with Hide Bot off every call is `desk_off`.
+`bot_thread_result {request_id, ok, value | code}` answers to that phone alone, and `bot_seen {thread, through}` reads a thread's replies on the desktop too.
+
 ## Push and desktop notices
 
 Push is Web Push that hided signs and encrypts itself with `ring`: a VAPID ES256 key made once and kept in `mobile.json`, RFC 8291 `aes128gcm` bodies, and a POST through `ureq` over rustls on a blocking thread, never under the core lock.
 Only the push services' own hosts are accepted as endpoints (Apple, FCM, Mozilla, Windows), parsed as an `https` URL with no userinfo and no port but 443 and posted without following redirects, plus a loopback endpoint in a debug build for the e2e.
 `agent_state::push::Transitions` (`agent_state/turn.rs`) owns notification state and the ten-minute disappearance ledger; hided owns subscriptions, mode policy and delivery.
 The first list only seeds the transitions; after it, a root agent that comes to wait on the operator's answer sends one notice per subscribed phone after `push::SETTLE`, a finished turn or a View alone sends none, a descendant's question, approval or error raises its root, and the notice's tag (`device|root pane`) replaces the one before it ([status-model.md, Phone notices](../../status-model.md#phone-notices)).
+A line of 내 차례 that is no agent's rings through the same `PhoneNotices` (`push::OwnLines`, operator decisions 2026-12-03): a Hide Bot thread's question by its ask id (`desk:<thread>:<item>`, new for each question), a mission that is its own item by its id, and an automation that stopped for a person or whose once run ended by its id, each under the tag `hide:bot|<id>`, `hide:mission|<id>` or `hide:automation|<id>`, which no device id can take; the first frames seed them as the first list seeds agents, and the same `SETTLE`, rest while the computer is in use and close once the line leaves apply, so the phone opens what the tag names and closes a notice whose line its frame no longer lists.
+They go only to a phone whose last registration (`push_subscription`, `apns_registration` or `fcm_registration`) carried `opens: ["own"]`, kept as the phone record's `opens_own` and stored with the registration in one change: an older phone opened such a tag as an agent's key, so it keeps getting agents' notices only. It is judged again right before each send, live or held, with the registration the notice goes by, so a phone that registered again from an older app while a notice was on its way is not sent it.
 A stopped turn with agent summaries on waits to announce Done until its final analysis lands, including the existing one timeout retry; its row keeps following the activity and demand facts meanwhile.
 The label worker carries one pending lifecycle sequence per pane through the snapshot to the shared notification judge, so an asynchronous Question judgment cannot be preceded by a premature Done notice.
 Success, terminal failure, an unreadable session, cancellation by a newer lifecycle state, or turning summaries off ends that wait; no notification timer or polling is added.

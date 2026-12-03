@@ -21,7 +21,7 @@ export function TreeChipFace({ mark, count, subagents, icon, chevron = true }: {
       {count > 0 && subagents > 0 ? <span aria-hidden="true" className="text-muted-foreground">·</span> : null}
       {subagents > 0 ? (
         <>
-          <span aria-hidden="true" className="size-(--size-subagent-dot) shrink-0 rounded-full bg-agent-working opacity-(--opacity-secondary)" />
+          <span aria-hidden="true" className="size-(--size-subagent-dot) shrink-0 rounded-full bg-status-working opacity-(--opacity-secondary)" />
           <span aria-hidden="true" className="font-mono" data-tree-chip-subagents={subagents}>{subagents}</span>
         </>
       ) : null}

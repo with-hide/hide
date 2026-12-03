@@ -98,7 +98,7 @@ function PlanOwner({ plan, actions }: { plan: PlanView; actions: Actions }) {
     <div className={OWNER_ROW} data-plan-owner={row?.mark ?? "unknown"}>
       <AgentMark kind={plan.session.agent} />
       <span className="shrink-0 font-semibold">{product}</span>
-      {word ? <span className={cn("min-w-0 flex-1 truncate text-caption text-muted-foreground", row?.mark === "going" && "text-mission-working")}>{word}</span> : <span className="flex-1" />}
+      {word ? <span className={cn("min-w-0 flex-1 truncate text-caption text-muted-foreground", row?.mark === "going" && "text-status-working")}>{word}</span> : <span className="flex-1" />}
       <Button size="sm" variant="ghost" aria-label={[terminal, product, word].filter(Boolean).join(" · ")} onClick={() => actions.openAgent(plan.pane_id)} data-plan-owner-terminal="true">
         {terminal}
       </Button>

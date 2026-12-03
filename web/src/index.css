@@ -33,12 +33,20 @@
 /*
  * The interface's own faces ship with the shell, so every system draws the
  * same letters (licenses in desktop/resources/THIRD_PARTY_NOTICES). Inter
- * draws Latin; Pretendard, drawn to sit beside Inter, draws Hangul only, so
- * its kana never stand in for a Japanese face. Kana and Han fall through to
- * the system, which picks the face for the language <html lang> names
- * (i18n/translator.tsx), so a Han character takes the reader's form. A
- * character neither face has falls through the same way. `swap` keeps text
- * visible in the system face for the moment a face takes to load.
+ * draws Latin; Pretendard, drawn to sit beside Inter, draws Hangul and the
+ * circled forms below only, so its kana never stand in for a Japanese face.
+ * Kana and Han fall through to the system, which picks the face for the
+ * language <html lang> names (i18n/translator.tsx), so a Han character takes
+ * the reader's form. A character neither face has falls through the same
+ * way. `swap` keeps text visible in the system face for the moment a face
+ * takes to load.
+ *
+ * Enclosed Alphanumerics (① Ⓐ ⓪) are Pretendard's, not Inter's: Inter draws
+ * ①-⑨ almost twice the capital height and has no ⑩, so ⑨ and ⑩ came from
+ * two faces at two sizes, the second a different one on every system.
+ * Pretendard draws ①-⑳ on the baseline at the capital height, which leaves
+ * the digit inside hard to read at 12 px on a 1x screen, so its face for them
+ * is drawn at 125%. A form it lacks (⑴, ⓐ) falls through to the system.
  */
 @font-face {
   font-family: Inter;
@@ -46,6 +54,17 @@
   font-weight: 100 900;
   font-display: swap;
   src: url("./assets/fonts/InterVariable.woff2") format("woff2");
+  unicode-range: U+0000-245F, U+2500-10FFFF;
+}
+
+@font-face {
+  font-family: Pretendard;
+  font-style: normal;
+  font-weight: 45 930;
+  font-display: swap;
+  src: url("./assets/fonts/PretendardVariable.woff2") format("woff2");
+  size-adjust: 125%;
+  unicode-range: U+2460-24FF;
 }
 
 @font-face {
@@ -70,29 +89,6 @@
  * from a hovered row's neutral accent. Inline, so it follows Settings >
  * Appearance's accent and theme where the row is drawn.
  */
-/*
- * The working dot's light (StatusMark, MissionNodeMark, `MarkGlow`): a soft
- * copy of the dot behind it spreads out and fades once every
- * --motion-working-glow seconds, while the dot itself stays whole: the one
- * motion a status mark has (operator decision 2026-12-02, replacing a fade of
- * the dot, which read as blinking). Waiting is a ring, so the shape, not this
- * motion, tells it from working.
- */
-@theme inline {
-  --animate-working-glow: working-glow calc(var(--motion-working-glow) * 1s) ease-out infinite;
-}
-@keyframes working-glow {
-  0% {
-    transform: scale(1);
-    opacity: var(--opacity-preview);
-  }
-  80%,
-  100% {
-    transform: scale(var(--scale-working-glow));
-    opacity: 0;
-  }
-}
-
 @theme inline {
   --color-selected: color-mix(in oklab, var(--primary) calc(var(--opacity-selected-fill) * 100%), transparent);
 }
@@ -111,6 +107,40 @@
   }
   100% {
     background-color: transparent;
+  }
+}
+
+/*
+ * A status mark's one circle (`MarkCircle`, StatusMark, MissionNodeMark): a
+ * change of state moves its colour and its fill over --motion-status-change
+ * seconds, so a ring filling into a dot or a grey dot turning orange is seen
+ * rather than popping in. The working dot breathes: the dot itself fades to
+ * --opacity-working-pulse and comes back once every --motion-working-pulse
+ * seconds, the one motion a status mark has (operator decision 2026-12-03,
+ * after a designer's review, replacing a light that spread from the dot).
+ * Waiting is a ring, so the shape, not this motion, tells it from working; a
+ * reduced-motion setting keeps both still.
+ */
+.status-mark-circle {
+  transition-property: fill, stroke, fill-opacity, opacity;
+  transition-duration: calc(var(--motion-status-change) * 1s);
+  transition-timing-function: ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-mark-circle {
+    transition: none;
+  }
+}
+@theme inline {
+  --animate-working-pulse: working-pulse calc(var(--motion-working-pulse) * 1s) ease-in-out infinite;
+}
+@keyframes working-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: var(--opacity-working-pulse);
   }
 }
 

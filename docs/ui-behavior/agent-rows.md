@@ -143,7 +143,7 @@ Web owners: `web/src/components/view-menu.tsx`, `web/src/drawnDisplay.ts` and `w
 ### Subagents
 
 An agent's own subagents, the ones it runs inside its session, are drawn where its children are, on the work map, and every list says when an agent rests on them, so a pane running six of them never looks like one working alone and a resting agent whose subagents still run never looks idle (operator decisions 2026-11-14, reversing issue #810, and 2026-11-15).
-A subagent has no pane and no row of its own, so it is not a delegated child: nothing about it opens anything, and its mark, a small working-blue dot (`SubagentMark`, `--size-subagent-dot`, the dot the work map circles a session with), stays smaller and lighter than a child's status mark and never moves, so it is not read as the working dot of a child beside it (operator decision 2026-12-02).
+A subagent has no pane and no row of its own, so it is not a delegated child: nothing about it opens anything, and its mark, a small dot in the working grey (`SubagentMark`, `--size-subagent-dot`, the dot the work map circles a session with), stays smaller and lighter than a child's status mark and never moves, so it is not read as the working dot of a child beside it (operator decision 2026-12-02).
 
 - The pane's children chip, at the left of its second row, or on its head while the turn row is off: one chip for everything working under the agent, the children part as before (the tree, the first child's mark and the count), then after `·` the subagent mark and how many subagents run, `≡ ● 2 · • 3 ⌄`; a pane with subagents and no children shows the chip with the subagent part alone, `≡ • 3 ⌄`.
   Its hint and name add `서브에이전트 N개 작업 중` to the children's counts, and only a child's ask colours its border, since a subagent asks the operator nothing (`PaneTreeButton`, `web/src/PaneHeaderBand.tsx`).
@@ -160,7 +160,7 @@ A subagent has no pane and no row of its own, so it is not a delegated child: no
 - Nothing is drawn for none, nor for a count Hide cannot read: an agent that declares none, a hook that is not in or switched off, a session older than the hook (the reasons the core keeps in `PaneChildren.instrumented`), each exactly as none.
   The done count is drawn nowhere.
 
-A resting agent whose subagents still run waits on them, as one waits on its children ([status-model.md](../status-model.md#a-quiet-row-that-waits)): the waiting ring in the working colour, in Working, its line `서브에이전트 N개 기다림 · …`, and with children working too, `자식 1개 · 서브에이전트 2개 기다림`.
+A resting agent whose subagents still run waits on them, as one waits on its children ([status-model.md](../status-model.md#a-quiet-row-that-waits)): the still working dot, in Working, its line `서브에이전트 N개 기다림 · …`, and with children working too, `자식 1개 · 서브에이전트 2개 기다림`.
 Every wait line counts what it waits on, `자식 N개 기다림`, `서브에이전트 N개 기다림`, `백그라운드 N개 기다림`, `답장 N개 기다림`, and running checks keep `CI 기다림 · PR #N`.
 A turn the label read as finished is not hidden by the subagents it left, while the operator has not read it: the unread dot, the line ending `· 서브 N개 남음`, its hover `서브에이전트 N개 남음`; once read, the row waits on them again, and when the last one ends the row ends as background work does, with one Done notice.
 
@@ -222,7 +222,7 @@ Each agent comes back as itself: its conversation resumes, and its letters, the 
 A member that fails to come back stays in the entry together with every member under it, which is not started, so no child reopens without its parent; the other branches still come back, the notice says how many did not, and the next ⇧⌘T retries what is left.
 While the tree is still closing, ⇧⌘T waits with `The latest close is still being confirmed.` rather than reopening an older item.
 A device's close leaves no entry, as before.
-Every entry to a pane or tab close uses this: ⌘W or ⌥W, ⌘⇧W or ⌥⇧W, the desktop menu's commands, a tab's ×, the tab menu's `Close tab…`, the pane header's ×, the pane menu's `Close pane`, and the agent row menu's `Close tab…`; closing a View, the phone app and the Overview are unchanged.
+Every entry to a pane or tab close uses this: ⌘W or ⌥W, ⌘⇧W or ⌥⇧W, the desktop menu's commands, a tab's ×, the tab menu's `Close tab…`, the pane header's ×, the pane menu's `Close pane`, and a session row menu's `Close session` (the agent row's and the 태스크 list's); closing a View, the phone app and the Overview are unchanged.
 Web owner: `web/src/close.ts` (which sheet, which panes and descendants, and their states), `web/src/Overlays.tsx` (both sheets), `web/src/components/subtree-list.tsx` (the list both the sheet and the removal dialogs draw); core owner: `hide-core/src/runtime/tree_close.rs`.
 
 ## Pane header lineage and ownership

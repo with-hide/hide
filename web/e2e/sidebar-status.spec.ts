@@ -46,10 +46,10 @@ test("roots stay in one sidebar, open their children in place, and the header's 
     const childRow = page.locator(`nav[data-sidebar] [data-pane="${child}"]`);
     await expect(parentRow).toHaveAttribute("data-waiting", "children", { timeout: 20_000 });
     await expect(page.locator("[data-sidebar-mode]")).toHaveCount(0);
-    // Folded, a root whose descendants only work wears no mark: its waiting ring says it (B10, B17).
+    // Folded, a root whose descendants only work wears no mark: its still waiting dot says it (B10, B17).
     await expect(childRow).toHaveCount(0);
     await expect(parentRow.locator('[data-descendant-mark]')).toHaveCount(0);
-    // A waiting ring's tree row keeps to one line, so what it waits for is said in its hint, and at the narrowest sidebar nothing overflows (status-marks B29, needs-you-cleanup B17).
+    // A waiting row's tree row keeps to one line, so what it waits for is said in its hint, and at the narrowest sidebar nothing overflows (status-marks B29, needs-you-cleanup B17).
     await expect(parentRow.locator("[data-agent-line]")).toHaveCount(0);
     expect(await sidebarOverflow(page, "calc(var(--size-sidebar-min) + var(--size-rail))")).toEqual([]);
     await sidebarOverflow(page, "");

@@ -128,7 +128,7 @@ it("shows no automations tab against a Hide that sends none, and the one empty l
   try {
     expect(container.querySelector('[data-phone-tab="automations"]')).toBeNull();
     await list([]);
-    expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "automations", "prs", "settings"]);
+    expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "automations", "prs"]);
     await click('[data-phone-tab="automations"]');
     expect(container.querySelector('[data-phone-automations-state="empty"]')!.textContent).toBe("No automations yetYou can create one by asking an agent");
     expect(container.querySelector("[data-phone-automations-unreadable]")).toBeNull();

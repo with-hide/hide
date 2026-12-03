@@ -95,6 +95,14 @@ function agent(group: AgentGroup["group"], pane: string, root = pane, demand = "
 }
 
 describe("staleTags", () => {
+  // A line of 내 차례 that is no agent's (PRD Hide Bot 2 B37): its notice stands while its own frame lists it, and before
+  // that frame came at all.
+  it("keeps a bot's, a mission's or an automation's notice while its frame lists it", () => {
+    const tags = ["hide:bot|desk:12:40", "hide:bot|desk:12:38", "hide:mission|m1", "hide:automation|nightly"];
+    expect(staleTags(tags, [], { bot: ["desk:12:40"], mission: [], automation: null })).toEqual(["hide:bot|desk:12:38", "hide:mission|m1"]);
+    expect(staleTags(tags, [])).toEqual([]);
+  });
+
   it("retains a read root question even though its group is Seen", () => {
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root", "root", "question") }] }])).toEqual([]);
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root") }] }])).toEqual(["local|root"]);

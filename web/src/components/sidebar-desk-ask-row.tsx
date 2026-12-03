@@ -52,12 +52,13 @@ export function AskFace({ bot }: { bot: DeskBot | null }) {
   return bot ? <BotFace bot={bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
 }
 
-export function SidebarDeskAskRow({ ask, inset, actions, className, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string } & Record<`data-${string}`, string>) {
+/** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
+export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
   const name = [ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ");
   return (
-    <li data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"

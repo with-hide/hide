@@ -546,8 +546,12 @@ pub const WAITING_LIMIT: usize = 16;
 
 /// Folds what an event says into the session's turn and open approvals.
 ///
-/// A prompt and an interrupt close every dialog; a `Stop` ends the turn and
-/// leaves a background subagent's dialog open. A request that names its call
+/// A prompt and an interrupt close every dialog, since the operator is back
+/// at the prompt; a `Stop` ends the turn and leaves a background subagent's
+/// dialog open, and so does the prompt that rests after it (Claude Code's
+/// `idle_prompt`), which says nothing of the subagent's call
+/// (with-hide/hide#3443). A rest while the turn still runs is an interrupt,
+/// as the core reads it (`agent_hooks::facts`). A request that names its call
 /// opens that call's approval and leaves the turn alone; one that names none
 /// (Codex, a notification) makes the turn wait while no named one is open.
 /// A tool event ends the approval of the call it ends, its subagent's
@@ -556,9 +560,15 @@ pub const WAITING_LIMIT: usize = 16;
 fn fold_said(record: &mut Record, said: Said<'_>) -> io::Result<()> {
     match said {
         Said::Nothing => {}
-        Said::Turn(turn @ (HookTurn::Working | HookTurn::Idle)) => {
-            record.turn = Some(turn);
+        Said::Turn(HookTurn::Working) => {
+            record.turn = Some(HookTurn::Working);
             record.waiting.clear();
+        }
+        Said::Turn(HookTurn::Idle) => {
+            if matches!(record.turn, Some(HookTurn::Working | HookTurn::Waiting)) {
+                record.waiting.clear();
+            }
+            record.turn = Some(HookTurn::Idle);
         }
         Said::Turn(HookTurn::Done) => record.turn = Some(HookTurn::Done),
         Said::Turn(HookTurn::Waiting) => {
@@ -1470,9 +1480,25 @@ mod tests {
             },
         );
         assert_eq!(resumed.turn, Some(HookTurn::Working));
-        // A prompt or an interrupt closes every dialog.
+        // An interrupt, a rest while the turn runs, closes every dialog; the
+        // rest after a finished turn, however often it comes, leaves a named
+        // one open, and the next prompt closes it.
         said(&root, Said::Asks("Bash:ab"));
         assert!(said(&root, Said::Turn(HookTurn::Idle)).waiting.is_empty());
+        said(&root, Said::Turn(HookTurn::Done));
+        said(&root, Said::Asks("Bash:ab"));
+        for _ in 0..2 {
+            let rested = said(&root, Said::Turn(HookTurn::Idle));
+            assert_eq!(
+                (rested.turn, rested.waiting.as_slice()),
+                (Some(HookTurn::Idle), &["Bash:ab".to_owned()][..])
+            );
+        }
+        assert!(
+            said(&root, Said::Turn(HookTurn::Working))
+                .waiting
+                .is_empty()
+        );
         fs::remove_dir_all(&root).ok();
     }
 

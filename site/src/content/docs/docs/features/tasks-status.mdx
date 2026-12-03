@@ -5,7 +5,7 @@ description: One row per agent's work, with a mark that says whether it needs yo
 
 ## What it is
 
-You start three agents. Two are writing code. The third stops and asks "Delete the old branch?". Its row moves to **Needs You** and shows an orange ring with a dot in its centre. The other two rows stay quiet until they need you or finish.
+You start three agents. Two are writing code. The third stops and asks "Delete the old branch?". Its row moves to **Needs You** and shows an orange dot. The other two rows stay quiet until they need you or finish.
 
 A task row is one agent's work. The mark on the left is its state, the line under the name says what it is doing, and the badge on the right counts helpers or questions.
 
@@ -40,17 +40,17 @@ A helper that an agent started (a delegated row) shows only in Working or Seen. 
 
 | Mark | Name | When |
 | --- | --- | --- |
-| Orange ring around an orange dot | Needs you | It is your turn: a question, an approval, a block, or a step only a person can take, such as a sign-in. |
-| The same ring and dot | To look at | An agent opened a View for you and asks nothing else. The hover names the View. |
-| Blue dot with a soft glow | In progress | The agent is working. |
-| Blue hollow ring | In progress, waiting | The agent rests while work it started runs: helpers, a background task, CI or a reply. The hover names the wait, for example `Waiting on CI`. |
+| Orange dot | Needs you | It is your turn: a question, an approval, a block, or a step only a person can take, such as a sign-in. Once you have read it, the dot is drawn fainter. |
+| The same orange dot | To look at | An agent opened a View for you and asks nothing else. The hover names the View. |
+| Grey dot that breathes | In progress | The agent is working. |
+| The grey dot held still, faint | In progress, waiting | The agent rests while work it started runs: helpers, a background task, CI or a reply. The hover names the wait, for example `Waiting on CI`. |
 | Green dot | Unread | Stopped, you have not looked, and the result reads as finished. |
 | Plain dot | Unread | Stopped with work left, or nobody judged how it ended. |
 | Faint grey hollow ring | Quiet | At rest, and you have read everything. |
 | Grey moon | Asleep | hide put the agent to sleep, and the row says it wakes when opened. |
 | No mark, dimmed row | Status unknown | hide cannot read the agent now. |
 
-Every mark but the moon is a dot of the same size. A filled mark is an agent that moves or has something to read, and a hollow ring is one at rest: blue while work it started still runs, faint grey when nothing runs. The glow behind a working dot is the only motion, and a reduced-motion setting leaves it out. Colour never carries the meaning alone: the mark's name and the first word of the line are in the hover text and in the row's accessible name.
+Every mark but the moon is a dot of the same size. A grey dot is work in progress: it breathes while the agent works and holds still at its faintest while the agent waits on work it started. A coloured dot is yours to answer or read, and the one hollow ring is an agent at rest with nothing running. In a mission, a step in progress draws the same dot in blue. The working dot's slow breath is the only motion, and a reduced-motion setting keeps it still. When a row's state changes, its mark changes colour smoothly and the row slides to its new group. Colour never carries the meaning alone: the mark's name and the first word of the line are in the hover text and in the row's accessible name.
 
 ### The line
 

@@ -51,7 +51,7 @@ export function DeskChatHead({ bot = null, agent = null, model = null, counts = 
       </span>
       {counts.active > 0 ? (
         <Hint label={t("desk.head.activeHint")}>
-          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-agent-working/10 px-sm text-caption text-agent-working hover:bg-agent-working/15" data-desk-head-active={counts.active} onClick={onActive}>
+          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-status-working/10 px-sm text-caption text-status-working hover:bg-status-working/15" data-desk-head-active={counts.active} onClick={onActive}>
             <StatusMark mark="going" />{t("desk.head.active", { count: counts.active })}
           </Button>
         </Hint>

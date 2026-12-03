@@ -347,10 +347,11 @@ async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
     )
     .await;
     receive(&mut device, &mut second, "agents").await;
-    // A connection's first list is followed by the missions, pull request and automations frames, so they are read before the next message is judged.
+    // A connection's first list is followed by the missions, pull request, automations and bots frames, so they are read before the next message is judged.
     receive(&mut device, &mut second, "missions").await;
     receive(&mut device, &mut second, "prs").await;
     receive(&mut device, &mut second, "automations").await;
+    receive(&mut device, &mut second, "bots").await;
     // Socket teardown must retain the already applied reply's request record.
     assert!(matches!(
         running.mobile.reserve_input(phone_id, "lost-answer"),
@@ -880,6 +881,18 @@ async fn an_android_app_phone_is_notified_through_fcm_and_a_gone_token_is_droppe
     receive(&mut device, &mut session, "push_state").await;
     let listed = state(&mut shell, |s| s["phones"][0]["notifications"] == "on").await;
     assert_eq!(listed["phones"][0]["id"], phone_id);
+    // An app that opens a line of 내 차례 that is no agent's says so in its
+    // registration, and only then is rung for one; the same phone registering
+    // from an older app, which says nothing, takes it back (PRD Hide Bot 2 B37).
+    assert!(!phones_file(dir.path()).contains("opens_own"));
+    let mut opens = key.fcm_registration(FCM_TOKEN);
+    opens["opens"] = json!(["own"]);
+    send(&mut device, &mut session, opens).await;
+    receive(&mut device, &mut session, "push_state").await;
+    assert!(phones_file(dir.path()).contains("opens_own"));
+    send(&mut device, &mut session, key.fcm_registration(FCM_TOKEN)).await;
+    receive(&mut device, &mut session, "push_state").await;
+    assert!(!phones_file(dir.path()).contains("opens_own"));
 
     // A notice goes out as one FCM request: the token and the ciphertext,
     // nothing readable, and no collapse value.

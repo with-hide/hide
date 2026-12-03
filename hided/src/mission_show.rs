@@ -441,6 +441,7 @@ fn waits_on(node: &Value) -> Result<Option<String>, String> {
         WaitingOn::Verify => "waits on verify".to_owned(),
         WaitingOn::Ci => "waits on CI".to_owned(),
         WaitingOn::Merge => "waits on the merge".to_owned(),
+        WaitingOn::Target { target } => format!("waits on {}", target.words()),
         WaitingOn::Conductor => "waits on the Conductor".to_owned(),
     };
     Ok(Some(words))
@@ -1039,6 +1040,14 @@ mod tests {
             (json!({"kind": "verify"}), "waits on verify"),
             (json!({"kind": "ci"}), "waits on CI"),
             (json!({"kind": "merge"}), "waits on the merge"),
+            (
+                json!({"kind": "target", "target": {"node": {"mission": "mission-40", "node": "be2"}}}),
+                "waits on mission-40 node be2",
+            ),
+            (
+                json!({"kind": "target", "target": {"pr": 12}}),
+                "waits on #12",
+            ),
             (json!({"kind": "conductor"}), "waits on the Conductor"),
         ] {
             let mut value = mission();

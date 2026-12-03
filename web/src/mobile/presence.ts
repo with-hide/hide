@@ -1,5 +1,5 @@
 import type { PairedHost } from "./hosts";
-import { asksOf, gatheredOf, looksOf, missionAsksOf, type GatheredAsk, type GatheredLook } from "./gather";
+import { asksOf, botAsksOf, gatheredOf, looksOf, missionAsksOf, type GatheredAsk, type GatheredBotAsk, type GatheredLook } from "./gather";
 import { refusalOf, type AgentGroup, type PhoneMission, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 
@@ -20,6 +20,8 @@ export type Presence = {
   looks?: GatheredLook[];
   /** Its missions that are their own 내 차례 item, from its last missions frame, as the computer counts them: more of 내 차례 in the gathered view. */
   missions?: PhoneMission[];
+  /** Its Hide Bot threads' questions, from its last bots frame: more of 내 차례 in the gathered view (PRD Hide Bot 2 B37). */
+  botAsks?: GatheredBotAsk[];
 };
 
 /**
@@ -44,7 +46,8 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let asks: GatheredAsk[] | undefined;
     let looks: GatheredLook[] | undefined;
     let missions: PhoneMission[] | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}) });
+    let botAsks: GatheredBotAsk[] | undefined;
+    const tell = () => changed({ online: true, lastSeen, ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(botAsks ? { botAsks } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
@@ -70,6 +73,10 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         }
         if (frame.type === "missions") {
           missions = missionAsksOf(frame.items, frame.asks ?? []);
+          if (listed.gathered) tell();
+        }
+        if (frame.type === "bots") {
+          botAsks = botAsksOf(frame.bots, frame.asks ?? []);
           if (listed.gathered) tell();
         }
         if (frame.type === "refused") { denied = frame.reason !== "mobile_off"; revoked = refusalOf(frame.reason) === "revoked"; ws.close(); }

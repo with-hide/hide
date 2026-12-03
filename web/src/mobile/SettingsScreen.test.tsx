@@ -22,7 +22,7 @@ beforeEach(async () => {
   localStorage.clear();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen /></>));
+  await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen onBack={() => undefined} /></>));
 });
 
 afterEach(async () => {
@@ -92,7 +92,7 @@ describe("the phone's Settings tab", () => {
     const calls: string[] = [];
     vi.stubGlobal("location", { ...window.location, protocol: "https:", origin: "https://localhost" });
     vi.stubGlobal("Capacitor", { getPlatform: () => "android", nativePromise: async (plugin: string, method: string) => { calls.push(`${plugin}.${method}`); return {}; } });
-    await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen key="android" /></>));
+    await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen onBack={() => undefined} key="android" /></>));
     const section = document.querySelector("[data-phone-settings-section=notifications]")!;
     expect(section.textContent).toContain("Not on Android yet");
     expect(section.querySelector("[role=switch]")).toBeNull();
@@ -101,9 +101,9 @@ describe("the phone's Settings tab", () => {
     vi.unstubAllGlobals();
   });
 
-  it("is the fourth place of the bottom bar", () => {
-    const tabs = [...document.querySelectorAll("[data-phone-tab]")].map((node) => node.getAttribute("data-phone-tab"));
-    expect(tabs).toEqual(["agents", "missions", "prs", "settings"]);
-    expect(document.querySelector("[data-phone-tab=settings]")?.getAttribute("aria-current")).toBe("page");
+  // PRD Hide Bot 2 B35: Settings is a page the top button opens, with no bottom bar of its own and back to where it came from.
+  it("is a page of its own with a back button and no bottom bar", () => {
+    expect(document.querySelector("[data-phone-tab]")).toBeNull();
+    expect(document.querySelector("[data-phone-back=settings]")).not.toBeNull();
   });
 });

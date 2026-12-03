@@ -13,10 +13,10 @@ import type { AgentRow, DeskGlanceFile, DeskMission, DeskThreadRow, DeskThreadsS
 /** How a thread's state reads in words (D-11): its colour and its word; its mark is the core's (`DeskThreadRow.mark`). */
 export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: MessageKey }> = {
   asking: { tone: "text-warning", word: "desk.threadState.asking" },
-  thinking: { tone: "text-agent-working", word: "desk.threadState.thinking" },
+  thinking: { tone: "text-status-working", word: "desk.threadState.thinking" },
   waiting: { tone: "text-muted-foreground", word: "desk.threadState.waiting" },
   stopped: { tone: "text-destructive", word: "desk.threadState.stopped" },
-  working: { tone: "text-agent-working", word: "desk.threadState.working" },
+  working: { tone: "text-status-working", word: "desk.threadState.working" },
   done: { tone: "text-muted-foreground", word: "desk.threadState.done" },
 };
 

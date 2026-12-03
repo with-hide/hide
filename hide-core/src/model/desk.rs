@@ -1654,7 +1654,7 @@ fn is_zero(count: &u32) -> bool {
 
 /// A Hide Bot thread's one state, decided once by the core (PRD
 /// hide-bot-threads D-11), in the order the first that holds wins.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadState {
     /// A card waits in it, Hide AI read its last reply as a question, or a
@@ -1674,7 +1674,7 @@ pub enum DeskThreadState {
 }
 
 /// Why a thread's agent cannot take a reply now (D-10).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadBlocked {
     AgentOff,
@@ -1715,7 +1715,7 @@ pub enum DeskThreadPreview {
 }
 
 /// One thread as the center list and every reader of it shows it (D-16).
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadRow {
     pub number: u64,
     /// The bot whose room it is in (PRD Hide Bot 2 D-06).
@@ -1746,7 +1746,9 @@ pub struct DeskThreadRow {
     pub replies: u32,
     /// The registered projects its sessions went to, each once, in the
     /// order they started (PRD Hide Bot 2 D-14, B10, B11): the row names
-    /// the first and counts the rest, and the room's filter reads them.
+    /// the first and counts the rest, and the room's filter reads them;
+    /// none from a core before them.
+    #[serde(default)]
     pub projects: Vec<DeskThreadProject>,
     /// The sessions it started, the cancelled left out.
     pub sessions: u32,
@@ -1774,7 +1776,7 @@ pub struct DeskThreadRow {
 
 /// A registered project one of a thread's sessions went to: the catalog's
 /// id, which the room's filter keeps, and its name.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadProject {
     pub id: String,
     pub label: String,

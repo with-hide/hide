@@ -78,7 +78,7 @@ describe("the app's notification row", () => {
 describe("turning notifications on", () => {
   it("asks iOS, keeps the choice and gives the computer the token and the key, never the private half", async () => {
     await turnOnAppPush();
-    expect(sent).toEqual([{ type: "apns_registration", token: REGISTRATION.token, environment: "sandbox", key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth } }]);
+    expect(sent).toEqual([{ type: "apns_registration", token: REGISTRATION.token, environment: "sandbox", key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth }, opens: ["own"] }]);
     expect(localStorage.getItem("hide.phone.app-push")).toBe("on");
     expect(useAppPush.getState()).toMatchObject({ pref: true, permission: "granted", asking: false, failed: false });
   });
@@ -86,7 +86,7 @@ describe("turning notifications on", () => {
   it("gives the computer Google's token and the key when the Android app answers with an FCM registration", async () => {
     install({ enable: () => FCM_REGISTRATION });
     await turnOnAppPush();
-    expect(sent).toEqual([{ type: "fcm_registration", token: FCM_REGISTRATION.token, key: { p256dh: FCM_REGISTRATION.p256dh, auth: FCM_REGISTRATION.auth } }]);
+    expect(sent).toEqual([{ type: "fcm_registration", token: FCM_REGISTRATION.token, key: { p256dh: FCM_REGISTRATION.p256dh, auth: FCM_REGISTRATION.auth }, opens: ["own"] }]);
     expect(useAppPush.getState()).toMatchObject({ pref: true, permission: "granted", failed: false });
   });
 
@@ -143,7 +143,7 @@ describe("a computer that connects", () => {
     useAppPush.setState({ pref: true });
     install({ enable: () => FCM_REGISTRATION });
     await syncAppPush();
-    expect(sent).toEqual([{ type: "fcm_registration", token: FCM_REGISTRATION.token, key: { p256dh: FCM_REGISTRATION.p256dh, auth: FCM_REGISTRATION.auth } }]);
+    expect(sent).toEqual([{ type: "fcm_registration", token: FCM_REGISTRATION.token, key: { p256dh: FCM_REGISTRATION.p256dh, auth: FCM_REGISTRATION.auth }, opens: ["own"] }]);
   });
 
   it("unregisters when the switch is off but the computer still holds a registration", async () => {

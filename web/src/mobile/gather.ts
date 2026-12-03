@@ -5,7 +5,7 @@
 // not there yet. Pure, so every rule is tested without a socket.
 
 import { isOnce } from "../automationWords";
-import { missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
+import { missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
 import type { Presence } from "./presence";
 
 /** The groups the gathered view carries, in the same order as a single computer's list. */
@@ -73,6 +73,20 @@ export function hostLine(presence: Presence | undefined): HostLine | null {
 
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */
 export type GatheredAsk = { id: string; name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"] };
+
+/** What a bot's line of 내 차례 draws of the bot that asks: its face and name. */
+export type BotFaceOf = Pick<PhoneBot, "id" | "name" | "default" | "look">;
+
+/** A Hide Bot thread's question on a computer, with the bot that asks, as its own list draws it (`BotAskRow`). */
+export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf };
+
+/** The questions a computer's `bots` frame lists, each with its bot; one whose bot the frame does not list is not kept. */
+export function botAsksOf(bots: readonly PhoneBot[], asks: readonly PhoneBotAsk[]): GatheredBotAsk[] {
+  return asks.flatMap((ask) => {
+    const bot = bots.find((one) => one.id === ask.bot);
+    return bot ? [{ ask, bot: { id: bot.id, name: bot.name, default: bot.default, look: bot.look } }] : [];
+  });
+}
 
 /** The automations a computer's `asks` names that are paused, as its own list draws them (`AutomationAskRows`); the rest is not kept. */
 export function asksOf(automations: readonly PhoneAutomation[], asks: readonly string[]): GatheredAsk[] {
