@@ -14,7 +14,9 @@ use serde::Serialize;
 use super::missions::{AnswerState, MissionView, NodeView};
 use crate::agent_state::escalation::Cause;
 use crate::coordination::human_turn::HumanKind;
+use crate::labels::analysis::LabelEnd;
 use crate::missions::{AttentionReason, AttentionTo, MissionStatus, NodeStatus};
+use crate::model::SidebarAgentSnapshot;
 
 /// The kind of one ask, which says what the operator does about it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -90,13 +92,58 @@ impl MissionAskView {
     }
 }
 
-/// A node worker's escalation as its row carries it, read by the caller.
-#[derive(Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+/// A node worker's raise as a view keeps it (`WorkerRaise::owned`).
+#[derive(Debug, Eq, PartialEq)]
 pub(super) struct WorkerAsk {
     pub cause: Cause,
     pub since_unix_ms: Option<u64>,
     pub line: Option<String>,
     pub human: Option<AskHuman>,
+}
+
+/// What a node worker's row asks the operator now, borrowed from the row,
+/// so the views' digest hashes it on every snapshot without a copy and a
+/// view being made takes it as its own (`owned`).
+#[derive(Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(super) struct WorkerRaise<'a> {
+    cause: Cause,
+    since_unix_ms: Option<u64>,
+    line: Option<&'a str>,
+    human: Option<(HumanKind, &'a str)>,
+}
+
+impl WorkerRaise<'_> {
+    pub(super) fn owned(self) -> WorkerAsk {
+        WorkerAsk {
+            cause: self.cause,
+            since_unix_ms: self.since_unix_ms,
+            line: self.line.map(str::to_owned),
+            human: self.human.map(|(kind, place)| AskHuman {
+                kind,
+                place: place.to_owned(),
+            }),
+        }
+    }
+}
+
+/// A node worker's raise as its row carries it: its escalation, the line a
+/// blocked turn left and its declared person's turn.
+pub(super) fn worker_raise(row: &SidebarAgentSnapshot) -> Option<WorkerRaise<'_>> {
+    let escalation = row.escalation.as_ref()?;
+    let line = row
+        .request
+        .as_ref()
+        .filter(|request| request.end == Some(LabelEnd::Blocked))
+        .and_then(|request| request.line.as_deref());
+    Some(WorkerRaise {
+        cause: escalation.cause,
+        since_unix_ms: escalation.since_unix_ms,
+        line,
+        human: row
+            .declared_human_turn
+            .as_ref()
+            .map(|human| (human.kind, human.place.as_str())),
+    })
 }
 
 /// Every ask of `view`, the first asked first; empty while it asks nothing.

@@ -1245,35 +1245,43 @@ impl Runtime {
         &self,
         record: &crate::coordination::AgentRecord,
     ) -> Option<WorkerStopped> {
-        if record.ended || !self.device_answers(&record.machine) {
-            return None;
-        }
-        let row = self
-            .agent_row(&record.pane_on(self.node.as_str()))
-            .filter(|row| row.lineage_session == record.actor.session)?;
-        // The turn rests, with nothing of its own left (a wait is not a
-        // stop), and no pull request's checks hold it, which are not the
-        // turn's.
-        let rests = row.turn.phase == crate::model::TurnPhase::Resting
-            && !matches!(row.demand.as_str(), "question" | "approval")
-            && !row.blocked
-            && row.wait.is_none()
-            && row.human_turn.is_none()
-            && row.declared_human_turn.is_none()
-            && row.sleep.is_none();
-        if !rests {
-            return None;
-        }
-        let refused = row.refused.as_ref();
-        Some(WorkerStopped {
-            since_unix_ms: refused
-                .map(|refused| refused.at_unix_ms)
-                .or(row.changed_at_unix_ms)?,
-            cause: refused.map(|refused| crate::missions::StopCause::of(&refused.refusal)),
-            refused_unix_ms: refused.map(|refused| refused.at_unix_ms),
-        })
+        stopped_on(record, self.worker_row(record)?)
     }
+}
 
+/// `Runtime::worker_row_stopped` on the row its record names, which the
+/// caller looked up once (`Runtime::worker_row`).
+pub(super) fn stopped_on(
+    record: &crate::coordination::AgentRecord,
+    row: &crate::model::SidebarAgentSnapshot,
+) -> Option<WorkerStopped> {
+    if record.ended || row.lineage_session != record.actor.session {
+        return None;
+    }
+    // The turn rests, with nothing of its own left (a wait is not a
+    // stop), and no pull request's checks hold it, which are not the
+    // turn's.
+    let rests = row.turn.phase == crate::model::TurnPhase::Resting
+        && !matches!(row.demand.as_str(), "question" | "approval")
+        && !row.blocked
+        && row.wait.is_none()
+        && row.human_turn.is_none()
+        && row.declared_human_turn.is_none()
+        && row.sleep.is_none();
+    if !rests {
+        return None;
+    }
+    let refused = row.refused.as_ref();
+    Some(WorkerStopped {
+        since_unix_ms: refused
+            .map(|refused| refused.at_unix_ms)
+            .or(row.changed_at_unix_ms)?,
+        cause: refused.map(|refused| crate::missions::StopCause::of(&refused.refusal)),
+        refused_unix_ms: refused.map(|refused| refused.at_unix_ms),
+    })
+}
+
+impl Runtime {
     /// Evaluates one mission and applies what it answers; whether the book
     /// changed.
     fn mission_health(&mut self, id: &str, now: u64) -> bool {

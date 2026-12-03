@@ -5397,12 +5397,15 @@ impl Runtime {
     /// zero with none running: each open mission's workers' and checkers'
     /// rows as a node's `work` reads them, their activity
     /// (`worker_activity`) and what they say of a stop
-    /// (`worker_row_stopped`) with when a warning judgment first saw each stop
-    /// (`stop_clock`), and the doorbell's holds by the operator's part in
-    /// them, which a Conductor's held letters read. Rows no mission holds
-    /// are not read, so an unrelated agent's turn rebuilds no mission; one
-    /// pass over the
-    /// missions' registrations and the holds, both bounded by the ledger.
+    /// (`worker_row_stopped`) and what they ask the operator
+    /// (`mission_asks::worker_raise`), with when a warning judgment first saw
+    /// each stop (`stop_clock`), and the doorbell's holds by the operator's
+    /// part in them, which a Conductor's held letters read. Rows no mission
+    /// holds are not read, so an unrelated agent's turn rebuilds no mission.
+    /// It runs on every snapshot read: one pass over the missions'
+    /// registrations and the holds, both bounded by the ledger, with one
+    /// search of the agent rows per registration (`worker_row`) whose facts
+    /// are hashed borrowed, so an unchanged snapshot copies nothing.
     pub(super) fn rows_and_holds_digest(
         &self,
         ledger: Option<&crate::delivery::ledger::Ledger>,
@@ -5419,15 +5422,17 @@ impl Runtime {
             return 0;
         }
         let records = worker_records(ledger, open);
+        // One row lookup per registration, its facts borrowed from the row:
+        // the turn, a stop and what it asks the operator (the mission's ask).
         let mut workers: Vec<_> = records
             .iter()
             .map(|(id, record)| {
+                let row = self.worker_row(record);
                 (
                     *id,
-                    self.worker_activity(record),
-                    self.worker_row_stopped(record),
-                    // What a worker asks the operator is the mission's ask.
-                    self.worker_ask(record),
+                    row.map(|row| row.turn.phase),
+                    row.and_then(|row| super::mission_health::stopped_on(record, row)),
+                    row.and_then(super::mission_asks::worker_raise),
                 )
             })
             .collect();
@@ -5456,11 +5461,20 @@ impl Runtime {
         &self,
         record: &crate::coordination::AgentRecord,
     ) -> Option<crate::model::TurnPhase> {
+        self.worker_row(record).map(|row| row.turn.phase)
+    }
+
+    /// A mission registration's agent row: none while its machine does not
+    /// answer, since a device that dropped keeps its last rows and they no
+    /// longer say what the agent does. One search of the agent rows.
+    pub(super) fn worker_row(
+        &self,
+        record: &crate::coordination::AgentRecord,
+    ) -> Option<&crate::model::SidebarAgentSnapshot> {
         if !self.device_answers(&record.machine) {
             return None;
         }
         self.agent_row(&record.pane_on(self.node.as_str()))
-            .map(|row| row.turn.phase)
     }
 
     /// The mission's device does not answer, so its map shows the last
@@ -5908,7 +5922,8 @@ impl Runtime {
         };
         view.asks = super::mission_asks::asks_of(&view, |node| {
             let record = node.agent_id.as_deref().and_then(|id| agents.get(id))?;
-            self.worker_ask(record)
+            super::mission_asks::worker_raise(self.worker_row(record)?)
+                .map(super::mission_asks::WorkerRaise::owned)
         });
         view
     }
@@ -5916,7 +5931,10 @@ impl Runtime {
     /// The panes of the workers of open missions' nodes in progress, whose
     /// escalation is their mission's ask (`mission_asks::asks_of`) and is
     /// never lifted onto their Conductor's row (`escalation::lift`). Empty
-    /// with no open mission, without reading the ledger.
+    /// with no open mission, without reading the ledger. Built once per
+    /// session projection, which already copies every row: one pass over
+    /// the open missions' nodes and their registrations, bounded by the book
+    /// and the ledger.
     pub(super) fn mission_worker_panes(
         &self,
         ledger: Option<&crate::delivery::ledger::Ledger>,
@@ -5940,37 +5958,6 @@ impl Runtime {
             .filter_map(|node| records.get(node.agent_id.as_deref()?))
             .map(|record| record.pane_on(self.node.as_str()))
             .collect()
-    }
-
-    /// A node worker's escalation as its row carries it now: none while its
-    /// machine does not answer, since a device that dropped keeps its last
-    /// rows and they no longer say what the worker asks.
-    fn worker_ask(
-        &self,
-        record: &crate::coordination::AgentRecord,
-    ) -> Option<super::mission_asks::WorkerAsk> {
-        if !self.device_answers(&record.machine) {
-            return None;
-        }
-        let row = self.agent_row(&record.pane_on(self.node.as_str()))?;
-        let escalation = row.escalation.as_ref()?;
-        let line = row
-            .request
-            .as_ref()
-            .filter(|request| request.end == Some(crate::labels::analysis::LabelEnd::Blocked))
-            .and_then(|request| request.line.clone());
-        Some(super::mission_asks::WorkerAsk {
-            cause: escalation.cause,
-            since_unix_ms: escalation.since_unix_ms,
-            line,
-            human: row
-                .declared_human_turn
-                .as_ref()
-                .map(|human| super::mission_asks::AskHuman {
-                    kind: human.kind,
-                    place: human.place.clone(),
-                }),
-        })
     }
 
     /// Makes the published missions what the record and the facts beside
