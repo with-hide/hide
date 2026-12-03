@@ -160,7 +160,10 @@ class JobOwnership(unittest.TestCase):
         reason, measured = ended[0].removeprefix(processes.GUARDIAN_ENDED).split(":", 1)
         self.assertEqual(reason, "owned_processes_over_budget")
         measured = json.loads(measured)
-        self.assertGreater(measured["ended"]["rss_bytes"], cap)
+        # The job passed the cap; the process holding the most ended, which
+        # may be while it still allocates, before it holds the cap alone.
+        self.assertGreater(measured["rss_bytes"], cap)
+        self.assertEqual(measured["ended"], measured["largest"][0])
         self.assertEqual(measured["ended"]["executable"].lower(), Path(sys.executable).name.lower())
 
     def test_memory_committed_past_the_hard_stop_is_a_named_failure(self):

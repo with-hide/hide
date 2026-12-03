@@ -704,9 +704,10 @@ class ProcessProtection(unittest.TestCase):
         reason = next(line for line in stderr.splitlines() if line.startswith("guardian_ended:"))
         measured = json.loads(reason.split(":", 2)[2])
         self.assertEqual(reason.split(":", 2)[1], "owned_processes_over_budget")
+        # The tree passed the cap; the process holding the most ended, which
+        # may be while it still allocates, before it holds the cap alone.
         self.assertGreater(measured["rss_bytes"], cap)
-        self.assertGreater(measured["ended"]["rss_bytes"], cap)
-        self.assertEqual(measured["ended"]["executable"], measured["largest"][0]["executable"])
+        self.assertEqual(measured["ended"], measured["largest"][0])
         # Its own memory is the child's, and ends it as before.
         with OwnedProcesses(limits=Limits(rss_bytes=cap)) as owner:
             with self.assertRaisesRegex(ProcessError, r'owned_processes_over_budget:\{"descendants":1,'):
