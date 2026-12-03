@@ -385,3 +385,28 @@ fn a_pane_that_goes_mid_turn_carries_its_turns_start_to_the_ledger() {
         );
     }
 }
+
+/// A full set of cells refuses the end's cell; it is posted, alone, on the
+/// first pass after a cell is taken back, with no other change to read it
+/// again (engineering #15).
+#[test]
+fn an_end_a_full_set_of_cells_refused_is_posted_once_a_cell_is_taken_back() {
+    let mut family = Family::new();
+    for n in 0..crate::runtime::status_cells::POSTED_LIMIT {
+        family
+            .runtime
+            .post_status(&family.parent, format!("filler:{n}"), "x".into(), false, 1)
+            .expect("room");
+    }
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
+    assert!(!family.stands(), "refused for room");
+    family.runtime.snapshot_delta_payload(0);
+    family.runtime.drive_child_ends();
+    family.runtime.drive_child_ends();
+    assert!(!family.stands(), "still full");
+
+    family.runtime.retract_standing_status("filler:0");
+    family.runtime.drive_child_ends();
+    assert!(family.stands(), "posted once a cell went");
+    assert_eq!(family.told().len(), 1);
+}

@@ -55,7 +55,7 @@ pub(super) const HEADING: &str = "Hide status, changed since you last looked:\n"
 const INBOX_CELLS: usize = 64;
 /// The most cells posted by memory-only passes; the oldest goes first
 /// (engineering #15). Bounded in practice by the panes and open letters.
-const POSTED_LIMIT: usize = 1_024;
+pub(in crate::runtime) const POSTED_LIMIT: usize = 1_024;
 /// The subjects a receiver's seen and rung memory keeps.
 const SEEN_LIMIT: usize = 256;
 
@@ -295,6 +295,11 @@ impl Runtime {
         self.status_cells
             .posted
             .retain(|(_, about), _| about != subject);
+    }
+
+    /// Whether a new cell has room (`POSTED_LIMIT`) without dropping one.
+    pub(in crate::runtime) fn status_room(&self) -> bool {
+        self.status_cells.posted.len() < POSTED_LIMIT
     }
 
     /// Takes back the standing cell about `subject`, leaving news a later

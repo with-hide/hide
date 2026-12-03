@@ -82,6 +82,10 @@ pub(in crate::runtime) struct ChildEnds {
     /// The cells about an end posted to pane parents, by subject, so one no
     /// longer owed is taken back.
     posted: BTreeSet<String>,
+    /// The ends a full set of cells refused (`status_cells.rs`,
+    /// `POSTED_LIMIT`): posted again, alone, once a cell is taken back, so a
+    /// full set that does not move reads nothing again.
+    refused: Vec<(Actor, ChildEnd)>,
 }
 
 /// The subject of a pane parent's cell about the end of its child in `pane`.
@@ -237,6 +241,12 @@ impl Runtime {
                     && was.upgrade().is_some_and(|was| Arc::ptr_eq(&was, &ledger))
             });
         if same {
+            if !self.child_ends.refused.is_empty() && self.status_room() {
+                let refused = std::mem::take(&mut self.child_ends.refused);
+                for (actor, end) in refused {
+                    self.post_end(&actor, &end, true);
+                }
+            }
             return;
         }
         self.child_ends.read_for = Some((rows, Arc::downgrade(&ledger)));
@@ -260,31 +270,44 @@ impl Runtime {
     /// while the child rests on it, and takes back the ones no longer owed.
     /// The cell's revision is the turn's start, so the ledger's record of
     /// what the parent saw keeps a restart from giving it again.
+    /// The cells no longer owed go first, so their room is free for the new.
     fn tell_panes(&mut self, ended: &[(Parent, ChildEnd)]) {
-        let mut posted = BTreeSet::new();
-        for (parent, end) in ended {
-            let Parent::Agent(actor) = parent else {
-                continue;
-            };
-            let subject = end_subject(&end.pane_id);
-            match self.post_status(actor, subject.clone(), end_note(end), false, end.turn) {
-                Ok(()) => {
-                    if !self.child_ends.posted.contains(&subject) {
-                        crate::diagnostic!(json!({
-                            "component": "delivery", "kind": "child_end.told",
-                            "agent_id": end.agent_id, "pane_id": end.pane_id,
-                            "parent_pane_id": actor.pane_id, "end": end.end,
-                        }));
-                    }
-                }
-                // Refused for room: the next pass that reads posts it again.
-                Err(_) => self.child_ends.read_for = None,
-            }
-            posted.insert(subject);
-        }
-        let before = std::mem::replace(&mut self.child_ends.posted, posted);
-        for subject in before.difference(&self.child_ends.posted.clone()) {
+        let owed: Vec<(&Actor, &ChildEnd)> = ended
+            .iter()
+            .filter_map(|(parent, end)| match parent {
+                Parent::Agent(actor) => Some((actor, end)),
+                Parent::Thread(_) => None,
+            })
+            .collect();
+        let posted: BTreeSet<String> = owed
+            .iter()
+            .map(|(_, end)| end_subject(&end.pane_id))
+            .collect();
+        let before = std::mem::replace(&mut self.child_ends.posted, posted.clone());
+        for subject in before.difference(&posted) {
             self.retract_standing_status(subject);
+        }
+        let refused = std::mem::take(&mut self.child_ends.refused);
+        for (actor, end) in owed {
+            let subject = end_subject(&end.pane_id);
+            let fresh = !before.contains(&subject)
+                || refused.iter().any(|(_, was)| was.pane_id == end.pane_id);
+            self.post_end(actor, end, fresh);
+        }
+    }
+
+    /// Posts `actor` its cell about `end`, logging it when `fresh`; one a
+    /// full set refused waits in `refused` for room.
+    fn post_end(&mut self, actor: &Actor, end: &ChildEnd, fresh: bool) {
+        let subject = end_subject(&end.pane_id);
+        match self.post_status(actor, subject, end_note(end), false, end.turn) {
+            Ok(()) if fresh => crate::diagnostic!(json!({
+                "component": "delivery", "kind": "child_end.told",
+                "agent_id": end.agent_id, "pane_id": end.pane_id,
+                "parent_pane_id": actor.pane_id, "end": end.end,
+            })),
+            Ok(()) => {}
+            Err(_) => self.child_ends.refused.push((actor.clone(), end.clone())),
         }
     }
 }
