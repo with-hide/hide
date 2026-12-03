@@ -2,10 +2,9 @@
 //! of 내 차례 (mission-126 c2), read from the lists the core projects.
 use super::*;
 use hide_core::agent_state::phone::{
-    PhoneAutomation, PhoneAutomations, PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots,
-    PhoneMissions, Projection, project,
+    PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, Projection, project,
 };
-use hide_core::agent_state::push::OWN_LIST;
+use hide_core::agent_state::push::{OWN_LIST, OwnAsks};
 use serde_json::{Value, json};
 
 /// One root agent row; `waits` puts it in 내 차례 on an ask stamped `at`.
@@ -60,8 +59,9 @@ fn bots(asks: &[&str]) -> PhoneBots {
     }
 }
 
-/// A mission that asks the operator to decide, since `since`.
-fn missions(since: Option<u64>) -> PhoneMissions {
+/// A mission that asks the operator to decide, since `since`, as the core
+/// lists it.
+fn missions(since: Option<u64>) -> OwnAsks {
     let mut mission = json!({
         "id": "mission-1", "title": "Ship it", "device_id": "node", "status": "running",
         "decision": "Merge now?",
@@ -78,24 +78,38 @@ fn missions(since: Option<u64>) -> PhoneMissions {
         }},
         "missions": {"items": [mission]},
     });
-    PhoneMissions::project(&rest, "node", &project(&rest, "node"))
+    OwnAsks::read(&rest, None)
 }
 
-/// An automation stopped for the operator since `paused`.
-fn automations(paused: Option<u64>) -> PhoneAutomations {
-    PhoneAutomations {
-        asks: paused.map(|_| "auto-1".to_owned()).into_iter().collect(),
-        looks: Vec::new(),
-        own_groups: Default::default(),
-        unreadable: false,
-        items: vec![PhoneAutomation {
-            id: "auto-1".into(),
-            name: "Morning issues".into(),
-            schedule: serde_json::from_value(json!({"kind": "daily", "time": "09:00"})).unwrap(),
+/// `count` automations, of which the one `asking` (an index) stopped for
+/// the operator since `paused`, as the core's section and scope say.
+fn automations_of(count: usize, asking: usize, paused: Option<u64>) -> OwnAsks {
+    use hide_core::automations::{
+        AgentChoice, AutomationSnapshot, AutomationsSnapshot, Folder, Pause, PauseReason,
+    };
+    let schedule = || serde_json::from_value(json!({"kind": "daily", "time": "09:00"})).unwrap();
+    let items = (0..count)
+        .map(|index| AutomationSnapshot {
+            id: format!("auto-{index}"),
+            name: format!("Morning issues {index}"),
+            task: "Read the new issues".into(),
+            schedule: schedule(),
+            reads_as: schedule(),
             next_run_at_unix_ms: Some(1),
-            paused: paused.map(|at| {
-                serde_json::from_value(json!({"reason": "login_expired", "at_unix_ms": at}))
-                    .unwrap()
+            agent: AgentChoice {
+                kind: "claude".into(),
+                profile: None,
+                model: None,
+                effort: None,
+            },
+            folder: Folder {
+                path: "/tmp/automation".into(),
+                default: true,
+                worktree: false,
+            },
+            paused: paused.filter(|_| index == asking).map(|at| Pause {
+                reason: PauseReason::LoginExpired,
+                at_unix_ms: at,
             }),
             running: false,
             done: false,
@@ -103,19 +117,30 @@ fn automations(paused: Option<u64>) -> PhoneAutomations {
             unseen: 0,
             recent_spend: None,
             records: Vec::new(),
-            records_omitted: 0,
-        }],
-        omitted: 0,
-        zone: None,
-    }
+        })
+        .collect();
+    let section = AutomationsSnapshot {
+        items,
+        ..AutomationsSnapshot::default()
+    };
+    let asks = paused
+        .map(|_| format!("auto-{asking}"))
+        .into_iter()
+        .collect::<Vec<_>>();
+    let rest = json!({"navigator": {"agent_scope": {"automation_asks": asks}}});
+    OwnAsks::read(&rest, Some(&section))
+}
+
+/// An automation stopped for the operator since `paused`.
+fn automations(paused: Option<u64>) -> OwnAsks {
+    automations_of(1, 0, paused)
 }
 
 fn list(agent_rows: &[Value]) -> TurnList {
     TurnList::of(
         &agents(agent_rows),
         &PhoneBots::default(),
-        &PhoneMissions::default(),
-        &PhoneAutomations::default(),
+        &OwnAsks::default(),
     )
 }
 
@@ -144,12 +169,7 @@ fn kinds() -> [Kind; 4] {
                     .map(String::as_str)
                     .take(usize::from(ask > 0))
                     .collect();
-                TurnList::of(
-                    &Projection::default(),
-                    &bots(&asks),
-                    &PhoneMissions::default(),
-                    &PhoneAutomations::default(),
-                )
+                TurnList::of(&Projection::default(), &bots(&asks), &OwnAsks::default())
             },
         },
         Kind {
@@ -160,7 +180,6 @@ fn kinds() -> [Kind; 4] {
                     &Projection::default(),
                     &PhoneBots::default(),
                     &missions((ask > 0).then_some(ask)),
-                    &PhoneAutomations::default(),
                 )
             },
         },
@@ -171,7 +190,6 @@ fn kinds() -> [Kind; 4] {
                 TurnList::of(
                     &Projection::default(),
                     &PhoneBots::default(),
-                    &PhoneMissions::default(),
                     &automations((ask > 0).then_some(ask)),
                 )
             },
@@ -303,8 +321,7 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
         TurnList::of(
             &self::agents(&agents),
             &bots(&["desk:12:40"]),
-            &PhoneMissions::default(),
-            &PhoneAutomations::default(),
+            &OwnAsks::default(),
         )
     };
     notices.observe(
@@ -315,8 +332,7 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
                 agent("w1:p2", false, 1),
             ]),
             &PhoneBots::default(),
-            &PhoneMissions::default(),
-            &PhoneAutomations::default(),
+            &OwnAsks::default(),
         ),
         at,
         MS,
@@ -355,8 +371,7 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
                 agent("w1:p2", false, 1),
             ]),
             &PhoneBots::default(),
-            &PhoneMissions::default(),
-            &PhoneAutomations::default(),
+            &OwnAsks::default(),
         ),
         at + SETTLE * 3,
         MS,
@@ -550,4 +565,33 @@ fn the_rung_ledger_keeps_the_newest_asks_at_its_cap() {
     assert_eq!(loaded.len(), RUNG_CAP);
     assert!(loaded.contains("later"), "the later write stands");
     assert!(!loaded.contains("ask-1"));
+}
+
+/// The phone's frame keeps at most `MAX_AUTOMATIONS`, but an automation past
+/// it that stops for the operator stands in 내 차례 on the desktop, so it
+/// rings too: the notifier reads the core's whole list, and a cap belongs to
+/// a channel after it (structure review of 2026-12-04).
+#[test]
+fn an_automation_past_the_phones_cap_that_stops_for_the_operator_rings() {
+    use hide_core::agent_state::phone::MAX_AUTOMATIONS;
+    let last = MAX_AUTOMATIONS + 35;
+    let list = |paused| {
+        TurnList::of(
+            &Projection::default(),
+            &PhoneBots::default(),
+            &automations_of(last + 1, last, paused),
+        )
+    };
+    let mut notices = notifier();
+    let at = Instant::now();
+    notices.observe(&list(None), at, MS);
+    notices.observe(&list(Some(5)), at, MS);
+    let pass = notices.observe(&list(Some(5)), at + SETTLE, MS);
+    assert_eq!(
+        pass.rings
+            .iter()
+            .map(|ring| ring.notice.key.tag())
+            .collect::<Vec<_>>(),
+        [format!("hide:automation|auto-{last}")]
+    );
 }

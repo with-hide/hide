@@ -1247,7 +1247,6 @@ mod tests {
                 &projection,
                 &Default::default(),
                 &Default::default(),
-                &Default::default(),
             );
             assert_eq!(
                 list.rows()

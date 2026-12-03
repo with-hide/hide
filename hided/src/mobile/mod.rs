@@ -553,6 +553,9 @@ pub struct Mobile {
     /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
     /// built from the core's own `desk` and `desk_threads` sections.
     bots: watch::Sender<Arc<PhoneBots>>,
+    /// This machine's missions and automations in 내 차례, read in full for
+    /// the notifier, past the caps of the phone's frames.
+    own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
     /// What the start sheet lists, republished when it changes.
     catalog: watch::Sender<Arc<start::Catalog>>,
     /// The core's answers to start requests, for the requests waiting on them.
@@ -682,6 +685,7 @@ impl Mobile {
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
             bots: watch::channel(Arc::new(PhoneBots::default())).0,
+            own_asks: watch::channel(Arc::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
             starts,
@@ -2584,6 +2588,7 @@ impl Mobile {
                         true
                     }
                 });
+                self.own_asks.send_replace(Arc::default());
                 tokio::select! {
                     _ = self.wake.notified() => continue,
                     _ = self.config.desktop.judge_wanted() => continue,
@@ -2622,6 +2627,17 @@ impl Mobile {
                     &asks.0,
                     &asks.1,
                 ));
+            }
+            if section_moved || matches!(rest_moved, Ok(true)) {
+                let own =
+                    hide_core::agent_state::push::OwnAsks::read(&rest, automations.as_deref());
+                self.own_asks.send_if_modified(|current| {
+                    let moved = **current != own;
+                    if moved {
+                        *current = Arc::new(own);
+                    }
+                    moved
+                });
             }
             let desk_moved = payload.desk.is_some() || payload.desk_threads.is_some();
             if let Some(section) = &payload.desk {
@@ -2774,8 +2790,7 @@ impl Mobile {
         let list = hide_core::agent_state::push::TurnList::of(
             current,
             &self.bots(),
-            &self.missions(),
-            &self.automations(),
+            &self.own_asks.borrow(),
         );
         let phone_on = self.keep_alive();
         if !phone_on {
@@ -3013,9 +3028,27 @@ fn notice_pass(
     use crate::desktop_notices::Placed;
     use crate::notifier::{Ring, Went, record_sent, record_withdrawn};
     let mut judged = Judged::default();
+    // The list as it is now comes first: what left it is withdrawn wherever
+    // it went, a notice handed to another computer included, before anything
+    // that computer did not take is placed again, so a line answered in the
+    // same pass as a computer's timeout goes nowhere (structure review of
+    // 2026-12-04).
+    let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
+    let mut computers = Vec::new();
+    for withdrawn in pass.iter().flat_map(|pass| &pass.withdrawn) {
+        record_withdrawn(withdrawn);
+        if withdrawn.went.computer {
+            computers.push(withdrawn.key.clone());
+        }
+        if withdrawn.went.phone {
+            judged.seen.insert(withdrawn.key.clone());
+            judged.seen.extend(withdrawn.lead.clone());
+        }
+    }
+    desktop.withdraw_notices(&computers);
     // What another computer was handed and did not take by now goes to its
-    // next place first (B71).
-    for (notice, lead) in desktop.expire(at) {
+    // next place (B71), if its line still stands.
+    for (notice, lead) in desktop.expire(at, |key| notifier.stands(key)) {
         let ring = Ring {
             rows: vec![notice.key.clone()],
             notice,
@@ -3038,10 +3071,9 @@ fn notice_pass(
             });
         }
     }
-    if !notifier.seeded() && !read {
+    let Some(pass) = pass else {
         return (!judged.rings.is_empty()).then_some(judged);
-    }
-    let pass = notifier.observe(list, at, unix_ms);
+    };
     let always = phone_mode == Some(PushMode::Always);
     for ring in pass.rings {
         let placed = desktop.ring(&ring.notice, &ring.lead, at);
@@ -3072,18 +3104,6 @@ fn notice_pass(
             });
         }
     }
-    let mut computers = Vec::new();
-    for withdrawn in &pass.withdrawn {
-        record_withdrawn(withdrawn);
-        if withdrawn.went.computer {
-            computers.push(withdrawn.key.clone());
-        }
-        if withdrawn.went.phone {
-            judged.seen.insert(withdrawn.key.clone());
-            judged.seen.extend(withdrawn.lead.clone());
-        }
-    }
-    desktop.withdraw_notices(&computers);
     (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
 }
 
@@ -3353,7 +3373,6 @@ mod tests {
             current,
             &Default::default(),
             &Default::default(),
-            &Default::default(),
         )
     }
 
@@ -3432,6 +3451,46 @@ mod tests {
         assert_eq!(desktop.next_due(), Some(late));
         assert_eq!(judge(&waiting, late), Some(1));
         assert_eq!(judge(&waiting, late), None, "sent once");
+    }
+
+    /// A line answered in the same pass as the other computer's timeout is
+    /// withdrawn there and handed to no one: not this machine, not the
+    /// phones (structure review of 2026-12-04).
+    #[test]
+    fn a_line_answered_as_the_other_computer_times_out_goes_nowhere() {
+        let mut notices = notifier();
+        let desktop = DesktopNotices::new();
+        desktop.set_computers(Arc::new(Taking));
+        desktop.peer_seat("macbook", in_use());
+        let at = std::time::Instant::now();
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
+                Some(PushMode::AppClosed),
+                &desktop,
+                &turn_list(current),
+                true,
+                at,
+                now_ms(),
+            )
+        };
+        let working = projected("working", "none");
+        assert!(judge(&working, at).is_none());
+        let waiting = projected("needs_you", "approval");
+        assert!(judge(&waiting, at).is_none());
+        let rang = at + crate::notifier::SETTLE;
+        assert!(
+            judge(&waiting, rang).is_none(),
+            "the computer has the notice"
+        );
+        let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+        let judged = judge(&working, late);
+        assert!(
+            judged.as_ref().is_none_or(|judged| judged.rings.is_empty()),
+            "an answered line is sent nowhere: {:?}",
+            judged.map(|judged| judged.rings.len())
+        );
+        assert_eq!(desktop.next_due(), None, "and is no longer waited on");
     }
 
     /// `count` root agents of one project, the first `asking` of them

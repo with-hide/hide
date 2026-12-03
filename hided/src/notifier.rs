@@ -150,6 +150,12 @@ impl Notifier {
         self.pending.as_ref().map(|batch| batch.due)
     }
 
+    /// Whether the notice under `key` still stands for a line of the list
+    /// as last read: one withdrawn, or never rung, does not.
+    pub fn stands(&self, key: &AgentKey) -> bool {
+        self.out.contains_key(key)
+    }
+
     /// Records where a ring went, for its withdrawal.
     pub fn went(&mut self, key: &AgentKey, went: Went) {
         if let Some(out) = self.out.get_mut(key) {

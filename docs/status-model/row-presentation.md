@@ -11,7 +11,7 @@ A waiting root intentionally keeps its still dot in the working tone, and a subd
 `row_tests::read_question_keeps_its_request_line_and_hue_without_operator_attention` and `row_tests::waiting_root_keeps_distinct_row_and_chip_decisions` pin these surface differences.
 
 `agent_state/tally.rs::phone` projects the phone’s groups, roots, places and safe row values from the published snapshot.
-`agent_state/push.rs` turns the projection and this machine's own lines (missions, Hide Bot questions, automations) into 내 차례, the one list every notice reads (`TurnList`); hided's one notifier (`hided/src/notifier.rs`) judges what rings and what is withdrawn, and keeps pairing, push encryption, transport and where each notice goes.
+`agent_state/push.rs` turns the projection and this machine's own lines (missions, Hide Bot questions, automations) into 내 차례, the one list every notice reads (`TurnList`), read in full before any screen or channel caps it: the missions and automations come from the core's own sections (`OwnAsks`), not from the phone's frames, which keep at most 24 open missions and 64 automations; hided's one notifier (`hided/src/notifier.rs`) judges what rings and what is withdrawn, and keeps pairing, push encryption, transport and where each notice goes.
 The phone reads the core's `holds_notification` value, and `emphasized` controls its compact title.
 When a new turn's read finishes before that pane's previous analysis, the label worker keeps one entry in its existing analysis queue and reconsiders the current turn after the old result lands.
 The old result cannot release the new turn's notice, and the new turn needs no further read to receive its judgment (`labels::notification_tests::a_late_analysis_cannot_release_the_next_turns_notice`).
@@ -43,7 +43,7 @@ A single line keeps its own words and tap target.
 ### Where a notice goes
 
 Each ring goes to one place (`hide_core::notice_place`; `docs/ARCHITECTURE.md`, Whose work is whose between machines): this machine's windows while someone uses this computer and a window has notifications on, else the computer in use that may open this machine, which says whether it showed it, else the phones.
-A computer that does not take it within `notice_place::TAKEN_WITHIN` is at no seat until it tells its seat again, and the notice goes to its next place (B71); one no computer could be handed while one is in use (the hand-over cap) is the phones' though they rest.
+A computer that does not take it within `notice_place::TAKEN_WITHIN` is at no seat until it tells its seat again, and the notice goes to its next place (B71), only if its line still stands: each pass withdraws what left the list before it places again what was not taken, so a line answered as the computer times out goes nowhere; one no computer could be handed while one is in use (the hand-over cap) is the phones' though they rest.
 No desktop notice shows while a Hide window is in front (the desktop host's rule), and the phones rest while a computer is the place, with the phone's rest switch on; with it off (`PushMode::Always`) the phones are rung beside the computer.
 A ring is placed when it rings: a line the computer was rung for never reaches the phones when the operator steps away, and only lines that ring after that go to the phones (mission-126); a line still in its window when the operator leaves goes where the operator is when it rings.
 With no desktop window connected the phones are the place, as before.

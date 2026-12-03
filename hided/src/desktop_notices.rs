@@ -552,9 +552,10 @@ impl DesktopNotices {
     /// The handed notices whose computer did not say by `at` that it showed
     /// them (B71): that computer is at no seat until it tells its seat
     /// again, and each notice goes to the place that is next now. Returns
-    /// the notices that are the phones' now: none of them was withdrawn,
-    /// since a withdrawal takes a handed notice out of the waiting.
-    pub fn expire(&self, at: Instant) -> Vec<(Notice, Notice)> {
+    /// the notices that are the phones' now. A notice whose line no longer
+    /// `stands` in the list read this pass goes nowhere: the caller withdraws
+    /// what left before it expires what was not taken.
+    pub fn expire(&self, at: Instant, stands: impl Fn(&AgentKey) -> bool) -> Vec<(Notice, Notice)> {
         let mut here = Vec::new();
         let mut phone = Vec::new();
         {
@@ -579,6 +580,9 @@ impl DesktopNotices {
                     "key": crate::notifier::opaque(&waiting.notice.key), "peer": waiting.key,
                 }));
                 use_state.unseat(&waiting.key);
+                if !stands(&waiting.notice.key) {
+                    continue;
+                }
                 match self.place(
                     &mut use_state,
                     &mut handed,
@@ -1133,18 +1137,18 @@ mod tests {
         // Another computer's answer is not this notice's.
         notices.answered("windows", 0, true);
         assert_eq!(
-            keys(notices.expire(at + TAKEN_WITHIN - Duration::from_secs(1))),
+            keys(notices.expire(at + TAKEN_WITHIN - Duration::from_secs(1), |_| true)),
             []
         );
         assert_eq!(others.taken(), []);
 
-        assert_eq!(keys(notices.expire(at + TAKEN_WITHIN)), []);
+        assert_eq!(keys(notices.expire(at + TAKEN_WITHIN, |_| true)), []);
         assert_eq!(others.taken(), [("windows".to_owned(), "notice", 1)]);
         assert!(notices.rests_phone(), "the other computer is the place now");
 
         notices.answered("windows", 1, false);
         assert_eq!(
-            keys(notices.expire(at + TAKEN_WITHIN * 2)),
+            keys(notices.expire(at + TAKEN_WITHIN * 2, |_| true)),
             [key()],
             "no computer took it: the phones'"
         );
@@ -1190,7 +1194,7 @@ mod tests {
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 1)]);
         notices.peer_gone("macbook");
         assert!(!notices.judging());
-        assert_eq!(keys(notices.expire(Instant::now())), [key()]);
+        assert_eq!(keys(notices.expire(Instant::now(), |_| true)), [key()]);
         assert_eq!(others.taken(), []);
     }
 

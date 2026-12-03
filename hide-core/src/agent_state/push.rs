@@ -16,14 +16,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::tally::phone::{
-    AgentKey, PhoneAgent, PhoneAutomations, PhoneBotAskKind, PhoneBots, PhoneMissions, Projection,
-};
+use super::tally::phone::{AgentKey, PhoneAgent, PhoneAsk, PhoneBotAskKind, PhoneBots, Projection};
 use super::tally::scope::OWN_GROUPS;
 use super::turn::human_key;
 use crate::agent_state::AgentGroup;
+use crate::automations::AutomationsSnapshot;
 
 /// The device word of a line no agent row carries, by its kind: with the
 /// line's id as the pane, the pair a notice opens on the phone
@@ -185,13 +185,10 @@ pub struct TurnList {
 
 impl TurnList {
     /// The lines of 내 차례 from the phone projection (every machine's agent
-    /// roots) and this machine's own lines.
-    pub fn of(
-        agents: &Projection,
-        bots: &PhoneBots,
-        missions: &PhoneMissions,
-        automations: &PhoneAutomations,
-    ) -> Self {
+    /// roots, which it never caps), the Hide Bot questions (`desk_threads.asks`,
+    /// which the bots frame never caps) and this machine's missions and
+    /// automations read in full (`OwnAsks`).
+    pub fn of(agents: &Projection, bots: &PhoneBots, own: &OwnAsks) -> Self {
         let mut list = Self::default();
         for agent in agents.agents() {
             let key = agent.key();
@@ -208,20 +205,8 @@ impl TurnList {
                 list.insert(row);
             }
         }
-        if OWN_GROUPS.mission_asks == AgentGroup::NeedsYou {
-            for row in mission_rows(missions) {
-                list.insert(row);
-            }
-        }
-        if OWN_GROUPS.automation_asks == AgentGroup::NeedsYou {
-            for row in automation_rows(automations, &automations.asks, "paused") {
-                list.insert(row);
-            }
-        }
-        if OWN_GROUPS.automation_looks == AgentGroup::NeedsYou {
-            for row in automation_rows(automations, &automations.looks, "look") {
-                list.insert(row);
-            }
+        for row in &own.rows {
+            list.insert(row.clone());
         }
         list
     }
@@ -366,75 +351,135 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
     })
 }
 
+/// This machine's missions and automations that stand in 내 차례, read in
+/// full from the core's own inputs before any screen or channel caps them:
+/// the phone's frames keep at most `MAX_OPEN` missions and
+/// `MAX_AUTOMATIONS` automations, and a line past those still rings.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OwnAsks {
+    rows: Vec<TurnRow>,
+}
+
+/// What a mission's line reads of the core's mission (`MissionView`).
+#[derive(Deserialize)]
+struct MissionAsksIn {
+    id: String,
+    title: String,
+    #[serde(default)]
+    asks: Vec<PhoneAsk>,
+}
+
+impl OwnAsks {
+    /// The lines from the core's `rest` (`missions` and the device scope's
+    /// `mission_asks`, `automation_asks` and `automation_looks`) and its
+    /// automations section, each in the group `OWN_GROUPS` names.
+    pub fn read(rest: &Value, automations: Option<&AutomationsSnapshot>) -> Self {
+        let ids = |field: &str| -> Vec<&str> {
+            rest.pointer(&format!("/navigator/agent_scope/{field}"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect()
+        };
+        let mut rows = Vec::new();
+        if OWN_GROUPS.mission_asks == AgentGroup::NeedsYou {
+            let asking = ids("mission_asks");
+            let missions = rest
+                .pointer("/missions/items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|item| {
+                    item.get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| asking.contains(&id))
+                });
+            for item in missions {
+                match MissionAsksIn::deserialize(item) {
+                    Ok(mission) => rows.push(mission_row(&mission)),
+                    Err(error) => crate::diagnostic!(serde_json::json!({
+                        "component": "notices", "kind": "notice.mission_unreadable",
+                        "message": error.to_string(),
+                    })),
+                }
+            }
+        }
+        if let Some(section) = automations {
+            for (field, what, group) in [
+                ("automation_asks", "paused", OWN_GROUPS.automation_asks),
+                ("automation_looks", "look", OWN_GROUPS.automation_looks),
+            ] {
+                if group != AgentGroup::NeedsYou {
+                    continue;
+                }
+                for id in ids(field) {
+                    if let Some(automation) = section.items.iter().find(|item| item.id == id) {
+                        rows.push(automation_row(automation, what));
+                    }
+                }
+            }
+        }
+        Self { rows }
+    }
+}
+
 /// A mission's one row (`runtime::mission_asks`): each thing it asks is its
 /// own ask, by kind, the nodes it is about and since when, so a second
 /// decision rings again and the same one never does.
-fn mission_rows(missions: &PhoneMissions) -> impl Iterator<Item = TurnRow> + '_ {
-    missions.asks.iter().filter_map(|id| {
-        let mission = missions.items.iter().find(|mission| &mission.id == id)?;
-        let mut asks: Vec<String> = mission
-            .asks
-            .iter()
-            .map(|ask| {
-                let nodes = ask
-                    .node
-                    .iter()
-                    .chain(&ask.nodes)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(",");
-                format!("{}:{nodes}@{}", ask.kind, ask.since_unix_ms)
-            })
-            .collect();
-        if asks.is_empty() {
-            // A core before the mission's asks names the mission alone.
-            asks.push(String::from("ask"));
-        }
-        let since = mission.asks.iter().map(|ask| ask.since_unix_ms).min();
-        Some(own_row(
-            LineKind::Mission,
-            OWN_MISSION,
-            id,
-            &mission.title,
-            None,
-            asks,
-            since,
-        ))
-    })
+fn mission_row(mission: &MissionAsksIn) -> TurnRow {
+    let mut asks: Vec<String> = mission
+        .asks
+        .iter()
+        .map(|ask| {
+            let nodes = ask
+                .node
+                .iter()
+                .chain(&ask.nodes)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{}:{nodes}@{}", ask.kind, ask.since_unix_ms)
+        })
+        .collect();
+    if asks.is_empty() {
+        // A core before the mission's asks names the mission alone.
+        asks.push(String::from("ask"));
+    }
+    let since = mission.asks.iter().map(|ask| ask.since_unix_ms).min();
+    own_row(
+        LineKind::Mission,
+        OWN_MISSION,
+        &mission.id,
+        &mission.title,
+        None,
+        asks,
+        since,
+    )
 }
 
-/// An automation's lines of one kind: stopped for a person (`paused`, by
+/// An automation's line of one kind: stopped for a person (`paused`, by
 /// when it stopped) or a once run that ended (`look`, by its run).
-fn automation_rows<'a>(
-    automations: &'a PhoneAutomations,
-    ids: &'a [String],
-    what: &'static str,
-) -> impl Iterator<Item = TurnRow> + 'a {
-    ids.iter().filter_map(move |id| {
-        let automation = automations
-            .items
-            .iter()
-            .find(|automation| &automation.id == id)?;
-        let (ask, since) = match what {
-            "paused" => {
-                let at = automation.paused.as_ref().map(|pause| pause.at_unix_ms);
-                (format!("paused@{}", at.unwrap_or_default()), at)
-            }
-            _ => (
-                format!("look:{}", automation.look_run.unwrap_or_default()),
-                None,
-            ),
-        };
-        Some(own_row(
-            LineKind::Automation,
-            OWN_AUTOMATION,
-            id,
-            &automation.name,
+fn automation_row(automation: &crate::automations::AutomationSnapshot, what: &str) -> TurnRow {
+    let (ask, since) = match what {
+        "paused" => {
+            let at = automation.paused.as_ref().map(|pause| pause.at_unix_ms);
+            (format!("paused@{}", at.unwrap_or_default()), at)
+        }
+        _ => (
+            format!("look:{}", automation.look_run.unwrap_or_default()),
             None,
-            [ask],
-            since,
-        ))
-    })
+        ),
+    };
+    own_row(
+        LineKind::Automation,
+        OWN_AUTOMATION,
+        &automation.id,
+        &automation.name,
+        None,
+        [ask],
+        since,
+    )
 }
 
 /// The lines a test reads one projection after another as the notifier
@@ -450,12 +495,7 @@ pub(crate) struct Rings {
 #[cfg(test)]
 impl Rings {
     pub(crate) fn observe(&mut self, projection: &Projection) -> (Vec<Notice>, BTreeSet<AgentKey>) {
-        let list = TurnList::of(
-            projection,
-            &PhoneBots::default(),
-            &PhoneMissions::default(),
-            &PhoneAutomations::default(),
-        );
+        let list = TurnList::of(projection, &PhoneBots::default(), &OwnAsks::default());
         let now: BTreeSet<AgentKey> = list.rows().map(|row| row.key().clone()).collect();
         let seeding = self.last.is_none();
         let left = self

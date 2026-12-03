@@ -692,12 +692,8 @@ impl RestFixture {
         bots: &PhoneBots,
         at: std::time::Instant,
     ) {
-        let list = hide_core::agent_state::push::TurnList::of(
-            projection,
-            bots,
-            &Default::default(),
-            &Default::default(),
-        );
+        let list =
+            hide_core::agent_state::push::TurnList::of(projection, bots, &Default::default());
         let mut inner = mobile.lock();
         let mode = inner.settings.push_mode;
         let judged = notice_pass(
