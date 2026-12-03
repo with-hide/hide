@@ -542,8 +542,8 @@ mod tests {
     fn page(items: Value) -> Value {
         json!({
             "row": row(4), "agent": "claude", "model": null, "effort": null,
-            "head": {"item": 1, "text": "@project(/secret/herdr-ide herdr-ide) 서명 확인해 줘",
-                "mentions": [{"kind": "project", "id": "/secret/herdr-ide", "name": "herdr-ide"}],
+            "head": {"item": 1, "text": "@project(/secret/hide-site hide-site) 서명 확인해 줘",
+                "mentions": [{"kind": "project", "id": "/secret/hide-site", "name": "hide-site"}],
                 "attachments": [{"name": "a.png", "bytes": 1, "path": "/secret/desk/a.png"}], "at_unix_ms": 1},
             "items": items, "more": false,
             "queued": [{"id": 9, "text": "끝나면 알려 줘", "at_ms": 3, "mentions": []}],
@@ -576,7 +576,7 @@ mod tests {
             {"kind": "later_kind", "id": 8},
         ])))
         .unwrap();
-        assert_eq!(page.head.text, "@herdr-ide 서명 확인해 줘");
+        assert_eq!(page.head.text, "@hide-site 서명 확인해 줘");
         assert_eq!(page.head.files, ["a.png"]);
         let kinds: Vec<&str> = page
             .items
