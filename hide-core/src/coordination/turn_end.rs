@@ -1,25 +1,22 @@
-//! How a delegated child's turn ended, judged once, in the store's upkeep,
-//! and kept on its registration (`AgentRecord::end`): the one fact its
-//! parent is told from (`runtime::child_ends`; docs/delivery/
-//! notices-persistence-watch.md, A child that ends without a word).
+//! How a delegated child's turn ended, recorded once on its registration
+//! by the store (`AgentRecord::end`): the one fact its parent is told from
+//! (`runtime::child_ends`; docs/delivery/notices-persistence-watch.md, A
+//! child that ends without a word).
 //!
 //! The core sees the end (a row at rest on nothing, or a pane that went
-//! mid-turn) and hands it to the store (`Runtime::delivery_child_ends`); the
-//! store judges it in the same ledger change that records it, against the
-//! letters the child sent its parent during that turn, while they are
-//! still there: a finished letter leaves the ledger a day after it finished
-//! (`delivery::RETENTION_MS`), so a turn judged later could read as silent.
-//! A turn that began longer ago than that, which only a core that was off
-//! for that long sees, counts as spoken: nothing proves it silent, and its
-//! parent is never told an end Hide cannot judge.
+//! mid-turn) and hands it to the store (`Runtime::delivery_child_ends`),
+//! which records it with whether the child spoke during that turn: whether
+//! it sent its parent a ringing letter since the turn began, which the store
+//! wrote on the registration with the letter itself (`AgentRecord::said_at`,
+//! [`note_said`]), so neither how long the turn ran nor how long the ledger
+//! keeps the letter changes the answer.
 
 use serde::{Deserialize, Serialize};
 
-use crate::delivery::RETENTION_MS;
-use crate::delivery::ledger::Ledger;
+use crate::delivery::ledger::{Ledger, Letter};
 use crate::model::SessionEnd;
 
-/// The last turn end of a registration, as its store judged it.
+/// The last turn end of a registration, as its store recorded it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TurnEnd {
     /// When the turn began (the session's request, which a restart reads the
@@ -28,10 +25,28 @@ pub struct TurnEnd {
     pub end: SessionEnd,
     /// When it ended, as far as Hide knows.
     pub at: u64,
-    /// It sent its parent a ringing letter (`Letter::rings`) during the
-    /// turn, or the turn began too long ago to know: its parent is told
-    /// nothing of it.
+    /// It sent its parent a ringing letter during the turn: its parent is
+    /// told nothing of it.
     pub spoke: bool,
+}
+
+/// `letter`, just written, is its sender's word to its parent when it rings
+/// and goes from a registration to that registration's parent: the sender's
+/// record keeps when ([`AgentRecord::said_at`](super::AgentRecord)).
+pub(crate) fn note_said(ledger: &mut Ledger, letter: &Letter) {
+    let (Some(from), Some(to)) = (letter.from.as_deref(), letter.to.as_deref()) else {
+        return;
+    };
+    if !letter.rings() {
+        return;
+    }
+    if let Some(record) = ledger
+        .agents
+        .iter_mut()
+        .find(|record| record.id == from && record.parent.as_deref() == Some(to))
+    {
+        record.said_at = record.said_at.max(Some(letter.created_at_unix_ms));
+    }
 }
 
 /// Records on each registration `ends` names the end the core saw, unless
@@ -40,34 +55,20 @@ pub struct TurnEnd {
 pub(crate) fn record(
     ledger: &mut Ledger,
     ends: &std::collections::BTreeMap<String, TurnEnd>,
-    now: u64,
 ) -> Vec<(String, TurnEnd)> {
     let mut recorded = Vec::new();
     for (id, seen) in ends {
-        let Some(at) = ledger.agents.iter().position(|record| &record.id == id) else {
-            continue;
-        };
-        let record = &ledger.agents[at];
-        if record.end.is_some_and(|end| end.turn >= seen.turn) {
+        if !unrecorded(ledger, id, seen) {
             continue;
         }
-        let Some(parent) = record
-            .parent
-            .as_deref()
-            .and_then(|parent| ledger.agents.iter().find(|record| record.id == parent))
-        else {
+        let Some(record) = ledger.agents.iter_mut().find(|record| &record.id == id) else {
             continue;
         };
-        let child = &record.actor;
-        let spoke = now.saturating_sub(seen.turn) >= RETENTION_MS
-            || ledger.letters.iter().any(|letter| {
-                letter.created_at_unix_ms >= seen.turn
-                    && letter.rings()
-                    && letter.sender.same_identity(child)
-                    && letter.recipient.same_identity(&parent.actor)
-            });
-        let end = TurnEnd { spoke, ..*seen };
-        ledger.agents[at].end = Some(end);
+        let end = TurnEnd {
+            spoke: record.said_at.is_some_and(|said| said >= seen.turn),
+            ..*seen
+        };
+        record.end = Some(end);
         recorded.push((id.clone(), end));
     }
     recorded
@@ -158,55 +159,59 @@ mod tests {
         .expect("sent");
     }
 
-    /// S1: the judgment is made once, when the end is seen, so a report the
-    /// ledger lets go of a day later never turns the end silent.
-    #[test]
-    fn a_report_judged_at_the_end_stays_spoken_after_its_letter_leaves_the_ledger() {
-        let (mut ledger, parent, child, id) = family();
-        let turn = 1_000;
-        report(&mut ledger, &child, &parent, turn + 2);
-        let ends = BTreeMap::from([(id.clone(), seen(turn))]);
-        let recorded = record(&mut ledger, &ends, turn + 10);
-        assert_eq!(recorded.len(), 1);
-        assert!(recorded[0].1.spoke, "its report is its word");
-
-        // A day after it finished, the ledger lets it go (`Ledger::cleanup`).
-        ledger.letters.clear();
-        let later = turn + RETENTION_MS / 2;
-        assert!(record(&mut ledger, &ends, later).is_empty(), "judged once");
-        let end = ledger
-            .agents
-            .iter()
-            .find(|record| record.id == id)
-            .unwrap()
-            .end;
-        assert!(end.is_some_and(|end| end.spoke));
+    fn said_at(ledger: &Ledger, id: &str) -> Option<u64> {
+        ledger.agents.iter().find(|record| record.id == id)?.said_at
     }
 
+    /// S1: whether a turn spoke is the registration's own record of its
+    /// word, kept with the letter, so a report the ledger let go of (a day
+    /// after it finished, or for room) and a turn that ran past a day both
+    /// read as they were.
     #[test]
-    fn a_silent_turn_is_recorded_silent_and_a_later_turn_replaces_it() {
+    fn a_report_reads_as_spoken_however_long_the_turn_ran_or_the_letter_stayed() {
         let (mut ledger, parent, child, id) = family();
-        let first = BTreeMap::from([(id.clone(), seen(1_000))]);
-        assert!(!record(&mut ledger, &first, 1_010)[0].1.spoke);
-        assert!(!unrecorded(&ledger, &id, &seen(1_000)));
-        assert!(
-            record(&mut ledger, &first, 1_020).is_empty(),
-            "the same end once"
-        );
+        let turn = 1_000;
+        let later = turn + 3 * crate::delivery::RETENTION_MS;
+        report(&mut ledger, &child, &parent, later - 10);
+        assert_eq!(said_at(&ledger, &id), Some(later - 10));
+        ledger.letters.clear();
+        let ends = BTreeMap::from([(id.clone(), seen(turn))]);
+        let recorded = record(&mut ledger, &ends);
+        assert!(recorded[0].1.spoke, "its report is its word");
+        assert!(record(&mut ledger, &ends).is_empty(), "recorded once");
+    }
 
+    /// A progress letter is no word; a letter to anyone but its parent is
+    /// not one to its parent; a turn after the word is silent.
+    #[test]
+    fn only_a_ringing_letter_to_its_parent_since_the_turn_began_is_a_word() {
+        let (mut ledger, parent, child, id) = family();
+        crate::delivery::mailbox::apply(
+            &mut ledger,
+            &child,
+            Some(&parent),
+            &crate::delivery::mailbox::Command::Send {
+                target: crate::coordination::PARENT.into(),
+                intent: "progress".into(),
+                body: "half way".into(),
+                kind: "progress".into(),
+                now: false,
+                force: false,
+            },
+            500,
+        )
+        .expect("sent");
+        assert_eq!(said_at(&ledger, &id), None, "progress");
+        report(&mut ledger, &child, &parent, 900);
+        let first = BTreeMap::from([(id.clone(), seen(1_000))]);
+        assert!(
+            !record(&mut ledger, &first)[0].1.spoke,
+            "said before the turn"
+        );
         report(&mut ledger, &child, &parent, 2_002);
         let second = BTreeMap::from([(id.clone(), seen(2_000))]);
         assert!(unrecorded(&ledger, &id, &seen(2_000)));
-        assert!(record(&mut ledger, &second, 2_010)[0].1.spoke);
-    }
-
-    /// A turn that began longer ago than letters are kept is never judged
-    /// silent: its letters may be gone.
-    #[test]
-    fn a_turn_seen_after_its_letters_may_have_left_counts_as_spoken() {
-        let (mut ledger, _, _, id) = family();
-        let ends = BTreeMap::from([(id, seen(1_000))]);
-        assert!(record(&mut ledger, &ends, 1_000 + RETENTION_MS)[0].1.spoke);
+        assert!(record(&mut ledger, &second)[0].1.spoke);
     }
 
     #[test]
@@ -221,6 +226,6 @@ mod tests {
             .clone();
         let ends = BTreeMap::from([(parent_id.clone(), seen(1_000))]);
         assert!(!unrecorded(&ledger, &parent_id, &seen(1_000)));
-        assert!(record(&mut ledger, &ends, 1_010).is_empty());
+        assert!(record(&mut ledger, &ends).is_empty());
     }
 }

@@ -625,6 +625,11 @@ pub struct AgentRecord {
     /// with no parent, and on a record an older build wrote, which reads and
     /// drops it.
     pub end: Option<turn_end::TurnEnd>,
+    /// When it last sent its parent a ringing letter (`Letter::rings`),
+    /// written in the same ledger change as the letter
+    /// (`turn_end::note_said`), so whether a turn spoke is read from it
+    /// however long the turn ran or the letter stays.
+    pub said_at: Option<u64>,
 }
 
 /// `AgentRecord` as the ledger file spells it, with the wire name in `name`.
@@ -652,6 +657,8 @@ struct AgentRecordOnDisk {
     successor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end: Option<turn_end::TurnEnd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said_at: Option<u64>,
 }
 
 impl From<AgentRecord> for AgentRecordOnDisk {
@@ -674,6 +681,7 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             forked: record.forked,
             successor: record.successor,
             end: record.end,
+            said_at: record.said_at,
         }
     }
 }
@@ -701,6 +709,7 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             forked: disk.forked,
             successor: disk.successor,
             end: disk.end,
+            said_at: disk.said_at,
         };
         record.forget_pane_name();
         record
@@ -3729,6 +3738,7 @@ mod tests {
             forked: false,
             successor: None,
             end: None,
+            said_at: None,
         }
     }
     fn register(ledger: &mut Ledger, record: AgentRecord, caller: &Actor) -> String {
@@ -3775,6 +3785,7 @@ mod tests {
             forked: false,
             successor: None,
             end: None,
+            said_at: None,
         };
         let gone_id = register(&mut ledger, tool_record(&gone), &gone);
         let kept_id = register(&mut ledger, tool_record(&kept), &kept);

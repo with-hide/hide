@@ -48,6 +48,7 @@ impl Placement {
                     forked: false,
                     successor: None,
                     end: None,
+                    said_at: None,
                 },
                 check: false,
             },

@@ -728,6 +728,7 @@ fn register_origin(fixture: &Fixture, connection: &str) -> String {
         forked: false,
         successor: None,
         end: None,
+        said_at: None,
     };
     let registered = client
         .submit(
@@ -1037,6 +1038,7 @@ fn start(
         forked: false,
         successor: None,
         end: None,
+        said_at: None,
     };
     let bound = submit(
         fixture,

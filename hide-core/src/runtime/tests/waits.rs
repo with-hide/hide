@@ -561,6 +561,7 @@ fn registered(runtime: &mut Runtime) {
             forked: false,
             successor: None,
             end: None,
+            said_at: None,
         });
     }
     ledger.next_id = 10;

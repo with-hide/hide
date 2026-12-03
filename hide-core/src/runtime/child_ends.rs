@@ -11,25 +11,24 @@
 //! still running, asking nothing) or its program ending mid-turn (its pane
 //! went, or the operator closed it, while it worked and asked nothing), and
 //! its registration's parent in the coordination ledger. The core hands each
-//! end it sees to the store, which judges it once, in the ledger change that
-//! records it on the registration (`coordination::turn_end`): whether the
-//! child sent that parent a ringing letter (`Letter::rings`) during the
-//! turn. The parent is told the recorded end that was silent. A mission's
-//! Conductor, workers and checkers are left out (the mission tells its
-//! Conductor), and so is a session with no parent, the operator's own; a
-//! program that ended while something it started still runs is told once
-//! that work rests too. Each parent hears it its own way: a Hide Bot thread
-//! as a Hide line in its conversation that wakes it (`desk/parent.rs`), an
-//! agent in a pane as a standing status cell its doorbell rings
-//! (`status_cells.rs`).
+//! end it sees to the store, which records it on the registration with
+//! whether the child spoke that turn (`coordination::turn_end`, from the
+//! registration's own record of its last ringing letter to that parent,
+//! `AgentRecord::said_at`). The parent is told the recorded end that was
+//! silent, once nothing below the child in the lineage still works. A
+//! mission's Conductor, workers and checkers are left out (the mission tells
+//! its Conductor), and so is a session with no parent, the operator's own.
+//! Each parent hears it its own way: a Hide Bot thread as a Hide line in its
+//! conversation that wakes it (`desk/parent.rs`), an agent in a pane as a
+//! standing status cell its doorbell rings (`status_cells.rs`).
 //!
 //! What is owed is the ledger's, so a restart reads it the same. What was
-//! told is kept where each parent reads it: the thread's record of the ends
-//! it holds, in its file with the line (`thread_store::ThreadEnds`), and the
-//! cell's revision (the turn's start) in the ledger's `seen` table. A restart
-//! never loses an end owed; it repeats one cell only when it lands between a
-//! parent reading the cell and the store saving that it saw it, as for every
-//! status cell.
+//! told is kept where each parent reads it: the thread's index line's record
+//! of its ends (`thread_store::ThreadEnds`), and the cell's revision (the
+//! turn's start) in the ledger's `seen` table. A restart never loses an end
+//! owed; it can give one cell once more when it lands after the bell was
+//! typed and before the store saved that the parent saw the cell, as for
+//! every status cell.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
@@ -52,20 +51,21 @@ pub(in crate::runtime) enum Parent {
     Agent(Actor),
 }
 
-/// The rows' revisions (`Runtime::published_rows_revisions`) and the ledger
-/// a pass read the ends at.
-type ReadAt = (Option<(u64, u64)>, Weak<Ledger>);
-
 #[derive(Default)]
 pub(in crate::runtime) struct ChildEnds {
-    /// Where the ends were last read, so a pass that moved neither the rows
-    /// nor the ledger reads nothing.
-    read_for: Option<ReadAt>,
+    /// The rows (`Runtime::reachable_agent_rows`) and the ledger the ends
+    /// were last read at, so a pass that moved neither reads nothing. The
+    /// rows are the core's own as it applies them, compared as the
+    /// snapshot's sections are, never the last snapshot a window took: with
+    /// no window open an end is still seen.
+    rows: Vec<SidebarAgentSnapshot>,
+    read_for: Option<Weak<Ledger>>,
     /// The ends the core saw that the store has still to record, by
-    /// registration (`Runtime::delivery_child_ends`): a row at rest on its
-    /// turn's end, read again each pass, and a pane that went mid-turn,
-    /// kept until the ledger holds it.
-    seen: BTreeMap<String, TurnEnd>,
+    /// registration and turn (`Runtime::delivery_child_ends`): a row at rest
+    /// on its turn's end and a pane that went mid-turn, each kept until the
+    /// ledger holds it or a later end, so a session's next end never takes
+    /// the place of one its parent was not told yet.
+    seen: BTreeMap<(String, u64), TurnEnd>,
     /// The cells about an end posted to pane parents, by subject, so one no
     /// longer owed is taken back.
     posted: BTreeSet<String>,
@@ -126,7 +126,7 @@ impl Runtime {
         };
         self.child_ends
             .seen
-            .retain(|id, seen| turn_end::unrecorded(&ledger, id, seen));
+            .retain(|(id, _), seen| turn_end::unrecorded(&ledger, id, seen));
         let node = self.node.as_str();
         let rows: HashMap<&str, &SidebarAgentSnapshot> = self
             .reachable_agent_rows()
@@ -143,14 +143,34 @@ impl Runtime {
             .filter(|record| !record.ended)
             .map(|record| (record.id.as_str(), record))
             .collect();
-        // The registrations a live child of theirs still works or asks under.
-        let busy: BTreeSet<&str> = live
-            .values()
-            .filter(|record| {
-                row_of(record).is_some_and(|row| !crate::agent_state::turn::rests_on_nothing(row))
-            })
-            .filter_map(|record| record.parent.as_deref())
+        // The registrations with work still going on under them, through the
+        // lineage, an ended registration in the middle included: each live
+        // one whose row works or asks, or whose machine is out of reach so
+        // nothing says it rests, marks every registration above it.
+        let by_id: HashMap<&str, &crate::coordination::AgentRecord> = ledger
+            .agents
+            .iter()
+            .map(|record| (record.id.as_str(), record))
             .collect();
+        let mut busy: BTreeSet<&str> = BTreeSet::new();
+        // A tool's or a thread's registration has no row and runs nothing.
+        for record in live.values().filter(|record| {
+            !record.actor.code_owned() && record.actor.desk_thread_number().is_none()
+        }) {
+            let at_work = match row_of(record) {
+                Some(row) => !crate::agent_state::turn::rests_on_nothing(row),
+                None => !self.device_reached(&record.actor.device_id),
+            };
+            if !at_work {
+                continue;
+            }
+            let mut above = record.parent.as_deref();
+            while let Some(id) = above
+                && busy.insert(id)
+            {
+                above = by_id.get(id).and_then(|record| record.parent.as_deref());
+            }
+        }
         let kept: BTreeSet<&str> = self
             .bot_work_kept()
             .into_iter()
@@ -200,7 +220,7 @@ impl Runtime {
             let Some(end) = record.end.filter(|end| !end.spoke) else {
                 continue;
             };
-            if end.end == SessionEnd::Exited && busy.contains(record.id.as_str()) {
+            if busy.contains(record.id.as_str()) {
                 continue;
             }
             if matches!(parent, Parent::Agent(_)) {
@@ -246,13 +266,9 @@ impl Runtime {
         out
     }
 
-    /// The store is to record `end` on registration `id`, unless an end of
-    /// a later turn waits already.
+    /// The store is to record `end` on registration `id`.
     fn child_saw(&mut self, id: String, end: TurnEnd) {
-        let seen = self.child_ends.seen.entry(id).or_insert(end);
-        if seen.turn < end.turn {
-            *seen = end;
-        }
+        self.child_ends.seen.entry((id, end.turn)).or_insert(end);
     }
 
     /// Registration `id`'s pane went: when its row, as the rows stand, still
@@ -289,48 +305,68 @@ impl Runtime {
         }
     }
 
-    /// The ends the store has still to record (`coordination::turn_end`).
+    /// Whether the core reads `device`'s rows now: this machine, or a
+    /// connected device.
+    fn device_reached(&self, device: &str) -> bool {
+        device == self.node.as_str()
+            || self
+                .snapshot
+                .status
+                .remote
+                .iter()
+                .any(|remote| remote.target_id == device && remote.state == "connected")
+    }
+
+    /// The ends the store records next (`coordination::turn_end`): each
+    /// registration's earliest waiting one, so the pass that follows tells it
+    /// before a later end of the same session takes its place in the record.
     pub(crate) fn delivery_child_ends(&self) -> BTreeMap<String, TurnEnd> {
-        self.child_ends.seen.clone()
+        let mut next = BTreeMap::new();
+        for ((id, _), end) in &self.child_ends.seen {
+            next.entry(id.clone()).or_insert(*end);
+        }
+        next
     }
 
     /// Tells each parent the ends it is owed, read again only when the rows
     /// or the ledger moved since the last pass: a Hide Bot thread through its
     /// parent seat, an agent in a pane as its cell about the child, taken back
     /// once the end is no longer owed (the child moved, wrote, or left).
-    /// Run on the coordinator's tick; a pass that moved nothing compares two
-    /// revisions and a pointer.
+    /// Run on the coordinator's tick; a pass that moved nothing compares the
+    /// rows with the ones it last read (no copy unless they moved) and a
+    /// pointer.
     pub(crate) fn drive_child_ends(&mut self) {
         let Ok(ledger) = self.delivery_ledger.as_ref().map(Arc::clone) else {
             return;
         };
-        let rows = self.published_rows_revisions();
-        let same = self
-            .child_ends
-            .read_for
-            .as_ref()
-            .is_some_and(|(read, was)| {
-                rows.is_some()
-                    && *read == rows
-                    && was.upgrade().is_some_and(|was| Arc::ptr_eq(&was, &ledger))
-            });
+        let rows_moved = !self.reachable_agent_rows().eq(self.child_ends.rows.iter());
+        let same = !rows_moved
+            && self
+                .child_ends
+                .read_for
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .is_some_and(|was| Arc::ptr_eq(&was, &ledger));
         if same {
             if !self.child_ends.seen.is_empty() {
                 // Recorded, or no longer the store's to record: the store
                 // does not look again.
                 self.child_ends
                     .seen
-                    .retain(|id, seen| turn_end::unrecorded(&ledger, id, seen));
+                    .retain(|(id, _), seen| turn_end::unrecorded(&ledger, id, seen));
             }
-            if !self.child_ends.refused.is_empty() && self.status_room() {
-                let refused = std::mem::take(&mut self.child_ends.refused);
-                for (actor, end) in refused {
-                    self.post_end(&actor, &end, true);
-                }
+            // As many refused cells as there is room for now, oldest first.
+            let room = self.status_room().min(self.child_ends.refused.len());
+            let retry: Vec<(Actor, ChildEnd)> = self.child_ends.refused.drain(..room).collect();
+            for (actor, end) in retry {
+                self.post_end(&actor, &end, true);
             }
             return;
         }
-        self.child_ends.read_for = Some((rows, Arc::downgrade(&ledger)));
+        if rows_moved {
+            self.child_ends.rows = self.reachable_agent_rows().cloned().collect();
+        }
+        self.child_ends.read_for = Some(Arc::downgrade(&ledger));
         let ended = self.child_ends();
         self.tell_threads(&ended);
         self.tell_panes(&ended);

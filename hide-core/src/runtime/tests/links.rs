@@ -391,6 +391,7 @@ fn spawned_record(
         forked: false,
         successor: None,
         end: None,
+        said_at: None,
     }
 }
 

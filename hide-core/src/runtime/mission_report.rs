@@ -379,6 +379,7 @@ mod tests {
             forked: false,
             successor: None,
             end: None,
+            said_at: None,
         }
     }
 

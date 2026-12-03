@@ -41,6 +41,7 @@ fn record(
         forked: false,
         successor: None,
         end: None,
+        said_at: None,
     }
 }
 

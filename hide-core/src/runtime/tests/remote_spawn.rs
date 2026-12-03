@@ -503,6 +503,7 @@ fn spawner() -> Spawner {
                 forked: false,
                 successor: None,
                 end: None,
+                said_at: None,
             },
             check: false,
         },
@@ -1364,6 +1365,7 @@ fn a_ledger_left_with_a_bound_child_and_no_folder_answers_that_child() {
         forked: false,
         successor: None,
         end: None,
+        said_at: None,
     };
     ledger.agents.push(child);
     ledger.next_id = ledger.next_id.max(10);

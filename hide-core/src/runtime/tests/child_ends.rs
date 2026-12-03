@@ -24,7 +24,7 @@ const PARENT: &str = "w1:p1";
 const CHILD: &str = "w1:p2";
 const GRAND: &str = "w1:p3";
 const SUBJECT: &str = "end:w1:p2";
-/// The store's clock in these tests, well within a day of every turn.
+/// The store's clock in these tests.
 const NOW: u64 = 1_000;
 
 /// A parent in `w1:p1` that delegated a child in `w1:p2`, as the ledger
@@ -105,7 +105,7 @@ impl Family {
         self.runtime.drive_child_ends();
         let seen = self.runtime.delivery_child_ends();
         let gone = self.runtime.delivery_registrations_gone();
-        let recorded = crate::coordination::turn_end::record(&mut self.ledger, &seen, NOW);
+        let recorded = crate::coordination::turn_end::record(&mut self.ledger, &seen);
         let ended = crate::coordination::end_gone(&mut self.ledger, &gone, NOW);
         if !recorded.is_empty() || !ended.is_empty() {
             self.install();
@@ -479,4 +479,103 @@ fn an_end_a_full_set_of_cells_refused_is_posted_once_a_cell_is_taken_back() {
     family.runtime.drive_child_ends();
     assert!(family.stands(), "posted once a cell went");
     assert_eq!(family.told().len(), 1);
+}
+
+/// Review round 2: the pass reads the rows the core applies, not the last
+/// snapshot a window took, so an end is seen with no window open.
+#[test]
+fn an_end_is_seen_while_no_window_takes_the_rows() {
+    let mut family = Family::new();
+    family.child_row(None, 20, |_| {});
+    family.runtime.snapshot_delta_payload(0);
+    family.runtime.drive_child_ends();
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
+    assert_eq!(family.told().len(), 1, "no snapshot taken since");
+}
+
+/// Review round 2 (S5): an end waits while anything below the child in the
+/// lineage works or asks, a grandchild's child included, or sits on a
+/// machine out of reach, so nothing says it rests.
+#[test]
+fn an_end_waits_while_work_below_it_goes_on_anywhere_in_the_lineage() {
+    let mut family = Family::new();
+    let grand = pane_on(NODE, GRAND, "grand-session");
+    let deeper = pane_on(NODE, "w1:p4", "deeper-session");
+    let (child, child_id) = (family.child.clone(), family.child_id.clone());
+    let at = |pane, session| Child {
+        machine: NODE,
+        pane,
+        session,
+    };
+    spawn(
+        &mut family.ledger,
+        &child,
+        &child_id,
+        true,
+        None,
+        "sub",
+        at(GRAND, "grand-session"),
+    )
+    .unwrap();
+    let grand_id = family
+        .ledger
+        .agents
+        .iter()
+        .find(|record| record.actor.same_identity(&grand))
+        .unwrap()
+        .id
+        .clone();
+    spawn(
+        &mut family.ledger,
+        &grand,
+        &grand_id,
+        true,
+        None,
+        "deeper",
+        at("w1:p4", "deeper-session"),
+    )
+    .unwrap();
+    family.install();
+    let rows = |deeper_end| {
+        vec![
+            row(GRAND, &grand, Some(TurnEnd::Done), 15),
+            row("w1:p4", &deeper, deeper_end, 16),
+        ]
+    };
+    family.runtime.snapshot.navigator.agents = rows(None);
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
+    assert!(!family.stands(), "its grandchild's child still works");
+    family.runtime.snapshot.navigator.agents = rows(Some(TurnEnd::Done));
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
+    assert!(family.stands(), "everything below rests");
+
+    // A child on a machine out of reach shows no row: nothing says it rests.
+    let mut family = Family::new();
+    let away = pane_on("device-away", "w2:p1", "away-session");
+    let at = Child {
+        machine: "device-away",
+        pane: "w2:p1",
+        session: "away-session",
+    };
+    let (child, child_id) = (family.child.clone(), family.child_id.clone());
+    spawn(
+        &mut family.ledger,
+        &child,
+        &child_id,
+        true,
+        None,
+        "away",
+        at,
+    )
+    .unwrap();
+    assert!(
+        family
+            .ledger
+            .agents
+            .iter()
+            .any(|record| record.actor.same_identity(&away))
+    );
+    family.install();
+    family.child_row(Some(TurnEnd::Done), 20, |_| {});
+    assert!(!family.stands(), "work out of reach may still go on");
 }

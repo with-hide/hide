@@ -49,6 +49,7 @@ fn ledger_with_sender(sender: &Actor) -> Ledger {
         forked: false,
         successor: None,
         end: None,
+        said_at: None,
     });
     ledger.next_id = 10;
     ledger

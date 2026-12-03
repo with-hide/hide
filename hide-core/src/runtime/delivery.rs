@@ -4535,6 +4535,7 @@ pub(crate) mod tests {
                 forked: false,
                 successor: None,
                 end: None,
+                said_at: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         }
@@ -4612,6 +4613,7 @@ pub(crate) mod tests {
                     forked: false,
                     successor: None,
                     end: None,
+                    said_at: None,
                 });
             }
             ledger.next_id = 3;
@@ -4721,6 +4723,7 @@ pub(crate) mod tests {
                     forked: false,
                     successor: None,
                     end: None,
+                    said_at: None,
                 });
             }
             ledger.next_id = 3;
@@ -4809,6 +4812,7 @@ pub(crate) mod tests {
                 forked: false,
                 successor: None,
                 end: None,
+                said_at: None,
             });
             ledger.next_id = 2;
             let reserve = Mutation::Reserve {
@@ -4966,6 +4970,7 @@ pub(crate) mod tests {
                 forked: false,
                 successor: None,
                 end: None,
+                said_at: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         };
@@ -6134,6 +6139,7 @@ pub(crate) mod tests {
                 forked: false,
                 successor: None,
                 end: None,
+                said_at: None,
             });
         }
         ledger.next_id = 3;

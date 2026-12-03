@@ -665,6 +665,7 @@ fn a_successor_workers_block_is_its_conductors_child_cell() {
             forked: false,
             successor: None,
             end: None,
+            said_at: None,
         }
     };
     let conductor = actor("w1:p1", "s-1");

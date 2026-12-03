@@ -297,9 +297,9 @@ impl Runtime {
             .retain(|(_, about), _| about != subject);
     }
 
-    /// Whether a new cell has room (`POSTED_LIMIT`) without dropping one.
-    pub(in crate::runtime) fn status_room(&self) -> bool {
-        self.status_cells.posted.len() < POSTED_LIMIT
+    /// How many new cells have room (`POSTED_LIMIT`) without dropping one.
+    pub(in crate::runtime) fn status_room(&self) -> usize {
+        POSTED_LIMIT.saturating_sub(self.status_cells.posted.len())
     }
 
     /// Takes back the standing cell about `subject`, leaving news a later

@@ -1926,9 +1926,8 @@ impl Upkeep {
         ledger.end_overdue_answer_waits(now);
         let moved = crate::coordination::rebind(ledger, &self.rebinds);
         let succeeded = crate::coordination::succeed(ledger, &self.successions, now, holds);
-        // Judged before the gone end, while the letters of the turn are
-        // still the ledger's.
-        let judged = crate::coordination::turn_end::record(ledger, &self.ends, now);
+        // Recorded before the gone end, which may end the registration.
+        let judged = crate::coordination::turn_end::record(ledger, &self.ends);
         let ended = crate::coordination::end_gone(ledger, &self.gone, now);
         let mut closed = false;
         for agent in &self.closed {
@@ -3833,6 +3832,7 @@ mod tests {
             forked: false,
             successor: None,
             end: None,
+            said_at: None,
         };
         let mut ledger = Ledger {
             agents: vec![

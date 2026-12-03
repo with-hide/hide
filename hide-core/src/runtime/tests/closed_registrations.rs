@@ -511,8 +511,7 @@ fn closing_a_working_childs_pane_tells_its_parent_it_exited() {
         .unwrap()
         .actor
         .clone();
-    // Its turn began a minute ago: the store judges what it can read.
-    let turn = crate::delivery::worker::now() - 60_000;
+    let turn = 30;
     runtime.snapshot.navigator.agents = vec![super::child_ends::row(PANE, &child, None, turn)];
     close_pane(&mut runtime, PANE);
     capture_started(&mut runtime);
@@ -534,9 +533,8 @@ fn closing_a_working_childs_pane_tells_its_parent_it_exited() {
     );
 
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
-    let now = crate::delivery::worker::now();
     assert_eq!(
-        crate::coordination::turn_end::record(&mut ledger, &seen, now).len(),
+        crate::coordination::turn_end::record(&mut ledger, &seen).len(),
         1
     );
     runtime.delivery_ledger = Ok(std::sync::Arc::new(ledger));

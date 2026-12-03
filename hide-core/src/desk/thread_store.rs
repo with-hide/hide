@@ -193,16 +193,16 @@ pub(crate) struct ThreadLine {
     /// fell between their writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
-    /// Its body's record of the ends of its sessions, so whether one is
-    /// held and whether one waits unread are read without the body
-    /// ([`ThreadBody::ends`], which a body read installs over it).
+    /// The record of the ends of its sessions it was told
+    /// (`runtime::child_ends`), written in the pass that sees one.
     #[serde(default, skip_serializing_if = "ThreadEnds::is_empty")]
     pub ends: ThreadEnds,
 }
 
-/// The ends a thread's unread record keeps at most: past it, the oldest
-/// goes, its line still in the conversation (engineering #15). It fills only
-/// while the thread's agent is in a turn, since a waiting end wakes it.
+/// The ends a thread's record keeps unread, and keeps to draw, at most: past
+/// it, one a newer end of the same session supersedes goes first, then the
+/// oldest, logged (engineering #15). It fills only while the thread's agent
+/// cannot take a turn, since a waiting end wakes it.
 pub(crate) const UNREAD_ENDS: usize = 64;
 
 /// A delegated session's end its parent is told (`runtime::child_ends`).
@@ -221,10 +221,12 @@ pub(crate) struct ChildEnd {
     pub at_ms: u64,
 }
 
-/// The ends of its sessions a thread was told (`runtime::child_ends`), kept
-/// apart from its conversation, which lets its oldest items go
-/// (`desk::MAX_ITEMS`), and saved in the same file as the line each one
-/// wrote there, so a restart neither writes one twice nor loses one unread.
+/// The ends of its sessions a thread was told (`runtime::child_ends`), on
+/// its index line, which is always in memory and saved on every change: the
+/// one record, apart from its conversation, which lets its oldest items go
+/// (`desk::MAX_ITEMS`), so a restart neither writes one twice nor loses one
+/// unread, and a session's next end cannot take the place of one the thread
+/// has not stored.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadEnds {
     /// The newest turn of each session, by registration, whose end the
@@ -232,15 +234,20 @@ pub(crate) struct ThreadEnds {
     /// again. A registration the ledger no longer has is let go.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub told: BTreeMap<String, u64>,
-    /// The ends no turn of its agent read yet, oldest first, at most
-    /// [`UNREAD_ENDS`]; a turn that read them and ended done lets them go.
+    /// The ends no turn of its agent read yet, oldest first; a turn that read
+    /// them and ended done lets them go.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<ChildEnd>,
+    /// The ends its conversation does not draw yet, its body being away: a
+    /// read that brings the body in draws them, unless the conversation
+    /// holds one already (a stop between the body's write and the index's).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undrawn: Vec<ChildEnd>,
 }
 
 impl ThreadEnds {
     pub(crate) fn is_empty(&self) -> bool {
-        self.told.is_empty() && self.unread.is_empty()
+        self.told.is_empty() && self.unread.is_empty() && self.undrawn.is_empty()
     }
 
     /// Whether the end of `agent`'s turn `turn` is held already.
@@ -470,7 +477,6 @@ impl ThreadLine {
         self.last_reply = last.map(|at| items[at].id());
         self.preview = last.and_then(|at| preview(&items[at], items));
         self.queued = body.queued.len() as u32;
-        self.ends = body.ends.clone();
         self.once = body.queued.iter().filter(|message| message.once).count() as u32;
         if body.queued.is_empty() {
             self.paused = false;
@@ -629,10 +635,6 @@ pub(crate) struct ThreadBody {
     /// from the conversation ([`ThreadLine::settle_ask`]).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub settled_ask: u64,
-    /// The ends of its sessions it was told ([`ThreadEnds`]), the record
-    /// its line summarizes.
-    #[serde(default, skip_serializing_if = "ThreadEnds::is_empty")]
-    pub ends: ThreadEnds,
 }
 
 /// The move of `desk.json`'s one conversation (D-17): what it held when it
@@ -900,7 +902,6 @@ impl ThreadBody {
             conversation: Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
-            ends: line.ends.clone(),
         };
         line.settle_ask(&mut body);
         body
@@ -1157,7 +1158,6 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         conversation: stored.conversation.clone(),
         queued: stored.queued.clone(),
         settled_ask: 0,
-        ends: Default::default(),
     };
     let mut line = ThreadLine {
         number,
