@@ -5476,7 +5476,10 @@ mod tests {
                 .iter()
                 .find(|record| record["kind"] == "deliver_now.released")
                 .expect("the press stands for the held notice");
-            assert_eq!((&released["letters"], &released["notices"]), (&json!(0), &json!(1)));
+            assert_eq!(
+                (&released["letters"], &released["notices"]),
+                (&json!(0), &json!(1))
+            );
             assert_eq!(marks(), (None, None, None));
             let at = now();
             for pass in [at, at + RETRY_FIRST_MS] {

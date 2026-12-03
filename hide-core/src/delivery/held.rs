@@ -370,7 +370,10 @@ mod tests {
             only_notice.notice_held("agent-1", "node:mission-1:bots"),
             Some((HeldFor::Draft, held_since))
         );
-        assert_eq!(only_notice.notice_held("agent-1", "node:mission-1:other"), None);
+        assert_eq!(
+            only_notice.notice_held("agent-1", "node:mission-1:other"),
+            None
+        );
         assert_eq!(working.notice_held("agent-1", "node:mission-1:bots"), None);
     }
 }

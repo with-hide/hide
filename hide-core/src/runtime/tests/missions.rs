@@ -12143,14 +12143,20 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     );
 
     let unreachable = conductor_letter(&mut runtime, 3 * MINUTE);
-    runtime.delivery_holds.letters.insert(unreachable, Hold::Absent);
+    runtime
+        .delivery_holds
+        .letters
+        .insert(unreachable, Hold::Absent);
     assert_eq!(
         held(&runtime),
         Some((1, HeldFor::Draft)),
         "a pane Hide cannot reach is Hide's to settle"
     );
     let gone = conductor_letter(&mut runtime, 3 * MINUTE);
-    runtime.delivery_holds.letters.insert(gone.clone(), Hold::Blocked);
+    runtime
+        .delivery_holds
+        .letters
+        .insert(gone.clone(), Hold::Blocked);
     let shown = runtime
         .mission_view_of("mission-1")
         .unwrap()
@@ -19572,8 +19578,7 @@ fn a_conductors_held_notice_is_counted_and_never_read_as_told() {
         Some(now - 25 * MINUTE),
     );
     let notice = |runtime: &mut Runtime| {
-        let (shown, _) =
-            command(runtime, "sender", json!({"op": "show", "node": "fix"})).unwrap();
+        let (shown, _) = command(runtime, "sender", json!({"op": "show", "node": "fix"})).unwrap();
         shown["node"]["conductor_notice"].clone()
     };
     let view = |runtime: &Runtime| {
@@ -19590,7 +19595,11 @@ fn a_conductors_held_notice_is_counted_and_never_read_as_told() {
     let ring = runtime
         .status_rings_due()
         .into_iter()
-        .find(|ring| ring.subjects.iter().any(|subject| subject == "node:mission-1:fix"))
+        .find(|ring| {
+            ring.subjects
+                .iter()
+                .any(|subject| subject == "node:mission-1:fix")
+        })
         .expect("the Conductor is due a ring about the node");
     let since = now - 22 * MINUTE;
     let hold = |hold| NoticeHold {
