@@ -33,8 +33,11 @@ const SIZE = {
   bar: "size-(--size-icon-lg) rounded-sm",
 } as const;
 
-/** The agent's logo a `message` or `bar` face wears at its lower-right corner. */
-const AGENT_BADGE: Partial<Record<BotFaceSize, string>> = { message: "size-(--size-icon-sm)", bar: "size-(--size-hide-badge)" };
+/**
+ * The agent's logo a `message` or `bar` face wears at its lower-right corner, a small corner mark (operator
+ * 2026-12-04); `!` because `AgentMark` joins its own height and width after a caller's class rather than merging them.
+ */
+const AGENT_BADGE: Partial<Record<BotFaceSize, string>> = { message: "size-(--size-bot-face-badge-message)!", bar: "size-(--size-bot-face-badge-bar)!" };
 
 export type BotFaceSize = keyof typeof SIZE;
 
