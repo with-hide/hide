@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GatheredList } from "./Gathered";
 import { watchHost } from "./presence";
-import type { PhoneMission } from "./protocol";
+import type { PhoneBot, PhoneBotAsk, PhoneMission } from "./protocol";
 import { patch, usePhone } from "./store";
 
 /** The sockets the watcher opened, in order; each is a stand-in the test speaks for. */
@@ -79,4 +79,32 @@ it("gathers another computer's missions that are their own 내 차례 item from 
   // Resolved there, it leaves here.
   await send({ type: "missions", failed: false, items: [merge, mission("m-run")], asks: [] });
   expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
+});
+
+// PRD Hide Bot 2 B37: a Hide Bot thread's question is one line of 내 차례 wherever it waits. In 모두, this computer's and another
+// computer's stand with their computer's mark and are counted, and another computer's opens that computer at its card.
+it("gathers this computer's and another computer's Hide Bot questions, and opens another computer's at its card there", async () => {
+  const deploy: PhoneBot = { id: "deploy", name: "배포 점검", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: true, counts: { asking: 1, active: 0 }, more: false };
+  const ask = (id: string, thread: number): PhoneBotAsk => ({ id, thread, bot: "deploy", title: "1.3.1 서명 확인해 줘", since_unix_ms: 1_000, ask: { kind: "bot", line: "서명 키를 새로 만들까요?" } });
+  await act(async () => root.render(<GatheredList hosts={[MAC, MINI]} activeRoom={MAC.room} dim={false} watch={watchHost} />));
+  const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
+  await send({ type: "hello" });
+  await send({ type: "bots", bots: [deploy], rows: [], asks: [ask("desk:12:40", 12)] });
+  await send({ type: "agents", groups: [], devices: [] });
+  const needs = () => container.querySelector('[data-phone-group="needs_you"]');
+  expect(needs()!.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
+  const there = container.querySelector<HTMLElement>('[data-phone-gathered-bot-asks] [data-phone-bot-ask="desk:12:40"]')!;
+  expect(there.textContent).toContain("서명 키를 새로 만들까요?");
+  expect(there.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("맥미니");
+  await act(async () => there.querySelector<HTMLElement>("button")!.click());
+  expect(assign).toHaveBeenCalledWith(`/?${new URLSearchParams({ host: MINI.room, open: "hide:bot|desk:12:40" })}`);
+  // This computer's own question stands beside it with this computer's mark.
+  await act(async () => patch({ bots: { bots: [deploy], rows: [], asks: [ask("desk:3:7", 3)] } }));
+  expect(needs()!.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
+  const here = [...container.querySelectorAll<HTMLElement>('[data-phone-bot-ask="desk:3:7"]')];
+  expect(here).toHaveLength(1);
+  expect(here[0]!.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("MacBook");
+  // Answered there, it leaves here.
+  await send({ type: "bots", bots: [deploy], rows: [], asks: [] });
+  expect(container.querySelector('[data-phone-bot-ask="desk:12:40"]')).toBeNull();
 });

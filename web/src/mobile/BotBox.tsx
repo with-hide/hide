@@ -28,6 +28,10 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
     case "in_flight":
     case "uncertain":
       return t("mobile.bots.refusal.inFlight");
+    case "unanswered_full":
+      return t("mobile.bots.refusal.unansweredFull");
+    case "busy":
+      return t("mobile.bots.refusal.busy");
     case "gone":
     case "thread_not_found":
     case "desk_bot_unknown":

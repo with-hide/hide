@@ -45,7 +45,7 @@ export const MessageItem = memo(function MessageItem({ message, timed, files }: 
         {files ? <SentFiles files={files} /> : null}
         {/* The operator's words stand right, in a rounded bubble, as Doop 02 draws them; a message of files alone draws none. */}
         {message.text.trim().length > 0 || !files?.length ? (
-          <p className="max-w-5/6 whitespace-pre-wrap break-keep rounded-xl bg-secondary px-lg py-sm text-body leading-normal text-foreground wrap-anywhere">{message.text}</p>
+          <p className={OPERATOR_BUBBLE}>{message.text}</p>
         ) : null}
         {time}
       </li>
@@ -53,6 +53,9 @@ export const MessageItem = memo(function MessageItem({ message, timed, files }: 
   }
   return <AgentMessage message={message} time={time} />;
 });
+
+/** The operator's words on the phone, standing right in a rounded bubble (Doop 02): an agent's conversation and a bot's thread. */
+export const OPERATOR_BUBBLE = "max-w-5/6 whitespace-pre-wrap break-keep rounded-xl bg-secondary px-lg py-sm text-body leading-normal text-foreground wrap-anywhere";
 
 function AgentMessage({ message, time }: { message: ConversationMessage; time: React.ReactNode }) {
   const { t } = useInterfaceTranslation();

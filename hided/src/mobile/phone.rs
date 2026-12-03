@@ -121,10 +121,20 @@ async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool 
     }
 }
 
+/// Whether a notice registration says the phone's app opens a notice of a
+/// line that is no agent's (`opens: ["own"]`); an older app's says nothing.
+fn opens_own(message: &Value) -> bool {
+    message
+        .get("opens")
+        .and_then(Value::as_array)
+        .is_some_and(|opens| opens.iter().any(|one| one == "own"))
+}
+
 /// The failure a phone already reads for the request a frame past the limit
 /// answers, or none when that kind has none to give: `rows` (an open or a
 /// `more`) reads `unavailable`, `look_changes` (a `look_open`) reads the
-/// View as `too_large`. Every other frame is bounded where it is built, or
+/// View as `too_large`, and a `bot_thread_result` is refused `too_large`
+/// under its request id, which the phone reads as a failed read or send. Every other frame is bounded where it is built, or
 /// its kind has no failure the phone knows, and is only logged.
 fn over_limit_answer(frame: &Value) -> Option<Value> {
     match frame.get("type").and_then(Value::as_str)? {
@@ -135,6 +145,10 @@ fn over_limit_answer(frame: &Value) -> Option<Value> {
         "look_changes" => Some(json!({
             "type": "look_result", "request_id": frame.get("request_id"),
             "view_id": frame.get("view_id"), "state": "too_large",
+        })),
+        "bot_thread_result" => Some(json!({
+            "type": "bot_thread_result", "request_id": frame.get("request_id"),
+            "ok": false, "code": "too_large",
         })),
         _ => None,
     }
@@ -390,6 +404,12 @@ struct Open {
     /// reason as a start: the write may already be on its way and its request
     /// id must be settled. The pane call's own limits bound it.
     input: Option<tokio::task::JoinHandle<()>>,
+    /// Hide Bot calls the core has not answered, at most
+    /// [`super::bots::CALLS_MAX`]; past it the next is answered `busy`. Not
+    /// aborted when the connection ends, for the same reason as `input`: a
+    /// send's request id is settled by its own call, which ends with the
+    /// core's answer.
+    bot_calls: Vec<tokio::task::JoinHandle<()>>,
     /// The one-time list of the Views of a pane the agent list does not hold.
     /// The next one replaces it, and it ends with the connection.
     unlisted: Option<Unlisted>,
@@ -1482,7 +1502,7 @@ async fn handle(
                     .core
                     .note_operator_active(hide_core::product_analytics::ActiveSurface::Phone);
             }
-            super::bots::bot_thread(mobile, phone_id, message, frames)
+            super::bots::bot_thread(mobile, phone_id, message, frames, &mut open.bot_calls)
         }
         "bot_seen" => {
             match super::bots::seen_event(message, &mobile.bots()) {
@@ -1578,6 +1598,9 @@ async fn handle(
                 auth: field("/keys/auth"),
             };
             let stored = mobile.set_subscription(phone_id, push);
+            if stored {
+                mobile.set_opens_own(phone_id, opens_own(message));
+            }
             Some(push_state(stored))
         }
         // The iOS app's notifications: Apple's device token and the key this
@@ -1603,6 +1626,9 @@ async fn handle(
                     },
                 )
             });
+            if stored {
+                mobile.set_opens_own(phone_id, opens_own(message));
+            }
             Some(push_state(stored))
         }
         // The Android app's notifications: Google's registration token and the
@@ -1624,6 +1650,9 @@ async fn handle(
                     auth,
                 },
             );
+            if stored {
+                mobile.set_opens_own(phone_id, opens_own(message));
+            }
             Some(push_state(stored))
         }
         "push_permission" => {

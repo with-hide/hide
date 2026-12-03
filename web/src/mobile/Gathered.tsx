@@ -13,14 +13,15 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
 import { AskLine, AutomationAskRows, PhoneLookLine } from "./AutomationsScreen";
+import { BotAskRow, BotAskRows } from "./BotsScreen";
 import { MissionAskRows, OtherMissionAskRow } from "./MissionsScreen";
-import { gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
+import { gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredBotAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
 import { openAddress } from "./connection";
 import { automationLink, dropHostPush, hostLink, hostStore, missionLink, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
-import { GROUP_TITLE, type GroupId, type PhoneMission } from "./protocol";
+import { botAskTag, GROUP_TITLE, type GroupId, type PhoneMission } from "./protocol";
 import { setListScope, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
@@ -127,6 +128,9 @@ type OtherLook = { host: GatheredHost; look: GatheredLook };
 /** Another computer's mission that is its own 내 차례 item, in the gathered view's 내 차례 with that computer's mark. */
 type OtherMission = { host: GatheredHost; mission: PhoneMission };
 
+/** Another computer's Hide Bot question, in the gathered view's 내 차례 with that computer's mark (PRD Hide Bot 2 B37). */
+type OtherBotAsk = { host: GatheredHost } & GatheredBotAsk;
+
 /**
  * 모두: every group of this computer and of every other one whose list arrived, each row with its computer's mark, then one
  * line for each computer still connecting, out of reach or speaking another phone protocol (B62), this one included, so a page
@@ -135,7 +139,7 @@ type OtherMission = { host: GatheredHost; mission: PhoneMission };
 export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; watch?: Watch }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
-  const asksHere = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length);
+  const asksHere = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
   const omittedHere = usePhone((s) => s.agentsOmitted);
   const unreachable = usePhone((s) => s.unreachable);
   const presence = usePresences(hosts, activeRoom, watch);
@@ -149,7 +153,8 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
   const otherAsks: OtherAsk[] = listed.flatMap((host) => (presence[host.room]?.asks ?? []).map((ask) => ({ host, ask })));
   const otherLooks: OtherLook[] = listed.flatMap((host) => (presence[host.room]?.looks ?? []).map((look) => ({ host, look })));
   const otherMissions: OtherMission[] = listed.flatMap((host) => (presence[host.room]?.missions ?? []).map((mission) => ({ host, mission })));
-  const asks = asksHere + otherAsks.length + otherLooks.length + otherMissions.length;
+  const otherBots: OtherBotAsk[] = listed.flatMap((host) => (presence[host.room]?.botAsks ?? []).map((ask) => ({ host, ...ask })));
+  const asks = asksHere + otherAsks.length + otherLooks.length + otherMissions.length + otherBots.length;
   const ownLine = here ? hereLine(groups !== null, unreachable) : null;
   const lines = [
     ...(here && ownLine ? [{ host: here, line: ownLine }] : []),
@@ -166,7 +171,7 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
     }),
   ];
   const needs = gathered.find((group) => group.group === "needs_you");
-  const askRows = <AskRows here={here} others={otherAsks} looks={otherLooks} missions={otherMissions} />;
+  const askRows = <AskRows here={here} others={otherAsks} looks={otherLooks} missions={otherMissions} bots={otherBots} />;
   return (
     <div data-phone-gathered-list="">
       {asks > 0 && !needs ? (
@@ -195,9 +200,17 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
  * The automations that stopped for a person and the missions that are their own item, on every computer: this one's with their
  * [다시 켜기] and opening here, another's opening on that computer.
  */
-function AskRows({ here, others, looks, missions }: { here: GatheredHost | undefined; others: readonly OtherAsk[]; looks: readonly OtherLook[]; missions: readonly OtherMission[] }) {
+function AskRows({ here, others, looks, missions, bots }: { here: GatheredHost | undefined; others: readonly OtherAsk[]; looks: readonly OtherLook[]; missions: readonly OtherMission[]; bots: readonly OtherBotAsk[] }) {
   return (
     <>
+      <BotAskRows computer={here?.name} />
+      {bots.length > 0 ? (
+        <ul data-phone-gathered-bot-asks={bots.length}>
+          {bots.map(({ host, ask, bot }) => (
+            <BotAskRow key={`${host.room}|${ask.id}`} ask={ask} bot={bot} computer={host.name} onOpen={() => openAddress(hostLink(host, botAskTag(ask.id)))} />
+          ))}
+        </ul>
+      ) : null}
       <AutomationAskRows computer={here?.name} />
       <MissionAskRows computer={here?.name} />
       {others.length > 0 ? (

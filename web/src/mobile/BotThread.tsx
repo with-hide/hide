@@ -7,7 +7,7 @@
 // page. Read with `bot_thread` when it opens and again when its row moves;
 // opening it reads its replies here and on the desktop.
 
-import { CornerDownRightIcon, MailIcon, MessageCircleQuestionIcon, PlusIcon } from "lucide-react";
+import { CornerDownRightIcon, MailIcon, PlusIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -20,10 +20,16 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { BOT_ASK_FRAME, BotAskFold } from "../components/desk/bot-ask-card";
+import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
+import { chipWords, missionStalled, missionToneOf } from "../missions";
 import { BotBoxComposer, botRefusalText } from "./BotBox";
+import { missionEntries } from "./missionModel";
+import { PhoneChip } from "./parts";
 import { BotFace } from "./BotFace";
 import { boxKey, openThreadPage, pageItems, readThread, sendBot, seeThread } from "./botThreads";
 import { renderMarkdown, type InlinePart } from "./markdown";
+import { OPERATOR_BUBBLE } from "./messages";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage, PhoneThreadRow } from "./protocol";
@@ -103,9 +109,12 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         ) : page.state === "gone" ? (
           <p className="py-lg text-body text-muted-foreground" data-phone-bot-page="gone">{t("desk.panel.gone")}</p>
         ) : page.state === "failed" || !page.page ? (
-          <p className="py-lg text-body text-muted-foreground" data-phone-bot-page="failed">{t("desk.panel.readFailed")}</p>
+          <ReadFailed text={t("desk.panel.readFailed")} tag="failed" thread={thread} />
         ) : (
-          <ThreadBody bot={bot} page={page.page} items={items} olderMore={page.olderMore ?? page.page.more} olderReading={page.olderReading} thread={thread} />
+          <>
+            {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
+            <ThreadBody bot={bot} page={page.page} items={items} olderMore={page.olderMore ?? page.page.more} olderReading={page.olderReading} olderFailed={page.olderFailed} thread={thread} />
+          </>
         )}
       </div>
       <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} />
@@ -113,24 +122,45 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   );
 }
 
-function ThreadBody({ bot, page, items, olderMore, olderReading, thread }: { bot: PhoneBot; page: PhoneThreadPage; items: PhoneItem[]; olderMore: boolean; olderReading: boolean; thread: number }) {
+/**
+ * A read of the open thread that failed, with a press to read it again: in place of the page when none was shown, else above
+ * the page it left as it was.
+ */
+function ReadFailed({ text, tag, thread }: { text: string; tag: "failed" | "stale"; thread: number }) {
+  const { t } = useInterfaceTranslation();
+  const connected = usePhone((s) => s.connected);
+  return (
+    <div className={cn("flex items-center justify-between gap-md", tag === "failed" ? "py-lg" : "pb-md")} data-phone-bot-page-failed={tag}>
+      <p className="min-w-0 text-body text-warning">{text}</p>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) shrink-0 rounded-full" disabled={!connected} data-phone-bot-read-again="true" onClick={() => readThread(thread)}>
+        {t("mobile.bots.readAgain")}
+      </Button>
+    </div>
+  );
+}
+
+function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, thread }: { bot: PhoneBot; page: PhoneThreadPage; items: PhoneItem[]; olderMore: boolean; olderReading: boolean; olderFailed: boolean; thread: number }) {
   const { t } = useInterfaceTranslation();
   const connected = usePhone((s) => s.connected);
   return (
     <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
       <Mine text={page.head.text} files={page.head.files} at={page.head.at_unix_ms} />
       {olderMore && items.length > 0 ? (
-        <Button variant="outline" size="sm" className="min-h-(--size-touch-target) self-center rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
-          {t("desk.panel.earlier")}
-        </Button>
+        <div className="flex flex-col items-center gap-xs">
+          <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
+            {t("desk.panel.earlier")}
+          </Button>
+          {olderFailed ? <p className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</p> : null}
+        </div>
       ) : null}
       {items.map((item) => <Item key={item.id} item={item} bot={bot} thread={thread} />)}
       {page.queued.map((queued) => (
         <div key={`queued-${queued.id}`} className="flex flex-col items-end gap-xxs opacity-(--opacity-secondary)" data-phone-bot-queued={queued.id}>
-          <p className="max-w-[85%] whitespace-pre-wrap break-keep rounded-xl bg-secondary px-lg py-md text-title text-foreground wrap-anywhere">{queued.text}</p>
+          <p className={OPERATOR_BUBBLE}>{queued.text}</p>
           <span className="text-caption text-muted-foreground">{t("desk.panel.queuedBubble")}</span>
         </div>
       ))}
+      {page.queued_cut ? <p className="self-end text-caption text-muted-foreground" data-phone-bot-queued-cut={page.queued_cut}>{t("mobile.bots.queuedCut", { count: page.queued_cut })}</p> : null}
     </div>
   );
 }
@@ -140,8 +170,8 @@ function Mine({ text, files, at }: { text: string; files: string[]; at: number }
   const { i18n } = useInterfaceTranslation();
   return (
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
-      <p className="max-w-[85%] whitespace-pre-wrap break-keep rounded-xl bg-secondary px-lg py-md text-title text-foreground wrap-anywhere">{text}</p>
-      {files.length > 0 ? <p className="max-w-[85%] truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
+      <p className={OPERATOR_BUBBLE}>{text}</p>
+      {files.length > 0 ? <p className="max-w-5/6 truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
       <span className="text-caption text-muted-foreground">{clock(i18n.language, at)}</span>
     </div>
   );
@@ -162,14 +192,21 @@ function SessionName({ name, agent = null, mark = null }: { name: string; agent?
   );
 }
 
-/** A mission a reply names (B49): pressed, the phone's page of it, when this phone holds it; else its title. */
+/**
+ * A mission a reply names (B49): the phone's mission chip with its title, as the desktop's reply draws it, which opens the
+ * phone's page of it while this phone holds it; else its title alone.
+ */
 function MissionName({ id, title }: { id: string; title: string }) {
   const { t } = useInterfaceTranslation();
-  const held = usePhone((s) => s.missions?.some((mission) => mission.id === id) === true);
-  if (!held) return <span className="font-medium" data-phone-bot-mission={id}>{title}</span>;
+  const mission = usePhone((s) => s.missions?.find((one) => one.id === id) ?? null);
+  if (!mission) return <span className="font-medium" data-phone-bot-mission={id}>{title}</span>;
+  const turn = (missionEntries([mission])[0]?.turn.length ?? 0) > 0;
   return (
-    <Button variant="text-link" size="inline" className="min-h-(--size-touch-target) align-baseline text-[length:inherit]" aria-label={t("mobile.bots.mission", { title })} data-phone-bot-mission={id} onClick={() => openMission(id)}>
-      {title}
+    <Button variant="ghost" className="-my-sm inline-flex h-auto min-h-(--size-touch-target) max-w-full px-none py-none align-middle font-normal hover:bg-transparent" aria-label={t("mobile.bots.mission", { title })} data-phone-bot-mission={id} onClick={() => openMission(id)}>
+      <PhoneChip className={TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))]}>
+        <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
+        <span className="min-w-0 truncate text-foreground">{title}</span>
+      </PhoneChip>
     </Button>
   );
 }
@@ -264,17 +301,8 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
   const busy = usePhone((s) => s.botSending !== null);
   const refusal = usePhone((s) => (s.botRefusal?.box === choiceBox ? s.botRefusal.code : null));
   const ownWords = usePhone((s) => s.botDrafts[choiceBox] ?? "");
-  if (item.answer || item.replaced) {
-    return (
-      <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-card={item.answer ? "answered" : "replaced"}>
-        <MessageCircleQuestionIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-        <span className="shrink-0">{t(item.answer ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
-        <span aria-hidden="true">·</span>
-        {/* The desktop's fold: the question, since the answer is the post right after it. */}
-        <span className="min-w-0 truncate">{item.question}</span>
-      </p>
-    );
-  }
+  // The desktop's fold: the question, since the answer is the post right after it.
+  if (item.answer || item.replaced) return <BotAskFold answered={Boolean(item.answer)} question={item.question} size="touch" data-phone-bot-card={item.answer ? "answered" : "replaced"} />;
   const answer = (text: string, way: "choice" | "direct") => {
     const words = text.trim();
     if (!words) return;
@@ -284,7 +312,7 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
   };
   const disabled = !connected || busy;
   return (
-    <section className="flex min-w-0 flex-col gap-sm rounded-xl border border-warning/50 bg-card px-lg py-md" aria-label={t("desk.botAsk.title")} data-phone-bot-card="waiting" data-phone-bot-card-id={item.id}>
+    <section className={cn(BOT_ASK_FRAME, "gap-sm rounded-xl bg-card px-lg py-md")} aria-label={t("desk.botAsk.title")} data-phone-bot-card="waiting" data-phone-bot-card-id={item.id}>
       <p className="flex min-w-0 flex-wrap items-baseline gap-x-sm text-body">
         <span className="font-semibold text-warning">{t("desk.botAsk.kind")}</span>
         <span className="min-w-0 text-muted-foreground">{t("mobile.bots.whoAsks", { name: item.session ?? bot.name })}</span>

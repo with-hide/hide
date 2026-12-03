@@ -9,7 +9,7 @@
 
 import type { BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES } from "./protocol";
-import { patch, usePhone, type BotPage } from "./store";
+import { patch, usePhone, type BotPage, type BotRoomOlder } from "./store";
 
 type Send = (message: PhoneMessage) => boolean;
 
@@ -39,13 +39,30 @@ export function boxKey(box: BotBox): string {
 type Waiting =
   | { kind: "read"; thread: number; before: number | null }
   | { kind: "list"; bot: string }
-  | { kind: "send"; box: string; text: string };
+  | { kind: "send"; box: string; text: string; unanswered: string };
 
 /** The calls sent that hided has not answered, by request id; a lost connection answers none of them. */
 const waiting = new Map<string, Waiting>();
 
-/** The last send that got no answer, so a press again on the same words goes under the same id and intent. */
-let unanswered: { box: string; text: string; requestId: string; intent: string | null } | null = null;
+/** A send no answer settled: a press again on the same words in its box goes under the same id and intent. */
+type Unanswered = { text: string; requestId: string; intent: string | null };
+
+/**
+ * How many boxes keep an unanswered send. None is forgotten while unanswered, since the core may have taken it: at the cap a
+ * press again of one of them still goes, and a new send waits, refused `unanswered_full`, until one of them is answered.
+ */
+export const UNANSWERED_MAX = 16;
+
+/**
+ * The sends that got no answer, by computer and box, so a send from another box in between does not change this box's id and
+ * intent: the core may have taken the first one before the link dropped, and the same id and intent make it take it once.
+ */
+const unanswered = new Map<string, Unanswered>();
+
+function unansweredKey(box: string): string {
+  return `${usePhone.getState().room ?? ""}|${box}`;
+}
+
 
 function call(id: string, message: BotThreadCall, what: Waiting): boolean {
   if (!sendMessage({ type: "bot_thread", request_id: id, call: message })) return false;
@@ -59,7 +76,7 @@ export function readThread(thread: number, before: number | null = null): boolea
     if (pending.kind === "read" && pending.thread === thread && pending.before === before) return true;
   }
   const page = usePhone.getState().botPage;
-  if (before !== null && page?.thread === thread) patch({ botPage: { ...page, olderReading: true } });
+  if (before !== null && page?.thread === thread) patch({ botPage: { ...page, olderReading: true, olderFailed: false } });
   return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before });
 }
 
@@ -69,17 +86,23 @@ export function readThread(thread: number, before: number | null = null): boolea
  */
 export function openThreadPage(thread: number, rev: number | null): void {
   const page = usePhone.getState().botPage;
-  if (page?.thread !== thread) patch({ botPage: { thread, page: null, state: "reading", older: [], olderMore: null, olderReading: false } });
-  else if (page.page && page.state === "ok" && (rev === null || page.page.row.rev === rev)) return;
+  if (page?.thread !== thread) patch({ botPage: { thread, page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } });
+  else if (page.page && page.state === "ok" && !page.stale && (rev === null || page.page.row.rev === rev)) return;
   readThread(thread);
 }
 
-/** Reads a bot's threads older than its oldest shown, from `before` back (B36). */
-export function readOlderRows(bot: string, before: number): boolean {
+/** A `list` from the bot's newest thread back: no thread number reaches it. */
+const NEWEST = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Reads a bot's threads page by page (B36): the first read from its newest, each next one below the oldest the last answer
+ * carried. The frame's rows are not the cursor: it may keep an old live thread and leave out newer ended ones.
+ */
+export function readOlderRows(bot: string): boolean {
   if ([...waiting.values()].some((pending) => pending.kind === "list" && pending.bot === bot)) return true;
   const older = usePhone.getState().botRoomOlder;
-  const kept = older?.bot === bot ? older : { bot, rows: [], more: true, reading: false, failed: false };
-  const sent = call(requestId(), { list: { bot, before } }, { kind: "list", bot });
+  const kept: BotRoomOlder = older?.bot === bot ? older : { bot, rows: [], more: true, cursor: null, reading: false, failed: false };
+  const sent = call(requestId(), { list: { bot, before: kept.cursor ?? NEWEST } }, { kind: "list", bot });
   patch({ botRoomOlder: { ...kept, reading: sent, failed: !sent } });
   return sent;
 }
@@ -110,11 +133,18 @@ export function sendBot(box: BotBox, text: string): boolean {
   const state = usePhone.getState();
   const key = boxKey(box);
   if (state.botSending || !text.trim()) return false;
-  const again = unanswered?.box === key && unanswered.text === text ? unanswered : null;
+  const kept = unansweredKey(key);
+  const last = unanswered.get(kept);
+  // The box's own unanswered send is replaced by its new words; another box's never is.
+  if (!last && unanswered.size >= UNANSWERED_MAX) {
+    patch({ botRefusal: { box: key, code: "unanswered_full" } });
+    return false;
+  }
+  const again = last?.text === text ? last : null;
   const id = again?.requestId ?? requestId();
   const intent = box.kind === "post" ? (again?.intent ?? requestId()) : null;
-  unanswered = { box: key, text, requestId: id, intent };
-  const sent = call(id, sendCall(box, text, intent), { kind: "send", box: key, text });
+  unanswered.set(kept, { text, requestId: id, intent });
+  const sent = call(id, sendCall(box, text, intent), { kind: "send", box: key, text, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
 }
@@ -145,13 +175,14 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       if (!frame.ok) return patch({ botRoomOlder: { ...older, reading: false, failed: true } });
       const value = frame.value as { rows: PhoneThreadRow[]; more: boolean };
       const known = new Set(older.rows.map((row) => row.number));
-      patch({ botRoomOlder: { bot: older.bot, rows: [...value.rows.filter((row: PhoneThreadRow) => !known.has(row.number)), ...older.rows], more: value.more, reading: false, failed: false } });
+      const cursor = value.rows.reduce((oldest, row) => Math.min(oldest, row.number), older.cursor ?? NEWEST);
+      patch({ botRoomOlder: { bot: older.bot, rows: [...value.rows.filter((row: PhoneThreadRow) => !known.has(row.number)), ...older.rows], more: value.more, cursor, reading: false, failed: false } });
       return;
     }
     case "send": {
       if (state.botSending?.requestId !== frame.request_id) return;
       // Taken, or refused for a reason a new press would meet again: the next press is a new send.
-      if (frame.ok || (frame.code !== "in_flight" && frame.code !== "uncertain")) unanswered = null;
+      if (frame.ok || (frame.code !== "in_flight" && frame.code !== "uncertain")) unanswered.delete(pending.unanswered);
       const drafts = { ...state.botDrafts };
       // Words written while the send was on its way stay in the box.
       if (frame.ok && drafts[pending.box] === pending.text) delete drafts[pending.box];
@@ -162,20 +193,21 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
 }
 
 function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thread_result" }>): BotPage {
-  if (!frame.ok) return { ...page, state: frame.code === "thread_not_found" ? "gone" : page.page ? "ok" : "failed" };
+  // A page already shown stays, said to be old; with none shown the read failed.
+  if (!frame.ok) return frame.code === "thread_not_found" ? { ...page, state: "gone" } : page.page ? { ...page, state: "ok", stale: true } : { ...page, state: "failed" };
   const next = frame.value as PhoneThreadPage;
   const first = next.items[0]?.id ?? Number.POSITIVE_INFINITY;
   // The items read before this page stay, those it now carries itself left out.
   const older = page.older.filter((item) => item.id < first);
-  return { ...page, page: next, state: "ok", older, olderMore: older.length > 0 ? page.olderMore : next.more };
+  return { ...page, page: next, state: "ok", stale: false, older, olderMore: older.length > 0 ? page.olderMore : next.more };
 }
 
 function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thread_result" }>): BotPage {
-  if (!frame.ok) return { ...page, olderReading: false };
+  if (!frame.ok) return { ...page, olderReading: false, olderFailed: true };
   const value = frame.value as PhoneThreadPage;
   const known = new Set([...page.older, ...(page.page?.items ?? [])].map((item) => item.id));
   const items: PhoneItem[] = value.items.filter((item) => !known.has(item.id));
-  return { ...page, older: [...items, ...page.older], olderMore: value.more, olderReading: false };
+  return { ...page, older: [...items, ...page.older], olderMore: value.more, olderReading: false, olderFailed: false };
 }
 
 /** The socket closed: no answer comes for a call still waiting, and a send on its way is said to be unsent. */

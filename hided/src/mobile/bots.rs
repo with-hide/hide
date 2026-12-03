@@ -113,13 +113,20 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
     shown.map_err(|_| "unavailable")
 }
 
+/// The Hide Bot calls one connection has waiting on the core at once: a
+/// read, an older page and a send or two go together, and a phone that
+/// sends more is answered `busy` until one ends.
+pub(super) const CALLS_MAX: usize = 8;
+
 /// A phone's `bot_thread`: answered on the phone's own frame channel once
-/// the core has, so the socket keeps reading meanwhile.
+/// the core has, so the socket keeps reading meanwhile; `calls` is the
+/// connection's calls the core has not answered.
 pub(super) fn bot_thread(
     mobile: &Arc<Mobile>,
     phone_id: &str,
     message: &Value,
     frames: &mpsc::Sender<Value>,
+    calls: &mut Vec<tokio::task::JoinHandle<()>>,
 ) -> Option<Value> {
     let Some(request_id) = super::phone::request_id_of(message).map(str::to_owned) else {
         return Some(result("", Err("invalid_request")));
@@ -149,8 +156,12 @@ pub(super) fn bot_thread(
             return Some(result(&request_id, Err(reason)));
         }
     };
+    calls.retain(|call| !call.is_finished());
+    if calls.len() >= CALLS_MAX {
+        return Some(result(&request_id, Err("busy")));
+    }
     let (mobile, phone_id, frames) = (Arc::clone(mobile), phone_id.to_owned(), frames.clone());
-    tokio::spawn(async move {
+    calls.push(tokio::spawn(async move {
         let answer = tokio::task::spawn_blocking({
             let (mobile, request_id) = (Arc::clone(&mobile), request_id.clone());
             move || run(&mobile, &phone_id, &request_id, send, core_call)
@@ -162,7 +173,7 @@ pub(super) fn bot_thread(
             answer.and_then(|value| phone_value(&call, value).map_err(str::to_owned)),
         );
         let _ = frames.send(frame).await;
-    });
+    }));
     None
 }
 

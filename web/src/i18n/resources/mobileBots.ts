@@ -27,6 +27,14 @@ export const mobileBotsEnglish = {
   "mobile.bots.refusal.gone": "This bot or thread is no longer on the computer",
   "mobile.bots.refusal.off": "Hide Bot is off on the computer",
   "mobile.bots.refusal.tooLong": "Too long to send from the phone · shorten it",
+  "mobile.bots.refusal.unansweredFull": "Many sends still have no answer · send one of them again once connected",
+  "mobile.bots.refusal.busy": "Busy with other requests · try again in a moment",
+  "mobile.bots.stale": "Couldn't read what is new in this thread",
+  "mobile.bots.earlierFailed": "Couldn't read earlier messages",
+  "mobile.bots.readAgain": "Read again",
+  "mobile.bots.queuedCut_one": "{{count}} waiting reply shows only its start here · the Mac shows it whole",
+  "mobile.bots.queuedCut_other": "{{count}} waiting replies show only their start here · the Mac shows them whole",
+  "mobile.bots.reading": "Reading threads…",
 } as const;
 
 const ko = {
@@ -52,6 +60,14 @@ const ko = {
   "mobile.bots.refusal.gone": "이 봇이나 스레드가 이제 컴퓨터에 없어요",
   "mobile.bots.refusal.off": "컴퓨터에서 Hide Bot이 꺼져 있어요",
   "mobile.bots.refusal.tooLong": "휴대폰에서 보내기엔 너무 길어요 · 줄여 주세요",
+  "mobile.bots.refusal.unansweredFull": "답을 받지 못한 보내기가 많아요 · 연결된 뒤 그중 하나를 다시 보내 주세요",
+  "mobile.bots.refusal.busy": "다른 요청을 처리하는 중이에요 · 잠시 뒤 다시 보내 주세요",
+  "mobile.bots.stale": "이 스레드의 새 내용을 읽지 못했어요",
+  "mobile.bots.earlierFailed": "이전 글을 읽지 못했어요",
+  "mobile.bots.readAgain": "다시 읽기",
+  "mobile.bots.queuedCut_one": "기다리는 답글 {{count}}개는 앞부분만 보여요 · Mac에서는 전부 보여요",
+  "mobile.bots.queuedCut_other": "기다리는 답글 {{count}}개는 앞부분만 보여요 · Mac에서는 전부 보여요",
+  "mobile.bots.reading": "스레드를 읽는 중…",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const zhCN = {
@@ -77,6 +93,14 @@ const zhCN = {
   "mobile.bots.refusal.gone": "这个机器人或帖子已不在电脑上",
   "mobile.bots.refusal.off": "电脑上的 Hide Bot 已关闭",
   "mobile.bots.refusal.tooLong": "太长了，无法从手机发送 · 请缩短",
+  "mobile.bots.refusal.unansweredFull": "许多发送尚未得到回应 · 连接后请重新发送其中一条",
+  "mobile.bots.refusal.busy": "正在处理其他请求 · 请稍后再试",
+  "mobile.bots.stale": "无法读取此话题的新内容",
+  "mobile.bots.earlierFailed": "无法读取更早的消息",
+  "mobile.bots.readAgain": "重新读取",
+  "mobile.bots.queuedCut_one": "{{count}} 条等待中的回复这里只显示开头 · Mac 上显示完整内容",
+  "mobile.bots.queuedCut_other": "{{count}} 条等待中的回复这里只显示开头 · Mac 上显示完整内容",
+  "mobile.bots.reading": "正在读取话题…",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const ja = {
@@ -102,6 +126,14 @@ const ja = {
   "mobile.bots.refusal.gone": "このボットやスレッドはもうコンピューターにありません",
   "mobile.bots.refusal.off": "コンピューターで Hide Bot がオフになっています",
   "mobile.bots.refusal.tooLong": "スマートフォンから送るには長すぎます · 短くしてください",
+  "mobile.bots.refusal.unansweredFull": "応答のない送信が多すぎます · 接続後にそのうちの一つを送り直してください",
+  "mobile.bots.refusal.busy": "ほかのリクエストを処理中です · 少し後でもう一度送ってください",
+  "mobile.bots.stale": "このスレッドの新しい内容を読み込めませんでした",
+  "mobile.bots.earlierFailed": "以前のメッセージを読み込めませんでした",
+  "mobile.bots.readAgain": "再読み込み",
+  "mobile.bots.queuedCut_one": "待機中の返信 {{count}} 件はここでは冒頭のみ表示されます · Mac では全文が表示されます",
+  "mobile.bots.queuedCut_other": "待機中の返信 {{count}} 件はここでは冒頭のみ表示されます · Mac では全文が表示されます",
+  "mobile.bots.reading": "スレッドを読み込み中…",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 export const mobileBotsCatalogs = { en: mobileBotsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof mobileBotsEnglish>;

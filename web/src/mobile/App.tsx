@@ -84,11 +84,12 @@ function Screens() {
   if (waiting) return <main className="min-h-full" />;
   // A worker or a Conductor opened from a mission step is the agent's own detail, on either tab (B36).
   if (detail) return <Detail onBack={closeDetail} />;
+  // Settings opens from the button at the top of every list (PRD Hide Bot 2 B35), over whichever tab it was pressed on.
+  if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
   // A page asked for before its computer's list came waits on that list's screen, head and tabs drawn.
   if (tab === "missions") return missionOpen && missionsRead ? <MissionDetail /> : <MissionsScreen />;
   if (tab === "automations") return automationOpen && automationsRead ? <AutomationDetail /> : <AutomationsScreen />;
   if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
-  if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
   if (tab === "bots") return <BotsTab />;
   return <ListScreen />;
 }

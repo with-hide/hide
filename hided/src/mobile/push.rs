@@ -458,6 +458,11 @@ pub const OWN_BOT: &str = "hide:bot";
 pub const OWN_MISSION: &str = "hide:mission";
 pub const OWN_AUTOMATION: &str = "hide:automation";
 
+/// Whether a notice's key is a line's that is no agent's.
+pub fn is_own(key: &AgentKey) -> bool {
+    [OWN_BOT, OWN_MISSION, OWN_AUTOMATION].contains(&key.device_id.as_str())
+}
+
 /// A line of 내 차례 that is no agent's (PRD Hide Bot 2 B37; operator
 /// decision 2026-12-03): what its notice says and what it asks now.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -916,7 +921,7 @@ pub fn with_ask(payload: &mut Value, agent: &super::projection::PhoneAgent) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::mobile::projection::project;
 
@@ -1552,7 +1557,7 @@ mod tests {
     /// One root standing for the ask `key` (`RowState::ask_keys`): asking in
     /// Needs You, or, read, at rest in Seen, where a row names no ask.
     /// A Hide Bot thread `thread` whose bot asks, under the ask id `id`.
-    fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
+    pub(in crate::mobile) fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
         use hide_core::agent_state::phone::{PhoneBot, PhoneBotAsk};
         PhoneBots {
             bots: vec![PhoneBot {

@@ -34,9 +34,26 @@ export type PhoneTab = "agents" | "missions" | "bots" | "automations" | "prs";
 /** Hide Bot as the last `bots` frame carried it, without its type. */
 export type PhoneBotsState = Omit<Extract<ServerFrame, { type: "bots" }>, "type">;
 
-/** The open thread's page: `reading` before the first answer, `gone` once the core has no such thread, `failed` when the read did not come back. */
-export type BotPage = { thread: number; page: PhoneThreadPage | null; state: "reading" | "ok" | "gone" | "failed"; older: PhoneItem[]; olderMore: boolean | null; olderReading: boolean };
-export type BotRoomOlder = { bot: string; rows: PhoneThreadRow[]; more: boolean; reading: boolean; failed: boolean };
+/**
+ * The open thread's page: `reading` before the first answer, `gone` once the core has no such thread, `failed` when the read
+ * did not come back; `stale` when a later read of a page already shown failed (the page stays, said to be old), and
+ * `olderFailed` when its last read of earlier items failed.
+ */
+export type BotPage = {
+  thread: number;
+  page: PhoneThreadPage | null;
+  state: "reading" | "ok" | "gone" | "failed";
+  stale: boolean;
+  older: PhoneItem[];
+  olderMore: boolean | null;
+  olderReading: boolean;
+  olderFailed: boolean;
+};
+/**
+ * A room's threads read by `list`, from the bot's newest back: `cursor` is the oldest thread the last answer carried, where the
+ * next read starts, so a thread the frame left out is never skipped by starting below one it kept.
+ */
+export type BotRoomOlder = { bot: string; rows: PhoneThreadRow[]; more: boolean; cursor: number | null; reading: boolean; failed: boolean };
 
 /** Whether a confirmation still names what the page shows, on the host the pull request's project reads. */
 function holdsOn(confirm: MergeConfirm, pr: PhonePr | null, projects: readonly PhonePrProject[]): boolean {

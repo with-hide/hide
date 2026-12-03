@@ -582,16 +582,25 @@ export type PhoneMessage =
   | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string }
   | { type: "start_sheet"; open: boolean }
   | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string }
-  | { type: "push_subscription"; subscription: { endpoint: string; keys: { p256dh: string; auth: string } } }
+  /**
+   * Each registration says which notices this phone opens beyond an agent's: `own`, a Hide Bot, mission or automation line of
+   * 내 차례 (`ownTarget`). A computer sends those only to a phone that said so; an older phone opened them as an agent's.
+   */
+  | { type: "push_subscription"; subscription: { endpoint: string; keys: { p256dh: string; auth: string } }; opens: NoticeOpens }
   | { type: "push_permission"; state: "denied" | "default" }
   /** The iOS app's notifications: Apple's token for this install and the key this computer encrypts each notice with. */
-  | { type: "apns_registration"; token: string; environment: "sandbox" | "production"; key: { p256dh: string; auth: string } }
+  | { type: "apns_registration"; token: string; environment: "sandbox" | "production"; key: { p256dh: string; auth: string }; opens: NoticeOpens }
   /** The Android app's notifications: Google's FCM token for this install and the same per-computer key; FCM has one host, so no environment. */
-  | { type: "fcm_registration"; token: string; key: { p256dh: string; auth: string } }
+  | { type: "fcm_registration"; token: string; key: { p256dh: string; auth: string }; opens: NoticeOpens }
   /** Asks whether hided still answers; the phone gives up the socket when nothing comes back. */
   | { type: "ping"; id: number };
 
 export type AgentKey = { device_id: string; pane_id: string };
+
+/** The notices a phone opens beyond an agent's, as its registration says (`push_subscription`). */
+export type NoticeOpens = ["own"];
+
+export const NOTICE_OPENS: NoticeOpens = ["own"];
 
 /** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
 export type PhoneBot = {
@@ -650,8 +659,11 @@ export type PhoneThreadPage = {
   row: PhoneThreadRow;
   head: { item: number; text: string; mentions: PhoneMention[]; files: string[]; at_unix_ms: number };
   items: PhoneItem[];
+  /** Older items of the thread exist before `items`. */
   more: boolean;
   queued: { id: number; text: string }[];
+  /** How many queued replies were cut to their start (`…`) to fit one frame; each is still listed. */
+  queued_cut?: number;
 };
 
 /** The target a pane's wake is answered under (`AgentKey::tag` in hided): one id per pane, as a SleepId is per conversation. */
@@ -1229,6 +1241,11 @@ export function staleTags(tags: readonly string[], groups: readonly AgentGroup[]
  */
 const OWN_KINDS = { "hide:bot": "bot", "hide:mission": "mission", "hide:automation": "automation" } as const;
 export type OwnTarget = { kind: (typeof OWN_KINDS)[keyof typeof OWN_KINDS]; id: string };
+
+/** The tag a Hide Bot question's notice and link carry (`hostLink`'s `open`): its ask's id under `hide:bot`. */
+export function botAskTag(id: string): string {
+  return `hide:bot|${id}`;
+}
 
 export function ownTarget(key: AgentKey): OwnTarget | null {
   const kind = (OWN_KINDS as Record<string, OwnTarget["kind"]>)[key.device_id];

@@ -5,7 +5,7 @@
 // desktop, and a question is counted in 내 차례 only. Everything drawn is the
 // core's (`bots` frame); the words are the desktop's.
 
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
@@ -21,10 +21,12 @@ import { deskAskLine } from "../ownAsks";
 import { BotFace } from "./BotFace";
 import { BotThread } from "./BotThread";
 import { BotBoxComposer } from "./BotBox";
+import type { BotFaceOf } from "./gather";
+import { DeviceTag } from "./parts";
 import { readOlderRows } from "./botThreads";
 import { HostPicker } from "./HostPicker";
 import { ConnectionLine } from "./OfflineText";
-import { PageHead, ScreenHead, TwoLineRow } from "./layout";
+import { PageHead, ROW_INSET, ScreenHead, TwoLineRow } from "./layout";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { hostedPhone } from "./relayRuntime";
 import { closeBot, openBot, openThread, usePhone } from "./store";
@@ -103,15 +105,22 @@ function BotRoom({ bot }: { bot: PhoneBot }) {
   const dim = unreachable && !connected;
   const rows = roomRows(bot.id, frameRows ?? [], older?.rows ?? []);
   const more = older ? older.more : bot.more;
+  // A bot none of whose threads the frame carries reads its newest ones itself, so its room is never an empty page with more.
+  const unread = rows.length === 0 && more && !older && connected;
+  useEffect(() => {
+    if (unread) readOlderRows(bot.id);
+  }, [unread, bot.id]);
   const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <PageHead back={{ label: t("common.back"), onClick: closeBot, tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
       <ConnectionLine dim={dim} waiting={false} />
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain pb-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        {more && rows.length > 0 ? (
+        {rows.length === 0 && older?.reading ? (
+          <p role="status" className="px-xl py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
+        ) : more ? (
           <div className="flex flex-col items-center gap-xs px-xl pt-lg">
-            <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={older?.reading === true || !connected} data-phone-bot-more="true" onClick={() => readOlderRows(bot.id, rows[0]!.number)}>{t("desk.list.more")}</Button>
+            <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={older?.reading === true || !connected} data-phone-bot-more="true" onClick={() => readOlderRows(bot.id)}>{t("desk.list.more")}</Button>
             {older?.failed ? <p className="text-caption text-warning" data-phone-bot-more-failed="true">{t("desk.list.readFailed")}</p> : null}
           </div>
         ) : null}
@@ -212,7 +221,8 @@ function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void })
  * asks, the thread's first post as its title; a press opens the thread with its card in sight. A session the bot started
  * has no row of its own here (B20).
  */
-export function BotAskRows() {
+/** `computer` is the gathered view's: the name of the computer these bots run on, drawn under each line. */
+export function BotAskRows({ computer }: { computer?: string } = {}) {
   const asks = usePhone((s) => s.bots?.asks);
   const bots = usePhone((s) => s.bots?.bots);
   if (!asks?.length) return null;
@@ -220,19 +230,20 @@ export function BotAskRows() {
     <ul data-phone-bot-asks={asks.length}>
       {asks.map((ask) => {
         const bot = bots?.find((one) => one.id === ask.bot);
-        return bot ? <BotAskRow key={ask.id} ask={ask} bot={bot} /> : null;
+        return bot ? <BotAskRow key={ask.id} ask={ask} bot={bot} computer={computer} onOpen={() => openThread(bot.id, ask.thread)} /> : null;
       })}
     </ul>
   );
 }
 
-function BotAskRow({ ask, bot }: { ask: PhoneBotAsk; bot: PhoneBot }) {
+/** One bot's question as a line of 내 차례; another computer's in the gathered view opens on that computer (`onOpen`). */
+export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; computer?: string; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const since = useElapsed(ask.since_unix_ms);
   return (
     <li className="relative" data-phone-bot-ask={ask.id}>
-      <RowOverlayButton aria-label={`${ask.title} · ${bot.name}`} hover={false} className="active:bg-accent" onClick={() => openThread(bot.id, ask.thread)} />
-      <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center py-md">
+      <RowOverlayButton aria-label={`${ask.title} · ${bot.name}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <div className="pointer-events-none relative flex min-h-(--size-touch-target) flex-col justify-center gap-xs py-md">
         <TwoLineRow
           lead={<StatusMark mark="turn" />}
           head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>}
@@ -245,6 +256,7 @@ function BotAskRow({ ask, bot }: { ask: PhoneBotAsk; bot: PhoneBot }) {
             </span>
           }
         />
+        {computer ? <span className={ROW_INSET}><DeviceTag label={computer} computer /></span> : null}
       </div>
     </li>
   );

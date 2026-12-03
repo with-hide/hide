@@ -171,7 +171,16 @@ impl PhoneBots {
             .map(phone_ask)
             .collect();
         let beside = wire_len(&bots) + wire_len(&asks);
+        let before: Vec<String> = rows.iter().map(|row| row.bot.clone()).collect();
         let omitted = fit(&mut rows, LIST_BUDGET.saturating_sub(beside));
+        // A bot whose rows the budget dropped has older threads its room
+        // reads by `list`, as one past the section's newest has.
+        let mut bots = bots;
+        for dropped in &before[..omitted] {
+            if let Some(bot) = bots.iter_mut().find(|bot| &bot.id == dropped) {
+                bot.more = true;
+            }
+        }
         Self {
             bots,
             rows,
@@ -552,6 +561,44 @@ mod tests {
         assert_eq!(numbers, [3, 4]);
         assert_eq!(bots.omitted, 2);
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// A bot whose rows the budget dropped reads them in its room by `list`,
+    /// so its room never opens empty with nothing to press.
+    #[test]
+    fn a_bot_whose_rows_the_budget_dropped_has_more() {
+        let mut long = row(1, "deploy");
+        long.title = "가".repeat(LIST_BUDGET / 5);
+        let threads = DeskThreadsSection {
+            // Three bytes a character: each long row is three fifths of the
+            // budget, so the newest long one (hide's) keeps the frame alone.
+            rows: vec![
+                long.clone(),
+                {
+                    let mut next = long.clone();
+                    next.number = 2;
+                    next
+                },
+                {
+                    let mut next = long;
+                    next.number = 3;
+                    next.bot = "hide".into();
+                    next
+                },
+                row(4, "hide"),
+            ],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(
+            Some(&desk(true, vec![bot("hide", true), bot("deploy", false)])),
+            Some(&threads),
+        );
+        assert!(
+            bots.rows.iter().all(|row| row.bot == "hide"),
+            "both of its rows left the frame"
+        );
+        assert!(bots.bot("deploy").unwrap().more);
+        assert!(!bots.bot("hide").unwrap().more);
     }
 
     #[test]

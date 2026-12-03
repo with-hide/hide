@@ -223,6 +223,7 @@ impl Phones {
             apns: None,
             fcm: None,
             origin,
+            opens_own: false,
         };
         self.file.phones.push(record.clone());
         self.save();
@@ -324,6 +325,20 @@ impl Phones {
         phone.apns = apns;
         phone.fcm = fcm;
         phone.notifications = Notifications::On;
+        self.save();
+        true
+    }
+
+    /// Whether the phone's app opens a notice of a line that is no agent's,
+    /// as its registration said; true when that changed.
+    pub fn set_opens_own(&mut self, id: &str, opens_own: bool) -> bool {
+        let Some(phone) = self.file.phones.iter_mut().find(|phone| phone.id == id) else {
+            return false;
+        };
+        if phone.opens_own == opens_own {
+            return false;
+        }
+        phone.opens_own = opens_own;
         self.save();
         true
     }

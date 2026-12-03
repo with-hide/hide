@@ -659,6 +659,28 @@ impl RestFixture {
     }
 
     fn queue(mobile: &Arc<Mobile>, projection: &Projection, at: std::time::Instant, changed: bool) {
+        Self::queue_with(mobile, projection, &push::OwnLines::default(), at, changed);
+    }
+
+    /// A pass with `own`, the lines of 내 차례 that are no agent's.
+    async fn pass_with(
+        &self,
+        projection: &Projection,
+        own: &push::OwnLines,
+        at: std::time::Instant,
+        changed: bool,
+    ) {
+        Self::queue_with(&self.mobile, projection, own, at, changed);
+        fence().await;
+    }
+
+    fn queue_with(
+        mobile: &Arc<Mobile>,
+        projection: &Projection,
+        own: &push::OwnLines,
+        at: std::time::Instant,
+        changed: bool,
+    ) {
         let mut inner = mobile.lock();
         let mode = inner.settings.push_mode;
         let judged = judge_pass(
@@ -667,7 +689,7 @@ impl RestFixture {
             &mobile.config.desktop,
             push::TurnLines {
                 agents: projection,
-                own: &push::OwnLines::default(),
+                own,
             },
             changed,
             true,
@@ -731,6 +753,96 @@ fn topic(index: usize) -> String {
         )
         .as_ref()[..24],
     )
+}
+
+/// PRD Hide Bot 2 B37: a line that is no agent's rings only a phone whose
+/// app said it opens one; an older app, which would open it as an agent's,
+/// keeps getting agents' notices. A registration without the word takes it
+/// back.
+#[test]
+fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
+    with_runtime(async {
+        let mut fixture = RestFixture::new(2).await;
+        fixture.mobile.set_opens_own("phone-1", true);
+        // Away from the computer, so nothing rests.
+        fixture.mobile.config.desktop.activity(1, false);
+        let t = std::time::Instant::now();
+        let none = push::OwnLines::default();
+        let missions = hide_core::agent_state::phone::PhoneMissions::default();
+        let automations = hide_core::agent_state::phone::PhoneAutomations::default();
+        let asks = |id: &str| {
+            push::OwnLines::of(&push::tests::bot_asks(&[(id, 12)]), &missions, &automations)
+        };
+        fixture
+            .pass_with(&roots(1, &[0], &[]), &none, t, true)
+            .await;
+        fixture
+            .pass_with(&roots(1, &[0], &[]), &asks("desk:12:40"), t, true)
+            .await;
+        fixture
+            .pass_with(
+                &roots(1, &[0], &[]),
+                &asks("desk:12:40"),
+                t + push::SETTLE,
+                false,
+            )
+            .await;
+        let tag = |id: &str| {
+            URL_SAFE_NO_PAD.encode(
+                &ring::digest::digest(&ring::digest::SHA256, format!("hide:bot|{id}").as_bytes())
+                    .as_ref()[..24],
+            )
+        };
+        assert_eq!(
+            fixture.take(),
+            [("phone-1".into(), tag("desk:12:40"))],
+            "only the phone that opens it"
+        );
+        // An agent's question still rings both.
+        fixture
+            .pass_with(
+                &roots(1, &[], &[]),
+                &asks("desk:12:40"),
+                t + push::SETTLE,
+                true,
+            )
+            .await;
+        fixture
+            .pass_with(
+                &roots(1, &[], &[]),
+                &asks("desk:12:40"),
+                t + push::SETTLE * 2,
+                false,
+            )
+            .await;
+        assert_eq!(
+            fixture.take(),
+            [("phone-0".into(), topic(0)), ("phone-1".into(), topic(0))],
+            "an agent's rings every phone"
+        );
+        // The same phone registers again from an older app: its next question rings nothing.
+        fixture.mobile.set_opens_own("phone-1", false);
+        fixture
+            .pass_with(
+                &roots(1, &[], &[]),
+                &asks("desk:12:44"),
+                t + push::SETTLE * 2,
+                true,
+            )
+            .await;
+        fixture
+            .pass_with(
+                &roots(1, &[], &[]),
+                &asks("desk:12:44"),
+                t + push::SETTLE * 3,
+                false,
+            )
+            .await;
+        assert!(
+            fixture.take().is_empty(),
+            "an older app is rung for agents alone"
+        );
+    });
 }
 
 #[test]

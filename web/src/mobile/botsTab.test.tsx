@@ -138,8 +138,8 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
     expect(q('[data-phone-tab="bots"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await click('[data-phone-tab="bots"]');
     expect(all("[data-phone-bot]").map((tile) => [tile.getAttribute("data-phone-bot"), tile.getAttribute("data-phone-bot-dot")])).toEqual([["hide", null], ["deploy", "turn"], ["notes", "unread"]]);
-    expect(q("[data-phone-bot=hide] [data-phone-bot-face]")!.getAttribute("data-phone-bot-face")).toBe("hide");
-    expect(q("[data-phone-bot=deploy] [data-phone-bot-face]")!.getAttribute("data-phone-bot-face")).toBe("fox:teal");
+    expect(q("[data-phone-bot=hide] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("hide");
+    expect(q("[data-phone-bot=deploy] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("fox:teal");
     expect(q("[data-phone-start]")).toBeNull();
     expect(q("[data-phone-settings-open]")).not.toBeNull();
     // Hide Bot turned off: the tab goes, and the phone is back on its agents.
@@ -259,9 +259,138 @@ it("opens the phone's mission page from a mission a reply names", async () => {
     await click("[data-phone-bot-ask] button");
     const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Started @mission(m7 Ship 1.3.1) for the signing.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [{ id: "m7", title: "Ship 1.3.1" }] };
     await answer({ ok: true, value: { ...page(), items: [...page().items, reply] } });
-    expect(q("[data-phone-bot-mission=m7]")!.textContent).toBe("Ship 1.3.1");
+    // The phone's mission chip, with the mission's title.
+    expect(q("[data-phone-bot-mission=m7] [data-mission-turn], [data-phone-bot-mission=m7]")!.textContent).toContain("Ship 1.3.1");
     await click("[data-phone-bot-mission=m7]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
+  } finally {
+    await unmount();
+  }
+});
+
+// PRD Hide Bot 2 B35: Settings opens from the button at the top of every list, and its back arrow returns to that list.
+it("opens Settings from the top of every list and goes back to that list", async () => {
+  const { q, all, serve, click, store, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await serve({ type: "missions", items: [], failed: false });
+    const tabs = all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab")!);
+    expect(tabs).toEqual(expect.arrayContaining(["agents", "missions", "bots", "prs"]));
+    for (const tab of tabs) {
+      await click(`[data-phone-tab="${tab}"]`);
+      await click("[data-phone-settings-open]");
+      expect(q('[data-phone-back="settings"]'), tab).not.toBeNull();
+      expect(q("[data-phone-tab]"), tab).toBeNull();
+      await click('[data-phone-back="settings"]');
+      expect(store.usePhone.getState().tab).toBe(tab);
+      expect(q(`[data-phone-tab="${tab}"]`)!.getAttribute("aria-current")).toBe("page");
+    }
+  } finally {
+    await unmount();
+  }
+});
+
+// The frame carries a bot's newest threads within its budget, and the live ones older than them: a room reads the rest by
+// `list` from the bot's newest, each next page below the oldest the last answer carried, never below a row the frame kept.
+it("reads a room's threads from the bot's newest when the frame carries none of them, or only an old live one", async () => {
+  const { q, all, serve, click, calls, answer, unmount } = await connect();
+  try {
+    const NEWEST = Number.MAX_SAFE_INTEGER;
+    await serve({ type: "bots", bots: [bot("hide"), bot("deploy", { more: true }), bot("notes", { more: true })], rows: [row(1, { bot: "notes", state: "working", mark: "going" })], asks: [] });
+    await click('[data-phone-tab="bots"]');
+    // None of its rows in the frame: it reads its newest at once, and says it reads.
+    await click("[data-phone-bot=deploy] button");
+    expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: NEWEST } });
+    expect(q("[data-phone-bot-room-reading]")).not.toBeNull();
+    expect(q("[data-phone-bot-room-empty]")).toBeNull();
+    await answer({ ok: true, value: { rows: [row(20), row(21)], more: true } });
+    expect(all("[data-phone-thread-row]").map((one) => one.getAttribute("data-phone-thread-row"))).toEqual(["20", "21"]);
+    await click("[data-phone-bot-more]");
+    expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 20 } });
+    await answer({ ok: false, code: "unavailable" });
+    expect(q("[data-phone-bot-more-failed]")).not.toBeNull();
+    expect(q("[data-phone-bot-more]")!.hasAttribute("disabled")).toBe(false);
+    await click('[data-phone-back="bots"]');
+    // Only an old live thread in the frame: the next page starts from the bot's newest, not below it.
+    await click("[data-phone-bot=notes] button");
+    expect(all("[data-phone-thread-row]").map((one) => one.getAttribute("data-phone-thread-row"))).toEqual(["1"]);
+    await click("[data-phone-bot-more]");
+    expect(calls().at(-1)!.call).toEqual({ list: { bot: "notes", before: NEWEST } });
+    await answer({ ok: true, value: { rows: [2, 3, 4].map((number) => row(number, { bot: "notes", state: "done" })), more: false } });
+    expect(all("[data-phone-thread-row]").map((one) => one.getAttribute("data-phone-thread-row"))).toEqual(["1", "2", "3", "4"]);
+    expect(q("[data-phone-bot-more]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// Retries of one send converge (bots node's contract, B52): a box keeps its unanswered send's key whatever other boxes sent
+// meanwhile, none is forgotten while unanswered, and at the cap a new send is refused rather than an old key dropped.
+it("keeps each box's unanswered send under its own key, and refuses a new send once sixteen wait for an answer", async () => {
+  const { serve, calls, answer, lose, reconnect, store, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    const threads = await import("./botThreads");
+    const post = (bot: string) => ({ kind: "post" as const, bot });
+    await act(async () => void threads.sendBot(post("notes"), "Sum up today's PRs"));
+    const first = calls().at(-1)!;
+    await lose();
+    await reconnect(BOTS);
+    // Another box sends and is answered in between.
+    await act(async () => void threads.sendBot({ kind: "reply", thread: 12 }, "Go ahead"));
+    await answer({ ok: true, value: { thread: 12 } });
+    await act(async () => void threads.sendBot(post("notes"), "Sum up today's PRs"));
+    const again = calls().at(-1)!;
+    expect([again.request_id, again.call]).toEqual([first.request_id, first.call]);
+    await answer({ ok: false, code: "uncertain" });
+    // Fifteen more boxes whose answer did not settle: sixteen wait.
+    for (let at = 0; at < threads.UNANSWERED_MAX - 1; at += 1) {
+      await act(async () => void threads.sendBot(post(`b${at}`), "words"));
+      await answer({ ok: false, code: "uncertain" });
+    }
+    const sent = calls().length;
+    await act(async () => void threads.sendBot(post("one-more"), "words"));
+    expect(calls()).toHaveLength(sent);
+    expect(store.usePhone.getState().botRefusal).toEqual({ box: "bot:one-more", code: "unanswered_full" });
+    // The first box's press again still goes, under its own key.
+    await act(async () => void threads.sendBot(post("notes"), "Sum up today's PRs"));
+    expect([calls().at(-1)!.request_id, calls().at(-1)!.call]).toEqual([first.request_id, first.call]);
+    // Answered, it frees a place for the new one.
+    await answer({ ok: true, value: { thread: 30 } });
+    await act(async () => void threads.sendBot(post("one-more"), "words"));
+    expect(calls()).toHaveLength(sent + 2);
+  } finally {
+    await unmount();
+  }
+});
+
+it("says when a thread could not be read, keeps a page already shown, and reads it again on a press", async () => {
+  const { q, serve, click, calls, answer, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: false, code: "unavailable" });
+    expect(q('[data-phone-bot-page-failed="failed"]')).not.toBeNull();
+    await click("[data-phone-bot-read-again]");
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
+    const older = { kind: "user" as const, id: 39, text: "Before that", at_ms: NOW - 40_000, mentions: [], files: [] };
+    await answer({ ok: true, value: { ...page(), items: [older, ...page().items], more: true, queued: [{ id: 50, text: "Then tag it…" }], queued_cut: 1 } });
+    expect(q("[data-phone-bot-page-failed]")).toBeNull();
+    expect(q("[data-phone-bot-queued-cut]")!.getAttribute("data-phone-bot-queued-cut")).toBe("1");
+    // Its row moved; the read fails: the page stays, said to be old, and can be read again.
+    await serve({ ...BOTS, rows: [row(12, { rev: 4 })] } as ServerFrame);
+    await answer({ ok: false, code: "too_large" });
+    expect(q('[data-phone-bot-page-failed="stale"]')).not.toBeNull();
+    expect(q("[data-phone-bot-card=waiting]")).not.toBeNull();
+    // Earlier items that could not be read say so under their button, which stays pressable.
+    await click("[data-phone-bot-earlier]");
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12, before: 39 } });
+    await answer({ ok: false, code: "unavailable" });
+    expect(q("[data-phone-bot-earlier-failed]")).not.toBeNull();
+    expect(q("[data-phone-bot-earlier]")!.hasAttribute("disabled")).toBe(false);
+    await click("[data-phone-bot-read-again]");
+    await answer({ ok: true, value: page() });
+    expect(q("[data-phone-bot-page-failed]")).toBeNull();
   } finally {
     await unmount();
   }

@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { translate } from "../i18n/translator";
 import { attentionReasonText } from "../missions";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
-import { staleTags, type AgentGroup, type OwnListed } from "./protocol";
+import { NOTICE_OPENS, staleTags, type AgentGroup, type OwnListed, type PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 import { send, currentHost } from "./connection";
 import { serviceWorkerAllowed } from "./appHost";
@@ -119,6 +119,11 @@ async function unsubscribe(subscription: PushSubscription | null | undefined): P
   if (subscription && !(await subscription.unsubscribe())) throw new Error("unsubscribe_failed");
 }
 
+/** The message that gives the computer this phone's Web Push subscription and the notices it opens. */
+function subscriptionMessage(endpoint: string, p256dh: string, auth: string): PhoneMessage {
+  return { type: "push_subscription", subscription: { endpoint, keys: { p256dh, auth } }, opens: NOTICE_OPENS };
+}
+
 async function subscribe(): Promise<boolean> {
   const host = currentHost();
   const key = usePhone.getState().vapidKey;
@@ -139,8 +144,15 @@ async function subscribe(): Promise<boolean> {
       if (!current()) return false;
       const previousKey = subscription?.options?.applicationServerKey;
       const sameKey = previousKey && previousKey.byteLength === wantedKey.length && new Uint8Array(previousKey).every((byte, index) => byte === wantedKey[index]);
-      // A valid existing subscription belongs to its host, not this attempt.
-      if (subscription && usePhone.getState().notifications === "on" && sameKey) { void postWords(worker); return true; }
+      // A valid existing subscription belongs to its host, not this attempt. It is given again as it is, so the computer
+      // learns what this phone opens (`opens`), which an older phone's registration did not say; the computer keeps the same
+      // subscription and nothing is asked of the browser.
+      if (subscription && usePhone.getState().notifications === "on" && sameKey) {
+        void postWords(worker);
+        const json = subscription.toJSON();
+        if (json.endpoint && json.keys?.p256dh && json.keys.auth) send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
+        return true;
+      }
       // unasked also covers 404/410: never register that expired endpoint again.
       await unsubscribe(subscription);
       if (!current()) return false;
@@ -150,7 +162,7 @@ async function subscribe(): Promise<boolean> {
       const json = owned.toJSON();
       if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return false;
       void postWords(worker);
-      const sent = send({ type: "push_subscription", subscription: { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } } });
+      const sent = send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
       if (sent) owned = null;
       return sent;
     } catch {

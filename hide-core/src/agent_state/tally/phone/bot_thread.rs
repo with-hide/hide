@@ -24,6 +24,10 @@ use hide_desk::AdapterId;
 /// only says what waits (B36); the card is answered on the Mac.
 const COMMAND_CHARS: usize = 200;
 
+/// The characters a queued post keeps when the queue alone passes the
+/// frame's budget: its start, followed by `…`.
+const QUEUED_CHARS: usize = 200;
+
 /// A page of a thread as the phone draws it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneThreadPage {
@@ -36,6 +40,15 @@ pub struct PhoneThreadPage {
     pub more: bool,
     /// The replies waiting their turn, each its words alone.
     pub queued: Vec<PhoneQueued>,
+    /// How many of `queued` were cut to their start (`…`) to fit the
+    /// phone's frame: every queued reply is listed, some not whole. Not
+    /// `more`, which says older items of the thread exist.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub queued_cut: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -330,7 +343,28 @@ impl PhoneThreadPage {
                     text: plain_mentions(&queued.text, &queued.mentions),
                 })
                 .collect(),
+            queued_cut: 0,
         };
+        // Queued posts the phone shows whole until they alone pass the
+        // budget: then each is cut to its start, the oldest first, until the
+        // page fits.
+        let mut over = wire_len(&page).saturating_sub(LIST_BUDGET);
+        for queued in page.queued.iter_mut() {
+            if over == 0 {
+                break;
+            }
+            if queued.text.chars().count() > QUEUED_CHARS {
+                let whole = wire_len(&queued.text);
+                queued.text = queued
+                    .text
+                    .chars()
+                    .take(QUEUED_CHARS)
+                    .chain(['…'])
+                    .collect();
+                page.queued_cut += 1;
+                over = over.saturating_sub(whole - wire_len(&queued.text));
+            }
+        }
         // Past the frame's budget the oldest items go first, and the page
         // says older ones exist, so the newest words always reach the phone.
         let mut total = wire_len(&page);
@@ -637,6 +671,45 @@ mod tests {
         assert_eq!(ids, [12, 13]);
         assert!(page.more);
         assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
+    }
+
+    /// A queue that alone passes the frame's budget is still listed whole,
+    /// each reply cut to its start, the oldest first, until the page fits;
+    /// the page says how many it cut, apart from `more`.
+    #[test]
+    fn a_queue_past_the_budget_is_cut_to_its_starts_and_says_so() {
+        // Three bytes a character: each queued reply is a quarter of the budget.
+        let long = "가".repeat(LIST_BUDGET / 12);
+        let mut wire = page(
+            json!([{"kind": "user", "id": 10, "text": "짧은 말", "at_ms": 10, "mentions": []}]),
+        );
+        wire["queued"] = Value::Array(
+            (20..26)
+                .map(|id| json!({"id": id, "text": long, "at_ms": id, "mentions": []}))
+                .collect(),
+        );
+        let page = PhoneThreadPage::of_wire(wire).unwrap();
+        let ids: Vec<u64> = page.queued.iter().map(|queued| queued.id).collect();
+        assert_eq!(
+            ids,
+            [20, 21, 22, 23, 24, 25],
+            "every queued reply is listed"
+        );
+        assert!(
+            page.queued_cut > 0 && page.queued_cut < 6,
+            "{}",
+            page.queued_cut
+        );
+        let cut = &page.queued[0].text;
+        assert!(cut.ends_with('…') && cut.chars().count() == QUEUED_CHARS + 1);
+        assert_eq!(page.queued[5].text, long, "the newest stays whole");
+        assert!(!page.more, "no older item is missing");
+        assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
+        assert!(
+            serde_json::to_value(&page).unwrap()["queued_cut"]
+                .as_u64()
+                .is_some()
+        );
     }
 
     #[test]

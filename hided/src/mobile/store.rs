@@ -214,6 +214,12 @@ pub struct PhoneRecord {
     pub fcm: Option<FcmRegistration>,
     #[serde(default)]
     pub origin: PhoneOrigin,
+    /// Its app opens a notice of a line of 내 차례 that is no agent's (a
+    /// Hide Bot, mission or automation line, PRD Hide Bot 2 B37), as its
+    /// last registration said. An older app opened such a notice as an
+    /// agent's, so it is sent none. An older build reads past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens_own: bool,
 }
 
 impl PhoneRecord {
@@ -326,6 +332,7 @@ mod tests {
                 apns: None,
                 fcm: None,
                 origin: PhoneOrigin::Paired("mac.tailnet.ts.net".into()),
+                opens_own: true,
             }],
         };
         write(&path, &file).unwrap();

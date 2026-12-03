@@ -2468,6 +2468,17 @@ impl Mobile {
         self.set_app(phone_id, "fcm", valid, phones::Way::Fcm(registration))
     }
 
+    /// Whether the phone's app opens a notice of a line that is no agent's,
+    /// as the registration it just gave said (PRD Hide Bot 2 B37).
+    pub fn set_opens_own(&self, phone_id: &str, opens_own: bool) {
+        if self.lock().phones.set_opens_own(phone_id, opens_own) {
+            hide_core::diagnostic!(json!({
+                "component": "mobile_push", "kind": "registration.opens_own", "phone_id": phone_id,
+                "opens_own": opens_own,
+            }));
+        }
+    }
+
     fn set_app(&self, phone_id: &str, service: &str, valid: bool, way: phones::Way) -> bool {
         if !valid {
             hide_core::diagnostic!(json!({
@@ -3234,10 +3245,14 @@ impl Mobile {
                 }
                 Self::close_waiting(&mut inner, &seen);
             }
-            let targets: Vec<(String, Route)> = inner
+            // A line that is no agent's goes only to a phone whose app opens
+            // it; an older app would open it as an agent's.
+            let targets: Vec<(String, Route, bool)> = inner
                 .phones
                 .current()
-                .filter_map(|phone| Route::of(phone).map(|route| (phone.id.clone(), route)))
+                .filter_map(|phone| {
+                    Route::of(phone).map(|route| (phone.id.clone(), route, phone.opens_own))
+                })
                 .collect();
             let subject = inner
                 .settings
@@ -3256,7 +3271,11 @@ impl Mobile {
                 continue;
             }
             let generation = self.lock().live.stamp(notice.key.tag());
-            for (phone_id, route) in &targets {
+            let own = push::is_own(&notice.key);
+            for (phone_id, route, opens_own) in &targets {
+                if own && !opens_own {
+                    continue;
+                }
                 // A withdrawable job or held notice must never own a close.
                 match self.push_payload(&notice, &BTreeSet::new()) {
                     Ok(mut payload) => {

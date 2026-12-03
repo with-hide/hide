@@ -8,13 +8,15 @@ import { useSentPictures } from "../sentPictures";
 import type { DeskAttachment } from "../snapshot";
 
 /**
- * `tile` is a device tile's size (the rail, Settings' rows and the sidebar's
- * bot tiles), `row` a menu row's mark and a bot room's head, `line` a mark
+ * `app` is the phone bot tab's tile, an app icon's size; `tile` a device
+ * tile's (the rail, Settings' rows and the sidebar's bot tiles, the phone's
+ * room head), `row` a menu row's mark and a bot room's head, `line` a mark
  * inside a line of text, `badge` the corner of an agent's logo (where Hide
  * AI's owl sits) and `mark` an agent mark's own size, standing in for the
  * logo while logos are hidden.
  */
 const SIZE = {
+  app: "size-(--size-mobile-app-icon) rounded-xl",
   tile: "size-(--size-icon-button-standard) rounded-md",
   row: "size-(--size-icon-lg) rounded-sm",
   line: "size-(--size-icon) rounded-xs",
