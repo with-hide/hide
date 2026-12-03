@@ -8,7 +8,7 @@ import { useLayoutEffect, useState } from "react";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useFollowInterfaceLanguage, useInterfaceTranslation } from "../i18n/translator";
 import { DeviceConnecting } from "../mobile/HostList";
-import { AddChoice } from "../mobile/StartScreens";
+import { AddScreen } from "../mobile/StartScreens";
 import { ListScreen } from "../mobile/App";
 import { SettingsScreen } from "../mobile/SettingsScreen";
 import { Detail } from "../mobile/Detail";
@@ -98,7 +98,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
   return (
     <TooltipProvider>
       <div className={missionPage || state === "phone-prs" || state in PR_PAGE ? "h-screen w-full bg-background text-foreground" : "min-h-screen w-full bg-background text-foreground"} data-gallery-scene="mobile" data-scene-ready={ready ? "true" : undefined}>
-        {state === "phone-connecting" ? <DeviceConnecting t={t} name={PHONE_MAC} error={null} onChoose={noop} /> : state === "phone-add" ? <AddChoice t={t} onBack={noop} onComputer={noop} /> : look || leftover || conversation ? (
+        {state === "phone-connecting" ? <DeviceConnecting t={t} name={PHONE_MAC} error={null} onChoose={noop} /> : state === "phone-add" ? <AddScreen t={t} full={false} onBack={noop} onPair={noop} /> : look || leftover || conversation ? (
           <div className="h-screen">
             <Detail onBack={noop} />
           </div>

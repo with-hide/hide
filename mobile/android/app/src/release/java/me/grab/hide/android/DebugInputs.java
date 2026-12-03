@@ -9,4 +9,8 @@ final class DebugInputs {
     private DebugInputs() {}
 
     static void attach(ShellActivity activity, Bridge bridge, Intent intent) {}
+
+    static String scanned() {
+        return null;
+    }
 }

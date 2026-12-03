@@ -29,6 +29,29 @@ final class PairLinkTests: XCTestCase {
         XCTAssertNil(PairLink.accept(nil))
     }
 
+    func testARefusedCodeSaysWhetherItIsAnOlderHidesQr() {
+        // The QR a Mac on Tailscale showed before one QR served every phone: its own address, the /m/ page, a v1 payload.
+        let old = "https://mac.tail1234.ts.net/m/#pair=eyJ2IjoxLCJlbmRwb2ludCI6Imh0dHBzOi8vbWFjIiwiY29kZSI6ImMwZGUifQ"
+        XCTAssertNil(PairLink.accept(URL(string: old)))
+        XCTAssertEqual(PairLink.refusal(old), .oldHide)
+        XCTAssertEqual(PairLink.Refusal.oldHide.rawValue, "old_hide_qr")
+        let notHide = [
+            "",
+            "WIFI:S:home;T:WPA;P:secret;;",
+            "https://example.com/",
+            "https://example.com/#pair=abc",
+            "https://example.com/m/",
+            "https://example.com/m",
+            "https://example.com/m/#pair=",
+            "https://example.com/m/#pair=a.b",
+            "https://example.com/m/x#pair=abc",
+            "http://mac.tail1234.ts.net/m/#pair=abc",
+            "https://mac.tail1234.ts.net/m/#pair=" + String(repeating: "a", count: PairLink.maxBytes),
+        ]
+        for text in notHide { XCTAssertEqual(PairLink.refusal(text), .notHide, text) }
+        XCTAssertEqual(PairLink.Refusal.notHide.rawValue, "not_hide_qr")
+    }
+
     func testTheInboxGivesALinkOnceAndOnlyForAMinute() {
         var clock = Date(timeIntervalSince1970: 1000)
         let inbox = PairLinkInbox(now: { clock })

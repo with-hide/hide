@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { scanInApp } from "./ScanQr";
+import { readScanned, scanInApp } from "./ScanQr";
 
 const t = ((key: string) => key) as never;
 
@@ -28,5 +28,26 @@ describe("the app's QR scanner failures", () => {
     scannerRejects("cancelled");
     await scanInApp(t, vi.fn(), fail);
     expect(fail).not.toHaveBeenCalled();
+  });
+});
+
+describe("a code that is not a Hide pairing link", () => {
+  it("comes back from the app's scanner as why only, so the page says it instead of the camera reopening", async () => {
+    const fail = vi.fn();
+    scannerRejects("not_hide_qr");
+    await scanInApp(t, vi.fn(), fail);
+    expect(fail).toHaveBeenLastCalledWith("notHideQr");
+    scannerRejects("old_hide_qr");
+    await scanInApp(t, vi.fn(), fail);
+    expect(fail).toHaveBeenLastCalledWith("oldHideQr");
+  });
+
+  it("is told apart in the browser by the rule the app's scanners use", () => {
+    // The QR a Mac on Tailscale showed before one QR served every phone (hided's v1, the /m/ page).
+    expect(readScanned("https://mac.tail1234.ts.net/m/#pair=eyJ2IjoxLCJjb2RlIjoiYyJ9")).toBe("oldHideQr");
+    for (const text of ["WIFI:S:home;T:WPA;P:secret;;", "https://example.com/", "https://example.com/#pair=abc", "https://example.com/m/#pair=a.b",
+      "http://mac.tail1234.ts.net/m/#pair=abc", "https://mac.tail1234.ts.net/m/#pair=" + "a".repeat(1024)]) expect(readScanned(text)).toBe("notHideQr");
+    // A link of Hide's own origin that does not decode is a broken Hide link, not a stranger's code.
+    expect(readScanned("https://app.withhide.dev/#pair=abc")).toBe("qrError");
   });
 });

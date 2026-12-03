@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { TFunction } from "i18next";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AddChoice, AddScreen, FirstScreen, StartSettings } from "./StartScreens";
+import { AddScreen, FirstScreen, StartSettings } from "./StartScreens";
 
 let root: Root;
 let host: HTMLElement;
@@ -18,7 +18,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 
 it("the first screen has the three steps and routes its scan, demo and settings buttons", async () => {
   const calls: string[] = [];
-  await act(async () => root.render(<FirstScreen t={t} onScan={() => calls.push("scan")} onDemo={() => calls.push("demo")} onSettings={() => calls.push("settings")} />));
+  await act(async () => root.render(<FirstScreen t={t} error={null} onScan={() => calls.push("scan")} onDemo={() => calls.push("demo")} onSettings={() => calls.push("settings")} />));
   expect(host.querySelectorAll("ol > li")).toHaveLength(3);
   for (const selector of ["[data-phone-scan]", "[data-phone-demo-entry]", "[data-phone-first-settings]"]) host.querySelector<HTMLElement>(selector)!.click();
   expect(calls).toEqual(["scan", "demo", "settings"]);
@@ -53,18 +53,30 @@ it("the add page folds the pasted link under the scan, says when the browser is 
   expect(host.querySelector("[data-phone-add-full]")?.textContent).toBe("mobile.relay.limit");
 });
 
-it("기기 추가 asks what is added: a computer goes on to its QR page, an SSH server only says where it is added", async () => {
-  const calls: string[] = [];
-  await act(async () => root.render(<AddChoice t={t} onBack={() => calls.push("back")} onComputer={() => calls.push("computer")} />));
-  const computer = host.querySelector<HTMLElement>('[data-phone-add-kind="computer"]')!;
-  const server = host.querySelector<HTMLElement>('[data-phone-add-kind="server"]')!;
-  expect(computer.tagName).toBe("BUTTON");
-  expect(computer.textContent).toContain("mobile.add.computerBody");
-  expect(server.textContent).toContain("mobile.add.serverBody");
-  // Nothing on the phone adds a server: its choice holds no press.
-  expect(server.querySelector("button")).toBeNull();
-  expect(server.tagName).not.toBe("BUTTON");
-  computer.click();
-  host.querySelector<HTMLElement>('[data-phone-back="add-choice"]')!.click();
-  expect(calls).toEqual(["computer", "back"]);
+it("기기 추가 is the one 컴퓨터 추가 page: three steps from the computer's 기기 추가 › 폰, the scan, the paste row and SSH as one line", async () => {
+  await act(async () => root.render(<AddScreen t={t} full={false} onBack={() => {}} onPair={() => {}} />));
+  expect(host.querySelector("h1")?.textContent).toBe("mobile.add.title");
+  expect([...host.querySelectorAll("ol > li")].map((step) => step.textContent)).toEqual(["1mobile.add.step1", "2mobile.add.step2", "3mobile.add.step3"]);
+  expect(host.querySelector("[data-phone-scan]")?.textContent).toBe("mobile.relay.scan");
+  // An SSH server is added on the computer: on the phone it is one line that presses nothing.
+  const server = host.querySelector("[data-phone-add-server]")!;
+  expect(server.textContent).toBe("mobile.add.server");
+  expect(server.closest("button")).toBeNull();
+  expect(host.querySelector("[data-phone-add-kind]")).toBeNull();
+  // The line comes after the scan and the paste row, at the foot of the page.
+  expect(host.querySelector("[data-phone-paste-open]")!.compareDocumentPosition(server) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("a refused code is one warning line above the button, which then reads 다시 스캔; a camera failure keeps 스캔", async () => {
+  for (const [error, button] of [["notHideQr", "mobile.relay.scanAgain"], ["oldHideQr", "mobile.relay.scanAgain"], ["qrError", "mobile.relay.scanAgain"], ["cameraError", "mobile.relay.scan"]] as const) {
+    await act(async () => root.render(<FirstScreen t={t} error={error} onScan={() => {}} onDemo={() => {}} onSettings={() => {}} />));
+    const alert = host.querySelector('[role="alert"]')!;
+    const scan = host.querySelector("[data-phone-scan]")!;
+    expect(alert.textContent).toBe(`mobile.relay.${error}`);
+    expect(alert.compareDocumentPosition(scan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(scan.textContent).toBe(button);
+  }
+  await act(async () => root.render(<FirstScreen t={t} error={null} onScan={() => {}} onDemo={() => {}} onSettings={() => {}} />));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector("[data-phone-scan]")?.textContent).toBe("mobile.relay.scan");
 });
