@@ -294,6 +294,9 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 take("--model"),
                 take("--effort"),
             )?;
+            // `--repo` names one thing: a bot's project with `--bot`, else
+            // the agent's folder.
+            let mut repo = take("--repo");
             let bot = match (take("--bot"), on.contains("--no-bot")) {
                 (Some(_), true) => return Err("give --bot or --no-bot, not both".to_owned()),
                 (Some(bot), false) => {
@@ -308,7 +311,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                     Some(Some(Bot {
                         bot,
                         agent: agent.take(),
-                        project: take("--repo"),
+                        project: repo.take(),
                     }))
                 }
                 (None, true) if agent.is_none() => {
@@ -319,7 +322,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 (None, true) => Some(None),
                 (None, false) => None,
             };
-            let folder = match (take("--repo"), on.contains("--no-repo")) {
+            let folder = match (repo, on.contains("--no-repo")) {
                 (Some(_), true) => return Err("give --repo or --no-repo, not both".to_owned()),
                 (Some(path), false) => Some(Some(path)),
                 (None, true) => Some(None),
@@ -959,9 +962,14 @@ pub const ON_CORE_MACHINE: &str = "This automation runs on the machine that runs
 /// does not have: an automation runs on the core's machine (D-21), so a
 /// device's folder is refused rather than read there.
 fn device_folder(call: &Call) -> bool {
+    let project = |bot: &Option<hide_core::automations::BotRun>| {
+        bot.as_ref().is_some_and(|bot| bot.project.is_some())
+    };
     match call {
-        Call::Add(draft) => draft.folder.is_some(),
-        Call::Edit { changes, .. } => matches!(changes.folder, Some(Some(_))),
+        Call::Add(draft) => draft.folder.is_some() || project(&draft.bot),
+        Call::Edit { changes, .. } => {
+            matches!(changes.folder, Some(Some(_))) || changes.bot.as_ref().is_some_and(project)
+        }
         _ => false,
     }
 }
@@ -1530,6 +1538,31 @@ mod tests {
         assert!(device_folder(&call(&["edit", "n", "--repo", "/"])));
         assert!(!device_folder(&call(&["edit", "n", "--no-repo"])));
         assert!(!device_folder(&call(&["edit", "n", "--name", "m"])));
+        // A bot's project is a folder of the core's machine too (letter-56062 3).
+        let bot = [
+            "add",
+            "--name",
+            "n",
+            "--brief",
+            "t",
+            "--schedule",
+            "daily 09:00",
+            "--bot",
+            "b1",
+        ];
+        assert!(!device_folder(&call(&bot)));
+        let mut with_project = bot.to_vec();
+        with_project.extend(["--repo", "/"]);
+        assert!(device_folder(&call(&with_project)));
+        assert!(device_folder(&call(&[
+            "edit", "n", "--bot", "b1", "--repo", "/"
+        ])));
+        // `--repo` with `--bot` names the bot's project once, not the agent's folder too.
+        let edit = call_json(&request(&["edit", "n", "--bot", "b1", "--repo", "/"])).unwrap();
+        assert!(
+            edit.get("folder").is_none() && edit["bot"]["project"].is_string(),
+            "{edit}"
+        );
     }
 
     #[test]

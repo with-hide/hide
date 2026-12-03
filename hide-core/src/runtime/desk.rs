@@ -1095,17 +1095,7 @@ impl Runtime {
             return Ok(made);
         }
         let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
-        let selection = match post.selection {
-            Some(picked) => picked,
-            None => {
-                let own = self.desk_bot_own(&bot);
-                if own.agent.is_some() {
-                    own
-                } else {
-                    self.desk_selection(&bot).clone()
-                }
-            }
-        };
+        let selection = self.desk_post_selection(&bot, post.selection);
         let agent = selection.agent.ok_or("desk_agent_missing")?;
         // A message waits in the seat line while its agent is still read or
         // set up; one the machine cannot run is a person's to fix.
@@ -1131,10 +1121,48 @@ impl Runtime {
         Ok(thread)
     }
 
+    /// The agent a post to `bot` takes: `picked`, else the bot's own, else
+    /// the room's.
+    pub(in crate::runtime) fn desk_post_selection(
+        &self,
+        bot: &str,
+        picked: Option<crate::model::DeskSelection>,
+    ) -> crate::model::DeskSelection {
+        if let Some(picked) = picked {
+            return picked;
+        }
+        let own = self.desk_bot_own(bot);
+        if own.agent.is_some() {
+            own
+        } else {
+            self.desk_selection(bot).clone()
+        }
+    }
+
     /// Whether Hide Bot takes posts on this machine: on in Settings › Labs,
     /// with its worker running.
     pub(in crate::runtime) fn desk_posts_on(&self) -> bool {
         self.desk.stored.settings.enabled && self.desk.worker.is_some()
+    }
+
+    /// Hide Bot is on but its worker has not started yet (a launch): a post
+    /// waits for it rather than being refused.
+    pub(in crate::runtime) fn desk_posts_waking(&self) -> bool {
+        self.desk.stored.settings.enabled && self.desk.worker.is_none()
+    }
+
+    /// The thread a post keyed `intent` opened and the bot whose room it is
+    /// in, when one did.
+    pub(in crate::runtime) fn desk_posted(&self, intent: &str) -> Option<(u64, String)> {
+        let number = self.desk.threads.by_intent(intent)?;
+        let line = self.desk.threads.line(number)?;
+        Some((number, self.desk.bots.owner(line.bot.as_deref()).to_owned()))
+    }
+
+    /// Whether thread `number`'s file and the index that lists it are on
+    /// disk, as a restart would read them; always with no store (a test's).
+    pub(in crate::runtime) fn desk_post_on_disk(&self, number: u64) -> bool {
+        self.desk.threads.saved(number)
     }
 
     /// Thread `number`'s state now, none when no shown thread has it.
@@ -2782,14 +2810,20 @@ impl Runtime {
                     } else {
                         ThreadStopped::Process
                     });
-                    opened_by = line.opener.automation().map(str::to_owned);
+                    opened_by = line.opener.automation().map(|automation| {
+                        (
+                            automation.to_owned(),
+                            self.desk.bots.owner(line.bot.as_deref()).to_owned(),
+                        )
+                    });
                 }
                 // An automation's post its agent refused for the sign-in
-                // stops that automation (PRD bot-automation B15).
+                // stops that automation (PRD bot-automation B15), when it
+                // still writes to that bot with that agent.
                 if error == OpenError::Login
-                    && let Some(automation) = opened_by
+                    && let Some((automation, bot)) = opened_by
                 {
-                    self.automation_post_signed_out(&automation);
+                    self.automation_post_signed_out(&automation, &bot, adapter);
                 }
                 if error == OpenError::Login {
                     self.desk.sign_in_refused.insert(adapter);

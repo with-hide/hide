@@ -762,13 +762,66 @@ impl Runtime {
         self.post_bot_run(&(id, number), now);
     }
 
-    /// Places bot run `key`'s post in its bot's room, which ends the run
-    /// with the thread's number (PRD bot-automation D-28); a post a person
-    /// must make possible (a bot or project gone, an agent the bot cannot
-    /// run) stops the automation for them (D-14), any other refusal ends
-    /// the run failed with its code. A scheduled or missed run's post is
-    /// keyed by its due time and a manual run's by its number, so the same
-    /// time posts one thread across a restart (`desk_automation_post`).
+    /// The key bot run `key`'s post is placed under: a scheduled or missed
+    /// run's its due time, a manual run's its number, so the same time posts
+    /// one thread across a restart (`desk_automation_post`).
+    fn bot_post_intent(&self, key: &RunKey) -> Option<String> {
+        let run = self.run_of(key)?;
+        Some(match (run.trigger, run.due_unix_ms) {
+            (Trigger::Scheduled | Trigger::Missed, Some(due)) => {
+                format!("automation-{}-at{due}", key.0)
+            }
+            _ => format!("automation-{}-r{}", key.0, run.number),
+        })
+    }
+
+    /// Follows bot run `key` until its post is on disk (PRD bot-automation
+    /// D-28): a run with no post yet (one a stop cut between the run and its
+    /// post) posts under its own key, which finds the thread a post before
+    /// the stop made; while Hide Bot's worker starts it waits.
+    fn drive_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
+        let Some(intent) = self.bot_post_intent(key) else {
+            return false;
+        };
+        if let Some((number, bot)) = self.desk_posted(&intent) {
+            let mut changed = false;
+            if let Some(run) = self.run_mut(key)
+                && run.thread.is_none()
+            {
+                run.thread = Some(crate::automations::RunPost { number, bot });
+                changed = true;
+            }
+            return self.settle_bot_run(key, now) || changed;
+        }
+        if self.desk_posts_waking() {
+            return false;
+        }
+        self.post_bot_run(key, now);
+        true
+    }
+
+    /// Ends bot run `key` once its post's thread file and the index listing
+    /// it are on disk, so a stop never leaves a finished run with no post.
+    fn settle_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
+        let Some(number) = self
+            .run_of(key)
+            .and_then(|run| run.thread.as_ref())
+            .map(|post| post.number)
+        else {
+            return false;
+        };
+        if !self.desk_post_on_disk(number) {
+            return false;
+        }
+        self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
+        true
+    }
+
+    /// Places bot run `key`'s post in its bot's room; the run keeps the
+    /// thread and its bot and ends once they are on disk (PRD bot-automation
+    /// D-28, `settle_bot_run`). A post a person must make possible (a bot or
+    /// project gone, an agent the bot cannot run) stops the automation for
+    /// them (D-14), any other refusal ends the run failed with its code.
     fn post_bot_run(&mut self, key: &RunKey, now: u64) {
         let zone = self.zone();
         let language = self.interface_language();
@@ -781,17 +834,14 @@ impl Runtime {
         let Some(run) = automation.runs().find(|run| run.number == key.1) else {
             return;
         };
-        let intent = match (run.trigger, run.due_unix_ms) {
-            (Trigger::Scheduled | Trigger::Missed, Some(due)) => {
-                format!("automation-{}-at{due}", automation.id)
-            }
-            _ => format!("automation-{}-r{}", automation.id, run.number),
+        let Some(intent) = self.bot_post_intent(key) else {
+            return;
         };
         let previous = automation
             .runs()
             .rev()
             .filter(|run| run.number < key.1)
-            .find_map(|run| run.thread);
+            .find_map(|run| run.thread.as_ref().map(|post| post.number));
         let project = match bot.project.as_deref() {
             Some(project) => match self.automation_project(project) {
                 Some(mention) => Some(mention),
@@ -800,6 +850,8 @@ impl Runtime {
             None => None,
         };
         let day = run.due_unix_ms.unwrap_or(now);
+        let bot_id = bot.id.clone();
+        let key_intent = intent.clone();
         let post = super::desk::AutomationPost {
             bot: bot.id,
             to_agent: crate::automations::bot_prompt(
@@ -821,16 +873,18 @@ impl Runtime {
             },
         };
         match self.desk_automation_post(post) {
-            Ok(thread) => {
+            Ok(number) => {
+                let bot = self.desk_posted(&key_intent).map_or(bot_id, |(_, bot)| bot);
                 if let Some(run) = self.run_mut(key) {
-                    run.thread = Some(thread);
+                    run.thread = Some(crate::automations::RunPost { number, bot });
                 }
-                self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
+                self.settle_bot_run(key, now);
             }
             Err("desk_bot_unknown") => self.pause_for_person(key, PauseReason::BotDeleted, now),
             Err("desk_agent_missing") => {
                 self.pause_for_person(key, PauseReason::AgentMissing, now);
             }
+            Err("desk_off") if self.desk_posts_waking() => {}
             Err(code) => {
                 crate::diagnostic!(json!({
                     "component": "automations", "kind": "automation.post_refused",
@@ -874,7 +928,24 @@ impl Runtime {
     /// its sign-in (PRD bot-automation B15): the automation stops as its
     /// run would for a sign-in that ended, its own Needs You line, until a
     /// person turns it on again.
-    pub(super) fn automation_post_signed_out(&mut self, id: &str) {
+    pub(super) fn automation_post_signed_out(
+        &mut self,
+        id: &str,
+        bot: &str,
+        agent: hide_desk::AdapterId,
+    ) {
+        // A late refusal of a post to another bot or agent than the
+        // automation writes to now says nothing about its next post.
+        let current = self.automations.book.find(id).and_then(|automation| {
+            let runner = automation.bot()?;
+            (runner.id == bot).then(|| runner.agent.clone())
+        });
+        let Some(picked) = current else {
+            return;
+        };
+        if self.desk_post_selection(bot, picked).agent != Some(agent) {
+            return;
+        }
         let Some(automation) = self.automation_mut(id) else {
             return;
         };
@@ -1125,7 +1196,7 @@ impl Runtime {
         self.automations
             .viewing
             .retain(|_, since| now.saturating_sub(*since) < VIEWING_HOLD_MS);
-        let mut work: Vec<(RunKey, RunState, bool, bool)> = Vec::new();
+        let mut work: Vec<(RunKey, RunState, bool, bool, bool)> = Vec::new();
         for automation in &self.automations.book.automations {
             for run in automation.runs() {
                 if run.state.active() || run.closing || run.opened.is_some() {
@@ -1134,13 +1205,15 @@ impl Runtime {
                         run.state,
                         run.closing,
                         run.opened.is_some(),
+                        automation.bot().is_some(),
                     ));
                 }
             }
         }
         let mut changed = false;
-        for (key, state, closing, opened) in work {
+        for (key, state, closing, opened, bot) in work {
             changed |= match state {
+                RunState::Starting if bot => self.drive_bot_run(&key, now),
                 RunState::Starting => self.drive_start(&key, now),
                 RunState::Running => self.follow_run(&key, now),
                 _ => false,

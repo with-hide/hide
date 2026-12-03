@@ -268,7 +268,7 @@ fn phone_run(run: &RunSnapshot) -> PhoneRun {
         reason: run.reason.clone(),
         seen: run.seen,
         spend: run.spend,
-        thread: run.thread,
+        thread: run.thread.clone(),
     }
 }
 

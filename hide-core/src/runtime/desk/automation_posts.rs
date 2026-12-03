@@ -81,6 +81,26 @@ fn records(runtime: &mut Runtime, id: &str) -> Vec<Value> {
     show(runtime, id)["records"].as_array().unwrap().clone()
 }
 
+/// Ticks past the drive interval until every run's post is on disk and the
+/// run ended (`settle_bot_run`), as the clock does each second.
+fn settle(runtime: &mut Runtime, from: u64) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut at = from;
+    while runtime
+        .automation_book()
+        .iter()
+        .any(|automation| automation.active_run().is_some())
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the posts never reached the disk"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        at += 2_000;
+        runtime.tick_automations(at);
+    }
+}
+
 /// The room's rows now, newest first.
 fn room(runtime: &mut Runtime) -> Vec<Value> {
     runtime.snapshot_delta_payload(0);
@@ -100,6 +120,7 @@ fn each_time_writes_one_post_in_the_bot_s_room_and_the_run_ends_with_its_thread(
     let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
 
     assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
     let first = &records(&mut runtime, &id)[0];
     assert_eq!(
         (
@@ -143,6 +164,7 @@ fn each_time_writes_one_post_in_the_bot_s_room_and_the_run_ends_with_its_thread(
     opened(&mut runtime, AdapterId::CLAUDE);
     let ran = automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     assert_eq!(ran["run"], 2);
+    settle(&mut runtime, due);
     assert_eq!(records(&mut runtime, &id)[0]["thread"]["number"], 2);
     assert_eq!(room(&mut runtime).len(), 2);
 
@@ -164,6 +186,7 @@ fn a_time_missed_across_a_restart_after_its_post_posts_once() {
     let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
     let before = runtime.automation_book().clone();
     assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
     assert_eq!(room(&mut runtime).len(), 1);
     drop(runtime);
 
@@ -177,6 +200,7 @@ fn a_time_missed_across_a_restart_after_its_post_posts_once() {
         },
     );
     assert!(runtime.tick_automations(due + 5 * MINUTE_MS));
+    settle(&mut runtime, due + 5 * MINUTE_MS);
     let records = records(&mut runtime, &id);
     let run = records
         .iter()
@@ -187,6 +211,95 @@ fn a_time_missed_across_a_restart_after_its_post_posts_once() {
         (&json!("missed"), &json!(1))
     );
     assert_eq!(room(&mut runtime).len(), 1, "one post for the one time");
+}
+
+/// letter-56062 1: a stop that saved the book before the post's files leaves
+/// an open run; after the restart it posts under its own key, so a room the
+/// stop left without the post gets it once, and a room that has it gets
+/// nothing more; either way the run ends with that thread.
+#[test]
+fn a_run_saved_before_its_post_reached_the_disk_posts_once_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    // The book as a stop before the post's files were written leaves it.
+    let mut cut = runtime.automation_book();
+    for record in &mut cut[0].records {
+        if let crate::automations::Entry::Run(run) = record {
+            run.state = crate::automations::RunState::Starting;
+            run.ended_at_unix_ms = None;
+        }
+    }
+    drop(runtime);
+
+    for (room_left, posts) in [
+        (tempfile::tempdir().unwrap(), "a room with no post"),
+        (root, "a room with the post"),
+    ] {
+        let (mut runtime, _received) = started(room_left.path());
+        book(
+            &mut runtime,
+            room_left.path(),
+            crate::automations::Stored {
+                automations: cut.clone(),
+                ..Default::default()
+            },
+        );
+        settle(&mut runtime, due + MINUTE_MS);
+        let run = &records(&mut runtime, &id)[0];
+        assert_eq!(
+            (
+                &run["state"],
+                &run["thread"]["number"],
+                &run["thread"]["bot"]
+            ),
+            (&json!("succeeded"), &json!(1), &json!("hide")),
+            "{posts}: {run}"
+        );
+        assert_eq!(
+            room(&mut runtime).len(),
+            1,
+            "{posts}: one post for the one time"
+        );
+    }
+}
+
+/// letter-56062 2: a run keeps the bot its post went to, and a late sign-in
+/// refusal of that post stops the automation only while it still writes to
+/// that bot with that agent.
+#[test]
+fn an_old_post_s_sign_in_refusal_leaves_an_automation_moved_to_another_bot() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    let send = sent(&received);
+    thread_call(
+        &mut runtime,
+        json!({"bot_create": {"name": "Triage", "agent": "claude"}}),
+    )
+    .unwrap();
+    automations(
+        &mut runtime,
+        json!({"call": "edit", "id": id, "bot": {"id": "b1"}}),
+    )
+    .unwrap();
+
+    runtime.test_seat_report(SeatReport::OpenFailed {
+        adapter: AdapterId::CLAUDE,
+        error: OpenError::Login,
+        turn: send.tag,
+    });
+    let shown = show(&mut runtime, &id);
+    assert!(shown["paused"].is_null(), "{shown}");
+    assert_eq!(
+        records(&mut runtime, &id)[0]["thread"],
+        json!({"number": 1, "bot": "hide", "state": records(&mut runtime, &id)[0]["thread"]["state"]}),
+        "the old run opens the room its post is in"
+    );
 }
 
 /// letter-55999 3: a post the room cannot take for its full line ends the
@@ -321,6 +434,7 @@ fn a_usage_limit_skips_nothing_and_a_sign_in_refused_stops_it() {
     }]);
 
     assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
     assert_eq!(records(&mut runtime, &id)[0]["thread"]["number"], 1);
     let send = sent(&received);
     runtime.test_seat_report(SeatReport::OpenFailed {
@@ -379,6 +493,7 @@ fn a_bot_automation_and_its_post_are_counted_with_their_runner_and_opener() {
     statistics.take();
     let (id, _) = add_bot(&mut runtime, json!({"id": "hide"}));
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, super::super::unix_milliseconds());
     drop(runtime);
     let seen = std::cell::RefCell::new(Vec::new());
     wait_for("the counts", || {

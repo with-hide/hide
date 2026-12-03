@@ -412,10 +412,20 @@ pub struct Run {
     /// here. Capped across the automation's runs (`RESULT_CAP`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub results: Vec<RunResult>,
-    /// The thread a bot automation's run posted (PRD bot-automation D-28):
-    /// its mark is that thread's state now, read where it is shown.
+    /// The post a bot automation's run made (PRD bot-automation D-28): its
+    /// mark is that thread's state now, read where it is shown, and it opens
+    /// the room of the bot that took the post, whatever the automation
+    /// writes to since. The run ends once the post is on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<u64>,
+    pub thread: Option<RunPost>,
+}
+
+/// The thread a bot run's post opened, and the bot whose room holds it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunPost {
+    pub number: u64,
+    pub bot: String,
 }
 
 /// A View the run's agent opened, as the run's 결과 keeps it: what the View
@@ -1569,10 +1579,12 @@ pub struct RunSnapshot {
 }
 
 /// A bot automation's run's thread as its mark reads it: its state now,
-/// none once the thread is gone (the cap took it, or its bot was deleted).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+/// none once the thread is gone (the cap took it, or its bot was deleted),
+/// and the bot whose room it is in.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RunThread {
     pub number: u64,
+    pub bot: String,
     pub state: Option<crate::model::DeskThreadState>,
 }
 
@@ -1683,9 +1695,10 @@ impl AutomationsSnapshot {
                                 Vec::new()
                             },
                             has_results: !run.results.is_empty(),
-                            thread: run.thread.map(|number| RunThread {
-                                number,
-                                state: thread_state(number),
+                            thread: run.thread.as_ref().map(|post| RunThread {
+                                number: post.number,
+                                bot: post.bot.clone(),
+                                state: thread_state(post.number),
                             }),
                         }),
                         Entry::Skipped {
@@ -2460,6 +2473,7 @@ mod tests {
     /// `agent` and `folder`, and each reads back as it was.
     #[test]
     fn an_agent_automation_is_written_as_before_and_a_bot_s_in_its_place() {
+        use serde_json::json;
         let now = at("2026-11-19T09:00");
         let agent = automation(daily("09:00"), now);
         let written = serde_json::to_value(&agent).unwrap();

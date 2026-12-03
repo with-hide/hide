@@ -846,6 +846,12 @@ impl ThreadStore {
             .remove_written(hide_kit::layout::desk_thread_file(&self.dir, number))
     }
 
+    /// Whether the index may still be older than the one handed last.
+    pub(crate) fn index_pending(&self) -> bool {
+        self.files
+            .pending(&hide_kit::layout::desk_threads_index(&self.dir))
+    }
+
     /// Whether the thread's file may still be older than its body in
     /// memory, which is then kept.
     pub(crate) fn body_pending(&self, number: u64) -> bool {

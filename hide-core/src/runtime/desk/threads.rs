@@ -282,6 +282,14 @@ impl Threads {
         self.changed(number);
     }
 
+    /// Whether thread `number`'s file and an index listing it are on disk;
+    /// always with no store (a test's).
+    pub(super) fn saved(&self, number: u64) -> bool {
+        self.store
+            .as_ref()
+            .is_none_or(|store| !store.body_pending(number) && !store.index_pending())
+    }
+
     /// Lets go of thread `number`'s body once it is on disk.
     pub(super) fn drop_body(&mut self, number: u64) {
         if self
