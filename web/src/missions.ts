@@ -820,7 +820,7 @@ export type TurnItem<N extends MissionNodeBrief = MissionNode> =
   | { kind: "attention"; node: N; attention: NonNullable<N["attention"]> }
   | { kind: "worker_blocked"; node: N; cause: EscalationCause; line: string | null }
   | { kind: "human_turn"; node: N; human: WorkerHuman }
-  | { kind: "landing"; nodes: N[]; git: boolean; due: boolean };
+  | { kind: "landing"; nodes: N[]; git: boolean; due: boolean; state?: true };
 
 /** A worker row the core raised past its parent: the cause, the line its blocked turn left, and for a person's turn what and where (PRD ask-human B25). */
 export type WorkerEscalation = { cause: EscalationCause; line: string | null; human?: WorkerHuman | null };
@@ -880,8 +880,12 @@ export function decisionAnswered(mission: Pick<Mission, "question" | "answer" | 
   return answer != null && answer.key === (mission.question?.key ?? 0) && answer.state !== "unconfirmed" && mission.answer_failed == null;
 }
 
-/** Whether a turn item still waits on the operator: all but a decision they answered (`decisionAnswered`). */
+/**
+ * Whether a turn item still waits on the operator: all but a decision they answered (`decisionAnswered`) and a merge wait's landing the
+ * core did not ask of them (`state`), which the map draws as where the mission stands.
+ */
 export function awaitsOperator(item: TurnItem<MissionNodeBrief>): boolean {
+  if (item.kind === "landing") return item.state !== true;
   return item.kind !== "decision" || !item.answered;
 }
 
@@ -898,7 +902,8 @@ export function turnItems<N extends MissionNodeBrief>(mission: MissionBrief<N>, 
   const answered: TurnItem<N>[] = mission.decision && decisionAnswered(mission) ? [{ kind: "decision", answered: true }] : [];
   const items = [...answered, ...askItems(mission, mission.asks)];
   const waiting = mission.status === "merge_wait" ? landingOrder(mission) : [];
-  if (waiting.length > 0 && !items.some((item) => item.kind === "landing")) items.push({ kind: "landing", nodes: waiting, git: waiting.every((node) => node.pr == null), due: false });
+  // What a merge wait has left to merge or join that the core did not ask is the mission's state: drawn, never counted as the operator's turn.
+  if (waiting.length > 0 && !items.some((item) => item.kind === "landing")) items.push({ kind: "landing", nodes: waiting, git: waiting.every((node) => node.pr == null), due: false, state: true });
   return items;
 }
 

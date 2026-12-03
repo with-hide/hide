@@ -84,6 +84,29 @@ describe("the group a mission stands in (B5) and the rail's number (D-08)", () =
   });
 });
 
+describe("the group a mission stands in, from the core's asks (mission-126 A1)", () => {
+  // The same merge wait the older rule above counts as the operator's: the core that sends its asks judges it, so the list agrees with
+  // the sidebar, the device's Needs You number and the notices.
+  const waiting = { status: "merge_wait" as const, nodes: [node("x", { status: "done", pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["x"] };
+
+  it("puts a merge wait whose core asks nothing in 머지 기다림, still drawing what is left to merge, and counts it nowhere", () => {
+    const entry = missionEntry(mission("m", { ...waiting, asks: [] }), () => null);
+    expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["merge_wait", 0, "landing"]);
+    expect(turnCount([entry])).toBe(0);
+  });
+
+  it("puts a merge the core asks of the operator in 내 차례 and counts it once", () => {
+    const entry = missionEntry(mission("m", { ...waiting, asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] }), () => null);
+    expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["turn", 1, "landing"]);
+    expect(turnCount([entry])).toBe(1);
+  });
+
+  it("puts a running mission whose core asks nothing in 진행 중 even with a decision it no longer asks", () => {
+    expect(group(mission("m", { decision: "Which order?", asks: [] }))).toBe("running");
+    expect(group(mission("m", { decision: "Which order?", asks: [{ kind: "decision", since_unix_ms: 1 }] }))).toBe("turn");
+  });
+});
+
 describe("the list's order (B5, B7)", () => {
   it("draws only groups that hold a mission, top down, open ones newest first and closed ones by when they closed", () => {
     const entries = [

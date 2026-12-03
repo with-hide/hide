@@ -987,6 +987,21 @@ it("draws a mission's asks on its one 내 차례 row, the first the core says wa
   }
 });
 
+it("stands a merge wait whose core asks nothing in 머지 기다림 with no count, and one whose merge it asks in 내 차례 (mission-126 A1)", async () => {
+  const left = [node("x", "done", { pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })];
+  const quiet = mission("m-wait", { status: "merge_wait", nodes: left, landing_order: ["x"], asks: [] });
+  const asked = mission("m-merge", { status: "merge_wait", nodes: left, landing_order: ["x"], asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] });
+  const { container, click, unmount } = await connect([quiet, asked]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    const grouped = (name: string) => [...container.querySelectorAll(`[data-phone-mission-group="${name}"] [data-phone-mission]`)].map((row) => row.getAttribute("data-phone-mission"));
+    expect([grouped("turn"), grouped("merge_wait")]).toEqual([["m-merge"], ["m-wait"]]);
+    expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+  } finally {
+    await unmount();
+  }
+});
+
 it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the agents tab, as the desktop counts it", async () => {
   const now = Date.now();
   const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
