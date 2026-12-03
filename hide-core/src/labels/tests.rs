@@ -4812,7 +4812,8 @@ fn a_native_question_is_the_second_line_until_the_label_says_what_to_reply() {
     );
     // The first question, whole: it is shorter than the longest question a
     // row says (`MAX_EXPECTED_REPLY_CHARS`).
-    let question = "첫 실행 마법사를 몇 단계로 나눌까요? 지금은 세 단계 안과 다섯 단계 안이 있습니다";
+    let question =
+        "첫 실행 마법사를 몇 단계로 나눌까요? 지금은 세 단계 안과 다섯 단계 안이 있습니다";
     assert_eq!(
         (
             shown["detail"].as_str(),
@@ -7601,7 +7602,10 @@ fn a_question_turn_is_said_in_its_questions_own_sentence_everywhere() {
             json!({"pane_id": "p1", "workspace_id": "w1", "tab_id": "w1:t1", "terminal_id": "t1",
                    "revision": 1, "focused": false, "agent_status": "done", "agent": "claude",
                    "name": "becalm", "cwd": "/checkouts/fixture", "state_change_seq": 2}),
-            &[("user", "BeCalm 데이터 수신 상태 점검해 줘"), ("assistant", answer)],
+            &[
+                ("user", "BeCalm 데이터 수신 상태 점검해 줘"),
+                ("assistant", answer),
+            ],
             json!({"goal": "BeCalm 데이터 수신 점검", "goal_update": "keep", "line": LINE,
                    "end": "question", "work": {"missed": [{"kind": "ask", "text": SENTENCE,
                    "same_as": null, "quote": quote, "ask_type": "decision",
