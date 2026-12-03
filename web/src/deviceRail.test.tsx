@@ -137,7 +137,7 @@ describe("a bot's tile (PRD hide-external-control D-50, B39, B41)", () => {
   it("draws the owl its name chooses, names it a bot and its mode, and carries what waits on it in a grey number", () => {
     const html = bot(3);
     const look = botLook("nightly");
-    expect(html).toContain(`data-bot-face="${look.shape}:${look.color}"`);
+    expect(html).toContain(`data-bot-face="${look.animal}:${look.color}"`);
     expect(button(html)).toContain('aria-label="nightly, Bot, Own space, Bot&#x27;s turn 3"');
     expect(marks(html)).toEqual([["tool_turn", "3"]]);
     expect(html).toContain("bg-muted-foreground");

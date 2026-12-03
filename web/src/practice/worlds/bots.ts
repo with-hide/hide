@@ -5,9 +5,9 @@
 // An outside AI running `hide bot join` is something a practice screen
 // cannot run, so the join is staged: a few seconds after the learner sent the
 // sentence, its AI joins, the bot is connected in the mode picked and, in its
-// own space, its owl lands on the rail. A few seconds later the 전체
+// own space, its face lands on the rail. A few seconds later the 전체
 // bot's agent asks the operator a question, and its row stands in 내 차례
-// wearing that bot's owl. Nothing leaves the page.
+// wearing that bot's face. Nothing leaves the page.
 
 import type { AccessCall } from "../../accessCall";
 import type { BotModeKind } from "../../bots";

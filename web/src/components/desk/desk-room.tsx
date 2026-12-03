@@ -9,7 +9,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import type { ComposerTray } from "../../deskComposer";
-import { HideBotFace } from "../../AgentMark";
+import { HideBotFace } from "../bot-mark";
 import { StatusMark } from "../status-mark";
 import { FileDropZone } from "./file-drop";
 

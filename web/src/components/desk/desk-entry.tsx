@@ -1,4 +1,4 @@
-import { HideBotFace } from "../../AgentMark";
+import { HideBotFace } from "../bot-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";

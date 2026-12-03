@@ -2,7 +2,6 @@ import { agentMarkOf, monogram } from "./agentLogos";
 import { BotFace } from "./components/bot-mark";
 import { AutomationMark, type AutomationBadge } from "./components/automation-mark";
 import hideMark from "./assets/hide-mark.png";
-import hideBotFace from "../../design/brand/hide-icon-blinking.svg";
 import { cn } from "./lib/utils";
 
 // The agent's own mark: the logo of each supported agent (agentLogos.ts picks it
@@ -26,17 +25,6 @@ const GROUND: Record<BadgeGround, string> = { sidebar: "bg-sidebar", card: "bg-c
  */
 export function HideMark({ className = "" }: { className?: string }) {
   return <img src={hideMark} alt="" aria-hidden="true" data-hide-mark="true" className={cn("shrink-0 rounded-xs object-contain", className)} />;
-}
-
-/**
- * Hide Bot's face (PRD hide-bot-threads D-01): the blinking Hide icon
- * (`design/brand/hide-icon-blinking.svg`) wherever Hide Bot is named, the
- * sidebar row, the room's head, a reply's line, a Needs You row, the `@`
- * menu's thread and Settings › Bots; decorative, since `Hide Bot` stands
- * beside it. `HideMark` stays the Hide AI mark.
- */
-export function HideBotFace({ className = "" }: { className?: string }) {
-  return <img src={hideBotFace} alt="" aria-hidden="true" data-hide-bot-face="true" className={cn("size-(--size-icon) shrink-0 rounded-xs object-contain", className)} />;
 }
 
 /** The 11 badge on a provider icon's lower-right corner: Hide AI started this agent (PRD hide-ai-origin-mark D-04). */

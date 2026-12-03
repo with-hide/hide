@@ -44,7 +44,7 @@ Removing the device in front moves the front to This Mac; that device's agents s
 
 Each bot (an external tool, Settings › 봇) connected in its own space has a tile after `+`, under a short line, one per bot in the order the bots connected, and only the bots of this window's core (PRD hide-external-control D-50, D-51; mission-87).
 A 전체 bot has no tile: it works as the operator, so its work is in the operator's lists, and Settings › 봇 lists it (operator decision 2026-11-22).
-A bot's tile is the size of a device's and draws the bot's owl on its tile colour, both chosen from its name (`botLook` in `web/src/bots.ts`: one of seven owls and one of seven `--bot-*` colours), so the same bot looks the same on the rail, in Settings, in a menu and on its agents' marks, and never reads as a machine.
+A bot's tile is the size of a device's and draws the bot's animal on its tile colour, both chosen from its name (`botLook` in `web/src/bots.ts`: one of seven animals and one of seven `--bot-*` colours, the faces a Hide Bot wears too, PRD Hide Bot 2 D-19), so the same bot looks the same on the rail, in Settings, in a menu and on its agents' marks, and never reads as a machine.
 Since every tile is a bot in its own space, the tile marks no mode; its hint is `<name> · 봇 · 봇 공간`, with `봇 차례 N` while something waits on the bot.
 Its one mark is a grey pill (`--muted-foreground`) with the number of what waits on the bot's answer, `9+` from 10, and no Needs You, app badge or notice of the operator's counts it (B39, B41).
 A bot with nothing waiting has no mark; its tile opens its cell as follows.
@@ -88,7 +88,7 @@ When this computer's app is older than that screen's page, the display says `Upd
 The count marks of a paired computer's tile come from the counts its core sends over the connection, which the letters work adds; until then its tile carries none.
 
 A right-click on the rail offers `기기 목록 숨기기`.
-While the rail is hidden the top row's device name becomes a `This Mac ⌄` menu that lists the devices (a check on the one in front), then, after a line, the bots in their own space with their owls and their grey number, `기기 추가…` and `기기 목록 표시`; while a bot's cell is in front the top row names the bot, `nightly 봇`.
+While the rail is hidden the top row's device name becomes a `This Mac ⌄` menu that lists the devices (a check on the one in front), then, after a line, the bots in their own space with their faces and their grey number, `기기 추가…` and `기기 목록 표시`; while a bot's cell is in front the top row names the bot, `nightly 봇`.
 The View menu of the desktop app carries `Toggle device rail` (`toggle_device_rail`, no default chord, bindable in Settings › Shortcuts like the sidebar switch); a browser tab uses the `This Mac ⌄` menu.
 The hidden state is the core's `ui_state.device_rail_visible`, kept beside `left_sidebar_visible`, so it survives a restart.
 

@@ -43,7 +43,7 @@ function useRevealOnKeyboardFocus(id: string) {
  * does (issue 2514), or in an external tool's cell the tool, drawn with its rail tile's letters and no `+`, since
  * what the operator starts is never the tool's work (PRD hide-external-control B40).
  */
-/** `glyph` is the operator's word, or a bot's name, whose owl fills the circle. */
+/** `glyph` is the operator's word, or a bot's name, whose face fills the circle. */
 export type OperatorNode = Node<{ label: string; glyph: string; tool: string | null; startLabel: string; start: (() => void) | null }, "operator">;
 /** The dashed circle where a project's next session would stand; pressing it starts one there (issue 2514). */
 export type StartSlotNode = Node<{ workspaceId: string; label: string; accent: ProjectAccent; muted: boolean; start: (workspaceId: string) => void }, "start">;
