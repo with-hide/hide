@@ -68,6 +68,7 @@ import {
   type ChangeRequestRef,
   type Checkout,
   type DeskAgentId,
+  type DeskBotFilter,
   type DeskLocation,
   type DeskPermission,
   type EditorDocumentSnapshot,
@@ -101,7 +102,8 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
+import { rowBot } from "./deskBots";
+import { closeSession as closeDeskSession, deskShown, hideDesk, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { callDeskThreads } from "./deskThreadCall";
 import { focusedPaneOf, useShellStore } from "./store";
@@ -157,6 +159,21 @@ export type Actions = ReturnType<typeof createActions>;
  * Panels display calls the lane through the core's call number instead
  * (`laneCalls.ts`), the one way a call from the CLI or another page arrives too.
  */
+/**
+ * The bot a thread is in, as far as this window knows (PRD Hide Bot 2 B7): its row, its Needs You row, or the `@`
+ * menu's newest threads of each bot; null for an older thread none of them holds, whose room then stays.
+ */
+function knownThreadBot(thread: number): string | null {
+  const shell = useShellStore.getState();
+  const section = shell.deskThreads;
+  const row = section ? (section.rows.find((one) => one.number === thread) ?? section.live_rows.find((one) => one.number === thread)) : undefined;
+  if (row) return rowBot(row);
+  const ask = section?.asks.find((one) => one.thread === thread);
+  if (ask) return rowBot(ask);
+  const mention = shell.deskMentions?.threads?.find((one) => one.number === thread);
+  return mention ? rowBot(mention) : null;
+}
+
 export function laneCalled(event: Parameters<DispatchFn>[0]): boolean {
   const payload = event.payload;
   switch (event.kind) {
@@ -2977,17 +2994,51 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openDeskSession(paneId: string, options: { answer?: boolean; thread?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().screen?.kind !== "desk") this.openDesk();
-      ui().setDeskRoom((room) => openDeskSession(room, paneId, options));
+      const bot = options.thread === undefined ? undefined : (knownThreadBot(options.thread) ?? undefined);
+      ui().setDeskRoom((room) => openDeskSession(room, paneId, { ...options, bot }));
     },
 
     /**
      * A Hide Bot thread opened at the right on its replies tab (PRD hide-bot-threads B9, B12, B19, B54), from any
-     * screen: a row of the center list, a head count, a chip, a Needs You row or its notice.
+     * screen: a row of the center list, a head count, a chip, a Needs You row or its notice; in its bot's room
+     * (PRD Hide Bot 2 B7, B18).
      */
-    openDeskThread(thread: number) {
+    openDeskThread(thread: number, bot?: string) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().screen?.kind !== "desk") this.openDesk();
-      ui().setDeskRoom((room) => openDeskThread(room, thread));
+      const owner = bot ?? knownThreadBot(thread) ?? undefined;
+      ui().setDeskRoom((room) => openDeskThread(room, thread, owner));
+    },
+
+    /** A bot's room (PRD Hide Bot 2 B7), from any screen; the sidebar's tile leaves it when pressed again (`pressBotTile`). */
+    openDeskBot(bot: string) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
+      ui().setDeskRoom((room) => openDeskBot(room, bot));
+    },
+
+    /** The sidebar's bot section folded to its first row, or unfolded (B3): the core keeps it, the same in every window. */
+    deskBotsFold(folded: boolean) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bots_folded: folded } });
+    },
+
+    /** A room's project filter (B11), or none; kept per bot by the core. */
+    deskBotFilter(bot: string, filter: DeskBotFilter | null) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_filter: { bot, filter } } });
+    },
+
+    /** `모두 읽음으로 표시` on a bot's tile (B12): every thread of that bot read, in one event. */
+    deskBotSeen(bot: string) {
+      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { bot } });
+    },
+
+    /**
+     * `안 읽음으로 표시` on a thread's row (B12): its last reply unread again. Open at the right, the thread would be
+     * read again at once, so it closes there first.
+     */
+    deskThreadUnread(thread: number) {
+      if (ui().deskRoom.thread === thread) ui().setDeskRoom(closeDeskSession);
+      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, unread: true } });
     },
 
     /**
@@ -3147,8 +3198,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** The agent, model or effort under the composer (B4, B8, B9); a model or effort left null keeps the current one. */
-    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null) {
-      dispatch({ schema_version: 2, kind: "desk_select", payload: { agent, model, effort } });
+    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null, bot?: string) {
+      // An older core refuses a field it does not know, so `bot` goes only to one that lists bots (PRD Hide Bot 2 B8).
+      const named = bot !== undefined && useShellStore.getState().desk?.bots !== undefined;
+      dispatch({ schema_version: 2, kind: "desk_select", payload: named ? { bot, agent, model, effort } : { agent, model, effort } });
     },
 
     /** A thread's model or effort, in its own box (PRD hide-bot-threads D-10, B30): its agent never changes. */

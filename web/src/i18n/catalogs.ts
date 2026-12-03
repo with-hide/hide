@@ -22,6 +22,7 @@ import { kindsCatalogs, kindsEnglish } from "./resources/kinds";
 import { plansCatalogs, plansEnglish } from "./resources/plans";
 import { conversationCatalogs, conversationEnglish } from "./resources/conversation";
 import { deskCatalogs, deskEnglish } from "./resources/desk";
+import { deskBotsCatalogs, deskBotsEnglish } from "./resources/deskBots";
 import { archiveCatalogs, archiveEnglish } from "./resources/archive";
 import { boardCatalogs, boardEnglish } from "./resources/board";
 import { cleanupCatalogs, cleanupEnglish } from "./resources/cleanup";
@@ -103,6 +104,7 @@ export const english = {
   ...plansEnglish,
   ...kindsEnglish,
   ...deskEnglish,
+  ...deskBotsEnglish,
   ...conversationEnglish,
   ...archiveEnglish,
   ...shellEnglish,
@@ -191,6 +193,7 @@ export const catalogs = {
     ...plansCatalogs.ko,
     ...kindsCatalogs.ko,
     ...deskCatalogs.ko,
+    ...deskBotsCatalogs.ko,
     ...conversationCatalogs.ko,
     ...archiveCatalogs.ko,
     ...shellCatalogs.ko,
@@ -274,6 +277,7 @@ export const catalogs = {
     ...plansCatalogs["zh-CN"],
     ...kindsCatalogs["zh-CN"],
     ...deskCatalogs["zh-CN"],
+    ...deskBotsCatalogs["zh-CN"],
     ...conversationCatalogs["zh-CN"],
     ...archiveCatalogs["zh-CN"],
     ...shellCatalogs["zh-CN"],
@@ -357,6 +361,7 @@ export const catalogs = {
     ...plansCatalogs.ja,
     ...kindsCatalogs.ja,
     ...deskCatalogs.ja,
+    ...deskBotsCatalogs.ja,
     ...conversationCatalogs.ja,
     ...archiveCatalogs.ja,
     ...shellCatalogs.ja,

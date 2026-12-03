@@ -80,7 +80,7 @@ async function startDesk(page: Page, name: string, open = true, agents = true): 
   await enterWorkspace(page, "fixture");
   if (!open) return { page, engine, daemon, pane };
   await switchDesk(page, true);
-  await page.locator("[data-desk-sidebar-row]").click();
+  await page.locator('[data-sidebar-bot="hide"]').click();
   await expect(page.locator("[data-desk-screen]")).toBeVisible();
   return { page, engine, daemon, pane };
 }
@@ -146,7 +146,7 @@ test("the session's 뷰 N list holds 볼 것 above 본 것, newest first, previe
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await switchDesk(page, true);
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     // Opened while the operator is on Desk, away from the agent's pane, both wait to be looked at.
     for (const file of ["notes.md", "plan.md"]) {
       const answer = await agent(["file", "open", file]);
@@ -304,7 +304,7 @@ test("a file saved with ⌘S on Desk's desk leaves no unsaved draft in the brows
     await expect.poll(kept).toBe(false);
 
     await page.reload();
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
     expect(await storedDrafts(page)).toEqual([]);
     await expect(page.locator("[data-draft-recovery]")).toHaveCount(0);
@@ -325,7 +325,7 @@ test("a draft notice stands above Desk's input boxes, never over them (PRD desk-
     const elsewhere = `${repo}/plan.md`;
     await seedDraft(page, { id: draftId("host-another", repo, elsewhere, "local"), host: "host-another", device: "local", root: repo, path: elsewhere, contents: "other host\n", updated_at: 1 });
     await page.reload();
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await row(page, desk.pane).click();
     await expect(page.locator(`[data-desk-thread-panel="${desk.pane}"]`)).toBeVisible();
     const notice = page.locator("[data-draft-recovery]");
@@ -444,7 +444,7 @@ test("a session beside Desk whose sleep closes its pane keeps its conversation u
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await switchDesk(page, true);
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     // A quiet agent's project can be folded before the page first reads its session.
     const folded = page.locator('nav[data-sidebar] [data-checkout-toggle][aria-expanded="false"]');
     await expect(row(page, pane).or(folded)).toBeVisible();
@@ -484,7 +484,7 @@ test("a child session beside Desk names its ancestors before its name, as its pa
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await switchDesk(page, true);
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     // The child's row stands under its parent's.
     if (!(await row(page, child!).count())) await page.locator(`[data-tree-chevron="${parent}"]`).click();
     await row(page, child!).click();
@@ -509,20 +509,20 @@ test("Desk is off on a new install, its switch in Settings shows it without a re
   const desk = await startDesk(page, "desk-room-switch", false, false);
   try {
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
-    await expect(page.locator("[data-desk-sidebar-row]")).toHaveCount(0);
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
     await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toHaveCount(0);
     const front = await page.locator('[data-pane-view][data-focused="true"]').getAttribute("data-pane-view");
 
     await switchDesk(page, true);
     await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toBeVisible();
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
 
     await switchDesk(page, false);
     await expect(page.locator("[data-desk-screen]")).toHaveCount(0);
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
     await expect(page.locator(`[data-pane-view="${front}"]`)).toHaveAttribute("data-focused", "true");
-    await expect(page.locator("[data-desk-sidebar-row]")).toHaveCount(0);
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
     // The session Desk started stays, an ordinary session with no way back to a Desk that is off.
     await expect(page.locator(`[data-pane-view="${desk.pane}"]`)).toBeVisible();
     await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toHaveCount(0);

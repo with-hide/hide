@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
-import { closeCovering, installKeyboard, pressDeskRow } from "./keyboard";
+import { closeCovering, installKeyboard, pressBotTile } from "./keyboard";
 import type { AgentRow, DeskSection, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -183,10 +183,16 @@ describe("leaving Desk", () => {
     expect(useUiStore.getState().missions.selected).toBe("m1");
   });
 
-  it("leaves on the Desk row's press while Desk is in front, and opens Desk on it otherwise", () => {
-    pressDeskRow(actions);
+  it("opens a bot's room on its tile, moves to another bot's room on its tile, and leaves on the tile in front", () => {
+    pressBotTile(actions, "hide");
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
-    pressDeskRow(actions);
+    pressBotTile(actions, "hide");
     expect(useUiStore.getState().screen?.kind).toBe("desk");
+    expect(useUiStore.getState().deskRoom.bot).toBe("hide");
+    pressBotTile(actions, "b1");
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    expect(useUiStore.getState().deskRoom.bot).toBe("b1");
+    pressBotTile(actions, "b1");
+    expect(useUiStore.getState().screen?.kind).not.toBe("desk");
   });
 });

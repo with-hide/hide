@@ -41,7 +41,7 @@ test("⌘P on Desk with no session searches every project, and a pick opens as a
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await switchDeskOn(page);
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
 
     await page.keyboard.press(chord("open_file"));
@@ -77,7 +77,7 @@ test("⌘K on Desk lists the sessions, and Escape hands the screen back to Desk 
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await switchDeskOn(page);
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
 
     await page.keyboard.press(chord("search"));
@@ -108,7 +108,7 @@ test("⌘P with a session beside Desk searches its checkout and opens the file o
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await switchDeskOn(page);
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await page.locator(`[data-agent-open="${engine.panes[0]}"]`).click();
     await expect(page.locator("[data-desk-room]")).toHaveAttribute("data-desk-room", "session");
 

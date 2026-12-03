@@ -8,6 +8,8 @@ import { createActions } from "../actions";
 import { DeskScreen } from "../DeskScreen";
 import { DeskSettingsTab } from "../components/desk/desk-settings";
 import { SidebarHeader } from "../components/sidebar-header";
+import { SidebarBots } from "../components/sidebar-bots";
+import { SCENE_TILES } from "./botFixtures";
 import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
@@ -146,7 +148,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
 
   const body = state === "needs-you" ? (
     <aside className="flex h-full w-(--size-sidebar-ideal) flex-col border-r border-sidebar-border bg-sidebar" data-hide-bot-scene-sidebar="true">
-      <SidebarHeader desk={{ selected: false, unread: true, chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
+      <SidebarHeader searchChord={null} onSearch={noop} />
+      <SidebarBots tiles={SCENE_TILES} selected={null} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       <ul className="py-xs">
         {[...asks].sort((a, b) => a.since_unix_ms - b.since_unix_ms).map((ask) => <SidebarDeskAskRow key={ask.thread} ask={{ ...ask, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />)}
       </ul>

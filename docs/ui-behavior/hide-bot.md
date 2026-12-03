@@ -1,18 +1,30 @@
 # Hide Bot's threads
 
-- Code: `web/src/deskThreads.ts`, `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/parent.rs`, `web/src/sentPictures.ts`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `web/src/settings/ExternalToolsTab.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/thread_store.rs`
+- Code: `web/src/deskThreads.ts`, `web/src/deskBots.ts`, `web/src/components/sidebar-bots.tsx`, `web/src/components/desk/bot-settings.tsx`, `web/src/BotWindows.tsx`, `web/src/bots.ts`, `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/parent.rs`, `web/src/sentPictures.ts`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `web/src/settings/ExternalToolsTab.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/thread_store.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## The name and the face
 
 What the code still calls Desk is Hide Bot on every screen: the sidebar, the room, Settings › Labs, the command palette, the shortcut help and the notices, in every language the catalogs carry.
-Hide Bot's face is the blinking Hide icon (`design/brand/hide-icon-blinking.svg`, `HideBotFace` in `web/src/AgentMark.tsx`), drawn wherever Hide Bot is: its sidebar row, the room's head, a thread's replies, its 내 차례 rows, the `@` menu's threads and Settings › Bots; Hide AI keeps its own mark (`HideMark`).
+Hide's face is the Hide icon at rest, never blinking (`design/brand/hide-icon.svg`, `HideBotFace` in `web/src/components/bot-mark.tsx`) and every other bot's is its animal on its tile colour or its picture (`BotFace`, PRD Hide Bot 2 D-19), drawn wherever the bot is: its sidebar tile, the room's head, a thread's replies, its 내 차례 rows, the `@` menu's threads and Settings › Bots; Hide AI keeps its own mark (`HideMark`).
 The rest of the room (the session beside it, its desk, 한눈에, the composer's menus and the conversation's parts) is [Desk and the Hide AI tool](desk.md#desk), read with Hide Bot for Desk.
 
-## The sidebar row and 내 차례
+## The sidebar's bots and 내 차례
 
-While Settings › Labs › Hide Bot is on, the sidebar's Hide Bot row stands between the Overview row and the `미션` row with Hide Bot's face and name, and nothing else while no thread holds an unread reply; on a device reached over SSH or WSL alone it is dimmed with its reason ([Device rail](devices.md#device-rail)).
-A thread that holds a reply no window has read puts one dot on the row (`desk_threads.unread`); a thread that asks is never marked there, since it stands in 내 차례 of its own.
+While Settings › Labs › Hide Bot is on, the sidebar's bot section stands under the tool rows and over the 프로젝트 | 태스크 | PR switch (PRD Hide Bot 2 D-07, B1): a `봇 ⌄` head and a `+`, then a square tile per bot of the device in front, Hide first, its face over its name, at least `--size-bot-tile-min` wide and `--size-bot-tile` tall, as many columns as the sidebar's width holds (`SidebarBots` in `web/src/components/sidebar-bots.tsx`).
+A long name folds by words to two lines and ends in `…` past them, the whole name in the tile's hint, and every tile keeps the same height (B5).
+A tile carries no state words: a blue dot while one of its threads holds a reply no window has read, orange while a line of its threads stands in 내 차례 (`desk_threads.bots[].unread`, `turn`, B2).
+A press opens that bot's room, and the tile stays selected while its room is in front; pressed again it leaves Hide Bot for the place before it, as the hint says (B7; PRD desk-2-ui D-32).
+The head folds the section to its first row and unfolds it, which the core keeps (`desk.lane.bots_folded`), the same in every window and after a restart; a folded bot's asks still come to 내 차례 (B3).
+The `+` opens the bot settings window, and a right-click on a tile opens `열기`, `봇 설정`, `이름 바꾸기`, `모두 읽음으로 표시` and `봇 지우기…`, the last dimmed on Hide with `기본 봇은 지울 수 없어요` (B12, B29).
+On a device reached over SSH or WSL alone the section is dimmed with its reason and its presses do nothing ([Device rail](devices.md#device-rail)); a paired device's screen is its own shell, so its bots are its own (B7).
+
+### The bot settings window
+
+`봇 설정` and the `+` open one window (`BotSettingsDialog` in `web/src/components/desk/bot-settings.tsx`, drawing ⑤): the name with its `n / 24` count, the face (the animal picked from seven and the tile colour from seven, a picture from a file made into a 256 px square before it leaves the page, or `이름에서 다시 정하기`, the face the name gives), the agent, model and effort a new post takes, the default project (this machine's registered projects, or none; one no longer registered is said under it), the words always added and the Auto memory switch (B4, B6, B8, B9).
+Hide keeps Hide's own icon and offers no face to pick.
+A save sends one `bot_create` or `bot_edit` with the fields that changed, and the window stays until the core takes it, saying a refusal under the fields (an empty or long name, 32 bots on the device, a picture past 1 MB); a made bot's room comes forward.
+`봇 지우기…` asks once (`BotDeleteDialog`): the thread count and the bot's memory go and cannot come back, and while sessions it started still run, that they keep running as the operator's own (B28).
 A thread that asks the operator is its own 내 차례 line (`SidebarDeskAskRow`), in the 프로젝트 list's Needs You and in the 태스크 list's 내 차례, ordered among the other lines by when it began to wait: the Needs You mark and Hide Bot's face, the thread's first post on one line with how long it has waited, and a warning line of what it asks.
 A waiting card's line names what it asks leave for (`명령 실행을 허락해 주세요`, `파일 수정을 허락해 주세요`, `파일 읽기를 허락해 주세요`, `작업을 허락해 주세요`), and stays until the card is answered or closed; a reply Hide AI read as a question is that question, and leaves once the thread's replies are read.
 The thread's agent's own question (`hide thread ask`, its question card in the replies) is that question's first line, and stays until the operator answers it, across restarts, whatever a stop cut between the two files that hold it ([ADR 0066](../adr/0066-hide-bot-threads.md)); it comes before any other line of the thread's (PRD Hide Bot 2 B18).

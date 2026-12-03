@@ -164,7 +164,7 @@ export function deskReturnWords(item: CycleItem | null): string | null {
 
 /**
  * Leaving Desk (PRD session-docs-and-assistant B41, feedback 1 D2): its head's
- * `나가기 ✕`, a press on the sidebar's Desk row while Desk is in front, and
+ * `나가기 ✕`, a press on the sidebar's bot tile in front, and
  * Desk switched off while its room is in front all go back to where the
  * operator was before it (`deskReturn`), or All projects when nothing is left.
  */
@@ -173,11 +173,11 @@ export function leaveDesk(actions: Actions): void {
   if (!before || !goToItem(before, actions)) useUiStore.getState().setScreen({ kind: "main" });
 }
 
-/** The sidebar's Desk row: pressed while Desk is in front it leaves Desk, otherwise it opens Desk. */
-export function pressDeskRow(actions: Actions): void {
+/** A bot's tile in the sidebar (PRD Hide Bot 2 B7): its room, or, pressed while that room is in front, the place before Hide Bot, as the one Hide Bot row did. */
+export function pressBotTile(actions: Actions, bot: string): void {
   const ui = useUiStore.getState();
-  if (!ui.overviewOpen && ui.screen?.kind === "desk") leaveDesk(actions);
-  else actions.openDesk();
+  if (!ui.overviewOpen && ui.screen?.kind === "desk" && ui.deskRoom.bot === bot) leaveDesk(actions);
+  else actions.openDeskBot(bot);
 }
 
 function goToItem(chosen: CycleItem, actions: Actions): boolean {

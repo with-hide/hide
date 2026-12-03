@@ -1,0 +1,131 @@
+// Many Hide Bots (PRD Hide Bot 2 D-06, D-07, D-14): which bots this
+// machine has, which bot a thread is in, and what one bot's room lists. The
+// core keeps the bots, their threads' bot and each room's project filter
+// (`desk.bots`, `desk_threads.bots`, `desk.lane.bot_filters`); a window
+// reads them through these and keeps only which room is in front
+// (`deskRoom.bot`).
+
+import { DEFAULT_BOT } from "./deskRoom";
+import type { DeskBotEdit } from "./deskThreadCall";
+import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+
+const NO_BOTS: readonly DeskBot[] = [];
+
+/** This machine's bots, the default bot first. */
+export function botsOf(desk: Pick<DeskSection, "bots"> | null | undefined): readonly DeskBot[] {
+  return desk?.bots ?? NO_BOTS;
+}
+
+/** A bot by id; the default bot when that one is gone (a room left open on a bot another window deleted). */
+export function botOf(desk: Pick<DeskSection, "bots"> | null | undefined, id: string): DeskBot | null {
+  const bots = botsOf(desk);
+  return bots.find((bot) => bot.id === id) ?? bots.find((bot) => bot.default) ?? null;
+}
+
+/** The bot a thread is in; a row from a core before many bots is the default bot's. */
+export function rowBot(row: { bot?: string | null }): string {
+  return row.bot ?? DEFAULT_BOT;
+}
+
+/** One bot's dots and counts (B2, B7). */
+export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | undefined, bot: string): DeskBotThreads | null {
+  return section?.bots?.find((one) => one.bot === bot) ?? null;
+}
+
+/** Whether a row passes a room's project filter (B11): it went to that project, or to none. */
+export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskBotFilter | null): boolean {
+  if (filter === null) return true;
+  const projects = row.projects ?? [];
+  return filter.kind === "no_project" ? projects.length === 0 : projects.some((project) => project.id === filter.id);
+}
+
+/** One bot's rows, by its project filter, in the list's order. */
+export function roomRows(rows: readonly DeskThreadRow[], bot: string, filter: DeskBotFilter | null): DeskThreadRow[] {
+  return rows.filter((row) => rowBot(row) === bot && passesFilter(row, filter));
+}
+
+/** A room's project filter menu (B11): each project its rows went to, with how many, then how many went to none. */
+export type FilterChoices = { projects: { id: string; label: string; count: number }[]; none: number; all: number };
+
+export function filterChoices(rows: readonly DeskThreadRow[], bot: string): FilterChoices {
+  const projects = new Map<string, { id: string; label: string; count: number }>();
+  let none = 0;
+  let all = 0;
+  for (const row of rows) {
+    if (rowBot(row) !== bot) continue;
+    all += 1;
+    const went = row.projects ?? [];
+    if (went.length === 0) none += 1;
+    for (const project of went) {
+      const known = projects.get(project.id);
+      if (known) known.count += 1;
+      else projects.set(project.id, { ...project, count: 1 });
+    }
+  }
+  return { projects: [...projects.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)), none, all };
+}
+
+/** The threads of `numbers` (the head's asking or active) that are in `bot`'s room, in their order. */
+export function botNumbers(numbers: readonly number[] | undefined, bot: string, rowOf: (number: number) => DeskThreadRow | null): number[] {
+  return (numbers ?? []).filter((number) => {
+    const row = rowOf(number);
+    return row !== null && rowBot(row) === bot;
+  });
+}
+
+/** What the bot settings window holds while the operator edits it (B4, B6, B8, B9). */
+export type BotDraft = {
+  name: string;
+  /** The look picked; null reads it from the name. */
+  look: DeskBotLook | null;
+  /** `keep` the picture the bot has (or none), `none` take it away, `new` the picture picked here. */
+  photo: { kind: "keep" } | { kind: "none" } | { kind: "new"; url: string };
+  agent: DeskAgentId | null;
+  model: string | null;
+  effort: string | null;
+  project: string | null;
+  words: string;
+  memory: boolean;
+};
+
+/** A draft as the window first shows it: the bot's own settings, or a new bot's, which starts from the default bot's agent. */
+export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null }): BotDraft {
+  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, project: null, words: "", memory: true };
+  return {
+    name: bot.name,
+    look: bot.look_picked ? bot.look : null,
+    photo: { kind: "keep" },
+    agent: bot.agent,
+    model: bot.model,
+    effort: bot.effort,
+    project: bot.project?.id ?? null,
+    words: bot.words,
+    memory: bot.memory,
+  };
+}
+
+/**
+ * What a save sends (`bot_create`, `bot_edit`): a new bot every field the window shows, an edit only what changed, so
+ * an edit from another window to a field this one did not touch stays. A picture picked here goes as the stage the
+ * window uploaded it under; a look picked, or read from the name again, takes a picture away, as the core does.
+ */
+export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: string | null): DeskBotEdit {
+  const name = draft.name.trim();
+  const before = bot ? botDraft(bot, { agent: null, model: null, effort: null }) : null;
+  const edit: DeskBotEdit = {};
+  if (!before || name !== before.name) edit.name = name;
+  const lookChanged = !before || !sameLook(draft.look, before.look);
+  if (draft.photo.kind === "new" && photoStage !== null) edit.photo = photoStage;
+  else if (draft.photo.kind === "none" || (lookChanged && (draft.look !== null || before !== null))) edit.look = draft.look;
+  if (!before || draft.agent !== before.agent) edit.agent = draft.agent;
+  if (!before || draft.model !== before.model) edit.model = draft.model;
+  if (!before || draft.effort !== before.effort) edit.effort = draft.effort;
+  if (!before || draft.project !== before.project) edit.project = draft.project;
+  if (!before || draft.words !== before.words) edit.words = draft.words;
+  if (!before || draft.memory !== before.memory) edit.memory = draft.memory;
+  return edit;
+}
+
+function sameLook(a: DeskBotLook | null, b: DeskBotLook | null): boolean {
+  return a === b || (a !== null && b !== null && a.animal === b.animal && a.color === b.color);
+}

@@ -30,7 +30,7 @@ async function startGlance(page: Page, name: string): Promise<Stack> {
   if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
   await expect(use).toHaveAttribute("data-desk-use", "true");
   await page.locator("[data-settings-close]").click();
-  await page.locator("[data-desk-sidebar-row]").click();
+  await page.locator('[data-sidebar-bot="hide"]').click();
   await expect(page.locator("[data-desk-screen]")).toBeVisible();
   return { page, engine, daemon };
 }
@@ -113,7 +113,7 @@ test("▯| folds 한눈에 so Desk's chat takes the room, the core keeps it fold
     await expect(room(page)).toHaveAttribute("data-desk-room", "closed");
     await expect.poll(async () => (await chat.boundingBox())!.width).toBeGreaterThan(narrow);
     await page.reload();
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
     await expect(room(page)).toHaveAttribute("data-desk-room", "closed");
     await page.locator("[data-desk-glance-unfold]").click();
@@ -156,7 +156,7 @@ test("한눈에's open tab and folded groups are the core's: a search keeps the 
     await expect(page.locator("[data-desk-glance-tab]")).toHaveAttribute("data-desk-glance-tab", "files");
 
     await page.reload();
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-glance-tab]")).toHaveAttribute("data-desk-glance-tab", "files");
     await page.locator('[data-desk-glance-tab-trigger="sessions"]').click();
     await expect(working).toHaveAttribute("aria-expanded", "false");

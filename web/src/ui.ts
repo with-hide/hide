@@ -27,6 +27,9 @@ import type { AutomationExample } from "./automationDraft";
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
 
 /** What a settings copy's follow-up opens on the server: a profile by its agent and name, or an MCP server by its name. */
+/** What the bot settings window shows: a new bot, or the bot `id`'s settings with `rename` putting the keyboard in its name. */
+export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
+
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
@@ -364,6 +367,15 @@ type UiStore = {
   setSharing: (sharing: boolean) => void;
   deskDraft: DeskDraft;
   setDeskDraft: (draft: DeskDraft) => void;
+  /**
+   * The bot settings window (PRD Hide Bot 2 B4, B6, B8, B9): making a bot, or one bot's settings, its name field
+   * taking the keyboard for `이름 바꾸기`; null while closed.
+   */
+  botSettings: BotSettingsOpen | null;
+  setBotSettings: (open: BotSettingsOpen | null) => void;
+  /** The bot whose delete asks once (B28), by id; null while no delete asks. */
+  botDelete: string | null;
+  setBotDelete: (bot: string | null) => void;
   /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
   deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
   setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
@@ -652,6 +664,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setSharing: (sharing) => set({ sharing }),
   deskDraft: { text: "", mentions: [] },
   setDeskDraft: (deskDraft) => set({ deskDraft }),
+  botSettings: null,
+  setBotSettings: (botSettings) => set({ botSettings }),
+  botDelete: null,
+  setBotDelete: (botDelete) => set({ botDelete }),
   deskThreadDrafts: {},
   setDeskThreadDraft: (thread, draft) => set((state) => {
     const next = { ...state.deskThreadDrafts };

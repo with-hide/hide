@@ -117,7 +117,7 @@ test("Desk's session panel scrolls up to the session's first message the same wa
     await page.locator("[data-desk-use]").click();
     await expect(page.locator("[data-desk-use]")).toHaveAttribute("data-desk-use", "true");
     await page.locator("[data-settings-close]").click();
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     const row = page.locator(`[data-agent-open="${pane}"]`);
     const folded = page.locator('nav[data-sidebar] [data-checkout-toggle][aria-expanded="false"]');
     await expect(row.or(folded)).toBeVisible();

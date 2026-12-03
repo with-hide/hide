@@ -98,7 +98,7 @@ test("a Hide Bot thread's replies come back to the answer the operator was readi
     await page.locator(`[data-pane-view="${engine.panes[0]}"]`).click();
     const places = () => (JSON.parse(fs.readFileSync(path.join(daemon.stateDir, "core-state.json"), "utf8")) as { recent_places?: unknown[] }).recent_places;
     await expect.poll(() => places()?.[0]).toEqual({ kind: "pane", pane_id: engine.panes[0] });
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     // The older conversation is thread 1, its first post the thread's head and the rest its replies.
     await page.locator('[data-desk-thread-open="1"]').click();
     const box = page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]');
@@ -146,7 +146,7 @@ test("the session beside Hide Bot comes back to the turn the operator was readin
     await page.locator("[data-desk-use]").click();
     await expect(page.locator("[data-desk-use]")).toHaveAttribute("data-desk-use", "true");
     await page.locator("[data-settings-close]").click();
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     // A quiet agent's project can be folded before the page first reads its session.
     const row = page.locator(`[data-agent-open="${pane}"]`);
     const folded = page.locator('nav[data-sidebar] [data-checkout-toggle][aria-expanded="false"]');
