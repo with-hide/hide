@@ -53,12 +53,12 @@ it("draws every mark as one circle of the same size, so no mark reads bigger or 
   expect(new Set(sizes).size).toBe(1);
 });
 
-it("draws working as a grey dot that breathes and a waiting agent as a still ring in the same grey", async () => {
+it("draws working as a grey dot that breathes and a waiting agent as the same grey dot standing still", async () => {
   const going = await draw(<StatusMark mark="going" />);
   expect(shape(going)).toEqual(["dot fill-status-working stroke-status-working"]);
   // The dot itself fades and comes back where motion is allowed; nothing is drawn behind it.
   expect(going.querySelector("circle")!.getAttribute("class")).toContain("motion-safe:animate-working-pulse");
-  expect(shape(await draw(<StatusMark mark="waiting" />))).toEqual(["ring fill-status-working stroke-status-working"]);
+  expect(shape(await draw(<StatusMark mark="waiting" />))).toEqual(["dot fill-status-working stroke-status-working"]);
   for (const still of ["turn", "waiting", "done", "unread", "quiet"] as const) {
     expect((await draw(<StatusMark mark={still} />)).innerHTML).not.toContain("animate");
   }

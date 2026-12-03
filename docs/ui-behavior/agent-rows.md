@@ -160,7 +160,7 @@ A subagent has no pane and no row of its own, so it is not a delegated child: no
 - Nothing is drawn for none, nor for a count Hide cannot read: an agent that declares none, a hook that is not in or switched off, a session older than the hook (the reasons the core keeps in `PaneChildren.instrumented`), each exactly as none.
   The done count is drawn nowhere.
 
-A resting agent whose subagents still run waits on them, as one waits on its children ([status-model.md](../status-model.md#a-quiet-row-that-waits)): the waiting ring in the working grey, in Working, its line `서브에이전트 N개 기다림 · …`, and with children working too, `자식 1개 · 서브에이전트 2개 기다림`.
+A resting agent whose subagents still run waits on them, as one waits on its children ([status-model.md](../status-model.md#a-quiet-row-that-waits)): the still working dot, in Working, its line `서브에이전트 N개 기다림 · …`, and with children working too, `자식 1개 · 서브에이전트 2개 기다림`.
 Every wait line counts what it waits on, `자식 N개 기다림`, `서브에이전트 N개 기다림`, `백그라운드 N개 기다림`, `답장 N개 기다림`, and running checks keep `CI 기다림 · PR #N`.
 A turn the label read as finished is not hidden by the subagents it left, while the operator has not read it: the unread dot, the line ending `· 서브 N개 남음`, its hover `서브에이전트 N개 남음`; once read, the row waits on them again, and when the last one ends the row ends as background work does, with one Done notice.
 

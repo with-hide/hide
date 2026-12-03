@@ -1585,7 +1585,7 @@ it("tells a node being worked from one whose worker rests on someone and one no 
     expect(card(map, "stopped").querySelector("[data-node-work]")?.getAttribute("title")).toBe("Stopped 3m ago · usage limit · You've hit your limit · resets 4pm");
     // A stopped node's mark is the faint resting ring, since a grey dot is the working one (operator decision 2026-12-03).
     const stoppedRing = card(map, "stopped").querySelector("[data-node-mark] circle");
-    expect([stoppedRing?.getAttribute("fill-opacity"), stoppedRing?.getAttribute("class")?.includes("opacity-(--opacity-read-status)")]).toEqual(["0", true]);
+    expect([stoppedRing?.getAttribute("fill-opacity"), stoppedRing?.getAttribute("class")?.includes("opacity-(--opacity-quiet-mark)")]).toEqual(["0", true]);
     // Only a resting node is still; a worked one, or one whose row Hide cannot read, breathes.
     const pulses = (key: string) => card(map, key).querySelector("[data-node-mark] svg")?.innerHTML.includes("animate-working-pulse") ?? null;
     expect(["busy", "rests", "unseen"].map(pulses)).toEqual([true, false, true]);

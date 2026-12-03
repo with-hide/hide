@@ -11,14 +11,15 @@ import { Hint } from "./ui/tooltip";
  * lists agents (docs/status-model.md, One meaning across surfaces). The core
  * names the mark; this draws it. Every mark is one circle of the same size
  * (operator decision 2026-12-02, after a designer's review asked for dot,
- * colour and motion in place of six shapes), filled or a ring: a filled dot
- * is an agent that moves or has something to read, and a ring one at rest,
- * its colour saying whether work it started still runs. The operator's turn
- * is a warning dot (a question, an approval, a block, a View to look at, a
- * step only a person can take, an automation's, a Hide Bot thread's unread
- * ask); working is a grey dot that breathes, waiting on proven work (D-25) a
- * ring in the same grey, the agent resting while its background task,
- * children or checks run; to read is a dot in the foreground colour, green
+ * colour and motion in place of six shapes), filled or a ring: a grey dot is
+ * work in progress, a coloured dot is the operator's to answer or read, and
+ * the one ring is an agent at rest with nothing running (operator decision
+ * 2026-12-03). The operator's turn is a warning dot (a question, an approval,
+ * a block, a View to look at, a step only a person can take, an
+ * automation's, a Hide Bot thread's unread ask); working is a grey dot that
+ * breathes, waiting on proven work (D-25) the same grey dot standing still,
+ * the agent resting while its background task, children or checks run, so
+ * only the breath tells them apart; to read is a dot in the foreground colour, green
  * only when the label read the turn as finished; quiet, an agent at rest with
  * nothing running, is a faint grey ring (sidebar-quiet-mark-indent D-02).
  * Colour stays for what waits on the operator, so working is grey rather than
@@ -43,7 +44,7 @@ const LOOKS: Record<Exclude<RowMark, "unknown" | "asleep">, { filled: boolean; c
   turn: { filled: true, className: "fill-warning stroke-warning" },
   look: { filled: true, className: "fill-warning stroke-warning" },
   going: { filled: true, className: MARK_WORKING },
-  waiting: { filled: false, className: MARK_WORKING },
+  waiting: { filled: true, className: MARK_WORKING },
   done: { filled: true, className: "fill-success stroke-success" },
   unread: { filled: true, className: "fill-foreground stroke-foreground" },
   quiet: { filled: false, className: MARK_RESTING },

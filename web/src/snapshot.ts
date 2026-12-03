@@ -242,7 +242,7 @@ export type AgentRow = {
   /** What every live descendant is doing, counted by state; unknown activity is in none. */
   descendant_counts?: DescendantCounts;
   direct_child_counts?: DescendantCounts;
-  /** Why a quiet row waits instead of being done or stopped: drawn as a ring in Working (docs/status-model.md); absent when it does not. */
+  /** Why a quiet row waits instead of being done or stopped: drawn as the still working dot in Working (docs/status-model.md); absent when it does not. */
   wait?: AgentWait;
   /** The background tasks a finished turn left running, which its line ends with (status-marks D-19); absent when none. */
   background_left?: number;

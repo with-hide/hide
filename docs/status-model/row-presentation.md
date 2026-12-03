@@ -7,7 +7,7 @@
 
 `agent_state/turn.rs::row_state` supplies each row’s attention, title emphasis, line mode, semantic tones, priority, search tone, close state and request timing.
 The shell maps semantic tones to its existing tokens and translates status words; a tab carries only the mark tone it needs.
-A waiting root intentionally keeps its ring in the working tone, and a subdued chip and search result.
+A waiting root intentionally keeps its still dot in the working tone, and a subdued chip and search result.
 `row_tests::read_question_keeps_its_request_line_and_hue_without_operator_attention` and `row_tests::waiting_root_keeps_distinct_row_and_chip_decisions` pin these surface differences.
 
 `agent_state/tally.rs::phone` projects the phone’s groups, roots, places and safe row values from the published snapshot.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// A mission node's mark is of the status marks' one family (operator decision 2026-12-02): a filled dot for a node someone
-// moves or moved, a hollow ring for one no one works now, one size, and motion only while it is worked.
+// A mission node's mark is of the status marks' one family (operator decisions 2026-12-02, 2026-12-03): a filled dot for a node
+// someone moves, moved or waits on, a hollow ring for one no one works now, one size, and motion only while it is worked.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -16,8 +16,8 @@ async function draw(props: Omit<Parameters<typeof MissionNodeMark>[0], "label" |
 }
 
 it("draws every state as one filled dot or one ring of the same size, with no check, cross or dashes", async () => {
-  const filled = [await draw({ look: "working" }), await draw({ look: "done" }), await draw({ look: "done", failed: true })];
-  const hollow = [await draw({ look: "working", pace: "waiting" }), await draw({ look: "working", pace: "stopped" }), await draw({ look: "waiting" }), await draw({ look: "external" }), await draw({ look: "cancelled" }), await draw({ look: "dropped" })];
+  const filled = [await draw({ look: "working" }), await draw({ look: "working", pace: "waiting" }), await draw({ look: "done" }), await draw({ look: "done", failed: true })];
+  const hollow = [await draw({ look: "working", pace: "stopped" }), await draw({ look: "waiting" }), await draw({ look: "external" }), await draw({ look: "cancelled" }), await draw({ look: "dropped" })];
   for (const mark of [...filled, ...hollow]) {
     expect(mark.querySelectorAll("svg > *").length).toBe(1);
     expect(mark.querySelector("circle")).not.toBeNull();
@@ -36,5 +36,5 @@ it("breathes only while a worker moves the node, in the agents' working grey, an
   expect(await colour({ look: "working" })).toEqual(["fill-status-working"]);
   expect(await colour({ look: "working", pace: "waiting" })).toEqual(["fill-status-working"]);
   // A grey dot is the working one now, so a node whose worker stopped or is gone rests as an agent at rest does.
-  expect(await colour({ look: "working", pace: "stopped" })).toEqual(["fill-muted-foreground", "opacity-(--opacity-read-status)"]);
+  expect(await colour({ look: "working", pace: "stopped" })).toEqual(["fill-muted-foreground", "opacity-(--opacity-quiet-mark)"]);
 });
