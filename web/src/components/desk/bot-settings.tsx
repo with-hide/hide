@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
 import type { DeskSelection } from "../../desk";
+import { composingKey } from "../../keys";
 import type { BotDraft } from "../../deskBots";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -81,7 +82,7 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
                 : <BotFace bot={{ default: false, name: draft.name, look, photo: photo?.stored ?? null }} size="large" />}
               <Input ref={name} aria-label={t("deskBots.settings.name")} placeholder={t("deskBots.settings.name")} value={draft.name} maxLength={BOT_NAME_CHARS * 2} onChange={(event) => set({ name: event.target.value })}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); onSave(); }
+                  if (event.key === "Enter" && !composingKey(event) && !busy) { event.preventDefault(); onSave(); }
                 }}
                 data-bot-settings-name="true" className="flex-1" />
               <span className={cn("shrink-0 text-caption tabular-nums", chars > BOT_NAME_CHARS ? "text-destructive" : "text-muted-foreground")} data-bot-settings-count={chars}>{t("deskBots.settings.count", { count: chars, max: BOT_NAME_CHARS })}</span>
