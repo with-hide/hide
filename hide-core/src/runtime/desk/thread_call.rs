@@ -97,8 +97,9 @@ impl Runtime {
             // A bot's settings window, answered to it alone with the
             // refusal's code (PRD Hide Bot 2 B4, B28, B29).
             DeskThreadCall::BotCreate(edit) => {
+                let check = edit.check;
                 let saved = self.desk_bot_create(edit).map_err(str::to_owned)?;
-                Ok((encode(serde_json::to_value(saved))?, true))
+                Ok((encode(serde_json::to_value(saved))?, !check))
             }
             DeskThreadCall::BotEdit(edit) => {
                 let saved = self.desk_bot_edit(edit).map_err(str::to_owned)?;

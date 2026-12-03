@@ -53,9 +53,6 @@ pub(super) enum Step {
     Memory { on: bool, memory: Option<BotMemory> },
     /// The bot is being deleted.
     Delete,
-    /// The default bot's agent is copied to `desk.json` for an older Hide,
-    /// each write after the one before is on disk (B8).
-    Copy,
 }
 
 /// What the worker reaches, fixed for the runtime's life.
@@ -118,16 +115,14 @@ impl BotFiles {
     /// Bot `bot` needs a turn: queued once, however often it is asked
     /// before the turn starts.
     pub(super) fn want(&self, bot: &str) {
-        let (worker, name) = if bot == DEFAULT_BOT {
-            (&self.copy, "hide-desk-agent-copy")
-        } else {
-            (&self.bot, "hide-desk-bot-files")
-        };
-        let mut queue = worker.lock();
-        if !queue.bots.iter().any(|queued| queued == bot) {
-            queue.bots.push_back(bot.to_owned());
-        }
-        worker.start(queue, name);
+        self.bot.want(bot, "hide-desk-bot-files", turn);
+    }
+
+    /// The default bot's agent copy has its own worker so a write waiting
+    /// for disk never holds up Memory or deletion.
+    pub(super) fn want_copy(&self) {
+        self.copy
+            .want(DEFAULT_BOT, "hide-desk-agent-copy", copy_turn);
     }
 
     /// A picture the bot no longer shows is removed.
@@ -141,11 +136,19 @@ impl BotFiles {
                 "waiting": PHOTOS_MAX,
             }));
         }
-        self.bot.start(queue, "hide-desk-bot-files");
+        self.bot.start(queue, "hide-desk-bot-files", turn);
     }
 }
 
 impl FileWorker {
+    fn want(&self, bot: &str, name: &str, turn: fn(&Places, &str)) {
+        let mut queue = self.lock();
+        if !queue.bots.iter().any(|queued| queued == bot) {
+            queue.bots.push_back(bot.to_owned());
+        }
+        self.start(queue, name, turn);
+    }
+
     #[cfg(test)]
     fn idle(&self) -> bool {
         let queue = self.lock();
@@ -159,7 +162,12 @@ impl FileWorker {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn start(&self, mut queue: std::sync::MutexGuard<'_, Queue>, name: &str) {
+    fn start(
+        &self,
+        mut queue: std::sync::MutexGuard<'_, Queue>,
+        name: &str,
+        turn: fn(&Places, &str),
+    ) {
         let Some(places) = self.places.clone() else {
             // Before Desk's handle the work waits; `install` comes first in
             // every start, and the start's reconcile queues every bot.
@@ -175,7 +183,7 @@ impl FileWorker {
         let shared = Arc::clone(&self.shared);
         match std::thread::Builder::new()
             .name(name.into())
-            .spawn(move || work(&shared, &places))
+            .spawn(move || work(&shared, &places, turn))
         {
             Ok(handle) => {
                 queue.active = true;
@@ -212,7 +220,7 @@ enum Next {
     Photo(PathBuf),
 }
 
-fn work(shared: &Shared, places: &Places) {
+fn work(shared: &Shared, places: &Places, turn: fn(&Places, &str)) {
     loop {
         let next = {
             let mut queue = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
@@ -269,14 +277,6 @@ fn turn(places: &Places, bot: &str) {
                 .handle
                 .apply(|runtime| runtime.desk_bot_memory_switched(bot, switched));
         }
-        Step::Copy => {
-            if let Err(error) = copy(places) {
-                crate::diagnostic!(json!({
-                    "component": "desk", "kind": "desk.default_agent_copy_failed",
-                    "error": error,
-                }));
-            }
-        }
         Step::Delete => {
             if let Err(error) = delete(places, bot) {
                 crate::diagnostic!(json!({
@@ -285,6 +285,15 @@ fn turn(places: &Places, bot: &str) {
                 }));
             }
         }
+    }
+}
+
+fn copy_turn(places: &Places, bot: &str) {
+    if let Err(error) = copy(places) {
+        crate::diagnostic!(json!({
+            "component": "desk", "kind": "desk.default_agent_copy_failed",
+            "bot": bot, "error": error,
+        }));
     }
 }
 
@@ -319,7 +328,7 @@ fn switch(places: &Places, on: bool, memory: BotMemory) -> Switched {
 /// to another folder, never turns that project's Memory on, and a delete
 /// never reaches it.
 fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
-    let real = match crate::desk::bots::bot_folder(&places.desk, bot, true) {
+    let real = match crate::desk::bots::memory_folder(&places.desk, bot) {
         Ok(Some(real)) => real,
         Ok(None) | Err(FolderRefused::NotOwn(_)) => {
             return Err(Switched::Refused("desk_bot_memory_not_own"));

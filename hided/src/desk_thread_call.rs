@@ -315,7 +315,10 @@ fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Va
     let checked = calls.call(hide_core::DeskThreadCall::Send(check))?;
     // A post sent again with its key answers the thread the first one made,
     // and its stages are not asked for again (B52).
-    if send.intent.is_some() && checked["thread"].as_u64().is_some_and(|thread| thread > 0) {
+    if send.thread.is_none()
+        && send.intent.is_some()
+        && checked["thread"].as_u64().is_some_and(|thread| thread > 0)
+    {
         return Ok(checked);
     }
     let files = calls.commit(&stages)?;
@@ -343,8 +346,8 @@ fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Va
 /// hided's own path, and only a stage the window names. A picture the core
 /// then refuses (its size or type) is in no bot's use, so the cap of Desk's
 /// files removes it with the oldest.
-/// A keyed create first asks the core for the bot its key already made,
-/// which is then the answer, and commits its picture once for its key.
+/// A create first asks the core to admit its settings, or answer with the
+/// bot its key already made, before committing the picture.
 fn bot_photo(
     edit: &mut Value,
     create: bool,
@@ -359,12 +362,7 @@ fn bot_photo(
         return Ok(None);
     };
     let stage = stage.as_str().ok_or(INVALID)?.to_owned();
-    let intent = edit
-        .get("intent")
-        .and_then(Value::as_str)
-        .filter(|_| create)
-        .map(str::to_owned);
-    if intent.is_some() {
+    if create {
         let mut check = edit.clone();
         check.insert("check".to_owned(), Value::Bool(true));
         let check =
@@ -434,6 +432,11 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push(json!({"create_check": edit.check}));
+                if edit.check
+                    && let Some(code) = self.refuse_check
+                {
+                    return Err(code.to_owned());
+                }
                 return Ok(match (&self.made, edit.check) {
                     (Some(made), true) => made.clone(),
                     (None, true) => json!({"bot": ""}),
@@ -464,12 +467,12 @@ mod tests {
             match (refused, &self.made, send.check) {
                 (Some(code), _, _) => Err(code.to_owned()),
                 (None, Some(made), true) => Ok(made.clone()),
-                (None, None, true) => Ok(json!({"thread": 0})),
+                (None, None, true) => Ok(json!({"thread": send.thread.unwrap_or(0)})),
                 (None, _, false) => {
                     if let Some(wait) = self.hold_send.lock().unwrap().take() {
                         wait.recv().unwrap();
                     }
-                    Ok(json!({"thread": 4}))
+                    Ok(json!({"thread": send.thread.unwrap_or(4)}))
                 }
             }
         }
@@ -617,9 +620,7 @@ mod tests {
         assert_eq!(frame["payload"]["code"], INVALID);
     }
 
-    /// The frame and the call are the ones `contracts/hided-ws.schema.json`
-    /// names: the frame type, its payload's keys, and a send that holds
-    /// none of hided's own fields.
+    /// The frame and public request fields match the WebSocket contract.
     #[test]
     fn the_contract_names_the_frame_its_payload_and_a_send_without_hided_s_fields() {
         let schema: Value =
@@ -650,9 +651,8 @@ mod tests {
                 assert!(payload.contains(&key), "{key}");
             }
         }
-        let send = keys(
-            &schema["$defs"]["deskThreadCall"]["properties"]["call"]["properties"]["send"]["properties"],
-        );
+        let calls = &schema["$defs"]["deskThreadCall"]["properties"]["call"]["properties"];
+        let send = keys(&calls["send"]["properties"]);
         assert_eq!(
             send,
             [
@@ -673,6 +673,33 @@ mod tests {
             1,
             "every field the contract names is read"
         );
+
+        let settings = json!({"name": "Painter", "look": {"animal": "fox", "color": "teal"},
+            "photo": "face.png", "agent": "codex", "model": null, "effort": null,
+            "project": null, "words": "be brief", "memory": true});
+        let mut create = settings.clone();
+        create["intent"] = json!("make");
+        let mut edit = settings;
+        edit["id"] = json!("b2");
+        for (kind, fields) in [
+            ("list", json!({"before": 9, "bot": "b2"})),
+            ("bot_create", create),
+            ("bot_edit", edit),
+            ("bot_delete", json!({"id": "b2"})),
+        ] {
+            let definition = &calls[kind];
+            let mut public = keys(&definition["properties"]);
+            if let Some(reference) = definition["$ref"].as_str() {
+                let shared = schema
+                    .pointer(reference.strip_prefix('#').unwrap())
+                    .unwrap();
+                public.extend(keys(&shared["properties"]));
+            }
+            public.sort();
+            assert_eq!(public, keys(&fields), "{kind}");
+            let frame = answer(&event(json!({kind: fields})), &core);
+            assert_eq!(frame["payload"]["ok"], true, "{frame}");
+        }
     }
 
     #[test]
@@ -722,6 +749,41 @@ mod tests {
             &core,
         );
         assert_eq!(frame["payload"]["code"], INVALID, "{frame}");
+    }
+
+    #[test]
+    fn a_keyed_reply_checks_then_commits_and_sends_its_files_once() {
+        let core = Recorded::default();
+        let reply = event(json!({"send": {
+            "thread": 17, "text": "a reply", "stages": ["a.png"], "intent": "reply-key"
+        }}));
+        for _ in 0..2 {
+            let frame = answer(&reply, &core);
+            assert_eq!(frame["payload"]["value"], json!({"thread": 17}), "{frame}");
+        }
+        assert_eq!(*core.commits.lock().unwrap(), [vec!["a.png"]]);
+        assert_eq!(
+            *core.calls.lock().unwrap(),
+            [
+                json!({"check": true, "staged": 1, "files": []}),
+                json!({"check": false, "staged": 0, "files": ["/desk/a.png"]}),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_create_refused_in_check_leaves_its_picture_staged() {
+        let core = Recorded {
+            refuse_check: Some("desk_bot_name_empty"),
+            ..Recorded::default()
+        };
+        let frame = answer(
+            &event(json!({"bot_create": {"name": "", "photo": "face.png", "intent": "make"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["code"], "desk_bot_name_empty", "{frame}");
+        assert_eq!(*core.calls.lock().unwrap(), [json!({"create_check": true})]);
+        assert!(core.commits.lock().unwrap().is_empty());
     }
 
     /// PRD Hide Bot 2 B52, review round 3: a keyed post the core refused

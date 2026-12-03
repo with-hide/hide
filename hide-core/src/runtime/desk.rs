@@ -1963,7 +1963,7 @@ impl Runtime {
             hide.model = None;
             hide.effort = None;
             self.desk_bots_save();
-            self.desk.bots.files.want(DEFAULT_BOT);
+            self.desk.bots.files.want_copy();
         }
         if self.desk.stored.selection.agent.is_none() {
             self.desk.stored.selection.agent = self.desk_bot_own(DEFAULT_BOT).agent;
