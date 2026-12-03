@@ -51,7 +51,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
   const project = useMemo(() => (bot.project === null ? null : folders.find((one) => one.id === bot.project) ?? null), [bot.project, folders]);
   return (
     <>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-sm">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_max-content] items-start gap-sm">
         <div className="flex min-w-0 flex-col gap-xs">
           <span className="text-caption text-muted-foreground">{t("automationScreen.form.bot")}</span>
           <Select value={bot.id ?? ""} onValueChange={(id) => change({ id, pick: null, project: null })}>
@@ -73,7 +73,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
             {t("automationScreen.form.botAgent")}
             <Badge variant="secondary">{t("automationScreen.form.botAgentFree")}</Badge>
           </span>
-          <div className="flex h-(--size-form-control) min-w-0 items-center rounded-sm border border-border px-xs" data-automation-field="bot-agent" data-automation-bot-own={bot.pick ? undefined : "true"}>
+          <div className="flex h-(--size-control) min-w-0 items-center rounded-sm border border-input bg-background px-xxs [&>[data-desk-agent-bar]]:w-full [&>[data-desk-agent-bar]]:justify-start" data-automation-field="bot-agent" data-automation-bot-own={bot.pick ? undefined : "true"}>
             {chosen ? (
               <DeskAgentBar
                 agents={desk.agents}

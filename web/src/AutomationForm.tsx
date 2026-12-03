@@ -134,7 +134,9 @@ export function AutomationForm({ section, automation, example = null, bot = null
     setSending(false);
     if (!answer.ok) return setRefusal({ field: refusalField(answer.code), code: answer.code });
     // The new automation's detail, with the terminal of the run it started, held until the section has them (B8).
-    useUiStore.getState().setAutomations({ selected: answer.value.id, run: answer.value.run ?? null, form: null, arriving: true });
+    // A bot's run is its post in the bot's room, opened from its mark; only an agent's run has a run screen (PRD bot-automation D-28).
+    const run = draft.runner === "bot" ? null : answer.value.run ?? null;
+    useUiStore.getState().setAutomations({ selected: answer.value.id, run, form: null, arriving: true });
   };
 
   // An empty name or task is one red line under its field once the field was left (B7); [만들기] already waits.
@@ -169,7 +171,7 @@ export function AutomationForm({ section, automation, example = null, bot = null
           </Field>
           {runners ? (
             <Field label={t("automationScreen.form.runner")}>
-              <ToggleGroup type="single" variant="pill" className="self-start" value={draft.runner} onValueChange={(value) => value && setRunner(value as Runner)} data-automation-field="runner">
+              <ToggleGroup type="single" className="self-start" value={draft.runner} onValueChange={(value) => value && setRunner(value as Runner)} data-automation-field="runner">
                 <ToggleGroupItem value="agent" data-automation-runner="agent">{t("automationScreen.form.runnerAgent")}</ToggleGroupItem>
                 <ToggleGroupItem value="bot" data-automation-runner="bot">{t("automationScreen.form.runnerBot")}</ToggleGroupItem>
               </ToggleGroup>
