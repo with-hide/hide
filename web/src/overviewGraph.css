@@ -92,13 +92,13 @@
 /* A profile agent's logo wears its badge in a wrapper (`AgentMark`): the wrapper takes the logo's place and the logo fills it. */
 .og-orb [data-agent-mark-badged] { width: 60%; height: 60%; }
 .og-orb [data-agent-mark-badged] > .og-provider { width: 100%; height: 100%; }
-.og-session[data-mark="going"] .og-orb, .og-session[data-mark="waiting"] .og-orb { border-color: var(--agent-working); }
+.og-session[data-mark="going"] .og-orb, .og-session[data-mark="waiting"] .og-orb { border-color: var(--status-working); }
 .og-session[data-mark="turn"] .og-orb, .og-session[data-mark="look"] .og-orb, .og-session[data-folded-turn="true"] .og-orb { border-color: var(--warning); box-shadow: 0 0 0 var(--size-hairline) var(--warning), var(--elevation-raised); }
 .og-session[data-mark="done"] .og-orb { border-color: var(--success); }
 .og-session[data-mark="unread"] .og-orb { border-color: var(--foreground); }
 /* The subagents a session runs inside itself: one small dot each, slowly circling just outside its circle, which itself stays as it is (docs/UI_BEHAVIOR.md, Subagents). Lighter than the circle and the status badge, so it never reads as a child. */
 .og-orbit { --og-orbit-radius: calc(var(--og-orb-size) / 2 + var(--spacing-xs)); position: absolute; inset: calc(-1 * (var(--graph-edge-flow-width) + var(--spacing-xs))); border-radius: 50%; pointer-events: none; animation: og-orbit-turn calc(var(--motion-subagent-orbit) * 1s) linear infinite; }
-.og-orbit > i { position: absolute; left: 50%; top: 0; width: var(--size-subagent-dot); height: var(--size-subagent-dot); margin-left: calc(var(--size-subagent-dot) / -2); margin-top: calc(var(--size-subagent-dot) / -2); border-radius: 50%; background: var(--agent-working); opacity: var(--opacity-secondary); transform-origin: 50% calc(var(--og-orbit-radius) + var(--size-subagent-dot) / 2); transform: rotate(var(--og-orbit-angle)); }
+.og-orbit > i { position: absolute; left: 50%; top: 0; width: var(--size-subagent-dot); height: var(--size-subagent-dot); margin-left: calc(var(--size-subagent-dot) / -2); margin-top: calc(var(--size-subagent-dot) / -2); border-radius: 50%; background: var(--status-working); opacity: var(--opacity-secondary); transform-origin: 50% calc(var(--og-orbit-radius) + var(--size-subagent-dot) / 2); transform: rotate(var(--og-orbit-angle)); }
 @keyframes og-orbit-turn { to { transform: rotate(360deg); } }
 .og-session-drag { cursor: grab; }
 .og-session-drag:active { cursor: grabbing; }

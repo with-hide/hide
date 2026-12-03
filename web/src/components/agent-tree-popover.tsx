@@ -223,7 +223,7 @@ export function AgentTreePopover({
             ) : null}
             {subagents > 0 ? (
               <span className="flex shrink-0 items-center gap-xxs text-muted-foreground" aria-label={t("agents.subagents.working", { count: subagents })}>
-                <span aria-hidden="true" className="size-(--size-subagent-dot) rounded-full bg-agent-working opacity-(--opacity-secondary)" />
+                <span aria-hidden="true" className="size-(--size-subagent-dot) rounded-full bg-status-working opacity-(--opacity-secondary)" />
                 <span aria-hidden="true" className="font-mono text-caption">{subagents}</span>
               </span>
             ) : null}

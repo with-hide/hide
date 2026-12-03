@@ -58,11 +58,16 @@ import { InToolCell, ToolLabel } from "./components/tool-mark";
 import type { TaskState, ToolCell } from "./agentScope";
 import { toolProjectChoice, toolTaskList } from "./toolCells";
 import { PeerWorkRows, usePeerRows } from "./GuestWorkRows";
+import { ListMotion, motionKey } from "./components/list-motion";
 
 const NO_FOLDS: string[] = [];
 const NO_PANES: ReadonlySet<string> = new Set();
 /** A mission row's mark stands on a task row's mark column, past the chevron's lane. */
 const MISSION_INSET = "calc(var(--size-lineage-chevron) + var(--spacing-xs))";
+
+/** The names a task row and an item row slide under (`ListMotion`), the same wherever the row is drawn and in the fold that holds it. */
+const taskMotion = (entry: TaskEntry) => motionKey("task", entry.agent.pane_id);
+const askMotion = (own: OwnAsk) => motionKey("ask", ownAskKey(own));
 /** A row's second line by the task's state: a question and a block are the operator's turn, both in the warning colour (B8; status-marks B32). */
 const LINE_TONE: Partial<Record<TaskState, string>> = { needs_you: "text-warning", blocked: "text-warning" };
 
@@ -328,12 +333,12 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
   ));
   const archivedList = (entries: ArchivedEntry[]) => entries.map((entry) => <ArchivedRow key={entry.row.id} entry={entry} showProject={showProject} disabled={disabled} actions={actions} />);
   const item = (own: OwnAsk) => (own.kind === "mission"
-    ? <SidebarMissionRow key={ownAskKey(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} place={showProject} data-task-focus="row" />
+    ? <SidebarMissionRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} place={showProject} data-task-focus="row" />
     : own.kind === "automation"
-      ? <SidebarAutomationRow key={ownAskKey(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+      ? <SidebarAutomationRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
       : own.kind === "desk"
-        ? <SidebarDeskAskRow key={ownAskKey(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
-        : <SidebarAutomationLookRow key={ownAskKey(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
+        ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+        : <SidebarAutomationLookRow key={ownAskKey(own)} motionKey={askMotion(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
   const drawRows = (drawnRows: DrawnRow[]) => drawnRows.map((row) => (row.kind === "item" ? item(row.own) : rows([row.tree])[0]));
   // In 상태별 a section draws no box of its own, so its head sticks beside the
   // heads of the groups above it rather than leaving with its rows: each head
@@ -343,7 +348,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       <GroupHead group={group} stack={stack} />
       {bands.map((band) => (
         <Fragment key={band.state}>
-          {view === "project" ? <BandHead state={band.state} /> : null}
+          {view === "project" ? <BandHead group={group.key} state={band.state} /> : null}
           <ul className="flex min-w-0 flex-col" aria-label={view === "project" ? groupLabel(band.state, tool, t) : undefined} data-task-band-list={view === "project" ? band.state : undefined}>
             {drawRows(band.rows)}
           </ul>
@@ -364,10 +369,12 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
   return (
     <div ref={lists} className={cn("flex min-h-0 flex-1 flex-col", disabled && "opacity-(--opacity-disabled)")} data-task-list="true" onKeyDown={moveFocus}>
       <div className="min-h-0 flex-1 overflow-y-auto px-sm pb-md" style={view === "status" ? stackPadding(sections.length + statusFolds) : undefined} data-task-scroll="list">
-        {peerOnly("needs_you")}
-        {peerOnly("done")}
-        {sections.map(drawSection)}
-        {view === "status" ? <Folds group={{ key: "", resting: list.resting, rests: list.rests, cleanup: list.cleanup, archived: list.archived }} resting={drawRows(restingTrees.rows)} cleanup={rows(cleanupTrees)} archived={archivedList(shown.archived)} open={openFolds} onToggle={toggleFold} stackFrom={sections.length} /> : null}
+        <ListMotion root={lists}>
+          {peerOnly("needs_you")}
+          {peerOnly("done")}
+          {sections.map(drawSection)}
+          {view === "status" ? <Folds group={{ key: "", resting: list.resting, rests: list.rests, cleanup: list.cleanup, archived: list.archived }} resting={drawRows(restingTrees.rows)} cleanup={rows(cleanupTrees)} archived={archivedList(shown.archived)} open={openFolds} onToggle={toggleFold} stackFrom={sections.length} /> : null}
+        </ListMotion>
       </div>
     </div>
   );
@@ -401,11 +408,11 @@ function groupName(group: TaskGroup, tool: boolean, t: TFunction<"translation">)
  * change state (status-marks B32): grey like the folds, 내 차례 in the warning
  * colour, out of the arrow keys' way; the band's list carries the name.
  */
-function BandHead({ state }: { state: TaskGroupState }) {
+function BandHead({ group, state }: { group: string; state: TaskGroupState }) {
   const { t } = useInterfaceTranslation();
   const tool = useContext(InToolCell);
   return (
-    <div aria-hidden="true" data-task-band={state} className={cn("px-xs pt-xs pb-xxs text-micro text-muted-foreground", state === "needs_you" && !tool && "text-warning")}>
+    <div aria-hidden="true" data-task-band={state} data-motion-key={motionKey("band", group, state)} className={cn("px-xs pt-xs pb-xxs text-micro text-muted-foreground", state === "needs_you" && !tool && "text-warning")}>
       {groupLabel(state, tool, t)}
     </div>
   );
@@ -450,7 +457,7 @@ function GroupHead({ group, stack }: { group: TaskGroup; stack: number }) {
     const name = groupLabel(group.state, tool, t);
     const count = rowCount(group.bands) + (peerGroup ? peers.length : 0);
     return (
-      <h3 data-section-sticky="true" className={STICKY_TASK_HEAD} style={stackTop(stack)} data-task-group-head={group.state}>
+      <h3 data-section-sticky="true" className={STICKY_TASK_HEAD} style={stackTop(stack)} data-task-group-head={group.state} data-motion-key={motionKey("head", group.key)}>
         <RowButton data-task-focus="group" aria-label={`${name} ${count}`} onClick={(event) => goToHead(event.currentTarget.parentElement!, stack)}
           className={cn("h-full rounded-xs text-micro font-medium text-subtle-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring", group.state === "needs_you" && !tool && "text-warning")}>
           <span>{name}</span>
@@ -461,7 +468,7 @@ function GroupHead({ group, stack }: { group: TaskGroup; stack: number }) {
   }
   const counts = TASK_GROUPS.filter((state) => group.counts[state]);
   return (
-    <h3 tabIndex={-1} data-task-focus="group" className="flex min-w-0 items-center gap-sm rounded-xs px-xs pt-sm pb-xs text-caption font-semibold text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring" data-task-group-head="project">
+    <h3 tabIndex={-1} data-task-focus="group" className="flex min-w-0 items-center gap-sm rounded-xs px-xs pt-sm pb-xs text-caption font-semibold text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring" data-task-group-head="project" data-motion-key={motionKey("head", group.key)}>
       <span className="min-w-0 flex-1 truncate" title={group.project?.path}>{group.project?.label ?? t("taskLens.outsideProjects")}</span>
       {counts.map((state: TaskGroupState) => (
         <span key={state} className={cn("shrink-0 text-micro font-normal", state === "needs_you" && !tool ? "text-warning" : "text-muted-foreground")}>
@@ -493,16 +500,18 @@ function Folds({ group, resting, cleanup, archived, open, onToggle, stackFrom = 
     const key = taskFoldKey(kind, group.key);
     const expanded = open.has(key);
     const index = ["rest", "cleanup", "archived"].indexOf(kind);
+    // Folded, its line stands for the rows it holds, so a row that leaves it slides out from there (`ListMotion`).
+    const holds = expanded ? undefined : (kind === "rest" ? [...group.resting.map(taskMotion), ...group.rests.map(askMotion)] : kind === "cleanup" ? group.cleanup.map(taskMotion) : []).join(" ");
     const stack = stackFrom === null ? null : stackFrom + counts.slice(0, index).filter((n) => n > 0).length;
     return (
       <div data-task-fold={kind} className={stack === null ? undefined : "contents"}>
-        <Button variant="text" size="inline" data-task-focus="fold" data-section-sticky={stack === null ? undefined : "true"} aria-expanded={expanded} onClick={() => onToggle(key)} style={stack === null ? undefined : stackTop(stack)} className={cn("w-full justify-start px-xs py-xs text-micro", stack !== null && STICKY_TASK_HEAD)}>
+        <Button variant="text" size="inline" data-task-focus="fold" data-motion-key={motionKey("fold", key)} data-motion-holds={holds || undefined} data-section-sticky={stack === null ? undefined : "true"} aria-expanded={expanded} onClick={() => onToggle(key)} style={stack === null ? undefined : stackTop(stack)} className={cn("w-full justify-start px-xs py-xs text-micro", stack !== null && STICKY_TASK_HEAD)}>
           {expanded ? <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
           <span>{t(kind === "rest" ? "taskLens.fold.resting" : kind === "cleanup" ? "taskLens.fold.cleanup" : "archive.fold", { count })}</span>
         </Button>
         {expanded ? <>
           <ul className="flex min-w-0 flex-col">{drawn}</ul>
-          <Button variant="text" size="inline" data-task-focus="fold-close" onClick={() => onToggle(key)} className="ml-lg px-xs py-xxs text-micro">{t("taskLens.fold.close")}</Button>
+          <Button variant="text" size="inline" data-task-focus="fold-close" data-motion-key={motionKey("fold-close", key)} onClick={() => onToggle(key)} className="ml-lg px-xs py-xxs text-micro">{t("taskLens.fold.close")}</Button>
         </> : null}
       </div>
     );
@@ -559,7 +568,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   return (
     <EntryContextMenu asChild label={t("taskLens.more", { name: agent.identity_label })} title={agent.identity_label} items={menu.items} onSelect={menu.select} disabled={disabled} data-task-context={agent.pane_id}>
     <li className={cn("group/task group/turn relative flex min-w-0 items-stretch rounded-xs pr-xs", !disabled && "cursor-pointer", selected ? "bg-selected" : "hover:bg-accent focus-within:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
-      data-task-row={agent.pane_id} data-task-state={card.state} data-task-read={read ? "true" : undefined} data-selected={selected ? "true" : undefined} onClick={go}>
+      data-task-row={agent.pane_id} data-motion-key={taskMotion(entry)} data-task-state={card.state} data-task-read={read ? "true" : undefined} data-selected={selected ? "true" : undefined} onClick={go}>
       <TreeChevron name={agent.identity_label} open={open} onToggle={toggle} hangs={false} disabled={disabled} data-task-chevron={agent.pane_id} />
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
         <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
@@ -627,7 +636,7 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
   return (
     <EntryContextMenu asChild label={label} title={root.title} items={items} onSelect={select} data-archived-context={row.id}>
       <li className={cn("group/task relative flex min-w-0 cursor-pointer items-stretch rounded-xs pr-xs hover:bg-accent focus-within:bg-accent", (pending || away) && "opacity-(--opacity-dimmed)")}
-        data-archived-row={row.id} data-archived-phase={row.phase} data-archived-resume={failed ? "failed" : pending ? "pending" : undefined} onClick={record}>
+        data-archived-row={row.id} data-motion-key={motionKey("archived", row.id)} data-archived-phase={row.phase} data-archived-resume={failed ? "failed" : pending ? "pending" : undefined} onClick={record}>
         <TreeChevron name={root.title} open={null} onToggle={() => {}} hangs={false} />
         <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
           <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
@@ -873,7 +882,7 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
   const quiet = !child.state.title_emphasized && !(selected && child.state.selection_emphasizes_title);
   return (
     <li className={cn("group/task group/turn flex min-w-0 items-stretch rounded-xs pr-xs", !disabled && "cursor-pointer", selected ? "bg-selected" : "hover:bg-accent focus-within:bg-accent", rowDimmed(child) && "opacity-(--opacity-dimmed)")}
-      data-task-child={child.pane_id} data-depth={depth} data-selected={selected ? "true" : undefined} onClick={go}>
+      data-task-child={child.pane_id} data-motion-key={motionKey("child", child.pane_id)} data-depth={depth} data-selected={selected ? "true" : undefined} onClick={go}>
       <TreeRails place={place} />
       <TreeChevron name={child.identity_label} open={open} onToggle={toggle} hangs chain={place.chain} disabled={disabled} data-task-chevron={child.pane_id} />
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
@@ -923,7 +932,7 @@ function ChildLine({ child, actions }: { child: AgentRow; actions: Actions }) {
 function TreeMoreRow({ line, onShowAll }: { line: Extract<SidebarTreeLine, { kind: "more" }>; onShowAll: (parent: string) => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <li className="flex min-w-0 items-stretch rounded-xs pr-xs hover:bg-accent">
+    <li className="flex min-w-0 items-stretch rounded-xs pr-xs hover:bg-accent" data-motion-key={motionKey("more", line.parent)}>
       <TreeRails place={line.place} />
       <TreeChevron name="" open={null} hangs chain={line.place.chain} />
       <Button variant="text" size="inline" data-task-focus="tree-more" data-tree-more={line.count} onClick={() => onShowAll(line.parent)}

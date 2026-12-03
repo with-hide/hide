@@ -1,32 +1,40 @@
 // @vitest-environment jsdom
-// The status marks' one language (operator decision 2026-12-02, docs/status-model/marks-and-lineage.md, The mark):
-// every mark is one dot of the same size, the operator's turn is one shape whatever asked, and only work moves.
+// The status marks' one language (operator decisions 2026-12-02 and 2026-12-03, docs/status-model/marks-and-lineage.md, The mark):
+// every mark is one circle of the same size, filled or a ring, the operator's turn is one look whatever asked, working
+// is grey and only it moves, and a change of mark changes that circle rather than drawing another.
 import { act, type ReactElement } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { StatusMark } from "./status-mark";
 import type { RowMark } from "../snapshot";
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-async function draw(mark: ReactElement): Promise<HTMLElement> {
+async function mount(mark: ReactElement): Promise<{ host: HTMLElement; root: Root }> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div"); document.body.append(host);
-  await act(async () => createRoot(host).render(mark));
-  return host.querySelector<HTMLElement>("[data-mark]")!;
+  const root = createRoot(host);
+  await act(async () => root.render(mark));
+  return { host, root };
 }
 
-/** What the eye takes from a mark: each circle's radius, whether it is filled, and its colour class. */
+async function draw(mark: ReactElement): Promise<HTMLElement> {
+  return (await mount(mark)).host.querySelector<HTMLElement>("[data-mark]")!;
+}
+
+/** What the eye takes from a mark: for each circle, whether it is filled and its colour classes. */
 function shape(element: HTMLElement): string[] {
-  return [...element.querySelectorAll("circle")].map((circle) => `${circle.getAttribute("r")} ${circle.getAttribute("fill") === "none" ? "ring" : "dot"} ${circle.getAttribute("class")}`);
+  return [...element.querySelectorAll("circle")].map((circle) => {
+    const colour = (circle.getAttribute("class") ?? "").split(" ").filter((name) => name.startsWith("fill-") || name.startsWith("stroke-"));
+    return [circle.getAttribute("fill-opacity") === "1" ? "dot" : "ring", ...colour].join(" ");
+  });
 }
 
 const outer = (element: HTMLElement) => Math.max(...[...element.querySelectorAll("circle")].map((circle) => Number(circle.getAttribute("r")) + Number(circle.getAttribute("stroke-width") ?? 0) / 2));
 
-it("draws the operator's turn as one shape whatever asked: a question, a View to look at, a person's step on a working row", async () => {
+it("draws the operator's turn as one warning dot whatever asked: a question, a View to look at, a person's step on a working row", async () => {
   const turn = shape(await draw(<StatusMark mark="turn" />));
-  expect(turn.some((part) => part.includes("ring"))).toBe(true);
-  expect(turn.some((part) => part.includes("dot"))).toBe(true);
+  expect(turn).toEqual(["dot fill-warning stroke-warning"]);
   expect(shape(await draw(<StatusMark mark="look" />))).toEqual(turn);
   expect(shape(await draw(<StatusMark mark="going" human />))).toEqual(turn);
   // A row Hide cannot read says nothing of whose move it is, a person's step included (agentRow.ts, markWords).
@@ -34,29 +42,36 @@ it("draws the operator's turn as one shape whatever asked: a question, a View to
   expect(shape(await draw(<StatusMark mark="unread" />))).not.toEqual(turn);
 });
 
-it("draws every dot and ring at the same size, so no mark reads bigger or smaller than another", async () => {
+it("draws every mark as one circle of the same size, so no mark reads bigger or smaller than another", async () => {
   const marks: RowMark[] = ["turn", "going", "waiting", "done", "unread", "quiet"];
   const sizes: number[] = [];
-  for (const mark of marks) sizes.push(outer(await draw(<StatusMark mark={mark} />)));
+  for (const mark of marks) {
+    const drawn = await draw(<StatusMark mark={mark} />);
+    expect(drawn.querySelectorAll("circle")).toHaveLength(1);
+    sizes.push(outer(drawn));
+  }
   expect(new Set(sizes).size).toBe(1);
 });
 
-it("moves only while the agent works, a light behind a whole dot, and draws a waiting agent as a ring in the working colour", async () => {
+it("draws working as a grey dot that breathes and a waiting agent as a still ring in the same grey", async () => {
   const going = await draw(<StatusMark mark="going" />);
-  const moving = going.querySelectorAll('[class*="animate"]');
-  expect(moving).toHaveLength(1);
-  // The light moves only where motion is allowed and is unseen otherwise; the dot itself never fades.
-  expect(moving[0]!.getAttribute("class")).toContain("motion-safe:animate-working-glow");
-  expect(moving[0]!.getAttribute("class")).toContain("opacity-0");
-  expect(shape(going).filter((part) => !part.includes("animate"))).toEqual([expect.stringMatching(/ dot fill-agent-working$/)]);
-  // Waiting is an agent at rest while its work runs: the quiet ring's shape, in the working colour, standing still.
-  const waiting = shape(await draw(<StatusMark mark="waiting" />));
-  const quiet = shape(await draw(<StatusMark mark="quiet" />));
-  expect(waiting).toHaveLength(1);
-  expect(waiting[0]).toContain("ring stroke-agent-working");
-  expect(waiting[0]!.split(" ")[0]).toBe(quiet[0]!.split(" ")[0]);
+  expect(shape(going)).toEqual(["dot fill-status-working stroke-status-working"]);
+  // The dot itself fades and comes back where motion is allowed; nothing is drawn behind it.
+  expect(going.querySelector("circle")!.getAttribute("class")).toContain("motion-safe:animate-working-pulse");
+  expect(shape(await draw(<StatusMark mark="waiting" />))).toEqual(["ring fill-status-working stroke-status-working"]);
   for (const still of ["turn", "waiting", "done", "unread", "quiet"] as const) {
     expect((await draw(<StatusMark mark={still} />)).innerHTML).not.toContain("animate");
+  }
+});
+
+it("changes the same circle when the mark changes, so its colour and fill move rather than a new shape popping in", async () => {
+  const { host, root } = await mount(<StatusMark mark="quiet" />);
+  const circle = host.querySelector("circle")!;
+  expect(circle.getAttribute("class")).toContain("status-mark-circle");
+  for (const next of ["going", "waiting", "turn", "done"] as const) {
+    await act(async () => root.render(<StatusMark mark={next} />));
+    expect(host.querySelector("circle")).toBe(circle);
+    expect(shape(host.querySelector<HTMLElement>("[data-mark]")!)).toEqual(shape(await draw(<StatusMark mark={next} />)));
   }
 });
 
