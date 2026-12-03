@@ -98,14 +98,14 @@ it("counts Hide's held notices on the same pill and names them apart from letter
   }
 });
 
-it("marks a sidebar row with a quiet envelope and no number only while letters wait", async () => {
+it("marks a sidebar row with a quiet envelope and no number only while letters or Hide's notices wait, its name saying which", async () => {
   await clientI18n.changeLanguage("en");
   const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
-  const agent = (letters?: number): AgentRow => legacyAgentRow({
+  const agent = (letters?: number, notices?: number): AgentRow => legacyAgentRow({
     id: "a", pane_id: "pane-a", identity_label: "Input return flow", agent_kind: "codex", mark: "quiet", group: "seen",
-    status_code: "idle", changed_at_unix_ms: null, emphasized: false, unread: false, letters_waiting: letters,
+    status_code: "idle", changed_at_unix_ms: null, emphasized: false, unread: false, letters_waiting: letters, notices_waiting: notices,
   });
-  const row = (letters?: number) => <ul><SidebarAgentRow agent={agent(letters)} device={null} place={null} depth={0} selected={false} onOpen={() => {}} onOpenPullRequest={() => {}} inset="0" menu={menu} /></ul>;
+  const row = (letters?: number, notices?: number) => <ul><SidebarAgentRow agent={agent(letters, notices)} device={null} place={null} depth={0} selected={false} onOpen={() => {}} onOpenPullRequest={() => {}} inset="0" menu={menu} /></ul>;
   const { container, rerender, unmount } = await render(row(2));
   try {
     const name = () => container.querySelector("[data-agent-open]")!.getAttribute("aria-label");
@@ -113,9 +113,15 @@ it("marks a sidebar row with a quiet envelope and no number only while letters w
     expect(mark).not.toBeNull();
     expect(mark!.closest("li")!.textContent).not.toContain("2");
     expect(name()).toContain("Letter waiting");
+    // Hide's notices alone wait as surely as a letter does (B2, pull request 3477).
+    await rerender(row(undefined, 1));
+    expect(container.querySelector('[data-pane="pane-a"] [data-agent-letters]')).not.toBeNull();
+    expect(name()).toContain("Notice waiting");
+    await rerender(row(1, 1));
+    expect(name()).toContain("Letters and notices waiting");
     await rerender(row(undefined));
     expect(container.querySelector("[data-agent-letters]")).toBeNull();
-    expect(name()).not.toContain("Letter waiting");
+    expect(name()).not.toContain("waiting");
   } finally {
     await unmount();
   }

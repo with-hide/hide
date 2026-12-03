@@ -1,13 +1,13 @@
-import { MoreHorizontalIcon } from "lucide-react";
+import { LaptopIcon, MonitorIcon, MoreHorizontalIcon, ServerIcon } from "lucide-react";
 import type { Actions } from "../actions";
 import { Button } from "../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
-import { Note, Row, Status } from "../components/settings-rows";
+import { Note, Status } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { directWay } from "../devices";
-import { canRetryDevice, deviceLine, deviceProblemLine, deviceReason, helperRetries, kitProblems, retrySignsIn } from "../settings";
+import { canRetryDevice, deviceProblemLine, deviceReason, helperRetries, kitProblems, retrySignsIn } from "../settings";
 import type { Device, RemoteStatus } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
@@ -19,6 +19,8 @@ import { KitProblem } from "./MachineKit";
 import { machineSystem } from "./agentRows";
 import { SmartAppControlHint } from "./SmartAppControlHint";
 import { DeviceWays, WayBadge } from "./DeviceWays";
+import { DeviceListRow } from "./DeviceListRow";
+import { deviceRowLine } from "./rowLines";
 import { useDeviceSwitch } from "./switchWays";
 
 /** What a row's menu and buttons ask the tab to open or record. */
@@ -32,8 +34,6 @@ export type DeviceRowHandlers = {
   onRemove: (device: Device) => void;
   /** From a node's window: asks to end its link to the core (B16). */
   onDisconnect: () => void;
-  /** This computer's own row: opens the share window. */
-  onShare: () => void;
 };
 
 /**
@@ -44,13 +44,14 @@ export type DeviceRowHandlers = {
 export type DeviceRowPlace = { name: string; own: boolean; windowIsNode: boolean; coreName: string };
 
 /**
- * One machine of Settings › Devices that is not a paired Hide (operator
- * review 2026-11-23): this computer, or a device reached over SSH or WSL.
- * A row says its name and system and one state; a device that is not
- * connected says why in one plain line, and only what the operator acts on
- * grows under it (a sign-in, a changed
- * server key, the helper's consent, a part of Hide's kit). Test, the
- * technical detail and the rename are in ⋯.
+ * One machine of Settings › Devices that is not a paired Hide: this
+ * computer, or a device reached over SSH or WSL, drawn as every device is
+ * (`DeviceListRow`, mission-127): its system, or why it is not connected
+ * as the warning sentence, and the one press its state offers (a sign-in
+ * it waits on, else Retry where trying again can help) in its state's
+ * place. Only what the operator acts on grows under it (a sign-in, a
+ * changed server key, the helper's consent, a part of Hide's kit); Test,
+ * the technical detail and the rename are in ⋯.
  * A device reached over SSH or WSL says so in one word beside its name,
  * and on this computer's own window its row opens on how it is connected
  * (`DeviceWays`), where its machine is read once and it can be switched to
@@ -66,10 +67,10 @@ export function DeviceRow({ device, status, place, actions, handlers }: { device
   const reached = dialed && !place.own;
   // A WSL distribution is named where it is, the core's PC (PRD wsl-device B5).
   const system = device.wsl_distro ? place.coreName : machineSystem(device);
-  const line = deviceLine(device, status, t);
   const reason = reached ? deviceReason(device, status, t, corePlatform) : null;
   // One button: a sign-in the device waits on, else Retry where trying again can help.
   const retry = dialed && canRetryDevice(device, status);
+  const say = deviceRowLine(device, status, place.own, system, reason, retry, t);
   // The connection a device reached over a login uses, which is what its row opens on.
   const way = !reached ? null : directWay(device);
   const open = useUiStore((s) => way !== null && s.devicesOpen.includes(device.id));
@@ -78,8 +79,14 @@ export function DeviceRow({ device, status, place, actions, handlers }: { device
   // Read once over the device's own login while the row is open: only a connected device, and never a Windows one, which is not switched.
   const switching = useDeviceSwitch(device.id, actions, ownScreen && open && connected && !windows, open);
   return (
-    <Row
+    <DeviceListRow
       data-device-row={device.id}
+      data-device-state={`${device.id}:${device.state}`}
+      icon={place.own ? LaptopIcon : way ? ServerIcon : MonitorIcon}
+      name={place.name}
+      nameMark={{ "data-device-name": device.id }}
+      badge={way ? <WayBadge way={way} deviceId={device.id} /> : null}
+      say={say}
       fold={
         !ownScreen
           ? undefined
@@ -92,52 +99,24 @@ export function DeviceRow({ device, status, place, actions, handlers }: { device
                 body: <DeviceWays state={{ deviceId: device.id, name: place.name, way, direct: way, windows, connected, look: switching.look, step: device.switch_step ?? null, pressed: switching.pressed, onRead: switching.read, onSwitch: switching.press }} actions={actions} />,
               }
       }
-      label={
-        <span className="flex min-w-0 flex-col">
-          <span className="flex min-w-0 flex-wrap items-center gap-x-xs">
-            <span className="break-words font-semibold" data-device-name={device.id}>{place.name}</span>
-            {way ? <WayBadge way={way} deviceId={device.id} /> : null}
-          </span>
-          {system ? (
-            <span className="break-words text-caption text-muted-foreground" data-device-subtitle={device.id}>
-              {system}
-            </span>
-          ) : null}
-          {reason ? (
-            <Note tone="warn" data-device-reason={device.id}>
-              {reason}
-              {device.problem === "windows_not_started" ? <> · <span className="pointer-events-auto"><SmartAppControlHint deviceId={device.id} /></span></> : null}
-            </Note>
-          ) : null}
-        </span>
-      }
       detail={<DeviceAttention device={device} place={place} actions={actions} onAct={handlers.onAct} onAllow={handlers.onAllow} />}
-    >
-      {place.own ? null : (
-        <Status tone={line.tone === "ok" ? "live" : line.tone} data-device-state={`${device.id}:${device.state}`}>
-          {line.text}
-        </Status>
-      )}
-      {place.own && ownScreen ? (
-        <Button variant="secondary" size="sm" onClick={handlers.onShare} data-pair-share-make="true">
-          {t("devices.share")}
-        </Button>
-      ) : null}
-      {retry ? (
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            handlers.onAct();
-            actions.retryDevice(device.id);
-          }}
-          data-device-retry={device.id}
-        >
-          {retrySignsIn(device.problem) ? t("devices.signIn.start") : t("common.retry")}
-        </Button>
-      ) : null}
-      <DeviceMenu device={device} place={place} actions={actions} handlers={handlers} ownScreen={ownScreen} />
-    </Row>
+      action={
+        retry ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              handlers.onAct();
+              actions.retryDevice(device.id);
+            }}
+            data-device-retry={device.id}
+          >
+            {retrySignsIn(device.problem) ? t("devices.signIn.start") : t("common.retry")}
+          </Button>
+        ) : undefined
+      }
+      menu={<DeviceMenu device={device} place={place} actions={actions} handlers={handlers} ownScreen={ownScreen} />}
+    />
   );
 }
 
@@ -230,6 +209,8 @@ function DeviceAttention({ device, place, actions, onAct, onAllow }: { device: D
   const kit = device.kit;
   const kitShown = kit !== undefined && (Boolean(kit.unavailable) || Boolean(kit.refused) || kit.busy || kitProblems(kit).length > 0);
   const rows = [
+    // Why Windows did not start Hide there, and where to let it, under the row's reason.
+    remote && !place.own && device.state !== "ready" && device.problem === "windows_not_started" ? <Note key="sac"><SmartAppControlHint deviceId={device.id} /></Note> : null,
     splitFailed ? (
       <div key="split" className="flex flex-wrap items-center gap-x-sm gap-y-xs" data-device-split={splitFailed}>
         <Status tone="warn">{splitFailureLine(splitFailed, place.coreName, t)}</Status>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NOTHING_UNDER_WAY, directionKey, isPairLink, joinFailureKey, listedDevices, machinesWithOwnRow, mayRequest, openedMachines, ownWindow, pairedMachines, peerRouteKey, peerState, refusalKey, relayTip, requestLine, timeLeft, type Peer } from "./pairing";
+import { NOTHING_UNDER_WAY, directionKey, isPairLink, joinFailureKey, listedDevices, machinesWithOwnRow, mayRequest, openedMachines, ownWindow, pairedMachines, peerRouteKey, peerState, refusalKey, relayed, requestLine, sshTip, timeLeft, type Peer } from "./pairing";
 import type { SnapshotRest } from "./snapshot";
 
 const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
@@ -14,7 +14,7 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
     expect(directionKey(peer({ opens: "unpaired" }))).toBe("pairing.direction.outgoing");
   });
 
-  it("says a connected machine is connected, and how only in its details, with the relay tip on a relayed row alone (operator review 2026-11-23)", () => {
+  it("says a connected machine is connected, and how only in its details, which say Tailscale would skip the relay on a relayed one alone (operator review 2026-11-23; mission-127)", () => {
     expect(peerState(peer())).toEqual({ state: "connected", key: "pairing.state.connected", tone: "ok", action: null, reason: null });
     expect(peerState(peer({ path: "relay" })).key).toBe("pairing.state.connected");
     expect(peerRouteKey(peer())).toBe("pairing.state.direct");
@@ -22,17 +22,19 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
     // D-86: a direct path between two Tailscale addresses is named apart.
     expect(peerRouteKey(peer({ path: "tailscale" }))).toBe("pairing.state.tailscale");
     expect(peerRouteKey(peer({ connected: false, path: null }))).toBeNull();
-    expect(relayTip(peer({ path: "relay" }))).toEqual({ key: "devices.relayTip", retry: false });
-    expect(relayTip(peer({ path: "direct" }))).toBeNull();
-    expect(relayTip(peer({ path: "tailscale" }))).toBeNull();
-    expect(relayTip(peer({ path: "ssh" }))).toBeNull();
+    expect(relayed(peer({ path: "relay" }))).toBe(true);
+    expect(relayed(peer({ path: "direct" }))).toBe(false);
+    expect(relayed(peer({ path: "tailscale" }))).toBe(false);
+    expect(relayed(peer({ path: "ssh" }))).toBe(false);
     // A relayed machine whose state needs the operator says that, not the tip.
-    expect(relayTip(peer({ path: "relay", update: "there" }))).toBeNull();
+    expect(relayed(peer({ path: "relay", update: "there" }))).toBe(false);
+    // Nothing waits on the operator: the row says nothing of the relay.
+    expect(sshTip(peer({ path: "relay" }))).toBeNull();
   });
 
   it("names the SSH path in one word, and says on a relayed row why the SSH route waits, with Retry where a retry helps", () => {
     expect(peerRouteKey(peer({ path: "ssh" }))).toBe("pairing.state.ssh");
-    const parked = (blocked: NonNullable<Peer["ssh"]>["blocked"]) => relayTip(peer({ path: "relay", ssh: { blocked } }));
+    const parked = (blocked: NonNullable<Peer["ssh"]>["blocked"]) => sshTip(peer({ path: "relay", ssh: { blocked } }));
     expect(parked("sign_in")).toEqual({ key: "devices.relayTip.ssh.signIn", retry: true });
     expect(parked("check_host_key")).toEqual({ key: "devices.relayTip.ssh.checkHostKey", retry: true });
     expect(parked("update_there")).toEqual({ key: "devices.relayTip.ssh.updateThere", retry: true });
@@ -41,7 +43,8 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
     // Only opening Hide again gets past a Hide updated since it started.
     expect(parked("reopen_hide")).toEqual({ key: "devices.relayTip.ssh.reopenHide", retry: false });
     // A machine this one does not open has no route of this one's.
-    expect(relayTip(peer({ path: "relay", opens: null, opened_by: "active", ssh: { blocked: "retry" } }))).toEqual({ key: "devices.relayTip", retry: false });
+    expect(sshTip(peer({ path: "relay", opens: null, opened_by: "active", ssh: { blocked: "retry" } }))).toBeNull();
+    expect(sshTip(peer({ path: "direct", ssh: { blocked: "retry" } }))).toBeNull();
   });
 
   it("offers Retry with the relay's reason for a machine it opens and cannot reach, and nothing for one that only opens it", () => {

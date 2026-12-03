@@ -2166,9 +2166,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
 
-    /** Every entry point of Add device (the rail's `+`, the hidden rail's menu, Add project's Host list) opens the one dialog (D-11); `computer` skips its computer-or-phone question. */
-    openAddDevice(kind?: "computer") {
-      ui().openAddDevice(kind);
+    /** Every entry point of Add device (the rail's `+`, the hidden rail's menu, Add project's Host list) opens the one dialog on its three choices (D-11; mission-127). */
+    openAddDevice() {
+      ui().openAddDevice();
     },
 
     /**

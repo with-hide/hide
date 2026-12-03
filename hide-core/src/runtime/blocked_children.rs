@@ -69,8 +69,16 @@ struct Owed {
 impl BlockedChildren {
     /// Follows each row's block at `at`, this machine's and every device's
     /// rows in one pass, and lays a blocked delegated child's start on its
-    /// row; then finds the notes owed. Memory only, under the runtime lock.
-    pub(in crate::runtime) fn observe(&mut self, rows: &mut [SidebarAgentSnapshot], at: u64) {
+    /// row, and a mission worker's standing as its own root
+    /// (`mission_workers`), whose block its mission raises after the same
+    /// grace; then finds the notes owed, which only a child with a parent
+    /// is. Memory only, under the runtime lock.
+    pub(in crate::runtime) fn observe(
+        &mut self,
+        rows: &mut [SidebarAgentSnapshot],
+        at: u64,
+        mission_workers: &HashSet<String>,
+    ) {
         for row in rows.iter_mut() {
             row.blocked_since_unix_ms = None;
             // Another session the pane names is another agent; its block, if
@@ -85,7 +93,8 @@ impl BlockedChildren {
             if row.blocked {
                 // A child whose lineage a restore has not given back yet
                 // keeps its block and lays nothing until it has.
-                if row.delegated && row.lineage_parent_pane_id.is_some() {
+                let child = row.delegated && row.lineage_parent_pane_id.is_some();
+                if child || (!row.delegated && mission_workers.contains(&row.pane_id)) {
                     let start = self.starts.entry(row.pane_id.clone()).or_insert(Start {
                         session: row.lineage_session.clone(),
                         since: at,
@@ -282,7 +291,7 @@ mod tests {
         at: u64,
     ) -> (Option<u64>, Option<String>) {
         let mut rows = [row];
-        blocks.observe(&mut rows, at);
+        blocks.observe(&mut rows, at, &HashSet::new());
         let owed = blocks
             .owed
             .get(&rows[0].pane_id)
@@ -375,7 +384,7 @@ mod tests {
             since_unix_ms: 120,
         });
         assert_eq!(pass(&mut blocks, declared, 130), (Some(130), None));
-        blocks.observe(&mut [], 140);
+        blocks.observe(&mut [], 140, &HashSet::new());
         assert!(blocks.starts.is_empty() && blocks.told.is_empty());
     }
 }

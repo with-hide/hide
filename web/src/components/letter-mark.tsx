@@ -72,8 +72,9 @@ function waitingLabel(t: ReturnType<typeof useInterfaceTranslation>["t"], kind: 
 }
 
 /**
- * The sidebar row's quiet mark for the same fact: an envelope in the muted
- * colour beside the time, with no number, quieter than any status mark. The
+ * The sidebar row's quiet mark for the same fact, letters or Hide's notices
+ * alike: an envelope in the muted colour beside the time, with no number,
+ * quieter than any status mark (`waitingWords` says which). The
  * row's own button says it to assistive technology, and clicking the row goes
  * to the pane as always.
  */

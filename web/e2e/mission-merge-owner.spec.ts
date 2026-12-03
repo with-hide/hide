@@ -148,9 +148,9 @@ test("a node the plan leaves to the operator is done once its pull request is re
     await expect(turn).toContainText("머지할 차례");
     await expect(turn).toContainText("#31");
     await expect(turn).not.toContainText("#37");
-    // Needs You lists the mission for the merge.
+    // Needs You lists the mission for the merge, in the Missions list's words (mission-126 A1).
     const ask = page.locator('nav[data-sidebar] [data-mission-ask][data-mission-ask-node="schema"]').first();
-    await expect(ask).toContainText("머지할 차례 PR #31");
+    await expect(ask).toContainText("머지할 차례 · #31");
     await expect(ask).not.toContainText("#37");
     await chooseTheme(page, "dark");
     await screenshot(page, "merge-owner-turn-dark");

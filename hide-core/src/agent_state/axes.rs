@@ -764,7 +764,9 @@ pub(crate) fn axes_of(agent: &SidebarAgentSnapshot) -> (AgentDemand, AgentActivi
 
 /// Reads a row's ownership back off its published fields.
 pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
-    if agent.delegated {
+    // A mission worker whose own step or block its mission carries is
+    // delegated to the mission: its demand stands on the mission's row.
+    if agent.delegated || agent.mission_carried {
         Ownership::Delegated
     } else if let Some(home) = agent.hide_ai.as_ref().filter(|mark| mark.home.is_some()) {
         Ownership::HideAi {

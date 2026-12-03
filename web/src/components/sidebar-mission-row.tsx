@@ -10,10 +10,10 @@ import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "../i18n/client";
 import { MissionTakeOver } from "../MissionTakeOver";
 import { cn } from "../lib/utils";
-import { mergePull, missionAskWhat, missionAsks, projectAsks, safetyNetLine, type MissionAsk } from "../missions";
+import { missionAsks, projectAsks, type MissionAsk } from "../missions";
+import { missionAskMore, missionAskText } from "../missionList";
 import { catalogWorkspaces, type SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
-import { AskLine } from "./agent-tree";
 import { DeviceChip } from "./device-chip";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "./entry-menu";
 import { Elapsed } from "./elapsed";
@@ -24,7 +24,6 @@ import { FoldLane } from "./sidebar-agent-row";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { ToolLabel } from "./tool-mark";
-import { pullName } from "../codeHost";
 
 /**
  * The missions `deviceId`'s scope names as its own Needs You items, the ones
@@ -71,24 +70,19 @@ export function useMissionPlace(ask: MissionAsk): string | null {
 }
 
 /**
- * The line a carried ask reads: for the mission's oldest waiting node
- * `확인 필요 · <node> · <why>`, `외 N건`, a reached gate naming what to look at
- * after the node (PRD mission-human-gate D-23), a merge left to the operator
- * `<node> · 머지할 차례 PR #n` (PRD mission-destination D-11); for its safety net the held
- * count and what is missing (`걸린 일 N건 · Conductor가 아직 풀지 못했어요`).
+ * The row's one line (mission-126 A1): what the mission asks first, in the words the Missions list's row says it, then
+ * `외 N건 (<the next ask>)` for the rest, so one row says everything the mission asks without a second row for it.
  */
 export function MissionAskLine({ ask, className }: { ask: MissionAsk; className?: string }) {
   const { t } = useInterfaceTranslation();
-  if (ask.kind === "net") return <AskLine ask={{ verb: "answer", what: safetyNetLine(ask.net, t), more: ask.more }} className={className} />;
-  // A ready pull request the plan left to the operator: the node and its merge (PRD mission-destination D-11).
-  if (ask.kind === "merge") {
-    const pr = mergePull(ask.node);
-    return <AskLine ask={{ verb: "answer", what: `${ask.node.title} · ${t("mission.merge.due", { pull: pr.number === null ? "" : pullName({ number: pr.number, reference: pr.reference }) })}${pr.more > 0 ? ` +${pr.more}` : ""}`, more: ask.more }} className={className} />;
-  }
-  const look = ask.attention.reason === "human_gate" ? ask.node.gate?.look : undefined;
-  const node = look ? `${ask.node.title} · ${look}` : ask.node.title;
-  const line = { verb: "answer" as const, what: null, more: ask.more, subject: { cause: "mission_attention" as const, node, reason: ask.attention.reason, unmet: ask.attention.unmet_nodes } };
-  return <AskLine ask={line} className={className} />;
+  const what = missionAskText(ask, t);
+  const more = missionAskMore(ask, t);
+  return (
+    <span className={cn("flex min-w-0 items-baseline gap-xs text-caption", className)} data-ask-line="mission" data-mission-ask-lead={ask.lead.kind}>
+      <span className="min-w-0 truncate text-warning" title={what}>{what}</span>
+      {more ? <span className="min-w-0 shrink truncate text-muted-foreground" data-ask-more={ask.more}>· {more}</span> : null}
+    </span>
+  );
 }
 
 /**
@@ -105,7 +99,7 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
   return (
     <span className={cn("flex min-w-0 flex-wrap items-center gap-xs", className)} data-mission-ask-choices={ask.mission.id}>
       {present ? null : <MissionTakeOver mission={ask.mission} actions={actions} />}
-      {present && ask.kind === "net" ? (
+      {present && ask.lead.kind === "safety_net" ? (
         <Button size="sm" variant="secondary" onClick={() => actions.openAgent(ask.mission.conductor.pane_id)} data-mission-ask-conductor={ask.mission.id}>
           {t("mission.toTerminal")}
         </Button>
@@ -118,11 +112,11 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
 }
 
 /**
- * A mission that is its own Needs You item (PRD mission-node-simple D-19,
- * B14): no Conductor or worker row stands to carry what waits on the
- * operator, so the mission's title is the row, with the Needs You mark and
- * the line a carried one reads (`확인 필요 · <node> · <why>`, `외 N건`).
- * A safety net reads its held count instead (`MissionAskLine`). Under it
+ * A mission's one Needs You row (PRD mission-node-simple D-19, mission-126
+ * A1): everything the mission asks of the operator stands here, and never on
+ * its Conductor's or a worker's row as well, so the mission's title is the
+ * row, with the Needs You mark and the line of what it asked first, the rest
+ * counted after it with the next one named (`MissionAskLine`). Under it
  * are 지휘 다시 열기 while no Conductor holds the mission, which starts one,
  * 터미널로 이동 for a safety net its Conductor holds, and 확인하기; opening
  * the row, or 확인하기, opens the mission's map.
@@ -143,12 +137,12 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
   const project = useMissionPlace(ask);
   const place = placed ? project : null;
   const device = useMissionDevice(ask);
-  const name = [ask.mission.title, device, t("mission.attention"), missionAskWhat(ask, t), place].filter(Boolean).join(", ");
+  const name = [ask.mission.title, device, t("mission.attention"), missionAskText(ask, t), missionAskMore(ask, t), place].filter(Boolean).join(", ");
   const menu = missionRowMenu(ask, actions, t);
   const more = t("taskLens.more", { name: ask.mission.title });
   return (
     <EntryContextMenu asChild label={more} title={ask.mission.title} items={menu.items} onSelect={menu.select} data-mission-ask-context={ask.mission.id}>
-    <li data-motion-key={motionKey} data-mission-ask={ask.mission.id} data-mission-ask-node={ask.kind === "net" ? undefined : ask.node.key} data-mission-ask-net={ask.kind === "net" || undefined} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent")} style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-mission-ask={ask.mission.id} data-mission-ask-node={"node" in ask.lead ? ask.lead.node.key : ask.lead.kind === "landing" ? ask.lead.nodes[0]?.key : undefined} data-mission-ask-net={ask.lead.kind === "safety_net" || undefined} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent")} style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"

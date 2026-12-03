@@ -2385,6 +2385,13 @@ pub struct SidebarAgentSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revisit: Option<crate::agent_state::sessions::Revisit>,
     pub escalation: Option<crate::agent_state::escalation::Escalation>,
+    /// A working mission node's worker that stands as its own root, its
+    /// Conductor gone: its row's claim on Needs You is withheld as a
+    /// delegated row's is, its block's grace included, and its own person's
+    /// turn or block past the grace (`escalation::own`) is its mission's ask,
+    /// so one demand is one row (mission-126 A1).
+    #[serde(skip)]
+    pub mission_carried: bool,
     /// How many letters wait on this pane because a draft may stand in its
     /// composer or no read finds its composer, once it has rested long
     /// enough for the operator to be shown them (`doorbell::letters_waiting`):

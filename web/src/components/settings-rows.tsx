@@ -13,8 +13,9 @@ import { RowOverlayButton } from "./ui/row-button";
  * A `caption` beside the title says what the group decides; an `action` sits at the title's right edge, for the one button that adds to the list below (Add device).
  * `columns` sits between the title and the card, for the heads of the controls its rows line up at their right edge (Agents' 권한 and 켬).
  * A `note` follows the card: words, or a block of its own (Agents' permission box).
+ * `empty` stands in the card's place while the group has no rows, such as a dashed row that says so and offers the first one (Settings › Devices' phones).
  */
-export function Group({ title, caption, note, action, columns, children, ...data }: { title?: string; caption?: ReactNode; note?: ReactNode; action?: ReactNode; columns?: ReactNode; children: ReactNode } & Record<`data-${string}`, string>) {
+export function Group({ title, caption, note, action, columns, empty, children, ...data }: { title?: string; caption?: ReactNode; note?: ReactNode; action?: ReactNode; columns?: ReactNode; empty?: ReactNode; children?: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <section className="mb-lg" {...data}>
       {title || action ? (
@@ -29,7 +30,7 @@ export function Group({ title, caption, note, action, columns, children, ...data
         </div>
       ) : null}
       {columns}
-      <div className="divide-y divide-border rounded-md border border-border bg-card">{children}</div>
+      {empty ?? <div className="divide-y divide-border rounded-md border border-border bg-card">{children}</div>}
       {note ? <div className="mt-sm text-body text-muted-foreground">{note}</div> : null}
     </section>
   );
@@ -40,8 +41,11 @@ export function Group({ title, caption, note, action, columns, children, ...data
  * for a screen reader, and `body` is drawn under the row while `open`.
  * `"none"` keeps the arrow's place empty, for a row that does not open
  * among rows that do, so their names line up.
+ * `arrow: false` draws no arrow and keeps no place for one, for a list whose
+ * rows lead with a mark of their own that lines them up (Settings › Devices'
+ * device tiles); the row still opens on a press and says so to a screen reader.
  */
-export type RowFold = { open: boolean; onToggle: () => void; label: string; body: ReactNode } | "none";
+export type RowFold = { open: boolean; onToggle: () => void; label: string; body: ReactNode; arrow?: boolean } | "none";
 
 /**
  * A row wraps on narrow sheets; a separate value keeps its control at the first line's right edge.
@@ -53,22 +57,25 @@ export type RowFold = { open: boolean; onToggle: () => void; label: string; body
 export function Row({ label, children, detail, value, className, controlsEnd = false, fold, ...data }: { label: ReactNode; children?: ReactNode; detail?: ReactNode; value?: ReactNode; className?: string; controlsEnd?: boolean; fold?: RowFold } & Record<`data-${string}`, string>) {
   if (fold !== undefined) {
     const opens = fold !== "none";
+    const arrow = fold === "none" || fold.arrow !== false;
     return (
       <div className={className} {...data}>
         <div className="relative px-md py-sm">
           {opens ? <RowOverlayButton aria-label={fold.label} aria-expanded={fold.open} onClick={fold.onToggle} data-row-fold={fold.open ? "open" : "closed"} /> : null}
           <div className={cn("flex flex-wrap items-center gap-x-md gap-y-xs", opens && "pointer-events-none relative")}>
             <div className="flex min-w-[min(100%,var(--size-settings-control-w))] flex-1 items-start gap-sm text-subhead text-foreground">
-              <span className="flex h-lh w-(--size-icon) shrink-0 items-center">
-                {opens ? <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon) text-muted-foreground transition-transform", fold.open && "rotate-90")} /> : null}
-              </span>
+              {arrow ? (
+                <span className="flex h-lh w-(--size-icon) shrink-0 items-center">
+                  {opens ? <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon) text-muted-foreground transition-transform", fold.open && "rotate-90")} /> : null}
+                </span>
+              ) : null}
               <div className="min-w-0 flex-1">{label}</div>
             </div>
             {children ? <div className={cn("pointer-events-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-sm", controlsEnd && "ml-auto")}>{children}</div> : null}
           </div>
-          {detail ? <div className="relative mt-xs pl-[calc(var(--size-icon)+var(--spacing-sm))]">{detail}</div> : null}
+          {detail ? <div className={cn("relative mt-xs", arrow && "pl-[calc(var(--size-icon)+var(--spacing-sm))]")}>{detail}</div> : null}
         </div>
-        {opens && fold.open ? <div className="pb-md pl-[calc(var(--spacing-md)+var(--size-icon)+var(--spacing-sm))] pr-md">{fold.body}</div> : null}
+        {opens && fold.open ? <div className={cn("pb-md pr-md", arrow ? "pl-[calc(var(--spacing-md)+var(--size-icon)+var(--spacing-sm))]" : "pl-md")}>{fold.body}</div> : null}
       </div>
     );
   }
@@ -117,12 +124,17 @@ export function Value({ children, mono = true, ...data }: { children: ReactNode;
   );
 }
 
-/** `live` is a connection that is up: the success color with a dot, said once beside a row (Settings › Devices). */
-export type Tone = "ok" | "live" | "warn" | "error" | "pending" | "local" | "muted";
+/**
+ * `live` is a connection that is up: the success color with a dot, said once beside a row (Settings › Devices);
+ * `off` one that is down with nothing to do, a gray dot, and `stopped` one someone stopped, a gray ring.
+ */
+export type Tone = "ok" | "live" | "off" | "stopped" | "warn" | "error" | "pending" | "local" | "muted";
 
 const TONE_TEXT: Record<Tone, string> = {
   ok: "text-success",
   live: "text-success",
+  off: "text-muted-foreground",
+  stopped: "text-muted-foreground",
   warn: "text-warning",
   error: "text-destructive",
   pending: "text-subtle-foreground",
@@ -130,7 +142,7 @@ const TONE_TEXT: Record<Tone, string> = {
   muted: "text-muted-foreground",
 };
 
-const TONE_SYMBOL: Record<Tone, string> = { ok: "✓", live: "●", warn: "!", error: "✕", pending: "…", local: "●", muted: "·" };
+const TONE_SYMBOL: Record<Tone, string> = { ok: "✓", live: "●", off: "●", stopped: "○", warn: "!", error: "✕", pending: "…", local: "●", muted: "·" };
 
 /** A state as symbol plus words, never color alone (design 7). */
 export function Status({ tone, children, ...data }: { tone: Tone; children: ReactNode } & Record<`data-${string}`, string>) {

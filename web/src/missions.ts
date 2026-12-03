@@ -15,7 +15,7 @@ import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, resultLine, waitCard, waitCardWords } from "./missionLine";
-import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionSkip, MissionNodeBrief, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
+import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
 export function missionOf(rest: SnapshotRest | null | undefined, id: string): Mission | null {
@@ -820,7 +820,7 @@ export type TurnItem<N extends MissionNodeBrief = MissionNode> =
   | { kind: "attention"; node: N; attention: NonNullable<N["attention"]> }
   | { kind: "worker_blocked"; node: N; cause: EscalationCause; line: string | null }
   | { kind: "human_turn"; node: N; human: WorkerHuman }
-  | { kind: "landing"; nodes: N[]; git: boolean; due: boolean };
+  | { kind: "landing"; nodes: N[]; git: boolean; due: boolean; state?: true };
 
 /** A worker row the core raised past its parent: the cause, the line its blocked turn left, and for a person's turn what and where (PRD ask-human B25). */
 export type WorkerEscalation = { cause: EscalationCause; line: string | null; human?: WorkerHuman | null };
@@ -857,10 +857,13 @@ export function shownEscalation(mission: { conductor_letters?: MissionHeldLetter
   return escalation && (mission.conductor_letters?.count ?? 0) > 0 && LETTER_CAUSES.has(escalation.cause) ? null : escalation;
 }
 
-/** The safety net in one line, as a mission's row and a Needs You row say it: the held count with what is missing, a Conductor that has not settled them or no Conductor at all. */
+/**
+ * The safety net in one line, as a mission's row and a Needs You row say it: the held count with what is missing, no Conductor at
+ * all, or why its Conductor has not settled them in the card's own words (`safetyNetUnsettledText`, the core's `notice_held`).
+ */
 export function safetyNetLine(net: MissionSafetyNet, t: TFunction<"translation">): string {
   const count = net.nodes.length;
-  return net.conductor_present ? t("mission.net.line", { count }) : t("mission.net.noConductor", { count });
+  return net.conductor_present ? t("mission.net.line", { count, why: safetyNetUnsettledText(net, t) }) : t("mission.net.noConductor", { count });
 }
 
 /**
@@ -877,14 +880,67 @@ export function decisionAnswered(mission: Pick<Mission, "question" | "answer" | 
   return answer != null && answer.key === (mission.question?.key ?? 0) && answer.state !== "unconfirmed" && mission.answer_failed == null;
 }
 
-/** Whether a turn item still waits on the operator: all but a decision they answered (`decisionAnswered`). */
+/**
+ * Whether a turn item still waits on the operator: all but a decision they answered (`decisionAnswered`) and a merge wait's landing the
+ * core did not ask of them (`state`), which the map draws as where the mission stands.
+ */
 export function awaitsOperator(item: TurnItem<MissionNodeBrief>): boolean {
+  if (item.kind === "landing") return item.state !== true;
   return item.kind !== "decision" || !item.answered;
 }
 
-/** `escalationOf` answers for a node's worker: the desktop reads its row, the phone the escalation its core sent with the node. */
+/**
+ * What the mission asks of the operator and its answered decision, in the core's order, the first asked first (`MissionBrief.asks`,
+ * mission-126 A1): the one rule the sidebar's 내 차례 row, the Missions list, the map's 내 차례 and the phone read, never worked out
+ * again here. A mission waiting on its merges also lists what is left to merge or join, which is its state rather than an ask. A core
+ * before the list is read by its older rule (`legacyTurnItems`), where `escalationOf` answers for a node's worker: the desktop reads its
+ * row, the phone the escalation its core sent with the node.
+ */
 export function turnItems<N extends MissionNodeBrief>(mission: MissionBrief<N>, escalationOf: (node: N) => WorkerEscalation | null): TurnItem<N>[] {
   if (!missionOpen(mission)) return [];
+  if (!mission.asks) return legacyTurnItems(mission, escalationOf);
+  const answered: TurnItem<N>[] = mission.decision && decisionAnswered(mission) ? [{ kind: "decision", answered: true }] : [];
+  const items = [...answered, ...askItems(mission, mission.asks)];
+  const waiting = mission.status === "merge_wait" ? landingOrder(mission) : [];
+  // What a merge wait has left to merge or join that the core did not ask is the mission's state: drawn, never counted as the operator's turn.
+  if (waiting.length > 0 && !items.some((item) => item.kind === "landing")) items.push({ kind: "landing", nodes: waiting, git: waiting.every((node) => node.pr == null), due: false, state: true });
+  return items;
+}
+
+/**
+ * The core's asks of a mission (`MissionBrief.asks`) as the items the screens draw, in its order. A merge of a mission waiting on its
+ * merges lists everything left to merge or join; an ask whose node or card the view no longer holds is left out.
+ */
+function askItems<N extends MissionNodeBrief>(mission: MissionBrief<N>, asks: readonly MissionTurnAsk[]): TurnItem<N>[] {
+  const byKey = new Map(mission.nodes.map((node) => [node.key, node]));
+  const waiting = mission.status === "merge_wait" ? landingOrder(mission) : [];
+  return asks.flatMap((ask): TurnItem<N>[] => {
+    const node = ask.node ? byKey.get(ask.node) : undefined;
+    switch (ask.kind) {
+      case "decision":
+        return [{ kind: "decision", answered: false }];
+      case "takeover":
+        return [{ kind: "takeover", net: mission.safety_net ?? null }];
+      case "safety_net":
+        return mission.safety_net ? [{ kind: "safety_net", net: mission.safety_net }] : [];
+      case "letters":
+        return mission.conductor_letters ? [{ kind: "letters", letters: mission.conductor_letters }] : [];
+      case "attention":
+        return node?.attention ? [{ kind: "attention", node, attention: node.attention as NonNullable<N["attention"]> }] : [];
+      case "worker_blocked":
+        return node && ask.cause ? [{ kind: "worker_blocked", node, cause: ask.cause, line: ask.line ?? null }] : [];
+      case "human_turn":
+        return node && ask.human ? [{ kind: "human_turn", node, human: ask.human }] : [];
+      case "merge": {
+        const nodes = waiting.length > 0 ? waiting : (ask.nodes ?? []).flatMap((key) => byKey.get(key) ?? []);
+        return nodes.length > 0 ? [{ kind: "landing", nodes, git: waiting.length > 0 && nodes.every((each) => each.pr == null), due: waiting.length === 0 }] : [];
+      }
+    }
+  });
+}
+
+/** `turnItems` for a core before `MissionBrief.asks`, which the phone may still be paired with: the rule as that core's screens drew it. */
+function legacyTurnItems<N extends MissionNodeBrief>(mission: MissionBrief<N>, escalationOf: (node: N) => WorkerEscalation | null): TurnItem<N>[] {
   const items: TurnItem<N>[] = [];
   const net = mission.safety_net ?? null;
   const answered = Boolean(mission.decision) && decisionAnswered(mission);
@@ -1184,12 +1240,11 @@ export function openAttention<A extends Omit<MissionAttention, "choices">>(missi
  * and `more` for the rest.
  */
 /**
- * A mission that is its own Needs You item: a raise only the operator settles
- * that no row carries (`node`), with `more` the other things it waits on, or
- * else its safety net (`net`), one item however many nodes it holds.
- * `since_unix_ms` is how long it has waited.
+ * A mission that is its own 내 차례 row (mission-126 A1): the ask it leads with, the first asked (`lead`), how many more it asks and
+ * the next of them (`next`, named after `외 N건`), and since when the first was asked. Everything the mission asks is on this one row;
+ * the Conductor's own row says none of it.
  */
-export type MissionAsk = { mission: Mission; since_unix_ms: number; more: number } & ({ kind: "node"; node: MissionNode; attention: MissionAttention } | { kind: "merge"; node: MissionNode } | { kind: "net"; net: MissionSafetyNet });
+export type MissionAsk = { mission: Mission; since_unix_ms: number; more: number; lead: TurnItem<MissionNode>; next: TurnItem<MissionNode> | null };
 
 /** The last still-open held PR and the other open PRs, from the core's
  * merge reading. Older cores omit `prs` and keep their previous PR display. */
@@ -1202,48 +1257,18 @@ export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | 
   return { number, state, reference, more: Math.max(0, (open?.length ?? 1) - 1) };
 }
 
-/**
- * Since when a node's merge has been the operator's turn (`merge.state` `due`,
- * PRD mission-destination D-11): from its finish, as the core counts it in
- * `mission_asks`; null for a node whose merge is not due.
- */
-export function mergeDueSince(node: Pick<MissionNode, "merge" | "finished_at_unix_ms">): number | null {
-  return node.merge?.state === "due" ? (node.finished_at_unix_ms ?? 0) : null;
-}
-
-/**
- * The missions a device's scope names as its own Needs You items
- * (`agent_scope.mission_asks`, oldest first), each with its oldest node that
- * waits on the operator and no row carries (`on_row`), else its safety net.
- * The scope counts the same missions in its Needs You number, so a list drawn
- * from this agrees with the Overview and the device rail.
- */
+/** The missions `ids` names as their own Needs You rows, in its order, each as `MissionAsk` reads the core's asks of it. */
 export function missionAsks(missions: readonly Mission[], ids: readonly string[]): MissionAsk[] {
   const byId = new Map(missions.map((mission) => [mission.id, mission]));
   return ids.flatMap((id): MissionAsk[] => {
     const mission = byId.get(id);
-    if (!mission) return [];
-    // The core decides which raises the mission itself carries (`item`) and
-    // which merges are the operator's now (`due`), the same rule its count reads.
-    type Waiting = { since: number; ask: { kind: "node"; node: MissionNode; attention: MissionAttention } | { kind: "merge"; node: MissionNode } };
-    const waiting: Waiting[] = mission.nodes.flatMap((node): Waiting[] => {
-      const out: Waiting[] = [];
-      if (node.attention?.item) out.push({ since: node.attention.since_unix_ms, ask: { kind: "node", node, attention: node.attention } });
-      const due = mergeDueSince(node);
-      if (due !== null) out.push({ since: due, ask: { kind: "merge", node } });
-      return out;
-    });
-    waiting.sort((a, b) => a.since - b.since);
-    const net = mission.safety_net ?? null;
-    const first = waiting[0];
-    if (first) return [{ ...first.ask, mission, since_unix_ms: first.since, more: waiting.length - 1 + (net ? 1 : 0) }];
-    return net ? [{ kind: "net", mission, net, since_unix_ms: net.since_unix_ms, more: 0 }] : [];
+    const asks = mission?.asks;
+    if (!mission || !asks) return [];
+    const items = askItems(mission, asks);
+    const [lead, next] = items;
+    if (!lead) return [];
+    return [{ mission, since_unix_ms: asks[0]?.since_unix_ms ?? mission.created_at_unix_ms, more: items.length - 1, lead, next: next ?? null }];
   });
-}
-
-/** What a mission's Needs You item is about in a few words, for its accessible name: the node, or the safety net's line. */
-export function missionAskWhat(ask: MissionAsk, t: TFunction<"translation">): string {
-  return ask.kind === "net" ? safetyNetLine(ask.net, t) : ask.node.title;
 }
 
 /** The asks of the missions of project `projectId` (a workspace id), or every ask when no project is chosen. */

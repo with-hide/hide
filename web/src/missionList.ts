@@ -231,8 +231,11 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
       return `${line.node.title} · ${line.line ?? t(`mission.turn.cause.${line.cause}`)}`;
     case "human_turn":
       return `${line.node.title} · ${humanTurnText(t, line.human)}`;
-    case "attention":
-      return `${line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullsByNumber([line.node]))}`;
+    case "attention": {
+      // A reached gate names what to look at after its node (PRD mission-human-gate D-23).
+      const look = line.attention.reason === "human_gate" ? line.node.gate?.look : undefined;
+      return `${look ? `${line.node.title} · ${look}` : line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullsByNumber([line.node]))}`;
+    }
     case "landing":
       return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
     case "planning":
@@ -240,4 +243,27 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
     case "now":
       return t("missionScreen.now", { title: line.others > 0 ? t("mission.line.others", { title: line.first.title, count: line.others }) : line.first.title });
   }
+}
+
+/** A mission's 내 차례 row in words (mission-126 A1): what it asks first, as the Missions list's row says it. */
+export function missionAskText<M extends MissionBrief>(ask: { mission: M; lead: TurnItem<M["nodes"][number]> }, t: TFunction<"translation">): string {
+  const line = rowLine(ask.mission, ask.lead);
+  return line ? rowLineText(line, t) : "";
+}
+
+/** What follows it on the row: `외 N건 (<the next ask>)`, the rest counted with the next named; null when it asks one thing. */
+export function missionAskMore<M extends MissionBrief>(ask: { mission: M; more: number; next: TurnItem<M["nodes"][number]> | null }, t: TFunction<"translation">): string | null {
+  if (ask.more <= 0 || !ask.next) return null;
+  return t("mission.askMore", { count: ask.more, next: missionAskText({ mission: ask.mission, lead: ask.next }, t) });
+}
+
+/**
+ * A Missions list row's one line in 내 차례: its lead in the list's words, then the rest it asks counted with the next named, as the
+ * sidebar's row says it (mission-126 A1); any other row says its lead alone. Null when the lead has no line.
+ */
+export function entryLineText<M extends MissionBrief>(entry: MissionEntry<M>, t: TFunction<"translation">): string | null {
+  const line = rowLine(entry.mission, entry.lead);
+  if (!line) return null;
+  const more = entry.group === "turn" ? missionAskMore({ mission: entry.mission, more: entry.turn.length - 1, next: entry.turn[1] ?? null }, t) : null;
+  return [rowLineText(line, t), more].filter(Boolean).join(" · ");
 }

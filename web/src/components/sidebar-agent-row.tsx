@@ -329,9 +329,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
           ) : null}
           {placeInHead && place ? <span aria-hidden="true" data-agent-place-head={place} className="pointer-events-none min-w-0 max-w-2/5 shrink truncate text-caption text-muted-foreground">{place.split(" › ")[0]}</span> : null}
           {ask ? null : <AgentPrHover agent={agent} pulls={pulls} card={(icon) => <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} onOpenPullRequest={openPull}>{icon}</PrHoverCard>} />}
-          {agent.letters_waiting ? <RowLetterMark /> : null}
-          {/* The row whose question is its mission's decision keeps the chip that says which mission (needs-you-cleanup D-12). */}
-          {onOpenMission && (!ask || agent.state.ask?.subject?.cause === "mission_decision") ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null}
+          {agent.letters_waiting || agent.notices_waiting ? <RowLetterMark /> : null}
+          {onOpenMission && !ask ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null}
           {/* A time the core never measured draws nothing, and nothing stands in for it. */}
           <Elapsed since={agent.last_prompt_at_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-agent-elapsed="true" />
           {/* Every row ends in the fold slot, so every time ends on one column (sidebar-readability D-3). */}

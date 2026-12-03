@@ -369,7 +369,16 @@ export function agentWithProfile(t: TFunction<"translation">, agent: Pick<AgentR
 }
 
 export function rowAccessibleName(t: TFunction<"translation">, agent: AgentRow, device: string | null): string {
-  return [agent.identity_label, recordWords(t,agent), agent.record_summary, device, branchChip(agent), agentWithProfile(t, agent), markWords(t, agent), hideAiWords(t, agent.hide_ai, undefined, agent.request?.pull_requests), agent.letters_waiting ? t("agents.letterWaiting") : null, rowSentence(t, agent)].filter(Boolean).join(", ");
+  return [agent.identity_label, recordWords(t,agent), agent.record_summary, device, branchChip(agent), agentWithProfile(t, agent), markWords(t, agent), hideAiWords(t, agent.hide_ai, undefined, agent.request?.pull_requests), waitingWords(t, agent), rowSentence(t, agent)].filter(Boolean).join(", ");
+}
+
+/** What waits on the row's pane, as its quiet envelope stands for it (`RowLetterMark`): letters, Hide's notices, or both; null with none. */
+export function waitingWords(t: TFunction<"translation">, agent: Pick<AgentRow, "letters_waiting" | "notices_waiting">): string | null {
+  const letters = (agent.letters_waiting ?? 0) > 0;
+  const notices = (agent.notices_waiting ?? 0) > 0;
+  if (letters && notices) return t("agents.lettersAndNoticesWaiting");
+  if (notices) return t("agents.noticeWaiting");
+  return letters ? t("agents.letterWaiting") : null;
 }
 
 export function recordPending(agent: Pick<AgentRow, "record_connection">): boolean {

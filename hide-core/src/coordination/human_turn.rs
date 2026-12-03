@@ -18,7 +18,9 @@ use crate::model::InterfaceLanguage;
 
 /// The two steps only a person can take (D-03); any other word is refused,
 /// so a judgement call still goes to the parent as a letter.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum HumanKind {
     /// Proving who you are: a sign-in, a re-authentication, an unlock.
