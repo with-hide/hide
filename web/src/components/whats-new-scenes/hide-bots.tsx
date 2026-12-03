@@ -59,7 +59,7 @@ function row(number: number, text: string, part: Partial<DeskThreadRow>): DeskTh
 
 function card(pane: string, title: string, part: Partial<DeskJob>): DeskJob {
   return {
-    id: `pane:${pane}`, agent_id: null, pane_id: pane, title, agent_kind: "claude", project: { workspace_id: "herdr-ide", label: "herdr-ide" }, location: { kind: "checkout", label: "main" },
+    id: `pane:${pane}`, agent_id: null, pane_id: pane, title, agent_kind: "claude", project: { workspace_id: "shop-app", label: "shop-app" }, location: { kind: "checkout", label: "main" },
     state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
     reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW - 2 * MINUTE, read: true, mission: null, workers: [], bot: DEPLOY_ID, ...part,
   };
