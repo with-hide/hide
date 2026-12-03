@@ -87,8 +87,8 @@
               </thead>
               <tbody>
                 <tr data-event="hide_connected"><td>Window connected</td><td>That a window drew the app's state for the first time in that page, once per page.</td></tr>
-                <tr data-event="hide_agent_started"><td>Agent started</td><td>Which agent it is (Claude Code, Codex, Grok, Pi, omp, Cursor or Antigravity), and whether you started it, a mission started it, an automation started it, or another agent spawned it.</td></tr>
-                <tr data-event="hide_mission_started"><td>Mission started</td><td>How many steps the plan has, as 1, 2 to 3, 4 to 7, or 8 and more.</td></tr>
+                <tr data-event="hide_agent_started"><td>Agent started</td><td>Which agent it is (Claude Code, Codex, Grok, Pi, omp, Cursor or Antigravity), and whether you started it, a mission started it, an automation started it, a Hide Bot thread started it, or another agent spawned it.</td></tr>
+                <tr data-event="hide_mission_started"><td>Mission started</td><td>How many steps the plan has, as 1, 2 to 3, 4 to 7, or 8 and more, and whether a Hide Bot thread started the session that leads it.</td></tr>
                 <tr data-event="hide_mission_ended"><td>Mission ended</td><td>Done, waiting to merge, or cancelled.</td></tr>
                 <tr data-event="hide_practice"><td>Practice chapter</td><td>Which practice chapter, and whether it started or finished.</td></tr>
                 <tr data-event="hide_active"><td>Active day</td><td>That Hide was used that day, sent once a day for the computer and once for the phone, and which of the two it was.</td></tr>
@@ -97,6 +97,9 @@
                 <tr data-event="hide_automation_run_ended"><td>Automation run ended</td><td>Whether the run finished, failed or was stopped, and whether its time came, a missed time was caught up, or you ran it yourself.</td></tr>
                 <tr data-event="hide_bot_connected"><td>Bot connected</td><td>Whether you made the bot and its AI joined with the code, or the bot asked and you approved it, and whether it works in its own space or as you. Never its name, its program or its key.</td></tr>
                 <tr data-event="hide_settings_copied"><td>Settings copied</td><td>That another computer's settings were copied onto this one, with how many of the chosen items were copied and how many failed. Never which items, their values, or either computer.</td></tr>
+                <tr data-event="hide_desk_bot_created"><td>Hide Bot bot made</td><td>That you made a bot in Hide Bot, which agent it runs, and how many bots this computer has now, as 2, 3 to 4, or 5 and more. Never its name, face, words or project.</td></tr>
+                <tr data-event="hide_desk_thread_started"><td>Hide Bot thread started</td><td>That you started a thread in Hide Bot, once per thread, whether it is the Hide bot's or one you made, and whether you wrote it on the computer or the phone. Never its words or number.</td></tr>
+                <tr data-event="hide_desk_ask_answered"><td>Hide Bot question answered</td><td>That you answered a bot's question card, once per card, whether the bot is the Hide bot or one you made, whether you picked one of its choices or wrote your own answer, and whether on the computer or the phone. Never the question or the answer.</td></tr>
                 <tr data-event="hide_phone_paired"><td>Phone paired</td><td>Whether the phone paired through the relay or through Tailscale.</td></tr>
                 <tr data-event="hide_device_connected"><td>Device connected</td><td>Ready or failed, the platform (for example macOS on Apple Silicon), for a paired computer that connected the path its connection came up on (direct, Tailscale, SSH, relay or inside one computer), and, for a failure, whether it failed while downloading or installing and a class such as a sign-in that was needed or a server that could not be reached.</td></tr>
               </tbody>
@@ -249,8 +252,8 @@
               </thead>
               <tbody>
                 <tr data-event="hide_connected"><td>창 연결</td><td>그 페이지에서 창이 처음으로 앱의 상태를 그렸다는 사실. 페이지마다 한 번.</td></tr>
-                <tr data-event="hide_agent_started"><td>에이전트 시작</td><td>어떤 에이전트인지(Claude Code, Codex, Grok, Pi, omp, Cursor, Antigravity)와, 사용자가 시작했는지, 미션이 시작했는지, 자동화가 시작했는지, 다른 에이전트가 띄웠는지.</td></tr>
-                <tr data-event="hide_mission_started"><td>미션 시작</td><td>계획의 단계 수를 1, 2~3, 4~7, 8 이상으로 나눈 값.</td></tr>
+                <tr data-event="hide_agent_started"><td>에이전트 시작</td><td>어떤 에이전트인지(Claude Code, Codex, Grok, Pi, omp, Cursor, Antigravity)와, 사용자가 시작했는지, 미션이 시작했는지, 자동화가 시작했는지, Hide Bot 스레드가 띄웠는지, 다른 에이전트가 띄웠는지.</td></tr>
+                <tr data-event="hide_mission_started"><td>미션 시작</td><td>계획의 단계 수를 1, 2~3, 4~7, 8 이상으로 나눈 값과, 미션을 이끄는 세션을 Hide Bot 스레드가 띄웠는지.</td></tr>
                 <tr data-event="hide_mission_ended"><td>미션 끝</td><td>완료, 병합 대기, 취소 중 하나.</td></tr>
                 <tr data-event="hide_practice"><td>연습 챕터</td><td>어느 연습 챕터인지와, 시작했는지 끝냈는지.</td></tr>
                 <tr data-event="hide_active"><td>사용한 날</td><td>그날 Hide를 썼다는 것. 컴퓨터와 폰 각각 하루에 한 번 보내며, 둘 중 어느 쪽이었는지.</td></tr>
@@ -259,6 +262,9 @@
                 <tr data-event="hide_automation_run_ended"><td>자동화 실행 끝</td><td>실행이 끝났는지, 실패했는지, 멈췄는지와, 정한 시간에 돌았는지, 놓친 시간을 따라잡았는지, 직접 실행했는지.</td></tr>
                 <tr data-event="hide_bot_connected"><td>봇 연결</td><td>봇을 직접 만들고 AI가 코드로 연결했는지, 봇이 요청하고 승인했는지와, 봇 공간에서 일하는지 나처럼 일하는지. 봇의 이름, 프로그램, 키는 보내지 않아요.</td></tr>
                 <tr data-event="hide_settings_copied"><td>설정 복사</td><td>다른 컴퓨터의 설정을 이 컴퓨터로 복사했다는 것과, 고른 항목 중 몇 개가 복사되고 몇 개가 실패했는지. 어떤 항목인지, 그 값, 어느 컴퓨터인지는 보내지 않아요.</td></tr>
+                <tr data-event="hide_desk_bot_created"><td>Hide Bot 봇 만듦</td><td>Hide Bot에서 봇을 만들었다는 것, 그 봇이 쓰는 에이전트, 이 컴퓨터의 봇 수를 2, 3~4, 5 이상으로 나눈 값. 봇의 이름, 얼굴, 덧붙일 말, 프로젝트는 보내지 않아요.</td></tr>
+                <tr data-event="hide_desk_thread_started"><td>Hide Bot 스레드 시작</td><td>Hide Bot에서 새 글을 썼다는 것(스레드마다 한 번), Hide 봇인지 직접 만든 봇인지, 컴퓨터에서 썼는지 폰에서 썼는지. 글 내용과 스레드 번호는 보내지 않아요.</td></tr>
+                <tr data-event="hide_desk_ask_answered"><td>Hide Bot 확인 카드 답함</td><td>봇의 확인 카드에 답했다는 것(카드마다 한 번), Hide 봇인지 직접 만든 봇인지, 선택지를 골랐는지 직접 답했는지, 컴퓨터에서 답했는지 폰에서 답했는지. 물음과 답은 보내지 않아요.</td></tr>
                 <tr data-event="hide_phone_paired"><td>폰 연결</td><td>중계 서버로 연결했는지 Tailscale로 연결했는지.</td></tr>
                 <tr data-event="hide_device_connected"><td>기기 연결</td><td>성공 또는 실패, 플랫폼(예: Apple Silicon의 macOS), 짝지은 컴퓨터가 연결됐다면 그 연결이 처음 이어진 길(직접, Tailscale, SSH, relay 또는 한 컴퓨터 안), 그리고 실패라면 내려받기와 설치 중 어디서 실패했는지와 로그인이 필요했다거나 서버에 닿지 못했다는 식의 실패 종류.</td></tr>
               </tbody>
