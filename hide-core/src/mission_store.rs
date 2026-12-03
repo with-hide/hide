@@ -441,21 +441,6 @@ pub(crate) struct MissionFiles {
     written: HashMap<String, u64>,
 }
 
-/// `mission` as its file, or none with a diagnostic when it cannot be
-/// encoded (a run that is not its blueprint's, `mission_record`); the
-/// change that made it is refused first (`missions::may_keep`), so this is
-/// the last guard and stops that mission's save alone.
-fn encodable(mission: &Mission) -> Option<Vec<u8>> {
-    encode_mission(mission)
-        .map_err(|error| {
-            crate::diagnostic!(json!({
-                "component": "missions", "kind": "missions.encode_refused",
-                "mission": mission.id, "message": error,
-            }));
-        })
-        .ok()
-}
-
 impl MissionFiles {
     /// The writer of the folder `dir`, holding what a start read from it:
     /// `book` for a book read from the folder, none for one the first save
@@ -525,23 +510,33 @@ impl MissionFiles {
                 self.index = Some(bytes);
             }
         }
-        while let Some(mission) = leaving.first() {
+        // A mission that cannot be encoded (a run that is not its
+        // blueprint's, `mission_record`) keeps its last file and holds up no
+        // other body; the index then stays as it was, so it never names a
+        // state or a mission no file holds, as after a stop between the
+        // bodies and the index. `missions::may_keep` refuses the change that
+        // would make one, so this is the last guard.
+        let mut refused: Vec<String> = Vec::new();
+        let mut at = 0;
+        while let Some(mission) = leaving.get(at) {
             if book.get(&mission.id).is_none() && book.shelf(&mission.id).is_none() {
-                gone.push(leaving.remove(0).id);
+                gone.push(leaving.remove(at).id);
                 continue;
             }
-            // A mission that cannot be encoded keeps its last file; it never
-            // holds up the others.
-            if let Some(bytes) = encodable(mission)
-                && self.written.get(&mission.id) != Some(&digest(&bytes))
-            {
+            let Ok(bytes) = encode_mission(mission) else {
+                refused.push(mission.id.clone());
+                at += 1;
+                continue;
+            };
+            if self.written.get(&mission.id) != Some(&digest(&bytes)) {
                 self.replace(&format!("{}.json", mission.id), &bytes)?;
             }
-            let mission = leaving.remove(0);
+            let mission = leaving.remove(at);
             self.written.remove(&mission.id);
         }
         for mission in &book.missions {
-            let Some(bytes) = encodable(mission) else {
+            let Ok(bytes) = encode_mission(mission) else {
+                refused.push(mission.id.clone());
                 continue;
             };
             let hash = digest(&bytes);
@@ -549,6 +544,12 @@ impl MissionFiles {
                 self.replace(&format!("{}.json", mission.id), &bytes)?;
                 self.written.insert(mission.id.clone(), hash);
             }
+        }
+        if !refused.is_empty() {
+            return Err(format!(
+                "missions could not be encoded: {}",
+                refused.join(", ")
+            ));
         }
         if self.index.as_ref() != Some(&index) {
             self.replace(hide_kit::layout::MISSION_INDEX, &index)?;
@@ -901,30 +902,36 @@ mod tests {
         );
     }
 
-    /// A mission that cannot be encoded keeps its last file and stops no
-    /// other mission's save, nor the index's.
+    /// A mission that cannot be encoded keeps its last file and holds up no
+    /// other body, and the index stays as it was: a close of it is not
+    /// published for a file that still holds it open, and the save fails so
+    /// it is tried again.
     #[test]
-    fn a_mission_that_cannot_be_encoded_keeps_its_file_and_holds_up_no_other() {
+    fn a_mission_that_cannot_be_encoded_keeps_its_file_and_the_index_as_they_were() {
         let state = tempfile::tempdir().unwrap();
         let (mut book, _) = real_shape();
         let dir = hide_kit::layout::missions_dir(state.path());
         let mut files = MissionFiles::new(dir.clone(), None);
         files.write(&book, &mut Vec::new()).unwrap();
-        let kept = std::fs::read(hide_kit::layout::mission_file(&dir, "mission-1")).unwrap();
-        let broken = book.get_mut("mission-1").unwrap();
+        let read = |name: &std::path::Path| std::fs::read(name).unwrap();
+        let file = hide_kit::layout::mission_file(&dir, "mission-48");
+        let index = hide_kit::layout::mission_index(&dir);
+        let (kept, kept_index) = (read(&file), read(&index));
+        let broken = book.get_mut("mission-48").unwrap();
+        assert!(broken.status.open());
         broken.blueprint.nodes.pop();
+        broken.status = MissionStatus::Done;
+        broken.closed_at_unix_ms = Some(broken.updated_at_unix_ms + 1);
         broken.updated_at_unix_ms += 1;
-        let running = book.get_mut("mission-48").unwrap();
-        running.nodes[0].status = NodeStatus::Done;
-        running.updated_at_unix_ms += 1;
-        files.write(&book, &mut Vec::new()).unwrap();
+        let sibling = book.get_mut("mission-49").unwrap();
+        sibling.updated_at_unix_ms += 1;
+        let refused = files.write(&book, &mut Vec::new()).unwrap_err();
+        assert!(refused.contains("mission-48"), "{refused}");
+        assert_eq!(read(&file), kept);
+        assert_eq!(read(&index), kept_index);
         assert_eq!(
-            std::fs::read(hide_kit::layout::mission_file(&dir, "mission-1")).unwrap(),
-            kept
-        );
-        assert_eq!(
-            read_mission(&dir, "mission-48").unwrap().as_ref(),
-            book.get("mission-48")
+            read_mission(&dir, "mission-49").unwrap().as_ref(),
+            book.get("mission-49")
         );
     }
 
