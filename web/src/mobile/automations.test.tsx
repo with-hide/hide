@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import type { PhoneAutomation, ServerFrame } from "./protocol";
+import { openPairing, pairingPage } from "./pairingPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -57,14 +58,14 @@ async function connect(automations: PhoneAutomation[] | null) {
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   FakeSocket.instances = [];
+  pairingPage();
   vi.resetModules();
   const { App } = await import("./App");
   const connection = await import("./connection");
-  const store = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  store.patch({ screen: "pair", pair: { v: 1, endpoint: "https://mac.example.ts.net", code: "code" } });
+  await openPairing(connection);
   // The sockets this test's app opened, read by their own handles: one a former test's app opens later is not this one's.
   const opened: FakeSocket[] = [];
   const pair = () => {

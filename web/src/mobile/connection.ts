@@ -1,7 +1,9 @@
-// The phone's one socket to hided (PRD mobile-companion D-16): pair with the
-// QR's code or authenticate with the stored credential, then keep the list
-// live and retry forever after a loss (B23). Nothing here calls any HTTP path
-// but `/ws`; the page, its script and the service worker are the static shell.
+// The phone's one session with hided (PRD mobile-companion D-16; mission-127):
+// pair with the QR's code or authenticate with the saved computer's
+// credential over the encrypted session, which the computer's direct door or
+// the relay carries (relaySocket.ts), then keep the list live and retry
+// forever after a loss (B23). The page, its script and the service worker are
+// the static shell.
 //
 // A Mac that went to sleep leaves the socket open on the phone, and hided's own
 // ping is invisible to the page, so the phone watches its socket itself: one
@@ -12,10 +14,8 @@ import {
   MAX_UPDATES,
   messageCount,
   automationFailure,
-  credentialHash,
   inputFailure,
   listedAgents,
-  macNameOf,
   missionAnswerFailure,
   missionMaterialFailure,
   missionReopenFailure,
@@ -67,7 +67,6 @@ export const currentHost = () => relayHost;
 function storageFailed(): void { patch({ relayError: "storage" }); }
 
 
-const CREDENTIAL_KEY = "hide.phone.credential";
 const RETRY_MS = [1000, 2000, 4000, 8000, 10000];
 /** Silence on a live socket before the phone asks hided whether it is there. */
 const IDLE_MS = 20_000;
@@ -76,14 +75,6 @@ const REPLY_MS = 10_000;
 /** How long a new socket has to say hello; the browser's own connect timeout can take minutes. */
 const OPEN_MS = 15_000;
 
-function storedCredential(): string | null {
-  try {
-    return window.localStorage.getItem(CREDENTIAL_KEY);
-  } catch {
-    return null;
-  }
-}
-
 /** Writes to the host store one after another, so a pairing and a refusal that follows it never overtake each other. */
 let storing: Promise<unknown> = Promise.resolve();
 function persist(write: () => Promise<void>): void {
@@ -91,21 +82,10 @@ function persist(write: () => Promise<void>): void {
 }
 
 function storeCredential(credential: string | null): void {
-  if (hostedPhone()) {
-    const host = relayHost;
-    if (host && credential) { relayHost = { ...host, credential }; const saved = relayHost; persist(() => hostStore().save(saved)); }
-    // A revoked device stays listed as disconnected, without the credential it refused.
-    else if (host) { relayHost = { ...host, credential: null }; persist(() => hostStore().revoke(host.room)); }
-    return;
-  }
-  try {
-    if (credential) window.localStorage.setItem(CREDENTIAL_KEY, credential);
-    else window.localStorage.removeItem(CREDENTIAL_KEY);
-  } catch {
-    // A private tab refuses storage; the address still carries the credential.
-  }
-  const hash = credential ? credentialHash(credential) : "";
-  window.history.replaceState(null, "", `${window.location.pathname}${hash}`);
+  const host = relayHost;
+  if (host && credential) { relayHost = { ...host, credential }; const saved = relayHost; persist(() => hostStore().save(saved)); }
+  // A revoked device stays listed as disconnected, without the credential it refused.
+  else if (host) { relayHost = { ...host, credential: null }; persist(() => hostStore().revoke(host.room)); }
 }
 
 let socket: PhoneSocket | null = null;
@@ -264,11 +244,6 @@ function wake(): void {
   }
 }
 
-function socketUrl(): string {
-  const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${window.location.host}/ws`;
-}
-
 export function send(message: PhoneMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
   try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); return true; }
@@ -284,7 +259,7 @@ function scheduleRetry(): void {
   retryTimer = window.setTimeout(() => {
     retryTimer = null;
     connect();
-  }, hostedPhone() ? delay! * (0.75 + Math.random() * 0.5) : delay);
+  }, delay! * (0.75 + Math.random() * 0.5));
 }
 
 /** Retries at once when the phone comes back (network, foreground). */
@@ -306,7 +281,8 @@ function connect(): void {
   const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
   let refused = false;
   const host = relayHost;
-  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, (joined) => {
+  if (!demo && !host) return;
+  const ws: PhoneSocket = demo || !host ? new DemoSocket() : new RelaySocket(host, (joined) => {
     if (socket !== ws) return;
     // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open. The join's answer goes
     // with it, so the start page opens that bundle (or its update screen) at once instead of this one again from the stale saved one.
@@ -322,7 +298,7 @@ function connect(): void {
     if (reason === "daily_limit") uploadsLost(reason);
     if (["connection_limit", "room_limit", "rate_limit", "daily_limit", "frame_limit"].includes(reason)) patch({ relayError: "busy" });
     else if (reason === "unsupported_version") { stopped = true; patch({ screen: "version" }); }
-  }) : new WebSocket(socketUrl());
+  });
   socket = ws;
   startWatch(ws);
   ws.onopen = () => {
@@ -437,7 +413,7 @@ function connect(): void {
     }
     applyFrame(frame);
     if (frame.type === "look_result" || frame.type === "look_changes") markLookSeen();
-    if (frame.type === "paired" && hostedPhone()) {
+    if (frame.type === "paired") {
       try { patch({ installHint: localStorage.getItem("hide.phone.installed-hint") !== "seen" }); }
       catch { storageFailed(); }
     }
@@ -493,7 +469,7 @@ function onRefused(reason: string): void {
     storeCredential(null);
     void forgetPush();
   }
-  patch({ screen: "refused", refusal, connected: false, unreachable: false, pair: null });
+  patch({ screen: "refused", refusal, connected: false, unreachable: false });
 }
 
 function openPending(): void {
@@ -1311,44 +1287,16 @@ function onDelegateResult(frame: Extract<ServerFrame, { type: "start_result" }>)
 
 /** The user tapped Connect on the pairing screen (B11). */
 export function pairNow(): void {
-  const pair = usePhone.getState().pair;
-  if (!pair && !relayPair) return;
-  pairCode = relayPair?.code ?? pair!.code;
+  if (!relayPair) return;
+  pairCode = relayPair.code;
   stopped = false;
   connect();
 }
 
-/** Reads the page address and starts: pair, reconnect, or show how to pair (B11-B13). */
+/** Reads the page address and starts: the sample host, or a pairing or saved computer the start page opened (B11-B13). */
 export function start(): void {
   if (demoRequested()) { startDemo(); return; }
-  if (hostedPhone()) { void startRelay(); return; }
-  const fragment = parseFragment(window.location.hash);
-  window.addEventListener("online", wake);
-  // A socket outlives a lost network until a ping goes unanswered; the phone
-  // knows sooner, so the list and an open start sheet say so at once (B44).
-  window.addEventListener("offline", () => {
-    if (socket) lose(socket);
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (!hidden()) wake();
-  });
-  if (fragment.open) patch({ pendingOpen: fragment.open });
-  if (fragment.pair) {
-    // The code stays out of storage and out of the address once read.
-    window.history.replaceState(null, "", window.location.pathname);
-    patch({ screen: "pair", pair: fragment.pair, macName: macNameOf(fragment.pair.endpoint) });
-    return;
-  }
-  credential = fragment.credential ?? storedCredential();
-  if (!credential) {
-    patch({ screen: "unpaired" });
-    return;
-  }
-  storeCredential(credential);
-  patch({ screen: "app", unreachable: false });
-  // Opened without a network, the list is not blank: the unreachable line shows at once (B23).
-  if (!navigator.onLine) patch({ unreachable: true });
-  connect();
+  void startRelay();
 }
 
 

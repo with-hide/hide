@@ -29,8 +29,9 @@ export const DIRECT_REST_MS = 10 * 60_000;
 const directFailed = new Map<string, number>();
 
 /**
- * The address of the computer's direct door, when this attempt should try it: only in the app (a hosted page's content
- * policy names no tailnet), only for a door its last hello named, and not while that door rests after a failure.
+ * The address of the computer's direct door, when this attempt should try it: only in the iOS and Android apps (a page in
+ * a browser stays on the relay, mission-127), only for a door its last hello named, and not while that door rests after a
+ * failure.
  */
 export function directAddress(host: SocketHost, now = Date.now()): string | null {
   if (!appHost() || !validDirect(host.direct)) return null;

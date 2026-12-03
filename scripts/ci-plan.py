@@ -1349,10 +1349,10 @@ def classify(path, status, crates, root):
             if status == "D" or "@platform" in spec.read_text(encoding="utf-8"):
                 lanes.add("windows-e2e")
             return lanes, f"web e2e spec: {path}", set()
-        if path.as_posix() == "web/mobile.html" or parts[1:3] == ("public", "m"):
-            # The phone page and its assets: hided serves them at `/m/`, and
-            # the app never loads them.
-            return {"checks", "web-e2e"}, f"phone page: {path}", set()
+        if parts[1:3] == ("public", "m"):
+            # The phone app's static sources: only its own build reads them
+            # (`web/scripts/build-phone.mjs`), and the desktop app never does.
+            return {"checks", "web-e2e"}, f"phone app sources: {path}", set()
         if parts[1] in ("src", "public") or path.as_posix() == "web/index.html":
             lanes = {"checks", "web-e2e"}
             # The user docs build their live parts from the shell's own components; a unit

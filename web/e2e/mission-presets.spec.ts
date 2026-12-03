@@ -7,8 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { FakeTailscale } from "./fake-tailscale";
-import { pairDirectPhone } from "./phone-direct-pair";
+import { startLoopbackRelay } from "./loopback-relay";
+import { pairPhone } from "./phone-pair";
 import { enterWorkspace, screenshot } from "./wire";
 import { chooseCoreLanguage, withControl } from "./daemon-actions";
 import type { HideAnswer } from "./agent-pane";
@@ -53,13 +53,11 @@ test.describe.configure({ timeout: 120_000 }); // wait-ok: two registered stand-
 test("general nodes end in their preset's icon and name, a deploy node's start gate asks before it starts, and the phone draws the same (PRD node-presets B1-B3, B5, B10, B12)", async ({ page, browser }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   let phoneContext: BrowserContext | null = null;
   try {
-    daemon = await startHided(fixture, "mission-presets", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mission-presets", undefined, relay.env);
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     const conductor = fixture.runAs(fixture.panes[0]);
@@ -117,7 +115,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     const tidy = map.locator('[data-dependency-node="tidy"]');
     const model = await tidy.locator("[data-node-model]").textContent();
     // The phone reads the same presets, gate, result lines and verdicts from its frame, drawn by the desktop's card (B10).
-    const paired = await pairDirectPhone(browser, daemon);
+    const paired = await pairPhone(browser, daemon, relay);
     phoneContext = paired.context;
     const phone = paired.phone;
     await phone.locator('[data-phone-tab="missions"]').tap();
@@ -167,6 +165,6 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     await phoneContext?.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });

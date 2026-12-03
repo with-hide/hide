@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => {
         return html.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="${csp}">`);
       },
       // The frame an HTML file is drawn in sits beside the bundle's page, which loads it by the relative address
-      // `look-frame.html`, as the desktop's own build serves it beside `/m/`. It keeps its own content policy.
+      // `look-frame.html`. It keeps its own content policy.
       generateBundle() {
         if (root) return;
         this.emitFile({ type: "asset", fileName: "look-frame.html", source: readFileSync(new URL("./public/m/look-frame.html", import.meta.url)) });

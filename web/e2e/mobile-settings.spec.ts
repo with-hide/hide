@@ -1,58 +1,46 @@
 // Settings › Devices' phones on an isolated engine and a debug hided (PRD
-// settings-cleanup B57, B58, B59; operator review 2026-11-23): the Tailscale
-// checks fold into one line when they all pass, opening the page makes no
-// pairing code and the QR window Add device › Phone opens makes one, and the
-// phone pause switch lives on Notifications. The paired phone, push delivery
-// and revoke are `mobile.spec.ts`'s.
+// settings-cleanup B58, B59; operator review 2026-11-23; mission-127): the
+// group has no switch and no way to choose, opening the page makes no pairing
+// code and starts no relay, the QR window Add device › Phone opens brings the
+// relay up and shows one code, closing it ends both, and the phone pause
+// switch lives on Notifications. The paired phone, push delivery and revoke
+// are `mobile.spec.ts`'s.
 
 import { expect, test } from "@playwright/test";
-import { FakeTailscale } from "./fake-tailscale";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { closePhoneQr, openPhoneConnection, openPhoneGroup, openPhoneQr } from "./phone-settings";
+import { startLoopbackRelay, type LoopbackRelay } from "./loopback-relay";
+import { closePhoneQr, openPhoneGroup, openPhoneQr } from "./phone-settings";
 
 test.describe.configure({ timeout: 120_000 });
 
-test("a ready Mac is one line, the QR waits for the QR window, and the phone pause switch lives on Notifications", async ({ page }) => {
+test("the QR window alone brings the relay up and shows a code, and the phone pause switch lives on Notifications", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 });
   const engine = await startFixture();
-  const tailscale = new FakeTailscale();
+  let relay: LoopbackRelay | null = null;
   let daemon: Daemon | null = null;
   try {
-    tailscale.install();
-    tailscale.ready();
-    daemon = await startHided(engine, "mobile-settings", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    relay = await startLoopbackRelay();
+    daemon = await startHided(engine, "mobile-settings", undefined, relay.env);
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await expect(page.locator("[data-sidebar-overview]")).toBeVisible({ timeout: 20_000 });
-    await openPhoneGroup(page);
+    const group = await openPhoneGroup(page);
 
-    // B58: opening the page asked Tailscale nothing and made no code.
+    // B58: opening the page made no code and, with no phone paired, starts no relay; the group offers no switch and no way to choose.
     await expect(page.locator("[data-mobile-pairing], [data-mobile-qr]")).toHaveCount(0);
-    expect(tailscale.calls()).toBe("");
+    await expect(group.getByRole("switch")).toHaveCount(0);
+    await expect(group.locator("[data-mobile-method-open]")).toHaveCount(0);
+    await expect(group.locator('[data-mobile-empty="true"]')).toBeVisible();
+    expect(relay.rooms()).toBe(0);
 
-    // Direct connection is an explicit choice under Phone connection › Advanced; choosing it still makes no code.
-    const connection = await openPhoneConnection(page);
-    const direct = connection.getByRole("switch", { name: "Use Tailscale", exact: true });
-    await direct.click();
-    await expect(direct).toHaveAttribute("aria-checked", "true");
-    await page.keyboard.press("Escape");
-    await expect(connection).toHaveCount(0);
-
-    // B57: every check passes, so one line stands where the steps were, and no step shows.
-    await page.locator('[data-mobile-switch="true"]').click();
-    const checks = await openPhoneConnection(page);
-    await expect(checks.locator('[data-mobile-ready="true"]')).toContainText("Tailscale is ready", { timeout: 20_000 });
-    await expect(page.locator("[data-mobile-step]")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(checks).toHaveCount(0);
-
-    // B58: still no code until the QR window; opening it shows one with its countdown, closing it takes it away.
-    await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
-    await openPhoneQr(page);
-    await expect(page.locator("[data-mobile-qr]")).toBeVisible({ timeout: 20_000 });
+    // The QR window brings the relay up for its one code, with its countdown; closing it takes both away.
+    const address = await openPhoneQr(page);
+    expect(address).toMatch(/^https:\/\/app\.withhide\.dev\/#pair=/);
+    expect(relay.rooms()).toBe(1);
     await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Code expires in [45]:\d\d/);
     await closePhoneQr(page);
     await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
+    await expect.poll(() => relay!.rooms()).toBe(0);
 
     // Phone delivery pauses on the desktop; the phone owns whether it receives notifications.
     await expect(page.locator("[data-phone-push-rest]")).toHaveCount(0);
@@ -63,10 +51,9 @@ test("a ready Mac is one line, the QR waits for the QR window, and the phone pau
     await expect(page.getByText("Choose whether to receive notifications in the phone app settings.", { exact: true })).toBeVisible();
     await rest.click();
     await expect(rest).toHaveAttribute("aria-checked", "false");
-
   } finally {
     daemon?.stop();
     engine.stop();
-    tailscale.remove();
+    await relay?.stop();
   }
 });

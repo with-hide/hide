@@ -33,7 +33,7 @@ describe("the phone's key tables", () => {
       "The code expired. Reopen the QR code on your Mac.",
       "You can connect up to 4 phones. Disconnect one in Settings > Devices on your Mac.",
       "This phone's connection was revoked. Reopen the QR code on your Mac.",
-      "Not connected · hide on your Mac or Tailscale on your phone is off. Retrying",
+      "Not connected · Hide on your computer is off. Retrying",
       "Scan the QR code from Settings > Devices > Add device > Phone on your Mac.",
     ]);
   });
