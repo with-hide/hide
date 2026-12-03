@@ -342,7 +342,9 @@ function keepsReadingPlace(item: VirtualItem, _delta: number, instance: Virtuali
  * above the viewport changing height, leaves the rows they are reading where they were (`anchorTo: "end"`); reaching
  * the top asks for the page before. Left above its end for another screen or another session, `scrollKey`'s
  * conversation comes back to the row the operator was reading (`keptScroll`), held there while the rows around it are
- * measured until the operator scrolls; a row the lines no longer hold leaves it at its end.
+ * measured until the operator scrolls (a wheel, a key, a drag or a touch, never the list's own scrolls) or the list is
+ * taken somewhere on purpose (`release`: a find's hit, a lit question, the page before); a row the lines no longer hold
+ * leaves it at its end.
  */
 function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void, pages?: readonly HeldPage[] | null, hit?: string | null) {
   const list = useRef<HTMLOListElement>(null);
@@ -455,7 +457,10 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const onScroll = () => {
     const box = ref.current;
     if (!box) return;
-    if (anchor.current && stillAt(box, anchor.current)) return;
+    // The held place goes with the reader's own scroll only. The list's own (its lines read again and the box emptied
+    // for a moment, rows measured, a page joining) can reach here a frame after the layout that made it, when the
+    // held row stands anywhere, so the place stays held and the next layout places it again.
+    if (anchor.current && (stillAt(box, anchor.current) || !(pressed.current || performance.now() < steeredUntil.current))) return;
     anchor.current = null;
     // A scroll down never leaves the foot: rows above it measured taller than their estimates push it down by as
     // much, and only a reader scrolling up leaves the end.
@@ -491,6 +496,7 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const onWheel = (event: { deltaY: number }) => {
     const box = ref.current;
     if (!box || event.deltaY === 0) return;
+    steer();
     heading.current = event.deltaY < 0 ? "older" : "newer";
     if (event.deltaY < 0 && box.scrollTop < AT_END) {
       anchor.current = null;
@@ -501,6 +507,10 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
       onReachBottom?.();
     }
   };
+  // The list taken somewhere on purpose (a find's hit, a lit question, the page before): the held place is let go.
+  const release = useCallback(() => {
+    anchor.current = null;
+  }, []);
   // `최신으로`: the reader goes to the foot and stays there while the newest page is read in place of the ones held.
   const toEnd = useCallback(() => {
     anchor.current = null;
@@ -508,7 +518,7 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     heading.current = null;
     follow();
   }, [follow]);
-  return { list, onScroll, onWheel, onKeyDown: steer, onPointerDown, virtualizer, toEnd };
+  return { list, onScroll, onWheel, onKeyDown: steer, onPointerDown, virtualizer, toEnd, release };
 }
 
 /** How long after a key the scrolls that follow are the reader's own. */
@@ -691,6 +701,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
     }
     if (olderLeft) {
       // At the top, the page before reads in above, where the operator is taken to look.
+      scroller.release();
       if (box.current) box.current.scrollTop = 0;
       onReachTop?.();
     }
@@ -699,6 +710,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
     if (!lit) return undefined;
     // The message is drawn wherever it stands while it is lit, then brought to the middle; its sentence is drawn lit a
     // frame later, inside the message's own editor, and is what is brought there once drawn.
+    scroller.release();
     const stop = bringToMiddle(box, lit.id);
     const timer = window.setTimeout(() => setLit(null), LIT_MS);
     return () => {
@@ -709,7 +721,11 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   // A find's hit stays lit while the find shows it, and each step brings its message to the middle.
   const foundAt = found?.at ?? null;
   const foundId = found?.id ?? null;
-  useEffect(() => (foundAt && foundId ? bringToMiddle(box, foundId) : undefined), [foundAt, foundId]);
+  useEffect(() => {
+    if (!foundAt || !foundId) return undefined;
+    scroller.release();
+    return bringToMiddle(box, foundId);
+  }, [foundAt, foundId]);
   // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now; the
   // owl's time is the turn's, from the one start the core gave it, whatever call runs now.
   const footNode = (live: ToolLine | null) => (
