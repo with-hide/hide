@@ -2,11 +2,11 @@
 //! order a refusal names the first one that fails, and the new blueprint
 //! with what changed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::paths::check_paths_ordered;
-use super::{Blueprint, NodePlan, WaitPlan};
-use crate::mission_criteria::{Criterion, CriterionKind};
+use super::{Blueprint, NodePlan};
+use crate::mission_criteria::{CheckKind, Criterion, CriterionKind};
 use crate::missions::{
     CAP_LIMIT, DEPENDENCY_LIMIT, Delivery, GateInput, GateWhen, LINE_LIMIT, MissionScope,
     NODE_LIMIT, NodeInput, NodeKind, OPERATOR_MERGE_CHARS, PlanInput, Preset, STEP_CHARS,
@@ -14,6 +14,7 @@ use crate::missions::{
     valid_text,
 };
 use crate::model::InterfaceLanguage;
+use crate::waits::WaitTarget;
 
 /// What a replan reads of the run it replaces: its nodes in their order,
 /// a key the run does not hold reading as planned with no lines. A book
@@ -305,8 +306,8 @@ pub(crate) fn plan(
             if gate != was.and_then(|was| was.gate.clone()) {
                 changes.gates.insert(node.key.clone());
             }
-            let (wait, restarted) = plan_wait(
-                was.and_then(|was| was.wait.as_ref()),
+            let (wait_target, wait_until_unix_ms, restarted) = plan_wait(
+                was,
                 node.wait.as_ref(),
                 run.wait_expired(&node.key),
                 context.now,
@@ -323,13 +324,20 @@ pub(crate) fn plan(
                 delivery: node.delivery,
                 worker: node.worker.clone(),
                 criteria: node.criteria.clone(),
-                checks: node.checks.clone(),
+                // In the order the node's lines hold them, review first, so
+                // the blueprint is the one its record reads back.
+                checks: {
+                    let mut checks = node.checks.clone();
+                    checks.sort_by_key(|check| check.kind == CheckKind::Verify);
+                    checks
+                },
                 gate,
                 steps: match &node.steps {
                     Some(steps) => steps.iter().map(|step| step.trim().to_owned()).collect(),
                     None => was.map(|was| was.steps.clone()).unwrap_or_default(),
                 },
-                wait,
+                wait_target,
+                wait_until_unix_ms,
                 issues: node.issues.clone(),
                 paths: node.paths.clone(),
                 change: node
@@ -365,20 +373,26 @@ pub(crate) fn plan(
         nodes,
     };
     // A finish line a node waits on is one its node has after this plan.
+    // Each lower node's lines are worked out once, however many nodes wait
+    // on them.
     let with_check = after.runs_check(context.exempt);
+    let mut held: BTreeMap<&str, Option<Vec<String>>> = BTreeMap::new();
     for node in &after.nodes {
         for dependency in &node.depends_on {
-            if let Some(line) = &dependency.line
-                && after.node(&dependency.node).is_none_or(|lower| {
-                    !run.line_keys(
+            let Some(line) = &dependency.line else {
+                continue;
+            };
+            let keys = held.entry(dependency.node.as_str()).or_insert_with(|| {
+                after.node(&dependency.node).map(|lower| {
+                    run.line_keys(
                         lower,
                         with_check,
                         same_check,
                         changes.gates.contains(&lower.key),
                     )
-                    .contains(line)
                 })
-            {
+            });
+            if !keys.as_ref().is_some_and(|keys| keys.contains(line)) {
                 return Err(crate::coordination::refusal(
                     "mission_dependency_line_unknown",
                     &format!("{} → {dependency}", node.key),
@@ -631,34 +645,30 @@ fn check_node_kind(node: &NodeInput) -> Result<(), String> {
 /// the one it has, so a repeated plan converges. A node that is not a wait
 /// keeps none.
 fn plan_wait(
-    was: Option<&WaitPlan>,
+    was: Option<&NodePlan>,
     input: Option<&crate::waits::WaitInput>,
     expired: bool,
     now: u64,
-) -> (Option<WaitPlan>, bool) {
+) -> (Option<WaitTarget>, Option<u64>, bool) {
     let Some(input) = input else {
-        return (None, false);
+        return (None, None, false);
     };
     // `check_node_kind` refused an input without a target or deadline.
     let (Ok(target), Ok(minutes)) = (input.target(), input.minutes()) else {
-        return (was.cloned(), false);
+        return (
+            was.and_then(|was| was.wait_target.clone()),
+            was.and_then(|was| was.wait_until_unix_ms),
+            false,
+        );
     };
     let kept = was
-        .filter(|was| was.target == target)
-        .and_then(|was| was.until_unix_ms);
+        .filter(|was| was.wait_target.as_ref() == Some(&target))
+        .and_then(|was| was.wait_until_unix_ms);
     match kept {
-        Some(until) if !(expired && input.for_span.is_some()) => (
-            Some(WaitPlan {
-                target,
-                until_unix_ms: Some(until),
-            }),
-            false,
-        ),
+        Some(until) if !(expired && input.for_span.is_some()) => (Some(target), Some(until), false),
         _ => (
-            Some(WaitPlan {
-                target,
-                until_unix_ms: Some(crate::waits::deadline(now, minutes)),
-            }),
+            Some(target),
+            Some(crate::waits::deadline(now, minutes)),
             true,
         ),
     }

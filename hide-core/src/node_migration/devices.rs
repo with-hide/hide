@@ -961,13 +961,10 @@ mod tests {
             profile: None,
             profile_unknown: false,
         };
-        mission.nodes = vec![
-            serde_json::from_value(json!({
-                "key": "a", "title": "node a", "kind": "change", "status": "planned",
-                "remote_folder": [device, "/srv/p-review"],
-            }))
-            .unwrap(),
-        ];
+        mission.set_node_records(vec![json!({
+            "key": "a", "title": "node a", "kind": "change", "status": "planned",
+            "remote_folder": [device, "/srv/p-review"],
+        })]);
         mission.handover = Some(crate::missions::Handover {
             token: "0123456789abcdef0123".into(),
             from: actor,

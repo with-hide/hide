@@ -72,7 +72,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0064. One turn per agent](adr/0064-one-turn-per-agent.md) | `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs` |
 | [0065. OpenCode is no longer a supported agent](adr/0065-opencode-support-dropped.md) | `hide-kit/src/retired_agents.rs`, `hide-agent-hooks/src/plugin.rs`, `hide-kit/src/store.rs`, `hide-kit/src/store/mcp.rs`, `hide-agent-hooks/src/runtime.rs`, `hide-ai/src/settings.rs`, `hide-agent-adapter/src/declarations.rs` |
 | [0066. Hide Bot threads and seats](adr/0066-hide-bot-threads.md) | `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs` |
-| [0067. A mission runs a workflow blueprint](adr/0067-workflow-blueprint.md) | `hide-core/src/workflow/`, `hide-core/src/missions.rs` |
+| [0067. A mission runs a workflow blueprint](adr/0067-workflow-blueprint.md) | `hide-core/src/workflow/`, `hide-core/src/missions.rs`, `hide-core/src/mission_record.rs` |
 
 ## Product usage statistics
 

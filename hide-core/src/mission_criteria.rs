@@ -69,7 +69,7 @@ impl CriterionKind {
     /// the review and the verification. Each counts its rounds
     /// (`Criterion::rounds`) against the mission's strength, and either
     /// failing at the limit warns its Conductor the same way
-    /// (`MissionNode::review_line`).
+    /// (`NodeState::review_line`).
     pub fn checker_judges(self) -> bool {
         match self {
             Self::Review | Self::Verify => true,
@@ -342,7 +342,7 @@ pub struct Criterion {
     /// gate <node> --show`, operator decision 2026-11-14), each with when.
     /// The gate asks with them; the operator's answer spends them, and so
     /// does the node going back to work from a finish
-    /// (`MissionNode::back_to_work`), so the gate waits for the next showing
+    /// (`NodeState::back_to_work`), so the gate waits for the next showing
     /// or for the node's own lines. An older build ignores the field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shown: Vec<crate::missions::ViewLink>,

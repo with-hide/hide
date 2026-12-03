@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-03
-- Code: `hide-core/src/workflow/`, `hide-core/src/missions.rs`
+- Code: `hide-core/src/workflow/`, `hide-core/src/missions.rs`, `hide-core/src/mission_record.rs`
 
 ## Context
 
@@ -25,18 +25,33 @@ The graph checks are `dag.rs`'s; the code-path rules (`path_key`, `shared_code_p
 The module is given values only: it knows no runtime, no other mission and no device.
 The checks that need those stay with the mission: paths another open mission is changing (`check_paths_across`, `overlaps`), wait targets (`Runtime::check_planned_waits`), the size budget (`missions::fits`), the profiles a plan keeps (`Runtime::plan_profiles`) and a node on another machine (`mission_machine_node_refused`).
 
+### A mission is its blueprint copy and its run
+
+A `Mission` keeps its context (id, project, machine, Conductor), its own copy of the blueprint (`blueprint`), its state, and each node's run (`NodeState`, in `nodes`), in the blueprint's node order.
+A node's run is what appears or is recorded while it runs: its status, agent, pull requests, verdicts, evidence and checkers' answers, its finish lines, and the `ci` and defect lines Hide adds.
+A finish line's definition (its words, rule, gate and checkers' workers) is the blueprint's; the run's line copies it when a plan is applied (`mission_criteria::planned_lines`) and holds it whole beside what was recorded on it.
+The line is not split in two: every projection copies a line whole (`Criterion`, to the snapshot, the phone and letters), so a split line would be joined again for each node at every snapshot, under the runtime lock.
+The plan is the one writer of a definition, so the two never drift; the runtime mission tests read each mission back from its file after every command and hold its blueprint equal to the one kept.
+Code reads a node as both halves together (`Node`), joined by place, and changes its run through `nodes`; only `apply_plan` and a book being read make the two lists, and a patch that edits the plan writes both at one place, so they always hold the same keys in the same order.
+`hide mission node --worker` and `--change` write the run's blueprint copy (`NodePatch::edit_plan`), and a waiting node from before deadlines is given its deadline there too; everything else a patch names is the run's.
+
 ### The mission applies what changed
 
-`missions::apply_plan` builds the blueprint and run summary from the mission, asks the module, and writes the answer into the run: a node keeps what its worker did while its key stays, a node the plan adds starts planned, and its finish lines are the plan's definitions joined by key with what the run recorded on them (`mission_criteria::planned_lines`); the module reads which lines a node will hold through the same function, so a dependency on a line is judged by the lines the run will have.
+`missions::apply_plan` takes the mission's blueprint copy and a run summary, asks the module, and keeps the answer as the new copy and the run: a node keeps what its worker did while its key stays, a node the plan adds starts planned, and its finish lines are the plan's definitions joined by key with what the run recorded on them (`mission_criteria::planned_lines`); the module reads which lines a node will hold through the same function, so a dependency on a line is judged by the lines the run will have.
 The resets a change makes are the mission's: a changed gate clears its raise and the question it asked, a wait node loses any hold, a wait that starts over loses its outcome, and a new destination drops what Hide read of each branch in the old one.
 
 ### The file keeps its shape
 
 The mission file is written and read as before; the blueprint is not a field of it.
+`mission_record.rs` owns that shape: writing borrows a node's plan and its run into the one flat record every build before wrote, field for field in the same order (`MissionOut`), with no copy made under the runtime lock, and reading takes the record apart (`StoredMission`), reading a node's own lines' words, its reviews and verifications and its gate back from its lines.
+A mission whose run and blueprint do not join node for node cannot be written: the change that made it is refused (`missions::may_keep`), and a save that still meets one keeps that mission's last file and its line in the index, so the index never names a close or a mission no file holds, writes every other mission and its line, and fails to be tried again.
+A plan's reviews and verifications are kept review first, the order the lines read back, so a mission read from its file is the mission the core kept.
 A test re-encodes every mission book of the released state folders (1.2.1 to 1.2.10) and one this build plans, and holds each to the SHA-256 the build before the split wrote (`hide-core/tests/fixtures/mission-books-reencoded.txt`), so a change to a key's place fails it.
 
 ## Consequences
 
 A rule about plans has one home, which a saved blueprint can be judged by without a mission around it.
-`apply_plan` now builds a blueprint and a run summary of the mission before judging a plan; for a 64-node plan this is measured in the pull request that made it, and it runs only on `hide mission plan`.
+A later phase that saves or reuses a workflow reads the blueprint alone, never a run's lines.
+`apply_plan` builds a run summary of the mission before judging a plan, and works out each node's lines once however many nodes wait on them; a 64-node plan is measured in the pull requests that made it, and it runs only on `hide mission plan`.
+A node's key is in both halves, which the record writes once; a test that builds a mission by hand sets both, or writes records (`Mission::set_node_records`).
 The plan vocabulary (`NodeKind`, `Preset`, `PlanInput`, `Worker` and the rest) stays in `missions.rs`, which the snapshot, the command line and the settings read as well.

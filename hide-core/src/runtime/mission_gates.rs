@@ -22,8 +22,8 @@ use crate::delivery::Actor;
 use crate::mission_criteria::{CriterionKind, CriterionState, GATE_KEY, GateVia};
 use crate::mission_events::{AnswerSource, EventKind, MissionEvent};
 use crate::missions::{
-    AttentionReason, GateWhen, Mission, MissionNode, MissionStatus, NodePatch, NodeStatus,
-    PendingWake, Question, WakeEvent, answer_text, asks_gate as asks, gate_asked, push_view_link,
+    AttentionReason, GateWhen, Mission, MissionStatus, Node, NodePatch, NodeStatus, PendingWake,
+    Question, WakeEvent, answer_text, asks_gate as asks, gate_asked, push_view_link,
 };
 use crate::model::InterfaceLanguage;
 
@@ -119,7 +119,7 @@ pub(crate) fn gate_pin(when: GateWhen, after: Option<u32>, bar: &[bool]) -> Opti
 
 /// Whether `node` has an end gate the operator has not passed, on a node
 /// that works in a mission that runs: whether it is reached yet or not.
-fn end_gate_unpassed(mission: &Mission, node: &MissionNode) -> bool {
+fn end_gate_unpassed(mission: &Mission, node: Node<'_>) -> bool {
     matches!(
         mission.status,
         MissionStatus::Running | MissionStatus::MergeWait
@@ -159,7 +159,7 @@ impl Runtime {
     /// node-presets D-06) once the node could start, not started and every
     /// node it depends on done, with no fix the operator asked for still
     /// open, as an end gate waits for that fix.
-    pub(super) fn gate_reached(&self, mission: &Mission, node: &MissionNode) -> bool {
+    pub(super) fn gate_reached(&self, mission: &Mission, node: Node<'_>) -> bool {
         let Some(line) = crate::mission_criteria::gate(&node.criteria)
             .filter(|line| line.state != CriterionState::Pass)
         else {
@@ -184,7 +184,7 @@ impl Runtime {
     /// decision 2026-11-14: a look after a review sent the review round
     /// again). A node with none of those lines, a waiting (external) node,
     /// waits for every line as before.
-    fn own_lines_met(&self, mission: &Mission, node: &MissionNode) -> bool {
+    fn own_lines_met(&self, mission: &Mission, node: Node<'_>) -> bool {
         let unmet = self.node_unmet(mission, node);
         if !node.criteria.iter().any(|line| line.kind.worker_answers()) {
             return unmet == [GATE_KEY];
@@ -202,7 +202,7 @@ impl Runtime {
     /// Whether `node`'s gate waits on the operator now: reached, or asked by
     /// the open decision, in a mission that runs, on a node at work for an
     /// end gate and on one not started for a start gate.
-    pub(super) fn gate_open(&self, mission: &Mission, node: &MissionNode) -> bool {
+    pub(super) fn gate_open(&self, mission: &Mission, node: Node<'_>) -> bool {
         let Some(line) = crate::mission_criteria::gate(&node.criteria)
             .filter(|line| line.state != CriterionState::Pass)
         else {
@@ -227,14 +227,13 @@ impl Runtime {
     /// `stall_excused`).
     pub(super) fn operator_waits(&self, mission: &Mission) -> Vec<bool> {
         mission
-            .nodes
-            .iter()
+            .nodes()
             .map(|node| self.waits_on_operator(mission, node))
             .collect()
     }
 
     /// One node's answer of `operator_waits`.
-    pub(super) fn waits_on_operator(&self, mission: &Mission, node: &MissionNode) -> bool {
+    pub(super) fn waits_on_operator(&self, mission: &Mission, node: Node<'_>) -> bool {
         self.gate_open(mission, node)
             && crate::mission_criteria::gate(&node.criteria).is_some_and(|line| {
                 line.when == GateWhen::Start || self.node_unmet(mission, node) == [GATE_KEY]
@@ -247,7 +246,7 @@ impl Runtime {
     pub(super) fn gate_view(
         &self,
         mission: &Mission,
-        node: &MissionNode,
+        node: Node<'_>,
         plan: Option<&crate::plans::PlanView>,
     ) -> Option<GateView> {
         let line = crate::mission_criteria::gate(&node.criteria)?;
@@ -257,7 +256,7 @@ impl Runtime {
         let bar: Vec<bool> =
             match plan.and_then(|plan| crate::plans::bar_steps(&plan.steps, dropped)) {
                 Some(steps) => steps.into_iter().map(dropped).collect(),
-                None => vec![false; node.steps.len()],
+                None => vec![false; node.plan.steps.len()],
             };
         let pin = gate_pin(line.when, line.after, &bar);
         if line.state == CriterionState::Pass {
@@ -336,11 +335,10 @@ impl Runtime {
             _ => {}
         }
         let at = mission
-            .nodes
-            .iter()
+            .nodes()
             .position(|node| node.key == key)
             .ok_or("mission_node_unknown")?;
-        let node = &mission.nodes[at];
+        let node = mission.node_at(at);
         let line = crate::mission_criteria::gate(&node.criteria)
             .ok_or_else(|| crate::coordination::refusal("mission_gate_none", key))?;
         // The same pass again changes nothing (engineering principle 11).
@@ -367,8 +365,8 @@ impl Runtime {
         }
         let asked = asks(mission.question.as_ref(), node)
             .then(|| mission.question.as_ref().map_or(0, |question| question.key));
-        let before = node.clone();
-        let mut next = node.clone();
+        let before = node.state.clone();
+        let mut next = node.state.clone();
         let mut events = Vec::new();
         let mut answered = MissionEvent::new(now, EventKind::Answered)
             .node(key)
@@ -420,7 +418,7 @@ impl Runtime {
                     next.reopened = next.reopened.saturating_add(1);
                     if next.status != NodeStatus::Working {
                         next = crate::missions::apply_patch(
-                            &next,
+                            Node::new(node.plan, &next),
                             &NodePatch {
                                 status: Some(NodeStatus::Working),
                                 ..NodePatch::default()
@@ -680,26 +678,23 @@ impl Runtime {
             return false;
         };
         let gated = mission
-            .nodes
-            .iter()
+            .nodes()
             .any(|node| crate::mission_criteria::gate(&node.criteria).is_some());
         if !gated || self.mission_stale(mission) {
             return false;
         }
         let present = mission.status.open() && self.conductor_present(&mission.conductor.actor);
         let stale_ask = gate_asked(mission)
-            .filter(|node| !self.gate_open(mission, node))
+            .filter(|node| !self.gate_open(mission, *node))
             .map(|node| node.key.clone());
         let reached: Vec<String> = mission
-            .nodes
-            .iter()
-            .filter(|node| self.gate_reached(mission, node))
+            .nodes()
+            .filter(|node| self.gate_reached(mission, *node))
             .map(|node| node.key.clone())
             .collect();
         let open: Vec<String> = mission
-            .nodes
-            .iter()
-            .filter(|node| self.gate_open(mission, node))
+            .nodes()
+            .filter(|node| self.gate_open(mission, *node))
             .map(|node| node.key.clone())
             .collect();
         let mut changed = false;
@@ -738,7 +733,7 @@ impl Runtime {
         }
         let target = self.missions.book.get_mut(id).expect("read above");
         let cause = crate::missions::cause_key(AttentionReason::HumanGate, None, None);
-        for node in &mut target.nodes {
+        for node in target.nodes.iter_mut() {
             let raised = node
                 .attention
                 .as_ref()
@@ -782,7 +777,7 @@ impl Runtime {
         };
         let Some(look) = mission
             .node(key)
-            .and_then(|node| crate::mission_criteria::gate(&node.criteria))
+            .and_then(|node| crate::mission_criteria::gate(&node.state.criteria))
             .and_then(|line| line.text.clone())
         else {
             return false;
@@ -898,8 +893,9 @@ impl Runtime {
 /// as the done refusal judges it), by its key: before a start gate's node
 /// starts, the fix the Conductor owes before the gate asks again (PRD
 /// node-presets D-06, D-14).
-pub(super) fn open_fix(node: &MissionNode) -> Option<&str> {
-    node.criteria
+pub(super) fn open_fix(node: Node<'_>) -> Option<&str> {
+    node.state
+        .criteria
         .iter()
         .find(|line| {
             line.kind == CriterionKind::Defect
@@ -910,7 +906,7 @@ pub(super) fn open_fix(node: &MissionNode) -> Option<&str> {
 
 /// Whether `node` waits, before its start, on a fix the Conductor owes: its
 /// start gate is not passed and a defect line is open.
-pub(super) fn start_fix_owed(node: &MissionNode) -> Option<&str> {
+pub(super) fn start_fix_owed(node: Node<'_>) -> Option<&str> {
     node.waits_to_start()
         .then(|| open_fix(node))
         .flatten()
@@ -919,8 +915,9 @@ pub(super) fn start_fix_owed(node: &MissionNode) -> Option<&str> {
 
 /// The newest defect the operator's answer to `node`'s gate wrote, with its
 /// key: what a gate's fix letter quotes.
-pub(super) fn operator_defect(node: &MissionNode) -> Option<(&str, &str)> {
-    node.criteria
+pub(super) fn operator_defect(node: Node<'_>) -> Option<(&str, &str)> {
+    node.state
+        .criteria
         .iter()
         .filter(|line| {
             line.kind == CriterionKind::Defect && line.found_by.is_none() && line.via.is_some()

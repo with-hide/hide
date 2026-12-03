@@ -8,7 +8,8 @@ use crate::delivery::{Actor, worker::Worker};
 use crate::handle::ChangeNotifier;
 use crate::mission_criteria::CriterionState;
 use crate::missions::{
-    AnswerFailure, MissionCommand, MissionStatus, NodeStatus, Strength, WaitingOn, WakeEvent,
+    AnswerFailure, MissionCommand, MissionStatus, Node, NodeState, NodeStatus, Strength, WaitingOn,
+    WakeEvent,
 };
 use crate::model::{
     DetailItem, GithubProjectSnapshot, GithubSnapshot, PullRequestBadge, PullRequestChecks,
@@ -66,12 +67,25 @@ pub(super) fn command(
         session: None,
     };
     let command: MissionCommand = serde_json::from_value(command).unwrap();
-    runtime.mission_command(
+    let answer = runtime.mission_command(
         crate::node::TEST_NODE,
         pane,
         &authority(&actor).context,
         command,
-    )
+    );
+    // Whatever the command changed, each mission's blueprint copy reads back
+    // from its file as the core keeps it (ADR 0067): only a plan writes a
+    // line's definition, so a run's lines never drift from it.
+    for mission in &runtime.missions.book.missions {
+        let bytes = crate::missions::encode_mission(mission).unwrap();
+        let read = crate::missions::decode(&bytes)
+            .unwrap()
+            .book
+            .missions
+            .remove(0);
+        assert_eq!(read.blueprint, mission.blueprint, "{}", mission.id);
+    }
+    answer
 }
 
 fn plan() -> Value {
@@ -2059,7 +2073,7 @@ fn a_failure_beside_a_running_check_keeps_the_ci_line_open_like_the_letter() {
     let node = crate::node::TEST_NODE;
     let ci = |runtime: &Runtime| {
         let mission = runtime.missions.book.get("mission-1").unwrap();
-        let fix = mission.nodes.iter().find(|node| node.key == "fix").unwrap();
+        let fix = mission.nodes().find(|node| node.key == "fix").unwrap();
         let line = fix
             .criteria
             .iter()
@@ -2180,7 +2194,7 @@ fn a_result_told_on_a_commit_is_never_told_again() {
     let node = crate::node::TEST_NODE;
     let pushed = |runtime: &Runtime| {
         let mission = runtime.missions.book.get("mission-1").unwrap();
-        let fix = mission.nodes.iter().find(|node| node.key == "fix").unwrap();
+        let fix = mission.nodes().find(|node| node.key == "fix").unwrap();
         fix.pushed_at_unix_ms
     };
     let failed = checked(7, "b2", PullRequestChecks::Failed, &["verify"]);
@@ -2698,7 +2712,7 @@ fn done_direct(runtime: &mut Runtime, landed: bool) {
 }
 
 /// The fixture mission's first node.
-fn first_node(runtime: &mut Runtime) -> &mut crate::missions::MissionNode {
+fn first_node(runtime: &mut Runtime) -> &mut NodeState {
     &mut runtime.missions.book.get_mut("mission-1").unwrap().nodes[0]
 }
 
@@ -2875,6 +2889,7 @@ fn a_close_hands_the_pull_to_a_worker_off_the_lock_and_its_line_ends_the_report(
             .book
             .get("mission-1")
             .unwrap()
+            .blueprint
             .destination
             .as_deref(),
         Some("feat/login")
@@ -3023,7 +3038,7 @@ fn a_cancel_a_close_with_nothing_landed_and_a_device_checkout_ask_the_node_nothi
         .book
         .missions
         .iter()
-        .find(|mission| mission.title == "Look")
+        .find(|mission| mission.blueprint.title == "Look")
         .unwrap()
         .id
         .clone();
@@ -3062,8 +3077,8 @@ fn a_cancel_a_close_with_nothing_landed_and_a_device_checkout_ask_the_node_nothi
     // A landed change of a mission on a connected device.
     let mission = runtime.missions.book.get_mut(&id).unwrap();
     mission.device_id = "device-elsewhere".into();
-    mission.nodes[0].kind = crate::missions::NodeKind::Change;
-    mission.nodes[0].delivery = Some(crate::missions::Delivery::Direct);
+    mission.blueprint.nodes[0].kind = crate::missions::NodeKind::Change;
+    mission.blueprint.nodes[0].delivery = Some(crate::missions::Delivery::Direct);
     mission.nodes[0].branch = Some("fix".into());
     mission.nodes[0].in_main = Some(crate::missions::Landed {
         branch: "fix".into(),
@@ -3212,7 +3227,7 @@ fn a_plain_folder_project_runs_a_mission_of_general_nodes_and_refuses_code_nodes
     assert_eq!(created["mission"]["project"], PROJECT);
     let mission = runtime.missions.book.get("mission-1").unwrap();
     assert!(mission.plain_folder);
-    assert_eq!(mission.destination, None);
+    assert_eq!(mission.blueprint.destination, None);
     let (listed, _) = command(&mut runtime, "sender", json!({"op": "list"})).unwrap();
     assert_eq!(listed["items"][0]["project"], PROJECT);
 
@@ -4647,7 +4662,10 @@ fn a_mission_saved_with_an_agent_hide_no_longer_supports_reads_back() {
     guard.install_mission_store(store, restored);
     let mission = &guard.missions.book.missions[0];
     assert_eq!(mission.conductor.actor.kind, "opencode");
-    assert_eq!(mission.nodes[0].worker.as_ref().unwrap().agent, "opencode");
+    assert_eq!(
+        mission.blueprint.nodes[0].worker.as_ref().unwrap().agent,
+        "opencode"
+    );
     guard.refresh_missions();
     assert!(!guard.snapshot.missions.items[0].conductor.takes_answers);
     assert_eq!(
@@ -5106,7 +5124,8 @@ fn a_refused_record_names_its_cause_and_logs_the_ids_it_read() {
         )
     );
     // Hide records the CI, whoever asks, and logs that refusal too.
-    runtime.missions.book.get_mut("mission-1").unwrap().nodes[0].ensure_ci_line();
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.nodes[0].ensure_ci_line(mission.blueprint.nodes[0].kind);
     let (reason, line) = refused(&mut runtime, "recipient", record_of("fix", "ci", json!({})));
     assert_eq!(
         (reason.as_str(), &line["line"]),
@@ -5984,16 +6003,12 @@ fn a_ci_pass_does_not_hold_after_a_push_whose_checks_are_not_known() {
     read(&mut runtime, &pushed, PullRequestChecks::Unknown);
     assert_eq!(line_state(&runtime, "ci"), CriterionState::Open);
     let mission = runtime.missions.book.missions[0].clone();
-    let mut done = mission
-        .nodes
-        .iter()
-        .find(|node| node.key == "fix")
-        .unwrap()
-        .clone();
+    let fix = mission.node("fix").unwrap();
+    let mut done = fix.state.clone();
     done.status = NodeStatus::Done;
     assert!(
         runtime
-            .node_unmet(&mission, &done)
+            .node_unmet(&mission, Node::new(fix.plan, &done))
             .contains(&"ci".to_owned())
     );
 }
@@ -6260,7 +6275,7 @@ fn landing_ask(runtime: &Runtime, node: &str) -> crate::runtime::mission_outside
         owner: Owner::node("mission-1", node),
         watch: Watch::Landing {
             branch: row.branch.clone(),
-            base: mission.destination.clone(),
+            base: mission.blueprint.destination.clone(),
             reopens: runtime.missions.outside.reopens_of("mission-1"),
             done: row.finished_at_unix_ms,
         },
@@ -7647,7 +7662,7 @@ struct LandingCase {
 const SHA: &str = "4f1c9a27be03aa00bb11cc22dd33ee44ff556677";
 
 /// What GitHub last answered of `node`'s current pull request.
-fn see(node: &mut crate::missions::MissionNode, merged: bool, closed: bool) {
+fn see(node: &mut NodeState, merged: bool, closed: bool) {
     let number = node.current_pr().expect("the node holds a pull request");
     node.pr_seen.retain(|seen| seen.number != number);
     node.pr_seen.push(crate::missions::PrSeen {
@@ -7661,10 +7676,7 @@ fn see(node: &mut crate::missions::MissionNode, merged: bool, closed: bool) {
     });
 }
 
-fn node_mut<'a>(
-    mission: &'a mut crate::missions::Mission,
-    key: &str,
-) -> &'a mut crate::missions::MissionNode {
+fn node_mut<'a>(mission: &'a mut crate::missions::Mission, key: &str) -> &'a mut NodeState {
     mission
         .nodes
         .iter_mut()
@@ -7714,8 +7726,17 @@ fn landing_case(case: &LandingCase, status: MissionStatus) -> Fixture {
         let mission = runtime.missions.book.get_mut("mission-1").unwrap();
         // Every line met, so only the landing, a node's state and whether
         // the mission is gated decide the close.
-        for node in &mut mission.nodes {
-            node.criteria = if node.delivery == Some(crate::missions::Delivery::Pr) {
+        for (node, plan) in mission
+            .nodes
+            .iter_mut()
+            .zip(mission.blueprint.nodes.iter_mut())
+        {
+            // The plan holds no lines of its own then, as a plan that
+            // named none would.
+            plan.criteria.clear();
+            plan.checks.clear();
+            plan.gate = None;
+            node.criteria = if plan.delivery == Some(crate::missions::Delivery::Pr) {
                 vec![
                     serde_json::from_value(json!({"key": "ci", "kind": "ci", "state": "pass"}))
                         .unwrap(),
@@ -8223,12 +8244,11 @@ fn hide_finishes_a_merged_node_and_closes_the_mission_after_its_last_node() {
     assert_eq!(mission_status(&runtime), MissionStatus::Running);
     let mission = runtime.missions.book.get("mission-1").unwrap();
     assert!(
-        mission.nodes.iter().all(|node| node.attention.is_none()),
+        mission.nodes().all(|node| node.attention.is_none()),
         "{:?}",
         mission
-            .nodes
-            .iter()
-            .map(|node| &node.attention)
+            .nodes()
+            .map(|node| &node.state.attention)
             .collect::<Vec<_>>()
     );
     runtime.github = merged.clone();
@@ -9393,7 +9413,7 @@ fn the_operator_opens_a_closed_mission_again_from_the_map() {
     command(&mut runtime, "sender", criteria_plan()).unwrap();
     let closed = runtime.missions.book.get_mut("mission-1").unwrap();
     closed.status = MissionStatus::Done;
-    for node in &mut closed.nodes {
+    for node in closed.nodes.iter_mut() {
         node.status = NodeStatus::Dropped;
     }
     assert!(runtime.mission_reopen_event("mission-1"));
@@ -9438,7 +9458,7 @@ fn a_reopened_mission_whose_node_worked_and_finished_again_closes_again() {
     command(&mut runtime, "sender", criteria_plan()).unwrap();
     let closed = runtime.missions.book.get_mut("mission-1").unwrap();
     closed.status = MissionStatus::Done;
-    for node in &mut closed.nodes {
+    for node in closed.nodes.iter_mut() {
         node.status = NodeStatus::Dropped;
     }
     // The operator sets a dropped node to work again: the mission opens.
@@ -10176,15 +10196,22 @@ fn a_check_folder_is_read_the_same_by_a_build_that_predates_devices() {
     let mut runtime = fixture.runtime.lock().unwrap();
     let (_, path) = record_far_check(&mut runtime);
     let saved_by_old_build = |runtime: &mut Runtime| {
-        let node = &mut runtime.missions.book.get_mut("mission-1").unwrap().nodes[0];
-        let mut written = serde_json::to_value(&*node).unwrap();
-        written.as_object_mut().unwrap().remove("remote_folder");
-        *node = serde_json::from_value(written.clone()).unwrap();
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        let mut records: Vec<Value> = (0..mission.nodes.len())
+            .map(|at| mission.node_record(at))
+            .collect();
+        records[0].as_object_mut().unwrap().remove("remote_folder");
+        let written = records[0].clone();
+        mission.set_node_records(records);
         written
     };
-    let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
     assert_eq!(
-        serde_json::to_value(node).unwrap()["remote_folder"],
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .node_record(0)["remote_folder"],
         json!([DEVICE, path])
     );
     let written = saved_by_old_build(&mut runtime);
@@ -10213,7 +10240,7 @@ fn a_check_folder_is_read_the_same_by_a_build_that_predates_devices() {
 /// Conductor.
 fn warnings_of(runtime: &Runtime) -> (Vec<crate::missions::WarningKind>, Vec<String>) {
     let mission = runtime.missions.book.get("mission-1").unwrap();
-    let node = mission.nodes.iter().find(|node| node.key == "fix").unwrap();
+    let node = mission.nodes().find(|node| node.key == "fix").unwrap();
     let kinds = node.warnings.iter().map(|warning| warning.kind).collect();
     let letters = mission
         .wakes
@@ -10360,11 +10387,16 @@ fn a_node_records_when_its_own_lines_first_all_stood_met_and_when_it_could_start
     fix.finished_at_unix_ms = Some(done);
     assert_eq!(node_view(&runtime, "docs").ready_at_unix_ms, Some(done));
     // A node of a book from before the stamp reads with none.
-    let mut old =
-        serde_json::to_value(&runtime.missions.book.get("mission-1").unwrap().nodes[0]).unwrap();
-    old.as_object_mut().unwrap().remove("own_met_at_unix_ms");
-    let read: crate::missions::MissionNode = serde_json::from_value(old).unwrap();
-    assert_eq!(read.own_met_at_unix_ms, None);
+    let mut read = runtime.missions.book.get("mission-1").unwrap().clone();
+    let mut records: Vec<Value> = (0..read.nodes.len())
+        .map(|at| read.node_record(at))
+        .collect();
+    records[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("own_met_at_unix_ms");
+    read.set_node_records(records);
+    assert_eq!(read.nodes[0].own_met_at_unix_ms, None);
 }
 
 /// mission-82 c1: Hide counts a node's review rounds as the heads its
@@ -10436,7 +10468,7 @@ fn the_review_round_at_the_limit_failing_tells_the_conductor_once_how_to_settle_
     // The longest node key, a long title and an earlier worker's rounds
     // still fit the cell (mission-112 review O3).
     let mut long = mission.clone();
-    long.title = "t".repeat(160);
+    long.blueprint.title = "t".repeat(160);
     let key = "k".repeat(40);
     long.nodes[0].key.clone_from(&key);
     for line in long.nodes[0]
@@ -10955,7 +10987,7 @@ fn a_node_from_before_push_times_starts_its_clock_on_the_next_read() {
     .unwrap();
     let open = github(vec![pull(7, "a1", PullRequestBadge::Open, None)], false);
     runtime.note_mission_pulls(crate::node::TEST_NODE, &open);
-    fn node(runtime: &mut Runtime) -> &mut crate::missions::MissionNode {
+    fn node(runtime: &mut Runtime) -> &mut NodeState {
         &mut runtime.missions.book.get_mut("mission-1").unwrap().nodes[0]
     }
     assert!(node(&mut runtime).pushed_at_unix_ms.is_some());
@@ -11200,7 +11232,7 @@ fn stopped_case(
     setup(&mut runtime);
     runtime.warn_missions(STOPPED_SINCE + after);
     let mission = runtime.missions.book.get("mission-1").unwrap();
-    let node = mission.nodes.iter().find(|node| node.key == "fix").unwrap();
+    let node = mission.nodes().find(|node| node.key == "fix").unwrap();
     StoppedCase {
         warnings: node.warnings.clone(),
         letters: mission
@@ -12158,7 +12190,7 @@ fn a_finished_direct_nodes_check_survives_its_folder_moving() {
     let mission = runtime.missions.book.get("mission-1").unwrap();
     assert_ne!(mission.status, MissionStatus::Running);
     assert!(
-        mission.nodes.iter().all(|node| node.attention.is_none()),
+        mission.nodes().all(|node| node.attention.is_none()),
         "{:?}",
         mission.nodes[0].attention
     );
@@ -12307,6 +12339,9 @@ fn a_refused_close_is_not_closed_by_the_operator_once_a_node_works_again() {
         let mut second = mission.nodes[0].clone();
         second.key = "second".into();
         mission.nodes.push(second);
+        let mut plan = mission.blueprint.nodes[0].clone();
+        plan.key = "second".into();
+        mission.blueprint.nodes.push(plan);
         mission.nodes[0].done_head = None;
     }
     checkout_at(&mut runtime, OTHER_HEAD);
@@ -12358,6 +12393,9 @@ fn a_refused_close_is_asked_again_after_a_node_resumed_and_finished() {
         let mut second = mission.nodes[0].clone();
         second.key = "second".into();
         mission.nodes.push(second);
+        let mut plan = mission.blueprint.nodes[0].clone();
+        plan.key = "second".into();
+        mission.blueprint.nodes.push(plan);
         mission.nodes[0].done_head = None;
     }
     checkout_at(&mut runtime, OTHER_HEAD);
@@ -14635,6 +14673,7 @@ fn a_start_gate_asks_once_its_node_could_start_and_holds_its_worker_until_passed
         .unwrap()
         .node("ship")
         .unwrap()
+        .state
         .clone();
     assert_eq!(
         (ship.status, ship.reopened, ship.agent_id.as_deref()),
@@ -14803,6 +14842,7 @@ fn a_dropped_node_behind_a_start_gate_works_again_only_past_it() {
         .unwrap()
         .node("ship")
         .unwrap()
+        .state
         .clone();
     assert_eq!(ship.status, NodeStatus::Working);
     assert!(!ship.waits_to_start());
@@ -15041,7 +15081,7 @@ fn a_mission_delay_ends_by_itself() {
     super::super::missions::settle_endless_delays(&mut book, until);
     let kept = &book.missions[0];
     assert_eq!(kept.delay_until_unix_ms, Some(until + 24 * 60 * minute));
-    assert!(kept.wait_of(&kept.nodes[0]).is_some());
+    assert!(kept.wait_of(kept.node_at(0)).is_some());
     assert!(crate::mission_health::warn_acts(kept, None, &[], &[], until).is_empty());
     // A delay with no end is refused.
     assert!(
@@ -17312,7 +17352,10 @@ fn a_mission_that_records_no_destination_is_drawn_with_the_default_branch_it_is_
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     running(&mut runtime);
-    assert_eq!(runtime.missions.book.missions[0].destination, None);
+    assert_eq!(
+        runtime.missions.book.missions[0].blueprint.destination,
+        None
+    );
     let drawn = |runtime: &mut Runtime| {
         runtime.refresh_missions();
         let rest = json!({
@@ -17347,7 +17390,7 @@ fn a_mission_that_records_no_destination_is_drawn_with_the_default_branch_it_is_
     let record = serde_json::to_value(&runtime.missions.book.missions[0]).unwrap();
     assert_eq!(record.get("destination"), None);
     // One that records a destination is drawn with it, whatever the default.
-    runtime.missions.book.missions[0].destination = Some("release/1.2".into());
+    runtime.missions.book.missions[0].blueprint.destination = Some("release/1.2".into());
     runtime.missions.book_edit += 1;
     assert_eq!(
         drawn(&mut runtime),
@@ -17378,7 +17421,7 @@ fn an_outside_nodes_view_says_where_its_work_goes() {
     .unwrap();
     command(&mut runtime, "sender", outside_plan()).unwrap();
     command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
-    runtime.missions.book.missions[0].destination = Some("release/target".into());
+    runtime.missions.book.missions[0].blueprint.destination = Some("release/target".into());
     runtime.missions.book_edit += 1;
     let published = |runtime: &mut Runtime| {
         runtime.refresh_missions();
@@ -18012,7 +18055,12 @@ fn a_released_builds_missions_read_as_that_build_published_them() {
                 .get(&mission.id)
                 .cloned()
                 .unwrap_or(Value::Null);
-            assert_eq!(json!(mission.destination), stored, "{tag} {}", mission.id);
+            assert_eq!(
+                json!(mission.blueprint.destination),
+                stored,
+                "{tag} {}",
+                mission.id
+            );
             let record = serde_json::to_value(mission).unwrap();
             assert_eq!(
                 record.get("destination").cloned().unwrap_or(Value::Null),
@@ -18422,7 +18470,13 @@ fn a_plan_gives_the_operator_a_merge_only_where_the_scope_would_not() {
         "with scope pr it is the operator's already"
     );
     let why = |runtime: &Runtime| {
-        runtime.missions.book.get("mission-1").unwrap().nodes[0]
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .blueprint
+            .nodes[0]
             .operator_merge
             .clone()
     };
@@ -18489,7 +18543,7 @@ fn an_operator_merge_report_names_all_open_held_pull_requests() {
             });
         }
         let projected =
-            crate::runtime::mission_landing::node_merge(mission, &mission.nodes[0], true).unwrap();
+            crate::runtime::mission_landing::node_merge(mission, mission.node_at(0), true).unwrap();
         assert_eq!(
             projected.prs,
             if merged || closed {
@@ -19149,7 +19203,13 @@ fn one_cause_is_one_cell_and_no_send_however_often_it_is_evaluated() {
     runtime.note_mission_pulls(node, &checked(7, "a1", PullRequestChecks::Pending, &[]));
     let failed = checked(7, "a1", PullRequestChecks::Failed, &["verify"]);
     for round in 0..20 {
-        runtime.missions.book.get_mut("mission-1").unwrap().title = format!("Fix the bug {round}");
+        runtime
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .blueprint
+            .title = format!("Fix the bug {round}");
         runtime.note_mission_pulls(node, &failed);
     }
     let mission = runtime.missions.book.get("mission-1").unwrap();

@@ -9,7 +9,7 @@ use crate::waits::WaitTarget;
 /// A workflow's blueprint: the mission-wide choices a plan makes and its
 /// nodes in plan order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Blueprint {
+pub struct Blueprint {
     pub title: String,
     pub scope: MissionScope,
     /// The branch the results go to; none for the project's default.
@@ -39,7 +39,7 @@ impl Blueprint {
 
 /// One node as the plan defines it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct NodePlan {
+pub struct NodePlan {
     pub key: String,
     pub title: String,
     pub kind: NodeKind,
@@ -55,8 +55,12 @@ pub(crate) struct NodePlan {
     /// Where the operator looks, and when; its look is trimmed.
     pub gate: Option<GateInput>,
     pub steps: Vec<String>,
-    /// What a waiting node waits on and until when.
-    pub wait: Option<WaitPlan>,
+    /// What a waiting node waits on; none on any other node.
+    pub wait_target: Option<WaitTarget>,
+    /// When a waiting node's wait passes its deadline: from its plan's
+    /// `for`, seven days when it names none, and for a node from before
+    /// deadlines, seven days from the first read of a build that has them.
+    pub wait_until_unix_ms: Option<u64>,
     pub issues: Vec<u32>,
     pub paths: Vec<String>,
     /// What the last replan changed here and why.
@@ -64,12 +68,4 @@ pub(crate) struct NodePlan {
     /// Why the operator merges this node's pull request, when the plan says
     /// so against a scope that has the Conductor merge.
     pub operator_merge: Option<String>,
-}
-
-/// A waiting node's wait: its target, and the deadline its plan set, none
-/// for a node from before deadlines until a read gives it one.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct WaitPlan {
-    pub target: WaitTarget,
-    pub until_unix_ms: Option<u64>,
 }

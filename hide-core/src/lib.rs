@@ -72,6 +72,7 @@ mod memory_pressure;
 pub mod mission_criteria;
 pub mod mission_events;
 mod mission_health;
+mod mission_record;
 mod mission_store;
 pub mod missions;
 mod model;
