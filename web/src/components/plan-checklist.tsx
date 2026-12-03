@@ -120,7 +120,7 @@ function StepTail({ step, now }: { step: PlanStep; now: boolean }) {
   const { t } = useInterfaceTranslation();
   const word = stepDelegationWord(step);
   if (word) return <DelegationWord word={word} />;
-  if (now) return <span className="shrink-0 text-micro font-semibold text-mission-working">{t("plan.current")}</span>;
+  if (now) return <span className="shrink-0 text-micro font-semibold text-status-working">{t("plan.current")}</span>;
   const left = stepLeft(step);
   if (left?.kind === "evidence") {
     return <span className="shrink-0 font-mono text-micro text-mission-done" data-step-evidence={left.evidence.kind}>{evidenceWords(left.evidence)}</span>;

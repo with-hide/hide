@@ -95,7 +95,7 @@ function Row({ automation, connected }: { automation: PhoneAutomation; connected
 }
 
 /** The schedule line's colour by what it says: a run going, a stop a person must fix, or the plain schedule. */
-const LINE_TONE = { working: "text-agent-working", warning: "text-warning", quiet: "text-muted-foreground" } as const;
+const LINE_TONE = { working: "text-status-working", warning: "text-warning", quiet: "text-muted-foreground" } as const;
 
 /**
  * The schedule as it reads and what comes next, the whole line in the state's colour (B3, B25, Doop 15): `· 도는 중` while a run

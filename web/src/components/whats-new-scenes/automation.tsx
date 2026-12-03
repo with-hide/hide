@@ -111,8 +111,8 @@ export function AutomationScene({ at }: SceneProps) {
                   <span className="min-w-0 truncate text-body font-semibold">{name}</span>
                   {done && !looked ? <span className="wns-pop size-(--size-tab-status-dot) shrink-0 rounded-full bg-primary" /> : null}
                   {running ? (
-                    <Badge variant="outline" className="wns-pop text-agent-working">
-                      <span className="size-(--size-tab-status-dot) rounded-full bg-agent-working" />
+                    <Badge variant="outline" className="wns-pop text-status-working">
+                      <span className="size-(--size-tab-status-dot) rounded-full bg-status-working" />
                       {t("automation.next.running")}
                     </Badge>
                   ) : null}

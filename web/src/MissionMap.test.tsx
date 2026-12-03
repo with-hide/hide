@@ -696,9 +696,9 @@ it("ends every general node in its preset's icon and name until it is done, then
     expect(card(map, "checked").getAttribute("aria-label")).toContain("Check after step 3");
     await act(async () => card(map, "checked").focus());
     expect(document.querySelector<HTMLElement>('[data-node-hover="checked"] [data-step-pin]')?.dataset.stepPin).toBe("passed");
-    // The icon's colour follows where the node stands, the verdict's words theirs: grey planned, blue worked, green done, red failed.
-    const icon = (key: string) => card(map, key).querySelector("[data-line-icon]")?.getAttribute("class")?.match(/text-(?:mission-\w+|muted-foreground)/)?.[0];
-    expect(["later", "look", "cause", "fail"].map(icon)).toEqual(["text-muted-foreground", "text-mission-working", "text-mission-done", "text-mission-failed"]);
+    // The icon's colour follows where the node stands, the verdict's words theirs: muted grey planned, the working grey worked, green done, red failed.
+    const icon = (key: string) => card(map, key).querySelector("[data-line-icon]")?.getAttribute("class")?.match(/text-(?:mission-\w+|status-working|muted-foreground)/)?.[0];
+    expect(["later", "look", "cause", "fail"].map(icon)).toEqual(["text-muted-foreground", "text-status-working", "text-mission-done", "text-mission-failed"]);
     expect(["pass", "fail"].map((key) => card(map, key).querySelector("[data-node-line='result'] .font-semibold")?.getAttribute("class")?.match(/text-mission-(?:done|failed)/)?.[0])).toEqual(["text-mission-done", "text-mission-failed"]);
     // A result is followed by `›`, a name is not.
     expect(["cause", "look"].map((key) => card(map, key).querySelectorAll("[data-node-line='result'] svg").length)).toEqual([2, 1]);
@@ -1426,7 +1426,7 @@ it("folds a finished mission's report into its first words without Markdown mark
   try {
     expect([card(cancelled, "a").dataset.nodeLook, card(cancelled, "b").dataset.nodeLook]).toEqual(["done", "cancelled"]);
     expect(card(cancelled, "b").className).toContain("border-dashed");
-    expect(cancelled.container.querySelector(".text-mission-working")).toBeNull();
+    expect(cancelled.container.querySelector(".text-mission-working, .text-status-working")).toBeNull();
     expect(cancelled.q("[data-mission-turn]")).toBeNull();
   } finally { await cancelled.unmount(); }
 });

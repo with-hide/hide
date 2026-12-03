@@ -24,7 +24,7 @@ const TONE_CLASS: Record<RecordTone, string> = {
   ok: "text-success",
   failed: "text-destructive",
   skipped: "text-muted-foreground",
-  running: "text-agent-working",
+  running: "text-status-working",
   stopped: "text-muted-foreground",
 };
 

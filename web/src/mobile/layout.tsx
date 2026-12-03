@@ -110,8 +110,8 @@ export function ActivityLine({ word, since, clock = false, time }: { word: strin
   return (
     <p className="flex items-center gap-xs pt-xs text-body" data-phone-activity={word}>
       <WorkingOwl />
-      {clock ? <TerminalIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-agent-working opacity-(--opacity-secondary)" /> : null}
-      <span className="text-agent-working opacity-(--opacity-secondary)">{word}</span>
+      {clock ? <TerminalIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-status-working opacity-(--opacity-secondary)" /> : null}
+      <span className="text-status-working opacity-(--opacity-secondary)">{word}</span>
       <span aria-hidden="true" className="text-muted-foreground">·</span>
       {/* `time` is the time a drawing plays (a What's new scene), in place of the clock. */}
       {time !== undefined ? <span className="text-muted-foreground tabular-nums">{time}</span> : clock ? <RunningClock since={since} /> : <Elapsed since={since} className="font-mono text-muted-foreground" />}

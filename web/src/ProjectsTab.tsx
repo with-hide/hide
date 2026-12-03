@@ -116,7 +116,7 @@ export function OverviewProjects({ projects, deviceId, actions }: { projects: re
 /** A size inside a summary sentence: mono for the number, the words in the body font. */
 const NUMBER = <span className="font-mono" />;
 
-const NOW_TONE: Record<NowPart["key"], string> = { needs: "bg-warning", working: "bg-agent-working", waiting: "bg-muted-foreground", done: "bg-success" };
+const NOW_TONE: Record<NowPart["key"], string> = { needs: "bg-warning", working: "bg-status-working", waiting: "bg-muted-foreground", done: "bg-success" };
 
 /**
  * The non-zero of `내 차례 N · 작업 중 N · 대기 N · 읽을 것 N`, `쉬는 중 N`

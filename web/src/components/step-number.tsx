@@ -12,7 +12,7 @@ import type { PlanStepStatus } from "../snapshot";
 
 const SHAPE: Record<PlanStepStatus, string> = {
   done: "bg-mission-done text-status-foreground",
-  working: "border-2 border-mission-working text-mission-working",
+  working: "border-2 border-status-working text-status-working",
   planned: "border border-dashed border-muted-foreground text-muted-foreground",
   dropped: "border border-muted-foreground text-muted-foreground opacity-(--opacity-dimmed)",
 };

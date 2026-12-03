@@ -101,7 +101,7 @@ export function useNodeSpans(mission: Mission, node: MissionNode, end: number): 
   return parts.join(" · ");
 }
 
-const CHECKER_TONE = { pass: "text-muted-foreground", fail: "text-mission-failed", running: "text-mission-working", waiting: "text-muted-foreground" } as const;
+const CHECKER_TONE = { pass: "text-muted-foreground", fail: "text-mission-failed", running: "text-status-working", waiting: "text-muted-foreground" } as const;
 
 /** One checker: its agent's face, the model and effort it runs, and where its check is. */
 export function CheckerRow({ mission, kind, checker }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker }) {

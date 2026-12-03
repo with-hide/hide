@@ -11,7 +11,7 @@
 .og-state-counts { gap: var(--spacing-sm); color: var(--muted-foreground); font-size: var(--text-caption); }
 .og-state-counts b { font-weight: 500; font-variant-numeric: tabular-nums; }
 .og-state-counts [data-state="turn"] { color: var(--warning); }
-.og-state-counts [data-state="going"] { color: var(--agent-working); }
+.og-state-counts [data-state="going"] { color: var(--status-working); }
 .og-state-counts [data-state="done"] { color: var(--success); }
 .og-notice { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-sm); padding: var(--spacing-sm) var(--spacing-lg); font-size: var(--text-body); color: var(--muted-foreground); }
 .og-stage { display: flex; position: relative; height: min(70vh, var(--size-overview-sheet-h)); min-height: var(--size-panel-min); overflow: hidden; border-top: var(--size-hairline) solid var(--border); }
