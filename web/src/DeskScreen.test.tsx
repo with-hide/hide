@@ -465,6 +465,40 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the first thread's refusal is not said in it").toBeNull();
   });
 
+  // Review round 2 (C8): the same thread asked again and confirmed again, three times over; the earlier presses' late
+  // answers, a refusal and a success, leave the last press's question busy, and only its own answer closes it.
+  it("answers only the press a delete question waits on when the same thread is asked again", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([]));
+    const waiting: ((answer: unknown) => void)[] = [];
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("delete" in (call as DeskThreadCall) ? new Promise((done) => { waiting.push(done); }) : answer(call));
+    const confirmAgain = async () => {
+      if (document.body.querySelector("[data-desk-thread-delete='1']")) {
+        await act(async () => { document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1'] button:not([data-desk-thread-delete-confirm])")!.click(); });
+        await settle();
+      }
+      await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      await settle();
+      await press("[data-menu-item='delete']");
+      await press("[data-desk-thread-delete-confirm]");
+    };
+    const confirm = () => document.body.querySelector<HTMLButtonElement>("[data-desk-thread-delete-confirm]");
+    for (let press = 0; press < 3; press += 1) await confirmAgain();
+    expect(waiting).toHaveLength(3);
+    expect(confirm()?.disabled, "the last press waits").toBe(true);
+    await act(async () => waiting[0]!({ ok: false, code: "desk_thread_unsaved" }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the first press's refusal is not said").toBeNull();
+    expect(confirm()?.disabled, "still waiting").toBe(true);
+    await act(async () => waiting[1]!({ ok: true, value: { thread: 1 } }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete='1']"), "the second press's success does not close it").not.toBeNull();
+    await act(async () => waiting[2]!({ ok: true, value: { thread: 1 } }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete='1']"), "its own answer closes it").toBeNull();
+  });
+
   // Doop `가독성 (Slack처럼) 12-03` (ThreadMsg, FeedDivider `count`): the head names the bot, its agent and model once;
   // the first post stands whole with `답글 N` under it; every message stands at the left with its face, a writer's
   // messages under five minutes apart grouped, and a model change is a line between messages that ends a group.

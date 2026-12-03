@@ -426,18 +426,22 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       box.setDeskPostKept(botId, [...(box.deskPostKept[botId] ?? NO_KEPT), ...answer.value.kept]);
     });
   };
-  // `스레드 지우기…`: the row its one question asks about until the core answers it.
-  const [deleting, setDeleting] = useState<{ row: DeskThreadRow; busy: boolean; failed: boolean } | null>(null);
+  // `스레드 지우기…`: the row its one question asks about until the core answers it, and which press of 지우기 the
+  // question waits on (`ask`, none before one).
+  const [deleting, setDeleting] = useState<{ row: DeskThreadRow; busy: boolean; failed: boolean; ask: number } | null>(null);
+  const deleteAsks = useRef(0);
   const confirmDelete = () => {
     if (!deleting || deleting.busy) return;
     const { row } = deleting;
-    setDeleting({ row, busy: true, failed: false });
+    const ask = ++deleteAsks.current;
+    setDeleting({ row, busy: true, failed: false, ask });
     void callDeskThreads({ delete: { thread: row.number } }).then((answer) => {
-      // The answer says only this thread's question; one closed since, or another thread's asked now, stays as it is.
-      const mine = (now: { row: DeskThreadRow } | null) => now?.row.number === row.number;
+      // The answer says only the question this press was made in (review round 2, C8): one closed since, the same
+      // thread's asked again, or another thread's asked now, stays as it is.
+      const mine = (now: { ask: number } | null) => now?.ask === ask;
       if (!answer.ok) {
         useShellStore.getState().noteDiagnostic(`desk thread delete: ${answer.code}`);
-        return setDeleting((now) => (mine(now) ? { row, busy: false, failed: true } : now));
+        return setDeleting((now) => (mine(now) ? { row, busy: false, failed: true, ask } : now));
       }
       setDeleting((now) => (mine(now) ? null : now));
       // Its pane at the right closes here at once; another window's closes when its page reads the thread gone.
@@ -555,7 +559,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 bot={bot}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
                 onFilter={named ? (project: string) => actions.deskBotFilter(botId, { kind: "project", id: project }) : undefined}
-                onAction={(row, action) => rowAction(actions, row, action, cancel, (one) => setDeleting({ row: one, busy: false, failed: false }))}
+                onAction={(row, action) => rowAction(actions, row, action, cancel, (one) => setDeleting({ row: one, busy: false, failed: false, ask: 0 }))}
                 onCancel={cancel}
               />
               <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? false} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
