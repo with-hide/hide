@@ -269,7 +269,7 @@ type TrayBytes = Map<string, { bytes: Uint8Array; type: string }>;
 type KeptTray = { files: TrayFile[]; bytes: TrayBytes; device: string | null };
 
 /**
- * The trays of the boxes that outlive their panel, by key: Desk's own box (`DESK_TRAY`), each of Hide Bot's thread
+ * The trays of the boxes that outlive their panel, by key: each bot's new-post box (`deskPostTray`), each of Hide Bot's thread
  * boxes (PRD hide-bot-threads D-15, B16) and each session's box beside Desk (`sessionTrayKey`). A file attached in
  * one stays there while the operator looks at another tab, thread or session, or goes to a terminal, and comes back.
  * At most `TRAYS_KEPT`, the one left longest ago let go first with its files' thumbnails.
@@ -285,8 +285,10 @@ const subscribeKept = (watch: () => void) => {
 const keptChanged = () => keptWatchers.forEach((watch) => watch());
 const NO_FILES: TrayFile[] = [];
 
-/** Desk's own composer's tray. */
-export const DESK_TRAY = "desk";
+/** A bot room's new-post box's tray, one per bot (PRD Hide Bot 2 D-06), so a file attached in one room is never another's. */
+export function deskPostTray(bot: string): string {
+  return `desk:${bot}`;
+}
 
 /**
  * The tray key of a session's box beside Desk: its pane, which is unique across devices as the pane's words are

@@ -157,9 +157,9 @@ export type DeskDraft = { text: string; mentions: DeskMention[] };
 /** At most this many Hide Bot threads keep a box's words or files while the operator is elsewhere, as their trays (`deskComposer.ts`). */
 export const DESK_BOXES_KEPT = 16;
 
-/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first; the center box (`0`) always stays. */
+/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first. */
 function capDeskBoxes<T>(boxes: Record<number, T>): Record<number, T> {
-  const threads = Object.keys(boxes).map(Number).filter((box) => box !== 0).sort((a, b) => a - b);
+  const threads = Object.keys(boxes).map(Number).sort((a, b) => a - b);
   for (const box of threads.slice(0, Math.max(0, threads.length - DESK_BOXES_KEPT))) delete boxes[box];
   return boxes;
 }
@@ -389,9 +389,12 @@ type UiStore = {
   /** The post each thread's reply box quotes (`인용해 답글`, PRD Hide Bot 2 B14), by thread; kept for as many threads as the drafts. */
   deskQuotes: Readonly<Record<number, DeskQuote>>;
   setDeskQuote: (thread: number, quote: DeskQuote | null) => void;
-  /** Files a Hide Bot box got back, by box (`0` the center box, else its thread): a cancelled post's or a send refused after hided took them, which the box sends again as `kept` paths (B24). */
+  /** Files a thread's reply box got back, by thread: a send refused after hided took them, which the box sends again as `kept` paths (B24). */
   deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
-  setDeskKept: (box: number, files: readonly DeskAttachment[]) => void;
+  setDeskKept: (thread: number, files: readonly DeskAttachment[]) => void;
+  /** The same for each bot's new-post box, by bot (PRD Hide Bot 2 D-06): a cancelled post's files go back to its own room's box. */
+  deskPostKept: Readonly<Record<string, readonly DeskAttachment[]>>;
+  setDeskPostKept: (bot: string, files: readonly DeskAttachment[]) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
@@ -699,11 +702,18 @@ export const useUiStore = create<UiStore>((set, get) => ({
     return { deskThreadDrafts: capDeskBoxes(next), deskLastBox: { kind: "thread", thread } };
   }),
   deskKept: {},
-  setDeskKept: (box, files) => set((state) => {
+  setDeskKept: (thread, files) => set((state) => {
     const next = { ...state.deskKept };
-    if (files.length === 0) delete next[box];
-    else next[box] = files;
+    if (files.length === 0) delete next[thread];
+    else next[thread] = files;
     return { deskKept: capDeskBoxes(next) };
+  }),
+  deskPostKept: {},
+  setDeskPostKept: (bot, files) => set((state) => {
+    const next = { ...state.deskPostKept };
+    if (files.length === 0) delete next[bot];
+    else next[bot] = files;
+    return { deskPostKept: next };
   }),
   sessionDrafts: NO_SESSION_DRAFTS,
   setSessionDraft: (pane, device, text) => {

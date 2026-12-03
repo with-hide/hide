@@ -11,6 +11,7 @@ import type { DeskSessionRef } from "../../desk";
 import { DESK_ANSWER_MAX } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
+import type { AskWay } from "../../deskThreadCall";
 import type { DeskItem } from "../../snapshot";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -41,7 +42,8 @@ export function BotAskFold({ answered, question, size, ...data }: { answered: bo
 export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
   item: DeskBotAsk;
   /** Sends `text` as the thread's reply; false when the core refused it, so the card can be answered again. */
-  onAnswer: (text: string) => Promise<boolean>;
+  /** `way`: a choice pressed, or the operator's own words, even when they spell a choice (B52). */
+  onAnswer: (text: string, way: AskWay) => Promise<boolean>;
   /** Opens the session the question is about beside the thread. */
   onSession: (paneId: string) => void;
   /** Opens with `직접 답하기`'s field already holding these words, for the gallery. */
@@ -57,11 +59,11 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
     return <BotAskFold answered={answer !== null} question={item.question} size="compact" data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
-  const answer = (text: string) => {
+  const answer = (text: string, way: AskWay) => {
     const words = text.trim();
     if (sending || !words) return;
     setSending(true);
-    void onAnswer(words).then((taken) => {
+    void onAnswer(words, way).then((taken) => {
       if (!taken) setSending(false);
     });
   };
@@ -76,7 +78,7 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
       {item.choices.length > 0 ? (
         <div className="flex flex-wrap items-center justify-end gap-xs pt-xxs">
           {item.choices.map((choice, at) => (
-            <Button key={at} variant="secondary" size="sm" className="max-w-full" disabled={sending} data-desk-ask-choice={at} onClick={() => answer(choice)}>
+            <Button key={at} variant="secondary" size="sm" className="max-w-full" disabled={sending} data-desk-ask-choice={at} onClick={() => answer(choice, "choice")}>
               <span className="min-w-0 truncate">{choice}</span>
             </Button>
           ))}
@@ -95,11 +97,11 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
             onChange={(event) => setOwn(event.target.value)}
             onKeyDown={(event) => {
               if (composingKey(event)) return;
-              if (event.key === "Enter") { event.preventDefault(); answer(own); }
+              if (event.key === "Enter") { event.preventDefault(); answer(own, "direct"); }
               else if (event.key === "Escape" && item.choices.length > 0) { event.preventDefault(); event.stopPropagation(); setOwn(null); }
             }}
           />
-          <Button variant="secondary" size="sm" disabled={sending || !own.trim()} data-desk-ask-send="true" onClick={() => answer(own)}>
+          <Button variant="secondary" size="sm" disabled={sending || !own.trim()} data-desk-ask-send="true" onClick={() => answer(own, "direct")}>
             {t("desk.botAsk.send")}<CornerDownLeftIcon aria-hidden="true" />
           </Button>
         </div>

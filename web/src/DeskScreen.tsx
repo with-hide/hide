@@ -22,7 +22,7 @@ import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, liveP
 import { DEFAULT_BOT, deskOpener, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
 import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
-import { callDeskThreads, keptOnRefusal } from "./deskThreadCall";
+import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
 import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
@@ -47,7 +47,8 @@ import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
 import { leaveDesk } from "./keyboard";
-import { DESK_TRAY, chipTitle, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
+import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
+import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
@@ -230,13 +231,19 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
   const { t, i18n } = useInterfaceTranslation();
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  // The files Hide holds for this box until it sends them (B24): a cancelled post's, or a refused send's it already took.
-  const box = thread ?? 0;
-  const kept = useUiStore((s) => s.deskKept[box] ?? NO_KEPT);
-  const keptNow = () => useUiStore.getState().deskKept[box] ?? NO_KEPT;
-  const setKept = (files: readonly DeskAttachment[]) => useUiStore.getState().setDeskKept(box, files);
-  const send = (words: DeskDraft = draft) => {
-    if (sending) return;
+  // The files Hide holds for this box until it sends them (B24): a cancelled post's, or a refused send's it already
+  // took; a new post's are its own bot's box's (D-06).
+  const postBot = bot ?? DEFAULT_BOT;
+  const kept = useUiStore((s) => (thread === null ? s.deskPostKept[postBot] : s.deskKept[thread]) ?? NO_KEPT);
+  const keptNow = () => {
+    const state = useUiStore.getState();
+    return (thread === null ? state.deskPostKept[postBot] : state.deskKept[thread]) ?? NO_KEPT;
+  };
+  const setKept = (files: readonly DeskAttachment[]) => (thread === null ? useUiStore.getState().setDeskPostKept(postBot, files) : useUiStore.getState().setDeskKept(thread, files));
+  // A new post's key (B52): the same post sent again, after a lost answer or a staging hided emptied, makes one thread.
+  const [postKey] = useState(resendKey);
+  const send = (words: DeskDraft = draft, restaged = false) => {
+    if (sending && !restaged) return;
     const out = outgoing(words);
     const files = tray.outgoing();
     if (!files || (!out.text && files.length === 0 && kept.length === 0)) return;
@@ -253,8 +260,12 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
     const quote = thread === null ? undefined : useUiStore.getState().deskQuotes[thread];
     const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
     const call = { text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(sentKept.length ? { kept: sentKept } : {}) };
-    void callDeskThreads({ send: thread === null ? (bot === null ? call : { ...call, bot }) : { ...call, thread } }).then((answer) => {
+    // A core before many bots takes neither `bot` nor `intent`.
+    const intent = thread === null && bot !== null ? postKey.of(JSON.stringify({ bot, text, mentions: call.mentions, files: files.map((file) => file.id), kept: sentKept })) : null;
+    void callDeskThreads({ send: thread === null ? (bot === null ? call : { ...call, bot, intent: intent! }) : { ...call, thread } }).then((answer) => {
       setSending(false);
+      // Hided let its staging go (a restart): the same files are staged again and go with the same key, once.
+      if (!answer.ok && answer.code === STAGE_LOST && files.length > 0 && !restaged) return send(words, true);
       if (!answer.ok) {
         // Files hided took before the refusal stay with the box as kept ones, no longer as uploads to send again.
         const back = keptOnRefusal(answer);
@@ -264,6 +275,7 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
         }
         return setNotice(sendRefusal(answer.code, agent, t));
       }
+      postKey.taken();
       // Words typed while the post was on its way stay in the box.
       if (outgoing(currentDraft(thread, bot)).text === out.text) setDraft({ text: "", mentions: [] });
       if (quote && thread !== null && useUiStore.getState().deskQuotes[thread] === quote) useUiStore.getState().setDeskQuote(thread, null);
@@ -288,10 +300,13 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
    * so the box's words and files stay. It names the card, so a card a newer question replaced, or one answered from
    * another screen, answers nothing; a refusal is said under the box and the card can be answered again.
    */
-  const answer = (card: number, text: string): Promise<boolean> => {
+  const answer = (card: number, text: string, way: AskWay): Promise<boolean> => {
     if (thread === null) return Promise.resolve(false);
     setNotice(null);
-    return callDeskThreads({ send: { thread, text, mentions: [], ask: card } }).then((answered) => {
+    // How it was answered (B52): a choice pressed, or the operator's own words even when they spell a choice; a core
+    // before many bots reads it from the words.
+    const named = useShellStore.getState().desk?.bots !== undefined;
+    return callDeskThreads({ send: { thread, text, mentions: [], ask: card, ...(named ? { way } : {}) } }).then((answered) => {
       if (!answered.ok) setNotice(sendRefusal(answered.code, agent, t));
       return answered.ok;
     });
@@ -326,7 +341,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState(draft.text.length);
   const box = useRef<MentionInputHandle>(null);
-  const tray = useComposerTray(DESK_TRAY);
+  const tray = useComposerTray(deskPostTray(botId));
   const byId = useMemo(() => Object.fromEntries(jobs.map((job) => [job.id, job])), [jobs]);
   // Older threads of this room's bot this window loaded with `이전 스레드 더 보기` (B46); another window's list is its own.
   const [older, setOlder] = useState<{ bot: string; rows: DeskThreadRow[]; more: boolean } | null>(null);
@@ -383,7 +398,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const heldLine = unpicked ? t("desk.composer.pickAgent") : null;
 
   const empty = listed.every((row) => rowBot(row) !== botId) && !more;
-  const stick = useConversationFoot(scroller, "desk:threads", empty || desk === null);
+  const stick = useConversationFoot(scroller, `desk:threads:${botId}`, empty || desk === null);
   useFollowMoved();
   useAnswerEndsWithItsPane();
 
@@ -403,7 +418,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       const now = currentDraft(null, botId);
       setDraft(now.text.trim() === "" ? { text: answer.value.text, mentions: answer.value.mentions } : { text: `${now.text}\n${answer.value.text}`, mentions: [...now.mentions, ...answer.value.mentions] });
       const box = useUiStore.getState();
-      box.setDeskKept(0, [...(box.deskKept[0] ?? NO_KEPT), ...answer.value.kept]);
+      box.setDeskPostKept(botId, [...(box.deskPostKept[botId] ?? NO_KEPT), ...answer.value.kept]);
     });
   };
   const loadOlder = () => {

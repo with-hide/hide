@@ -8,6 +8,7 @@ import { splitQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
+import type { AskWay } from "../../deskThreadCall";
 import type { DeskAttachment, DeskSessionChip } from "../../snapshot";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
@@ -477,7 +478,7 @@ export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   onApproval: (id: number, option: string | null, text?: string) => void;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
-  onAsk: (card: number, text: string) => Promise<boolean>;
+  onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
   onNoticeAction: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
   onCopy: CopyText;
@@ -711,7 +712,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "answered":
         return <DeskAnswered item={item} onOpen={actions.onHanded} />;
       case "ask":
-        return <DeskBotAskCard item={item} onAnswer={(text) => actions.onAsk(item.id, text)} onSession={actions.onHanded} />;
+        return <DeskBotAskCard item={item} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} />;
       case "reply":

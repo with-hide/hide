@@ -7,9 +7,12 @@
 import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
-/** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back. */
+/** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
+export type AskWay = "choice" | "direct";
+
+/** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back; `intent` keys a new post, so one sent again makes one thread (B52). */
 export type DeskThreadCall =
-  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay } }
   | { read: { thread: number; before?: number } | { pane: string; before?: number } }
   | { list: { before: number; bot?: string } }
   | { cancel: { thread: number } }
