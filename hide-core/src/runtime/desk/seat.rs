@@ -360,10 +360,11 @@ pub(super) struct Send {
 /// What a turn takes from its thread's bot.
 #[derive(Clone, Default)]
 pub(super) struct SeatBot {
-    /// The folder a made bot's sessions open in, made here if it is not
-    /// there yet; none for the default bot, whose sessions open in Desk's
-    /// own working folder.
-    pub work: Option<PathBuf>,
+    /// The made bot whose own folder its sessions open in, made here if it
+    /// is not there yet and refused when it is not the bot's own
+    /// (`desk::bots::bot_folder`); none for the default bot, whose sessions
+    /// open in Desk's own working folder.
+    pub made: Option<String>,
     /// What the bot adds to a new session's first message.
     pub brief: hide_desk::BotBrief,
     /// Where the bot's Memory is read for a new session, while it is on.
@@ -763,17 +764,17 @@ impl SeatWorker {
         if let Err(error) = self.platform.bind(&credential, host.pid(), host.started()) {
             return Err(close(&self.platform, host, OpenError::Failed(error)));
         }
-        let work = match &send.bot.work {
-            Some(work) => {
-                if let Err(error) = crate::desk::bots::make_folder(work) {
+        let work = match &send.bot.made {
+            Some(bot) => match crate::desk::bots::bot_folder(&places.desk, bot, true) {
+                Ok(Some(work)) => work,
+                refused => {
                     return Err(close(
                         &self.platform,
                         host,
-                        OpenError::Failed(format!("the bot's folder: {error}")),
+                        OpenError::Failed(format!("the bot's folder: {refused:?}")),
                     ));
                 }
-                work.clone()
-            }
+            },
             None => adapter::work_dir(&places.desk),
         };
         let opened = match session::open(host.connection(), &work, send.resume.as_deref()) {

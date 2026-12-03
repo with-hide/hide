@@ -311,9 +311,13 @@ struct Keyed<T> {
 /// after it is on disk. Each write carries one step that runs everything
 /// added before that write was handed, so a newer write's step covers every
 /// older one's, and a step [`AFTER_MAX`] lets go loses no work. What waits
-/// is what its owner accepted, and runs once.
+/// is what its owner accepted, and runs once; at most [`AFTER_WORK_MAX`]
+/// waits, and work past it, while writes keep failing, is not taken.
 #[derive(Clone, Default)]
 pub(crate) struct AfterWrites(Arc<Mutex<Added>>);
+
+/// The most work that waits for one path's next write (`AfterWrites`).
+const AFTER_WORK_MAX: usize = 256;
 
 #[derive(Default)]
 struct Added {
@@ -322,9 +326,18 @@ struct Added {
 }
 
 impl AfterWrites {
-    /// `after` waits for the next write handed.
-    pub(crate) fn add(&self, after: After) {
+    /// `after` waits for the next write handed; past [`AFTER_WORK_MAX`]
+    /// waiting it is not taken, which `subject`'s diagnostic says.
+    pub(crate) fn add(&self, after: After, subject: &str) {
         let mut added = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if added.work.len() >= AFTER_WORK_MAX {
+            drop(added);
+            crate::diagnostic!(serde_json::json!({
+                "component": "latest_file", "kind": format!("{subject}.after_refused"),
+                "waiting": AFTER_WORK_MAX,
+            }));
+            return;
+        }
         let next = added.handed + 1;
         added.work.push((next, after));
     }
@@ -829,9 +842,12 @@ mod tests {
         let added = AFTER_MAX * 2 + 3;
         for _ in 0..added {
             let ran = Arc::clone(&ran);
-            writes.add(Box::new(move || {
-                ran.fetch_add(1, Ordering::Relaxed);
-            }));
+            writes.add(
+                Box::new(move || {
+                    ran.fetch_add(1, Ordering::Relaxed);
+                }),
+                "test",
+            );
             keyed.enqueue(
                 Waiting {
                     path: PathBuf::from("index.json"),
@@ -852,6 +868,37 @@ mod tests {
             after();
         }
         assert_eq!(ran.load(Ordering::Relaxed), added, "none runs twice");
+    }
+
+    /// Work waiting for a write that keeps failing is held within its cap:
+    /// what was taken runs once when a write lands, and work past the cap
+    /// is not taken.
+    #[test]
+    fn work_waiting_for_writes_that_fail_is_held_within_its_cap() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ran = Arc::new(AtomicUsize::new(0));
+        let writes = AfterWrites::default();
+        let mut failed = Vec::new();
+        for _ in 0..AFTER_WORK_MAX + 40 {
+            let ran = Arc::clone(&ran);
+            writes.add(
+                Box::new(move || {
+                    ran.fetch_add(1, Ordering::Relaxed);
+                }),
+                "test",
+            );
+            // Each write fails, and its step is dropped with it.
+            failed.push(writes.hand());
+        }
+        drop(failed);
+        for after in writes.hand() {
+            after();
+        }
+        assert_eq!(ran.load(Ordering::Relaxed), AFTER_WORK_MAX);
+        for after in writes.hand() {
+            after();
+        }
+        assert_eq!(ran.load(Ordering::Relaxed), AFTER_WORK_MAX, "none twice");
     }
 
     /// Work waiting on a path that a stopped line keeps waiting is held

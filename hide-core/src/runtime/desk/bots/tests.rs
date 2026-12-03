@@ -41,6 +41,55 @@ fn desk_folder(root: &Path) -> PathBuf {
     hide_kit::layout::desk_dir(&state(root))
 }
 
+/// How long a test waits for a write it handed.
+const DISK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A default bot's own agent with no model or effort.
+fn agent_only(agent: Option<AdapterId>) -> DeskSelection {
+    DeskSelection {
+        agent,
+        model: None,
+        effort: None,
+    }
+}
+
+/// Waits until `desk.json`'s copy of the default bot's agent is `agent`,
+/// written and kept as written.
+fn copied(runtime: &Arc<Mutex<Runtime>>, agent: Option<AdapterId>) {
+    wait_for("the default agent's copy", || {
+        let guard = runtime.lock().unwrap();
+        guard.desk.stored.settings.default_agent == agent
+            && guard.desk.bots.list.copy
+                == Some(crate::desk::bots::DefaultCopy {
+                    copied: agent,
+                    copying: None,
+                })
+    });
+}
+
+/// The runtime stopped and started again on the same state folder, with
+/// its writes on disk first, and where its orders go now.
+fn restart(
+    root: &Path,
+    runtime: Arc<Mutex<Runtime>>,
+) -> (
+    Arc<Mutex<Runtime>>,
+    std::sync::mpsc::Receiver<super::super::worker::Order>,
+) {
+    {
+        let guard = runtime.lock().unwrap();
+        if let Some(written) = guard.desk.threads.bots_written() {
+            written.wait(DISK).unwrap();
+        }
+        if let Some(written) = guard.save_desk_written() {
+            written.wait(DISK).unwrap();
+        }
+    }
+    drop(runtime);
+    let (runtime, received) = started(root);
+    (shared(runtime), received)
+}
+
 /// A runtime the bot files worker reaches, as `install_desk` makes it.
 fn shared(runtime: Runtime) -> Arc<Mutex<Runtime>> {
     let runtime = Arc::new(Mutex::new(runtime));
@@ -209,8 +258,10 @@ fn a_post_goes_on_the_box_s_pick_and_the_box_returns_to_the_bot_s_own() {
 }
 
 /// B8, B30: the first start of many bots keeps the agent, model and effort
-/// an older Hide's box last picked as the default bot's own, together; a
-/// post's one-off pick after it never becomes them.
+/// an older Hide's box last picked as the default bot's own, together, and
+/// copies the agent to `desk.json` for an older Hide; a post's one-off pick
+/// after it never becomes them, and with no default agent at all the bot
+/// has none of its own.
 #[test]
 fn the_first_start_keeps_the_old_pick_as_the_default_bot_s_own_and_a_post_s_pick_is_once() {
     let root = tempfile::tempdir().unwrap();
@@ -221,94 +272,171 @@ fn the_first_start_keeps_the_old_pick_as_the_default_bot_s_own_and_a_post_s_pick
         json!({"agent": "codex", "model": "gpt-5", "effort": "high"})
     ));
     runtime.desk.stored.settings.default_agent = None;
-    runtime.save_desk();
+    runtime.save_desk_written().unwrap().wait(DISK).unwrap();
     drop(runtime);
     // What an older Hide left: no bots, a box pick and no default agent.
     std::fs::remove_file(hide_kit::layout::desk_bots_store(&state(root.path()))).unwrap();
 
-    let (mut runtime, received) = started(root.path());
+    let (runtime, received) = started(root.path());
+    let runtime = shared(runtime);
     let own = DeskSelection {
         agent: Some(AdapterId::CODEX),
         model: Some("gpt-5".into()),
         effort: Some("high".into()),
     };
-    assert_eq!(runtime.desk_bot_own("hide"), own);
+    assert_eq!(runtime.lock().unwrap().desk_bot_own("hide"), own);
+    copied(&runtime, Some(AdapterId::CODEX));
+    {
+        let mut guard = runtime.lock().unwrap();
+        assert!(event(
+            &mut guard,
+            "desk_select",
+            json!({"agent": "claude", "model": "opus", "effort": "low"})
+        ));
+        post(&mut guard, None, "once on claude").unwrap();
+        let send = sent(&received);
+        assert_eq!(
+            (send.adapter, send.model.as_deref()),
+            (AdapterId::CLAUDE, Some("opus"))
+        );
+        assert_eq!(guard.desk_selection("hide"), &own, "the box is back");
+    }
+    let (runtime, received) = restart(root.path(), runtime);
     assert_eq!(
-        runtime.desk.stored.settings.default_agent,
-        Some(AdapterId::CODEX),
-        "where an older Hide reads it too"
-    );
-    assert!(event(
-        &mut runtime,
-        "desk_select",
-        json!({"agent": "claude", "model": "opus", "effort": "low"})
-    ));
-    post(&mut runtime, None, "once on claude").unwrap();
-    let send = sent(&received);
-    assert_eq!(
-        (send.adapter, send.model.as_deref()),
-        (AdapterId::CLAUDE, Some("opus"))
-    );
-    assert_eq!(runtime.desk_selection("hide"), &own, "the box is back");
-    drop(runtime);
-    let (mut runtime, _received) = started(root.path());
-    assert_eq!(runtime.desk_bot_own("hide"), own, "and stays so");
-    // A stop after `bots.json` and before `desk.json` took the agent: the
-    // record holds all three.
-    runtime.desk.stored.settings.default_agent = None;
-    runtime.save_desk();
-    drop(runtime);
-    let (mut runtime, _received) = started(root.path());
-    assert_eq!(runtime.desk_bot_own("hide"), own);
-    assert_eq!(
-        runtime.desk.stored.settings.default_agent,
-        Some(AdapterId::CODEX)
+        runtime.lock().unwrap().desk_bot_own("hide"),
+        own,
+        "and stays so"
     );
 
-    // An older Hide changed the default agent: the record takes it, with no
-    // model or effort, which that Hide never knew.
-    runtime.desk.stored.settings.default_agent = Some(AdapterId::CLAUDE);
-    runtime.save_desk();
-    drop(runtime);
-    let (mut runtime, received) = started(root.path());
-    let claude = DeskSelection {
-        agent: Some(AdapterId::CLAUDE),
-        model: None,
-        effort: None,
+    // Settings' default agent moves the three together, and its copy.
+    {
+        let mut guard = runtime.lock().unwrap();
+        assert!(event(
+            &mut guard,
+            "desk_settings_set",
+            json!({"default_agent": "claude"})
+        ));
+        assert_eq!(
+            guard.desk_bot_own("hide"),
+            agent_only(Some(AdapterId::CLAUDE))
+        );
+    }
+    copied(&runtime, Some(AdapterId::CLAUDE));
+    // Cleared there, the bot has no agent of its own: a post's pick stays
+    // in the box and never becomes its own, across a start too.
+    {
+        let mut guard = runtime.lock().unwrap();
+        assert!(event(
+            &mut guard,
+            "desk_settings_set",
+            json!({"default_agent": null})
+        ));
+        assert!(event(
+            &mut guard,
+            "desk_select",
+            json!({"agent": "claude", "model": "opus"})
+        ));
+        post(&mut guard, None, "on claude").unwrap();
+        assert_eq!(sent(&received).adapter, AdapterId::CLAUDE);
+        assert_eq!(guard.desk_bot_own("hide"), DeskSelection::default());
+        assert_eq!(bots(&guard)[0]["agent"], Value::Null);
+    }
+    copied(&runtime, None);
+    let (runtime, _received) = restart(root.path(), runtime);
+    assert_eq!(
+        runtime.lock().unwrap().desk_bot_own("hide"),
+        DeskSelection::default()
+    );
+}
+
+/// B8, review round 3: what an older Hide did to `desk.json`'s default
+/// agent, changed or cleared, is the default bot's agent at the next start,
+/// with no model or effort; what this build was writing when a stop cut it
+/// short, at any of its writes, keeps the record and is written again.
+#[test]
+fn a_start_tells_a_cut_copy_from_an_older_hide_s_change() {
+    let root = tempfile::tempdir().unwrap();
+    let codex = Some(AdapterId::CODEX);
+    let claude = Some(AdapterId::CLAUDE);
+    let gemini = Some(AdapterId::ANTIGRAVITY);
+    let own = DeskSelection {
+        agent: codex,
+        model: Some("gpt-5".into()),
+        effort: Some("high".into()),
     };
-    assert_eq!(runtime.desk_bot_own("hide"), claude);
-    // Settings' default agent moves the three together.
-    assert!(event(
-        &mut runtime,
-        "desk_settings_set",
-        json!({"default_agent": "codex"})
-    ));
-    let codex = DeskSelection {
-        agent: Some(AdapterId::CODEX),
-        model: None,
-        effort: None,
-    };
-    assert_eq!(runtime.desk_bot_own("hide"), codex);
-    // With no default agent at all, a post's pick is still once: the bot
-    // keeps no agent of its own, and a start after it reads none.
-    assert!(event(
-        &mut runtime,
-        "desk_settings_set",
-        json!({"default_agent": null})
-    ));
-    assert!(event(
-        &mut runtime,
-        "desk_select",
-        json!({"agent": "claude", "model": "opus"})
-    ));
-    post(&mut runtime, None, "on claude").unwrap();
-    assert_eq!(sent(&received).adapter, AdapterId::CLAUDE);
-    assert_eq!(runtime.desk_bot_own("hide"), DeskSelection::default());
-    assert_eq!(bots(&runtime)[0]["agent"], Value::Null);
-    drop(runtime);
-    let (runtime, _received) = started(root.path());
-    assert_eq!(runtime.desk_bot_own("hide"), DeskSelection::default());
-    assert_eq!(runtime.desk.stored.settings.default_agent, None);
+    // Each case: what the record, the copy, `copied` and `copying` were
+    // when a stop came, and what the default bot's own is after a start.
+    let cases = [
+        // Only the record's write landed.
+        ("record only", codex, claude, claude, None, own.clone()),
+        // The copy landed but not that it was written.
+        (
+            "copy unconfirmed",
+            codex,
+            codex,
+            claude,
+            Some(codex),
+            own.clone(),
+        ),
+        // Two edits in a row: the first's copy landed, the second's record.
+        (
+            "two edits",
+            codex,
+            claude,
+            gemini,
+            Some(claude),
+            own.clone(),
+        ),
+        // An older Hide changed it.
+        (
+            "older changed",
+            codex,
+            gemini,
+            codex,
+            None,
+            agent_only(gemini),
+        ),
+        // An older Hide cleared it.
+        (
+            "older cleared",
+            codex,
+            None,
+            codex,
+            None,
+            DeskSelection::default(),
+        ),
+    ];
+    for (case, record, copy, copied_as, copying, expected) in cases {
+        let root = root.path().join(case.replace(' ', "-"));
+        let (mut runtime, _received) = started(&root);
+        let hide = runtime.desk.bots.list.get_mut("hide").unwrap();
+        hide.agent = record;
+        hide.model.clone_from(&own.model);
+        hide.effort.clone_from(&own.effort);
+        runtime.desk.bots.list.copy = Some(crate::desk::bots::DefaultCopy {
+            copied: copied_as,
+            copying: copying.map(|agent| crate::desk::bots::Copying { agent }),
+        });
+        runtime.desk_bots_save().unwrap().wait(DISK).unwrap();
+        runtime.desk.stored.settings.default_agent = copy;
+        runtime.save_desk_written().unwrap().wait(DISK).unwrap();
+        drop(runtime);
+
+        let (runtime, _received) = started(&root);
+        let runtime = shared(runtime);
+        assert_eq!(
+            runtime.lock().unwrap().desk_bot_own("hide"),
+            expected,
+            "{case}"
+        );
+        copied(&runtime, expected.agent);
+        let (runtime, _received) = restart(&root, runtime);
+        assert_eq!(
+            runtime.lock().unwrap().desk_bot_own("hide"),
+            expected,
+            "{case} again"
+        );
+    }
 }
 
 /// B25, review round 2: a bot's folder that is a link to another folder,
@@ -330,6 +458,65 @@ fn a_bot_folder_that_is_a_link_keeps_its_memory_off() {
         }
         a_borrowed_folder_keeps_its_memory_off(root.path());
     }
+}
+
+/// B25, B28, review round 3: with the bots' folder a link to another folder
+/// that holds a folder of the bot's id, the bot's Memory stays off, its
+/// sessions get no working folder there, and its delete leaves that folder
+/// and everything in it.
+#[test]
+fn a_bot_never_makes_uses_or_removes_a_folder_a_link_lends_it() {
+    let root = tempfile::tempdir().unwrap();
+    let other = root.path().join("notes");
+    std::fs::create_dir_all(other.join("b1")).unwrap();
+    std::fs::write(other.join("b1").join("keep.md"), "mine").unwrap();
+    std::fs::create_dir_all(desk_folder(root.path())).unwrap();
+    hide_platform::fs::link::create_link(&other, &desk_folder(root.path()).join("bots")).unwrap();
+    a_borrowed_folder_keeps_its_memory_off(root.path());
+    assert!(matches!(
+        crate::desk::bots::bot_folder(&desk_folder(root.path()), "b1", true),
+        Err(crate::desk::bots::FolderRefused::NotOwn(_))
+    ));
+    let (runtime, _received) = started(root.path());
+    let runtime = shared(runtime);
+    delete(&mut runtime.lock().unwrap(), "b1").unwrap();
+    wait_for("the record to go", || {
+        runtime.lock().unwrap().desk.bots.list.get("b1").is_none()
+    });
+    assert_eq!(
+        std::fs::read_to_string(other.join("b1").join("keep.md")).unwrap(),
+        "mine"
+    );
+    assert!(
+        desk_folder(root.path()).join("bots").exists(),
+        "the link stays too"
+    );
+}
+
+/// A made bot's own folder is made owner-only, name by name, and read back
+/// as the machine spells it; without making, one not there is none.
+#[test]
+fn a_bot_s_own_folder_is_made_under_desk_s_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let desk = desk_folder(root.path());
+    std::fs::create_dir_all(&desk).unwrap();
+    assert_eq!(crate::desk::bots::bot_folder(&desk, "b1", false), Ok(None));
+    let made = crate::desk::bots::bot_folder(&desk, "b1", true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        made,
+        hide_platform::fs::identity::canonical(&desk)
+            .unwrap()
+            .join("bots")
+            .join("b1")
+    );
+    assert!(made.is_dir());
+    assert_eq!(
+        crate::desk::bots::bot_folder(&desk, "b1", false),
+        Ok(Some(made))
+    );
+    assert!(crate::desk::bots::bot_folder(&desk, "hide", true).is_err());
 }
 
 fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
@@ -363,6 +550,12 @@ fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
 /// leaves that Memory on.
 #[test]
 fn a_delete_leaves_a_memory_its_bot_s_folder_does_not_own() {
+    for tamper in ["root", "id"] {
+        a_tampered_memory_stays_on_after_its_bot_s_delete(tamper);
+    }
+}
+
+fn a_tampered_memory_stays_on_after_its_bot_s_delete(tamper: &str) {
     let root = tempfile::tempdir().unwrap();
     let (runtime, _received) = started(root.path());
     let runtime = shared(runtime);
@@ -374,21 +567,20 @@ fn a_delete_leaves_a_memory_its_bot_s_folder_does_not_own() {
     wait_for("its Memory to be on", || {
         memory_on(root.path()).is_some_and(|on| on.len() == 1)
     });
-    wait_for("the project kept on the bot", || {
+    wait_for("the Memory turn to end", || {
         let guard = runtime.lock().unwrap();
-        guard
-            .desk
-            .bots
-            .list
-            .get("b1")
-            .unwrap()
-            .memory_project
-            .is_some()
+        let kept = guard.desk.bots.list.get("b1").unwrap();
+        kept.memory_project.is_some() && guard.desk.bots.files.idle()
     });
     {
         let mut guard = runtime.lock().unwrap();
         let bot = guard.desk.bots.list.get_mut("b1").unwrap();
-        bot.memory_project.as_mut().unwrap().root = "/elsewhere/notes".into();
+        let kept = bot.memory_project.as_mut().unwrap();
+        if tamper == "root" {
+            kept.root = "/elsewhere/notes".into();
+        } else {
+            kept.id = "another-project".into();
+        }
         delete(&mut guard, "b1").unwrap();
     }
     wait_for("the record to go", || {
@@ -646,7 +838,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
         post(&mut guard, Some("b1"), "a note").unwrap();
         let send = sent(&received);
         assert_eq!(send.adapter, adapter);
-        assert_eq!(send.bot.work.as_deref(), Some(folder.as_path()));
+        assert_eq!(send.bot.made.as_deref(), Some("b1"));
         assert_eq!(send.bot.brief.name.as_deref(), Some("Writer"));
         assert_eq!(send.bot.brief.words, "Keep it short.");
         let read = send.bot.memory.clone().expect("its Memory is on");
@@ -675,7 +867,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     let mut guard = runtime.lock().unwrap();
     post(&mut guard, None, "Hide's").unwrap();
     let send = sent(&received);
-    assert_eq!(send.bot.work, None);
+    assert_eq!(send.bot.made, None);
     assert_eq!(send.bot.brief, hide_desk::BotBrief::default());
 }
 
