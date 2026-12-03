@@ -30,11 +30,15 @@ import org.json.JSONObject;
  *       file {@code hide-debug-taps} in the app's cache folder says how it went: {@code done} once the last one is
  *       pressed, {@code failed <selector>} when one is never found.</li>
  *   <li>{@code hide_debug_now}: a local date and time ({@code 2026-11-09T09:41:00}) the page's clock starts from.</li>
+ *   <li>{@code hide_debug_scan}: the code the QR scanner reads in place of Google's camera screen, which an emulator cannot
+ *       point at a code; it goes through the same {@link PairLink} answer.</li>
  * </ul>
  */
 final class DebugInputs {
 
     private static final int ATTEMPTS = 120;
+
+    private static volatile String scanned;
 
     private DebugInputs() {}
 
@@ -43,6 +47,7 @@ final class DebugInputs {
         WebView webView = bridge.getWebView();
         File marker = new File(activity.getCacheDir(), "hide-debug-taps");
         marker.delete();
+        scanned = intent.getStringExtra("hide_debug_scan");
         String now = intent.getStringExtra("hide_debug_now");
         if (now != null && !now.isEmpty()) startClock(webView, now);
         Handler main = new Handler(Looper.getMainLooper());
@@ -53,6 +58,11 @@ final class DebugInputs {
             for (String step : taps.split(";;")) if (!step.trim().isEmpty()) steps.add(step.trim());
             main.postDelayed(() -> tap(webView, main, marker, steps, 0), 3000);
         }
+    }
+
+    /** The code the scanner reads in place of the camera, null when the launch gave none. */
+    static String scanned() {
+        return scanned;
     }
 
     /** Starts the page's clock at the given time and lets it run on from there, before any page script. */

@@ -2392,9 +2392,14 @@ pub struct SidebarAgentSnapshot {
     /// while none waits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub letters_waiting: Option<u32>,
-    /// Why they wait, beside `letters_waiting`: `draft`, which Deliver now
-    /// lets through, or `unreadable`, a pane too narrow or covered for its
-    /// composer to be read, which widening it does.
+    /// How many of Hide's own notices wait there for the same reasons,
+    /// counted beside the letters on the same mark. Absent from the wire
+    /// while none waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices_waiting: Option<u32>,
+    /// Why they wait, beside `letters_waiting` and `notices_waiting`:
+    /// `draft`, which Deliver now lets through, or `unreadable`, a pane too
+    /// narrow or covered for its composer to be read, which widening it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub letters_reason: Option<crate::delivery::held::HeldFor>,
     /// On a lineage root: every raised descendant, lead first (PRD D-10, D-27).

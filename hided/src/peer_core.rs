@@ -171,6 +171,10 @@ pub trait Cores: Send + Sync + 'static {
     /// This machine's store of skills and MCP servers as the JSON that
     /// crosses, for machine `key` to take in, on the same terms.
     fn store(&self, key: &str) -> Result<Vec<u8>, String>;
+    /// This machine's usage days from the first day `ask` names, for
+    /// machine `key` to count beside its own: the core hands them only to a
+    /// machine that holds an active grant to open this one.
+    fn usage(&self, key: &str, ask: Value) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -207,6 +211,10 @@ impl Cores for CoreHandle {
 
     fn store(&self, key: &str) -> Result<Vec<u8>, String> {
         self.core_store(key, STORE_READ_WITHIN)
+    }
+
+    fn usage(&self, key: &str, ask: Value) -> Result<Value, String> {
+        self.core_usage(key, ask)
     }
 
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -1001,6 +1009,8 @@ impl PeerCore {
                         let (from, asked) = match (ask, from) {
                             // No agent asks it, and it takes no command.
                             (Ask::Settings, _) => return core.settings(&hex),
+                            // No agent asks it; its command names a day.
+                            (Ask::Usage, _) => return core.usage(&hex, command),
                             // Answered on a stream of its own, above.
                             (Ask::Store, _) => return Err("invalid_request".to_owned()),
                             // An agent's command names who asks it.
@@ -1445,6 +1455,11 @@ impl CoreLink for PeerCore {
         }
     }
 
+    fn usage(&self, key: &str, ask: Value, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Usage, ask, within)?.value()
+    }
+
     fn outbox_moved(&self) {
         self.moved.notify_one();
     }
@@ -1609,6 +1624,13 @@ mod tests {
         fn store(&self, key: &str) -> Result<Vec<u8>, String> {
             lock(&self.stores_asked).push(key.to_owned());
             lock(&self.stores).pop_front().unwrap_or(Err("held".into()))
+        }
+
+        fn usage(&self, key: &str, ask: Value) -> Result<Value, String> {
+            lock(&self.settings_asked).push(key.to_owned());
+            self.moved();
+            let _ = ask;
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
 
         fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {

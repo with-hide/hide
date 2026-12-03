@@ -1374,6 +1374,7 @@ fn a_run_carries_what_its_conversation_spent_as_the_ledger_read_it() {
             })
             .collect();
         crate::usage::consumption::Publication {
+            own: Default::default(),
             projects: crate::usage_ledger::project_cost::ProjectCosts {
                 built: Some(Arc::new(vec![
                     crate::usage_ledger::project_cost::ProjectCost {

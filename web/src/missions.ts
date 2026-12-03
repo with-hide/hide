@@ -842,11 +842,12 @@ const LETTER_CAUSES: ReadonlySet<EscalationCause> = new Set<EscalationCause>(["d
  * A node worker's escalation as the mission shows it, the one rule 내 차례
  * (`turnItems`) and the summary's 확인 필요 (`holdReason`) read: none for a
  * worker raised only because its own letter to the Conductor is held while
- * the mission shows the Conductor's held letters, since that line already
- * says the cause and what to do; any other cause stays.
+ * the mission shows the Conductor's held letters (a count of at least one),
+ * since that line already says the cause and what to do; a line of Hide's
+ * notices alone says nothing of the worker's letter, and any other cause stays.
  */
 export function shownEscalation(mission: { conductor_letters?: MissionHeldLetters | null }, escalation: WorkerEscalation | null): WorkerEscalation | null {
-  return escalation && mission.conductor_letters && LETTER_CAUSES.has(escalation.cause) ? null : escalation;
+  return escalation && (mission.conductor_letters?.count ?? 0) > 0 && LETTER_CAUSES.has(escalation.cause) ? null : escalation;
 }
 
 /** The safety net in one line, as a mission's row and a Needs You row say it: the held count with what is missing, a Conductor that has not settled them or no Conductor at all. */
@@ -901,9 +902,16 @@ export function missionNumber(id: string): string | null {
   return found ? `M${found[1]}` : null;
 }
 
-/** `Conductor에게 편지 N통 대기 · <what to do>`: the Conductor's held letters as 내 차례 and the Mission tool's row say them. */
+/** `Conductor에게 편지 N통 대기 · <what to do>`, `알림 M개` for Hide's notices alone and `편지 N통 · 알림 M개` for both: the Conductor's held letters and notices as 내 차례 and the Mission tool's row say them. */
 export function heldLettersText(letters: MissionHeldLetters, t: TFunction<"translation">): string {
-  return `${t("mission.letters.waiting", { count: letters.count })} · ${t(`mission.letters.reason.${letters.reason}`)}`;
+  const notices = letters.notices ?? 0;
+  const waiting = notices === 0 ? t("mission.letters.waiting", { count: letters.count }) : letters.count === 0 ? t("mission.letters.noticesWaiting", { count: notices }) : t("mission.letters.bothWaiting", { letters: letters.count, notices });
+  return `${waiting} · ${t(`mission.letters.reason.${letters.reason}`)}`;
+}
+
+/** The safety net card's second line: that the Conductor has not got Hide's notice and why, while the core says it is held on the operator (`notice_held`), else that it has not settled what is held. */
+export function safetyNetUnsettledText(net: MissionSafetyNet, t: TFunction<"translation">): string {
+  return net.notice_held ? t("mission.net.untold", { why: t(`mission.net.heldFor.${net.notice_held}`) }) : t("mission.net.unsettled");
 }
 
 /**

@@ -146,8 +146,8 @@ describe("every current agent", () => {
   });
 });
 
-describe("another device's Needs You (operator decision 2026-11-08)", () => {
-  it("lists each connected device's raised Needs You but the front one's, named for the chip, folded, and none of a device that is not connected", () => {
+describe("another device's Needs You (operator decision 2026-12-03)", () => {
+  it("lists only what the front device's tile counts: this computer's work on a connected paired machine, never an SSH device's, and nothing of another device while one is in front", () => {
     const scope = (listed: { pane_id: string; device_id: string; remote: boolean; index: number }[], shown: string[], more: string[] = []) => ({
       ...emptyScope(), listed, raised: [{ group: "needs_you", shown: shown.map((pane_id) => ({ pane_id, occurrence: 0 })), more: more.map((pane_id) => ({ pane_id, occurrence: 0 })) }],
     });
@@ -155,19 +155,21 @@ describe("another device's Needs You (operator decision 2026-11-08)", () => {
       navigator: { devices: [
         // The platform names this machine, so the name never follows the system the test runs on.
         { id: "local", kind: "local", label: "This Mac", host: { platform: "macos" }, agent_scope: scope([{ pane_id: "here", device_id: "local", remote: false, index: 0 }], ["here"]) },
-        { id: "mini", kind: "remote", label: "Mac mini", agent_scope: scope([{ pane_id: "m1", device_id: "mini", remote: true, index: 0 }, { pane_id: "m2", device_id: "mini", remote: true, index: 1 }], ["m1"], ["m2"]) },
-        { id: "old", kind: "remote", label: "Old", agent_scope: scope([{ pane_id: "o1", device_id: "old", remote: true, index: 0 }], ["o1"]) },
+        { id: "mini", kind: "remote", label: "Mac mini", peer_key: "mini-key", agent_scope: scope([{ pane_id: "m1", device_id: "mini", remote: true, index: 0 }, { pane_id: "m2", device_id: "mini", remote: true, index: 1 }], ["m1"], ["m2"]) },
+        { id: "win", kind: "remote", label: "win", agent_scope: scope([{ pane_id: "w1", device_id: "win", remote: true, index: 0 }], ["w1"]) },
+        { id: "old", kind: "remote", label: "Old", peer_key: "old-key", agent_scope: scope([{ pane_id: "o1", device_id: "old", remote: true, index: 0 }], ["o1"]) },
       ] },
       status: { remote: [
         { target_id: "mini", state: "connected", session: { agents: [{ pane_id: "m1", group: "needs_you" }, { pane_id: "m2", group: "needs_you" }] } },
+        { target_id: "win", state: "connected", session: { agents: [{ pane_id: "w1", group: "needs_you" }] } },
         { target_id: "old", state: "stale", session: { agents: [{ pane_id: "o1", group: "needs_you" }] } },
       ] },
     } as unknown as SnapshotRest;
     const here = [{ pane_id: "here", group: "needs_you" }] as never;
     const { shown, more } = elsewhereNeedsYou(rest, here, "local");
     expect([shown.map((row) => [row.agent.pane_id, row.chip, row.agent.lineage_collapsed]), more.map((row) => row.agent.pane_id)]).toEqual([[["m1", "Mac mini", true]], ["m2"]]);
-    // With the mini in front, this machine's row is the other device's.
-    expect(elsewhereNeedsYou(rest, here, "mini").shown.map((row) => [row.agent.pane_id, row.chip])).toEqual([["here", "This Mac"]]);
+    // With the SSH device in front, its list is its own: this machine's row is this machine's tile's number.
+    expect(elsewhereNeedsYou(rest, here, "win")).toEqual({ shown: [], more: [] });
   });
 });
 

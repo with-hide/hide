@@ -1182,6 +1182,7 @@ it("draws the cells its Conductor has not resolved as one safety net card in 내
     expect(net.getAttribute("data-mission-safety-net")).toBe("present");
     expect(net.querySelector("[data-mission-safety-net-head]")?.textContent).toBe("5 stuck items unchanged for 25m");
     expect(net.textContent).toContain("The Conductor has not settled them yet");
+    expect(net.querySelector("[data-mission-safety-net-untold]")).toBeNull();
     expect([...net.querySelectorAll("[data-mission-held-node]")].map((row) => [row.getAttribute("data-mission-held-node"), row.textContent])).toEqual(
       held.map((one, index) => [one.key, `${one.title}Worker ended with work leftfor ${25 - index}m`]),
     );
@@ -1199,6 +1200,13 @@ it("draws the cells its Conductor has not resolved as one safety net card in 내
     const row = cells.q('[data-mission-held-node="stop"]')!;
     expect(row.textContent).toBe("Node stopWarned · the worker stoppedfor 21m");
   } finally { await cells.unmount(); }
+  // B2 (mission-124): Hide's notice about a held node waits behind text in the Conductor's input, so the card says the Conductor has not heard, and why, not that it has not settled.
+  const untold = await mount({ items: [mission({ nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held, notice_held: "draft" } })] });
+  try {
+    const line = untold.q("[data-mission-safety-net-untold]")!;
+    expect(line.getAttribute("data-mission-safety-net-untold")).toBe("draft");
+    expect(line.textContent).toBe("The Conductor has not got this news yet · unsent text in its input");
+  } finally { await untold.unmount(); }
   // With no Conductor the card says so, holds 지휘 다시 열기, and the Conductor row steps aside so the screen says it once.
   const gone = await mount({ items: [mission({ nodes, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held } })] });
   try {

@@ -475,6 +475,20 @@ export function missionFixture(shown: string, now: number): { mission: Mission; 
   if (shown === "delay" || shown === "stall" || shown === "hold") return stalledOrHeld(missionFixture("running", now), now, shown);
   // `decided`: nothing is the operator's turn and the Conductor's own skips are listed; `net`: one cause on five nodes behind one safety net card.
   if (shown === "decided" || shown === "net") return decidedOrNet(missionFixture("running", now), now, shown);
+  // `net-untold`: the same card while Hide's notice about a held node waits behind text in the Conductor's input (B2).
+  if (shown === "net-untold") {
+    const fixture = decidedOrNet(missionFixture("running", now), now, "net");
+    if (fixture.mission.safety_net) fixture.mission.safety_net.notice_held = "draft";
+    return fixture;
+  }
+  // `notice-held`: Hide's notice to the Conductor held two minutes behind its input's text, 내 차례's letters row counting it (B2).
+  if (shown === "notice-held") {
+    const fixture = missionFixture("running", now);
+    fixture.mission.decision = null;
+    fixture.mission.question = null;
+    fixture.mission.conductor_letters = { count: 0, notices: 1, reason: "draft", since_unix_ms: now - 3 * MINUTE };
+    return fixture;
+  }
   // `waits`: the running mission with a waiting node for each target the core waits on in each state its card draws (PRD core-wait D-15-D-17, option A).
   if (shown === "waits") return waits(missionFixture("running", now), now);
   // `human-turn`: the running mission whose screen worker declared a step only a person can take; the scene gives its row.

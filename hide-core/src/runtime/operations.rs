@@ -519,7 +519,10 @@ impl Runtime {
         self.drive_blocked_notes();
         self.drive_heal_letters(now_unix_ms);
         self.drive_mission_reports(now_unix_ms);
-        self.with_close_geometry(|runtime| runtime.tick_operations(now_unix_ms))
+        // A mission view coming due is announced, not rebuilt, here: the
+        // snapshot read rebuilds it.
+        let missions_due = self.tick_mission_views(now_unix_ms);
+        self.with_close_geometry(|runtime| runtime.tick_operations(now_unix_ms)) | missions_due
     }
 
     fn tick_operations(&mut self, now_unix_ms: u64) -> bool {

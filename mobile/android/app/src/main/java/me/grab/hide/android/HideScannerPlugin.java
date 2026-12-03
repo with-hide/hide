@@ -16,8 +16,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
  * <p>Google's code scanner draws the camera screen in Google Play services and gives the app only the code it read, so
  * the app asks for no camera permission and draws no screen of its own; the words the page sends ({@code text}, which
  * the iOS scanner draws) are checked as iOS checks them and not shown. The scanner closes on the first code it reads: a
- * code that is not a pairing link opens it again, as the iOS scanner keeps looking. Closing it answers {@code cancelled};
- * a scanner Play services cannot give answers {@code unavailable}.
+ * code that is not a pairing link is rejected with its {@link PairLink.Refusal} code ({@code not_hide_qr} or
+ * {@code old_hide_qr}), never its text, and the page says why, as the iOS scanner does. Closing it answers
+ * {@code cancelled}; a scanner Play services cannot give answers {@code unavailable}.
  */
 @CapacitorPlugin(name = "HideScanner")
 public class HideScannerPlugin extends Plugin {
@@ -53,22 +54,17 @@ public class HideScannerPlugin extends Plugin {
     }
 
     private void read(PluginCall call) {
+        String standIn = DebugInputs.scanned();
+        if (standIn != null) {
+            answer(call, standIn);
+            return;
+        }
         GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build();
         // Not tied to the activity: the scanner's own screen stops it, and a listener bound to it would be dropped then.
         // Task listeners run on the main thread, where `scanning` is read and written.
         GmsBarcodeScanning.getClient(getActivity(), options)
             .startScan()
-            .addOnSuccessListener((barcode) -> {
-                String link = PairLink.accept(barcode.getRawValue());
-                if (link == null) {
-                    read(call);
-                    return;
-                }
-                scanning = false;
-                JSObject answer = new JSObject();
-                answer.put("value", link);
-                call.resolve(answer);
-            })
+            .addOnSuccessListener((barcode) -> answer(call, barcode.getRawValue()))
             .addOnCanceledListener(() -> {
                 scanning = false;
                 call.reject("cancelled", "cancelled");
@@ -77,5 +73,19 @@ public class HideScannerPlugin extends Plugin {
                 scanning = false;
                 call.reject("unavailable", "unavailable");
             });
+    }
+
+    /** The scanner has closed on the code it read: a pairing link gives its text, any other code only why it is not one. */
+    private void answer(PluginCall call, String scanned) {
+        scanning = false;
+        String link = PairLink.accept(scanned);
+        if (link == null) {
+            String code = PairLink.refusal(scanned).code;
+            call.reject(code, code);
+            return;
+        }
+        JSObject answer = new JSObject();
+        answer.put("value", link);
+        call.resolve(answer);
     }
 }

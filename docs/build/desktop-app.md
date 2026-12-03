@@ -72,7 +72,7 @@ It needs both helpers and `compile (windows)`, and reads each producer's output 
 The Windows kit is therefore the bytes the Windows app packages, from the one Windows compile of the run, with no second build; Windows bytes stay unsigned.
 The job keeps the three archives, and no manifest, as the `hide-device-bundles` artifact; it writes each kit's name, digest and size to the job summary.
 No package waits for it or carries its output: each package needs only its own compile, and a failed helper or Windows compile skips the candidate's receipt.
-A local package (no `HIDE_VERSION`) needs neither helpers nor kits: its `-main.` version has no published release, so a core of that build downloads no kit anyway.
+A local package (no `HIDE_VERSION`) needs neither helpers nor kits: a core of that build takes another platform's kit from the release it was made after ([Which programs a device gets](#which-programs-a-device-gets)).
 `desktop/scripts/device-helpers.mjs build <platform> <version> <source-sha> <build-order>` is the Linux producer command on its matching runner after dependency installation and `rustup target add <triple>`.
 Making a kit refuses missing members, a different source/version/order, digest mismatches, links, files above 512 MiB and incorrect executable headers.
 Downloaded artifacts need not retain executable mode bits.
@@ -104,13 +104,16 @@ The private workflow is maintained outside this repository; the public producer 
 ### Which programs a device gets
 
 Every core picks a device's programs by one rule (`HelperPackages`, `hide-node/src/ssh/kit/select.rs`), on the connection worker and never under the runtime mutex.
-A developer's `<name>-<os>-<arch>` file in the build's folder comes first (`holder-conpty-<os>-<arch>` for the Windows runtime folder); for the core's own platform, its own programs under their system's names come next; for any other platform the contract carries, the kit of this build's release.
+A developer's `<name>-<os>-<arch>` file in the build's folder comes first (`holder-conpty-<os>-<arch>` for the Windows runtime folder); for the core's own platform, its own programs under their system's names come next; for any other platform the contract carries, the kit of this build's release, or of the release a local build was made after.
 From a folder a device gets exactly the runtime files its kit names, the files a release kit carries, and a folder short of one is refused with its name; the Windows kit's runtime is held to `contracts/conpty.json` by hide-node's contract test, which a change to the pin runs.
-A build that is not a published release (a `-main.` or `0.0.0-` version, one without a commit, or one no package numbered, such as a plain `cargo build --release`, whose build order is 0) downloads nothing, and its refusal names the developer folder: `node desktop/scripts/device-helpers.mjs stage <device-bundles.json> <archive> <folder>` checks a release or CI kit against its manifest and unpacks it there under those names.
+A local build, named `<release>-main.<commit>` after the newest release behind it, takes that release's kit (`KitRelease::Base` in `hide-node/src/ssh/kit/manifest.rs`), so a build the operator installs from a checkout connects a Windows or Linux device as a release does.
+Its device then runs that release's programs, which the build reaches while the two speak one node protocol (`hide_node_link::protocol::PROTOCOL_VERSION`); a device whose node answers in another is refused as unsupported with the release it runs and the two things that connect it again, a release that speaks the build's protocol or the build's own programs in the developer folder.
+A change to what a device's node does reaches such a device only with those programs, so a check of that change on another platform stages them.
+A build with no release behind it (a `0.0.0-` version, one without a commit, or one no package numbered, such as a plain `cargo build --release`, whose build order is 0) downloads nothing, and its refusal names the developer folder: `node desktop/scripts/device-helpers.mjs stage <device-bundles.json> <archive> <folder>` checks a release or CI kit against its manifest and unpacks it there under those names.
 
-The connection worker fetches `https://github.com/with-hide/hide/releases/download/v<app-version>/device-bundles.json`, then the kit's archive, over HTTPS with at most five redirects;
+The connection worker fetches `https://github.com/with-hide/hide/releases/download/v<release>/device-bundles.json` (the app's version, or the release a local build was made after), then the kit's archive, over HTTPS with at most five redirects;
 a request fails once nothing arrives or leaves for 30 seconds, so a slow download that keeps arriving runs on, and half an hour bounds it in all (`hide-node/src/ssh/kit/cache.rs`, `RELEASE`); the manifest is capped at 64 KiB and a kit at 512 MiB.
-Before any archive it refuses a manifest whose version, commit or build order differs from the ones compiled into the build (`hided::cli::RELEASE`), whose format is not the contract's, or which does not name exactly the contract's platforms and each kit's files.
+Before any archive it refuses a manifest whose version, commit or build order differs from the ones compiled into the build (`hided::cli::RELEASE`), or for a local build whose version differs from the release it was made after, whose format is not the contract's, or which does not name exactly the contract's platforms and each kit's files.
 It checks archive size and hash, then exact entry names, regular-file types, sizes, file hashes and the programs' executable headers before atomically publishing a cache slot.
 
 The cache path belongs to `hide_kit::layout::device_bundle_cache`: `~/.hide/cache/device-bundles/`.

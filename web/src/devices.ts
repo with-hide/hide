@@ -116,26 +116,35 @@ export type BadgeState = (typeof BADGE_STATES)[number]["state"];
 export type TileCounts = { needs_you: number; done: number };
 
 export function tileCounts(rest: SnapshotRest | null, _localAgents: AgentRow[], deviceId: string): TileCounts {
-  const devices = rest?.navigator?.devices ?? [];
-  const own = (id: string): TileCounts => {
-    const counts = deviceScope(rest, id)?.groups;
-    return { needs_you: counts?.needs_you ?? 0, done: counts?.done ?? 0 };
-  };
   // A paired machine's tile is that machine's own screen, so it counts what
   // that machine told of its own work and nothing else (PRD
-  // device-connect-iroh D-50); this computer's work that runs there is
-  // counted on this computer's tile, wherever it opens (D-55).
-  const peerKey = devices.find((device) => device.id === deviceId)?.peer_key;
+  // device-connect-iroh D-50).
+  const peerKey = rest?.navigator?.devices?.find((device) => device.id === deviceId)?.peer_key;
   if (peerKey != null) return peerCounts(rest, peerKey);
-  const counts = own(deviceId);
-  if (deviceId !== localDeviceId(rest)) return counts;
-  for (const device of devices) {
-    if (device.peer_key == null || !deviceConnected(rest, device.id)) continue;
-    const away = own(device.id);
-    counts.needs_you += away.needs_you;
-    counts.done += away.done;
+  const counts: TileCounts = { needs_you: 0, done: 0 };
+  for (const device of tileDevices(rest, deviceId)) {
+    const groups = deviceScope(rest, device.id)?.groups;
+    counts.needs_you += groups?.needs_you ?? 0;
+    counts.done += groups?.done ?? 0;
   }
   return counts;
+}
+
+/**
+ * The devices whose work `deviceId`'s tile counts, itself first, which the
+ * sidebar's Needs You and the 태스크 list's 내 차례 list while that device is
+ * in front (operator decision 2026-12-03, replacing 2026-11-08's every
+ * device): on this computer's own tile also each connected paired machine,
+ * where this computer's work that runs there is counted (PRD
+ * device-connect-iroh D-55); on any other tile that device alone. Another
+ * device's turn is its own tile's number, never a row of the front device's
+ * list.
+ */
+export function tileDevices(rest: SnapshotRest | null, deviceId: string): Device[] {
+  const devices = rest?.navigator?.devices ?? [];
+  const front = devices.filter((device) => device.id === deviceId);
+  if (deviceId !== localDeviceId(rest)) return front;
+  return [...front, ...devices.filter((device) => device.id !== deviceId && device.peer_key != null && deviceConnected(rest, device.id))];
 }
 
 /** What the paired machine on connection `key` told of its own Needs You and Done (D-50); nothing while it told none. */

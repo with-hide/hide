@@ -9,7 +9,8 @@
 #          (a pairing link on standard input, `printf '%s' "$link" | build-android.sh run`, reaches the app as the App Link
 #           a camera would open and Connect is pressed once the page asks; HIDE_ANDROID_TAPS='<css selector>;;<css selector>'
 #           presses those on the page, in order, once each is there (`<selector>::=<text>` fills a field, `<selector>::^`
-#           scrolls to it); HIDE_ANDROID_APPEARANCE=light|dark sets the emulator's appearance;
+#           scrolls to it); HIDE_ANDROID_SCAN=<text> is the code the scanner reads, in place of the camera screen an
+#           emulator cannot aim; HIDE_ANDROID_APPEARANCE=light|dark sets the emulator's appearance;
 #           HIDE_ANDROID_CAPTURE=<file.png> copies the capture back here, and the app's log beside it as <file>.log;
 #           HIDE_ANDROID_SETTLE=<seconds>, default 15)
 #   release  everything `build` does, then on the mini (mini-android-release.sh): the release bundle (AAB) built unsigned
@@ -142,6 +143,7 @@ remote_status=0
 {
     if [[ -n "$pair_link" ]]; then printf 'HIDE_PAIR_LINK=%q\n' "$pair_link"; fi
     if [[ -n "${HIDE_ANDROID_TAPS:-}" ]]; then printf 'HIDE_TAPS=%q\n' "$HIDE_ANDROID_TAPS"; fi
+    if [[ -n "${HIDE_ANDROID_SCAN:-}" ]]; then printf 'HIDE_SCAN=%q\n' "$HIDE_ANDROID_SCAN"; fi
     if [[ "$command" == store-shots ]]; then
         printf 'HIDE_STORE_PLAN=%q\n' "$store_plan"
         printf 'HIDE_STORE_CLOCK=%q\n' "$(node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('mobile/store/android/shots.json','utf8')).clock)")"

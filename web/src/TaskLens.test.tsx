@@ -288,14 +288,14 @@ it("narrowed to another project, leaves the mission out of 내 차례 and counts
   expect(container.querySelector("[data-sidebar-project-elsewhere]")?.textContent).toBe("+1");
 });
 
-/** `rest` with a connected Mac mini whose project `api` holds the given tasks, its agents in its session. */
-function withMini(rest: SnapshotRest, agents: AgentRow[], cards: TaskCardScope[]): SnapshotRest {
+/** `rest` with a connected Mac mini whose project `api` holds the given tasks, its agents in its session: a paired machine, or with `paired` false a device reached over SSH alone. */
+function withMini(rest: SnapshotRest, agents: AgentRow[], cards: TaskCardScope[], paired = true): SnapshotRest {
   const api = { id: "api", device_id: "mini", label: "api", path: "/api", is_git: true, agent_scope: emptyScope(), checkouts: [{ id: "api-main", workspace_id: "api", label: "main", branch: "main", path: "/api", agent_scope: emptyScope(), tabs: [{ id: "api-tab", panes: agents.map((agent) => ({ id: agent.pane_id })) }] }] } as unknown as Workspace;
-  const mini = { id: "mini", kind: "remote", label: "Mac mini", agent_scope: { ...emptyScope(), tasks: { cards, needs_you: 1, recency: "" } } };
+  const mini = { id: "mini", kind: "remote", label: "Mac mini", peer_key: paired ? "mini-key" : null, agent_scope: { ...emptyScope(), tasks: { cards, needs_you: 1, recency: "" } } };
   return { ...rest, navigator: { ...rest.navigator!, devices: [...rest.navigator!.devices!, mini] as never }, status: { ...rest.status, remote: [{ target_id: "mini", state: "connected", session: { agents, workspaces: [api] } }] } as never };
 }
 
-it.each(["status", "project"] as const)("in %s lists another connected device's 내 차례 tasks and missions after the device's own, named by its device chip, and nothing else of it (operator decision 2026-11-08)", async (view) => {
+it.each(["status", "project"] as const)("in %s lists the 내 차례 tasks and missions of this computer's work on a connected paired machine after its own, named by its device chip, and nothing else of it (operator decision 2026-12-03)", async (view) => {
   const agents = [row("ask", {}, { group: "needs_you" }), row("works")];
   const far = [row("far", {}, { group: "needs_you" }), row("farwork")];
   let rest = withMini(snapshot(agents, [card("ask", "needs_you", "hide-main"), card("works", "working", "hide-main")], view), far, [card("far", "needs_you", "api-main"), card("farwork", "working", "api-main")]);
@@ -312,6 +312,17 @@ it.each(["status", "project"] as const)("in %s lists another connected device's 
   // Pressing it opens that device's pane, as a notification's click does.
   await act(async () => container.querySelector<HTMLButtonElement>('[data-task-row="far"] [data-task-focus="row"]')!.click());
   expect(JSON.stringify(sent.at(-1))).toContain('"far"');
+});
+
+it("lists none of an SSH device's 내 차례 tasks or missions, whose turn is its own tile's number (operator decision 2026-12-03)", async () => {
+  const agents = [row("ask", {}, { group: "needs_you" }), row("works")];
+  let rest = withMini(snapshot(agents, [card("ask", "needs_you", "hide-main"), card("works", "working", "hide-main")]), [row("far", {}, { group: "needs_you" })], [card("far", "needs_you", "api-main")], false);
+  rest = withMissionAsk(rest, "mini", Date.UTC(2026, 10, 1));
+  rest.missions!.items![0] = { ...rest.missions!.items![0]!, device_id: "mini", workspace_id: "api" };
+  const { container } = await render(rest, agents);
+  expect(rows(container)).toEqual(["ask", "works"]);
+  expect(container.querySelector("[data-mission-ask]")).toBeNull();
+  expect(heads(container)).toEqual(["내 차례1", "작업 중1"]);
 });
 
 it("narrowed to a project, lists no other device's tasks", async () => {

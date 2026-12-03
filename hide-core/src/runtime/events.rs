@@ -2869,6 +2869,7 @@ impl Runtime {
                     let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                     self.list_peer_work();
                     self.reconcile_peer_devices(&before);
+                    self.feed_usage_sources();
                 }
                 self.core_machines_told();
                 changed

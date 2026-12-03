@@ -9,7 +9,7 @@ import { scopeOccurrences, scopeRows, type AgentRef, type AgentScope } from "./a
 import type { TFunction } from "i18next";
 import type { TreeRow } from "./agentRow";
 import type { MessageKey } from "./i18n/catalogs";
-import { deviceConnected } from "./devices";
+import { tileDevices } from "./devices";
 import { translate } from "./i18n/client";
 import { coreErrorText, engineStateText, remoteStateText } from "./coreError";
 import type { BoardProject } from "./projectBoard";
@@ -73,8 +73,8 @@ export function agentSections(scope: AgentScope, agents: AgentRow[]): AgentSecti
 }
 
 /** An agent row and, for a row on an SSH device, the device's name. */
-/** `chip`: the name of the device a row stands on, drawn on it where the list is another device's (`elsewhereNeedsYou`). */
-/** `deviceId`: the device of another device's Needs You row (`elsewhereNeedsYou`); none for the front device's own. */
+/** `chip`: the name of the device a row stands on, drawn on it where it is not the front device (`elsewhereNeedsYou`). */
+/** `deviceId`: the device of a Needs You row the front device's tile counts from another device (`elsewhereNeedsYou`); none for the front device's own. */
 export type ListedAgent = { agent: AgentRow; device: string | null; chip?: string; deviceId?: string };
 
 /**
@@ -99,18 +99,18 @@ export function deviceListedAgents(remote: RemoteStatus[] | undefined, devices: 
 }
 
 /**
- * The Needs You rows of every connected device but `frontId`, each named for
- * its chip, in the devices' order and each device's raised order (operator
- * decision 2026-11-08): the sidebar's Needs You lists every device's, while
- * the rest of the list stays the front device's. `shown` and `more` keep
- * each device's own cap.
+ * The Needs You rows `frontId`'s tile counts from another device, each named
+ * for its chip, in the devices' order and each device's raised order: this
+ * computer's work on a connected paired machine while this computer is in
+ * front, and nothing for any other device in front (`tileDevices`, operator
+ * decision 2026-12-03). `shown` and `more` keep each device's own cap.
  */
 export function elsewhereNeedsYou(rest: SnapshotRest | null, localAgents: AgentRow[], frontId: string): { shown: ListedAgent[]; more: ListedAgent[] } {
   const devices = rest?.navigator?.devices ?? [];
   const shown: ListedAgent[] = [];
   const more: ListedAgent[] = [];
-  for (const device of devices) {
-    if (device.id === frontId || !deviceConnected(rest, device.id)) continue;
+  for (const device of tileDevices(rest, frontId)) {
+    if (device.id === frontId) continue;
     const raised = device.agent_scope.raised.find((group) => group.group === "needs_you");
     if (!raised) continue;
     const listed = deviceListedAgents(rest?.status?.remote, devices, localAgents, device.id);

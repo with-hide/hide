@@ -122,6 +122,13 @@ describe("a mission whose Conductor has not got its letters (hide-private issue 
     expect(missionPillKey(held, entry.turn[0] ?? null)).toBe("missionScreen.pill.letters");
     expect(rowLineText(rowLine(held, entry.turn[0] ?? null)!, t)).toBe("Letters waiting for the Conductor: 4 · unsent text in the Conductor's input: send or clear it");
     expect(group(mission("a", { conductor_letters: null }))).toBe("running");
+    // Hide's notice alone is not a letter to read: its pill names the notice (B2 review, finding 8).
+    const notices = mission("a", { conductor_letters: { count: 0, notices: 1, reason: "draft", since_unix_ms: 1 } });
+    const noticeEntry = missionEntry(notices, () => null);
+    expect(missionPillKey(notices, noticeEntry.turn[0] ?? null)).toBe("missionScreen.pill.notices");
+    expect(t(missionPillKey(notices, noticeEntry.turn[0] ?? null))).toBe("Deliver notice");
+    const mixed = mission("a", { conductor_letters: { count: 2, notices: 1, reason: "draft", since_unix_ms: 1 } });
+    expect(missionPillKey(mixed, missionEntry(mixed, () => null).turn[0] ?? null)).toBe("missionScreen.pill.letters");
   });
 });
 
