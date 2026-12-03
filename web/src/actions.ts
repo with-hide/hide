@@ -107,7 +107,6 @@ import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
 import { closeSession as closeDeskSession, deskShown, hideDesk, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
-import { callDeskThreads } from "./deskThreadCall";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -3154,33 +3153,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A press on a sidebar row of an agent, in a project's tree or in the
-     * 태스크 tab: while Hide Bot is in front it opens the session at the
-     * right, as its thread's tab when a thread started it and plainly
-     * otherwise, and a ⌘-click (Ctrl on Windows and Linux) goes to its tab as
-     * anywhere else (PRD hide-bot-threads B15; desk-2-ui D-03, D-04, B3, B5).
-     * Every other way to an agent (⌥ number, a notification, another
-     * computer) opens its tab.
+     * A press on a sidebar row of an agent, in a project's tree or in the 태스크 tab: its own tab and panel, Hide
+     * Bot's room left if it was in front (PRD Hide Bot 2 B22, D-27, which ends desk-2-ui D-03's session beside Desk
+     * from the sidebar); a thread's session tab, 개요 and ⌘K still open a session beside Hide Bot.
      */
-    openSidebarRow(paneId: string, how?: { tab: boolean }) {
-      if (this.rowOpensBesideDesk(how)) {
-        // The cards name the thread of a recent session; past them the core answers which thread started it (`read {pane}`).
-        const thread = useShellStore.getState().deskJobs?.jobs.find((job) => job.pane_id === paneId)?.thread ?? undefined;
-        if (thread !== undefined) return this.openDeskSession(paneId, { thread });
-        // A press made while the core answered wins: the answer opens nothing once the room moved.
-        const pressed = useUiStore.getState().deskRoom;
-        void callDeskThreads({ read: { pane: paneId } }).then((answer) => {
-          if (useUiStore.getState().deskRoom !== pressed) return;
-          this.openDeskSession(paneId, { thread: answer.ok ? answer.value.row.number : undefined });
-        });
-        return;
-      }
+    openSidebarRow(paneId: string) {
       this.openListedAgent(paneId);
-    },
-
-    /** Whether a sidebar row's press opens its session beside Desk: Desk in front and no ⌘-click (PRD desk-2-ui B3, B5, B44). */
-    rowOpensBesideDesk(how?: { tab: boolean }): boolean {
-      return ui().screen?.kind === "desk" && deskOn(useShellStore.getState().desk) && how?.tab !== true;
     },
 
     /**

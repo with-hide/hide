@@ -533,8 +533,8 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   const { t } = useInterfaceTranslation();
   const { agent, card, project } = entry;
   const session = useMemo(() => sessionOfAgent(agent), [agent]);
-  // A row's press while Desk is in front opens the session beside Desk; a ⌘-click its tab (PRD desk-2-ui B3-B5).
-  const go = (event?: { metaKey: boolean; ctrlKey: boolean }) => { if (!disabled) actions.openSidebarRow(agent.pane_id, { tab: Boolean(event?.metaKey || event?.ctrlKey) }); };
+  // A row's press goes to its session's own tab, from Hide Bot's room too (PRD Hide Bot 2 B22).
+  const go = () => { if (!disabled) actions.openSidebarRow(agent.pane_id); };
   const beside = useBesideDesk(agent.pane_id);
   // Pressed on the row, the record opens in this agent's own slot (operator decision 2026-11-09).
   const record = session ? () => actions.openSessionRecord(session, { pane: agent.pane_id }) : null;
@@ -565,7 +565,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
         <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
           <button type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined} aria-label={name}
             title={[beside ? t("desk.room.besideHint") : null, agent.identity_label, agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, words, sentence].filter(Boolean).join("\n")}
-            onClick={(event) => { event.stopPropagation(); go(event); }}
+            onClick={(event) => { event.stopPropagation(); go(); }}
             onKeyDown={(event) => rowKey(event, open, toggle, record)}
             className="flex min-w-0 flex-1 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50">
             {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
@@ -865,7 +865,7 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
     const own = child.device_id;
     return own !== parent.device_id && own !== localDeviceId(s.rest) ? machineName(s.rest?.navigator?.devices, own, t) : null;
   });
-  const go = (event?: { metaKey: boolean; ctrlKey: boolean }) => { if (!disabled) actions.openSidebarRow(child.pane_id, { tab: Boolean(event?.metaKey || event?.ctrlKey) }); };
+  const go = () => { if (!disabled) actions.openSidebarRow(child.pane_id); };
   const beside = useBesideDesk(child.pane_id);
   const record = session ? () => actions.openSessionRecord(session, { pane: child.pane_id }) : null;
   const toggle = () => actions.toggleSessionTree(child.pane_id);
@@ -881,7 +881,7 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
           <button type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined}
             aria-label={[child.identity_label, forkLabel(t, child), agentWithProfile(t, child), recordWords(t, child), child.record_summary, markWords(t, child), child.state.branch_badge, device].filter(Boolean).join(", ")}
             title={[beside ? t("desk.room.besideHint") : null, child.identity_label, agentWithProfile(t, child), recordWords(t, child), child.record_summary, markWords(t, child), rowSentence(t, child)].filter(Boolean).join("\n")}
-            onClick={(event) => { event.stopPropagation(); go(event); }}
+            onClick={(event) => { event.stopPropagation(); go(); }}
             onKeyDown={(event) => rowKey(event, open, toggle, record)}
             className="flex min-w-0 flex-1 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50">
             <StatusMark mark={child.mark} human={child.human_turn !== undefined} className={markTone(child)} /><AgentRowMark kind={child.agent_kind} profile={child.profile} />

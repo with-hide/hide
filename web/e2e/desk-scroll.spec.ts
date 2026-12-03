@@ -7,6 +7,7 @@ import { startHided } from "./hided-fixture";
 import { chord } from "./chords";
 import { nativeSessionId, PI_ID, prepareEngineWriter } from "./session-reader-fixture";
 import { enterWorkspace } from "./wire";
+import { openBesideHideBot } from "./hide-bot-room";
 
 // mission-106 answer, picture section 5: leaving Desk for another screen with
 // the recent-place chord (⌃⇥) and coming back keeps where the operator was
@@ -147,12 +148,7 @@ test("the session beside Hide Bot comes back to the turn the operator was readin
     await expect(page.locator("[data-desk-use]")).toHaveAttribute("data-desk-use", "true");
     await page.locator("[data-settings-close]").click();
     await page.locator('[data-sidebar-bot="hide"]').click();
-    // A quiet agent's project can be folded before the page first reads its session.
-    const row = page.locator(`[data-agent-open="${pane}"]`);
-    const folded = page.locator('nav[data-sidebar] [data-checkout-toggle][aria-expanded="false"]');
-    await expect(row.or(folded)).toBeVisible();
-    if (!(await row.isVisible())) await folded.click();
-    await row.click();
+    await openBesideHideBot(page, pane);
     const box = page.locator(`[data-desk-thread-panel="${pane}"] [data-desk-thread-conversation]`);
     await expect(box.locator("[data-desk-thread-lines]")).toBeVisible({ timeout: 30_000 }); // wait-ok: the core's first read of the Pi session file
     // Every turn is read; only the rows near the viewport are drawn (issue 3101).

@@ -142,8 +142,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   /** A child on another device than its parent: that device's name and whether it can be reached (B14). */
   remote?: { label: string; reachable: boolean } | null;
   selected: boolean;
-  /** `how.tab` is a ⌘-click (Ctrl-click on Windows and Linux): the session's tab even while Desk is in front (PRD desk-2-ui B5). */
-  onOpen: (paneId: string, how?: { tab: boolean }) => void;
+  /** The row pressed: its session's own tab, from Hide Bot's room too (PRD Hide Bot 2 B22). */
+  onOpen: (paneId: string) => void;
   /** Opens a PR of the row's mark from its card or list; `external` asks for the default browser. */
   onOpenPullRequest: (pull: SessionPull, external: boolean) => void;
   /** Where a root's first column starts. */
@@ -291,7 +291,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
           aria-expanded={tree && tree.open !== null && !tree.popover ? tree.open : undefined}
           data-agent-open={agent.pane_id}
           className="absolute inset-0 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          onClick={(event) => onOpen(agent.pane_id, { tab: event.metaKey || event.ctrlKey })}
+          onClick={() => onOpen(agent.pane_id)}
           onKeyDown={onKeyDown}
           draggable={!unreachable}
           onDragStart={(event) => beginAgentDrag(agent, event)}

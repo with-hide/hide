@@ -10,10 +10,11 @@ import { chord } from "./chords";
 import { draftId, seedDraft, storedDrafts } from "./drafts";
 import { nativeSessionId, prepareEngineWriter } from "./session-reader-fixture";
 import { enterWorkspace, screenshot } from "./wire";
+import { openBesideHideBot } from "./hide-bot-room";
 
 // PRD desk-2-ui B2-B7, B19, B21, B28, B35, B36, B43, B44, B47 and PRD
 // session-docs-and-assistant B41: Desk's room with a session opened beside it
-// from the sidebar, ⌘J between that session and its Agent tab, a file of the
+// from ⌘K (a sidebar row goes to the session's tab, PRD Hide Bot 2 B22), ⌘J between that session and its Agent tab, a file of the
 // desk saved without leaving a draft behind, the corner's notices above
 // Desk's input boxes, a sleeping session woken from beside Desk, a child's
 // ancestors in its head, Settings › Labs › Desk's switch, off on a new
@@ -92,20 +93,19 @@ const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane
 
 /** Opens `name` from the session's Explorer on Desk's desk, with the session beside Desk, and gives its editor. */
 async function openDeskFile(page: Page, desk: Desk, name: string) {
-  await row(page, desk.pane).click();
-  await expect(page.locator(`[data-desk-thread-panel="${desk.pane}"]`)).toBeVisible();
+  await openBesideHideBot(page, desk.pane);
   await page.locator("[data-desk-session-files]").click();
   await page.locator(`[data-desk-tab-panel] [data-explorer-row$="/${name}"]`).dblclick();
   await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toContainText(name);
   return page.locator("[data-desk-tab-panel] [data-editor-body] .cm-content");
 }
 
-test("a sidebar row opens its session beside Desk, marked on its row, Escape closes it, and a ⌘-click goes to its tab (PRD desk-2-ui B2-B6, B21) @platform", async ({ page }) => {
+test("a session opened beside Hide Bot is marked on its sidebar row, Escape closes it, and the row's press goes to its own tab (PRD desk-2-ui B4, B6, B21; Hide Bot 2 B22) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-beside");
   try {
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    await row(page, desk.pane).click();
+    await openBesideHideBot(page, desk.pane);
     await expect(room(page)).toHaveAttribute("data-desk-room", "session");
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
     await expect(page.locator(`[data-desk-thread-panel="${desk.pane}"]`)).toBeVisible();
@@ -117,7 +117,8 @@ test("a sidebar row opens its session beside Desk, marked on its row, Escape clo
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
     await expect(row(page, desk.pane)).not.toHaveAttribute("data-desk-beside", "true");
 
-    await row(page, desk.pane).click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+    await row(page, desk.pane).click();
+    await expect(page.locator("[data-desk-screen]")).toHaveCount(0);
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
     await expect(page.locator(`[data-pane-view="${desk.pane}"]`)).toHaveAttribute("data-focused", "true");
   } finally {
@@ -152,8 +153,7 @@ test("the session's 뷰 N list holds 볼 것 above 본 것, newest first, previe
       const answer = await agent(["file", "open", file]);
       expect(answer.status, answer.out).toBe(0);
     }
-    await row(page, pane).click();
-    await expect(page.locator(`[data-desk-thread-panel="${pane}"]`)).toBeVisible();
+    await openBesideHideBot(page, pane);
 
     const chip = page.locator("[data-desk-views]");
     await expect(chip).toHaveAttribute("data-desk-views", "2");
@@ -187,9 +187,8 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-terminal");
   try {
-    await row(page, desk.pane).click();
+    await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
-    await expect(panel).toBeVisible();
 
     // A file attached in the box stays through the terminal and back, as the words do (operator report 2026-12-02).
     await panel.locator("[data-desk-composer-input]").click();
@@ -326,8 +325,7 @@ test("a draft notice stands above Desk's input boxes, never over them (PRD desk-
     await seedDraft(page, { id: draftId("host-another", repo, elsewhere, "local"), host: "host-another", device: "local", root: repo, path: elsewhere, contents: "other host\n", updated_at: 1 });
     await page.reload();
     await page.locator('[data-sidebar-bot="hide"]').click();
-    await row(page, desk.pane).click();
-    await expect(page.locator(`[data-desk-thread-panel="${desk.pane}"]`)).toBeVisible();
+    await openBesideHideBot(page, desk.pane);
     const notice = page.locator("[data-draft-recovery]");
     await expect(notice).toBeVisible({ timeout: 20_000 }); // wait-ok: the stored drafts read once the reloaded page is live
     await screenshot(page, "desk-room-notice");
@@ -352,9 +350,8 @@ test("Desk's box and the session's grow with their lines, stop at the composer's
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-grow");
   try {
-    await row(page, desk.pane).click();
+    await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
-    await expect(panel).toBeVisible();
     const height = async (input: ReturnType<Page["locator"]>) => (await input.boundingBox())!.height;
     const lines = async (count: number) => {
       for (let line = 0; line < count; line += 1) {
@@ -397,9 +394,8 @@ test("a session beside Desk that sleeps in its own pane dims its conversation un
   test.setTimeout(150_000);
   const desk = await startDesk(page, "desk-room-sleep");
   try {
-    await row(page, desk.pane).click();
+    await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
-    await expect(panel).toBeVisible();
     await expect(panel.locator("[data-desk-composer]")).toHaveCount(1);
     // Sleep agent from the session head's own pane menu: the agent ends and its pane stays.
     await page.locator(`[data-desk-session-menu="${desk.pane}"]`).click();
@@ -445,11 +441,7 @@ test("a session beside Desk whose sleep closes its pane keeps its conversation u
     await enterWorkspace(page, "fixture");
     await switchDesk(page, true);
     await page.locator('[data-sidebar-bot="hide"]').click();
-    // A quiet agent's project can be folded before the page first reads its session.
-    const folded = page.locator('nav[data-sidebar] [data-checkout-toggle][aria-expanded="false"]');
-    await expect(row(page, pane).or(folded)).toBeVisible();
-    if (!(await row(page, pane).isVisible())) await folded.click();
-    await row(page, pane).click();
+    await openBesideHideBot(page, pane);
     const panel = page.locator(`[data-desk-thread-panel="${pane}"]`);
     await expect(panel.locator("[data-desk-thread-lines]")).toBeVisible({ timeout: 30_000 }); // wait-ok: the core's first read of the Pi session file
 
@@ -485,10 +477,7 @@ test("a child session beside Desk names its ancestors before its name, as its pa
     await enterWorkspace(page, "fixture");
     await switchDesk(page, true);
     await page.locator('[data-sidebar-bot="hide"]').click();
-    // The child's row stands under its parent's.
-    if (!(await row(page, child!).count())) await page.locator(`[data-tree-chevron="${parent}"]`).click();
-    await row(page, child!).click();
-    await expect(page.locator(`[data-desk-thread-panel="${child}"]`)).toBeVisible();
+    await openBesideHideBot(page, child!);
 
     const head = page.locator("[data-desk-session-head]");
     const ancestor = head.locator(`[data-pane-return="${parent}"]`);

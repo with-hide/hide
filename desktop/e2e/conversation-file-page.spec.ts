@@ -13,6 +13,7 @@ import { enterWorkspace } from "../../web/e2e/wire";
 import { captureElectronWindow } from "./electron-window";
 import { fitWindow, launchShell, startStack, test } from "./fixture";
 import { finishNative } from "./native-teardown";
+import { openBesideHideBot } from "../../web/e2e/hide-bot-room";
 
 const TITLE = "대화 목업";
 const PAGE = `<!doctype html><meta charset="utf-8"><title>${TITLE}</title><h1>선택지 A</h1><p>점이 글자 가운데에</p>`;
@@ -126,7 +127,7 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await expect(use).toHaveAttribute("data-desk-use", "true");
     await page.locator("[data-settings-close]").click();
     await page.locator('[data-sidebar-bot="hide"]').click();
-    await page.locator(`[data-agent-open="${paneId}"]:not([data-raised-group] *)`).click();
+    await openBesideHideBot(page, paneId, "electron");
     const panel = page.locator(`[data-desk-thread-panel="${paneId}"]`);
     const deskTile = panel.locator(`[data-desk-output="${viewId}"]`);
     await expect(deskTile.locator("[data-desk-tile-text]")).toContainText(TITLE);
