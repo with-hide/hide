@@ -5004,12 +5004,7 @@ mod tests {
         assert_eq!(methods_of(&requests), ["pane_processes", "start_agent"]);
         assert_eq!(
             requests[1]["params"]["args"],
-            json!([
-                "--model",
-                "opus",
-                "--",
-                "1\nfix the tests\n    then push"
-            ])
+            json!(["--model", "opus", "--", "1\nfix the tests\n    then push"])
         );
     }
 
