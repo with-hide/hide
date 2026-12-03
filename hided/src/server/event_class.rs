@@ -255,7 +255,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("desk_view_open", Screen),
     ("desktop_activity", Desktop),
     ("desktop_notices", Desktop),
-    ("desktop_notifications_done_set", OwnWindow),
     ("desktop_notifications_set", OwnWindow),
     ("detail_open", Screen),
     ("device_host_consent", Local),

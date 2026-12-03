@@ -5742,10 +5742,6 @@ pub struct UiStateSnapshot {
     /// the wire.
     #[serde(skip)]
     pub product_active_days: crate::product_analytics::ActiveDays,
-    /// Done notifications are independent of Needs You; a fresh install
-    /// leaves them off. Persistence migrates the former shared switch.
-    #[serde(default)]
-    pub desktop_notifications_done: bool,
     /// The screens whose one-line introduction was shown once (B43).
     #[serde(default)]
     pub screen_intros_seen: BTreeSet<ScreenIntro>,
@@ -6732,7 +6728,6 @@ impl Default for UiStateSnapshot {
             product_analytics_enabled: true,
             rail_counts_shown: true,
             product_active_days: Default::default(),
-            desktop_notifications_done: false,
             screen_intros_seen: BTreeSet::new(),
             sidebar_width: default_sidebar_width(),
             font_size: default_font_size(),

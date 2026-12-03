@@ -188,9 +188,6 @@ struct StoredUiState {
     rail_counts_shown: bool,
     #[serde(default)]
     product_active_days: crate::product_analytics::ActiveDays,
-    /// Absent in a store from before the split: keep the old shared choice.
-    #[serde(default)]
-    desktop_notifications_done: Option<bool>,
     #[serde(default)]
     screen_intros_seen: BTreeSet<crate::model::ScreenIntro>,
     #[serde(default = "default_sidebar_width")]
@@ -851,9 +848,6 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             product_analytics_enabled: stored.product_analytics_enabled,
             rail_counts_shown: stored.rail_counts_shown,
             product_active_days: stored.product_active_days,
-            desktop_notifications_done: stored
-                .desktop_notifications_done
-                .unwrap_or(stored.desktop_notifications),
             screen_intros_seen: stored.screen_intros_seen,
             sidebar_width: stored.sidebar_width,
             font_size: stored.font_size,
@@ -1067,7 +1061,6 @@ pub fn save(
         product_analytics_enabled: state.product_analytics_enabled,
         rail_counts_shown: state.rail_counts_shown,
         product_active_days: state.product_active_days,
-        desktop_notifications_done: Some(state.desktop_notifications_done),
         screen_intros_seen: state.screen_intros_seen.clone(),
         sidebar_width: state.sidebar_width,
         font_size: state.font_size,

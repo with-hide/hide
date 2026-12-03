@@ -2707,7 +2707,6 @@ mod tests {
         "first_run",
         "first_run_choices",
         "desktop_notifications",
-        "desktop_notifications_done",
         "screen_intros_seen",
         "sidebar_width",
         "font_size",
