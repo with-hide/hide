@@ -502,6 +502,9 @@ fn spawner() -> Spawner {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             },
             check: false,
         },
@@ -1362,6 +1365,9 @@ fn a_ledger_left_with_a_bound_child_and_no_folder_answers_that_child() {
         terminal_id: Some("device-terminal".into()),
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     };
     ledger.agents.push(child);
     ledger.next_id = ledger.next_id.max(10);

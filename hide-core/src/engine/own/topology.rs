@@ -1171,6 +1171,7 @@ impl Topology {
                             .foreground
                             .as_ref()
                             .map(|program| program.name.clone()),
+                        shell_foreground: pane.live.facts.shell_foreground,
                         agent_status: listed
                             .map_or(Status::Unknown, |agent| agent.live.status)
                             .screen(),

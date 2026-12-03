@@ -1254,14 +1254,7 @@ impl Runtime {
         // The turn rests, with nothing of its own left (a wait is not a
         // stop), and no pull request's checks hold it, which are not the
         // turn's.
-        let rests = row.turn.phase == crate::model::TurnPhase::Resting
-            && !matches!(row.demand.as_str(), "question" | "approval")
-            && !row.blocked
-            && row.wait.is_none()
-            && row.human_turn.is_none()
-            && row.declared_human_turn.is_none()
-            && row.sleep.is_none();
-        if !rests {
+        if !crate::agent_state::turn::rests_on_nothing(row) {
             return None;
         }
         let refused = row.refused.as_ref();

@@ -702,6 +702,7 @@ pub(super) fn apply(
     let shown_before = agent.as_ref().is_some_and(|current| current.live.shown);
     live.heard = true;
     live.facts = facts.clone();
+    applied.changed = before.shell_foreground != facts.shell_foreground;
     if let Some(reported) = facts.cwd.as_ref().filter(|reported| *reported != cwd) {
         cwd.clone_from(reported);
         applied.changed = true;

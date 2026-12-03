@@ -1117,6 +1117,23 @@ pub enum DeskItem {
         sent: String,
         at_ms: u64,
     },
+    /// A session the thread started ended its turn without a letter to the
+    /// thread (operator decision 2026-12-03, `runtime::child_ends`): Hide's
+    /// line, its status mark, the session, how it ended and when, drawn as a
+    /// divider whose press opens the session; it wakes a resting thread and
+    /// is read with the thread's next turn. An older Hide drops the item and
+    /// keeps the rest of the conversation.
+    SessionEnd {
+        id: u64,
+        /// The session's registration and pane, where its row is.
+        agent_id: String,
+        pane_id: String,
+        name: String,
+        end: crate::model::SessionEnd,
+        /// When the turn that ended began: with `agent_id`, which end this is.
+        turn: u64,
+        at_ms: u64,
+    },
     /// The thread's agent asks the operator (PRD Hide Bot 2 D-22, B18,
     /// B46): `hide thread ask`. It waits until the operator answers, across
     /// restarts, or the agent asks again in its place, and the answer goes
@@ -1223,6 +1240,7 @@ impl DeskItem {
             | Self::Handed { id, .. }
             | Self::Letter { id, .. }
             | Self::Answered { id, .. }
+            | Self::SessionEnd { id, .. }
             | Self::Ask { id, .. }
             | Self::Job { id, .. }
             | Self::Approval { id, .. }
@@ -1308,6 +1326,12 @@ impl DeskItem {
                     + body.len()
             }
             Self::Job { job_id, .. } => job_id.len(),
+            Self::SessionEnd {
+                agent_id,
+                pane_id,
+                name,
+                ..
+            } => agent_id.len() + pane_id.len() + name.len(),
             Self::Letter {
                 agent_id,
                 pane_id,

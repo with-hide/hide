@@ -2004,6 +2004,9 @@ fn hide_memory_reads_a_person_only_in_a_pane_no_agent_runs_in() {
         terminal_id: None,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     });
     runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
     assert_eq!(

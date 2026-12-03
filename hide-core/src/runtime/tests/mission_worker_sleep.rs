@@ -60,6 +60,9 @@ fn registration(id: &str, pane: &str, parent: Option<&str>) -> AgentRecord {
         terminal_id: None,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     }
 }
 

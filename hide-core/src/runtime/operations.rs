@@ -517,6 +517,7 @@ impl Runtime {
     pub(crate) fn tick_async_operations(&mut self, now_unix_ms: u64) -> bool {
         self.drive_unreadable_letters();
         self.drive_blocked_notes();
+        self.drive_child_ends(now_unix_ms);
         self.drive_heal_letters(now_unix_ms);
         self.drive_mission_reports(now_unix_ms);
         // A mission view coming due is announced, not rebuilt, here: the

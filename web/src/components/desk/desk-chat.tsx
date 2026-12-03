@@ -2,7 +2,7 @@ import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, CornerDow
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
-import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
+import { approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
 import { splitQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
@@ -35,6 +35,7 @@ import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
 import { messageGroups, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
 import { LetterBand } from "../conversation/letter-band";
+import { SessionEndLine } from "../conversation/session-end-line";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { useSentPictures } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
@@ -696,6 +697,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "user":
         return { key: "me", at: item.at_ms, agent: null };
       case "model":
+      case "session_end":
         return null;
       case "reply":
         return { key: "bot", at: item.at_ms, agent: item.agent };
@@ -750,6 +752,14 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         return (
           <div data-desk-item="letter" data-desk-letter-kind={item.letter_kind}>
             <LetterBand letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} name={<SessionChip session={handedSession(item)} look="band" onPress={() => actions.onHanded(item.pane_id)} />} />
+          </div>
+        );
+      }
+      case "session_end": {
+        const end = deskSessionEnd(item);
+        return (
+          <div data-desk-item="session_end">
+            <SessionEndLine end={end} name={<SessionChip session={end.session} onPress={() => actions.onHanded(item.pane_id)} />} />
           </div>
         );
       }

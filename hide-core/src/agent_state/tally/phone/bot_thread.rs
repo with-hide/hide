@@ -157,6 +157,14 @@ pub enum PhoneItem {
         sent: String,
         at_ms: u64,
     },
+    /// Hide's line for a session the thread started that ended its turn
+    /// without a word to the thread (`DeskItem::SessionEnd`), by its name.
+    SessionEnd {
+        id: u64,
+        name: String,
+        end: crate::model::SessionEnd,
+        at_ms: u64,
+    },
     /// The bot asks the operator (B18, B46).
     Ask {
         id: u64,
@@ -289,6 +297,12 @@ enum ItemIn {
         id: u64,
         name: String,
         sent: String,
+        at_ms: u64,
+    },
+    SessionEnd {
+        id: u64,
+        name: String,
+        end: crate::model::SessionEnd,
         at_ms: u64,
     },
     Ask {
@@ -581,6 +595,17 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             sent,
             at_ms,
         },
+        ItemIn::SessionEnd {
+            id,
+            name,
+            end,
+            at_ms,
+        } => PhoneItem::SessionEnd {
+            id,
+            name,
+            end,
+            at_ms,
+        },
         ItemIn::Ask {
             id,
             question,
@@ -718,6 +743,8 @@ mod tests {
             {"kind": "ask", "id": 7, "question": "서명 키를 새로 만들까요?", "choices": ["새로 만들기", "멈추기"],
                 "session": {"agent_id": "a1", "pane_id": "secret-pane-1", "name": "release-check"}, "at_ms": 4,
                 "answer": null},
+            {"kind": "session_end", "id": 9, "agent_id": "a1", "pane_id": "secret-pane-1", "name": "release-check",
+                "end": "error", "turn": 1, "at_ms": 5},
             {"kind": "later_kind", "id": 8},
         ])))
         .unwrap();
@@ -732,10 +759,23 @@ mod tests {
                 PhoneItem::Reply { .. } => "reply",
                 PhoneItem::Job { .. } => "job",
                 PhoneItem::Ask { .. } => "ask",
+                PhoneItem::SessionEnd { .. } => "session_end",
                 _ => "other",
             })
             .collect();
-        assert_eq!(kinds, ["letter", "answered", "reply", "job", "ask"]);
+        assert_eq!(
+            kinds,
+            ["letter", "answered", "reply", "job", "ask", "session_end"]
+        );
+        assert_eq!(
+            page.items[5],
+            PhoneItem::SessionEnd {
+                id: 9,
+                name: "release-check".into(),
+                end: crate::model::SessionEnd::Error,
+                at_ms: 5,
+            }
+        );
         assert_eq!(
             page.items[3],
             PhoneItem::Job {

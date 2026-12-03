@@ -29,6 +29,7 @@ import { PostTools, type PostAction } from "./post-menu";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
 import { LetterBand } from "../conversation/letter-band";
+import { SessionEndLine } from "../conversation/session-end-line";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { QuestionLineView } from "../conversation/question-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
@@ -222,6 +223,8 @@ function RowBody({ row, words, lit, found, actions, open, onToggle, foot }: { ro
       const peer = row.letter.peer;
       return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={peer ? <SessionChip session={peer} look="band" onPress={() => actions.onSession(peer)} /> : undefined} />;
     }
+    case "end":
+      return <SessionEndLine end={row.end} name={<SessionChip session={row.end.session} onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(row.line.text, found.term) : null} live={row.live} />;
     case "run":
@@ -252,7 +255,7 @@ function RowBody({ row, words, lit, found, actions, open, onToggle, foot }: { ro
 /**
  * Who writes a row of a session's conversation: the operator's words are mine; the agent's words, its calls and
  * their lines, what Hide did, the Views, a question and the foot are the agent's message; a letter from another session,
- * a background task's end and the word an interrupted turn leaves stand in the messages' column as no one's.
+ * an end and the word an interrupted turn leaves stand in the messages' column as no one's.
  */
 function rowWriter(row: ConversationRow): MessageWriter | null {
   switch (row.kind) {
@@ -262,6 +265,7 @@ function rowWriter(row: ConversationRow): MessageWriter | null {
       return { key: "agent", at: row.line.atMs };
     case "letter":
     case "background":
+    case "end":
       return null;
     case "run":
     case "work":

@@ -205,9 +205,104 @@ fn fits(part: &str, max: usize) -> bool {
         && (count <= max || (count == max + 1 && part.ends_with(BELL_CUT)))
 }
 
+/// The name a ring of Hide's own notices gives its writer: Hide itself.
+pub const BELL_HIDE_SENDER: &str = "Hide";
+
+/// What Hide's notice that a delegated session ended its turn without a word
+/// to its parent opens with (the cell's first line, and so the summary of
+/// the doorbell's line that rings for it): [`END_DONE`] for a finished turn
+/// or [`END_STOPPED`] for a stopped one, a space, the session's name, and
+/// after a stop ` (<reason>)`, a word of lowercase letters. [`end_notice`]
+/// writes it and [`end_notice_of`] reads it back, so a conversation draws
+/// Hide's bell for it as the end's line rather than as a letter.
+pub const END_DONE: char = '✓';
+pub const END_STOPPED: char = '■';
+
+/// A session's end as Hide's notice says it ([`end_notice_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndNotice<'a> {
+    pub stopped: bool,
+    /// The session's name as the line carries it, cut as a summary is.
+    pub name: &'a str,
+    /// The stop's reason word; none for a finished turn, and for a stop
+    /// whose reason the line's cut left out.
+    pub reason: Option<&'a str>,
+}
+
+/// The first line of Hide's notice that session `name` ended: finished
+/// with no `reason`, else stopped for it.
+pub fn end_notice(name: &str, reason: Option<&str>) -> String {
+    match reason {
+        None => format!("{END_DONE} {name}"),
+        Some(reason) => format!("{END_STOPPED} {name} ({reason})"),
+    }
+}
+
+/// The end `summary` says, when it is the first line [`end_notice`] wrote.
+pub fn end_notice_of(summary: &str) -> Option<EndNotice<'_>> {
+    let (stopped, rest) = match summary.strip_prefix(END_DONE) {
+        Some(rest) => (false, rest),
+        None => (true, summary.strip_prefix(END_STOPPED)?),
+    };
+    let rest = rest.strip_prefix(' ')?;
+    let said = rest
+        .strip_suffix(')')
+        .and_then(|head| head.rsplit_once(" ("))
+        .filter(|(name, reason)| {
+            stopped
+                && !name.is_empty()
+                && !reason.is_empty()
+                && reason.chars().all(|c| c.is_ascii_lowercase())
+        });
+    let (name, reason) = match said {
+        Some((name, reason)) => (name, Some(reason)),
+        None => (rest, None),
+    };
+    (!name.trim().is_empty()).then_some(EndNotice {
+        stopped,
+        name,
+        reason,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the notice writes is what the conversation reads back, a long
+    /// name's cut included, and nothing else reads as one.
+    #[test]
+    fn an_end_notice_reads_back_as_written() {
+        let done = end_notice("fix login", None);
+        assert_eq!(
+            end_notice_of(&done),
+            Some(EndNotice {
+                stopped: false,
+                name: "fix login",
+                reason: None
+            })
+        );
+        let stopped = end_notice("deploy (prod)", Some("error"));
+        assert_eq!(
+            end_notice_of(&stopped),
+            Some(EndNotice {
+                stopped: true,
+                name: "deploy (prod)",
+                reason: Some("error")
+            })
+        );
+        assert_eq!(
+            end_notice_of("■ a very long session name that the line cut…"),
+            Some(EndNotice {
+                stopped: true,
+                name: "a very long session name that the line cut…",
+                reason: None
+            })
+        );
+        for other in ["✓", "✓ ", "■x", "PR #881 merged", "✓done"] {
+            assert_eq!(end_notice_of(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn a_doorbells_line_names_its_sender() {
