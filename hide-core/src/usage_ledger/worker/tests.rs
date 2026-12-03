@@ -799,20 +799,13 @@ fn a_devices_files_are_read_and_a_paired_machines_days_are_asked() {
         .map(|status| {
             (
                 status.device.as_str(),
-                status.way,
                 status.as_of_ms.is_some(),
-                status.reading,
+                status.away,
             )
         })
         .collect();
-    devices.sort_by(|a, b| a.0.cmp(b.0));
-    assert_eq!(
-        devices,
-        [
-            ("mini", Way::Asked, true, false),
-            ("ssh-box", Way::Read, true, false)
-        ]
-    );
+    devices.sort();
+    assert_eq!(devices, [("mini", true, false), ("ssh-box", true, false)]);
     let range = report.projection.unwrap().year.all.clone();
     let day = range.days.iter().find(|day| day.date == today).unwrap();
     let mut split: Vec<_> = day
@@ -833,8 +826,9 @@ fn a_devices_files_are_read_and_a_paired_machines_days_are_asked() {
         peer_days::answer(&report.own.daily, &report.own.ai, "physical-device", None).unwrap();
     assert!(own.days.iter().all(|row| row.totals.tokens.input == 10));
 
-    // Unnamed, a machine is neither read nor asked; its days stay, and it is
-    // shown away as of its last update, which the store keeps for a restart.
+    // Offline but still known, a machine is neither read nor asked; its days
+    // stay, and it is shown away as of its last update, which the store
+    // keeps for a restart.
     let as_of = |devices: &[DeviceStatus], name: &str| {
         devices
             .iter()
@@ -845,10 +839,19 @@ fn a_devices_files_are_read_and_a_paired_machines_days_are_asked() {
         as_of(&report.devices, "mini"),
         as_of(&report.devices, "ssh-box"),
     );
-    engine.sources(&[]);
+    let offline = |device: &str| Source {
+        device: device.into(),
+        reach: Reach::Away,
+    };
+    engine.sources(&[
+        offline("mini"),
+        offline("ssh-box"),
+        offline("never-counted"),
+    ]);
     assert_eq!((engine.readers.len(), engine.asks.len()), (1, 0));
     let away = engine.report(true, &Default::default()).devices;
-    assert!(away.iter().all(|status| status.away && !status.reading));
+    assert_eq!(away.len(), 2, "a machine never counted has nothing to show");
+    assert!(away.iter().all(|status| status.away));
     assert_eq!(
         (as_of(&away, "mini"), as_of(&away, "ssh-box")),
         (mini_at, ssh_at)
@@ -858,15 +861,17 @@ fn a_devices_files_are_read_and_a_paired_machines_days_are_asked() {
         .updated()
         .unwrap()
         .into_iter()
-        .map(|row| (row.device, row.read, Some(row.at)))
+        .map(|row| (row.device, Some(row.at)))
         .collect();
     assert_eq!(
         stored,
-        [
-            ("mini".to_owned(), false, mini_at),
-            ("ssh-box".to_owned(), true, ssh_at)
-        ]
+        [("mini".to_owned(), mini_at), ("ssh-box".to_owned(), ssh_at)]
     );
+
+    // Removed from Hide, a machine is not named: it is no longer listed,
+    // and its kept days still count.
+    engine.sources(&[]);
+    assert!(engine.report(true, &Default::default()).devices.is_empty());
     let kept = engine.store.daily().unwrap();
     assert!(
         kept.iter()

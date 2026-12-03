@@ -207,7 +207,6 @@ fn a_received_answer_replaces_its_days_and_leaves_the_rest() {
         store.updated().unwrap(),
         [crate::usage_ledger::store::Updated {
             device: "mini".to_owned(),
-            read: false,
             at: 12
         }]
     );

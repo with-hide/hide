@@ -35,7 +35,8 @@ pub struct History {
     pub year: Surface,
     pub models: Vec<query::ModelDay>,
     pub models_limited: bool,
-    /// Each other machine the ledger counts, and how current its days are.
+    /// Each other machine the ledger counts that Hide still knows, and how
+    /// current its days are.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<DeviceState>,
 }
@@ -43,19 +44,14 @@ pub struct History {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeviceState {
     pub device: String,
-    /// `read`: its files, read here; `asked`: the days its own Hide counted.
-    pub way: &'static str,
     /// When its usage was last read or handed whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub as_of_ms: Option<u64>,
-    /// Its first read of its history is not done.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub reading: bool,
     /// Its last read or ask failed; the cause is in the diagnostic log.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
-    /// Neither read nor asked now (offline, or no longer connected): its kept
-    /// days still count, as of `as_of_ms`.
+    /// Hide still knows it but reaches it neither to read nor to ask
+    /// (offline): its kept days still count, as of `as_of_ms`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,
 }
@@ -89,12 +85,7 @@ impl Publication {
                 .iter()
                 .map(|device| DeviceState {
                     device: device.device.clone(),
-                    way: match device.way {
-                        crate::usage_ledger::worker::Way::Read => "read",
-                        crate::usage_ledger::worker::Way::Asked => "asked",
-                    },
                     as_of_ms: device.as_of_ms,
-                    reading: device.reading,
                     failed: device.failure.is_some(),
                     away: device.away,
                 })

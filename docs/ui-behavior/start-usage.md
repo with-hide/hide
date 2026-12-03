@@ -83,6 +83,7 @@ The squares show the most recent thirty civil dates in Sunday-first columns, wit
 The selected period's cost and new-token total stay visible while a day is inspected, below the bars or beside the grass.
 The core prepares daily amounts, boundaries and quartile levels; the page selects and sums those amounts without repricing calls or reading sessions.
 The amounts count every machine the ledger counts: this one, each connected device with no Hide of its own, read here, and each machine this one opens that runs its own Hide, whose days it hands over ([ADR 0028](../adr/0028-usage-accounting.md)); account limits stay this machine's own.
+A device that only another machine opens is counted there, not here, so two machines can show different totals.
 Closed nonzero days set quartiles, or quarters of the maximum with fewer than seven such days; level zero uses secondary and the other four use primary over secondary.
 During initial backfill unread cells are outlined, and file progress and `so far` remain visible.
 Hover or keyboard focus previews a day in the summary; clicking pins it, leaving restores the pinned day, and Today returns to today.

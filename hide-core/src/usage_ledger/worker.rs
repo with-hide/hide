@@ -83,27 +83,15 @@ impl PartialEq for Own {
 
 impl Eq for Own {}
 
-/// How the ledger counts a machine other than this one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Way {
-    /// Its files, read through its node: a device with no Hide of its own.
-    Read,
-    /// The days its own Hide counted, asked of its core.
-    Asked,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceStatus {
     pub device: String,
-    pub way: Way,
     /// When its usage was last read or handed whole; absent before the
     /// first time.
     pub as_of_ms: Option<u64>,
-    /// Its first read of its history is not done.
-    pub reading: bool,
     pub failure: Option<&'static str>,
-    /// It is neither read nor asked now (offline, or no longer connected):
-    /// its kept days still count, as of `as_of_ms`.
+    /// Hide still knows it but reaches it neither to read nor to ask
+    /// (offline): its kept days still count, as of `as_of_ms`.
     pub away: bool,
 }
 
@@ -119,6 +107,10 @@ pub enum Reach {
         key: String,
         link: Arc<dyn CoreLink>,
     },
+    /// A machine Hide still knows that it cannot reach now: neither read nor
+    /// asked, and shown as of its last update. A machine Hide no longer
+    /// knows is not named at all, and its kept days only count.
+    Away,
 }
 
 #[derive(Clone)]
@@ -135,6 +127,7 @@ impl PartialEq for Source {
                 (Reach::Ask { key: a, link: x }, Reach::Ask { key: b, link: y }) => {
                     a == b && Arc::ptr_eq(x, y)
                 }
+                (Reach::Away, Reach::Away) => true,
                 _ => false,
             }
     }
@@ -400,9 +393,7 @@ impl Reader {
     fn status(&self) -> DeviceStatus {
         DeviceStatus {
             device: self.device.clone(),
-            way: Way::Read,
             as_of_ms: self.read_at,
-            reading: self.agents.iter().any(|work| work.progress.reading),
             failure: self.agents.iter().find_map(|work| work.progress.failure),
             away: false,
         }
@@ -434,9 +425,7 @@ impl PeerAsk {
     fn status(&self) -> DeviceStatus {
         DeviceStatus {
             device: self.device.clone(),
-            way: Way::Asked,
             as_of_ms: self.received_at,
-            reading: self.passed.is_none(),
             failure: self.failure,
             away: false,
         }
@@ -471,7 +460,9 @@ struct Engine {
     peer_ai_rows: Arc<Vec<(String, AiRow)>>,
     /// When each other machine's days were last brought up to date, as
     /// stored, so one that is away is still shown as of then.
-    updated: std::collections::BTreeMap<String, (Way, u64)>,
+    updated: std::collections::BTreeMap<String, u64>,
+    /// The machines Hide still knows but cannot reach now (`Reach::Away`).
+    away: Vec<String>,
     failure: Option<&'static str>,
     /// Version 3 calls still wait to be moved (`Store::convert`): until they
     /// are, no call is read, counted or pruned.
@@ -580,11 +571,9 @@ impl Engine {
             peer_ai_rows: Arc::new(peer_ai_rows),
             updated: updated
                 .into_iter()
-                .map(|row| {
-                    let way = if row.read { Way::Read } else { Way::Asked };
-                    (row.device, (way, row.at))
-                })
+                .map(|row| (row.device, row.at))
                 .collect(),
+            away: Vec::new(),
             failure: None,
             converting,
             converted: 0,
@@ -863,12 +852,17 @@ impl Engine {
     /// same way keeps its progress, one no longer named stops being read or
     /// asked, and its kept days stay (the operator decided they do).
     fn sources(&mut self, sources: &[Source]) {
+        self.away = sources
+            .iter()
+            .filter(|source| matches!(source.reach, Reach::Away))
+            .map(|source| source.device.clone())
+            .collect();
         let wanted_read: Vec<(&str, &Arc<dyn NodeLink>)> = sources
             .iter()
             .filter(|source| source.device != self.device)
             .filter_map(|source| match &source.reach {
                 Reach::Read(link) => Some((source.device.as_str(), link)),
-                Reach::Ask { .. } => None,
+                Reach::Ask { .. } | Reach::Away => None,
             })
             .collect();
         let kept = self.readers.len();
@@ -888,7 +882,7 @@ impl Engine {
             }
             match Reader::new(&self.store, device.to_owned(), Some(Arc::clone(link))) {
                 Ok(mut reader) => {
-                    reader.read_at = self.updated.get(device).map(|(_, at)| *at);
+                    reader.read_at = self.updated.get(device).copied();
                     self.readers.push(reader);
                 }
                 Err(code) => self.failed(code),
@@ -921,7 +915,7 @@ impl Engine {
                 pass: None,
                 passed: None,
                 next_at: None,
-                received_at: self.updated.get(&source.device).map(|(_, at)| *at),
+                received_at: self.updated.get(&source.device).copied(),
                 failure: None,
             });
         }
@@ -1006,7 +1000,7 @@ impl Engine {
                 }
                 if answered {
                     let device = self.asks[index].device.clone();
-                    self.updated.insert(device, (Way::Asked, now));
+                    self.updated.insert(device, now);
                 }
             }
             let ask = &mut self.asks[index];
@@ -1095,7 +1089,7 @@ impl Engine {
         if let Err(code) = self.store.read_through(&device, now) {
             diagnostic(code, None, 0);
         }
-        self.updated.insert(device, (Way::Read, now));
+        self.updated.insert(device, now);
     }
 
     fn finish(&mut self, reader: usize, index: usize, now: u64, zone: &jiff::tz::TimeZone) {
@@ -1279,8 +1273,8 @@ impl Engine {
         self.costs.published()
     }
 
-    /// Every other machine the ledger counts: those read or asked now, then
-    /// those away, whose kept days still count as of their last update.
+    /// Every other machine the ledger counts that Hide still knows: those
+    /// read or asked now, then those away, as of their last update.
     fn devices(&self) -> Vec<DeviceStatus> {
         let mut devices: Vec<DeviceStatus> = self.readers[1..]
             .iter()
@@ -1291,13 +1285,11 @@ impl Engine {
             .updated
             .iter()
             .filter(|(device, _)| {
-                **device != self.device && !devices.iter().any(|now| now.device == **device)
+                self.away.contains(device) && !devices.iter().any(|now| now.device == **device)
             })
-            .map(|(device, (way, at))| DeviceStatus {
+            .map(|(device, at)| DeviceStatus {
                 device: device.clone(),
-                way: *way,
                 as_of_ms: Some(*at),
-                reading: false,
                 failure: None,
                 away: true,
             })
