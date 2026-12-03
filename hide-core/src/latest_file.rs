@@ -272,8 +272,7 @@ impl<T> Keyed<T> {
     }
 
     fn pending(&self, path: &Path) -> bool {
-        self.writing.as_deref() == Some(path)
-            || self.queue.iter().any(|(queued, _)| queued == path)
+        self.writing.as_deref() == Some(path) || self.queue.iter().any(|(queued, _)| queued == path)
     }
 }
 

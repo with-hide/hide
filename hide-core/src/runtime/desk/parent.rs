@@ -263,8 +263,7 @@ impl Runtime {
         let same = row.session_id == answer.session
             && row.state_change_seq == answer.state_change
             && row.changed_at_unix_ms == answer.changed_at_ms
-            && row.asked.as_ref().map(|asked| asked.command.as_str())
-                == answer.asked.as_deref();
+            && row.asked.as_ref().map(|asked| asked.command.as_str()) == answer.asked.as_deref();
         if same {
             Ok(())
         } else {
@@ -1992,7 +1991,10 @@ pub(super) mod tests {
             Some(crate::access::DESK_NO_PROMPT),
             "the prompt moved on before the guest's permit came"
         );
-        assert!(guest.typed.lock().unwrap().is_empty(), "no key reached the guest");
+        assert!(
+            guest.typed.lock().unwrap().is_empty(),
+            "no key reached the guest"
+        );
     }
 
     /// Review round 2, O1: what a thread's sessions ask is read again only
@@ -2193,8 +2195,7 @@ pub(super) mod tests {
         };
         let registered = |thread: u64| {
             let (client, authority, actor) = identity(thread);
-            crate::coordination::executor::register_code_owned(&client, &authority, &actor)
-                .unwrap()
+            crate::coordination::executor::register_code_owned(&client, &authority, &actor).unwrap()
         };
         let (one, two) = (registered(1), registered(2));
         let ledger = || (*shared.lock().unwrap().delivery_state().unwrap()).clone();

@@ -217,7 +217,9 @@ impl ThreadAsk {
 
     /// The pane of the session it is about.
     pub(crate) fn pane(&self) -> Option<&str> {
-        self.session.as_ref().map(|session| session.pane_id.as_str())
+        self.session
+            .as_ref()
+            .map(|session| session.pane_id.as_str())
     }
 
     /// Its card, waiting.

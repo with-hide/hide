@@ -588,7 +588,9 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     let mut body = body.unwrap();
     assert_eq!(line.ask.map(|ask| ask.item), Some(3));
     assert_eq!(waiting(&body), [3]);
-    assert!(matches!(&body.conversation.items[0], DeskItem::Ask { question: asked, .. } if *asked == question(3)));
+    assert!(
+        matches!(&body.conversation.items[0], DeskItem::Ask { question: asked, .. } if *asked == question(3))
+    );
     assert!(body.conversation.next_id() > 3);
     assert_eq!(rebuilt, [1], "saved again once the store is in place");
 
@@ -601,11 +603,18 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     // The same, its card cut by the conversation's cap since.
     let (line, body, _) = started(Some(3), vec![user(4, "고마워", 10)], 3);
     assert!(line.ask.is_none());
-    assert!(waiting(&body.unwrap()).is_empty(), "no answered card comes back");
+    assert!(
+        waiting(&body.unwrap()).is_empty(),
+        "no answered card comes back"
+    );
 
     // Replaced, its body written and the index not: the newer question was
     // never told to its agent, so the one the index holds waits again.
-    let (line, body, _) = started(Some(3), vec![card(3, false, true), card(4, false, false)], 0);
+    let (line, body, _) = started(
+        Some(3),
+        vec![card(3, false, true), card(4, false, false)],
+        0,
+    );
     assert_eq!(line.ask.map(|ask| ask.item), Some(3));
     assert_eq!(waiting(&body.unwrap()), [3]);
 

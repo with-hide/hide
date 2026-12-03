@@ -132,15 +132,18 @@ impl Runtime {
                 message,
             });
         }
-        let about = ask.pane().map(str::to_owned).map_or_else(String::new, |pane| {
-            let name = self
-                .agent_rows()
-                .find(|row| row.pane_id == pane)
-                .map(|row| row.identity_label.clone())
-                .or(named)
-                .unwrap_or_else(|| pane.clone());
-            format!(" about {name} (pane {pane})")
-        });
+        let about = ask
+            .pane()
+            .map(str::to_owned)
+            .map_or_else(String::new, |pane| {
+                let name = self
+                    .agent_rows()
+                    .find(|row| row.pane_id == pane)
+                    .map(|row| row.identity_label.clone())
+                    .or(named)
+                    .unwrap_or_else(|| pane.clone());
+                format!(" about {name} (pane {pane})")
+            });
         Some(format!(
             "The operator answered your question{about}: \"{}\"\nTheir answer:\n{text}",
             ask.line()
@@ -568,7 +571,13 @@ mod tests {
         let mut bot = Bot::new(root.path());
         assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
         let (tag, _) = bot.sends().pop().expect("the turn went");
-        ask_as(&mut bot.runtime, &desk_caller_id(bot.grant), &["Merge"], None).unwrap();
+        ask_as(
+            &mut bot.runtime,
+            &desk_caller_id(bot.grant),
+            &["Merge"],
+            None,
+        )
+        .unwrap();
         ended(&mut bot.runtime, 0, tag);
         let stale = bot.runtime.desk.threads.line(1).unwrap().ask.clone();
         let card = stale.as_ref().expect("its question waits").item;
