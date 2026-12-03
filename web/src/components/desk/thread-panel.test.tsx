@@ -143,17 +143,19 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   const updates = [
     typed("README 첫 줄을 읽고 편지로 알려 줘"), said("첫 줄은 shop이에요"),
     letter("hide:thread:2", "고마워, 이제 끝내도 돼"), said("끝낼게요"),
-    letter("리뷰어", "테스트도 봐 줘"), said("볼게요"),
+    letter("리뷰어", "테스트도 봐 줘"), { sessionUpdate: "tool_call", toolCallId: "sent", title: "", kind: "execute", status: "completed" }, said("볼게요"),
     letter("hide:thread:9", "이 스레드는 이 창이 몰라요"), said("네"),
     typed("다크도 찍어줘"), said("찍을게요"),
   ];
   const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { startedByDesk: true });
-  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts: {}, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const parts = { sent: { kind: "letter", to: "리뷰어", body: "지금 볼게요", letter_kind: "reply", reply_to: "letter-7" } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const heads = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((message) => !message.dataset.deskMessageGrouped)
     .map((message) => [message.dataset.deskMessage, message.querySelector("[data-desk-message-head] b")?.textContent]);
   expect(heads).toEqual([
     ["bot", "배포 점검"], ["agent", "Claude Code"],
     ["bot", "배포 점검"], ["agent", "Claude Code"],
+    // The answer the session sent heads its own agent's message, never standing under the letter it answers.
     ["session", "리뷰어"], ["agent", "Claude Code"],
     // A thread this window cannot place is no one's band, as a letter with no sender is.
     ["agent", "Claude Code"],
@@ -163,6 +165,7 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   expect(container.querySelectorAll('[data-desk-message="bot"] [data-bot-face]')).toHaveLength(2);
   expect(container.textContent).not.toContain("hide:thread:2");
   expect(container.querySelectorAll('[data-desk-message="me"]')).toHaveLength(1);
+  expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter]')?.textContent).toContain("지금 볼게요");
 });
 
 it("keeps an ended session's record above the foot that stands in its box's place", async () => {

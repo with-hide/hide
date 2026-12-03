@@ -273,9 +273,9 @@ const AGENT: Sender = { kind: "agent" };
 /**
  * Who writes a row of a session's conversation, by where its input came from (operator 2026-12-04): the words the
  * operator typed are mine, the task a bot handed and a letter its thread sent are that bot's, and a letter from another
- * session is that session's; the agent's words, its calls and their lines, what Hide did, the Views, a question and the
- * foot are the agent's message; a letter the session sent stands with the turn that sent it, and a letter no one can be
- * named for, an end and the word an interrupted turn leaves stand in the messages' column as no one's.
+ * session is that session's; the agent's words, its calls and their lines, the letters it sent, what Hide did, the Views,
+ * a question and the foot are the agent's message; a letter no one can be named for, an end and the word an interrupted
+ * turn leaves stand in the messages' column as no one's.
  */
 function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | null {
   switch (row.kind) {
@@ -285,7 +285,7 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
     case "text":
       return { key: "agent", at: row.line.atMs, sender: AGENT };
     case "letter":
-      return row.letter.direction === "received" ? letterWriter(row.letter.peer, row.at, bots) : null;
+      return row.letter.direction === "received" ? letterWriter(row.letter.peer, row.at, bots) : { key: "agent", at: null, sender: AGENT };
     case "background":
     case "end":
       return null;
