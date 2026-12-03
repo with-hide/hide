@@ -33,9 +33,6 @@ pub(super) const ATTENTION_LIMIT: usize = 16;
 /// How old a project's pull request read must be before a mission's ask
 /// reads it again (D-09).
 const MISSION_READ_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
-/// Mission notices one delivery pass claims (B5); the human notices of the
-/// ledger keep their own cap.
-const MISSION_NOTICE_LIMIT: usize = 8;
 /// What the last evaluation read, so a tick with nothing moved does
 /// nothing.
 #[derive(Default)]
@@ -2246,91 +2243,6 @@ impl Runtime {
         for id in ids {
             self.ask_mission_pulls(&id);
         }
-    }
-
-    /// Claims the notices for what waits on the operator on a mission's own
-    /// 내 차례 row (B5): a raise only the operator settles, and a mission's
-    /// safety net as it comes up, once for the raises it holds (no held raise
-    /// told before). Each is told once, marked in the book before any channel
-    /// runs, so a restart never tells it again; the rest wait for the next
-    /// pass past the cap.
-    pub(crate) fn claim_mission_notices(&mut self) -> Vec<crate::delivery::worker::HumanNotice> {
-        use crate::delivery::worker::{HumanNotice, HumanNoticeKind};
-        let now = super::memory::now_ms();
-        // Per claim, the mission and the nodes it tells of, the first named.
-        let mut claims: Vec<(usize, Vec<usize>, &'static str)> = Vec::new();
-        // A standing net owns one notice. A new raise inherits that notice
-        // before an earlier raise can leave it, even if this pass is capped.
-        let mut inherited = Vec::new();
-        for (at, mission) in self.missions.book.missions.iter().enumerate() {
-            // A mission an external tool keeps tells the operator nothing;
-            // what it holds unannounced is told once the tool lets go of it
-            // (PRD hide-external-control B30, D-14).
-            if !mission.status.asks()
-                || self.mission_stale(mission)
-                || self.mission_tool(mission).is_some_and(|tool| tool.owns)
-            {
-                continue;
-            }
-            for (index, node) in mission.nodes().enumerate() {
-                if claims.len() == MISSION_NOTICE_LIMIT {
-                    break;
-                }
-                let waits = node.attention.as_ref().is_some_and(|attention| {
-                    attention.reason.operator_first() && !attention.notified
-                });
-                if waits {
-                    claims.push((at, vec![index], "mission.attention_noticed"));
-                }
-            }
-            let Some(net) = self.mission_safety_net(mission, now) else {
-                continue;
-            };
-            let told = net
-                .nodes
-                .iter()
-                .any(|&index| crate::mission_health::held_notified(mission, index));
-            if told {
-                for index in net.nodes {
-                    if !crate::mission_health::held_notified(mission, index) {
-                        inherited.push((at, index));
-                    }
-                }
-            } else if claims.len() < MISSION_NOTICE_LIMIT {
-                claims.push((at, net.nodes, "mission.safety_net_noticed"));
-            }
-        }
-        if claims.is_empty() && inherited.is_empty() {
-            return Vec::new();
-        }
-        for (at, index) in inherited {
-            crate::mission_health::mark_held_notified(&mut self.missions.book.missions[at], index);
-        }
-        let mut notices = Vec::new();
-        for (at, nodes, kind) in claims {
-            let mission = &mut self.missions.book.missions[at];
-            let Some(&first) = nodes.first() else {
-                continue;
-            };
-            for &index in &nodes {
-                crate::mission_health::mark_held_notified(mission, index);
-            }
-            let node = mission.node_at(first);
-            crate::diagnostic!(json!({
-                "component": "missions", "kind": kind,
-                "mission": mission.id, "node": node.key, "nodes": nodes.len(),
-                "reason": node.attention.as_ref().map(|attention| attention.reason.as_str()),
-            }));
-            notices.push(HumanNotice {
-                id: mission.id.clone(),
-                actor: mission.conductor.actor.clone(),
-                kind: HumanNoticeKind::MissionAttention,
-                recipient: mission.blueprint.title.clone(),
-                about: node.plan.title.clone(),
-            });
-        }
-        self.save_missions();
-        notices
     }
 
     /// The mission's safety net now (`mission_health::safety_net`), as every

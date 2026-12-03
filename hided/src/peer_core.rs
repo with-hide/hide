@@ -1406,6 +1406,13 @@ impl Computers for PeerCore {
             .and_then(|key| self.out(&key))
             .is_some_and(|out| out.try_send(message).is_ok())
     }
+
+    fn reads_lines(&self, key: &str) -> bool {
+        PeerKey::from_hex(key)
+            .ok()
+            .and_then(|key| self.host.peers().and_then(|peers| peers.link(&key)))
+            .is_some_and(|link| link.agreed().has(hide_peer::protocol::hello::NOTICE_LINES))
+    }
 }
 
 impl CoreLink for PeerCore {
@@ -1883,7 +1890,6 @@ mod tests {
         // Someone is at the Mac, whose window shows notifications.
         let mac_desktop = Arc::new(DesktopNotices::new());
         mac_desktop.set(1, true);
-        mac_desktop.set_waiting(1, true);
         mac_desktop.activity(1, true);
         let mut windows = mac_desktop.subscribe();
         let pair = Pair::with(Duration::from_secs(30), mac_desktop).await;
@@ -1894,7 +1900,6 @@ mod tests {
         // whose agent asks.
         let at = Instant::now();
         pair.pc_list.send_replace(list("working", "none"));
-        pair.pc_desktop.observe(&list("working", "none"), at);
         pair.pc_list.send_replace(list("needs_you", "question"));
         pair.mac_core
             .until("the PC's Needs You on the Mac", |core| {
@@ -1907,9 +1912,17 @@ mod tests {
         assert_eq!(from, pair.pc_key);
         assert_eq!(work.unwrap()["rows"][0]["title"], "Fix login");
 
+        // The PC's notifier rings the line: the Mac is its place.
+        let asking = list("needs_you", "question");
+        let agent = asking.agents().next().unwrap();
+        let key = hide_core::agent_state::phone::AgentKey {
+            device_id: agent.device_id.clone(),
+            pane_id: agent.pane_id.clone(),
+        };
+        let notice = hide_core::agent_state::push::agent_notice(&key, agent);
         assert_eq!(
-            pair.pc_desktop.observe(&list("needs_you", "question"), at),
-            [],
+            pair.pc_desktop.ring(&notice, &notice, at),
+            crate::desktop_notices::Placed::Computer(pair.mac_key.clone()),
             "the Mac is the place, not the phones"
         );
         let frame: Value = serde_json::from_str(
@@ -1923,7 +1936,7 @@ mod tests {
         assert_eq!(frame["payload"]["notices"][0]["peer"], pair.pc_key);
         assert_eq!(frame["payload"]["notices"][0]["place"], "shop-api");
 
-        pair.pc_desktop.observe(&list("seen", "none"), at);
+        pair.pc_desktop.withdraw_notices(&[notice.key.clone()]);
         let frame: Value = serde_json::from_str(
             &within("the close on the Mac", windows.recv())
                 .await

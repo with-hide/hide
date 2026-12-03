@@ -20,8 +20,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use subtle::ConstantTimeEq;
 
 use super::store::{
-    self, ApnsRegistration, FcmRegistration, Notifications, PhoneOrigin, PhoneRecord, PhonesFile,
-    PushSubscription,
+    self, ApnsRegistration, FcmRegistration, Notifications, Opens, PhoneOrigin, PhoneRecord,
+    PhonesFile, PushSubscription,
 };
 
 pub const MAX_PHONES: usize = 4;
@@ -194,6 +194,7 @@ impl Phones {
             fcm: None,
             origin: PhoneOrigin::Relay,
             opens_own: false,
+            opens_list: false,
         };
         self.file.phones.push(record.clone());
         self.save();
@@ -266,22 +267,22 @@ impl Phones {
     /// phone has one way to be reached at a time, and storing one turns its
     /// notifications on. What its app opens stays as it was.
     pub fn set_way(&mut self, id: &str, way: Way) -> bool {
-        let Some(opens_own) = self
+        let Some(opens) = self
             .file
             .phones
             .iter()
             .find(|phone| phone.id == id)
-            .map(|phone| phone.opens_own)
+            .map(PhoneRecord::opens)
         else {
             return false;
         };
-        self.set_registration(id, way, opens_own)
+        self.set_registration(id, way, opens)
     }
 
     /// A registration as the phone gave it: the way it is reached and
     /// whether its app opens a notice of a line that is no agent's, stored
     /// together, so no notice is sent by one and judged by the other.
-    pub fn set_registration(&mut self, id: &str, way: Way, opens_own: bool) -> bool {
+    pub fn set_registration(&mut self, id: &str, way: Way, opens: Opens) -> bool {
         let Some(phone) = self.file.phones.iter_mut().find(|phone| phone.id == id) else {
             return false;
         };
@@ -294,7 +295,7 @@ impl Phones {
             && phone.apns == apns
             && phone.fcm == fcm
             && phone.notifications == Notifications::On
-            && phone.opens_own == opens_own
+            && phone.opens() == opens
         {
             return false;
         }
@@ -302,7 +303,8 @@ impl Phones {
         phone.apns = apns;
         phone.fcm = fcm;
         phone.notifications = Notifications::On;
-        phone.opens_own = opens_own;
+        phone.opens_own = opens.own;
+        phone.opens_list = opens.list;
         self.save();
         true
     }

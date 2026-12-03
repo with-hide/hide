@@ -1,0 +1,477 @@
+//! The one list every notice reads: 내 차례 as the core classifies it
+//! (operator decision 2026-12-03, mission-126). A notice goes out only for a
+//! line that enters this list and is withdrawn when the line leaves it; the
+//! daemon's notifier (`hided/src/notifier.rs`) owns when, where and how
+//! often, and reads nothing else.
+//!
+//! A line is a root agent that waits on the operator's answer (a question, an
+//! approval, a block, a raised ask, a person's turn or an unread failure,
+//! never a finished turn or a View alone), or a line no agent row carries
+//! (`OWN_GROUPS` names which of those stand in 내 차례: a mission's own row, an
+//! automation stopped for a person, a Hide Bot thread that asks). Each line
+//! carries what its notice says, where a tap opens (its key), since when it
+//! waits, and the asks it stands for, each under a key that stays the same
+//! across a restart of the daemon (`TurnRow::asks`), so a line once rung is
+//! never rung again for the same ask.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::tally::phone::{
+    AgentKey, PhoneAgent, PhoneAutomations, PhoneBotAskKind, PhoneBots, PhoneMissions, Projection,
+};
+use super::tally::scope::OWN_GROUPS;
+use super::turn::human_key;
+use crate::agent_state::AgentGroup;
+
+/// The device word of a line no agent row carries, by its kind: with the
+/// line's id as the pane, the pair a notice opens on the phone
+/// (`web/src/mobile/pushOpen.ts`) and its tag. No node id spells one (a node
+/// id has no `:`), so it never meets an agent's key.
+pub const OWN_BOT: &str = "hide:bot";
+pub const OWN_MISSION: &str = "hide:mission";
+pub const OWN_AUTOMATION: &str = "hide:automation";
+/// A notice that stands for several lines that came at once: its tap opens
+/// 내 차례 itself.
+pub const OWN_LIST: &str = "hide:list";
+
+const OWN: [&str; 4] = [OWN_BOT, OWN_MISSION, OWN_AUTOMATION, OWN_LIST];
+
+/// Whether a notice's key is a line's no agent row carries, or a batch's.
+pub fn is_own(key: &AgentKey) -> bool {
+    OWN.contains(&key.device_id.as_str())
+}
+
+/// What a line of 내 차례 is, which a receiver opens it by.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineKind {
+    Agent,
+    Mission,
+    Bot,
+    Automation,
+    /// Several lines that came within one settle window, one notice.
+    List,
+}
+
+impl LineKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Mission => "mission",
+            Self::Bot => "bot",
+            Self::Automation => "automation",
+            Self::List => "list",
+        }
+    }
+}
+
+/// The states a notification announces; the wire value is also the key of
+/// the receiver's translated word for it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoticeState {
+    NeedsYou,
+    /// A new phone paired with this computer, told to the phones already
+    /// paired and the computers that may open it (PRD device-connect-iroh
+    /// D-70); it names no line and stands outside 내 차례.
+    PhonePaired,
+}
+
+impl NoticeState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "needs_you",
+            Self::PhonePaired => "phone_paired",
+        }
+    }
+}
+
+/// One notification. It carries data only: the title and the place are the
+/// operator's own words, the state is a key the receiver words in its own
+/// language.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Notice {
+    /// Where a tap opens, and the tag a later notice or a clear names it by.
+    pub key: AgentKey,
+    pub kind: LineKind,
+    /// How many lines it stands for: one, or a batch's count, which the
+    /// receiver words as "내 차례 N건 · <title> 외 N-1건".
+    pub count: usize,
+    /// The line's title; a batch's is its first line's.
+    pub title: String,
+    pub state: NoticeState,
+    /// The row's own status code and already-chosen second-line sentence.
+    pub status_code: Option<String>,
+    pub detail: Option<String>,
+    /// What the core asks on the row for the agent, which the receiver
+    /// words in its own language.
+    pub subject: Option<crate::model::AskSubject>,
+    /// The project (`project`, or the part of `project · branch` before the
+    /// branch separator); empty when the line has no place.
+    pub place: String,
+}
+
+/// A notice's subject as another machine sent it, when this build can read
+/// it: a window words only a subject it knows (PRD device-connect-iroh D-60).
+pub fn known_subject(subject: serde_json::Value) -> Option<serde_json::Value> {
+    serde_json::from_value::<crate::model::AskSubject>(subject)
+        .ok()
+        .and_then(|subject| serde_json::to_value(subject).ok())
+}
+
+/// One line of 내 차례.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnRow {
+    /// What its notice says now; its key is the line's.
+    pub notice: Notice,
+    /// The asks it stands for, each a key that names this line and that ask
+    /// and stays the same across a restart: an agent's by the core's
+    /// `RowState::ask_keys` and its persons' turns, a mission's by each ask
+    /// and since when, a Hide Bot thread's by its question, an automation's
+    /// by when it stopped. The line rings while one of them was never rung.
+    pub asks: Vec<String>,
+    /// What each of its asks that a person's turn declares says, by ask.
+    pub subjects: BTreeMap<String, crate::model::AskSubject>,
+    /// Since when it waits, when the core knows.
+    pub since_unix_ms: Option<u64>,
+}
+
+impl TurnRow {
+    pub fn key(&self) -> &AgentKey {
+        &self.notice.key
+    }
+
+    /// Whether the line rings: it stands for an ask `rung` does not know.
+    pub fn rings(&self, rung: impl Fn(&str) -> bool) -> bool {
+        self.asks.iter().any(|ask| !rung(ask))
+    }
+
+    /// What its ring says: its notice, unless the line leads with a
+    /// person's turn already rung while another is new, which it then says
+    /// (B5, B17: a second person's turn on a waiting root is news).
+    pub fn worded(&self, rung: impl Fn(&str) -> bool) -> Notice {
+        let new: Vec<&crate::model::AskSubject> = self
+            .subjects
+            .iter()
+            .filter(|(ask, _)| !rung(ask))
+            .map(|(_, subject)| subject)
+            .collect();
+        match new.first() {
+            Some(subject)
+                if !new
+                    .iter()
+                    .any(|new| Some(*new) == self.notice.subject.as_ref()) =>
+            {
+                Notice {
+                    subject: Some((*subject).clone()),
+                    ..self.notice.clone()
+                }
+            }
+            _ => self.notice.clone(),
+        }
+    }
+}
+
+/// 내 차례 as one pass reads it: its lines by key, and the agent roots the
+/// projection lists, so an agent line that left the list while its root is
+/// gone from it (a device that dropped) is told apart from one the operator
+/// answered.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TurnList {
+    rows: BTreeMap<AgentKey, TurnRow>,
+    roots: BTreeSet<AgentKey>,
+}
+
+impl TurnList {
+    /// The lines of 내 차례 from the phone projection (every machine's agent
+    /// roots) and this machine's own lines.
+    pub fn of(
+        agents: &Projection,
+        bots: &PhoneBots,
+        missions: &PhoneMissions,
+        automations: &PhoneAutomations,
+    ) -> Self {
+        let mut list = Self::default();
+        for agent in agents.agents() {
+            let key = agent.key();
+            if agent.root_pane_id != agent.pane_id {
+                continue;
+            }
+            list.roots.insert(key.clone());
+            if waits(agent) {
+                list.insert(agent_row(key, agent));
+            }
+        }
+        if OWN_GROUPS.desk_asks == AgentGroup::NeedsYou {
+            for row in bot_rows(bots) {
+                list.insert(row);
+            }
+        }
+        if OWN_GROUPS.mission_asks == AgentGroup::NeedsYou {
+            for row in mission_rows(missions) {
+                list.insert(row);
+            }
+        }
+        if OWN_GROUPS.automation_asks == AgentGroup::NeedsYou {
+            for row in automation_rows(automations, &automations.asks, "paused") {
+                list.insert(row);
+            }
+        }
+        if OWN_GROUPS.automation_looks == AgentGroup::NeedsYou {
+            for row in automation_rows(automations, &automations.looks, "look") {
+                list.insert(row);
+            }
+        }
+        list
+    }
+
+    fn insert(&mut self, row: TurnRow) {
+        self.rows.insert(row.key().clone(), row);
+    }
+
+    pub fn get(&self, key: &AgentKey) -> Option<&TurnRow> {
+        self.rows.get(key)
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = &TurnRow> {
+        self.rows.values()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Whether `key` is an agent root the projection lists, in 내 차례 or
+    /// not: one that is not is gone from the list, not answered.
+    pub fn lists_root(&self, key: &AgentKey) -> bool {
+        self.roots.contains(key)
+    }
+}
+
+/// Whether a root agent waits on the operator's answer: it stands in Needs
+/// You by the group notices follow (`notice_group`: a raised descendant
+/// already moved it there) and its ask is unread. A read ask is read: it
+/// clears a notice and never rings again (needs-you-cleanup D-10, B12).
+fn waits(agent: &PhoneAgent) -> bool {
+    agent.notice_group == "needs_you" && !agent.read
+}
+
+/// The notice a root agent's line says, worded from its row as it is now.
+pub fn agent_notice(key: &AgentKey, agent: &PhoneAgent) -> Notice {
+    Notice {
+        key: key.clone(),
+        kind: LineKind::Agent,
+        count: 1,
+        title: agent.title.clone(),
+        state: NoticeState::NeedsYou,
+        status_code: Some(agent.status_code.clone()),
+        detail: agent.detail.clone(),
+        subject: agent.subject.clone(),
+        place: agent
+            .place
+            .as_deref()
+            .map(|place| place.split(" · ").next().unwrap_or(place).to_owned())
+            .unwrap_or_default(),
+    }
+}
+
+fn agent_row(key: AgentKey, agent: &PhoneAgent) -> TurnRow {
+    let tag = key.tag();
+    let mut asks: BTreeSet<String> = agent
+        .ask_keys
+        .iter()
+        .cloned()
+        .chain(agent.human_turns.keys().map(|id| human_key(id)))
+        .collect();
+    if asks.is_empty() {
+        // A row from a core before ask keys is known by when it last moved.
+        asks.insert(format!(
+            "since:{}",
+            agent.changed_at_unix_ms.unwrap_or_default()
+        ));
+    }
+    TurnRow {
+        notice: agent_notice(&key, agent),
+        asks: asks.into_iter().map(|ask| format!("{tag}#{ask}")).collect(),
+        subjects: agent
+            .human_turns
+            .iter()
+            .map(|(id, subject)| (format!("{tag}#{}", human_key(id)), subject.clone()))
+            .collect(),
+        since_unix_ms: agent.changed_at_unix_ms,
+    }
+}
+
+fn own_row(
+    kind: LineKind,
+    device: &str,
+    id: &str,
+    title: &str,
+    detail: Option<String>,
+    asks: impl IntoIterator<Item = String>,
+    since_unix_ms: Option<u64>,
+) -> TurnRow {
+    let key = AgentKey {
+        device_id: device.to_owned(),
+        pane_id: id.to_owned(),
+    };
+    let tag = key.tag();
+    TurnRow {
+        notice: Notice {
+            key,
+            kind,
+            count: 1,
+            title: title.to_owned(),
+            state: NoticeState::NeedsYou,
+            status_code: None,
+            detail,
+            subject: None,
+            place: String::new(),
+        },
+        asks: asks.into_iter().map(|ask| format!("{tag}#{ask}")).collect(),
+        subjects: BTreeMap::new(),
+        since_unix_ms,
+    }
+}
+
+/// A Hide Bot thread that asks: its ask id is new for each question, so a
+/// new one is a new line (PRD Hide Bot 2 B37).
+fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
+    bots.asks.iter().map(|ask| {
+        let name = bots
+            .bot(&ask.bot)
+            .map_or(ask.bot.as_str(), |bot| bot.name.as_str());
+        let line = match &ask.ask {
+            PhoneBotAskKind::Question { line } | PhoneBotAskKind::Bot { line } => {
+                Some(line.as_str())
+            }
+            PhoneBotAskKind::Session { line, .. } => Some(line.as_str()),
+            PhoneBotAskKind::Approval { .. } => None,
+        };
+        let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
+        own_row(
+            LineKind::Bot,
+            OWN_BOT,
+            &ask.id,
+            &ask.title,
+            Some(detail),
+            [String::from("ask")],
+            Some(ask.since_unix_ms),
+        )
+    })
+}
+
+/// A mission's one row (`runtime::mission_asks`): each thing it asks is its
+/// own ask, by kind, the nodes it is about and since when, so a second
+/// decision rings again and the same one never does.
+fn mission_rows(missions: &PhoneMissions) -> impl Iterator<Item = TurnRow> + '_ {
+    missions.asks.iter().filter_map(|id| {
+        let mission = missions.items.iter().find(|mission| &mission.id == id)?;
+        let mut asks: Vec<String> = mission
+            .asks
+            .iter()
+            .map(|ask| {
+                let nodes = ask
+                    .node
+                    .iter()
+                    .chain(&ask.nodes)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("{}:{nodes}@{}", ask.kind, ask.since_unix_ms)
+            })
+            .collect();
+        if asks.is_empty() {
+            // A core before the mission's asks names the mission alone.
+            asks.push(String::from("ask"));
+        }
+        let since = mission.asks.iter().map(|ask| ask.since_unix_ms).min();
+        Some(own_row(
+            LineKind::Mission,
+            OWN_MISSION,
+            id,
+            &mission.title,
+            None,
+            asks,
+            since,
+        ))
+    })
+}
+
+/// An automation's lines of one kind: stopped for a person (`paused`, by
+/// when it stopped) or a once run that ended (`look`, by its run).
+fn automation_rows<'a>(
+    automations: &'a PhoneAutomations,
+    ids: &'a [String],
+    what: &'static str,
+) -> impl Iterator<Item = TurnRow> + 'a {
+    ids.iter().filter_map(move |id| {
+        let automation = automations
+            .items
+            .iter()
+            .find(|automation| &automation.id == id)?;
+        let (ask, since) = match what {
+            "paused" => {
+                let at = automation.paused.as_ref().map(|pause| pause.at_unix_ms);
+                (format!("paused@{}", at.unwrap_or_default()), at)
+            }
+            _ => (
+                format!("look:{}", automation.look_run.unwrap_or_default()),
+                None,
+            ),
+        };
+        Some(own_row(
+            LineKind::Automation,
+            OWN_AUTOMATION,
+            id,
+            &automation.name,
+            None,
+            [ask],
+            since,
+        ))
+    })
+}
+
+/// The lines a test reads one projection after another as the notifier
+/// would ring them: the first pass seeds and rings nothing; later ones ring
+/// each line that stands for an ask never rung, and say which lines left.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Rings {
+    rung: BTreeSet<String>,
+    last: Option<BTreeSet<AgentKey>>,
+}
+
+#[cfg(test)]
+impl Rings {
+    pub(crate) fn observe(&mut self, projection: &Projection) -> (Vec<Notice>, BTreeSet<AgentKey>) {
+        let list = TurnList::of(
+            projection,
+            &PhoneBots::default(),
+            &PhoneMissions::default(),
+            &PhoneAutomations::default(),
+        );
+        let now: BTreeSet<AgentKey> = list.rows().map(|row| row.key().clone()).collect();
+        let seeding = self.last.is_none();
+        let left = self
+            .last
+            .replace(now)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|key| list.get(key).is_none())
+            .collect();
+        let mut rang = Vec::new();
+        for row in list.rows() {
+            if !seeding && row.rings(|ask| self.rung.contains(ask)) {
+                rang.push(row.worded(|ask| self.rung.contains(ask)));
+            }
+            self.rung.extend(row.asks.iter().cloned());
+        }
+        (rang, left)
+    }
+}

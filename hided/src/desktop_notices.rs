@@ -1,41 +1,28 @@
-//! The desktop app's agent notifications (PRD first-run-onboarding D-09,
-//! B31-B38): the phone push's notification transitions
-//! (`hide_core::agent_state::push::Transitions`) run a second time for the
-//! desktop windows, independent of the Mobile setting.
+//! The computers' side of the one notifier (`notifier.rs`, mission-126):
+//! where a notice of this machine's work shows on a computer, and what each
+//! computer told of its seat.
 //!
-//! They judge the projection the mobile follower already reads off the core's
-//! lock (`mobile::Mobile::follow`), so a burst serializes one snapshot however
-//! many consumers there are, and they run only while a computer could show
-//! one: a desktop window has the switch on, which each window says for
-//! itself like any observation hint (`demand.rs`), or a computer that may
-//! open this machine is connected. The first projection after that seeds
-//! them, so nothing that was already waiting when the app opened is
-//! announced (B33). A judgment that announces or clears something is one
-//! `agent_notice` frame for the desktop windows; whether a notification
-//! shows, and in what words, is the desktop host's and the window's to
-//! decide (D-10, B39).
-//!
-//! Where a notice goes is the core's rule (`hide_core::notice_place`, PRD
-//! device-connect-iroh D-60, D-78): this module says what it observed of
-//! this machine's seat, holds the seat each computer that may open this
-//! machine told of itself, and takes the answer. A new notice reaches the
-//! windows only while this computer is the place, which is while someone
-//! uses it; a computer that is on and not in use gets none (B59), and the
-//! phones rest exactly while a computer is the place. While another
-//! computer is the place the notice is handed to it on the `core` stream
-//! (`peer_core`), and it says whether it showed it. One that says no, or
-//! nothing within `notice_place::TAKEN_WITHIN`, is at no seat until it
-//! tells its seat again, and the notice goes to the place that is next
-//! then (B71).
+//! The notifier judges what rings and what is withdrawn; this module takes
+//! a ring to its one place (`hide_core::notice_place`, PRD
+//! device-connect-iroh D-60, D-78): this machine's windows while someone
+//! uses it and a window here has notifications on, else the computer in use
+//! that may open this machine, handed over on the `core` stream
+//! (`peer_core`), which says whether it showed it, else the phones. One that
+//! says no, or nothing within `notice_place::TAKEN_WITHIN`, is at no seat
+//! until it tells its seat again, and the notice goes to the place that is
+//! next then (B71). A computer that is on and not in use gets none (B59),
+//! and the phones rest exactly while a computer is the place. Whether a
+//! notification shows, and in what words, is the desktop host's and the
+//! window's to decide (D-10, B39).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use hide_core::agent_state::phone::{AgentKey, Projection};
-use hide_core::agent_state::push::{Notice, NoticeState, Transitions};
+use hide_core::agent_state::phone::AgentKey;
+use hide_core::agent_state::push::{LineKind, Notice};
 use hide_core::notice_place::{self, COMPUTER_WINS_WITHIN, Peer, Place, Seat, TAKEN_WITHIN};
 use hide_peer::protocol::core::{self as wire, CoreMessage};
 use serde_json::{Value, json};
@@ -91,6 +78,11 @@ pub trait Computers: Send + Sync {
     /// Whether `message` was handed to the stream of the computer under
     /// `key`; false when it has none now or the stream is full.
     fn tell(&self, key: &str, message: CoreMessage) -> bool;
+
+    /// Whether the computer under `key` reads a notice of a line no agent
+    /// row carries and a batch (`hello::NOTICE_LINES`); one that does not
+    /// is handed an agent's line alone, as before.
+    fn reads_lines(&self, key: &str) -> bool;
 }
 
 pub struct DesktopNotices {
@@ -99,9 +91,6 @@ pub struct DesktopNotices {
     wanted: AtomicBool,
     computer_use: Mutex<ComputerUse>,
     resting: AtomicBool,
-    waiting: ObservationDemand,
-    waiting_wanted: AtomicBool,
-    transitions: Mutex<Transitions>,
     frames: broadcast::Sender<Arc<str>>,
     /// Set once, before a machine connects.
     computers: OnceLock<Arc<dyn Computers>>,
@@ -195,15 +184,27 @@ struct Handed {
 struct Waiting {
     key: String,
     notice: Notice,
+    /// What a computer that cannot read `notice` is handed instead.
+    lead: Notice,
     due: Instant,
 }
 
-/// Where one judgment's notices went, apart from another computer.
-#[derive(Default)]
-struct Placed {
-    here: Vec<Notice>,
-    /// The roots whose notice is the phones' now.
-    phone: Vec<AgentKey>,
+/// Where one ring went first.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Placed {
+    /// This machine's windows were sent its frame.
+    Here,
+    /// Handed to the computer under this connection id, which has not said
+    /// yet whether it showed it.
+    Computer(String),
+    /// No computer takes it: it is the phones'.
+    Phone,
+    /// A computer is in use, but none could be handed it (each it may be
+    /// handed holds `MAX_HANDED` already): it is the phones' though they
+    /// rest (PRD device-connect-iroh B71).
+    Fell,
+    /// No computer takes it and no phone is paired.
+    Nowhere,
 }
 
 impl Default for DesktopNotices {
@@ -219,21 +220,12 @@ impl DesktopNotices {
             wanted: AtomicBool::new(false),
             computer_use: Mutex::default(),
             resting: AtomicBool::new(false),
-            waiting: ObservationDemand::default(),
-            waiting_wanted: AtomicBool::new(false),
-            transitions: Mutex::default(),
             frames: broadcast::channel(FRAME_BACKLOG).0,
             computers: OnceLock::new(),
             handed: Mutex::default(),
             seat_moves: watch::channel(0).0,
             judge: Notify::new(),
         }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Transitions> {
-        self.transitions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn handed(&self) -> std::sync::MutexGuard<'_, Handed> {
@@ -277,7 +269,7 @@ impl DesktopNotices {
     /// or [`SEAT_PAUSE`] passed since they were.
     fn seat_changed(&self, use_state: &mut ComputerUse, now: Instant) {
         self.update_rest(use_state, now);
-        let seat = use_state.seat(self.waiting_wanted.load(Ordering::SeqCst), now);
+        let seat = use_state.seat(self.wanted(), now);
         let phone_later = match (seat.input, seat.phone) {
             (Some(input), Some(phone)) => input > phone + COMPUTER_WINS_WITHIN,
             (None, phone) => phone.is_some(),
@@ -296,21 +288,13 @@ impl DesktopNotices {
     /// The phones rest while a computer whose window shows the operator's
     /// turn is the place (`notice_place::phone_rests`).
     fn update_rest(&self, use_state: &ComputerUse, now: Instant) {
-        let shows = self.waiting_wanted.load(Ordering::SeqCst);
+        let shows = self.wanted();
         let resting = notice_place::phone_rests(&use_state.places(shows, now));
         if self.resting.swap(resting, Ordering::SeqCst) != resting {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "phone.rest_changed", "resting": resting,
             }));
         }
-    }
-
-    pub fn set_waiting(&self, connection: u64, wanted: bool) {
-        self.waiting.set(connection, wanted, |on| {
-            let mut use_state = self.computer_use.lock().expect("computer use");
-            self.waiting_wanted.store(on, Ordering::SeqCst);
-            self.seat_changed(&mut use_state, Instant::now());
-        });
     }
 
     /// Whether a notification made now goes to this machine's windows: a
@@ -329,15 +313,14 @@ impl DesktopNotices {
     pub fn release(&self, connection: u64) {
         self.demand.release(connection, |on| self.turned(on));
         self.activity(connection, false);
-        self.set_waiting(connection, false);
     }
 
-    /// The windows' switch turned. The transitions start over unless they
-    /// already run for a computer that may open this machine.
+    /// The windows' switch turned: this computer's seat shows notices or not.
     fn turned(&self, on: bool) {
         self.wanted.store(on, Ordering::SeqCst);
-        if !self.has_computers() {
-            self.lock().reset();
+        {
+            let mut use_state = self.computer_use.lock().expect("computer use");
+            self.seat_changed(&mut use_state, Instant::now());
         }
         hide_core::diagnostic!(json!({
             "component": "desktop_notices", "kind": "desktop_notices.demand", "on": on,
@@ -365,11 +348,6 @@ impl DesktopNotices {
         self.wanted() || self.has_computers()
     }
 
-    /// Whether the transitions run and no projection has seeded them since.
-    pub fn seed_pending(&self) -> bool {
-        self.judging() && !self.lock().seeded()
-    }
-
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> {
         self.frames.subscribe()
     }
@@ -393,7 +371,7 @@ impl DesktopNotices {
     /// This computer's seat as it tells the machines it may open.
     pub fn seat(&self) -> Seat {
         let use_state = self.computer_use.lock().expect("computer use");
-        use_state.seat(self.waiting_wanted.load(Ordering::SeqCst), Instant::now())
+        use_state.seat(self.wanted(), Instant::now())
     }
 
     /// Moves whenever [`Self::seat`] is worth telling again.
@@ -419,11 +397,7 @@ impl DesktopNotices {
             first
         };
         if first {
-            // The first projection after this seeds: what already waits is
-            // not announced to a computer that just connected.
-            if !self.wanted() {
-                self.lock().reset();
-            }
+            // The follower may have nothing to judge for until now.
             self.judge.notify_one();
         }
     }
@@ -432,7 +406,7 @@ impl DesktopNotices {
     /// what it was sent and has not answered is the next place's now.
     pub fn peer_gone(&self, key: &str) {
         let now = Instant::now();
-        let last = {
+        {
             let mut use_state = self.computer_use.lock().expect("computer use");
             if use_state.peers.remove(key).is_none() {
                 return;
@@ -445,83 +419,76 @@ impl DesktopNotices {
                 }
             }
             handed.shown.retain(|_, computer| computer != key);
-            use_state.peers.is_empty()
         };
-        if last && !self.wanted() {
-            self.lock().reset();
-        }
         self.judge.notify_one();
     }
 
-    /// Judges one projection. A change worth a notification goes to its one
-    /// place: this machine's windows as one frame, another computer on its
-    /// stream, or the phones, whose roots are returned. One that clears a
-    /// notification shown before (B35) closes it wherever it was shown.
-    pub fn observe(&self, projection: &Projection, at: Instant) -> Vec<AgentKey> {
-        let (notices, seen) = self.lock().observe(projection);
-        let mut placed = Placed::default();
-        if !notices.is_empty() {
+    /// Takes one ring to its one place now (D-60): this machine's windows as
+    /// one frame, another computer on its stream, or the phones. A computer
+    /// that cannot be written to is at no seat, and the place that is next
+    /// then is tried. `lead` is what a computer that reads no batch or no
+    /// line of its kind is handed instead.
+    pub fn ring(&self, notice: &Notice, lead: &Notice, at: Instant) -> Placed {
+        let placed = {
             let mut use_state = self.computer_use.lock().expect("computer use");
             let mut handed = self.handed();
-            for notice in notices {
-                self.place(&mut use_state, &mut handed, notice, at, &mut placed);
-            }
+            let placed = self.place(&mut use_state, &mut handed, notice, lead, at);
             self.update_rest(&use_state, at);
+            placed
+        };
+        if placed == Placed::Here {
+            self.frame(std::slice::from_ref(notice), &[]);
         }
-        self.over(&seen);
-        self.frame(&placed.here, &seen);
-        placed.phone
+        placed
     }
 
-    /// Sends `notice` to the one place it goes now (D-60), which in a build
-    /// without connections between two Hides is always this machine's
-    /// windows. The transition is spent either way: a notice this computer
-    /// did not take is another place's, never shown here late. A computer
-    /// that cannot be written to is at no seat, and the place that is next
-    /// then is tried.
+    /// Sends `notice` to the first place that takes it. The ring is spent
+    /// either way: a notice this computer did not take is another place's,
+    /// never shown here late.
     fn place(
         &self,
         use_state: &mut ComputerUse,
         handed: &mut Handed,
-        notice: Notice,
+        notice: &Notice,
+        lead: &Notice,
         at: Instant,
-        placed: &mut Placed,
-    ) {
-        let tag = notice.key.tag();
+    ) -> Placed {
         let record = |place: &str, peer: Option<&str>| {
             hide_core::diagnostic!(json!({
                 "component": "desktop_notices", "kind": "desktop_notice.not_here",
-                "agent": tag, "place": place, "peer": peer,
+                "key": crate::notifier::opaque(&notice.key), "place": place, "peer": peer,
             }));
         };
         loop {
             let key = match use_state.places(self.wanted(), at).into_iter().next() {
-                Some(Place::Here) => {
-                    placed.here.push(notice);
-                    return;
-                }
+                Some(Place::Here) => return Placed::Here,
                 Some(Place::Peer(key)) => key,
                 Some(Place::Phone) => {
                     record("phone", None);
-                    placed.phone.push(notice.key);
-                    return;
+                    return Placed::Phone;
                 }
                 None => {
                     record("none", None);
-                    return;
+                    return Placed::Nowhere;
                 }
             };
-            let Some(message) = wire_notice(&notice) else {
-                record("none", Some(&key));
-                return;
+            let reads_lines = self
+                .computers
+                .get()
+                .is_some_and(|computers| computers.reads_lines(&key));
+            let Some(message) = wire_notice(notice, lead, reads_lines) else {
+                // A computer of an older build cannot open this line: it is
+                // at no seat for it, and the next place is tried.
+                record("not_read", Some(&key));
+                use_state.unseat(&key);
+                continue;
             };
             if handed.waiting.len() + handed.shown.len() >= MAX_HANDED {
                 hide_core::diagnostic!(json!({
                     "component": "desktop_notices", "kind": "desktop_notice.handed_capped",
-                    "agent": tag, "cap": MAX_HANDED,
+                    "key": crate::notifier::opaque(&notice.key), "cap": MAX_HANDED,
                 }));
-                placed.phone.push(notice.key);
-                return;
+                return Placed::Fell;
             }
             let id = handed.next;
             handed.next += 1;
@@ -536,12 +503,13 @@ impl DesktopNotices {
                 handed.waiting.insert(
                     id,
                     Waiting {
-                        key,
-                        notice,
+                        key: key.clone(),
+                        notice: notice.clone(),
+                        lead: lead.clone(),
                         due: at + TAKEN_WITHIN,
                     },
                 );
-                return;
+                return Placed::Computer(key);
             }
             use_state.unseat(&key);
         }
@@ -584,9 +552,11 @@ impl DesktopNotices {
     /// The handed notices whose computer did not say by `at` that it showed
     /// them (B71): that computer is at no seat until it tells its seat
     /// again, and each notice goes to the place that is next now. Returns
-    /// the roots whose notice is the phones'.
-    pub fn expire(&self, at: Instant) -> Vec<AgentKey> {
-        let mut placed = Placed::default();
+    /// the notices that are the phones' now: none of them was withdrawn,
+    /// since a withdrawal takes a handed notice out of the waiting.
+    pub fn expire(&self, at: Instant) -> Vec<(Notice, Notice)> {
+        let mut here = Vec::new();
+        let mut phone = Vec::new();
         {
             let mut use_state = self.computer_use.lock().expect("computer use");
             let mut handed = self.handed();
@@ -606,27 +576,37 @@ impl DesktopNotices {
                 };
                 hide_core::diagnostic!(json!({
                     "component": "desktop_notices", "kind": "desktop_notice.not_taken",
-                    "agent": waiting.notice.key.tag(), "peer": waiting.key,
+                    "key": crate::notifier::opaque(&waiting.notice.key), "peer": waiting.key,
                 }));
                 use_state.unseat(&waiting.key);
-                self.place(&mut use_state, &mut handed, waiting.notice, at, &mut placed);
+                match self.place(
+                    &mut use_state,
+                    &mut handed,
+                    &waiting.notice,
+                    &waiting.lead,
+                    at,
+                ) {
+                    Placed::Here => here.push(waiting.notice),
+                    Placed::Phone | Placed::Fell => phone.push((waiting.notice, waiting.lead)),
+                    Placed::Computer(_) | Placed::Nowhere => {}
+                }
             }
             self.update_rest(&use_state, at);
         }
-        self.frame(&placed.here, &BTreeSet::new());
-        placed.phone
+        self.frame(&here, &[]);
+        phone
     }
 
-    /// The notices of `seen` are over: each computer that showed one, or
-    /// was sent one, is told to close it.
-    fn over(&self, seen: &BTreeSet<AgentKey>) {
+    /// The notices under `keys` are over: this machine's windows close
+    /// them, and each computer that showed one, or was sent one, is told to.
+    pub fn withdraw_notices(&self, keys: &[AgentKey]) {
+        if keys.is_empty() {
+            return;
+        }
         let mut closing: HashMap<String, Vec<String>> = HashMap::new();
         {
             let mut handed = self.handed();
-            if handed.waiting.is_empty() && handed.shown.is_empty() {
-                return;
-            }
-            for key in seen {
+            for key in keys {
                 let tag = key.tag();
                 if let Some(computer) = handed.shown.remove(&tag) {
                     closing.entry(computer).or_default().push(tag.clone());
@@ -653,19 +633,15 @@ impl DesktopNotices {
                 );
             }
         }
+        self.frame(&[], keys);
     }
 
     /// One `agent_notice` frame for this machine's windows.
-    fn frame(&self, notices: &[Notice], seen: &BTreeSet<AgentKey>) {
-        if notices.is_empty() && seen.is_empty() {
+    fn frame(&self, notices: &[Notice], clear: &[AgentKey]) {
+        if notices.is_empty() && clear.is_empty() {
             return;
         }
-        hide_core::diagnostic!(json!({
-            "component": "desktop_notices", "kind": "desktop_notice.judged",
-            "agents": notices.iter().map(|notice| notice.key.tag()).collect::<Vec<_>>(),
-            "cleared": seen.iter().map(AgentKey::tag).collect::<Vec<_>>(),
-        }));
-        let frame = frame(notices, seen.iter());
+        let frame = frame(notices, clear.iter());
         // No window listening is no notification, which is the answer.
         let _ = self.frames.send(Arc::from(frame.to_string()));
     }
@@ -705,6 +681,8 @@ impl DesktopNotices {
                     "detail": detail,
                     "subject": subject,
                     "place": notice.place,
+                    "kind": notice.kind.as_deref().unwrap_or("agent"),
+                    "count": notice.count.unwrap_or(1),
                 }],
                 "clear": [],
             },
@@ -712,7 +690,7 @@ impl DesktopNotices {
         let shown = self.frames.send(Arc::from(frame.to_string())).is_ok();
         hide_core::diagnostic!(json!({
             "component": "desktop_notices", "kind": "desktop_notice.handed_in",
-            "agent": tag, "shown": shown,
+            "peer": key, "line": notice.kind.as_deref().unwrap_or("agent"), "shown": shown,
         }));
         shown
     }
@@ -792,10 +770,17 @@ fn peer_tag(key: &str, tag: &str) -> String {
     format!("peer:{key}|{tag}")
 }
 
-/// `notice` as another computer is handed it, when it is one a computer
-/// shows.
-fn wire_notice(notice: &Notice) -> Option<wire::Notice> {
-    matches!(notice.state, NoticeState::NeedsYou | NoticeState::Done).then(|| {
+/// `notice` as another computer is handed it. A computer that reads lines
+/// no agent row carries and batches (`reads_lines`) is handed it whole; one
+/// of an older build is handed an agent's line alone, a batch as its first
+/// line when that is an agent's, and nothing for any other.
+fn wire_notice(notice: &Notice, lead: &Notice, reads_lines: bool) -> Option<wire::Notice> {
+    let notice = match (reads_lines, notice.kind, lead.kind) {
+        (true, _, _) | (false, LineKind::Agent, _) => notice,
+        (false, LineKind::List, LineKind::Agent) => lead,
+        (false, _, _) => return None,
+    };
+    Some(
         wire::Notice {
             device_id: notice.key.device_id.clone(),
             pane_id: notice.key.pane_id.clone(),
@@ -808,13 +793,17 @@ fn wire_notice(notice: &Notice) -> Option<wire::Notice> {
                 .as_ref()
                 .and_then(|subject| serde_json::to_value(subject).ok()),
             place: notice.place.clone(),
+            kind: reads_lines.then(|| notice.kind.as_str().to_owned()),
+            count: (reads_lines && notice.count > 1)
+                .then(|| u32::try_from(notice.count).unwrap_or(u32::MAX)),
         }
-        .clipped()
-    })
+        .clipped(),
+    )
 }
 
 /// The `agent_notice` frame: data only, as the phone's push payload is; the
-/// window words the state in the interface language.
+/// window words the state, a batch's count and a line's kind in the
+/// interface language.
 fn frame<'a>(notices: &[Notice], clear: impl Iterator<Item = &'a AgentKey>) -> Value {
     json!({
         "type": "agent_notice",
@@ -829,6 +818,8 @@ fn frame<'a>(notices: &[Notice], clear: impl Iterator<Item = &'a AgentKey>) -> V
                 "detail": notice.detail,
                 "subject": notice.subject,
                 "place": notice.place,
+                "kind": notice.kind.as_str(),
+                "count": notice.count,
             })).collect::<Vec<_>>(),
             "clear": clear.map(AgentKey::tag).collect::<Vec<_>>(),
         },
@@ -838,16 +829,16 @@ fn frame<'a>(notices: &[Notice], clear: impl Iterator<Item = &'a AgentKey>) -> V
 #[cfg(test)]
 mod tests {
     #[test]
-    fn any_active_host_with_a_waiting_notice_switch_rests_phones_until_it_leaves() {
+    fn any_active_host_with_its_notice_switch_on_rests_phones_until_it_leaves() {
         let windows = super::DesktopNotices::default();
         windows.activity(1, true);
         assert!(
             !windows.rests_phone(),
             "an active host without notifications cannot replace the phone"
         );
-        windows.set_waiting(1, true);
+        windows.set(1, true);
         windows.activity(2, true);
-        windows.set_waiting(2, true);
+        windows.set(2, true);
         assert!(windows.rests_phone());
         windows.activity(1, false);
         assert!(windows.rests_phone(), "the second host is still in use");
@@ -866,7 +857,7 @@ mod tests {
         let windows = super::DesktopNotices::default();
         let at = std::time::Instant::now();
         let second = std::time::Duration::from_secs(1);
-        windows.set_waiting(1, true);
+        windows.set(1, true);
         windows.activity_at(1, true, at);
         assert!(windows.rests_phone());
         windows.phone_input(at + second * 2);
@@ -887,12 +878,12 @@ mod tests {
         );
         windows.activity_at(1, true, at + second * 7);
         assert!(windows.rests_phone(), "waking to input rests again");
-        windows.set_waiting(1, false);
+        windows.set(1, false);
         assert!(
             !windows.rests_phone(),
             "no desktop Needs You means phone pushes"
         );
-        windows.set_waiting(1, true);
+        windows.set(1, true);
         assert!(windows.rests_phone());
         windows.release(1);
         assert!(!windows.rests_phone());
@@ -902,156 +893,158 @@ mod tests {
             "no host keeps the existing fallback"
         );
         let restarted = super::DesktopNotices::default();
-        restarted.set_waiting(1, true);
+        restarted.set(1, true);
         restarted.activity_at(1, true, at + second * 9);
         assert!(restarted.rests_phone(), "restart forgets phone takeover");
     }
 
     use super::*;
-    use hide_core::agent_state::phone::project;
+    use hide_core::agent_state::push::NoticeState;
 
-    fn rest(group: &str, demand: &str) -> Value {
-        json!({
-            "navigator": {
-                "agents": [{
-                    "pane_id": "w1:p1", "group": group, "mark": "going",
-                    "identity_label": "Add a dark mode switch", "agent_kind": "claude",
-                    "changed_at_unix_ms": 1_790_000_000_000_u64, "status_code": "idle",
-                    "demand": demand,
-                }],
-                "workspaces": [{"label": "my-app", "is_git": true, "checkouts": [
-                    {"label": "main", "branch": "main", "tabs": [{"panes": [{"id": "w1:p1"}]}]},
-                ]}],
-                "devices": [{"id": "node", "label": null}],
+    /// A line of 내 차례 as the notifier rings it.
+    fn line(kind: LineKind, device: &str, pane: &str, status: &str) -> Notice {
+        Notice {
+            key: AgentKey {
+                device_id: device.into(),
+                pane_id: pane.into(),
             },
-        })
+            kind,
+            count: 1,
+            title: "Add a dark mode switch".into(),
+            state: NoticeState::NeedsYou,
+            status_code: Some(status.into()),
+            detail: Some("배포할 환경을 골라 주세요".into()),
+            subject: None,
+            place: "my-app".into(),
+        }
     }
 
-    fn judged(notices: &DesktopNotices, rest: &Value) -> Option<Value> {
+    fn agent() -> Notice {
+        line(LineKind::Agent, "node", "w1:p1", "question")
+    }
+
+    /// A batch of `count` lines led by `lead`, as the notifier rings it.
+    fn batch(lead: &Notice, count: usize) -> Notice {
+        Notice {
+            key: AgentKey {
+                device_id: hide_core::agent_state::push::OWN_LIST.into(),
+                pane_id: "1-0".into(),
+            },
+            kind: LineKind::List,
+            count,
+            ..lead.clone()
+        }
+    }
+
+    fn rung(notices: &DesktopNotices, notice: &Notice, at: Instant) -> (Placed, Option<Value>) {
         let mut frames = notices.subscribe();
-        notices.observe(&project(rest, "node"), Instant::now());
-        frames
+        let placed = notices.ring(notice, &agent(), at);
+        let frame = frames
             .try_recv()
             .ok()
-            .map(|frame| serde_json::from_str(&frame).unwrap())
+            .map(|frame| serde_json::from_str(&frame).unwrap());
+        (placed, frame)
     }
 
-    /// B33: the projection after the switch turns on only seeds; a root that
-    /// newly needs the operator is one notice with the task and the project,
-    /// the same state again is none, and the root turning Seen clears it.
+    /// A ring while someone is at this computer with notices on is one
+    /// frame here with the line's own words, and its withdrawal closes it
+    /// under the same tag.
     #[test]
-    fn the_first_projection_seeds_and_a_new_wait_is_one_notice_cleared_when_seen() {
+    fn a_ring_here_is_one_frame_and_its_withdrawal_closes_it() {
         let notices = DesktopNotices::default();
         assert!(notices.set(7, true));
         notices.activity(7, true);
-        assert!(notices.wanted() && notices.seed_pending());
-        assert_eq!(judged(&notices, &rest("needs_you", "approval")), None);
-        assert!(!notices.seed_pending());
-        assert_eq!(judged(&notices, &rest("working", "none")), None);
-
-        let frame = judged(&notices, &rest("needs_you", "approval")).expect("a notice");
+        let (placed, frame) = rung(&notices, &agent(), Instant::now());
+        assert_eq!(placed, Placed::Here);
+        let frame = frame.expect("a frame");
         assert_eq!(frame["type"], "agent_notice");
-        let notice = &frame["payload"]["notices"][0];
-        assert_eq!(notice["state"], "needs_you");
-        assert_eq!(notice["title"], "Add a dark mode switch");
-        assert_eq!(notice["place"], "my-app");
-        assert_eq!(notice["pane_id"], "w1:p1");
-        assert_eq!(judged(&notices, &rest("needs_you", "approval")), None);
+        let shown = &frame["payload"]["notices"][0];
+        assert_eq!(
+            (
+                &shown["state"],
+                &shown["title"],
+                &shown["place"],
+                &shown["status_code"],
+                &shown["detail"],
+                &shown["kind"],
+                &shown["count"],
+            ),
+            (
+                &json!("needs_you"),
+                &json!("Add a dark mode switch"),
+                &json!("my-app"),
+                &json!("question"),
+                &json!("배포할 환경을 골라 주세요"),
+                &json!("agent"),
+                &json!(1),
+            )
+        );
 
-        let cleared = judged(&notices, &rest("seen", "none")).expect("a clear");
+        let mut frames = notices.subscribe();
+        notices.withdraw_notices(&[agent().key]);
+        let cleared: Value = serde_json::from_str(&frames.try_recv().unwrap()).unwrap();
         assert_eq!(cleared["payload"]["notices"], json!([]));
-        assert_eq!(cleared["payload"]["clear"], json!([notice["tag"].clone()]));
+        assert_eq!(cleared["payload"]["clear"], json!([shown["tag"].clone()]));
     }
 
-    /// The switch follows the last window that has it on, and turning it on
-    /// again seeds afresh, so a wait that began while it was off is not
-    /// announced late.
+    /// A batch reaches the window as one frame with its count and kind; the
+    /// window words it.
     #[test]
-    fn the_switch_follows_its_windows_and_reseeds_when_it_turns_on_again() {
+    fn a_batch_is_one_frame_with_its_count() {
+        let notices = DesktopNotices::default();
+        notices.set(7, true);
+        notices.activity(7, true);
+        let (placed, frame) = rung(&notices, &batch(&agent(), 3), Instant::now());
+        assert_eq!(placed, Placed::Here);
+        let shown = &frame.unwrap()["payload"]["notices"][0];
+        assert_eq!(
+            (&shown["kind"], &shown["count"]),
+            (&json!("list"), &json!(3))
+        );
+        assert_eq!(shown["device_id"], "hide:list");
+    }
+
+    /// The switch follows the last window that has it on.
+    #[test]
+    fn the_switch_follows_its_windows() {
         let notices = DesktopNotices::default();
         assert!(notices.set(1, true));
         assert!(!notices.set(2, true), "a second window adds no transition");
-        judged(&notices, &rest("working", "none"));
         notices.release(1);
         assert!(notices.wanted());
         notices.set(2, false);
         assert!(!notices.wanted());
         assert!(notices.set(2, true));
-        assert_eq!(judged(&notices, &rest("needs_you", "question")), None);
     }
 
-    /// status-model.md: the root's detail, not a child's line or a newly
-    /// generated sentence, reaches both transports; copy changes alone are
-    /// not state transitions and must not repeat a notification.
+    /// PRD device-connect-iroh B59: a computer that is on and not in use
+    /// shows no notice and it is the phones'; one in use does; and a phone
+    /// that acted after the computer's last input is where the operator is
+    /// until the next computer input.
     #[test]
-    fn each_notice_carries_the_roots_chosen_sentence_and_status() {
-        for (group, demand, status, detail) in [
-            (
-                "needs_you",
-                "question",
-                "question",
-                Some("배포할 환경을 골라 주세요"),
-            ),
-            ("needs_you", "approval", "approval", Some("계획 승인 대기")),
-            ("needs_you", "error", "error", Some("로그인이 필요해요")),
-            ("done", "none", "done", Some("배포 완료")),
-            ("done", "none", "stopped", Some("테스트 세 개 남음")),
-            ("needs_you", "approval", "approval", None),
-        ] {
-            let notices = DesktopNotices::default();
-            notices.set(7, true);
-            notices.activity(7, true);
-            judged(&notices, &rest("working", "none"));
-            let mut asking = rest(group, demand);
-            asking["navigator"]["agents"][0]["status_code"] = json!(status);
-            asking["navigator"]["agents"][0]["detail"] = json!(detail);
-            let frame = judged(&notices, &asking).expect("a new notice");
-            let notice = &frame["payload"]["notices"][0];
-            assert_eq!(notice["status_code"], status);
-            assert_eq!(notice["detail"], json!(detail));
-            asking["navigator"]["agents"][0]["detail"] = json!("새 문장");
-            assert_eq!(judged(&notices, &asking), None);
-        }
-    }
-
-    /// PRD device-connect-iroh B59: a computer
-    /// that is on and not in use gets no notice, the one it missed is not
-    /// shown when someone returns, a later one is, and a phone that acted
-    /// after the computer's last input is where the operator is until the
-    /// next computer input.
-    #[test]
-    fn a_new_notice_reaches_the_windows_only_while_this_computer_is_in_use() {
+    fn a_ring_reaches_the_windows_only_while_this_computer_is_in_use() {
         let notices = DesktopNotices::new();
         notices.set(7, true);
-        judged(&notices, &rest("working", "none"));
+        let at = Instant::now();
         assert_eq!(
-            judged(&notices, &rest("needs_you", "approval")),
-            None,
+            rung(&notices, &agent(), at),
+            (Placed::Phone, None),
             "no one is at this computer"
         );
-        notices.activity(7, true);
-        assert_eq!(
-            judged(&notices, &rest("needs_you", "approval")),
-            None,
-            "the wait that began while away is not announced late"
-        );
-        judged(&notices, &rest("working", "none"));
-        let frame = judged(&notices, &rest("needs_you", "question")).expect("a notice");
-        let tag = frame["payload"]["notices"][0]["tag"].clone();
-
-        // Away again: the notice shown before is still cleared.
-        notices.activity(7, false);
-        let cleared = judged(&notices, &rest("seen", "none")).expect("a clear");
-        assert_eq!(cleared["payload"]["clear"], json!([tag]));
-
-        let at = Instant::now();
         notices.activity_at(7, true, at);
+        assert_eq!(rung(&notices, &agent(), at).0, Placed::Here);
         notices.phone_input(at + Duration::from_secs(3));
-        judged(&notices, &rest("working", "none"));
         assert_eq!(
-            judged(&notices, &rest("needs_you", "approval")),
-            None,
+            rung(&notices, &agent(), at + Duration::from_secs(3)),
+            (Placed::Phone, None),
             "the operator answered from a phone last"
+        );
+        notices.activity_at(7, true, at + Duration::from_secs(9));
+        notices.set(7, false);
+        assert_eq!(
+            rung(&notices, &agent(), at + Duration::from_secs(9)),
+            (Placed::Phone, None),
+            "no window here shows notices"
         );
     }
 
@@ -1061,6 +1054,8 @@ mod tests {
     struct Others {
         told: Mutex<Vec<(String, CoreMessage)>>,
         unreachable: Mutex<HashSet<String>>,
+        /// Computers of a build from before 내 차례's own lines and batches.
+        older: Mutex<HashSet<String>>,
     }
 
     impl Computers for Others {
@@ -1070,6 +1065,10 @@ mod tests {
             }
             self.told.lock().unwrap().push((key.to_owned(), message));
             true
+        }
+
+        fn reads_lines(&self, key: &str) -> bool {
+            !self.older.lock().unwrap().contains(key)
         }
     }
 
@@ -1102,10 +1101,11 @@ mod tests {
     }
 
     fn key() -> AgentKey {
-        AgentKey {
-            device_id: "node".into(),
-            pane_id: "w1:p1".into(),
-        }
+        agent().key
+    }
+
+    fn keys(fell: Vec<(Notice, Notice)>) -> Vec<AgentKey> {
+        fell.into_iter().map(|(notice, _)| notice.key).collect()
     }
 
     /// PRD device-connect-iroh B59, B71: with no one at this machine a new
@@ -1119,31 +1119,32 @@ mod tests {
         assert!(!notices.judging());
         notices.peer_seat("macbook", used(2));
         notices.peer_seat("windows", used(30));
-        assert!(notices.judging() && notices.seed_pending());
+        assert!(notices.judging());
         assert!(notices.rests_phone(), "a computer is the place");
         let at = Instant::now();
-        let observe = |rest: &Value, at| notices.observe(&project(rest, "node"), at);
-        observe(&rest("working", "none"), at);
 
-        assert_eq!(observe(&rest("needs_you", "approval"), at), []);
+        assert_eq!(
+            notices.ring(&agent(), &agent(), at),
+            Placed::Computer("macbook".into())
+        );
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 0)]);
         assert_eq!(notices.next_due(), Some(at + TAKEN_WITHIN));
 
         // Another computer's answer is not this notice's.
         notices.answered("windows", 0, true);
         assert_eq!(
-            notices.expire(at + TAKEN_WITHIN - Duration::from_secs(1)),
+            keys(notices.expire(at + TAKEN_WITHIN - Duration::from_secs(1))),
             []
         );
         assert_eq!(others.taken(), []);
 
-        assert_eq!(notices.expire(at + TAKEN_WITHIN), []);
+        assert_eq!(keys(notices.expire(at + TAKEN_WITHIN)), []);
         assert_eq!(others.taken(), [("windows".to_owned(), "notice", 1)]);
         assert!(notices.rests_phone(), "the other computer is the place now");
 
         notices.answered("windows", 1, false);
         assert_eq!(
-            notices.expire(at + TAKEN_WITHIN * 2),
+            keys(notices.expire(at + TAKEN_WITHIN * 2)),
             [key()],
             "no computer took it: the phones'"
         );
@@ -1155,8 +1156,7 @@ mod tests {
         // its seat, and one nothing can be written to is passed over.
         notices.peer_seat("macbook", used(0));
         others.unreachable.lock().unwrap().insert("macbook".into());
-        observe(&rest("working", "none"), at);
-        assert_eq!(observe(&rest("needs_you", "question"), at), [key()]);
+        assert_eq!(notices.ring(&agent(), &agent(), at), Placed::Phone);
         assert_eq!(others.taken(), []);
     }
 
@@ -1169,33 +1169,71 @@ mod tests {
         let (notices, others) = with_others();
         notices.peer_seat("macbook", used(2));
         let at = Instant::now();
-        let observe = |rest: &Value| notices.observe(&project(rest, "node"), at);
-        observe(&rest("working", "none"));
-        observe(&rest("needs_you", "approval"));
+        notices.ring(&agent(), &agent(), at);
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 0)]);
         notices.answered("macbook", 0, true);
         assert_eq!(notices.next_due(), None);
-        observe(&rest("seen", "none"));
+        notices.withdraw_notices(&[key()]);
         assert_eq!(others.taken(), [("macbook".to_owned(), "clear", 1)]);
 
         // Someone sits down here: the next notice is this machine's own.
         notices.set(7, true);
         notices.activity(7, true);
         let mut frames = notices.subscribe();
-        observe(&rest("working", "none"));
-        observe(&rest("needs_you", "question"));
+        assert_eq!(notices.ring(&agent(), &agent(), at), Placed::Here);
         assert!(frames.try_recv().is_ok());
         assert_eq!(others.taken(), []);
 
         // Away again, a notice waits on the other computer, which leaves.
         notices.release(7);
-        observe(&rest("working", "none"));
-        observe(&rest("needs_you", "approval"));
+        notices.ring(&agent(), &agent(), at);
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 1)]);
         notices.peer_gone("macbook");
         assert!(!notices.judging());
-        assert_eq!(notices.expire(Instant::now()), [key()]);
+        assert_eq!(keys(notices.expire(Instant::now())), [key()]);
         assert_eq!(others.taken(), []);
+    }
+
+    /// A computer of a build from before 내 차례's own lines and batches is
+    /// handed what it reads: a batch led by an agent's line as that line
+    /// alone, and nothing for a line no agent row carries, which goes on to
+    /// the next place instead (mission-126 compatibility).
+    #[test]
+    fn an_older_computer_is_handed_only_an_agents_line() {
+        let (notices, others) = with_others();
+        others.older.lock().unwrap().insert("macbook".into());
+        notices.peer_seat("macbook", used(2));
+        let at = Instant::now();
+        assert_eq!(
+            notices.ring(&batch(&agent(), 2), &agent(), at),
+            Placed::Computer("macbook".into())
+        );
+        let told = std::mem::take(&mut *others.told.lock().unwrap());
+        let CoreMessage::Notice { notice, .. } = &told[0].1 else {
+            panic!("a notice")
+        };
+        assert_eq!(
+            (notice.pane_id.as_str(), &notice.kind, &notice.count),
+            ("w1:p1", &None, &None),
+            "the batch's first line, in the fields it has always read"
+        );
+
+        let mission = line(LineKind::Mission, "hide:mission", "mission-3", "question");
+        assert_eq!(notices.ring(&mission, &mission, at), Placed::Phone);
+        assert_eq!(others.taken(), []);
+
+        // A computer of this build reads the batch whole.
+        let (notices, others) = with_others();
+        notices.peer_seat("windows", used(2));
+        notices.ring(&batch(&agent(), 2), &agent(), at);
+        let told = std::mem::take(&mut *others.told.lock().unwrap());
+        let CoreMessage::Notice { notice, .. } = &told[0].1 else {
+            panic!("a notice")
+        };
+        assert_eq!(
+            (notice.kind.as_deref(), notice.count),
+            (Some("list"), Some(2))
+        );
     }
 
     /// B71: a notice another machine hands over is shown only while someone
@@ -1213,6 +1251,8 @@ mod tests {
             detail: Some("Which branch?".into()),
             subject: Some(json!({"cause": "of a build this one cannot read"})),
             place: "shop-api".into(),
+            kind: None,
+            count: None,
         };
         let mut frames = notices.subscribe();
         notices.set(1, true);

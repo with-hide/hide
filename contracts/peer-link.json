@@ -158,14 +158,23 @@
       }
     },
     "notice_fields": [
+      "count",
       "detail",
       "device_id",
+      "kind",
       "pane_id",
       "place",
       "state",
       "status_code",
       "subject",
       "title"
+    ],
+    "notice_kinds": [
+      "agent",
+      "mission",
+      "bot",
+      "automation",
+      "list"
     ],
     "notice_states": [
       "needs_you",
@@ -360,7 +369,8 @@
     "capabilities": [
       "ssh_path",
       "settings_copy",
-      "usage_days"
+      "usage_days",
+      "notice_lines"
     ],
     "fields": [
       "build",

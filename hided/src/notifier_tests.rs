@@ -1,0 +1,553 @@
+//! The one notifier's five rules and its batching, for every kind of line
+//! of 내 차례 (mission-126 c2), read from the lists the core projects.
+use super::*;
+use hide_core::agent_state::phone::{
+    PhoneAutomation, PhoneAutomations, PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots,
+    PhoneMissions, Projection, project,
+};
+use hide_core::agent_state::push::OWN_LIST;
+use serde_json::{Value, json};
+
+/// One root agent row; `waits` puts it in 내 차례 on an ask stamped `at`.
+fn agent(pane: &str, waits: bool, at: u64) -> Value {
+    json!({
+        "pane_id": pane, "group": if waits { "needs_you" } else { "working" },
+        "mark": "going", "identity_label": format!("Task {pane}"), "agent_kind": "claude",
+        "demand": if waits { "question" } else { "none" },
+        "status_code": if waits { "question" } else { "working" }, "unread": true,
+        "changed_at_unix_ms": at,
+    })
+}
+
+fn agents(rows: &[Value]) -> Projection {
+    project(
+        &json!({"navigator": {"agents": rows, "workspaces": [],
+            "devices": [{"id": "node", "label": null}]}}),
+        "node",
+    )
+}
+
+/// A bot whose questions `asks` wait on the operator.
+fn bots(asks: &[&str]) -> PhoneBots {
+    PhoneBots {
+        bots: vec![PhoneBot {
+            id: "b1".into(),
+            name: "배포 점검".into(),
+            default: false,
+            look: None,
+            agent: None,
+            model: None,
+            effort: None,
+            unread: true,
+            turn: true,
+            counts: Default::default(),
+            more: false,
+        }],
+        asks: asks
+            .iter()
+            .map(|id| PhoneBotAsk {
+                id: (*id).into(),
+                thread: 12,
+                bot: "b1".into(),
+                title: "1.3.1 서명 확인해 줘".into(),
+                since_unix_ms: 1,
+                ask: PhoneBotAskKind::Question {
+                    line: "서명 키를 새로 만들까요?".into(),
+                },
+            })
+            .collect(),
+        ..PhoneBots::default()
+    }
+}
+
+/// A mission that asks the operator to decide, since `since`.
+fn missions(since: Option<u64>) -> PhoneMissions {
+    let mut mission = json!({
+        "id": "mission-1", "title": "Ship it", "device_id": "node", "status": "running",
+        "decision": "Merge now?",
+        "question": {"key": 4, "options": ["merge", "wait"], "recommend": 1, "asked_at_unix_ms": 1},
+        "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude", "present": true, "takes_answers": true},
+        "nodes": [], "created_at_unix_ms": 1,
+    });
+    if let Some(since) = since {
+        mission["asks"] = json!([{"kind": "decision", "since_unix_ms": since}]);
+    }
+    let rest = json!({
+        "navigator": {"agents": [], "agent_scope": {
+            "mission_asks": if since.is_some() { json!(["mission-1"]) } else { json!([]) },
+        }},
+        "missions": {"items": [mission]},
+    });
+    PhoneMissions::project(&rest, "node", &project(&rest, "node"))
+}
+
+/// An automation stopped for the operator since `paused`.
+fn automations(paused: Option<u64>) -> PhoneAutomations {
+    PhoneAutomations {
+        asks: paused.map(|_| "auto-1".to_owned()).into_iter().collect(),
+        looks: Vec::new(),
+        own_groups: Default::default(),
+        unreadable: false,
+        items: vec![PhoneAutomation {
+            id: "auto-1".into(),
+            name: "Morning issues".into(),
+            schedule: serde_json::from_value(json!({"kind": "daily", "time": "09:00"})).unwrap(),
+            next_run_at_unix_ms: Some(1),
+            paused: paused.map(|at| {
+                serde_json::from_value(json!({"reason": "login_expired", "at_unix_ms": at}))
+                    .unwrap()
+            }),
+            running: false,
+            done: false,
+            look_run: None,
+            unseen: 0,
+            recent_spend: None,
+            records: Vec::new(),
+            records_omitted: 0,
+        }],
+        omitted: 0,
+        zone: None,
+    }
+}
+
+fn list(agent_rows: &[Value]) -> TurnList {
+    TurnList::of(
+        &agents(agent_rows),
+        &PhoneBots::default(),
+        &PhoneMissions::default(),
+        &PhoneAutomations::default(),
+    )
+}
+
+/// One kind of line, on and off the list, with a second ask of its own.
+struct Kind {
+    name: &'static str,
+    kind: LineKind,
+    /// The list with the line waiting on ask `ask` (0: not waiting).
+    list: fn(u64) -> TurnList,
+}
+
+fn kinds() -> [Kind; 4] {
+    [
+        Kind {
+            name: "agent",
+            kind: LineKind::Agent,
+            list: |ask| list(&[agent("w1:p1", ask > 0, ask.max(1))]),
+        },
+        Kind {
+            name: "bot",
+            kind: LineKind::Bot,
+            list: |ask| {
+                let ids = [format!("desk:12:{ask}")];
+                let asks: Vec<&str> = ids
+                    .iter()
+                    .map(String::as_str)
+                    .take(usize::from(ask > 0))
+                    .collect();
+                TurnList::of(
+                    &Projection::default(),
+                    &bots(&asks),
+                    &PhoneMissions::default(),
+                    &PhoneAutomations::default(),
+                )
+            },
+        },
+        Kind {
+            name: "mission",
+            kind: LineKind::Mission,
+            list: |ask| {
+                TurnList::of(
+                    &Projection::default(),
+                    &PhoneBots::default(),
+                    &missions((ask > 0).then_some(ask)),
+                    &PhoneAutomations::default(),
+                )
+            },
+        },
+        Kind {
+            name: "automation",
+            kind: LineKind::Automation,
+            list: |ask| {
+                TurnList::of(
+                    &Projection::default(),
+                    &PhoneBots::default(),
+                    &PhoneMissions::default(),
+                    &automations((ask > 0).then_some(ask)),
+                )
+            },
+        },
+    ]
+}
+
+fn notifier() -> Notifier {
+    Notifier::new(Rung::in_memory())
+}
+
+const MS: u64 = 1_790_000_000_000;
+
+/// Rules 1, 3 and 5 for every kind: the first pass seeds; a line that
+/// enters rings once, in its own words and under its own key, after the
+/// settle window and not before; its leaving withdraws that notice where
+/// it went; and the records of both name no text of the line.
+#[test]
+fn every_kind_of_line_rings_once_and_is_withdrawn_when_it_leaves() {
+    for kind in kinds() {
+        let name = kind.name;
+        let mut notices = notifier();
+        let at = Instant::now();
+        assert_eq!(notices.observe(&(kind.list)(0), at, MS), Pass::default());
+        let waiting = (kind.list)(5);
+        assert_eq!(waiting.len(), 1, "{name}: the line is listed");
+        let pass = notices.observe(&waiting, at, MS);
+        assert!(pass.rings.is_empty(), "{name}: not before its moment");
+        assert_eq!(notices.next_due(), Some(at + SETTLE));
+        let pass = notices.observe(&waiting, at + SETTLE, MS);
+        assert_eq!(pass.rings.len(), 1, "{name}");
+        let ring = &pass.rings[0];
+        let row = waiting.rows().next().unwrap();
+        assert_eq!(ring.notice, row.notice, "{name}: its own words");
+        assert_eq!(ring.notice.kind, kind.kind);
+        assert_eq!(ring.rows, [row.key().clone()]);
+        let sent = sent_record("phone", ring);
+        assert_eq!(
+            (&sent["kind"], &sent["line"], &sent["batch"]),
+            (&json!("notice.sent"), &json!(name), &json!(1)),
+            "{name}"
+        );
+        for text in [&ring.notice.title, &ring.notice.key.pane_id] {
+            assert!(!sent.to_string().contains(text.as_str()), "{name}: {sent}");
+        }
+        notices.went(
+            &ring.notice.key,
+            Went {
+                computer: false,
+                phone: true,
+            },
+        );
+        for later in [at + SETTLE, at + SETTLE * 5] {
+            assert_eq!(
+                notices.observe(&waiting, later, MS),
+                Pass::default(),
+                "{name}: once"
+            );
+        }
+
+        let pass = notices.observe(&(kind.list)(0), at + SETTLE * 6, MS);
+        assert_eq!(
+            pass.withdrawn,
+            [Withdrawn {
+                key: row.key().clone(),
+                kind: kind.kind,
+                went: Went {
+                    computer: false,
+                    phone: true,
+                },
+                lead: None,
+            }],
+            "{name}: withdrawn where it went"
+        );
+        let withdrawn = withdrawn_record(&pass.withdrawn[0]);
+        assert!(!withdrawn.to_string().contains(&row.notice.title));
+        assert_eq!(withdrawn["phone"], true);
+
+        // A new ask is a new ring; the one rung never rings again.
+        notices.observe(&(kind.list)(7), at + SETTLE * 7, MS);
+        let pass = notices.observe(&(kind.list)(7), at + SETTLE * 8, MS);
+        assert_eq!(pass.rings.len(), 1, "{name}: a new ask");
+        notices.observe(&(kind.list)(0), at + SETTLE * 9, MS);
+        notices.observe(&(kind.list)(7), at + SETTLE * 9, MS);
+        assert_eq!(
+            notices.observe(&(kind.list)(7), at + SETTLE * 10, MS),
+            Pass::default(),
+            "{name}: an ask rung rings no more"
+        );
+    }
+}
+
+/// Rule 2: a line is read again right before it rings; one that left the
+/// list within its window, or came back on an ask rung meanwhile, rings
+/// nothing.
+#[test]
+fn a_line_that_left_before_its_moment_rings_nothing() {
+    for kind in kinds() {
+        let name = kind.name;
+        let mut notices = notifier();
+        let at = Instant::now();
+        notices.observe(&(kind.list)(0), at, MS);
+        notices.observe(&(kind.list)(5), at, MS);
+        let pass = notices.observe(&(kind.list)(0), at + SETTLE / 2, MS);
+        assert_eq!(pass, Pass::default(), "{name}: nothing to withdraw");
+        assert_eq!(notices.next_due(), None, "{name}: nothing pending");
+        assert_eq!(
+            notices.observe(&(kind.list)(0), at + SETTLE, MS),
+            Pass::default(),
+            "{name}"
+        );
+    }
+}
+
+/// Lines that enter within one settle window ring as one notice for 내
+/// 차례, worded by its first line, which a phone of an older app is sent
+/// in its place; it stands while any of its lines does and is withdrawn
+/// when none does. A single line keeps its own words.
+#[test]
+fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
+    let mut notices = notifier();
+    let at = Instant::now();
+    let rows = |waiting: [bool; 3]| {
+        let agents: Vec<Value> = waiting
+            .iter()
+            .enumerate()
+            .map(|(index, waits)| agent(&format!("w1:p{index}"), *waits, 9))
+            .collect();
+        TurnList::of(
+            &self::agents(&agents),
+            &bots(&["desk:12:40"]),
+            &PhoneMissions::default(),
+            &PhoneAutomations::default(),
+        )
+    };
+    notices.observe(
+        &TurnList::of(
+            &agents(&[
+                agent("w1:p0", false, 1),
+                agent("w1:p1", false, 1),
+                agent("w1:p2", false, 1),
+            ]),
+            &PhoneBots::default(),
+            &PhoneMissions::default(),
+            &PhoneAutomations::default(),
+        ),
+        at,
+        MS,
+    );
+    notices.observe(&rows([true, false, false]), at, MS);
+    notices.observe(&rows([true, true, false]), at + SETTLE / 2, MS);
+    let pass = notices.observe(&rows([true, true, false]), at + SETTLE, MS);
+    assert_eq!(pass.rings.len(), 1, "one notice for the window");
+    let ring = &pass.rings[0];
+    assert_eq!(ring.notice.kind, LineKind::List);
+    assert_eq!(ring.notice.count, 3, "two agents and the bot's question");
+    assert_eq!(ring.notice.key.device_id, OWN_LIST);
+    assert_eq!(ring.rows.len(), 3);
+    assert_eq!(
+        ring.notice.title, ring.lead.title,
+        "worded by its first line"
+    );
+    assert_eq!(sent_record("desktop", ring)["batch"], 3);
+    let batch = ring.notice.key.clone();
+    let lead = ring.lead.key.clone();
+    notices.went(
+        &batch,
+        Went {
+            computer: true,
+            phone: false,
+        },
+    );
+
+    let pass = notices.observe(&rows([false, true, false]), at + SETTLE * 2, MS);
+    assert!(pass.withdrawn.is_empty(), "two of its lines still stand");
+    let pass = notices.observe(
+        &TurnList::of(
+            &agents(&[
+                agent("w1:p0", false, 1),
+                agent("w1:p1", false, 1),
+                agent("w1:p2", false, 1),
+            ]),
+            &PhoneBots::default(),
+            &PhoneMissions::default(),
+            &PhoneAutomations::default(),
+        ),
+        at + SETTLE * 3,
+        MS,
+    );
+    assert_eq!(
+        pass.withdrawn,
+        [Withdrawn {
+            key: batch,
+            kind: LineKind::List,
+            went: Went {
+                computer: true,
+                phone: false,
+            },
+            lead: Some(lead),
+        }]
+    );
+
+    // One line alone keeps its own words and key; the bot's question, back
+    // on the ask the batch rang, rings no more.
+    notices.observe(&rows([false, false, true]), at + SETTLE * 4, MS);
+    let pass = notices.observe(&rows([false, false, true]), at + SETTLE * 5, MS);
+    assert_eq!(pass.rings.len(), 1);
+    assert_eq!(pass.rings[0].notice.kind, LineKind::Agent);
+    assert_eq!(pass.rings[0].notice.key.pane_id, "w1:p2");
+}
+
+/// The first pass after a reset seeds: what stands then never rings and
+/// every ask it stands for is kept rung, and its leaving still withdraws a
+/// notice wherever one could stand from before.
+#[test]
+fn a_seeding_pass_rings_nothing_and_its_lines_still_close() {
+    let mut notices = notifier();
+    let at = Instant::now();
+    let waiting = list(&[agent("w1:p1", true, 5)]);
+    assert_eq!(notices.observe(&waiting, at, MS), Pass::default());
+    assert_eq!(notices.observe(&waiting, at + SETTLE, MS), Pass::default());
+    let pass = notices.observe(&list(&[agent("w1:p1", false, 6)]), at + SETTLE, MS);
+    assert_eq!(pass.withdrawn.len(), 1);
+    assert_eq!(
+        pass.withdrawn[0].went,
+        Went {
+            computer: true,
+            phone: true,
+        }
+    );
+    notices.reset();
+    assert!(!notices.seeded());
+    assert_eq!(notices.observe(&waiting, at, MS), Pass::default());
+    assert_eq!(
+        notices.observe(&waiting, at + SETTLE, MS),
+        Pass::default(),
+        "an ask rung before the reset stays rung"
+    );
+}
+
+/// An agent line whose root left the projection (a device that dropped)
+/// keeps its notice through the grace, is the same line when it comes
+/// back, and is withdrawn once the grace is over.
+#[test]
+fn an_agent_line_whose_root_vanished_keeps_its_notice_through_the_grace() {
+    let mut notices = notifier();
+    let at = Instant::now();
+    notices.observe(&list(&[]), at, MS);
+    let waiting = list(&[agent("w1:p1", true, 5)]);
+    notices.observe(&waiting, at, MS);
+    assert_eq!(notices.observe(&waiting, at + SETTLE, MS).rings.len(), 1);
+    assert_eq!(
+        notices.observe(&list(&[]), at + SETTLE, MS),
+        Pass::default()
+    );
+    assert_eq!(
+        notices.observe(&waiting, at + SETTLE * 2, MS),
+        Pass::default(),
+        "back: the same line, rung already"
+    );
+    notices.observe(&list(&[]), at + SETTLE * 3, MS);
+    assert_eq!(
+        notices.observe(&list(&[]), at + SETTLE * 3 + VANISHED_TTL - SETTLE, MS),
+        Pass::default()
+    );
+    let pass = notices.observe(&list(&[]), at + SETTLE * 3 + VANISHED_TTL, MS);
+    assert_eq!(pass.withdrawn.len(), 1, "the grace is over");
+}
+
+/// A second person's turn laid on a waiting root is a new ask: it rings the
+/// line once more, in place of its notice, which still stands where the
+/// first went.
+#[test]
+fn a_new_ask_on_a_rung_line_rings_it_once_more_in_place() {
+    let declared = |turns: &[&str]| {
+        let mut row = agent("w1:p1", true, 5);
+        row["human_turn"] = json!({"id": turns[0], "own": false});
+        row["raised"] = json!(
+            turns
+                .iter()
+                .map(|id| json!({"subject": {
+                    "cause": "human_turn", "id": id, "kind": "auth", "place": "login", "device": "mini",
+                }}))
+                .collect::<Vec<_>>()
+        );
+        list(&[row])
+    };
+    let mut notices = notifier();
+    let at = Instant::now();
+    notices.observe(&list(&[agent("w1:p1", false, 1)]), at, MS);
+    notices.observe(&declared(&["A"]), at, MS);
+    let first = notices.observe(&declared(&["A"]), at + SETTLE, MS);
+    assert_eq!(first.rings.len(), 1);
+    let key = first.rings[0].notice.key.clone();
+    notices.went(
+        &key,
+        Went {
+            computer: true,
+            phone: false,
+        },
+    );
+    notices.observe(&declared(&["A", "B"]), at + SETTLE * 2, MS);
+    let again = notices.observe(&declared(&["A", "B"]), at + SETTLE * 3, MS);
+    assert_eq!(again.rings.len(), 1);
+    assert_eq!(again.rings[0].notice.key, key, "the same line's notice");
+    assert_eq!(
+        notices.observe(&declared(&["A", "B"]), at + SETTLE * 4, MS),
+        Pass::default()
+    );
+    let pass = notices.observe(&list(&[agent("w1:p1", false, 9)]), at + SETTLE * 5, MS);
+    assert_eq!(
+        pass.withdrawn[0].went,
+        Went {
+            computer: true,
+            phone: false,
+        },
+        "it still closes where the first went"
+    );
+}
+
+/// Rule 4 across a restart, through a real save and load: a line rung
+/// before the daemon stopped is not rung again by the next daemon, even
+/// when the list it seeds from did not have it yet; a new ask still rings.
+#[test]
+fn a_line_rung_before_a_restart_never_rings_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let waiting = list(&[agent("w1:p1", true, 5)]);
+    {
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&list(&[]), at, MS);
+        notices.observe(&waiting, at, MS);
+        assert_eq!(notices.observe(&waiting, at + SETTLE, MS).rings.len(), 1);
+        notices.save().expect("a write owed").run();
+        assert!(notices.save().is_none(), "nothing new to write");
+    }
+    assert!(hide_kit::layout::notices_rung(state).is_file());
+
+    let mut restarted = Notifier::new(Rung::load(state));
+    assert_eq!(restarted.observe(&list(&[]), at, MS), Pass::default());
+    restarted.observe(&waiting, at, MS);
+    assert_eq!(
+        restarted.observe(&waiting, at + SETTLE, MS),
+        Pass::default(),
+        "rung before the restart"
+    );
+    let next = list(&[agent("w1:p1", true, 8)]);
+    restarted.observe(&next, at + SETTLE, MS);
+    assert_eq!(
+        restarted.observe(&next, at + SETTLE * 2, MS).rings.len(),
+        1,
+        "a new ask still rings"
+    );
+}
+
+/// The ledger is capped: at the cap the ask rung first is dropped first, a
+/// save keeps exactly the newest, and a later write is never replaced by
+/// an earlier one that finished after it.
+#[test]
+fn the_rung_ledger_keeps_the_newest_asks_at_its_cap() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let mut rung = Rung::load(state);
+    let asks: Vec<String> = (0..=RUNG_CAP).map(|index| format!("ask-{index}")).collect();
+    rung.extend(&asks);
+    assert_eq!(rung.len(), RUNG_CAP);
+    assert!(!rung.contains("ask-0"), "the oldest is dropped");
+    assert!(rung.contains("ask-1") && rung.contains(&format!("ask-{RUNG_CAP}")));
+    let full = rung.save().unwrap();
+    rung.extend(&["later".to_owned()]);
+    let later = rung.save().unwrap();
+    later.run();
+    full.run();
+    let loaded = Rung::load(state);
+    assert_eq!(loaded.len(), RUNG_CAP);
+    assert!(loaded.contains("later"), "the later write stands");
+    assert!(!loaded.contains("ask-1"));
+}

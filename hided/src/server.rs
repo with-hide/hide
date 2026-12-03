@@ -3153,7 +3153,9 @@ fn handle_client_text(
             else {
                 return Err("desktop_notices.wanted must be a boolean".to_owned());
             };
-            let waiting = event["payload"]
+            // A window from before Done left the notices says its Needs You
+            // switch apart; only that one shows a notice now.
+            let needs_you = event["payload"]
                 .get("needs_you")
                 .map(|value| {
                     value
@@ -3162,10 +3164,7 @@ fn handle_client_text(
                 })
                 .transpose()?
                 .unwrap_or(wanted);
-            state
-                .desktop_notices
-                .set_waiting(connection, wanted && waiting);
-            state.desktop_notices.set(connection, wanted);
+            state.desktop_notices.set(connection, wanted && needs_you);
             state.mobile.wake_follower();
             return Ok(ClientAction::Replies(Vec::new()));
         }

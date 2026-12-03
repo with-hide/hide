@@ -50,6 +50,7 @@ pub mod node_daemon;
 pub mod node_pages;
 mod node_streams;
 pub mod node_uploads;
+pub mod notifier;
 mod outside_open;
 pub mod page_forward;
 pub mod pairing;

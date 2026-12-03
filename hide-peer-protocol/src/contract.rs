@@ -345,6 +345,8 @@ fn sample_notice() -> crate::core::Notice {
         detail: Some(String::new()),
         subject: Some(json!({})),
         place: String::new(),
+        kind: Some(String::new()),
+        count: Some(0),
     }
 }
 
@@ -558,6 +560,7 @@ pub fn shape() -> Value {
             "agent_fields": fields(&sample_agent()),
             "notice_fields": fields(&sample_notice()),
             "notice_states": ["needs_you", "done"],
+            "notice_kinds": crate::core::NOTICE_KINDS,
             "max_clear_tags": crate::core::MAX_CLEAR_TAGS,
             "max_phone_name_chars": crate::core::MAX_PHONE_NAME_CHARS,
             "work_name_fields": fields(&sample_work_name()),

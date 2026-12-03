@@ -25,6 +25,8 @@ fn key(pane: &str) -> AgentKey {
 fn notice(pane: &str) -> push::Notice {
     push::Notice {
         key: key(pane),
+        kind: push::LineKind::Agent,
+        count: 1,
         title: pane.into(),
         state: push::NoticeState::NeedsYou,
         status_code: None,
@@ -34,13 +36,25 @@ fn notice(pane: &str) -> push::Notice {
     }
 }
 
+/// What one notifier pass hands delivery: `notices` to ring, none of them
+/// placed on the phones by the place rule, and the panes whose notices close.
 fn deliver(mobile: &Arc<Mobile>, notices: Vec<push::Notice>, closed: &[&str]) {
     mobile.deliver(
-        notices,
-        &BTreeSet::new(),
+        rings(notices, &BTreeSet::new()),
         closed.iter().map(|pane| key(pane)).collect(),
         &Projection::default(),
     );
+}
+
+fn rings(notices: Vec<push::Notice>, placed: &BTreeSet<AgentKey>) -> Vec<PhoneRing> {
+    notices
+        .into_iter()
+        .map(|notice| PhoneRing {
+            placed: placed.contains(&notice.key),
+            lead: notice.clone(),
+            notice,
+        })
+        .collect()
 }
 
 /// The runtime has one blocking worker: this fence completes after every
@@ -386,6 +400,10 @@ async fn placed_through_a_hold() {
         fn tell(&self, _: &str, _: hide_peer::protocol::core::CoreMessage) -> bool {
             true
         }
+
+        fn reads_lines(&self, _: &str) -> bool {
+            true
+        }
     }
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path().join("state");
@@ -427,8 +445,10 @@ async fn placed_through_a_hold() {
     // them the place rule gave the phones.
     let send = |panes: &[&str], placed: &[&str]| {
         mobile.deliver(
-            panes.iter().map(|pane| notice(pane)).collect(),
-            &placed.iter().map(|pane| key(pane)).collect(),
+            rings(
+                panes.iter().map(|pane| notice(pane)).collect(),
+                &placed.iter().map(|pane| key(pane)).collect(),
+            ),
             BTreeSet::new(),
             &Projection::default(),
         );
@@ -636,7 +656,7 @@ impl RestFixture {
             &json!({"phones":phones})
         ));
         let mobile = test_mobile(directory.path(), &Arc::default());
-        mobile.config.desktop.set_waiting(1, true);
+        mobile.config.desktop.set(1, true);
         // Use the injected observation clock, with the initial computer input
         // outside the one-second tie window of a subsequent phone action.
         mobile.config.desktop.activity_at(
@@ -654,55 +674,49 @@ impl RestFixture {
         }
     }
 
-    fn queue_pass(&self, projection: &Projection, at: std::time::Instant, changed: bool) {
-        Self::queue(&self.mobile, projection, at, changed);
+    fn queue_pass(&self, projection: &Projection, at: std::time::Instant) {
+        Self::queue_with(&self.mobile, projection, &PhoneBots::default(), at);
     }
 
-    fn queue(mobile: &Arc<Mobile>, projection: &Projection, at: std::time::Instant, changed: bool) {
-        Self::queue_with(mobile, projection, &push::OwnLines::default(), at, changed);
-    }
-
-    /// A pass with `own`, the lines of 내 차례 that are no agent's.
-    async fn pass_with(
-        &self,
-        projection: &Projection,
-        own: &push::OwnLines,
-        at: std::time::Instant,
-        changed: bool,
-    ) {
-        Self::queue_with(&self.mobile, projection, own, at, changed);
+    /// A pass with `bots`, whose questions are lines of 내 차례 no agent's.
+    async fn pass_with(&self, projection: &Projection, bots: &PhoneBots, at: std::time::Instant) {
+        Self::queue_with(&self.mobile, projection, bots, at);
         fence().await;
     }
 
+    /// One pass of the notifier over `projection` and `bots`, as the
+    /// follower runs it, at `at`.
     fn queue_with(
         mobile: &Arc<Mobile>,
         projection: &Projection,
-        own: &push::OwnLines,
+        bots: &PhoneBots,
         at: std::time::Instant,
-        changed: bool,
     ) {
+        let list = hide_core::agent_state::push::TurnList::of(
+            projection,
+            bots,
+            &Default::default(),
+            &Default::default(),
+        );
         let mut inner = mobile.lock();
         let mode = inner.settings.push_mode;
-        let judged = judge_pass(
-            &mut inner.phone_notices,
+        let judged = notice_pass(
+            &mut inner.notices,
             Some(mode),
             &mobile.config.desktop,
-            push::TurnLines {
-                agents: projection,
-                own,
-            },
-            changed,
+            &list,
             true,
             at,
+            now_ms(),
         );
         drop(inner);
         if let Some(judged) = judged {
-            mobile.deliver(judged.notices, &judged.placed, judged.seen, projection);
+            mobile.deliver(judged.rings, judged.seen, projection);
         }
     }
 
-    async fn pass(&self, projection: &Projection, at: std::time::Instant, changed: bool) {
-        self.queue_pass(projection, at, changed);
+    async fn pass(&self, projection: &Projection, at: std::time::Instant) {
+        self.queue_pass(projection, at);
         fence().await;
     }
 
@@ -724,11 +738,67 @@ impl Drop for RestFixture {
     }
 }
 
+thread_local! {
+    /// Each root's last change of state, as the core stamps it: a root that
+    /// works and then waits again waits on a new ask.
+    static CHANGED: std::cell::RefCell<std::collections::HashMap<usize, (u64, bool)>> =
+        std::cell::RefCell::default();
+}
+
+/// When root `index` last changed state, given whether it works now.
+fn changed_at(index: usize, works: bool) -> u64 {
+    CHANGED.with(|changed| {
+        let mut changed = changed.borrow_mut();
+        let (at, worked) = changed.entry(index).or_insert((1, false));
+        if *worked && !works {
+            *at += 1;
+        }
+        *worked = works;
+        *at
+    })
+}
+
+/// A bot whose questions `asks` (id, thread) wait on the operator.
+fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
+    use hide_core::agent_state::phone::{PhoneBot, PhoneBotAsk, PhoneBotAskKind};
+    PhoneBots {
+        bots: vec![PhoneBot {
+            id: "b1".into(),
+            name: "배포 점검".into(),
+            default: false,
+            look: None,
+            agent: None,
+            model: None,
+            effort: None,
+            unread: true,
+            turn: true,
+            counts: Default::default(),
+            more: false,
+        }],
+        asks: asks
+            .iter()
+            .map(|(id, thread)| PhoneBotAsk {
+                id: (*id).into(),
+                thread: *thread,
+                bot: "b1".into(),
+                title: "1.3.1 서명 확인해 줘".into(),
+                since_unix_ms: 1,
+                ask: PhoneBotAskKind::Question {
+                    line: "서명 키를 새로 만들까요?".into(),
+                },
+            })
+            .collect(),
+        ..PhoneBots::default()
+    }
+}
+
 fn roots(count: usize, working: &[usize], turns: &[&str]) -> Projection {
     let agents: Vec<_> = (0..count).map(|index| {
-        let mut row = json!({"pane_id":format!("root-{index}"), "group":if working.contains(&index) { "working" } else { "needs_you" },
-            "mark":"going", "identity_label":format!("Task {index}"), "agent_kind":"claude", "demand":if working.contains(&index) { "none" } else { "question" },
-            "status_code":if working.contains(&index) { "working" } else { "question" }, "unread":true});
+        let works = working.contains(&index);
+        let mut row = json!({"pane_id":format!("root-{index}"), "group":if works { "working" } else { "needs_you" },
+            "mark":"going", "identity_label":format!("Task {index}"), "agent_kind":"claude", "demand":if works { "none" } else { "question" },
+            "status_code":if works { "working" } else { "question" }, "unread":true,
+            "changed_at_unix_ms": changed_at(index, works)});
         if !turns.is_empty() {
             row["raised"] = json!(turns.iter().map(|id| json!({"subject":{
                 "cause":"human_turn", "id":id, "kind":"auth", "place":"login", "device":"mini",
@@ -776,40 +846,36 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             if let Some(endpoint) = endpoint {
                 push.endpoint = push.endpoint.replace("/phone-1", endpoint);
             }
-            assert!(
-                inner
-                    .phones
-                    .set_registration("phone-1", phones::Way::Web(push), opens_own)
-            );
+            assert!(inner.phones.set_registration(
+                "phone-1",
+                phones::Way::Web(push),
+                Opens {
+                    own: opens_own,
+                    list: opens_own,
+                },
+            ));
         };
         register(&fixture.mobile, true, None);
         // Away from the computer, so nothing rests.
         fixture.mobile.config.desktop.activity(1, false);
         let t = std::time::Instant::now();
-        let none = push::OwnLines::default();
-        let missions = hide_core::agent_state::phone::PhoneMissions::default();
-        let automations = hide_core::agent_state::phone::PhoneAutomations::default();
-        let asks = |id: &str| {
-            push::OwnLines::of(&push::tests::bot_asks(&[(id, 12)]), &missions, &automations)
-        };
+        let none = PhoneBots::default();
+        let asks = |id: &str| bot_asks(&[(id, 12)]);
         let tag = |id: &str| {
             URL_SAFE_NO_PAD.encode(
                 &ring::digest::digest(&ring::digest::SHA256, format!("hide:bot|{id}").as_bytes())
                     .as_ref()[..24],
             )
         };
+        fixture.pass_with(&roots(1, &[0], &[]), &none, t).await;
         fixture
-            .pass_with(&roots(1, &[0], &[]), &none, t, true)
-            .await;
-        fixture
-            .pass_with(&roots(1, &[0], &[]), &asks("desk:12:40"), t, true)
+            .pass_with(&roots(1, &[0], &[]), &asks("desk:12:40"), t)
             .await;
         fixture
             .pass_with(
                 &roots(1, &[0], &[]),
                 &asks("desk:12:40"),
-                t + push::SETTLE,
-                false,
+                t + crate::notifier::SETTLE,
             )
             .await;
         assert_eq!(
@@ -822,16 +888,14 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             .pass_with(
                 &roots(1, &[], &[]),
                 &asks("desk:12:40"),
-                t + push::SETTLE,
-                true,
+                t + crate::notifier::SETTLE,
             )
             .await;
         fixture
             .pass_with(
                 &roots(1, &[], &[]),
                 &asks("desk:12:40"),
-                t + push::SETTLE * 2,
-                false,
+                t + crate::notifier::SETTLE * 2,
             )
             .await;
         assert_eq!(
@@ -845,8 +909,7 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             .pass_with(
                 &roots(1, &[], &[]),
                 &asks("desk:12:42"),
-                t + push::SETTLE * 2,
-                true,
+                t + crate::notifier::SETTLE * 2,
             )
             .await;
         let gate = block_jobs().await;
@@ -854,8 +917,7 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             &fixture.mobile,
             &roots(1, &[], &[]),
             &asks("desk:12:42"),
-            t + push::SETTLE * 3,
-            false,
+            t + crate::notifier::SETTLE * 3,
         );
         register(&fixture.mobile, true, Some("/phone-1-new"));
         drop(gate);
@@ -869,8 +931,7 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             .pass_with(
                 &roots(1, &[], &[]),
                 &asks("desk:12:44"),
-                t + push::SETTLE * 3,
-                true,
+                t + crate::notifier::SETTLE * 3,
             )
             .await;
         let gate = block_jobs().await;
@@ -878,8 +939,7 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             &fixture.mobile,
             &roots(1, &[], &[]),
             &asks("desk:12:44"),
-            t + push::SETTLE * 4,
-            false,
+            t + crate::notifier::SETTLE * 4,
         );
         register(&fixture.mobile, false, None);
         drop(gate);
@@ -893,16 +953,14 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             .pass_with(
                 &roots(1, &[], &[]),
                 &asks("desk:12:48"),
-                t + push::SETTLE * 4,
-                true,
+                t + crate::notifier::SETTLE * 4,
             )
             .await;
         fixture
             .pass_with(
                 &roots(1, &[], &[]),
                 &asks("desk:12:48"),
-                t + push::SETTLE * 5,
-                false,
+                t + crate::notifier::SETTLE * 5,
             )
             .await;
         assert!(
@@ -913,54 +971,65 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
 }
 
 #[test]
-fn computer_use_discards_old_waits_and_only_new_away_waits_send() {
+fn lines_rung_on_the_computer_never_reach_the_phones_and_only_new_ones_do() {
     with_runtime(async {
         for leave_before_settle in [false, true] {
             let mut fixture = RestFixture::new(1).await;
             let t = std::time::Instant::now();
             fixture
-                .pass(&roots(11, &(0..11).collect::<Vec<_>>(), &[]), t, true)
+                .pass(&roots(11, &(0..11).collect::<Vec<_>>(), &[]), t)
                 .await;
-            fixture.pass(&roots(11, &[10], &[]), t, true).await;
+            fixture.pass(&roots(11, &[10], &[]), t).await;
             let away = t + if leave_before_settle {
-                push::SETTLE / 2
+                crate::notifier::SETTLE / 2
             } else {
-                push::SETTLE
+                crate::notifier::SETTLE
             };
-            fixture.pass(&roots(11, &[0, 10], &[]), away, true).await;
+            fixture.pass(&roots(11, &[0, 10], &[]), away).await;
             fixture.mobile.config.desktop.activity(1, false);
-            fixture.pass(&Projection::default(), away, true).await;
+            fixture.pass(&Projection::default(), away).await;
             let current = roots(11, &[0, 10], &[]);
-            fixture.pass(&current, t + push::SETTLE, true).await;
-            assert!(
-                fixture.take().is_empty(),
-                "away sends no old wait, including one still settling"
+            fixture.pass(&current, t + crate::notifier::SETTLE).await;
+            // Lines rung while someone was at the computer were its; lines
+            // still in their window when they left ring as one notice where
+            // the operator is when it rings.
+            assert_eq!(
+                fixture.take().len(),
+                usize::from(leave_before_settle),
+                "away sends no line the computer was rung for"
             );
-            fixture.pass(&current, t + push::SETTLE * 2, false).await;
+            fixture
+                .pass(&current, t + crate::notifier::SETTLE * 2)
+                .await;
             assert!(
                 fixture.take().is_empty(),
                 "repeated away never replays an old wait"
             );
             let new_wait = roots(11, &[0], &[]);
-            fixture.pass(&new_wait, t + push::SETTLE * 2, true).await;
+            fixture
+                .pass(&new_wait, t + crate::notifier::SETTLE * 2)
+                .await;
             fixture
                 .pass(
                     &new_wait,
-                    t + push::SETTLE * 3 - Duration::from_millis(1),
-                    false,
+                    t + crate::notifier::SETTLE * 3 - Duration::from_millis(1),
                 )
                 .await;
             assert!(
                 fixture.take().is_empty(),
                 "new away wait keeps its settle window"
             );
-            fixture.pass(&new_wait, t + push::SETTLE * 3, false).await;
+            fixture
+                .pass(&new_wait, t + crate::notifier::SETTLE * 3)
+                .await;
             assert_eq!(
                 fixture.take(),
                 [("phone-0".into(), topic(10))],
                 "only the new away wait sends"
             );
-            fixture.pass(&new_wait, t + push::SETTLE * 4, false).await;
+            fixture
+                .pass(&new_wait, t + crate::notifier::SETTLE * 4)
+                .await;
             assert!(fixture.take().is_empty(), "new wait sends once");
         }
     });
@@ -972,32 +1041,34 @@ fn ending_rest_does_not_replay_and_always_still_sends_during_use() {
         for release in 0..3 {
             let mut fixture = RestFixture::new(1).await;
             let t = std::time::Instant::now();
-            fixture.pass(&roots(1, &[0], &[]), t, true).await;
-            fixture.pass(&roots(1, &[], &[]), t, true).await;
+            fixture.pass(&roots(1, &[0], &[]), t).await;
+            fixture.pass(&roots(1, &[], &[]), t).await;
             fixture
-                .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+                .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
                 .await;
             assert!(fixture.take().is_empty());
             match release {
-                0 => fixture.mobile.config.desktop.set_waiting(1, false),
+                0 => {
+                    fixture.mobile.config.desktop.set(1, false);
+                }
                 1 => fixture.mobile.lock().settings.push_mode = PushMode::Always,
                 _ => fixture.mobile.config.desktop.release(1),
             }
             fixture
-                .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+                .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
                 .await;
             assert!(
                 fixture.take().is_empty(),
                 "ending rest never sends the old wait"
             );
             fixture
-                .pass(&roots(1, &[0], &[]), t + push::SETTLE, true)
+                .pass(&roots(1, &[0], &[]), t + crate::notifier::SETTLE)
                 .await;
             fixture
-                .pass(&roots(1, &[], &[]), t + push::SETTLE, true)
+                .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
                 .await;
             fixture
-                .pass(&roots(1, &[], &[]), t + push::SETTLE * 2, false)
+                .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE * 2)
                 .await;
             assert_eq!(
                 fixture.take(),
@@ -1014,13 +1085,13 @@ fn rested_declarations_never_replay_and_a_new_away_declaration_sends() {
         for cancel_newest in [false, true] {
             let mut fixture = RestFixture::new(1).await;
             let t = std::time::Instant::now();
-            fixture.pass(&roots(1, &[0], &[]), t, true).await;
-            fixture.pass(&roots(1, &[], &["A"]), t, true).await;
+            fixture.pass(&roots(1, &[0], &[]), t).await;
+            fixture.pass(&roots(1, &[], &["A"]), t).await;
             fixture
-                .pass(&roots(1, &[], &["A"]), t + push::SETTLE, false)
+                .pass(&roots(1, &[], &["A"]), t + crate::notifier::SETTLE)
                 .await;
             fixture
-                .pass(&roots(1, &[], &["A", "B"]), t + push::SETTLE, true)
+                .pass(&roots(1, &[], &["A", "B"]), t + crate::notifier::SETTLE)
                 .await;
             let turns = if cancel_newest {
                 vec!["A"]
@@ -1028,12 +1099,12 @@ fn rested_declarations_never_replay_and_a_new_away_declaration_sends() {
                 vec!["A", "B"]
             };
             fixture
-                .pass(&roots(1, &[], &turns), t + push::SETTLE * 2, true)
+                .pass(&roots(1, &[], &turns), t + crate::notifier::SETTLE * 2)
                 .await;
             assert!(fixture.take().is_empty());
             fixture.mobile.config.desktop.activity(1, false);
             fixture
-                .pass(&roots(1, &[], &turns), t + push::SETTLE * 2, false)
+                .pass(&roots(1, &[], &turns), t + crate::notifier::SETTLE * 2)
                 .await;
             assert!(
                 fixture.take().is_empty(),
@@ -1042,18 +1113,24 @@ fn rested_declarations_never_replay_and_a_new_away_declaration_sends() {
             let mut new_turns = turns;
             new_turns.push("C");
             let current = roots(1, &[], &new_turns);
-            fixture.pass(&current, t + push::SETTLE * 2, true).await;
+            fixture
+                .pass(&current, t + crate::notifier::SETTLE * 2)
+                .await;
             assert!(
                 fixture.take().is_empty(),
                 "new declaration waits for settle"
             );
-            fixture.pass(&current, t + push::SETTLE * 3, false).await;
+            fixture
+                .pass(&current, t + crate::notifier::SETTLE * 3)
+                .await;
             let (phone, received_topic, body) = fixture.received.try_recv().unwrap();
             assert_eq!((phone, received_topic), ("phone-0".into(), topic(0)));
             let received: Value =
                 serde_json::from_slice(&fixture.phone_key.take().unwrap().decrypt(&body)).unwrap();
             assert_eq!(received["subject"]["id"], "C");
-            fixture.pass(&current, t + push::SETTLE * 4, false).await;
+            fixture
+                .pass(&current, t + crate::notifier::SETTLE * 4)
+                .await;
             assert!(fixture.take().is_empty(), "new declaration sends once");
         }
     });
@@ -1065,30 +1142,30 @@ fn input_resuming_during_transport_discards_the_remaining_phone_attempt() {
         let mut fixture = RestFixture::new(2).await;
         let t = std::time::Instant::now();
         fixture.mobile.config.desktop.activity(1, false);
-        fixture.pass(&roots(1, &[0], &[]), t, true).await;
-        fixture.pass(&roots(1, &[], &[]), t, true).await;
+        fixture.pass(&roots(1, &[0], &[]), t).await;
+        fixture.pass(&roots(1, &[], &[]), t).await;
         let desktop = Arc::clone(&fixture.mobile.config.desktop);
         *fixture.on_send.lock().unwrap() = Some(Box::new(move || desktop.activity(1, true)));
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         assert_eq!(fixture.take(), [("phone-0".into(), topic(0))]);
         fixture.mobile.config.desktop.activity(1, false);
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         assert!(
             fixture.take().is_empty(),
             "the second phone never receives a rested attempt later"
         );
         fixture
-            .pass(&roots(1, &[0], &[]), t + push::SETTLE, true)
+            .pass(&roots(1, &[0], &[]), t + crate::notifier::SETTLE)
             .await;
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, true)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE * 2, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE * 2)
             .await;
         assert_eq!(
             fixture.take(),
@@ -1097,32 +1174,35 @@ fn input_resuming_during_transport_discards_the_remaining_phone_attempt() {
     });
 }
 
+/// A line shown only on the computer in use is closed there; the phones,
+/// which never got it, are sent no close of it with their next notice
+/// (mission-126: a withdrawal goes where the notice went).
 #[test]
-fn a_discarded_wait_still_closes_with_the_next_away_notification() {
+fn a_line_the_phones_never_got_sends_them_no_close() {
     with_runtime(async {
         let mut fixture = RestFixture::new(1).await;
         let t = std::time::Instant::now();
-        fixture.pass(&roots(2, &[0, 1], &[]), t, true).await;
-        fixture.pass(&roots(2, &[1], &[]), t, true).await;
+        fixture.pass(&roots(2, &[0, 1], &[]), t).await;
+        fixture.pass(&roots(2, &[1], &[]), t).await;
         fixture
-            .pass(&roots(2, &[1], &[]), t + push::SETTLE, false)
+            .pass(&roots(2, &[1], &[]), t + crate::notifier::SETTLE)
             .await;
         assert!(fixture.take().is_empty());
         fixture.mobile.config.desktop.activity(1, false);
         fixture
-            .pass(&roots(2, &[0, 1], &[]), t + push::SETTLE, true)
+            .pass(&roots(2, &[0, 1], &[]), t + crate::notifier::SETTLE)
             .await;
         fixture
-            .pass(&roots(2, &[0], &[]), t + push::SETTLE, true)
+            .pass(&roots(2, &[0], &[]), t + crate::notifier::SETTLE)
             .await;
         fixture
-            .pass(&roots(2, &[0], &[]), t + push::SETTLE * 2, false)
+            .pass(&roots(2, &[0], &[]), t + crate::notifier::SETTLE * 2)
             .await;
         let (phone, received_topic, body) = fixture.received.try_recv().unwrap();
         assert_eq!((phone, received_topic), ("phone-0".into(), topic(1)));
         let received: Value =
             serde_json::from_slice(&fixture.phone_key.take().unwrap().decrypt(&body)).unwrap();
-        assert_eq!(received["clear"], json!(["node|root-0"]));
+        assert_eq!(received["clear"], json!([]));
         assert!(fixture.take().is_empty());
     });
 }
@@ -1153,10 +1233,10 @@ fn a_relay_reconnect_rests_again_before_the_transport_handoff() {
         );
         let t = std::time::Instant::now();
         fixture.mobile.config.desktop.activity(1, false);
-        fixture.pass(&roots(1, &[0], &[]), t, true).await;
-        fixture.pass(&roots(1, &[], &[]), t, true).await;
+        fixture.pass(&roots(1, &[0], &[]), t).await;
+        fixture.pass(&roots(1, &[], &[]), t).await;
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         // The actual app route is held while its relay is away.
         fixture.mobile.config.desktop.activity(1, true);
@@ -1172,25 +1252,25 @@ fn a_relay_reconnect_rests_again_before_the_transport_handoff() {
             .phones
             .set_way("phone-0", super::phones::Way::Web(web));
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         assert!(fixture.take().is_empty());
         fixture.mobile.config.desktop.activity(1, false);
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         assert!(
             fixture.take().is_empty(),
             "reconnect's rested attempt never replays on away"
         );
         fixture
-            .pass(&roots(1, &[0], &[]), t + push::SETTLE, true)
+            .pass(&roots(1, &[0], &[]), t + crate::notifier::SETTLE)
             .await;
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, true)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE * 2, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE * 2)
             .await;
         assert_eq!(
             fixture.take(),
@@ -1198,14 +1278,14 @@ fn a_relay_reconnect_rests_again_before_the_transport_handoff() {
             "a new away wait still sends"
         );
         fixture
-            .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+            .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;
         assert!(fixture.take().is_empty());
     });
 }
 
 #[test]
-fn an_accepted_phone_action_only_sends_new_waits_to_all_phones_until_computer_input() {
+fn an_accepted_phone_action_sends_lines_to_all_phones_until_computer_input() {
     with_runtime(async {
         let mut fixture = RestFixture::new(2).await;
         let t = std::time::Instant::now();
@@ -1214,8 +1294,8 @@ fn an_accepted_phone_action_only_sends_new_waits_to_all_phones_until_computer_in
             .config
             .desktop
             .activity_at(1, true, t - std::time::Duration::from_secs(2));
-        fixture.pass(&roots(3, &[0, 1, 2], &[]), t, true).await;
-        fixture.pass(&roots(3, &[1, 2], &[]), t, true).await;
+        fixture.pass(&roots(3, &[0, 1, 2], &[]), t).await;
+        fixture.pass(&roots(3, &[1, 2], &[]), t).await;
         assert!(matches!(
             fixture.mobile.reserve_input("phone-1", "accepted"),
             Reservation::Write
@@ -1223,26 +1303,28 @@ fn an_accepted_phone_action_only_sends_new_waits_to_all_phones_until_computer_in
         fixture
             .mobile
             .settle_input("phone-1", "accepted", Some(InputState::Written));
+        // A line is placed when it rings, after its window: the phone took
+        // over within it, so the phones are where it goes.
         fixture
-            .pass(&roots(3, &[1, 2], &[]), t + push::SETTLE, false)
+            .pass(&roots(3, &[1, 2], &[]), t + crate::notifier::SETTLE)
             .await;
-        assert!(
-            fixture.take().is_empty(),
-            "taking over never sends the old wait"
+        assert_eq!(
+            fixture.take(),
+            [("phone-0".into(), topic(0)), ("phone-1".into(), topic(0))],
+            "a line still in its window when the phone took over"
         );
         fixture
-            .pass(&roots(3, &[2], &[]), t + push::SETTLE, true)
+            .pass(&roots(3, &[2], &[]), t + crate::notifier::SETTLE)
             .await;
         fixture
             .pass(
                 &roots(3, &[2], &[]),
-                t + push::SETTLE * 2 - std::time::Duration::from_millis(1),
-                false,
+                t + crate::notifier::SETTLE * 2 - std::time::Duration::from_millis(1),
             )
             .await;
         assert!(fixture.take().is_empty());
         fixture
-            .pass(&roots(3, &[2], &[]), t + push::SETTLE * 2, false)
+            .pass(&roots(3, &[2], &[]), t + crate::notifier::SETTLE * 2)
             .await;
         assert_eq!(
             fixture.take(),
@@ -1250,10 +1332,10 @@ fn an_accepted_phone_action_only_sends_new_waits_to_all_phones_until_computer_in
         );
         fixture.mobile.config.desktop.activity(1, true);
         fixture
-            .pass(&roots(3, &[], &[]), t + push::SETTLE * 2, true)
+            .pass(&roots(3, &[], &[]), t + crate::notifier::SETTLE * 2)
             .await;
         fixture
-            .pass(&roots(3, &[], &[]), t + push::SETTLE * 3, false)
+            .pass(&roots(3, &[], &[]), t + crate::notifier::SETTLE * 3)
             .await;
         assert!(
             fixture.take().is_empty(),
@@ -1287,32 +1369,42 @@ fn an_eligible_root_survives_rest_and_uses_the_current_wait_at_settle() {
                 let t = std::time::Instant::now();
                 let desktop = Arc::clone(&fixture.mobile.config.desktop);
                 desktop.phone_input(t);
-                fixture.pass(&declared(&[]), t, true).await;
-                fixture.pass(&declared(&["A"]), t, true).await;
+                fixture.pass(&declared(&[]), t).await;
+                fixture.pass(&declared(&["A"]), t).await;
                 desktop.activity_at(1, true, t + Duration::from_millis(100));
                 fixture
-                    .pass(&declared(&["A", "B"]), t + Duration::from_millis(200), true)
+                    .pass(&declared(&["A", "B"]), t + Duration::from_millis(200))
                     .await;
                 let turns = if cancel_a { vec!["B"] } else { vec!["A", "B"] };
                 if disappears {
                     fixture
-                        .pass(&roots(0, &[], &[]), t + Duration::from_millis(300), true)
+                        .pass(&roots(0, &[], &[]), t + Duration::from_millis(300))
                         .await;
                 }
                 desktop.phone_input(t + Duration::from_millis(1300));
                 let settled_at = if disappears {
                     fixture
-                        .pass(&roots(0, &[], &[]), t + push::SETTLE, false)
+                        .pass(&roots(0, &[], &[]), t + crate::notifier::SETTLE)
                         .await;
                     assert!(
                         fixture.take().is_empty(),
                         "no payload while the root is absent"
                     );
-                    t + push::SETTLE + Duration::from_secs(1)
+                    t + crate::notifier::SETTLE + Duration::from_secs(1)
                 } else {
-                    t + push::SETTLE
+                    t + crate::notifier::SETTLE
                 };
-                fixture.pass(&declared(&turns), settled_at, true).await;
+                fixture.pass(&declared(&turns), settled_at).await;
+                // A root absent when its moment came rang nothing (rule 2);
+                // back, it waits out a window of its own.
+                let settled_at = if disappears {
+                    assert!(fixture.take().is_empty(), "a window of its own");
+                    let rung_at = settled_at + crate::notifier::SETTLE;
+                    fixture.pass(&declared(&turns), rung_at).await;
+                    rung_at
+                } else {
+                    settled_at
+                };
                 let (_, _, body) = fixture
                     .received
                     .try_recv()
@@ -1327,9 +1419,9 @@ fn an_eligible_root_survives_rest_and_uses_the_current_wait_at_settle() {
                 }
                 assert!(fixture.take().is_empty(), "one notice per pending root");
                 let current = declared(&["B", "C"]);
-                fixture.pass(&current, settled_at, true).await;
+                fixture.pass(&current, settled_at).await;
                 fixture
-                    .pass(&current, settled_at + push::SETTLE, false)
+                    .pass(&current, settled_at + crate::notifier::SETTLE)
                     .await;
                 let (_, _, body) = fixture.received.try_recv().expect("new eligible C sends");
                 if check_c {
@@ -1363,14 +1455,16 @@ fn a_native_wait_still_notifies_when_a_rested_declaration_becomes_its_representa
         let t = std::time::Instant::now();
         let desktop = Arc::clone(&fixture.mobile.config.desktop);
         desktop.phone_input(t);
-        fixture.pass(&roots(1, &[0], &[]), t, true).await;
-        fixture.pass(&native(false), t, true).await;
+        fixture.pass(&roots(1, &[0], &[]), t).await;
+        fixture.pass(&native(false), t).await;
         desktop.activity_at(1, true, t + Duration::from_millis(100));
         fixture
-            .pass(&native(true), t + Duration::from_millis(200), true)
+            .pass(&native(true), t + Duration::from_millis(200))
             .await;
         desktop.phone_input(t + Duration::from_millis(1300));
-        fixture.pass(&native(true), t + push::SETTLE, false).await;
+        fixture
+            .pass(&native(true), t + crate::notifier::SETTLE)
+            .await;
         let (_, _, body) = fixture
             .received
             .try_recv()
@@ -1394,26 +1488,25 @@ fn an_eligible_settle_uses_the_device_at_send_and_a_resting_candidate_never_repl
             let desktop = Arc::clone(&fixture.mobile.config.desktop);
             desktop.activity_at(1, true, t - std::time::Duration::from_secs(2));
             desktop.phone_input(t);
-            fixture.pass(&roots(1, &[0], &[]), t, true).await;
-            fixture.pass(&roots(1, &[], &[]), t, true).await;
+            fixture.pass(&roots(1, &[0], &[]), t).await;
+            fixture.pass(&roots(1, &[], &[]), t).await;
             desktop.activity_at(1, true, t + std::time::Duration::from_millis(10));
             fixture
                 .pass(
                     &roots(1, &[], &[]),
                     t + std::time::Duration::from_millis(10),
-                    false,
                 )
                 .await;
             if phone_at_send {
                 desktop.phone_input(t + std::time::Duration::from_secs(2));
             }
             fixture
-                .pass(&roots(1, &[], &[]), t + push::SETTLE, false)
+                .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
                 .await;
             assert_eq!(fixture.take().len(), usize::from(phone_at_send));
-            desktop.phone_input(t + push::SETTLE * 2);
+            desktop.phone_input(t + crate::notifier::SETTLE * 2);
             fixture
-                .pass(&roots(1, &[], &[]), t + push::SETTLE * 2, false)
+                .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE * 2)
                 .await;
             assert!(
                 fixture.take().is_empty(),

@@ -584,13 +584,6 @@ pub mod phone {
         /// Whether opening the phone keeps this root notification. A read root
         /// question deliberately holds it even when the server clears its push.
         pub holds_notification: bool,
-        /// The delivery notice is already responsible for this transition: a
-        /// root in Needs You only for raised causes that notice announces.
-        pub human_notice: bool,
-        #[serde(skip)]
-        pub notification_pending: bool,
-        #[serde(skip)]
-        pub notification_finalized: bool,
         /// Its live descendants by state, for the pills a parent's row wears
         /// (PRD mobile-companion-ui B2); absent for a row with none.
         #[serde(skip_serializing_if = "Descendants::is_none")]
@@ -1265,32 +1258,6 @@ pub mod phone {
                 emphasized: matches!(str_of(agent, "group"), "needs_you" | "done"),
                 holds_notification: matches!(str_of(agent, "group"), "needs_you" | "done")
                     || matches!(str_of(agent, "demand"), "question" | "approval" | "error"),
-                notification_finalized: agent
-                    .get("notification_finalized")
-                    .and_then(Value::as_bool)
-                    == Some(true)
-                    && agent.get("user_turn").is_none_or(Value::is_null)
-                    && agent.get("ask_subject").is_none_or(Value::is_null)
-                    && agent
-                        .get("raised")
-                        .and_then(Value::as_array)
-                        .is_none_or(Vec::is_empty),
-                notification_pending: agent.get("notification_pending").and_then(Value::as_bool)
-                    == Some(true),
-                human_notice: str_of(agent, "demand") == "none"
-                    && !agent
-                        .get("blocked")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    && agent
-                        .get("raised")
-                        .and_then(Value::as_array)
-                        .is_some_and(|raised| {
-                            !raised.is_empty()
-                                && raised.iter().all(|ask| {
-                                    ask.get("human_notice").and_then(Value::as_bool) == Some(true)
-                                })
-                        }),
                 agent_kind: str_of(agent, "agent_kind").to_owned(),
                 title: title.to_owned(),
                 place: places.get(pane_id).map(|place| place.place.clone()),

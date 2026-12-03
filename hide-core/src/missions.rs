@@ -557,9 +557,9 @@ pub struct Attention {
     /// The mission's count of raises, which names this one in its letters.
     pub key: u64,
     pub since_unix_ms: u64,
-    /// The operator was told outside Needs You, because no row stood to lay
-    /// it on, or the safety net it holds up was: once per cause, kept
-    /// across a restart.
+    /// Set by a build that told the operator of it with a notice of its own;
+    /// a mission's one 내 차례 row is its notice now, and this is only read
+    /// past, so a book that carries it still loads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notified: bool,
 }
@@ -915,8 +915,9 @@ pub struct PendingWake {
     /// news, and for a book from before cells until its load sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_unix_ms: Option<u64>,
-    /// The operator was told of this standing cell by the safety net's
-    /// notice, as a raise's `Attention::notified` says for a raise.
+    /// Set by a build that told the operator of this standing cell with the
+    /// safety net's own notice, as `Attention::notified` says; only read
+    /// past, so a book that carries it still loads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notified: bool,
     /// The `seq` of the first wake of the node's cell for this recipient

@@ -78,77 +78,33 @@ pub(crate) struct Start {
 /// replace with what the step made of it before the caller reads it.
 pub(crate) type After = Box<dyn FnOnce(&mut Result<Value, String>) + Send>;
 
-/// Immutable notification receipt. Reserving it consumes the attempt before
-/// either external channel runs, so a crash or failed channels cannot resend.
+/// An observer's warning nobody read within the hour (`delivery::human`),
+/// claimed once per quiet episode: the claim is what puts the watched row in
+/// the operator's turn (`agent_state::escalation`), and that row is the only
+/// notice of it.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct HumanNotice {
     pub id: String,
     pub actor: Actor,
-    pub kind: HumanNoticeKind,
-    /// The agent that has not confirmed or received the letter; the
-    /// mission's title for a mission notice.
-    pub recipient: String,
-    /// The watched agent an unconfirmed warning is about; the node's title
-    /// for a mission notice.
-    pub about: String,
-}
-
-/// Which of the approved human causes a notice is. A phone words it in
-/// its own language from this code.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HumanNoticeKind {
-    ObserverUnconfirmed,
-    /// A mission node waits on the operator and no Needs You row stands to
-    /// lay it on (PRD mission-node-simple B5): `id` is the mission's.
-    MissionAttention,
-}
-
-impl HumanNoticeKind {
-    /// The code a diagnostic names the notice by.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::ObserverUnconfirmed => "observer_unconfirmed",
-            Self::MissionAttention => "mission_attention",
-        }
-    }
 }
 
 pub struct PreparedHuman {
     client: Client,
-    /// Mission notices the core already claimed in its book, under its lock.
-    missions: Vec<HumanNotice>,
 }
 
 impl PreparedHuman {
-    pub(crate) fn new(client: Client, missions: Vec<HumanNotice>) -> Self {
-        Self { client, missions }
+    pub(crate) fn new(client: Client) -> Self {
+        Self { client }
     }
 
-    /// The ledger's notices, then the mission notices. A mission notice is
-    /// already consumed in the book, so a failed ledger claim still hands it
-    /// over rather than lose it.
+    /// The watches the ledger claimed this pass.
     pub fn run(self, timeout: Duration) -> Result<Vec<HumanNotice>, String> {
-        let claimed = self
-            .client
+        self.client
             .submit(Effect::HumanClaim, timeout)
             .and_then(|value| {
                 serde_json::from_value::<Vec<HumanNotice>>(value)
                     .map_err(|_| "ledger_unavailable".to_owned())
-            });
-        match claimed {
-            Ok(mut notices) => {
-                notices.extend(self.missions);
-                Ok(notices)
-            }
-            Err(code) if self.missions.is_empty() => Err(code),
-            Err(code) => {
-                crate::diagnostic!(
-                    json!({"component":"delivery","kind":"human.claim_failed","code":code})
-                );
-                Ok(self.missions)
-            }
-        }
+            })
     }
 }
 
