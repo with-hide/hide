@@ -174,7 +174,7 @@ test("Add device › SSH 서버 lists the account's Hosts, with no field for a n
     // Choosing opens the card under it: hided's look at a Host ssh cannot reach finds no machine to make a server of, so the card says why and adds it over SSH.
     await host.click();
     const card = dialog.locator(`[data-add-device-card="${ALIAS}"]`);
-    await expect(card.locator('[data-add-way="ssh"]')).toBeVisible({ timeout: 30_000 });
+    await expect(card.locator('[data-add-way="ssh"]')).toBeVisible();
     await expect(card.locator("[data-add-device]")).toHaveAttribute("data-add-device", "true");
     await expect(card.locator("[data-add-device]")).toBeEnabled();
     await expect(card.locator("[data-add-device-over-ssh]")).toHaveCount(0);

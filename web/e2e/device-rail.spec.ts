@@ -37,7 +37,7 @@ async function openAddDeviceForm(page: Page): Promise<void> {
 /** Adds the chosen Host, which never answers its look, over SSH; it takes the Host's name and is renamed from its row's ⋯ (Doop ⑥). */
 async function addAndRename(page: Page, name: string): Promise<void> {
   await page.locator('[data-add-device="true"]').click();
-  await expect(page.locator("[data-add-device-dialog]")).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator("[data-add-device-dialog]")).toHaveCount(0);
   await page.locator(`[data-device-menu="${ALIAS}"]`).click();
   await page.locator(`[data-device-rename="${ALIAS}"]`).click();
   await page.locator(`[data-device-rename-input="${ALIAS}"]`).fill(name);
