@@ -344,7 +344,7 @@
     "scripts/agent_journey/composer.py": {"max": 1, "reason": "to-rewrite"},
     "scripts/agent_journey/fake_lane.py": {"max": 1, "reason": "to-rewrite"},
     "scripts/agent_journey/fork.py": {"max": 1, "reason": "to-rewrite"},
-    "scripts/agent_journey/journey.py": {"max": 5, "reason": "to-rewrite"},
+    "scripts/agent_journey/journey.py": {"max": 4, "reason": "to-rewrite"},
     "scripts/agent_journey/local.py": {"max": 3, "reason": "to-rewrite"},
     "scripts/agent_live_check/runtime.py": {"max": 1, "reason": "old-value"},
     "scripts/agent_live_check/sandbox.py": {"max": 2, "reason": "old-value"},
