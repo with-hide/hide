@@ -7,7 +7,7 @@ import { initializeInterfaceI18n } from "./i18n/instance";
 import { heldLettersText, heldNodes, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
 import { kindWord } from "./missionLine";
-import { missionEntry, missionPillKey, rowLine, rowLineText, turnCount } from "./missionList";
+import { missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark, turnCount } from "./missionList";
 import { missionEntries } from "./mobile/missionModel";
 import type { PhoneMission } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
@@ -923,8 +923,11 @@ describe("missionTurn", () => {
       expect(missionWorkLine(sent, t), state).toEqual({ decision: false, text: "Which base?" });
       const entry = missionEntry(sent, () => null);
       expect(entry, state).toMatchObject({ group: "running", turn: [], lead: { kind: "decision", answered: true } });
-      expect(missionPillKey(sent, entry.lead), state).toBe("missionScreen.pill.sent");
-      expect(t("missionScreen.pill.sent")).toBe("Sent · waiting to deliver");
+      // Its row offers nothing to press, says the answer is on its way in grey words and holds a still grey dot (list-tidy option 가).
+      expect(rowActionKey(sent, entry.lead), state).toBeNull();
+      expect(rowMark(entry), state).toBe("waiting");
+      const line = rowLine(sent, entry.lead);
+      expect([line?.kind, line && rowLineText(line, t)], state).toEqual(["sent", "Answer sent · waiting to deliver"]);
       const phone = missionEntries([phoneOf(sent)]);
       expect(phone[0]?.group, state).toBe("running");
       expect(turnCount(phone), state).toBe(0);
@@ -935,6 +938,8 @@ describe("missionTurn", () => {
       const entry = missionEntry(failed, () => null);
       expect(entry.group).toBe("turn");
       expect(missionPillKey(failed, entry.lead)).toBe("missionScreen.pill.answer");
+      expect(rowActionKey(failed, entry.lead)).toBe("missionScreen.pill.answer");
+      expect(rowMark(entry)).toBe("turn");
       expect(turnCount(missionEntries([phoneOf(failed)]))).toBe(1);
     }
     // Answering takes away only the decision's demand: raises the Conductor left unsettled, or a mission no Conductor holds, stay the operator's beside the banner.
@@ -947,11 +952,16 @@ describe("missionTurn", () => {
       expect(missionTone(one), name).toBe("hold");
       const entry = missionEntry(one, () => null);
       expect([entry.group, entry.turn.map((item) => item.kind), entry.lead?.kind], name).toEqual(["turn", [kind], kind]);
-      expect(missionPillKey(one, entry.lead), name).not.toBe("missionScreen.pill.sent");
+      expect(rowActionKey(one, entry.lead), name).not.toBeNull();
+      expect(rowMark(entry), name).toBe("turn");
       expect(turnCount(missionEntries([phoneOf(one)])), name).toBe(1);
     }
     // Unanswered, the decision still stands alone, as before.
     expect(turnItems(mission("m", { decision: "Which base?", question, safety_net: net }), () => null).map((item) => item.kind)).toEqual(["decision"]);
+    // A mission with a worker at work breathes; one whose nodes all wait or stopped holds a still dot; a merge wait too.
+    expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "working" })] }), () => null))).toBe("going");
+    expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "planned" })] }), () => null))).toBe("waiting");
+    expect(rowMark(missionEntry(mission("m", { status: "done" }), () => null))).toBeNull();
     // An answer kept for an earlier question answers nothing of the one asked now.
     expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }))).toBe("decision");
   });

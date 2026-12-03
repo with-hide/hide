@@ -164,6 +164,8 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     expect(hint()?.textContent).toBe("Selected. Press Answer to send.");
     expect(send()?.className).toContain("bg-primary");
     expect(banner.querySelector('[data-mission-option="2"]')?.getAttribute("aria-checked")).toBe("true");
+    // While the operator owes the answer, 내 차례's head is in the operator's colour.
+    expect(map.q("[data-mission-turn-head]")?.className).toContain("text-mission-hold");
     await act(async () => send()!.click());
     expect(map.events.filter((event) => event.kind === "mission_answer")).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-1", key: 3, option: 2 } }]);
     // Sent at once: the choice with a check, nothing left to press twice.
@@ -175,6 +177,11 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     await map.rerender(asked({ answer: { key: 3, text: "Wait for the API PR to merge", option: 2, state: "waiting" } }));
     expect(map.q("[data-mission-banner-sent]")?.getAttribute("data-mission-banner-sent")).toBe("waiting");
     expect(map.q("[data-mission-banner-sent]")?.textContent).toContain("Sent · waiting for its turn");
+    // Answered, the banner stays but 내 차례's head and the Conductor's decision word turn grey (B3).
+    expect(map.q("[data-mission-turn-head]")?.getAttribute("data-mission-turn-head")).toBe("sent");
+    expect(map.q("[data-mission-turn-head]")?.className).not.toContain("text-mission-hold");
+    const deciding = map.q('[data-mission-conductor-state="deciding"]')!;
+    expect([deciding.className.includes("text-muted-foreground"), deciding.className.includes("text-mission-hold")]).toEqual([true, false]);
     // The decision has no button of its own to the Conductor: the Conductor row above carries 터미널로 (PRD mission-tool B12).
     expect(map.q('[data-mission-banner="decision"] [data-mission-conversation]')).toBeNull();
     await act(async () => map.q("[data-mission-conductor-terminal]")!.click());

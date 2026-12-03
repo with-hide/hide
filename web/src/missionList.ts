@@ -9,7 +9,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { humanTurnText } from "./humanTurn";
 import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, pullsByNumber, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
-import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, Workspace } from "./snapshot";
+import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, RowMark, Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
 
 /** The list's groups, top down (B5); a group with no mission is not drawn. */
@@ -109,9 +109,33 @@ export function turnCount(entries: readonly Pick<MissionEntry<MissionBrief>, "gr
  */
 export function missionPillKey(mission: Pick<Mission, "status">, turn: Pick<TurnItem<MissionNodeBrief>, "kind"> & { git?: boolean; letters?: MissionHeldLetters; answered?: boolean } | null): MessageKey {
   if (!turn) return STATE_PILL[mission.status];
-  if (turn.kind === "decision" && turn.answered) return "missionScreen.pill.sent";
   if (turn.kind === "letters" && turn.letters?.count === 0) return "missionScreen.pill.notices";
   return turn.kind === "landing" && turn.git ? "missionScreen.pill.join" : TURN_PILL[turn.kind];
+}
+
+/**
+ * A row's status mark (operator decision 2026-12-04, list-tidy option 가), the
+ * sidebar's marks reused: the operator's turn, a working mission's breathing
+ * grey dot, and a still grey dot for one that waits on someone else (an answer
+ * on its way, a merge wait, no node at work); none for a closed one, which
+ * draws its ✓ or ✕.
+ */
+export function rowMark<M extends MissionBrief>(entry: Pick<MissionEntry<M>, "mission" | "group">): Extract<RowMark, "turn" | "going" | "waiting"> | null {
+  switch (entry.group) {
+    case "turn":
+      return "turn";
+    case "closed":
+      return null;
+    case "merge_wait":
+      return "waiting";
+    case "running":
+      return entry.mission.status === "planning" || liveNodes(entry.mission).length > 0 ? "going" : "waiting";
+  }
+}
+
+/** The action a row offers at the end of its line, worded as the pill was: only for an item that waits on the operator. */
+export function rowActionKey(mission: Pick<Mission, "status">, lead: TurnItem<MissionNodeBrief> | null): MessageKey | null {
+  return lead && awaitsOperator(lead) ? missionPillKey(mission, lead) : null;
 }
 
 const TURN_PILL: Record<TurnItem["kind"], MessageKey> = {
@@ -135,13 +159,15 @@ export const STATE_PILL: Record<MissionStatus, MessageKey> = {
 };
 
 /**
- * The row's one line (B6): what waits on the operator, else the node at work,
- * else the plan being made. The desktop's mission screen and the phone's list
- * word and draw the same decision, so a mission never reads one way on one
- * screen and another on the other.
+ * The row's one line (B6): what waits on the operator, else a decision they
+ * answered on its way to the Conductor (`답 보냄 · 전달 대기`), else the node
+ * at work, else the plan being made. The desktop's mission screen and the
+ * phone's list word and draw the same decision, so a mission never reads one
+ * way on one screen and another on the other.
  */
 export type RowLine<N extends MissionNodeBrief = MissionNodeBrief> =
   | { kind: "decision"; text: string }
+  | { kind: "sent" }
   | { kind: "takeover"; left: number }
   | { kind: "safety_net"; net: MissionSafetyNet }
   | { kind: "letters"; letters: MissionHeldLetters }
@@ -156,7 +182,7 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
   if (turn) {
     switch (turn.kind) {
       case "decision":
-        return { kind: "decision", text: mission.decision ?? "" };
+        return turn.answered ? { kind: "sent" } : { kind: "decision", text: mission.decision ?? "" };
       case "takeover": {
         // With raises held, the line names them; else what is left for the one who takes it.
         if (turn.net) return { kind: "safety_net", net: turn.net };
@@ -184,17 +210,19 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
 }
 
 /**
- * The row's one line in words (B6; PRD mobile-companion-ui B31), the same on
- * both lists: the desktop draws marks around some of it (the worker's mark
- * before `지금:`, each change's PR mark in `머지 순서`), the phone the words.
+ * The row's one line in words (B6; PRD mobile-companion-ui B31), the same
+ * plain words on both lists, with no mark inside it (operator decision
+ * 2026-12-04, list-tidy option 가).
  */
 export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFunction<"translation">): string {
   switch (line.kind) {
     case "decision":
       return line.text;
-    // The pill already says no Conductor holds it; the line says what is left for the one who takes it.
+    case "sent":
+      return t("missionScreen.sent");
+    // The row has no pill, so the line says no Conductor holds it, then what is left for the one who takes it.
     case "takeover":
-      return line.left > 0 ? t("missionScreen.takeoverLeft", { count: line.left }) : t("missionScreen.takeoverReport");
+      return `${t("mission.noConductor")} · ${line.left > 0 ? t("missionScreen.takeoverLeft", { count: line.left }) : t("missionScreen.takeoverReport")}`;
     case "safety_net":
       return safetyNetLine(line.net, t);
     case "letters":
@@ -206,7 +234,7 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
     case "attention":
       return `${line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullsByNumber([line.node]))}`;
     case "landing":
-      return `${t(line.join ? "mission.turn.join" : "mission.turn.merge")} ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
+      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
     case "planning":
       return t("mission.planning");
     case "now":
