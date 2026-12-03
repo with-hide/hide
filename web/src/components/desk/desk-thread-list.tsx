@@ -16,7 +16,7 @@ import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
-import { THREAD_STATE, sameDay, threadStateWord } from "../../deskThreads";
+import { THREAD_STATE, mentionNames, sameDay, threadStateWord } from "../../deskThreads";
 import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
 import { cn } from "../../lib/utils";
@@ -32,11 +32,13 @@ import { SentFiles } from "./desk-chat";
  * else the session its reply started, else the letter it handed.
  */
 /**
- * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`), read over the preview's
+ * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`) and its mentions read as
+ * their names (`mentionNames`), read over the preview's
  * first 200 characters so a line of marks alone (a code fence's opening) gives way to the words after it; a reply of
  * marks alone and no words shows its first line as written, the only thing it has to show.
  */
-function firstWords(text: string): string {
+function firstWords(reply: string): string {
+  const text = mentionNames(reply);
   return markdownPlainText(text).split("\n")[0] || text.split("\n").find((line) => line.trim())?.trim() || text;
 }
 
