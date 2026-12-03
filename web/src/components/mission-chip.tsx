@@ -1,12 +1,12 @@
 import { useContext } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
-import { cellsFromCounts, chipLine, chipWords, conductedBy, missionCells, missionCounts, missionNumber, missionTone, missionToneOf, missionTurn, TURN_WORDS, type CellTone, type ConductorOwner } from "../missions";
+import { cellsFromCounts, chipLine, chipWords, conductedBy, missionCells, missionCounts, missionNumber, missionTone, missionToneOf, missionTurn, orderedNodes, turnItems, TURN_WORDS, type CellTone, type ConductorOwner } from "../missions";
 import { heldBy, useDelayWords, type MissionDelay } from "./mission-hold";
 import type { DeskMission } from "../desk";
 import type { Mission, MissionTurn } from "../snapshot";
 import { cn } from "../lib/utils";
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
-import type { ComponentProps, Ref } from "react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 import { useRemaining } from "./elapsed";
 import { MissionChipFace, ProgressCells, TONE_TEXT } from "./mission-tone";
 import { InToolCell } from "./tool-mark";
@@ -141,6 +141,53 @@ export function DeskMissionChip({ mission, lines, onOpen }: { mission: DeskMissi
   const delay = mission.delay ? { line: mission.delay, until: mission.delay_until_unix_ms ?? null } : null;
   const counts = { done: mission.done, total: mission.total };
   return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} {...counts} cells={cellsFromCounts(counts)} tone={missionToneOf(mission.status, mission.turn !== null, DESK_NOT_STALLED)} turn={mission.turn} delay={delay} lines={lines} onOpen={onOpen} />;
+}
+
+/**
+ * What a mission does now, in a few words, for a row that lists it (Doop ⑬): what it asks the operator (the
+ * Conductor's decision, or the node raised to them), else the node at work; nothing for a mission the store does not
+ * hold, whose card carries only its counts.
+ */
+function missionNow(mission: Mission): string | null {
+  const [first] = turnItems(mission, () => null);
+  if (first?.kind === "decision") return mission.decision;
+  if (first && "node" in first) return first.node.title;
+  return orderedNodes(mission).find((node) => node.status === "working")?.title ?? null;
+}
+
+/**
+ * A mission as a plain row of 개요 (Hide Bot 2 B50, Doop ⑬), drawn as a session row is, with no box: its mark, its
+ * number and name, then under them its cells, `k/n`, `확인하기` while it waits on the operator and what it does now.
+ * The row around it is the press; `end` stands at the first line's end (the thread it came from).
+ */
+export function MissionRowFace({ mission, end = null }: { mission: DeskMission; end?: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const held = useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === mission.id) ?? null);
+  const counts = held ? missionCounts(held) : { done: mission.done, total: mission.total };
+  const status = held?.status ?? mission.status;
+  const turn = held ? missionTurn(held) : mission.turn;
+  const tone = held ? missionTone(held) : missionToneOf(mission.status, mission.turn !== null, DESK_NOT_STALLED);
+  const cells = held ? missionCells(held) : cellsFromCounts(counts);
+  const line = chipLine(status, counts, turn !== null);
+  const now = held ? missionNow(held) : null;
+  const number = missionNumber(mission.id);
+  const Mark = status === "done" ? CheckIcon : WaypointsIcon;
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-xxs" data-mission-row={mission.id} data-mission-row-turn={turn ?? undefined}>
+      <span className="flex min-w-0 items-center gap-xs">
+        <Mark aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0", TONE_TEXT[tone])} />
+        {number ? <span className="shrink-0 font-mono text-micro text-muted-foreground">{number}</span> : null}
+        <span className={cn("min-w-0 flex-1 truncate text-body font-semibold", status === "done" ? "text-mission-done" : "text-foreground")}>{mission.title}</span>
+        {end}
+      </span>
+      <span className="flex min-w-0 items-center gap-xs pl-[calc(var(--size-icon-sm)_+_var(--spacing-xs))] text-caption text-muted-foreground" data-mission-row-line="true">
+        {line.cells ? <ProgressCells tones={cells} size="head" className="min-w-(--size-chip-bar)" /> : null}
+        {line.counts ? <span className="shrink-0 font-mono tabular-nums">{line.counts}</span> : null}
+        {turn ? <span className="shrink-0 rounded-xs bg-warning/15 px-xxs text-micro font-medium text-warning" data-mission-row-ask="true">{t("missionScreen.pill.attention")}</span> : null}
+        {now ? <span className="min-w-0 truncate" data-mission-row-now="true">{turn ? now : `· ${now}`}</span> : !line.counts && line.word ? <span className="min-w-0 truncate">{t(line.word)}</span> : null}
+      </span>
+    </span>
+  );
 }
 
 /** The chip of the mission `id` as the store holds it now (a Desk answer's `@mission`, on one line in the name's place; the session beside Desk's head), nothing for a mission it does not hold. */

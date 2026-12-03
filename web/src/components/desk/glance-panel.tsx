@@ -6,7 +6,7 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskGlance, DeskGlanceFile, DeskMission } from "../../snapshot";
 import { Elapsed } from "../elapsed";
-import { DeskMissionChip } from "../mission-chip";
+import { MissionRowFace } from "../mission-chip";
 import { Button } from "../ui/button";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
@@ -130,19 +130,22 @@ function MoreLine({ label, open, onToggle, data }: { label: string; open: boolea
   );
 }
 
-/** A mission the bot's thread started (B50): its chip, the thread at its end; a press opens it as its chip does. */
+/**
+ * A mission the bot's thread started (B50, Doop ⑬): a plain row as a session's is, the whole row opening its map, the
+ * thread it came from at its end.
+ */
 function MissionRow({ card, thread, onOpen }: { card: DeskJob; thread: string | null; onOpen: (mission: string) => void }) {
+  const mission = card.mission!;
   return (
-    <div className="flex min-w-0 items-start gap-xs px-xs py-xxs" data-desk-glance-mission={card.mission!.id}>
-      <span className="min-w-0 flex-1"><DeskMissionChip mission={card.mission!} onOpen={onOpen} /></span>
-      {thread ? <ThreadLabel label={thread} /> : null}
-    </div>
+    <RowButton className="items-start gap-xs py-xs" aria-label={mission.title} data-desk-glance-mission={mission.id} onClick={() => onOpen(mission.id)}>
+      <MissionRowFace mission={mission} end={thread ? <ThreadLabel label={thread} /> : null} />
+    </RowButton>
   );
 }
 
 /** The thread a row came from, at its end in muted words. */
 function ThreadLabel({ label }: { label: string }) {
-  return <span className="max-w-[45%] shrink-0 truncate pt-xxs text-caption text-muted-foreground" data-desk-glance-thread={label}>{label}</span>;
+  return <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground" data-desk-glance-thread={label}>{label}</span>;
 }
 
 /** A session the bot started: its marks, its name and the thread that started it, and under them what it does or asks. */

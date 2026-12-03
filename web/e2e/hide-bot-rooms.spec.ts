@@ -248,8 +248,8 @@ test("a thread's session that leads a mission wears the mission mark on its tab,
     await expect(row.locator("[data-desk-glance-thread]")).toContainText("#1");
     await screenshot(page, "hide-bot-rooms-glance-mission");
 
-    // Its press opens thread 1 on its Conductor's tab, which wears the mission mark, with the mission map beside.
-    await row.locator("[data-mission-chip]").click();
+    // A press on the row opens thread 1 on its Conductor's tab, which wears the mission mark, with the mission map beside.
+    await row.click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
     const conductor = thread.locator("[data-desk-thread-slide] [data-desk-thread-tab]").last();

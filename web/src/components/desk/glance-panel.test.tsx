@@ -78,7 +78,10 @@ it("gathers the room's bot's missions, sessions and files from the top, a Conduc
   expect(all("[data-desk-glance-file]")).toHaveLength(4);
 
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-session='p1']")!.click());
-  await act(async () => document.querySelector<HTMLElement>("[data-mission-chip='mission-126']")!.click());
+  // A mission is a plain row, no boxed chip (Doop ⑬), and the whole row opens it.
+  expect(document.querySelector("[data-desk-glance-mission] [data-mission-chip]")).toBeNull();
+  expect(document.querySelector("[data-desk-glance-mission='mission-126'] [data-mission-row-line]")).not.toBeNull();
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-mission='mission-126']")!.click());
   expect(opened).toEqual(["p1", "c1 mission-126"]);
 });
 
