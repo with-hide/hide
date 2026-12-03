@@ -1,30 +1,24 @@
-// Agent notifications in the desktop app (PRD first-run-onboarding D-09 to
-// D-11, B31-B39). hided judges which root agents newly need the operator or
-// finished, with the phone push's rules, and sends this window an
-// `agent_notice` frame while it asks for them; this window words each one in
-// the interface language and hands it to the desktop host, which drops it
-// while a Hide window has the keyboard. A click opens that agent's pane, and
-// the newest View it has to look at, as pressing its row does; an agent the
-// operator has seen takes its notification back. A notice a machine this
-// computer may open handed over, because someone is here and no one is
-// there (PRD device-connect-iroh D-60), is worded the same way and a click
-// opens that agent on that machine's screen with its pane chosen, as pressing
-// its row does, or selects that machine's tile in a window that draws no
-// screen of it; the notice that a phone was paired with such a machine
-// selects that tile (D-70). The app icon counts root agents in each
-// notification group whose switch is on. A once automation whose run ended
-// is a Needs You line no agent row carries (mission-104 S-4), so this window
-// notifies it itself, once, when the line appears; a click opens that run.
-// A Hide Bot thread that asks is one too (PRD hide-bot-threads D-29, B54):
-// notified once per ask, taken back when its line goes, and a click opens the
-// thread's replies tab.
+// Notifications in the desktop app (PRD first-run-onboarding D-09 to D-11,
+// B31-B39; mission-126). hided's one notifier rings each line that enters 내
+// 차례 once, and sends this window an `agent_notice` frame while it asks for
+// them; this window words each one in the interface language and hands it to
+// the desktop host, which drops it while a Hide window has the keyboard. A
+// line is a root agent's or one no agent row carries (a mission's, a Hide
+// Bot question's, an automation's); several that entered together are one
+// notice, "내 차례 N건 · <first> 외 N-1건". A click opens what the line opens
+// as pressing its row does, and a batch opens 내 차례; a line that left 내
+// 차례 takes its notification back. A notice a machine this computer may
+// open handed over, because someone is here and no one is there (PRD
+// device-connect-iroh D-60), is worded the same way and a click opens that
+// agent on that machine's screen with its pane chosen, or selects that
+// machine's tile in a window that draws no screen of it; the notice that a
+// phone was paired with such a machine selects that tile (D-70). The app
+// icon counts 내 차례 while its switch is on.
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import { statusText } from "./agentStatus";
-import { lookText } from "./automationWords";
-import { requireInterfaceLanguage } from "./i18n/locale";
-import { deskAskLine, everyDeviceDeskAsks, everyDeviceLooks, type AutomationLook, type DeskAsk } from "./ownAsks";
 import { askSubjectLead, askSubjectNotice } from "./askSubject";
 import { AGENT_NOTICE_PREFIX } from "./firstRun";
 import type { AgentNotice } from "./generated/hided-ws";
@@ -34,18 +28,47 @@ import type { SnapshotRest } from "./snapshot";
 import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { useShellStore } from "./store";
 
-/** How this window tags a once automation's ended run: `automation-look:<automation id>|<run number>`. */
-const LOOK_TAG_PREFIX = "automation-look:";
+/** How hided tags a line no agent row carries, or a batch: `hide:<kind>|<id>` (`hide_core::agent_state::push`). */
+const OWN_TAG_PREFIX = "hide:";
 
-function lookTag(look: AutomationLook): string {
-  return `${AGENT_NOTICE_PREFIX}${LOOK_TAG_PREFIX}${look.automation.id}|${look.automation.look_run ?? ""}`;
+/** What the tag of a line no agent row carries names, or null for an agent's. */
+export function ownNoticeTarget(tag: string): { kind: string; id: string } | null {
+  if (!tag.startsWith(OWN_TAG_PREFIX)) return null;
+  const bar = tag.indexOf("|");
+  if (bar < 0) return null;
+  return { kind: tag.slice(OWN_TAG_PREFIX.length, bar), id: tag.slice(bar + 1) };
 }
 
-/** How this window tags a Hide Bot ask: `desk-ask:<thread>|<ask id>`; the core's id (`desk:<thread>:<item>`) is new for each card or question, so each is told once. */
-const DESK_TAG_PREFIX = "desk-ask:";
+/** The Hide Bot thread a question's ask id (`desk:<thread>:<item>`) is in. */
+function deskThread(askId: string): number | null {
+  const thread = Number(askId.split(":")[1]);
+  return Number.isInteger(thread) ? thread : null;
+}
 
-function deskTag(ask: DeskAsk): string {
-  return `${AGENT_NOTICE_PREFIX}${DESK_TAG_PREFIX}${ask.thread}|${ask.id}`;
+type Notice = AgentNotice["notices"][number];
+
+/**
+ * A notice's title and body in the interface language: a batch says how many
+ * lines it stands for and its first; a line says its row's own word, the
+ * sentence the core chose and its project.
+ */
+export function noticeWords(t: TFunction<"translation">, notice: Notice): { title: string; body: string } {
+  const count = notice.count ?? 1;
+  if (notice.kind === "list") {
+    return {
+      title: t("firstRun.notice.batchTitle", { count }),
+      body: t("firstRun.notice.batchBody", { first: notice.title, rest: count - 1 }),
+    };
+  }
+  // The row's own word leads, as on its line (status-marks B23); the line's kind or the section name only when the core sent none.
+  // A View to look at says the eye's word with the View as its sentence (status-model.md, A View to look at).
+  const code = notice.status_code;
+  const kindWord = notice.kind === "mission" ? t("kind.mission") : notice.kind === "bot" ? t("desk.name") : notice.kind === "automation" ? t("automationScreen.title") : null;
+  const word = askSubjectLead(t, notice.subject) ?? (code === "look" ? t("agents.mark.look") : code ? statusText(t, code) : (kindWord ?? t("firstRun.notice.needsYou")));
+  const detail = notice.subject ? askSubjectNotice(t, notice.subject) : notice.detail;
+  const state = notice.kind === "bot" && detail ? detail : detail ? `${word} · ${detail}` : word;
+  const body = notice.place ? t("firstRun.notice.body", { state, project: notice.place }) : state;
+  return { title: notice.title, body };
 }
 
 /** How hided tags a notice another machine handed over: `peer:<connection id>|<that machine's tag>`. */
@@ -59,14 +82,15 @@ const PEER_TAG_PREFIX = "peer:";
  * carries the tag alone, so the word `phone` tells the two apart: a device
  * that runs an agent is named by its machine id, and only an SSH device not
  * yet connected, which runs none, goes by an id its alias makes
- * (docs/ARCHITECTURE.md, A machine has one id).
+ * (docs/ARCHITECTURE.md, A machine has one id); a line no agent row carries
+ * (`hide:<kind>|<id>`) names no pane either.
  */
 export function peerNoticePane(tag: string): { key: string; pane: string | null } {
   const bar = tag.indexOf("|");
   if (bar < 0) return { key: tag, pane: null };
   const theirs = tag.slice(bar + 1);
   const at = theirs.indexOf("|");
-  const pane = at < 0 || theirs.startsWith("phone|") ? "" : theirs.slice(at + 1);
+  const pane = at < 0 || theirs.startsWith("phone|") || theirs.startsWith(OWN_TAG_PREFIX) ? "" : theirs.slice(at + 1);
   return { key: tag.slice(0, bar), pane: pane || null };
 }
 
@@ -91,8 +115,7 @@ function cut(text: string, limit: number): string {
  * device's 내 차례 lines (`needs_you_lines` on the navigator's scope: the
  * root agents that are Needs You and the missions, automations and Hide Bot
  * threads that are their own Needs You item), passed on unchanged while the
- * Needs You notifications are on; nothing to read is counted, whatever the
- * Done switch says, so the icon says the number 내 차례 says (operator
+ * notifications are on, so the icon says the number 내 차례 says (operator
  * decisions 2026-11-23, 2026-12-03).
  */
 export function notificationBadgeCount(rest: SnapshotRest | null): number {
@@ -101,17 +124,16 @@ export function notificationBadgeCount(rest: SnapshotRest | null): number {
 }
 
 /**
- * Shows each group through the desktop host while its own switch is on, and
- * a new phone of a machine this computer may open whichever switch is on;
- * opens what a click names, and keeps the enabled groups' app icon count.
+ * Shows the notices of 내 차례 through the desktop host while the switch is
+ * on, and a new phone of a machine this computer may open whether it is or
+ * not; opens what a click names, and keeps the app icon count.
  */
 export function useAgentNotifications(actions: Actions) {
-  const { t, i18n } = useInterfaceTranslation();
+  const { t } = useInterfaceTranslation();
   const bridge = hostBridge();
   const live = useShellStore((s) => s.connection === "live");
-  const needsYouEnabled = useShellStore((s) => s.rest?.ui_state?.desktop_notifications === true);
-  const doneEnabled = useShellStore((s) => (s.rest?.ui_state?.desktop_notifications_done ?? s.rest?.ui_state?.desktop_notifications) === true);
-  const wanted = bridge !== null && live && (needsYouEnabled || doneEnabled);
+  const enabled = useShellStore((s) => s.rest?.ui_state?.desktop_notifications === true);
+  const wanted = bridge !== null && live && enabled;
   // Null until the page is live: the first count is also the host's sign that a click can be opened here.
   const badge = useShellStore((s) => (s.connection !== "live" ? null : notificationBadgeCount(s.rest)));
   useEffect(() => {
@@ -124,11 +146,11 @@ export function useAgentNotifications(actions: Actions) {
   // A reconnect is a new connection whose demand starts empty, so it is said again each time the page is live.
   useEffect(() => {
     if (!wanted) return;
-    actions.wantAgentNotices(true, needsYouEnabled);
+    actions.wantAgentNotices(true);
     return () => actions.wantAgentNotices(false);
-  }, [actions, wanted, needsYouEnabled]);
-  // hided sends every desktop window its frames; the window listens while it is live, whichever switch is on, since a new phone
-  // shows with both off (D-70) and each group's notice is held to its own switch below.
+  }, [actions, wanted]);
+  // hided sends every desktop window its frames; the window listens while it is live, since a new phone shows with the switch
+  // off (D-70); the notices of 내 차례 show only while it is on.
   useEffect(() => {
     if (!bridge || !live) return;
     const listener: Listener = ({ notices, clear, phones }) => {
@@ -139,74 +161,34 @@ export function useAgentNotifications(actions: Actions) {
         const body = machine ? `${machine} · ${paired.phone}` : paired.phone;
         bridge.notify(`${AGENT_NOTICE_PREFIX}${paired.tag}`, t("mobile.notice.phonePaired"), cut(body, BODY_LIMIT), { unlessFocused: false });
       }
+      if (!enabled) return;
       for (const notice of notices) {
-        if (!(notice.state === "needs_you" ? needsYouEnabled : doneEnabled)) continue;
-        // The row's own word leads, as on its line (status-marks B23); the section name only when the core sent none.
-        // A View to look at says the eye's word with the View as its sentence (status-model.md, A View to look at).
-        const code = notice.status_code;
-        const word = askSubjectLead(t, notice.subject) ?? (code === "look" ? t("agents.mark.look") : code ? statusText(t, code) : t(notice.state === "needs_you" ? "firstRun.notice.needsYou" : "firstRun.notice.done"));
-        const detail = notice.subject ? askSubjectNotice(t, notice.subject) : notice.detail;
-        const state = detail ? `${word} · ${detail}` : word;
-        const body = notice.place ? t("firstRun.notice.body", { state, project: notice.place }) : state;
-        bridge.notify(`${AGENT_NOTICE_PREFIX}${notice.tag}`, cut(notice.title, TITLE_LIMIT), cut(body, BODY_LIMIT), { unlessFocused: true });
+        // An older machine's finished turn is never a notice here.
+        if (notice.state !== "needs_you") continue;
+        const { title, body } = noticeWords(t, notice);
+        bridge.notify(`${AGENT_NOTICE_PREFIX}${notice.tag}`, cut(title, TITLE_LIMIT), cut(body, BODY_LIMIT), { unlessFocused: true });
       }
     };
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
     };
-  }, [bridge, live, needsYouEnabled, doneEnabled, t]);
-  // A once automation's line or a Hide Bot ask appearing is notified once, as the Needs You switch says; the lines there when the page went live are
-  // not, as hided seeds its own (B33); a line put away takes its notification back. The snapshot is read through a subscription,
-  // not a selector, so a snapshot that moves no line renders nothing here.
-  const shownLooks = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!bridge || !live) {
-      shownLooks.current = null;
-      return undefined;
-    }
-    const observe = (state: Pick<ReturnType<typeof useShellStore.getState>, "rest" | "automations" | "deskThreads">) => {
-      const looks = everyDeviceLooks(state.rest, state.automations);
-      const asks = everyDeviceDeskAsks(state.rest, state.deskThreads);
-      const now = new Set([...looks.map(lookTag), ...asks.map(deskTag)]);
-      const before = shownLooks.current;
-      shownLooks.current = now;
-      if (before === null) return;
-      const gone = [...before].filter((tag) => !now.has(tag));
-      if (gone.length > 0) bridge.withdrawNotifications(gone);
-      if (!needsYouEnabled) return;
-      const language = requireInterfaceLanguage(i18n.language);
-      for (const look of looks) {
-        const tag = lookTag(look);
-        if (before.has(tag)) continue;
-        const result = look.run ? lookText(look.run, language, t).text : null;
-        const body = [t("automationScreen.look.kind"), result, look.run?.answer?.trim()].filter(Boolean).join(" · ");
-        bridge.notify(tag, cut(look.automation.name, TITLE_LIMIT), cut(body, BODY_LIMIT), { unlessFocused: true });
-      }
-      for (const ask of asks) {
-        const tag = deskTag(ask);
-        if (before.has(tag)) continue;
-        bridge.notify(tag, cut(ask.title, TITLE_LIMIT), cut(`${t("desk.name")} · ${deskAskLine(ask, t)}`, BODY_LIMIT), { unlessFocused: true });
-      }
-    };
-    observe(useShellStore.getState());
-    return useShellStore.subscribe((state, previous) => {
-      if (state.rest !== previous.rest || state.automations !== previous.automations || state.deskThreads !== previous.deskThreads) observe(state);
-    });
-  }, [bridge, live, needsYouEnabled, t, i18n.language]);
+  }, [bridge, live, enabled, t]);
   useEffect(() => {
     if (!bridge) return undefined;
     return bridge.onNotificationOpen((id) => {
       if (!id.startsWith(AGENT_NOTICE_PREFIX)) return;
       const tag = id.slice(AGENT_NOTICE_PREFIX.length);
-      if (tag.startsWith(DESK_TAG_PREFIX)) {
-        const thread = Number(tag.slice(DESK_TAG_PREFIX.length).split("|")[0]);
-        if (Number.isInteger(thread)) actions.showScreen(null, () => actions.openDeskThread(thread));
-        return;
-      }
-      if (tag.startsWith(LOOK_TAG_PREFIX)) {
-        const [automation, run] = tag.slice(LOOK_TAG_PREFIX.length).split("|");
-        if (automation) actions.showScreen(null, () => actions.openAutomation(automation, run ? Number(run) : null));
+      // A line no agent row carries opens what its row in 내 차례 opens; several at once open 내 차례.
+      const own = ownNoticeTarget(tag);
+      if (own) {
+        if (own.kind === "list") actions.showScreen(null, () => actions.setSidebarProject(null, "tasks"));
+        else if (own.kind === "mission") actions.showScreen(null, () => actions.openMission(own.id));
+        else if (own.kind === "automation") actions.showScreen(null, () => actions.openAutomation(own.id, null));
+        else if (own.kind === "bot") {
+          const thread = deskThread(own.id);
+          if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread));
+        }
         return;
       }
       // Another machine's agent opens on that machine's screen with its pane chosen, as pressing its row does (D-50, D-78);

@@ -62,7 +62,7 @@ it("reports host activity on connection, transitions, and reconnect, and release
   }
 });
 
-it("asks for agent notices while the switch is on, words each one, withdraws a seen agent's, and opens a clicked one's pane (B31, B34, B35)", async () => {
+it("asks for the notices of 내 차례 while the switch is on, words each one, withdraws one whose line left, and opens a clicked one's pane (B31, B34, B35)", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const shown: unknown[][] = [];
   const withdrawn: string[][] = [];
@@ -89,7 +89,7 @@ it("asks for agent notices while the switch is on, words each one, withdraws a s
     useShellStore.setState({ connection: "live", rest: { ui_state: { desktop_notifications: true }, navigator: { devices: [] } } } as never);
     root.render(<Probe actions={actions} />);
   });
-  expect(events.filter((event) => event.kind === "desktop_notices").map((event) => event.payload)).toEqual([{ wanted: true, needs_you: true }]);
+  expect(events.filter((event) => event.kind === "desktop_notices").map((event) => event.payload)).toEqual([{ wanted: true }]);
 
   await act(async () => {
     receiveAgentNotice({ notices: [{ tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: "needs_you", place: "my-app" }], clear: [] });
@@ -100,9 +100,10 @@ it("asks for agent notices while the switch is on, words each one, withdraws a s
 
   // The notification leads with the row's own status word, with or without
   // detail (status-marks B23); a frame with no status code says the section.
+  // A finished turn an older machine hands over is never shown (mission-126).
   await act(async () => {
-    for (const [status_code, detail] of [["question", "배포할 환경을 골라 주세요"], ["approval", "계획 승인 대기"], ["error", "로그인이 필요해요"], ["done", "배포 완료"], ["unfinished", "테스트 세 개 남음"]] as const) {
-      receiveAgentNotice({ notices: [{ tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: status_code === "done" || status_code === "unfinished" ? "done" : "needs_you", status_code, detail, place: "my-app" }], clear: [] });
+    for (const [status_code, detail] of [["question", "배포할 환경을 골라 주세요"], ["approval", "계획 승인 대기"], ["error", "로그인이 필요해요"]] as const) {
+      receiveAgentNotice({ notices: [{ tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: "needs_you", status_code, detail, place: "my-app" }], clear: [] });
     }
     receiveAgentNotice({ notices: [{ tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: "done", status_code: "done", detail: null, place: "" }], clear: [] });
   });
@@ -110,9 +111,6 @@ it("asks for agent notices while the switch is on, words each one, withdraws a s
     ["Add a dark mode switch", "To check · 배포할 환경을 골라 주세요 · my-app"],
     ["Add a dark mode switch", "Approval · 계획 승인 대기 · my-app"],
     ["Add a dark mode switch", "Blocked · 로그인이 필요해요 · my-app"],
-    ["Add a dark mode switch", "Done · 배포 완료 · my-app"],
-    ["Add a dark mode switch", "Unfinished · 테스트 세 개 남음 · my-app"],
-    ["Add a dark mode switch", "Done"],
   ]);
   await act(async () => { await clientI18n.changeLanguage("ko"); });
   await act(async () => receiveAgentNotice({ notices: [{ tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: "needs_you", status_code: "question", detail: "Choose staging?", place: "" }], clear: [] }));
@@ -121,7 +119,7 @@ it("asks for agent notices while the switch is on, words each one, withdraws a s
     receiveAgentNotice({ notices: [{ tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: "done", status_code: "done", detail: null, place: "my-app" }], clear: [] });
     receiveAgentNotice({ notices: [{ tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: "needs_you", status_code: "approval", detail: null, place: "my-app" }], clear: [] });
   });
-  expect(shown.slice(-2).map((notice) => notice[2])).toEqual(["끝남 · my-app", "승인 · my-app"]);
+  expect(shown.at(-1)?.[2]).toBe("승인 · my-app");
   // A question the core asks for the agent comes as its subject, worded in the window's language (hide-plan B14).
   const review = { tag: "node|w1:p1", device_id: "node", pane_id: "w1:p1", title: "Add a dark mode switch", state: "needs_you", status_code: "question", detail: null, subject: { cause: "plan_review", steps: 5 }, place: "my-app" } as const;
   await act(async () => receiveAgentNotice({ notices: [review], clear: [] }));
@@ -169,13 +167,14 @@ it("asks for agent notices while the switch is on, words each one, withdraws a s
   await act(async () => {
     useShellStore.setState({ rest: { ui_state: { desktop_notifications: false }, navigator: { devices: [] } } } as never);
   });
-  expect(events.filter((event) => event.kind === "desktop_notices").at(-1)?.payload).toEqual({ wanted: false, needs_you: false });
-  await act(async () => receiveAgentNotice({ notices: [{ tag: "node|w1:p2", device_id: "node", pane_id: "w1:p2", title: "x", state: "done", place: "" }], clear: [] }));
-  expect(shown).toHaveLength(15);
-  // A new phone still shows with both switches off: it is how the operator sees a pairing they did not make (D-70, B61).
+  expect(events.filter((event) => event.kind === "desktop_notices").at(-1)?.payload).toEqual({ wanted: false });
+  const count = shown.length;
+  await act(async () => receiveAgentNotice({ notices: [{ tag: "node|w1:p2", device_id: "node", pane_id: "w1:p2", title: "x", state: "needs_you", place: "" }], clear: [] }));
+  expect(shown).toHaveLength(count);
+  // A new phone still shows with the switch off: it is how the operator sees a pairing they did not make (D-70, B61).
   await act(async () => receiveAgentNotice({ notices: [], clear: [], phones: [{ tag: "peer:ab12|phone|Pixel 2", peer: "ab12", phone: "Pixel 2" }] }));
   expect(shown.at(-1)).toEqual(["agent:peer:ab12|phone|Pixel 2", "New phone connected", "Pixel 2", { unlessFocused: false }]);
-  expect(shown).toHaveLength(16);
+  expect(shown).toHaveLength(count + 1);
   await act(async () => root.unmount());
   useShellStore.setState(saved, true);
 });
@@ -188,14 +187,15 @@ function device(id: string, shown: number, more: number, done = 1, doneMore = 0)
   return { id, agent_scope: { raised } };
 }
 
-// Operator decision 2026-11-23: the app icon counts 내 차례 alone, never unread
-// Done, whatever the Done switch says (replacing 2026-10-18's Done in the icon).
+// Operator decisions 2026-11-23, 2026-12-03 (mission-126): one switch; a
+// finished turn is never a notice, and a Done switch an older core still
+// keeps changes nothing; the app icon counts 내 차례 alone.
 it.each([
   [false, false, [], 0, false],
   [true, false, ["Needs You · my-app"], 2, true],
-  [false, true, ["Unread · my-app"], 0, true],
-  [true, true, ["Needs You · my-app", "Unread · my-app"], 2, true],
-] as const)("with Needs You=%s and Done=%s sends only the chosen groups and counts 내 차례 alone", async (needsYou, done, bodies, badge, wanted) => {
+  [false, true, [], 0, false],
+  [true, true, ["Needs You · my-app"], 2, true],
+] as const)("with the switch %s and an older core's Done switch %s shows 내 차례 alone and counts it", async (needsYou, done, bodies, badge, wanted) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const shown: string[] = [];
   const reported: number[] = [];
@@ -221,7 +221,7 @@ it.each([
     ], clear: [] }));
     expect(shown).toEqual(bodies);
     expect(reported).toEqual([badge]);
-    expect(events.filter((event) => event.kind === "desktop_notices").map((event) => event.payload)).toEqual(wanted ? [{ wanted: true, needs_you: needsYou }] : []);
+    expect(events.filter((event) => event.kind === "desktop_notices").map((event) => event.payload)).toEqual(wanted ? [{ wanted: true }] : []);
   } finally {
     await act(async () => root.unmount());
     useShellStore.setState(saved, true);
@@ -281,98 +281,64 @@ it("passes the core's one 내 차례 count to the icon and adds nothing of its o
   expect(notificationBadgeCount(rest(false))).toBe(0);
 });
 
-// mission-104 S-4: a once automation's ended run is one desktop notification
-// when its line appears, none for a line already there when the page went
-// live, taken back when the line goes, and a click opens that run.
-it("notifies a once automation's ended run once, takes it back when it is opened, and opens the run when clicked", async () => {
+// mission-126: hided's one notifier sends the lines no agent row carries
+// and the batches; the window words each and a click opens what its line in
+// 내 차례 opens, and a batch opens 내 차례.
+it("words a batch and each line no agent row carries, and opens what its line opens", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const shown: unknown[][] = [];
-  const withdrawn: string[][] = [];
   let open: ((id: string) => void) | null = null;
   window.hideHost = {
     kind: "electron",
     platform: "darwin",
     notify: (...args: unknown[]) => shown.push(args),
-    withdrawNotifications: (ids: string[]) => withdrawn.push(ids),
+    withdrawNotifications: () => undefined,
     reportBadge: () => undefined,
     onNotificationOpen: (listener: (id: string) => void) => {
       open = listener;
       return () => (open = null);
     },
   } as never;
-  const actions = createActions(() => true);
-  const saved = useShellStore.getState();
-  const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const ended = (id: string, name: string) => ({
-    id, name, task: "t", schedule: { kind: "once", date: "2026-11-25", time: "18:56" }, reads_as: { kind: "once", date: "2026-11-25", time: "18:56" }, next_run_at_unix_ms: null,
-    agent: { kind: "claude" }, folder: { path: "/a", default: true, worktree: false }, running: false, done: true, look_run: 1, unseen: 1,
-    records: [{ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: 0, ended_at_unix_ms: 4 * 60_000, state: "succeeded", attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: false, answer: "All tables migrated" }],
-  });
-  const automations = { items: [ended("old", "Earlier check"), ended("db", "Check migration")], zone: "UTC" };
-  const rest = (looks: string[]) => ({ ui_state: { desktop_notifications: true }, navigator: { devices: [{ id: "node", agent_scope: { raised: [], automation_looks: looks } }] } });
-  try {
-    await act(async () => {
-      useShellStore.setState({ connection: "live", rest: rest(["old"]), automations } as never);
-      root.render(<Probe actions={actions} />);
-    });
-    // The line there when the page went live is hided's to have told; a new one is told once, words and all.
-    await act(async () => useShellStore.setState({ rest: rest(["old", "db"]) } as never));
-    await act(async () => useShellStore.setState({ rest: rest(["old", "db"]) } as never));
-    expect(shown).toEqual([["agent:automation-look:db|1", "Check migration", "Automation · once · Done · 4m · All tables migrated", { unlessFocused: true }]]);
-    await act(async () => useShellStore.setState({ rest: rest(["old"]) } as never));
-    expect(withdrawn).toEqual([["agent:automation-look:db|1"]]);
-    await act(async () => open?.("agent:automation-look:db|1"));
-    expect(useUiStore.getState().screen).toEqual({ kind: "automations" });
-    expect(useUiStore.getState().automations).toMatchObject({ selected: "db", run: 1 });
-  } finally {
-    await act(async () => root.unmount());
-    useShellStore.setState(saved, true);
-  }
-});
-
-// PRD hide-bot-threads D-29, B54: a Hide Bot thread that asks is one desktop
-// notification when its 내 차례 line appears, its first post as the title and
-// what it asks as the body; taken back when the line goes, and a click opens
-// Hide Bot with that thread at the right.
-it("notifies a Hide Bot ask once, takes it back when it goes, and opens its thread when clicked", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const shown: unknown[][] = [];
-  const withdrawn: string[][] = [];
-  let open: ((id: string) => void) | null = null;
-  window.hideHost = {
-    kind: "electron",
-    platform: "darwin",
-    notify: (...args: unknown[]) => shown.push(args),
-    withdrawNotifications: (ids: string[]) => withdrawn.push(ids),
-    reportBadge: () => undefined,
-    onNotificationOpen: (listener: (id: string) => void) => {
-      open = listener;
-      return () => (open = null);
-    },
-  } as never;
-  const actions = createActions(() => true);
+  const sent: Parameters<DispatchFn>[0][] = [];
+  const actions = createActions((event) => { sent.push(event); return true; });
   const saved = useShellStore.getState();
   const savedUi = useUiStore.getState();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const asks = [
-    { id: "desk:2:5", thread: 2, title: "Old ask", since_unix_ms: 10, ask: { kind: "question", line: "Which one?" } },
-    { id: "desk:7:12", thread: 7, title: "Ship the fix", since_unix_ms: 20, ask: { kind: "approval", card: "command" } },
-  ];
-  const rest = (ids: number[]) => ({ ui_state: { desktop_notifications: true }, navigator: { devices: [{ id: "node", agent_scope: { raised: [], desk_asks: ids } }] } });
-  const desk = { settings: { enabled: true } };
+  const line = (kind: "mission" | "bot" | "automation" | "list", id: string, title: string, detail: string | null, count = 1) =>
+    ({ tag: `hide:${kind}|${id}`, device_id: `hide:${kind}`, pane_id: id, kind, count, title, state: "needs_you", status_code: null, detail, place: "" }) as const;
   try {
     await act(async () => {
-      useShellStore.setState({ connection: "live", rest: rest([2]), deskThreads: { asks, rows: [], live_rows: [] }, desk } as never);
+      useShellStore.setState({ connection: "live", rest: { ui_state: { desktop_notifications: true, left_sidebar_visible: true }, navigator: { devices: [] }, missions: { items: [{ id: "mission-1", device_id: "elsewhere", checkout_path: "/x" }] } }, desk: { settings: { enabled: true } } } as never);
       root.render(<Probe actions={actions} />);
     });
-    await act(async () => useShellStore.setState({ rest: rest([2, 7]) } as never));
-    await act(async () => useShellStore.setState({ rest: rest([2, 7]) } as never));
-    expect(shown).toEqual([["agent:desk-ask:7|desk:7:12", "Ship the fix", "Hide Bot · Allow running a command", { unlessFocused: true }]]);
-    await act(async () => useShellStore.setState({ rest: rest([2]) } as never));
-    expect(withdrawn).toEqual([["agent:desk-ask:7|desk:7:12"]]);
-    await act(async () => open?.("agent:desk-ask:7|desk:7:12"));
+    await act(async () => receiveAgentNotice({ notices: [
+      line("list", "1790000000000-1", "Ship the fix", null, 3),
+      line("mission", "mission-1", "Ship it", null),
+      line("bot", "desk:7:12", "Ship the fix", "배포 점검 · Which one?"),
+      line("automation", "auto-1", "Morning issues", null),
+    ], clear: [] }));
+    expect(shown.map((notice) => notice.slice(0, 3))).toEqual([
+      ["agent:hide:list|1790000000000-1", "Needs You: 3", "Ship the fix and 2 more"],
+      ["agent:hide:mission|mission-1", "Ship it", "Mission"],
+      ["agent:hide:bot|desk:7:12", "Ship the fix", "배포 점검 · Which one?"],
+      ["agent:hide:automation|auto-1", "Morning issues", "Automations"],
+    ]);
+    await act(async () => { await clientI18n.changeLanguage("ko"); });
+    await act(async () => receiveAgentNotice({ notices: [line("list", "1790000000000-2", "Ship the fix", null, 3)], clear: [] }));
+    expect(shown.at(-1)?.slice(1, 3)).toEqual(["내 차례 3건", "Ship the fix 외 2건"]);
+    await act(async () => { await clientI18n.changeLanguage("en"); });
+
+    await act(async () => open?.("agent:hide:list|1790000000000-1"));
+    expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_project_set", payload: { project: null, lens: "tasks" } });
+    await act(async () => open?.("agent:hide:bot|desk:7:12"));
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, session: null });
+    await act(async () => open?.("agent:hide:automation|auto-1"));
+    expect(useUiStore.getState().screen).toEqual({ kind: "automations" });
+    expect(useUiStore.getState().automations).toMatchObject({ selected: "auto-1", run: null });
+    // A mission's line opens the mission as its row in 내 차례 does (`openMission`).
+    await act(async () => open?.("agent:hide:mission|mission-1"));
+    expect(useUiStore.getState().screen).toMatchObject({ kind: "missions" });
   } finally {
     await act(async () => root.unmount());
     useShellStore.setState(saved, true);
@@ -417,6 +383,8 @@ it("reads which pane a handed-over notice names, and none for a new phone", () =
   expect(peerNoticePane("ab12|phone|Pixel")).toEqual({ key: "ab12", pane: null });
   expect(peerNoticePane("ab12|node|")).toEqual({ key: "ab12", pane: null });
   expect(peerNoticePane("ab12")).toEqual({ key: "ab12", pane: null });
+  // A line no agent row carries names no pane of that machine.
+  expect(peerNoticePane("ab12|hide:mission|mission-1")).toEqual({ key: "ab12", pane: null });
 });
 
 it("opens another computer's agent from its notice on that computer's screen with the agent's pane chosen, and its tile where no screen of it can be drawn", async () => {
