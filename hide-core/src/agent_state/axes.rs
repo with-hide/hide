@@ -83,9 +83,10 @@ pub enum Ownership {
     /// the agent's own demand, which every row carries.
     HideAi {
         operator_turn: bool,
-        /// A View the agent opened calls the operator, as on their own row
-        /// (`TaskHome::calls_on_look`, PRD automations B15).
-        look_calls: bool,
+        /// A View the agent opened is the work's result, the operator's to
+        /// read once the work stopped, as on their own row
+        /// (`TaskHome::reads_on_look`, PRD automations B15).
+        look_reads: bool,
     },
     /// Work an external tool started and keeps (PRD hide-external-control
     /// D-09): a root whose `tool` mark says its connection stands at Act.
@@ -770,7 +771,7 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
             operator_turn: home.turn.is_some(),
             // A once automation's run calls by its end instead
             // (mission-104 O-4).
-            look_calls: home.home.is_some_and(|home| home.calls_on_look()) && !home.once,
+            look_reads: home.home.is_some_and(|home| home.reads_on_look()) && !home.once,
         }
     } else if tool_keeps(agent) {
         Ownership::Tool
@@ -970,11 +971,12 @@ fn views_opened(agent: &SidebarAgentSnapshot) -> Option<u64> {
         .max()
 }
 
-/// Whether the row's Views to look at call the operator: one is unseen and
+/// Whether the row's Views to look at wait to be read: one is unseen and
 /// the operator has not read the row since, neither the agent's turn nor the
-/// View's open. Read, the row stands where its own axes put it and keeps the
-/// View's chip (operator decision 2026-11-23).
-pub(crate) fn look_calls(agent: &SidebarAgentSnapshot) -> bool {
+/// View's open. Such a row is something to read, never Needs You (operator
+/// decision 2026-12-03). Read, the row stands where its own axes put it and
+/// keeps the View's chip (operator decision 2026-11-23).
+pub(crate) fn look_unread(agent: &SidebarAgentSnapshot) -> bool {
     !agent.unseen_views.is_empty() && (agent.unread || agent.views_unread)
 }
 

@@ -152,9 +152,10 @@ pub struct Scope {
     pub automation_asks: Vec<String>,
     /// The once automations whose run ended and waits for the operator to
     /// open it (mission-104 O-4, `AutomationSnapshot::look_run`), each its
-    /// own Needs You line on its machine's scope, the one that ended first
-    /// first, counted as `automation_asks` are. Unlike those, no phone is
-    /// pushed for them.
+    /// own line to read on its machine's scope, the one that ended first
+    /// first, counted in `groups.done` beside the finished agents: a result
+    /// to read is not the operator's turn (operator decision 2026-12-03).
+    /// No phone is pushed for them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub automation_looks: Vec<String>,
     /// The Hide Bot threads that ask the operator, by number, each its own
@@ -163,6 +164,11 @@ pub struct Scope {
     /// counted as an automation's ask is; no phone reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub desk_asks: Vec<u64>,
+    /// How many lines 내 차례 lists: on a device's scope its `needs_you`
+    /// `raised` rows and its own asks (`mission_asks`, `automation_asks`,
+    /// `desk_asks`); on the navigator's scope every device's together, the
+    /// one number the app icon shows (operator decision 2026-12-03).
+    pub needs_you_lines: usize,
     pub owners: BTreeMap<String, String>,
     pub badge_total: usize,
     pub rows: Vec<RowRef>,
@@ -1488,8 +1494,8 @@ impl Cache {
         for asks in self.desk_asks.values() {
             with_desk_asks(&mut overall, asks);
         }
-        let mut changed = snapshot.navigator.agent_scope != overall;
-        snapshot.navigator.agent_scope = overall;
+        let mut changed = false;
+        overall.needs_you_lines = 0;
         for device in &mut snapshot.navigator.devices {
             let mut next = self
                 .output
@@ -1509,9 +1515,21 @@ impl Cache {
             if let Some(asks) = self.desk_asks.get(&device.id) {
                 with_desk_asks(&mut next, asks);
             }
+            next.needs_you_lines = next
+                .raised
+                .iter()
+                .filter(|raised| raised.group == "needs_you")
+                .map(|raised| raised.shown.len() + raised.more.len())
+                .sum::<usize>()
+                + next.mission_asks.len()
+                + next.automation_asks.len()
+                + next.desk_asks.len();
+            overall.needs_you_lines += next.needs_you_lines;
             changed |= device.agent_scope != next;
             device.agent_scope = next;
         }
+        changed |= snapshot.navigator.agent_scope != overall;
+        snapshot.navigator.agent_scope = overall;
         let tools: Vec<ToolCell> = self
             .output
             .tools
@@ -1579,11 +1597,11 @@ fn with_automation_asks(scope: &mut Scope, asks: &[String]) {
     scope.automation_asks.extend(asks.iter().cloned());
 }
 
-/// Counts a device's once automations whose run waits to be opened as its
-/// automations stopped for a person are counted.
+/// Counts a device's once automations whose run waits to be opened with
+/// its finished agents to read, never in Needs You (operator decision
+/// 2026-12-03).
 fn with_automation_looks(scope: &mut Scope, looks: &[String]) {
-    scope.overview_needs_you += looks.len();
-    scope.groups.needs_you += looks.len();
+    scope.groups.done += looks.len();
     scope.automation_looks.extend(looks.iter().cloned());
 }
 

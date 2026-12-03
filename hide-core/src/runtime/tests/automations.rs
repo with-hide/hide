@@ -97,6 +97,19 @@ fn needs_you(runtime: &mut Runtime) -> (Vec<String>, usize) {
     (scope.automation_asks.clone(), scope.overview_needs_you)
 }
 
+/// The navigator's one 내 차례 count, the app icon's, and the lines its
+/// 읽을 것 count holds beside its agent rows.
+fn lines(runtime: &mut Runtime) -> (usize, usize) {
+    runtime.snapshot_delta_payload(0);
+    let scope = &runtime.snapshot.navigator.agent_scope;
+    let rows = scope
+        .group_rows
+        .iter()
+        .find(|group| group.group == "done")
+        .map_or(0, |group| group.rows.len());
+    (scope.needs_you_lines, scope.groups.done - rows)
+}
+
 /// An account read at `used` percent with its reset at `resets_at_ms`, or
 /// signed out.
 fn limits(
@@ -326,6 +339,7 @@ fn an_agent_failing_while_signed_out_stops_the_automation_with_its_own_needs_you
     let mut harness = Harness::new(&state);
     let id = harness.run_now();
     let before = needs_you(&mut harness.runtime.lock().unwrap()).1;
+    let (lines_before, _) = lines(&mut harness.runtime.lock().unwrap());
     harness
         .runtime
         .lock()
@@ -345,8 +359,12 @@ fn an_agent_failing_while_signed_out_stops_the_automation_with_its_own_needs_you
     let mut runtime = harness.runtime.lock().unwrap();
     assert_eq!(show(&mut runtime, &id)["paused"]["reason"], "login_expired");
     assert_eq!(needs_you(&mut runtime), (vec![id.clone()], before + 1));
+    // It is the operator's to fix, so it is one line of 내 차례 the app
+    // icon counts (operator decision 2026-12-03).
+    assert_eq!(lines(&mut runtime).0, lines_before + 1);
     call(&mut runtime, json!({"call": "resume", "id": id})).unwrap();
     assert_eq!(needs_you(&mut runtime), (Vec::new(), before));
+    assert_eq!(lines(&mut runtime).0, lines_before);
 }
 
 /// B5: the form names the own folder an automation of its name would work
@@ -2954,10 +2972,11 @@ impl Harness {
 /// mission-104 O-1, O-3, O-4 (the wire the screens draw): a once time named
 /// from now is kept as the date and time it falls on, and reads back as
 /// that; its run, once ended, leaves the automation done with no next time
-/// and stands in Needs You on the automation's own line, on the desktop's
-/// scope and the phone's alike, until a window shows the run.
+/// and stands to read on the automation's own line, never in Needs You
+/// (operator decision 2026-12-03), on the desktop's scope and the phone's
+/// alike, until a window shows the run.
 #[test]
-fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_opened() {
+fn a_once_automation_is_kept_as_its_date_and_its_end_waits_to_be_read_until_opened() {
     let state = tempfile::tempdir().unwrap();
     let mut harness = Harness::new(&state);
     let before = unix_milliseconds();
@@ -2989,6 +3008,8 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_op
     );
     assert_eq!(item["records"][0]["trigger"], "scheduled");
     assert!(harness.looks().is_empty());
+    let (needs_before, done_before) = lines(&mut harness.runtime.lock().unwrap());
+    let overview_before = needs_you(&mut harness.runtime.lock().unwrap()).1;
 
     harness.show(&pane_of(&intent(&id, 1, 1)), answered);
     harness.tick(1);
@@ -3010,11 +3031,22 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_op
         )
     );
     assert_eq!(harness.looks(), std::slice::from_ref(&id));
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        let (needs, done) = lines(&mut runtime);
+        assert_eq!(needs, needs_before, "no line of 내 차례");
+        assert_eq!(needs_you(&mut runtime).1, overview_before);
+        assert_eq!(
+            (done_before, done),
+            (0, 1),
+            "counted with the rows to read"
+        );
+    }
     let phone = harness.phone();
     assert_eq!(
         phone.looks,
         std::slice::from_ref(&id),
-        "the phone's 내 차례 counts it too"
+        "the phone's 읽을 것 lists it too"
     );
     let listed = phone.find(&id).unwrap();
     assert_eq!((listed.done, listed.look_run), (true, Some(1)));
@@ -3051,9 +3083,9 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_op
 /// mission-104 review O2: the screen's word that it shows a run holds for a
 /// while after the window went, so a once run that ends in front of an
 /// attached window is seen there and raises nothing, while one that ends
-/// after the window went stands in Needs You.
+/// after the window went waits to be read.
 #[test]
-fn a_once_run_that_ends_after_the_window_went_still_stands_in_needs_you() {
+fn a_once_run_that_ends_after_the_window_went_still_waits_to_be_read() {
     for attached in [true, false] {
         let state = tempfile::tempdir().unwrap();
         let mut harness = Harness::new(&state);
