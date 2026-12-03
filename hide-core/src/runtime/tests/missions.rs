@@ -11781,10 +11781,8 @@ fn a_delay_takes_a_stop_warning_away_and_the_stop_counts_again_from_its_end() {
     )
     .unwrap();
     let worker = runtime.delivery_observations["recipient"].actor.clone();
-    let mut row = shown_row("recipient", "recipient", "working");
+    let mut row = shown_row("recipient", "recipient", "idle");
     row.lineage_session = worker.session.clone();
-    row.set_activity("stopped");
-    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE);
     runtime.snapshot.navigator.agents = vec![row];
     runtime.warn_missions(STOPPED_SINCE);
@@ -11848,10 +11846,8 @@ fn a_delay_set_and_cleared_between_judgments_counts_the_stop_again() {
     )
     .unwrap();
     let worker = runtime.delivery_observations["recipient"].actor.clone();
-    let mut row = shown_row("recipient", "recipient", "working");
+    let mut row = shown_row("recipient", "recipient", "idle");
     row.lineage_session = worker.session.clone();
-    row.set_activity("stopped");
-    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE);
     runtime.snapshot.navigator.agents = vec![row];
     runtime.warn_missions(STOPPED_SINCE);
@@ -11888,10 +11884,8 @@ fn a_hold_on_another_node_keeps_a_workers_stop_time() {
     )
     .unwrap();
     let worker = runtime.delivery_observations["recipient"].actor.clone();
-    let mut row = shown_row("recipient", "recipient", "working");
+    let mut row = shown_row("recipient", "recipient", "idle");
     row.lineage_session = worker.session.clone();
-    row.set_activity("stopped");
-    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE);
     runtime.snapshot.navigator.agents = vec![row];
     runtime.warn_missions(STOPPED_SINCE);
