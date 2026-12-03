@@ -4410,7 +4410,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Stop and tell the operator: Hide could not read its mission record (the reason is in Hide's diagnostic log); it is kept as it is, and Hide reads it again when it restarts"
         }
         "agent_pane_required" => "Run the command from an agent's pane",
-        "native_identity_required" => "Retry after the agent's session is observed",
+        "native_identity_required" => crate::delivery::NATIVE_IDENTITY_NEXT_ACTION,
         "caller_context_changed" => "Run hide checkout show and retry",
         _ => "Retry; the reason is in Hide's diagnostic log",
     }
