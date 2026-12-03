@@ -15,7 +15,7 @@
 use super::super::{Package, hex_digest};
 use super::archive::{self, place};
 use super::contract::{CONTRACT, Kit, platform};
-use super::manifest::{Bundle, MAX_KIT, MAX_MANIFEST, Manifest, ReleaseIdentity};
+use super::manifest::{Bundle, KitRelease, MAX_KIT, MAX_MANIFEST, Manifest};
 use anyhow::{Context, Result, bail, ensure};
 use hide_platform::fs::{Access, atomic, lock, private};
 use sha2::{Digest, Sha256};
@@ -60,11 +60,11 @@ pub(super) const RELEASE: Bounds = Bounds {
     whole: Duration::from_secs(30 * 60),
 };
 
-/// The kit for `os`/`arch` of the release `identity` names, from the cache
-/// under `home` or fetched from `base` (the release's download address)
-/// within `bounds`: each file in contract order, the programs first.
+/// The kit for `os`/`arch` of `release`, from the cache under `home` or
+/// fetched from `base` (the release's download address) within `bounds`:
+/// each file in contract order, the programs first.
 pub(super) fn load(
-    identity: &ReleaseIdentity,
+    release: &KitRelease,
     os: &str,
     arch: &str,
     home: &Path,
@@ -106,11 +106,11 @@ pub(super) fn load(
     let stage = Staging {
         path: root.join(STAGING),
         platform: &platform,
-        version: identity.version,
+        version: release.version(),
     };
     let result = (|| {
         stage.clean()?;
-        let manifest = manifest(&root, identity, base, bounds)?;
+        let manifest = manifest(&root, release, base, bounds)?;
         let bundle = &manifest.platforms[&platform];
         // Every slot's bytes count against the budget; a slot that is not
         // this release's kit in shape and size is reclaimed now, whichever
@@ -175,20 +175,15 @@ pub(super) fn load(
     stage.finish(result)
 }
 
-/// This build's release manifest: the one kept here when it names this
-/// build, else the release's own, kept for the next connection, which then
-/// needs no network for a kit it holds.
-fn manifest(
-    root: &Path,
-    identity: &ReleaseIdentity,
-    base: &str,
-    bounds: &Bounds,
-) -> Result<Manifest> {
+/// `release`'s manifest: the one kept here when it names that release, else
+/// the release's own, kept for the next connection, which then needs no
+/// network for a kit it holds.
+fn manifest(root: &Path, release: &KitRelease, base: &str, bounds: &Bounds) -> Result<Manifest> {
     let path = root.join(&CONTRACT.manifest);
     if path.try_exists()? {
         // Another build's manifest, or one damaged on disk, is replaced by
         // the release's own below.
-        if let Ok(manifest) = Manifest::read(&read_file(&path, MAX_MANIFEST)?, identity) {
+        if let Ok(manifest) = Manifest::read(&read_file(&path, MAX_MANIFEST)?, release) {
             return Ok(manifest);
         }
     }
@@ -207,7 +202,7 @@ fn manifest(
         "The release's device download manifest is over its size limit"
     );
     // Refused before any archive is fetched when it names another build.
-    let manifest = Manifest::read(&bytes, identity)?;
+    let manifest = Manifest::read(&bytes, release)?;
     atomic::write_file(&path, &bytes, Access::Private)?;
     Ok(manifest)
 }
