@@ -536,7 +536,10 @@ impl Runtime {
         let mut rows = self.session_rows().cloned().collect::<Vec<_>>();
         let mut invalid = Vec::new();
         let mut deadline = u64::MAX;
-        self.blocked_children.observe(&mut rows, at);
+        let mission_workers =
+            self.mission_worker_panes(self.delivery_ledger.as_ref().ok().map(AsRef::as_ref));
+        self.blocked_children
+            .observe(&mut rows, at, &mission_workers);
         for row in &mut rows {
             row.escalation = escalation::of(
                 row,
@@ -544,6 +547,13 @@ impl Runtime {
                 &self.delivery_holds.letters,
                 at,
             );
+            // A mission worker that stands as its own root raises its own
+            // step or block to its mission, never to Needs You on its row.
+            if row.escalation.is_none() && !row.delegated && mission_workers.contains(&row.pane_id)
+            {
+                row.escalation = escalation::own(row, at);
+            }
+            row.mission_carried = !row.delegated && row.escalation.is_some();
             // A blocked child's grace ends on the same clock as the
             // Resolved window.
             if let Some(end) = escalation::grace_end(row).filter(|&end| end > at) {
@@ -579,7 +589,6 @@ impl Runtime {
             }
         }
         let ledger = self.delivery_ledger.as_ref().ok();
-        let mission_workers = self.mission_worker_panes(ledger.map(AsRef::as_ref));
         escalation::lift(&mut rows, &mission_workers, |id| {
             ledger?
                 .letters

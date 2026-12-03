@@ -7541,6 +7541,90 @@ fn a_running_mission_with_no_conductor_asks_to_be_taken_over_until_one_is_back()
     assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
 }
 
+/// Mission-126 A1, review R3: with its Conductor gone, a working worker
+/// stands as its own root; its declared person's turn and its block past
+/// the grace still stand on its mission's one row, read by the projection
+/// from the row itself, and its own row leaves Needs You, so the device
+/// counts the mission once and the worker not at all.
+#[test]
+fn an_orphaned_workers_own_step_and_block_stay_on_its_missions_row_and_count_once() {
+    use crate::runtime::mission_asks::MissionAskKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running(&mut runtime);
+    with_worker_and_reviewer(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    // The Conductor's pane is gone: no row, no presence.
+    runtime.delivery_observations.remove("sender").unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    let mut worker = conductor_row();
+    worker.pane_id = "recipient".into();
+    worker.session_id = Some("recipient-session".into());
+    worker.lineage_session = Some("recipient-session".into());
+    worker.declared_human_turn = Some(crate::model::DeclaredHumanTurn {
+        id: "human-1".into(),
+        kind: crate::coordination::human_turn::HumanKind::Auth,
+        place: "GitHub".into(),
+        device: None,
+        since_unix_ms: now - 5,
+    });
+    runtime.snapshot.navigator.agents = vec![worker.clone()];
+    runtime.sync_session_state();
+    let worker_shown = |runtime: &mut Runtime| {
+        runtime.snapshot_delta_payload(0);
+        runtime.snapshot.navigator.agents[0].clone()
+    };
+    let (asks, kinds) = mission_turn(&mut runtime);
+    assert_eq!(asks, ["mission-1"]);
+    assert!(kinds.contains(&MissionAskKind::Takeover), "{kinds:?}");
+    assert!(kinds.contains(&MissionAskKind::HumanTurn), "{kinds:?}");
+    let shown = worker_shown(&mut runtime);
+    assert_eq!(
+        (shown.delegated, shown.mission_carried, shown.group.as_str()),
+        (false, true, "seen")
+    );
+
+    // Its block, once the grace a parent would have had is over.
+    worker.declared_human_turn = None;
+    worker.blocked = true;
+    runtime.snapshot.navigator.agents = vec![worker];
+    runtime.sync_session_state();
+    let blocked = worker_shown(&mut runtime);
+    assert_eq!(
+        (blocked.mission_carried, blocked.group.as_str()),
+        (false, "needs_you")
+    );
+    // The grace a parent would have had ends on the session window's clock.
+    let after = blocked.blocked_since_unix_ms.unwrap() + escalation_grace();
+    assert!(runtime.tick_session_window(after));
+    let (asks, kinds) = mission_turn(&mut runtime);
+    assert_eq!(asks, ["mission-1"]);
+    assert!(kinds.contains(&MissionAskKind::WorkerBlocked), "{kinds:?}");
+    let shown = worker_shown(&mut runtime);
+    assert_eq!(
+        (shown.mission_carried, shown.group == "needs_you"),
+        (true, false)
+    );
+    // One demand, one row: the device's Needs You counts the mission alone.
+    let device = runtime
+        .snapshot
+        .navigator
+        .devices
+        .iter()
+        .find(|device| device.id == crate::node::TEST_NODE)
+        .unwrap();
+    assert_eq!(device.agent_scope.groups.needs_you, 1);
+}
+
+fn escalation_grace() -> u64 {
+    crate::agent_state::escalation::CHILD_BLOCKED_GRACE_MS
+}
+
 /// Mission-126 A1 and C1: a mission's open decision stands on the mission's
 /// own 내 차례 row at once, whether its Conductor works or rests, and never
 /// on the Conductor's row; a new decision replaces it, and it leaves the row

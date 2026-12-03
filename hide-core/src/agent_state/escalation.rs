@@ -51,16 +51,11 @@ pub(crate) fn grace_end(child: &SidebarAgentSnapshot) -> Option<u64> {
         .map(|since| since.saturating_add(CHILD_BLOCKED_GRACE_MS))
 }
 
-pub(crate) fn of(
-    child: &SidebarAgentSnapshot,
-    ledger: Option<&Ledger>,
-    holds: &BTreeMap<String, Hold>,
-    now: u64,
-) -> Option<Escalation> {
-    let parent = child.lineage_parent_pane_id.as_deref()?;
-    if !child.delegated {
-        return None;
-    }
+/// What a row raises of its own whoever its parent is: a person's turn it
+/// declared, and a block past its grace. A delegated child's rises to its
+/// root (`of`); a mission worker standing as its own root, its Conductor
+/// gone, raises them to its mission (`Runtime::mission_worker_panes`).
+pub(crate) fn own(child: &SidebarAgentSnapshot, now: u64) -> Option<Escalation> {
     if let Some(declared) = &child.declared_human_turn {
         return Some(Escalation {
             cause: Cause::HumanTurn,
@@ -71,13 +66,28 @@ pub(crate) fn of(
     }
     // The parent has the grace to answer it; meanwhile the other causes keep
     // their own clocks.
-    if grace_end(child).is_some_and(|end| now >= end) {
-        return Some(Escalation {
+    grace_end(child)
+        .is_some_and(|end| now >= end)
+        .then_some(Escalation {
             cause: Cause::ChildBlocked,
             letter_id: None,
             since_unix_ms: child.blocked_since_unix_ms,
             human_notice: false,
-        });
+        })
+}
+
+pub(crate) fn of(
+    child: &SidebarAgentSnapshot,
+    ledger: Option<&Ledger>,
+    holds: &BTreeMap<String, Hold>,
+    now: u64,
+) -> Option<Escalation> {
+    let parent = child.lineage_parent_pane_id.as_deref()?;
+    if !child.delegated {
+        return None;
+    }
+    if let Some(own) = own(child, now) {
+        return Some(own);
     }
     if child.turn.phase == crate::model::TurnPhase::Working {
         return None;
