@@ -105,7 +105,7 @@ function StepCard({ plan, step, number, selected, dimmed, onSelect }: { plan: Pl
         {word && word !== "pending" ? (
           <DelegationWord word={word} />
         ) : current ? (
-          <span className="shrink-0 text-micro font-semibold text-status-working">{t("plan.current")}</span>
+          <span className="shrink-0 text-micro font-semibold text-mission-working">{t("plan.current")}</span>
         ) : step.output && step.output !== "none" ? (
           <span className="shrink-0 font-mono text-micro text-muted-foreground" data-step-output={step.output}>{t(step.output === "pr" ? "plan.output.pr" : "plan.output.file")}</span>
         ) : null}

@@ -27,7 +27,7 @@ const STATE_WORD: Record<Exclude<ConductorState, "gone" | "unknown">, MessageKey
   asleep: "mission.conductor.state.asleep",
 };
 
-const STATE_TONE: Partial<Record<ConductorState, string>> = { working: "text-status-working", deciding: "text-mission-hold" };
+const STATE_TONE: Partial<Record<ConductorState, string>> = { working: "text-mission-working", deciding: "text-mission-hold" };
 
 /**
  * The row under a work page's head that names who does the work: a mission's

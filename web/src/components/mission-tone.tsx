@@ -14,7 +14,7 @@ import { cn } from "../lib/utils";
 export const TONE_FILL: Record<CellTone, string> = {
   done: "bg-mission-done",
   review: "bg-mission-review",
-  working: "bg-status-working",
+  working: "bg-mission-working",
   stopped: "bg-mission-stopped",
   hold: "bg-mission-hold",
   waiting: "bg-muted",
@@ -25,7 +25,7 @@ export const TONE_FILL: Record<CellTone, string> = {
 export const HEAD_FILL: Record<HeadCell, string> = {
   waiting: "bg-muted",
   external: "bg-muted",
-  working: "bg-status-working",
+  working: "bg-mission-working",
   stopped: "bg-mission-stopped",
   attention: "bg-mission-hold",
   done: "bg-mission-done",
@@ -35,7 +35,7 @@ export const HEAD_FILL: Record<HeadCell, string> = {
 /** A node step's cell on its card: finished, being worked, stopped at, or a dashed outline for a step only planned. */
 export const STEP_FILL: Record<StepTone, string> = {
   done: "bg-mission-done",
-  working: "bg-status-working",
+  working: "bg-mission-working",
   stopped: "bg-mission-stopped",
   plan: "border border-dashed border-border",
 };
@@ -44,7 +44,7 @@ export const STEP_FILL: Record<StepTone, string> = {
 export const TONE_TEXT: Record<CellTone, string> = {
   done: "text-mission-done",
   review: "text-mission-review",
-  working: "text-status-working",
+  working: "text-mission-working",
   stopped: "text-mission-stopped",
   hold: "text-mission-hold",
   waiting: "text-muted-foreground",
@@ -58,7 +58,7 @@ export const TONE_TEXT: Record<CellTone, string> = {
  * finished), and a cancelled one.
  */
 export const PILL_TONE = {
-  working: "bg-status-working/15 text-status-working",
+  working: "bg-mission-working/15 text-mission-working",
   hold: "bg-mission-hold/15 text-mission-hold",
   review: "bg-mission-review/15 text-mission-review",
   done: "bg-mission-done/15 text-mission-done",
