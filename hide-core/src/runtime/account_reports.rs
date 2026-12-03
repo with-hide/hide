@@ -119,6 +119,8 @@ impl Runtime {
                         started_at: Some(end.began_at.unwrap_or(end.turn)),
                         request: None,
                         previous_request: None,
+                        previous_rest: None,
+                        report_at_rest: None,
                         rested_at: Some(end.at.max(end.turn)),
                         waiting: false,
                     })

@@ -651,25 +651,24 @@ impl Conversation {
         let mut ends = self.items.iter().filter(|item| is_end(item)).count();
         let mut others = self.items.len() - ends;
         let before = self.items.len();
-        if ends <= MAX_END_ITEMS && others <= MAX_ITEMS && bytes <= MAX_TEXT_BYTES {
-            return;
+        if ends > MAX_END_ITEMS || others > MAX_ITEMS || bytes > MAX_TEXT_BYTES {
+            self.items.retain(|item| {
+                let over_bytes = bytes > MAX_TEXT_BYTES && ends + others > 1;
+                let (count, limit) = if is_end(item) {
+                    (&mut ends, MAX_END_ITEMS)
+                } else {
+                    (&mut others, MAX_ITEMS)
+                };
+                if (*count > limit || over_bytes) && !item.waits_for_answer() {
+                    *count -= 1;
+                    bytes -= item.text_bytes();
+                    false
+                } else {
+                    true
+                }
+            });
+            self.dropped += (before - self.items.len()) as u64;
         }
-        self.items.retain(|item| {
-            let over_bytes = bytes > MAX_TEXT_BYTES && ends + others > 1;
-            let (count, limit) = if is_end(item) {
-                (&mut ends, MAX_END_ITEMS)
-            } else {
-                (&mut others, MAX_ITEMS)
-            };
-            if (*count > limit || over_bytes) && !item.waits_for_answer() {
-                *count -= 1;
-                bytes -= item.text_bytes();
-                false
-            } else {
-                true
-            }
-        });
-        self.dropped += (before - self.items.len()) as u64;
         self.trim_lines();
     }
 

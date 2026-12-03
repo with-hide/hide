@@ -3658,6 +3658,9 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
         }
         if record.parent.as_deref() == Some(old.id.as_str()) {
             record.parent = Some(successor.to_owned());
+            if let Some(turn) = &mut record.child_turn {
+                turn.report_at_rest = None;
+            }
             adopted.insert(record.id.clone());
         }
         if record.origin.as_deref() == Some(old.id.as_str()) {
@@ -7366,6 +7369,17 @@ mod tests {
                     .said_at
             };
             assert_eq!(said(&ledger), Some(3));
+            let child_record = ledger.agents.iter_mut().find(|r| r.id == child.id).unwrap();
+            child_record.child_turn = Some(crate::agent_state::agent_turn::TurnCheckpoint {
+                number: 2,
+                started_at: Some(4),
+                request: None,
+                previous_request: None,
+                previous_rest: None,
+                report_at_rest: Some(3),
+                rested_at: Some(4),
+                waiting: false,
+            });
             if !handed {
                 let letter = ledger.letters.iter_mut().find(|l| l.id == report).unwrap();
                 letter.state = crate::delivery::ledger::State::Delivered;
@@ -7381,6 +7395,8 @@ mod tests {
                 1
             );
             assert_eq!(said(&ledger), handed.then_some(3), "handed on: {handed}");
+            let child_record = ledger.agents.iter().find(|r| r.id == child.id).unwrap();
+            assert_eq!(child_record.child_turn.unwrap().report_at_rest, None);
         }
     }
 

@@ -1498,6 +1498,10 @@ pub(super) mod tests {
 
         /// The session writes its parent a letter of `kind`; its id.
         fn letter(&mut self, kind: &str, body: &str) -> String {
+            self.letter_at(kind, body, 10)
+        }
+
+        fn letter_at(&mut self, kind: &str, body: &str, at: u64) -> String {
             let sent = crate::delivery::mailbox::apply(
                 &mut self.ledger,
                 &self.child,
@@ -1510,7 +1514,7 @@ pub(super) mod tests {
                     now: false,
                     force: false,
                 },
-                10,
+                at,
             )
             .expect("sent");
             self.install();
@@ -1624,6 +1628,17 @@ pub(super) mod tests {
             request: Option<(u64, u64, u64)>,
             now: u64,
         ) -> (u64, Option<u64>) {
+            self.codex_requests(status, seq, request, None, now)
+        }
+
+        fn codex_requests(
+            &mut self,
+            status: &str,
+            seq: u64,
+            request: Option<(u64, u64, u64)>,
+            other: Option<(u64, u64)>,
+            now: u64,
+        ) -> (u64, Option<u64>) {
             let mut payload: crate::sidebar::SessionSnapshotPayload =
                 serde_json::from_value(json!({"agents": [{
                     "pane_id": CHILD_PANE, "agent": "codex", "agent_status": status,
@@ -1647,6 +1662,13 @@ pub(super) mod tests {
                         }))
                         .unwrap(),
                     ),
+                    other_request: other.map(|(offset, at)| {
+                        serde_json::from_value(json!({
+                            "text": "the first task", "offset": offset, "at_unix_ms": at,
+                            "requester": {"kind": "named", "name": "parent"}
+                        }))
+                        .unwrap()
+                    }),
                     record: crate::agent_state::agent_turn::Record::read(
                         Some(read),
                         None,
@@ -1661,7 +1683,7 @@ pub(super) mod tests {
             row.bot_thread = Some(1);
             let turn = (row.turn.number, row.turn.rested_start_unix_ms);
             self.runtime.snapshot.navigator.agents = vec![row];
-            self.settle();
+            self.settle_at(now);
             turn
         }
 
@@ -1710,7 +1732,11 @@ pub(super) mod tests {
         /// A pass, and the store recording the ends it saw, as its worker
         /// does (`coordination::turn_end::record`); then the pass that tells.
         fn settle(&mut self) {
-            self.runtime.drive_child_ends();
+            self.settle_at(crate::observed::now_unix_ms());
+        }
+
+        fn settle_at(&mut self, now: u64) {
+            self.runtime.drive_child_ends(now);
             let seen = self.runtime.delivery_child_ends();
             let checkpointed = crate::coordination::turn_end::checkpoint(
                 &mut self.ledger,
@@ -1720,7 +1746,7 @@ pub(super) mod tests {
             if checkpointed || !recorded.is_empty() {
                 self.install();
             }
-            self.runtime.drive_child_ends();
+            self.runtime.drive_child_ends(now);
         }
 
         /// The end lines the thread holds: how each ended and whether a
@@ -3005,7 +3031,7 @@ pub(super) mod tests {
         let child = bot.child.clone();
         // The first end is seen, not yet recorded, when the next one comes.
         bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
-        bot.runtime.drive_child_ends();
+        bot.runtime.drive_child_ends(21);
         bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Interrupted), 40)]);
         bot.settle();
         bot.settle();
@@ -3079,11 +3105,72 @@ pub(super) mod tests {
         let mut bot = Bot::new(root.path());
         bot.codex("idle", 1, None, 1);
         bot.letter("report", "finished before the next poll");
+        let report = bot.sends();
+        assert_eq!(report.len(), 1);
+        ended(&mut bot.runtime, 0, report[0].0);
         let (number, _) = bot.codex("working", 2, None, 20);
-        assert_eq!(bot.codex("done", 3, Some(5), 30), (number, Some(5)));
+        assert_eq!(bot.codex("done", 3, None, 30), (number, Some(20)));
+        assert!(bot.runtime.delivery_child_ends().is_empty());
+        assert!(bot.end_lines().is_empty(), "wait for the request");
+        assert_eq!(bot.codex("done", 3, Some(5), 31), (number, Some(5)));
         assert!(
             bot.end_lines().is_empty(),
             "the report at 10 belongs to the turn"
+        );
+        assert!(bot.ledger.agents.iter().any(|record| {
+            record.actor.same_identity(&bot.child)
+                && record
+                    .end
+                    .is_some_and(|end| end.turn == number && end.spoke)
+        }));
+        assert!(bot.sends().is_empty(), "the report was the only wake");
+    }
+
+    #[test]
+    fn an_ambiguous_report_counts_if_the_native_read_is_still_unfinished_at_expiry() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.codex("idle", 1, None, 1);
+        bot.letter("report", "before the observed start");
+        let report = bot.sends();
+        assert_eq!(report.len(), 1);
+        ended(&mut bot.runtime, 0, report[0].0);
+        let (number, _) = bot.codex("working", 2, None, 20);
+        bot.codex("done", 3, None, 30);
+        let deadline = 30 + crate::runtime::child_ends::REPORT_READ_WAIT_MS;
+        bot.settle_at(deadline - 1);
+        assert!(bot.end_lines().is_empty());
+        assert!(bot.sends().is_empty());
+        bot.settle_at(deadline);
+        assert!(bot.ledger.agents.iter().any(|record| {
+            record.actor.same_identity(&bot.child)
+                && record
+                    .end
+                    .is_some_and(|end| end.turn == number && end.spoke)
+        }));
+        assert_eq!(bot.codex("done", 3, Some(15), deadline + 1).0, number);
+        assert!(bot.end_lines().is_empty());
+        assert!(bot.sends().is_empty());
+    }
+
+    #[test]
+    fn a_report_during_the_hold_does_not_overwrite_the_one_seen_at_rest() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        bot.codex("idle", 1, None, 1);
+        bot.letter("report", "before the native start");
+        let (number, _) = bot.codex("working", 2, None, 20);
+        bot.codex("done", 3, None, 30);
+        assert!(bot.runtime.delivery_child_ends().is_empty());
+        bot.letter_at("report", "after the core saw rest", 35);
+
+        let mut bot = bot.restart(root.path());
+        bot.read_in();
+        assert_eq!(bot.codex("done", 1, Some(15), 40).0, number);
+        assert_eq!(
+            bot.end_lines().len(),
+            1,
+            "neither report belongs to this turn"
         );
     }
 
@@ -3131,6 +3218,46 @@ pub(super) mod tests {
         );
         assert_eq!(bot.codex("done", 2, Some(40), 70).0, next);
         assert_eq!(bot.end_lines().len(), 1);
+    }
+
+    #[test]
+    fn a_saved_provisional_turn_needs_two_new_request_offsets_to_prove_another_turn() {
+        for (other, request_at) in [(None, 40_000), (Some((20, 39_000)), 40)] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::stored(root.path());
+            bot.codex("idle", 1, Some(1), 5);
+            let (first, _) = bot.codex("working", 2, None, 20);
+            bot.letter_at("report", "first task", 30);
+
+            let mut bot = bot.restart(root.path());
+            bot.read_in();
+            assert_eq!(bot.codex("done", 1, None, 50).0, first);
+            assert_eq!(
+                bot.codex_requests("done", 2, Some((1, 40, request_at)), other, 55)
+                    .0,
+                first
+            );
+            assert!(bot.end_lines().is_empty());
+            let (number, start) =
+                bot.codex_requests("done", 2, Some((2, 40, request_at)), other, 60);
+            assert_eq!(start, Some(request_at));
+            if other.is_none() {
+                assert_eq!(number, first, "a later timestamp proves no new turn");
+                assert!(bot.end_lines().is_empty());
+            } else {
+                assert!(
+                    number > first,
+                    "two requests after the last confirmed offset"
+                );
+                assert_eq!(bot.end_lines().len(), 1);
+                assert_eq!(
+                    bot.codex_requests("done", 2, Some((2, 40, 41)), other, 70)
+                        .0,
+                    number
+                );
+                assert_eq!(bot.end_lines().len(), 1);
+            }
+        }
     }
 
     #[test]
@@ -3337,7 +3464,7 @@ pub(super) mod tests {
             .agents
             .retain(|record| !record.actor.same_identity(&child));
         bot.install();
-        bot.runtime.drive_child_ends();
+        bot.runtime.drive_child_ends(crate::observed::now_unix_ms());
         assert_eq!(told(&bot), 0);
     }
 }

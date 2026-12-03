@@ -554,7 +554,7 @@ fn closing_a_working_childs_pane_tells_its_parent_it_exited() {
     );
     runtime.delivery_ledger = Ok(std::sync::Arc::new(ledger));
     runtime.snapshot.navigator.agents = vec![resting];
-    runtime.drive_child_ends();
+    runtime.drive_child_ends(crate::observed::now_unix_ms());
     let ledger = runtime.delivery_state().unwrap();
     let cells = runtime.status_cells(Some(&ledger));
     let told: Vec<_> = cells
@@ -568,7 +568,7 @@ fn closing_a_working_childs_pane_tells_its_parent_it_exited() {
         "{}",
         told[0].cell.line
     );
-    runtime.drive_child_ends();
+    runtime.drive_child_ends(crate::observed::now_unix_ms());
     assert!(
         runtime.delivery_child_ends().is_empty(),
         "recorded, so no longer seen"

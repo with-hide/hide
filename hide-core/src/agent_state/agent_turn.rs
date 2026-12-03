@@ -1003,21 +1003,33 @@ impl NativeRequest {
             _ => self.at.cmp(&previous.at),
         }
     }
+
+    fn follows(self, previous: Self) -> bool {
+        self.offset
+            .zip(previous.offset)
+            .is_some_and(|(at, before)| at > before)
+    }
 }
 
 fn session_request(agent: &SessionAgentPayload) -> Option<NativeRequest> {
-    agent.facts.as_ref().and_then(|facts| {
-        facts
-            .operator_request
-            .iter()
-            .chain(facts.other_request.iter())
-            .filter(|request| request.at_unix_ms > 0)
-            .map(|request| NativeRequest {
-                at: request.at_unix_ms,
-                offset: request.offset,
-            })
-            .max_by(|left, right| left.order(*right))
-    })
+    session_requests(agent).max_by(|left, right| left.order(*right))
+}
+
+fn session_requests(agent: &SessionAgentPayload) -> impl Iterator<Item = NativeRequest> + '_ {
+    agent
+        .facts
+        .iter()
+        .flat_map(|facts| {
+            facts
+                .operator_request
+                .iter()
+                .chain(facts.other_request.iter())
+        })
+        .filter(|request| request.at_unix_ms > 0)
+        .map(|request| NativeRequest {
+            at: request.at_unix_ms,
+            offset: request.offset,
+        })
 }
 
 /// Whether the row's work has not finished: its turn works, or rests
@@ -1157,6 +1169,12 @@ pub struct TurnCheckpoint {
     /// The last known request while the current turn's request is unread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) previous_request: Option<NativeRequest>,
+    /// The previous rest bounds which reports a delayed request might own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) previous_rest: Option<u64>,
+    /// The report seen when this end began waiting for its native request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) report_at_rest: Option<u64>,
     pub rested_at: Option<u64>,
     pub waiting: bool,
 }
@@ -1180,6 +1198,7 @@ struct Pane {
     word_since: Option<u64>,
     request: Option<NativeRequest>,
     previous_request: Option<NativeRequest>,
+    previous_rest: Option<u64>,
     /// Compare with the saved request at the first fresh read after a gap.
     restoring: bool,
     /// A saved wait still applies until the pane is read again.
@@ -1468,6 +1487,7 @@ impl Turns {
                     word_since: saved.and_then(|saved| saved.started_at),
                     request: saved.and_then(|saved| saved.request),
                     previous_request: saved.and_then(|saved| saved.previous_request),
+                    previous_rest: saved.and_then(|saved| saved.previous_rest),
                     restoring: saved.is_some(),
                     restored_wait: saved.is_some_and(|saved| saved.waiting),
                     took_input_at: None,
@@ -1490,12 +1510,25 @@ impl Turns {
                 });
                 let asked = Asked {
                     typed: kept.typed,
-                    request_at: request.map(|request| request.at),
+                    request_at: request
+                        .filter(|_| !kept.restoring)
+                        .map(|request| request.at),
                 };
                 // An unreadable pass proves no new work. In particular a
                 // pane restored at rest can first be listed as unknown.
                 let moment = Moment::of(turn.shown.phase);
-                let after_gap = request.filter(|_| kept.restoring && kept.request.is_some());
+                let after_gap = request.filter(|request| {
+                    kept.restoring
+                        && match (kept.request, kept.previous_request) {
+                            (Some(saved), _) => request.follows(saved),
+                            // One request after the last confirmed offset may
+                            // be the saved provisional turn. Two prove new work.
+                            (None, Some(previous)) => session_requests(agent)
+                                .any(|seen| seen.follows(previous) && request.follows(seen)),
+                            (None, None) => false,
+                        }
+                });
+                let before = kept.kept;
                 let (next, began) = if let Some(NativeRequest { at, .. }) = after_gap {
                     (
                         Kept::Seen { at, rested: None }.follow(moment, now_unix_ms, false),
@@ -1523,6 +1556,11 @@ impl Turns {
                     };
                     kept.number = next_number(kept.number, now_unix_ms);
                     kept.previous_request = kept.request.or(kept.previous_request);
+                    kept.previous_rest = match before {
+                        Kept::Resting { since, .. } => Some(since),
+                        Kept::Seen { rested, .. } => rested,
+                        Kept::Unseen => None,
+                    };
                     kept.word_since = match next {
                         Kept::Seen { at, .. } => Some(at),
                         Kept::Resting {
@@ -1603,6 +1641,8 @@ impl Turns {
             started_at: pane.request.map(|request| request.at).or(pane.word_since),
             request: pane.request,
             previous_request: pane.previous_request.filter(|_| pane.request.is_none()),
+            previous_rest: pane.previous_rest,
+            report_at_rest: None,
             rested_at: match pane.kept {
                 Kept::Resting { since, .. } => Some(since),
                 _ => None,

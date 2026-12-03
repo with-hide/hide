@@ -65,6 +65,8 @@ pub(in crate::runtime) struct ChildEnds {
     rows: Vec<SidebarAgentSnapshot>,
     read_for: Option<Weak<Ledger>>,
     panes_seen: u64,
+    /// Earliest expiry of a report whose turn a session read could clarify.
+    recheck_at: Option<u64>,
     /// Moves with every read of a machine that changed its panes
     /// (`Runtime::observe_registration_panes`) or the agents in them
     /// (`Runtime::observe_delivery`).
@@ -169,6 +171,10 @@ impl ChildEnds {
 /// pass of its upkeep, so more wait only while it refuses to save, and then
 /// a session's older end goes before another session's.
 const SEEN_LIMIT: usize = crate::coordination::AGENT_LIMIT;
+/// Give the session reader its usual follow-up to place an early report.
+/// After that the report counts if the request is still unknown.
+pub(super) const REPORT_READ_WAIT_MS: u64 =
+    crate::labels::worker::FOLLOW_UP_READ.as_millis() as u64;
 
 /// The subject of a pane parent's cell about the end of its child in `pane`.
 pub(crate) fn end_subject(pane: &str) -> String {
@@ -215,7 +221,7 @@ impl Runtime {
     /// program is gone. A program that ended while a child of its own still
     /// works is owed once that child rests. None for a mission's own. On the
     /// way it hands the store each end at rest the record does not hold yet.
-    pub(in crate::runtime) fn child_ends(&mut self) -> Vec<(Parent, ChildEnd)> {
+    fn child_ends(&mut self, now: u64) -> Vec<(Parent, ChildEnd)> {
         let Ok(ledger) = self.delivery_ledger.as_ref().map(Arc::clone) else {
             return Vec::new();
         };
@@ -281,6 +287,7 @@ impl Runtime {
         let mut seen = Vec::new();
         let mut out = Vec::new();
         let mut checkpoints = BTreeMap::new();
+        let mut recheck_at = None;
         for record in &ledger.agents {
             let Some(parent) = record.parent.as_deref().and_then(|id| live.get(id)) else {
                 continue;
@@ -303,11 +310,7 @@ impl Runtime {
             }
             let row = row_of(record);
             if let Some(row) = row {
-                let checkpoint = self.turns.checkpoint(row);
-                if let Some(checkpoint) = checkpoint.filter(|turn| Some(*turn) != record.child_turn)
-                {
-                    checkpoints.insert(record.id.clone(), checkpoint);
-                }
+                let mut checkpoint = self.turns.checkpoint(row);
                 if row.turn.number != 0
                     && record.end.is_none_or(|end| end.turn < row.turn.number)
                     && let Some(how) = crate::agent_state::turn::turn_end(row)
@@ -318,18 +321,51 @@ impl Runtime {
                         .get_or_insert_with(|| crate::delivery::typed::awaiting_record(&ledger))
                         .contains(record.id.as_str())
                 {
-                    seen.push((
-                        record.id.clone(),
-                        TurnEnd {
-                            turn: row.turn.number,
-                            began_at: Some(began_at),
-                            end: how,
-                            at: checkpoint
-                                .and_then(|turn| turn.rested_at)
-                                .unwrap_or_else(crate::observed::now_unix_ms),
-                            spoke: turn_end::spoke(record, Some(began_at)),
-                        },
-                    ));
+                    let rested_at = checkpoint.and_then(|turn| turn.rested_at);
+                    // Keep the report from the first rest pass while a
+                    // read is owed. A later report can belong to new work.
+                    let said_at = record
+                        .child_turn
+                        .filter(|turn| turn.number == row.turn.number)
+                        .and_then(|turn| turn.report_at_rest)
+                        .or(record.said_at);
+                    let unresolved_report = checkpoint
+                        .filter(|turn| turn.request.is_none())
+                        .zip(said_at)
+                        .filter(|(turn, said)| {
+                            *said < began_at
+                                && turn
+                                    .previous_rest
+                                    .max(record.end.map(|end| end.at))
+                                    .is_none_or(|previous| previous < *said)
+                        })
+                        .map(|(_, said)| said);
+                    let deadline = unresolved_report
+                        .and(rested_at)
+                        .map(|at| at.saturating_add(REPORT_READ_WAIT_MS))
+                        .filter(|deadline| now < *deadline);
+                    if let Some(deadline) = deadline {
+                        recheck_at = Some(recheck_at.map_or(deadline, |at: u64| at.min(deadline)));
+                        if let Some(turn) = checkpoint.as_mut() {
+                            turn.report_at_rest = said_at;
+                        }
+                    } else {
+                        let report_cutoff = unresolved_report.unwrap_or(began_at);
+                        seen.push((
+                            record.id.clone(),
+                            TurnEnd {
+                                turn: row.turn.number,
+                                began_at: Some(report_cutoff),
+                                end: how,
+                                at: rested_at.unwrap_or(now),
+                                spoke: said_at.is_some_and(|said| said >= report_cutoff),
+                            },
+                        ));
+                    }
+                }
+                if let Some(checkpoint) = checkpoint.filter(|turn| Some(*turn) != record.child_turn)
+                {
+                    checkpoints.insert(record.id.clone(), checkpoint);
                 }
             }
             let Some(end) = record.end.filter(|end| !end.spoke) else {
@@ -369,6 +405,7 @@ impl Runtime {
             ));
         }
         self.child_ends.checkpoints = checkpoints;
+        self.child_ends.recheck_at = recheck_at;
         for (id, end) in seen {
             self.child_saw(id, end);
         }
@@ -487,13 +524,14 @@ impl Runtime {
     /// Run on the coordinator's tick; a pass that moved nothing compares the
     /// rows with the ones it last read (no copy unless they moved) and a
     /// pointer.
-    pub(crate) fn drive_child_ends(&mut self) {
+    pub(crate) fn drive_child_ends(&mut self, now: u64) {
         let Ok(ledger) = self.delivery_ledger.as_ref().map(Arc::clone) else {
             return;
         };
         let rows_moved = !self.reachable_agent_rows().eq(self.child_ends.rows.iter());
         let same = !rows_moved
             && self.child_ends.panes_seen == self.child_ends.panes_read
+            && self.child_ends.recheck_at.is_none_or(|at| now < at)
             && self
                 .child_ends
                 .read_for
@@ -523,7 +561,7 @@ impl Runtime {
             self.desk_prune_told(&ledger);
         }
         self.child_ends.read_for = Some(Arc::downgrade(&ledger));
-        let ended = self.child_ends();
+        let ended = self.child_ends(now);
         self.tell_threads(&ended);
         self.tell_panes(&ended);
     }

@@ -1929,8 +1929,9 @@ impl Upkeep {
         ledger.cleanup(now);
         ledger.end_overdue_answer_waits(now);
         let moved = crate::coordination::rebind(ledger, &self.rebinds);
-        let succeeded = crate::coordination::succeed(ledger, &self.successions, now, holds);
+        // Hand-over clears report evidence for a child whose parent moved.
         crate::coordination::turn_end::checkpoint(ledger, &self.checkpoints);
+        let succeeded = crate::coordination::succeed(ledger, &self.successions, now, holds);
         // Recorded before the gone end, which may end the registration.
         let judged = crate::coordination::turn_end::record(ledger, &self.ends);
         let ended = crate::coordination::end_gone(ledger, &self.gone, now);

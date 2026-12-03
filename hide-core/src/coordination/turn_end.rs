@@ -4,7 +4,7 @@
 //! child that ends without a word).
 //!
 //! The core sees the end (a row at rest on nothing, or a pane that went
-//! mid-turn), judges at that moment whether the child spoke during the turn
+//! mid-turn), judges whether the child spoke during the turn
 //! (its last ringing letter to its parent, `AgentRecord::said_at`, is no
 //! older than the turn), and hands it to the store
 //! (`Runtime::delivery_child_ends`), which records it. The store writes
@@ -25,7 +25,7 @@ pub struct TurnEnd {
     /// The number assigned by the core's turn reader, with the registration
     /// identifying one end.
     pub turn: u64,
-    /// Fixes which letters count, even while an end waits to be recorded.
+    /// The earliest report that counts, normally the turn's start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began_at: Option<u64>,
     pub end: SessionEnd,

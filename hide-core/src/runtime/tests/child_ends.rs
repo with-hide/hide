@@ -102,7 +102,7 @@ impl Family {
     /// A pass; the store records the ends it saw and ends the registrations
     /// whose pane went, as its worker does; then the pass that tells.
     fn settle(&mut self) {
-        self.runtime.drive_child_ends();
+        self.runtime.drive_child_ends(NOW);
         let seen = self.runtime.delivery_child_ends();
         let gone = self.runtime.delivery_registrations_gone();
         let recorded = crate::coordination::turn_end::record(&mut self.ledger, &seen);
@@ -110,7 +110,7 @@ impl Family {
         if !recorded.is_empty() || !ended.is_empty() {
             self.install();
         }
-        self.runtime.drive_child_ends();
+        self.runtime.drive_child_ends(NOW);
     }
 
     /// The child's pane goes while its row, as `doing` leaves it, worked on
@@ -251,7 +251,7 @@ fn a_pane_parent_is_told_once_when_its_child_ends_without_a_word() {
             .map(|end| (end.stopped, end.name)),
         Some((false, "fix-login"))
     );
-    family.runtime.drive_child_ends();
+    family.runtime.drive_child_ends(NOW);
     assert!(family.told().is_empty(), "given once");
 
     family.child_row(Some(TurnEnd::Interrupted), 40, |_| {});
@@ -322,7 +322,7 @@ fn no_cell_for_a_child_that_spoke_works_asks_or_takes_part_in_a_mission() {
     register(&mut family.ledger, &root);
     family.install();
     family.runtime.snapshot.navigator.agents = vec![row("w1:p3", &root, Some(TurnEnd::Done), 20)];
-    family.runtime.drive_child_ends();
+    family.runtime.drive_child_ends(NOW);
     let ledger = family.runtime.delivery_ledger.clone().ok();
     assert!(
         family.runtime.status_cells(ledger.as_deref()).is_empty(),
@@ -474,12 +474,12 @@ fn an_end_a_full_set_of_cells_refused_is_posted_once_a_cell_is_taken_back() {
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
     assert!(!family.stands(), "refused for room");
     family.runtime.snapshot_delta_payload(0);
-    family.runtime.drive_child_ends();
-    family.runtime.drive_child_ends();
+    family.runtime.drive_child_ends(NOW);
+    family.runtime.drive_child_ends(NOW);
     assert!(!family.stands(), "still full");
 
     family.runtime.retract_standing_status("filler:0");
-    family.runtime.drive_child_ends();
+    family.runtime.drive_child_ends(NOW);
     assert!(family.stands(), "posted once a cell went");
     assert_eq!(family.told().len(), 1);
 }
@@ -491,7 +491,7 @@ fn an_end_is_seen_while_no_window_takes_the_rows() {
     let mut family = Family::new();
     family.child_row(None, 20, |_| {});
     family.runtime.snapshot_delta_payload(0);
-    family.runtime.drive_child_ends();
+    family.runtime.drive_child_ends(NOW);
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
     assert_eq!(family.told().len(), 1, "no snapshot taken since");
 }
@@ -625,7 +625,7 @@ fn a_turn_is_judged_silent_before_a_later_word_lands() {
     let mut family = Family::new();
     let resting = row(CHILD, &family.child, Some(TurnEnd::Done), 20);
     family.runtime.snapshot.navigator.agents.push(resting);
-    family.runtime.drive_child_ends();
+    family.runtime.drive_child_ends(NOW);
     family.letter("report", 45);
     family.settle();
     let end = family
