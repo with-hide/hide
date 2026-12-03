@@ -2,6 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
+import type { DeskQuote } from "./deskQuote";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
 import { create } from "zustand";
@@ -385,6 +386,9 @@ type UiStore = {
   /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
   deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
   setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
+  /** The post each thread's reply box quotes (`인용해 답글`, PRD Hide Bot 2 B14), by thread; kept for as many threads as the drafts. */
+  deskQuotes: Readonly<Record<number, DeskQuote>>;
+  setDeskQuote: (thread: number, quote: DeskQuote | null) => void;
   /** Files a Hide Bot box got back, by box (`0` the center box, else its thread): a cancelled post's or a send refused after hided took them, which the box sends again as `kept` paths (B24). */
   deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
   setDeskKept: (box: number, files: readonly DeskAttachment[]) => void;
@@ -681,6 +685,13 @@ export const useUiStore = create<UiStore>((set, get) => ({
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   deskThreadDrafts: {},
+  deskQuotes: {},
+  setDeskQuote: (thread, quote) => set((state) => {
+    const next = { ...state.deskQuotes };
+    if (quote) next[thread] = quote;
+    else delete next[thread];
+    return { deskQuotes: capDeskBoxes(next) };
+  }),
   setDeskThreadDraft: (thread, draft) => set((state) => {
     const next = { ...state.deskThreadDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[thread];

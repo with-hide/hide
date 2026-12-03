@@ -6,6 +6,8 @@
 // read by `desk_thread_call` `read`, again whenever its row's `rev` moves;
 // the reply being written comes through `desk_live`.
 
+import { EntryContextMenu, type MenuEntry } from "../entry-menu";
+import { commandLabel } from "../../shortcutLabels";
 import { ChevronDownIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
@@ -106,6 +108,19 @@ export function sessionTabs(page: DeskThreadPage | null, cards: Readonly<Record<
   return (page?.spawned ?? []).map((one) => ({ job: one.job_id, pane: cards[one.job_id]?.pane_id ?? one.pane_id, card: cards[one.job_id] ?? one.card }));
 }
 
+/** What a session tab's right-click offers (PRD Hide Bot 2 D-13, B12, drawing ⑥). */
+export type SessionTabAction = "go" | "terminal" | "mention" | "copy_name";
+
+function sessionTabMenu(tab: ThreadSessionTab, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<SessionTabAction>[] {
+  const gone = tab.pane === null ? t("deskBots.tab.gone") : null;
+  return [
+    { id: "go", label: t("deskBots.tab.go"), unavailable: gone },
+    { id: "terminal", label: t("deskBots.tab.terminal"), unavailable: gone, shortcut: commandLabel("desk_terminal") || undefined },
+    { id: "mention", label: t("deskBots.row.mention"), unavailable: gone },
+    { id: "copy_name", label: t("deskBots.tab.copyName"), unavailable: null },
+  ];
+}
+
 /** A session tab's face: its agent, its name, its mark, and a dot while its card is unread (B14). */
 function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
   const card = tab.card;
@@ -127,7 +142,15 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
 /** The `+n` fold's button, drawn and measured alike. */
 const MORE_CLASS = "mb-xxs h-(--size-control-compact) gap-xxs px-sm text-caption text-muted-foreground";
 
-export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: { replies: number; tabs: readonly ThreadSessionTab[]; active: string | null; onReplies: () => void; onSession: (tab: ThreadSessionTab) => void }) {
+export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, onAction }: {
+  replies: number;
+  tabs: readonly ThreadSessionTab[];
+  active: string | null;
+  onReplies: () => void;
+  onSession: (tab: ThreadSessionTab) => void;
+  /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
+  onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
+}) {
   const { t } = useInterfaceTranslation();
   const strip = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLDivElement>(null);
@@ -172,11 +195,16 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: 
             const tab = tabs[index];
             if (!tab) return null;
             const ended = tab.card === null || ENDED.has(tab.card.state);
-            return (
+            const trigger = (
               <TabsTrigger key={tab.job} value={tab.job} disabled={tab.pane === null} className={cn(ended && "opacity-(--opacity-secondary)")} data-desk-thread-tab={tab.job} data-desk-thread-tab-ended={ended ? "true" : undefined} onClick={() => onSession(tab)}>
                 <SessionTabFace tab={tab} />
               </TabsTrigger>
             );
+            return onAction ? (
+              <EntryContextMenu key={tab.job} label={t("deskBots.tab.menu")} title={tab.card?.title ?? undefined} items={() => sessionTabMenu(tab, t)} onSelect={(action) => onAction(tab, action)} data-desk-tab-menu={tab.job}>
+                {trigger}
+              </EntryContextMenu>
+            ) : trigger;
           })}
         </TabsList>
       </Tabs>

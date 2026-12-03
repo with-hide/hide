@@ -43,6 +43,8 @@ function useByteSize(): (bytes: number) => string {
   return (bytes) => formatBytes(language, bytes);
 }
 
+const keep = (face: ReactNode) => face;
+
 /**
  * One attached file (D-27, B41, B42), in a composer's tray or over a sent
  * message: an image with a thumbnail is its picture, any other file its mark,
@@ -50,7 +52,7 @@ function useByteSize(): (bytes: number) => string {
  * while it reads, and, past the cap, a red line and `20MB를 넘어요`. Over a
  * sent message, a picture with `onOpen` is a press that opens it large.
  */
-export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, onRemove, onOpen }: {
+export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, onRemove, onOpen, wrap }: {
   name: string;
   size: number | null;
   preview: string | null;
@@ -59,6 +61,8 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   sent?: boolean;
   onRemove?: () => void;
   onOpen?: () => void;
+  /** Wraps the tile's face, as a sent file's right-click does (PRD Hide Bot 2 B12). */
+  wrap?: (face: ReactNode) => ReactNode;
 }) {
   const { t } = useInterfaceTranslation();
   const bytes = useByteSize();
@@ -91,9 +95,9 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   );
   return (
     <li className="relative shrink-0" data-desk-attachment={state} data-desk-attachment-kind={preview ? "image" : "file"}>
-      {preview && onOpen ? (
+      {(wrap ?? keep)(preview && onOpen ? (
         <Button variant="text" size="inline" className="cursor-zoom-in rounded-md" aria-label={t("desk.thread.imageOpen", { name })} onClick={onOpen} data-desk-attachment-open={name}>{face}</Button>
-      ) : <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>}
+      ) : <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>)}
       {onRemove ? (
         <Button variant="secondary" size="icon-xs" className="absolute -top-xs -right-xs rounded-full border border-border" aria-label={t("desk.composer.removeAttachment", { name })} onClick={onRemove} data-desk-attachment-remove={name}><XIcon /></Button>
       ) : null}
@@ -107,12 +111,12 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
  * hide-bot-threads D-31), as wide as the column so three tiles and `+n` stand on one line, and `more` counts the files
  * past those drawn as `+n`.
  */
-export function SentAttachments({ files, small = false, more = 0, onOpen }: { files: readonly SentAttachment[]; small?: boolean; more?: number; onOpen?: (index: number) => void }) {
+export function SentAttachments({ files, small = false, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   if (files.length === 0 && more === 0) return null;
   return (
     <ul className={cn("flex flex-wrap gap-xs", small ? "justify-start self-start" : "max-w-(--size-pr-popover) justify-end self-end")} data-desk-sent-attachments={files.length}>
-      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} />)}
+      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} wrap={menu ? (face) => menu(index, face) : undefined} />)}
       {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>
   );

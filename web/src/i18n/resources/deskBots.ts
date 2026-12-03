@@ -91,6 +91,18 @@ export const deskBotsEnglish = {
   "deskBots.row.cancel": "Cancel waiting",
   "deskBots.row.cancelNone": "Not waiting",
   "deskBots.row.menu": "Thread actions",
+  "deskBots.post.menu": "Post actions",
+  "deskBots.post.copy": "Copy post",
+  "deskBots.post.quote": "Reply with quote",
+  "deskBots.post.openAppOnly": "Opens in the Hide app",
+  "deskBots.quote.band": "Replying to {{head}}",
+  "deskBots.quote.remove": "Remove quote",
+  "deskBots.quote.find": "Show the post from {{head}}",
+  "deskBots.tab.menu": "Session tab actions",
+  "deskBots.tab.go": "Go to session",
+  "deskBots.tab.terminal": "Terminal in place",
+  "deskBots.tab.copyName": "Copy session name",
+  "deskBots.tab.gone": "The session has ended",
 };
 
 const ko: Catalog<typeof deskBotsEnglish> = {
@@ -181,6 +193,18 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.row.cancel": "대기 취소",
   "deskBots.row.cancelNone": "기다리는 중 아님",
   "deskBots.row.menu": "스레드 메뉴",
+  "deskBots.post.menu": "글 메뉴",
+  "deskBots.post.copy": "글 복사",
+  "deskBots.post.quote": "인용해 답글",
+  "deskBots.post.openAppOnly": "Hide 앱에서 열 수 있어요",
+  "deskBots.quote.band": "{{head}} 글에 답글",
+  "deskBots.quote.remove": "인용 빼기",
+  "deskBots.quote.find": "{{head}} 글 보기",
+  "deskBots.tab.menu": "세션 탭 메뉴",
+  "deskBots.tab.go": "세션으로 가기",
+  "deskBots.tab.terminal": "이 자리에서 터미널로",
+  "deskBots.tab.copyName": "세션 이름 복사",
+  "deskBots.tab.gone": "세션이 끝났어요",
 };
 
 const zh: Catalog<typeof deskBotsEnglish> = {
@@ -271,6 +295,18 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.row.cancel": "取消等待",
   "deskBots.row.cancelNone": "没有在等待",
   "deskBots.row.menu": "线程操作",
+  "deskBots.post.menu": "帖子操作",
+  "deskBots.post.copy": "复制帖子",
+  "deskBots.post.quote": "引用回复",
+  "deskBots.post.openAppOnly": "可在 Hide 应用中打开",
+  "deskBots.quote.band": "回复 {{head}}",
+  "deskBots.quote.remove": "移除引用",
+  "deskBots.quote.find": "查看 {{head}} 的帖子",
+  "deskBots.tab.menu": "会话标签操作",
+  "deskBots.tab.go": "前往会话",
+  "deskBots.tab.terminal": "在此处显示终端",
+  "deskBots.tab.copyName": "复制会话名称",
+  "deskBots.tab.gone": "会话已结束",
 };
 
 const ja: Catalog<typeof deskBotsEnglish> = {
@@ -361,6 +397,18 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.row.cancel": "待機を取り消す",
   "deskBots.row.cancelNone": "待機中ではありません",
   "deskBots.row.menu": "スレッドの操作",
+  "deskBots.post.menu": "投稿の操作",
+  "deskBots.post.copy": "投稿をコピー",
+  "deskBots.post.quote": "引用して返信",
+  "deskBots.post.openAppOnly": "Hide アプリで開けます",
+  "deskBots.quote.band": "{{head}} の投稿に返信",
+  "deskBots.quote.remove": "引用を外す",
+  "deskBots.quote.find": "{{head}} の投稿を表示",
+  "deskBots.tab.menu": "セッションタブの操作",
+  "deskBots.tab.go": "セッションへ移動",
+  "deskBots.tab.terminal": "この場所でターミナルに",
+  "deskBots.tab.copyName": "セッション名をコピー",
+  "deskBots.tab.gone": "セッションは終了しました",
 };
 
 export const deskBotsCatalogs = { en: deskBotsEnglish, ko, "zh-CN": zh, ja } satisfies Catalogs<typeof deskBotsEnglish>;

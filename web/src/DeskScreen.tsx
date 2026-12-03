@@ -13,7 +13,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
 import { answerPlace, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
-import { hostBridge } from "./host";
+import { hostBridge, revealHost } from "./host";
+import { windowDeviceId } from "./screenMachine";
+import { namedText, quoteOf, quotedText } from "./deskQuote";
+import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskOpener, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
@@ -21,7 +24,7 @@ import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot 
 import { freshRows, leftLive, listRows, nextThread, threadRow } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
-import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
+import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
 import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
@@ -220,7 +223,7 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
   agent: string | null;
   onSent: (thread: number) => void;
 }) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   // The files Hide holds for this box until it sends them (B24): a cancelled post's, or a refused send's it already took.
@@ -242,7 +245,10 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
     setNotice(null);
     setSending(true);
     const sentKept = kept.map((file) => file.path);
-    const call = { text: out.text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(sentKept.length ? { kept: sentKept } : {}) };
+    // A reply quoting a post sends the quote as Markdown ahead of its words (PRD Hide Bot 2 D-29, B14).
+    const quote = thread === null ? undefined : useUiStore.getState().deskQuotes[thread];
+    const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
+    const call = { text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(sentKept.length ? { kept: sentKept } : {}) };
     void callDeskThreads({ send: thread === null ? (bot === null ? call : { ...call, bot }) : { ...call, thread } }).then((answer) => {
       setSending(false);
       if (!answer.ok) {
@@ -256,6 +262,7 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
       }
       // Words typed while the post was on its way stay in the box.
       if (outgoing(currentDraft(thread, bot)).text === out.text) setDraft({ text: "", mentions: [] });
+      if (quote && thread !== null && useUiStore.getState().deskQuotes[thread] === quote) useUiStore.getState().setDeskQuote(thread, null);
       files.forEach((file) => tray.remove(file.id));
       setKept(keptNow().filter((one) => !sentKept.includes(one.path)));
       onSent(answer.value.thread);
@@ -762,7 +769,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
         page={read.page}
         onClose={() => actions.deskCloseSession()}
         onMention={onMention}
-        tabs={<ThreadTabStrip replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} />}
+        tabs={<ThreadTabStrip replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} />}
       />
       {session !== null ? (
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
@@ -772,6 +779,23 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     </div>
     </GoneThreads.Provider>
   );
+}
+
+/** A session tab's right-click pick (PRD Hide Bot 2 B12, B13, drawing ⑥): an ended session's tab copies its name alone. */
+function sessionTabAction(actions: Actions, thread: number, tab: ThreadSessionTab, action: SessionTabAction) {
+  const name = tab.card?.title ?? tab.job;
+  if (action === "copy_name") return void actions.copyText(name, "session tab name");
+  if (!tab.pane) return;
+  switch (action) {
+    case "go":
+      return actions.openListedAgent(tab.pane);
+    case "terminal":
+      actions.openDeskSession(tab.pane, { thread });
+      if (!useUiStore.getState().deskRoom.terminal) actions.deskTerminal();
+      return;
+    case "mention":
+      return actions.deskMentionInBox({ kind: "session", id: tab.pane, name });
+  }
 }
 
 /** A chip pressed in a thread (B14, B19): a session the thread started opens as its tab, a thread at the right, the rest as anywhere in the room. */
@@ -827,6 +851,8 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
   const tray = useComposerTray(`thread:${thread}`);
   const reply = useThreadSend({ thread, draft, setDraft, tray, agent: agent?.label ?? null, onSent: () => { stick.current = true; } });
   const blocked = row.blocked;
+  const quote = useUiStore((s) => s.deskQuotes[thread] ?? null);
+  const posts = usePostMenu(thread, rowBotFace(row, desk).name, actions, box);
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
     setCaret(next.caret);
@@ -897,7 +923,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
         ) : null}
         {page === null ? <p className="m-auto px-md text-caption text-muted-foreground">{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p> : (
           <>
-            <DeskChat items={shown} jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} {...chatActions} />
+            <DeskChat items={shown} jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions} />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg pb-lg" data-desk-thread-queue={queued.length}>
                 {queued.map((one) => <li key={one.id}><DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} /></li>)}
@@ -917,6 +943,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
         ) : null}
+        {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <DeskComposer
           value={draft.text}
           draft={draft}
@@ -951,6 +978,32 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
       </div>
     </FileDropZone>
   );
+}
+
+/**
+ * A thread's posts' right-click (PRD Hide Bot 2 B12, B14, drawing ⑥): `글 복사` puts the words on the clipboard,
+ * `인용해 답글` sets the post over the thread's box and puts the caret there, and a file opens in its default
+ * application, shows in the file manager, or gives its path; the files are on the core's machine.
+ */
+function usePostMenu(thread: number, bot: string, actions: Actions, box: RefObject<MentionInputHandle | null>): DeskPostMenu & { bot: string } {
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const device = useShellStore((s) => localDeviceId(s.rest));
+  return useMemo(() => ({
+    bot,
+    files: { reveal: revealHost(), device, node: windowDeviceId(devices) },
+    onPost: (post, action) => {
+      if (action === "copy") return void actions.copyText(namedText(post.text, post.mentions), "thread post");
+      useUiStore.getState().setDeskQuote(thread, quoteOf(post.item, post.who, post.at_ms, post.text, post.mentions));
+      box.current?.focus();
+    },
+    onFile: (file, action) => {
+      if (action === "copy_path") return void actions.copyText(file.path, "thread file path");
+      if (action === "reveal_external") return actions.revealExternal(file.path);
+      const bridge = hostBridge();
+      if (!bridge) return useShellStore.getState().noteDiagnostic("thread file: no desktop host to open a file");
+      bridge.openPath(file.path);
+    },
+  }), [thread, bot, actions, box, device, devices]);
 }
 
 /**

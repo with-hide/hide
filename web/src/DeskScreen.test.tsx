@@ -421,6 +421,56 @@ describe("Hide Bot's room", () => {
     expect(threadsListed()).toEqual(["2"]);
   });
 
+  const menuItems = async (selector: string) => {
+    await act(async () => { document.body.querySelector(selector)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    return [...document.body.querySelectorAll<HTMLElement>("[data-menu-item]")].map((item) => `${item.dataset.menuItem}${item.hasAttribute("data-disabled") ? " (off)" : ""}`);
+  };
+
+  // PRD Hide Bot 2 B12, B14 (drawings ③ and ⑥): a post's right-click copies or quotes it; the quote waits over the box
+  // with ✕, goes ahead of the reply's words as a Markdown quote, and the quote block of the sent reply finds the post.
+  it("quotes a reply over the box, sends the quote ahead of the words, and lights the quoted post from the sent quote (B12, B14)", async () => {
+    // A test window lays nothing out, so it has no scrolling into view of its own.
+    Element.prototype.scrollIntoView = vi.fn();
+    const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "**6개 중 1개**가 빠졌어요.\n나머지는 있어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([reply]));
+    expect(await menuItems("[data-desk-post-menu='3']")).toEqual(["copy", "quote"]);
+    await press("[data-menu-item='quote']");
+    expect(useUiStore.getState().deskQuotes[1]).toEqual({ item: 3, who: "Hide", at_ms: 0, line: "6개 중 1개가 빠졌어요." });
+    expect(document.body.querySelector("[data-desk-quote-band='3']")?.textContent).toContain("6개 중 1개가 빠졌어요.");
+    await press("[data-desk-quote-remove]");
+    expect(document.body.querySelector("[data-desk-quote-band]")).toBeNull();
+
+    await menuItems("[data-desk-post-menu='3']");
+    await press("[data-menu-item='quote']");
+    setReplyDraft("이걸로 문장까지 써 줘");
+    await settle();
+    await act(async () => replyBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await settle();
+    const [sentReply] = posts() as { text: string }[];
+    expect(sentReply!.text).toMatch(/^> \[Hide · \d\d:\d\d\]\(#item-3\)\n> 6개 중 1개가 빠졌어요\.\n\n이걸로 문장까지 써 줘$/u);
+    expect(useUiStore.getState().deskQuotes[1]).toBeUndefined();
+
+    await show(desk(), thread([reply, { kind: "user", id: 4, text: sentReply!.text, at_ms: 0, mentions: [] }]));
+    await press("[data-desk-quote='3']");
+    expect(document.body.querySelector("[data-scroll-anchor='3']")?.getAttribute("data-desk-quoted")).toBe("true");
+    expect(document.body.querySelector("[data-desk-item='user']")?.textContent).toContain("이걸로 문장까지 써 줘");
+  });
+
+  it("holds a session tab's menu, whose @로 넣기 puts the session's chip in the thread's box written last (B12, B13)", async () => {
+    const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "asker", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
+      state: "open", activity: "asking", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
+      mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
+    await render(desk(), undefined, thread([{ kind: "user", id: 1, text: "물어봐", at_ms: 0, mentions: [] }, { kind: "job", id: 2, job_id: "intent-1" }]));
+    await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
+    expect(await menuItems("[data-desk-tab-menu='intent-1']")).toEqual(["go", "terminal", "mention", "copy_name"]);
+    await act(async () => useUiStore.getState().setDeskThreadDraft(1, { text: "봐 줘", mentions: [] }));
+    await press("[data-menu-item='mention']");
+    expect(replyDraft()).toEqual({ text: "봐 줘 @session(w1:p5 asker) ", mentions: [{ kind: "session", id: "w1:p5", name: "asker" }] });
+  });
+
   it("lands at the list's foot when Hide Bot opens again, though the browser nudges the view as the rows fill in", async () => {
     const resized: (() => void)[] = [];
     vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized.push(callback); } observe() {} unobserve() {} disconnect() {} });
