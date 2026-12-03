@@ -70,11 +70,15 @@ impl Parent {
     }
 }
 
+/// The rows' revisions (`Runtime::published_rows_revisions`) and the ledger
+/// a pass read the ends at.
+type ReadAt = (Option<(u64, u64)>, Weak<Ledger>);
+
 #[derive(Default)]
 pub(in crate::runtime) struct ChildEnds {
-    /// The rows' revisions and the ledger the ends were last read at, so a
-    /// pass that moved neither reads nothing.
-    read_for: Option<(Option<(u64, u64)>, Weak<Ledger>)>,
+    /// Where the ends were last read, so a pass that moved neither the rows
+    /// nor the ledger reads nothing.
+    read_for: Option<ReadAt>,
     /// The cells about an end posted to pane parents, by subject, so one no
     /// longer owed is taken back.
     posted: BTreeSet<String>,
