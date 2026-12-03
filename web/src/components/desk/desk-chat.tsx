@@ -704,7 +704,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "answered":
         return <DeskAnswered item={item} onOpen={actions.onHanded} />;
       case "ask":
-        return <DeskBotAskCard item={item} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} />;
+        return <DeskBotAskCard item={item} who={posts?.bot || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} />;
       case "reply":
