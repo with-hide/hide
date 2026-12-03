@@ -21,7 +21,7 @@ import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./convers
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskOpener, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
 import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
-import { freshRows, leftLive, listRows, nextThread, threadRow } from "./deskThreads";
+import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
 import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
@@ -41,6 +41,7 @@ import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
 import { OutputShelf } from "./components/desk/output-shelf";
+import { DeskMissionChip } from "./components/mission-chip";
 import { botGlance, GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
@@ -62,7 +63,7 @@ import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBot, type DeskBotFilter, type DeskMention, type DeskSection, type DeskThreadRow, type SleepingSession } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBot, type DeskBotFilter, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskSection, type DeskThreadRow, type SleepingSession } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -70,6 +71,9 @@ import { AgentMark } from "./AgentMark";
 import { pageLooked } from "./viewFocus";
 
 const NO_JOBS: DeskJob[] = [];
+const NO_GLANCE_FILES: readonly DeskGlanceFile[] = [];
+/** A pull request opens beside the session it belongs to, as from that session's tab. */
+const shelfPlace = (pane: string | undefined): DetailPlace => (pane ? { pane } : "owner");
 
 /** Settings › Labs › Hide Bot (B4, B19, B21; hide-bot-threads B27). */
 export function DeskSettingsPage({ actions }: { actions: Actions }) {
@@ -774,10 +778,36 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
       {session !== null ? (
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
-        <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} />
+        <>
+          <ThreadShelfLine thread={thread} tabs={tabs} actions={actions} deskActions={deskActions} room={room} />
+          <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} />
+        </>
       )}
     </div>
     </GoneThreads.Provider>
+  );
+}
+
+/**
+ * The replies tab's chip line (PRD Hide Bot 2 D-43, B47; drawing ⑦): the session tab's own line, over every session the
+ * thread started and the Views the bot opened in it, its missions' chips leading on one line; each opens as it would
+ * from its session's tab, and with nothing gathered there is no line.
+ */
+function ThreadShelfLine({ thread, tabs, actions, deskActions, room }: { thread: number; tabs: readonly ThreadSessionTab[]; actions: Actions; deskActions: Actions; room: RoomActions }) {
+  const agents = useShellStore((s) => s.agents);
+  const remote = useShellStore((s) => s.rest?.status?.remote);
+  const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const rows = useMemo(() => agentsByPane(allAgents(agents, remote)), [agents, remote]);
+  const shelf = useMemo(() => threadShelf(thread, tabs.flatMap((tab) => (tab.card ? [tab.card] : [])), rows, files), [thread, tabs, rows, files]);
+  const lead = shelf.missions.length ? shelf.missions.map((mission) => <DeskMissionChip key={mission.id} mission={mission} lines={1} onOpen={room.mission} />) : null;
+  return (
+    <OutputShelf
+      lead={lead}
+      outputs={shelf.outputs}
+      pulls={shelf.pulls}
+      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
+      onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
+    />
   );
 }
 

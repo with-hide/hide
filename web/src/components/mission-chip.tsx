@@ -135,12 +135,12 @@ export function StoredMissionChip({ mission, lines, onOpen, anchor, ref }: ChipA
 const DESK_NOT_STALLED = false;
 
 /** A job's mission, as the job carries it (B34): the store's mission when the app holds it, else the counts the job carries. */
-export function DeskMissionChip({ mission, onOpen }: { mission: DeskMission; onOpen: (missionId: string) => void }) {
+export function DeskMissionChip({ mission, lines, onOpen }: { mission: DeskMission; lines?: ChipLines; onOpen: (missionId: string) => void }) {
   const held = useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === mission.id) ?? null);
-  if (held) return <StoredMissionChip mission={held} onOpen={onOpen} />;
+  if (held) return <StoredMissionChip mission={held} lines={lines} onOpen={onOpen} />;
   const delay = mission.delay ? { line: mission.delay, until: mission.delay_until_unix_ms ?? null } : null;
   const counts = { done: mission.done, total: mission.total };
-  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} {...counts} cells={cellsFromCounts(counts)} tone={missionToneOf(mission.status, mission.turn !== null, DESK_NOT_STALLED)} turn={mission.turn} delay={delay} onOpen={onOpen} />;
+  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} {...counts} cells={cellsFromCounts(counts)} tone={missionToneOf(mission.status, mission.turn !== null, DESK_NOT_STALLED)} turn={mission.turn} delay={delay} lines={lines} onOpen={onOpen} />;
 }
 
 /** The chip of the mission `id` as the store holds it now (a Desk answer's `@mission`, on one line in the name's place; the session beside Desk's head), nothing for a mission it does not hold. */
