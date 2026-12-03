@@ -390,7 +390,6 @@ function RecentRuns({ automation, words, actions = null }: { automation: Automat
   if (recent.length === 0) return <span className="text-caption text-muted-foreground">{words.t("automationScreen.noRunYet")}</span>;
   const last = lastResult(automation);
   const lastWords = last ? recordText(last, words.now, words.zone, words.language, words.t) : null;
-  const bot = automation.bot?.id;
   return (
     <span className="flex min-w-0 items-center gap-xs" data-automation-recent={recent.length}>
       <span aria-hidden={actions ? undefined : true} className={cn("flex shrink-0 items-center", actions && "pointer-events-auto")}>
@@ -400,7 +399,7 @@ function RecentRuns({ automation, words, actions = null }: { automation: Automat
           const thread = shown.thread;
           return (
             <Hint key={index} label={shown.text}>
-              <button type="button" className="flex rounded-xs" aria-label={words.t("automationScreen.run.openThread", { thread })} onClick={(event) => { event.stopPropagation(); actions.openDeskThread(thread, bot); }} data-automation-thread={thread}>
+              <button type="button" className="flex rounded-xs" aria-label={words.t("automationScreen.run.openThread", { thread })} onClick={(event) => { event.stopPropagation(); actions.openDeskThread(thread, shown.bot); }} data-automation-thread={thread}>
                 <ToneMark tone={shown.tone} />
               </button>
             </Hint>
@@ -711,7 +710,7 @@ function RunRow({ automation, record, actions, words }: { automation: Automation
   const thread = automation.bot ? shown.thread : undefined;
   if (record.kind !== "run" || (automation.bot && thread === undefined)) return <div className={cn("flex min-w-0 items-center gap-md px-md py-sm", shown.gone && "opacity-(--opacity-dimmed)")} {...data}>{body}</div>;
   // The run's view opens a finished run's conversation again as it arrives (B17).
-  const open = () => (thread !== undefined ? actions.openDeskThread(thread, automation.bot?.id) : actions.openAutomation(automation.id, record.number));
+  const open = () => (thread !== undefined ? actions.openDeskThread(thread, shown.bot) : actions.openAutomation(automation.id, record.number));
   const label = thread !== undefined ? t("automationScreen.run.openThread", { thread }) : t("automationScreen.run.open", { when: whenWords ?? "" });
   return (
     <div className="relative flex min-w-0" {...data}>

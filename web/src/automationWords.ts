@@ -183,6 +183,8 @@ export type RecordText = {
   text: string;
   /** A bot automation's run: the thread its mark opens, absent once the thread is gone, when the mark is dimmed and opens nothing (B13). */
   thread?: number;
+  /** The bot whose room holds that thread. */
+  bot?: string;
   gone?: boolean;
 };
 
@@ -303,15 +305,15 @@ export function threadRunText(thread: NonNullable<AutomationRun["thread"]>, t: T
     case null:
       return { tone: "skipped", text: t("automation.record.threadGone", number), gone: true };
     case "asking":
-      return { tone: "asking", text: t("automation.record.threadAsking", number), thread: thread.number };
+      return { tone: "asking", text: t("automation.record.threadAsking", number), thread: thread.number, bot: thread.bot };
     case "done":
-      return { tone: "ok", text: t("automation.record.threadDone", number), thread: thread.number };
+      return { tone: "ok", text: t("automation.record.threadDone", number), thread: thread.number, bot: thread.bot };
     case "stopped":
-      return { tone: "failed", text: t("automation.record.threadStopped", number), thread: thread.number };
+      return { tone: "failed", text: t("automation.record.threadStopped", number), thread: thread.number, bot: thread.bot };
     case "thinking":
     case "waiting":
     case "working":
-      return { tone: "running", text: t("automation.record.threadWorking", number), thread: thread.number };
+      return { tone: "running", text: t("automation.record.threadWorking", number), thread: thread.number, bot: thread.bot };
   }
 }
 

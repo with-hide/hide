@@ -303,7 +303,7 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
 }
 
 /**
- * The top of an open thread (Doop page `가독성 (Slack처럼) 12-03`): `스레드` and the bot's name, then the one place the
+ * The top of an open thread (Doop page `가독성 (Slack처럼) 12-03`): `스레드` and the bot's name (an automation's thread its title), then the one place the
  * thread's agent and model are named, `· [logo] Claude Code · Opus 5.5`, and its `✕`; the tab strip under it. The first
  * post stands whole at the head of the replies (`DeskChat`).
  */
@@ -323,7 +323,10 @@ export function DeskThreadTop({ row, bot, agent, model, tabs, onClose }: {
     <div className="flex shrink-0 flex-col bg-sidebar" data-desk-thread-top={row.number}>
       <div className="flex h-xxxl min-w-0 items-center gap-xs px-lg" data-desk-thread-head="true">
         <span className="shrink-0 text-body font-semibold text-foreground">{t("desk.panel.title")}</span>
-        <span className="min-w-0 shrink truncate text-body text-muted-foreground" data-desk-thread-bot="true">{bot}</span>
+        {/* An automation's thread is named by its title, `아침 이슈 정리 · 12-04` (PRD bot-automation B9); any other by its bot. */}
+        {row.opener?.kind === "automation"
+          ? <span className="min-w-0 shrink truncate text-body text-muted-foreground" data-desk-thread-title="true">{row.title}</span>
+          : <span className="min-w-0 shrink truncate text-body text-muted-foreground" data-desk-thread-bot="true">{bot}</span>}
         {agent ? (
           <span className="flex min-w-0 shrink items-center gap-xxs text-caption text-muted-foreground" data-desk-thread-agent={agent.id}>
             <span aria-hidden="true">·</span>
