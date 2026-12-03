@@ -53,7 +53,8 @@ pub struct Agent {
 /// CLI contract spells it, or the answering machine's settings a person may
 /// copy onto the asking one (mission-121), or its store of skills and MCP
 /// servers to install there, neither of which an agent asks and neither of
-/// which takes a command.
+/// which takes a command, or its usage days for the machine that opens it
+/// to count beside its own, whose command names the first day it wants.
 ///
 /// `settings` is sent only to a machine whose hello named
 /// [`crate::hello::SETTINGS_COPY`]: a build before it cannot read the kind.
@@ -62,6 +63,9 @@ pub struct Agent {
 /// [`CoreMessage::CallAnswer`] but a [`crate::StreamKind::Store`] stream the
 /// answering machine opens, which begins with a [`StoreHead`]; a refusal is
 /// still a `CallAnswer`.
+///
+/// `usage` is sent only to a machine whose hello named
+/// [`crate::hello::USAGE_DAYS`]: a build before it cannot read the kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
@@ -69,6 +73,7 @@ pub enum Ask {
     Pane,
     Settings,
     Store,
+    Usage,
 }
 
 /// The first message of a [`crate::StreamKind::Store`] stream: the
@@ -712,6 +717,17 @@ mod tests {
         .unwrap();
         assert!(serde_json::from_slice::<Earlier>(&settings).is_err());
         assert!(crate::hello::CAPABILITIES.contains(&crate::hello::SETTINGS_COPY));
+        // So is the usage ask, which goes only to a machine whose hello
+        // named `usage_days` (`hello::USAGE_DAYS`).
+        let usage = serde_json::to_vec(&CoreMessage::Call {
+            call: 10,
+            from: None,
+            ask: Ask::Usage,
+            command: serde_json::json!({"since": "2026-12-01"}),
+        })
+        .unwrap();
+        assert!(serde_json::from_slice::<Earlier>(&usage).is_err());
+        assert!(crate::hello::CAPABILITIES.contains(&crate::hello::USAGE_DAYS));
     }
 
     #[test]
