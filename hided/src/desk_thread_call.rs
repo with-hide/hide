@@ -441,12 +441,16 @@ mod tests {
         );
         assert_eq!(
             send,
-            ["again", "kept", "mentions", "stages", "text", "thread"]
+            [
+                "again", "ask", "bot", "intent", "kept", "mentions", "stages", "text", "thread",
+                "way"
+            ]
         );
         let core = Recorded::default();
         answer(
             &event(
-                json!({"send": {"thread": 2, "text": "x", "mentions": [], "stages": [], "kept": [], "again": 0}}),
+                json!({"send": {"thread": 2, "bot": null, "text": "x", "mentions": [], "stages": [],
+                    "kept": [], "again": 0, "ask": 1, "way": "direct", "intent": "k"}}),
             ),
             &core,
         );

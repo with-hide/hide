@@ -51,19 +51,13 @@ fn shared(runtime: Runtime) -> Arc<Mutex<Runtime>> {
     runtime
 }
 
-/// The Memory projects this machine has on, by id.
-fn memory_on(root: &Path) -> Vec<String> {
-    let database = hide_memory::database_path(&state(root));
-    if !database.exists() {
-        return Vec::new();
-    }
-    hide_memory::MemoryStore::open(&database)
-        .unwrap()
-        .enabled_projects(crate::node::TEST_NODE)
-        .unwrap()
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect()
+/// The Memory projects this machine has on, by id, read as a reader does
+/// beside the worker; none while the store is not there or not ready.
+fn memory_on(root: &Path) -> Option<Vec<String>> {
+    let store =
+        hide_memory::MemoryStore::open_read_only(&hide_memory::database_path(&state(root))).ok()?;
+    let on = store.enabled_projects(crate::node::TEST_NODE).ok()?;
+    Some(on.into_iter().map(|(id, _)| id).collect())
 }
 
 /// B4, D-36: a bot is made with the settings its window set and its face
@@ -415,7 +409,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
             &hide_platform::fs::identity::canonical(&folder).unwrap()
         )
     );
-    assert_eq!(memory_on(root.path()), std::slice::from_ref(&memory.id));
+    assert_eq!(memory_on(root.path()), Some(vec![memory.id.clone()]));
     let mut guard = runtime.lock().unwrap();
     for adapter in AdapterId::all() {
         call(
@@ -441,9 +435,12 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     post(&mut guard, Some("b1"), "no memory").unwrap();
     assert!(sent(&received).bot.memory.is_none());
     drop(guard);
-    wait_for("its Memory to be off", || memory_on(root.path()).is_empty());
+    wait_for("its Memory to be off", || {
+        memory_on(root.path()).is_some_and(|on| on.is_empty())
+    });
     let store =
-        hide_memory::MemoryStore::open(&hide_memory::database_path(&state(root.path()))).unwrap();
+        hide_memory::MemoryStore::open_read_only(&hide_memory::database_path(&state(root.path())))
+            .unwrap();
     assert!(
         store.project_state(&memory.id).is_ok(),
         "what it kept stays"
@@ -564,7 +561,9 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         post(&mut guard, Some("b1"), "its").unwrap();
         post(&mut guard, None, "Hide's").unwrap();
     }
-    wait_for("its Memory to be on", || memory_on(root.path()).len() == 1);
+    wait_for("its Memory to be on", || {
+        memory_on(root.path()).is_some_and(|on| on.len() == 1)
+    });
     std::fs::write(folder.join("note.md"), "kept").unwrap();
     let guard = Arc::try_unwrap(runtime).ok().unwrap();
     drop(guard);
@@ -581,7 +580,8 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         .wait(std::time::Duration::from_secs(30))
         .unwrap();
     drop(runtime);
-    assert!(folder.exists() && picture.exists() && memory_on(root.path()).len() == 1);
+    assert!(folder.exists() && picture.exists());
+    assert_eq!(memory_on(root.path()).map(|on| on.len()), Some(1));
 
     // The next start finishes it.
     let (runtime, _received) = started(root.path());
@@ -591,7 +591,7 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
     });
     assert!(!folder.exists(), "its folder");
     assert!(!picture.exists(), "its picture");
-    assert!(memory_on(root.path()).is_empty(), "its Memory");
+    assert_eq!(memory_on(root.path()), Some(Vec::new()), "its Memory");
     assert!(!threads_dir.join("1.json").exists(), "its thread's file");
     let numbers: Vec<Value> = rows(&runtime.lock().unwrap())
         .iter()

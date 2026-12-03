@@ -34,6 +34,13 @@ const DISK_WAIT: Duration = Duration::from_secs(10);
 /// The longest the folder's project is asked for when Memory is turned on.
 const PROJECT_WAIT: Duration = Duration::from_secs(5);
 
+/// Bot memory `memory` switched by `action` on Memory's store, which waits
+/// out another writer's moment itself; a failure stands on the bot until its
+/// next change or the next start asks again.
+fn switch_memory(places: &Places, memory: &BotMemory, action: MemoryAction) -> Result<(), String> {
+    super::super::project_memory::switch_bot_memory(&places.node, &places.database, memory, action)
+}
+
 /// What a bot's turn does, read from the runtime as the turn starts.
 pub(super) enum Step {
     /// Nothing to do: the bot is gone, or its store cannot be read.
@@ -248,12 +255,7 @@ fn switch(places: &Places, on: bool, folder: PathBuf, memory: Option<BotMemory>)
     if !on {
         return match memory {
             None => Switched::Off,
-            Some(memory) => match super::super::project_memory::switch_bot_memory(
-                &places.node,
-                &places.database,
-                &memory,
-                MemoryAction::Disable,
-            ) {
+            Some(memory) => match switch_memory(places, &memory, MemoryAction::Disable) {
                 Ok(()) => Switched::Off,
                 Err(error) => Switched::Failed(error),
             },
@@ -266,12 +268,7 @@ fn switch(places: &Places, on: bool, folder: PathBuf, memory: Option<BotMemory>)
             Err(code) => return code,
         },
     };
-    match super::super::project_memory::switch_bot_memory(
-        &places.node,
-        &places.database,
-        &memory,
-        MemoryAction::Enable,
-    ) {
+    match switch_memory(places, &memory, MemoryAction::Enable) {
         Ok(()) => Switched::On(memory),
         Err(error) => Switched::Failed(error),
     }
@@ -327,12 +324,7 @@ fn delete(places: &Places, bot: &str) -> Result<(), String> {
     // 3. Its Memory by the project it was turned on as, its folder and its
     // picture.
     if let Some(memory) = &gone.memory {
-        super::super::project_memory::switch_bot_memory(
-            &places.node,
-            &places.database,
-            memory,
-            MemoryAction::Delete,
-        )?;
+        switch_memory(places, memory, MemoryAction::Delete)?;
     }
     crate::desk::bots::remove_folder(&places.desk, bot)?;
     if let Some(photo) = &gone.photo {
