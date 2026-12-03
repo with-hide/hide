@@ -34,6 +34,17 @@ async function openAddDeviceForm(page: Page): Promise<void> {
   await expect(page.locator('[data-add-device-dialog="ssh"] [data-ssh-hosts-state]')).toBeVisible();
 }
 
+/** Adds the chosen Host, which never answers its look, over SSH; it takes the Host's name and is renamed from its row's ⋯ (Doop ⑥). */
+async function addAndRename(page: Page, name: string): Promise<void> {
+  await page.locator('[data-add-device="true"]').click();
+  await expect(page.locator("[data-add-device-dialog]")).toHaveCount(0, { timeout: 20_000 });
+  await page.locator(`[data-device-menu="${ALIAS}"]`).click();
+  await page.locator(`[data-device-rename="${ALIAS}"]`).click();
+  await page.locator(`[data-device-rename-input="${ALIAS}"]`).fill(name);
+  await page.locator(`[data-device-rename-go="${ALIAS}"]`).click();
+  await expect(page.locator(`[data-device-row="${ALIAS}"] [data-device-name]`)).toHaveText(name);
+}
+
 /** Leaves Settings: the Add device dialog is in front, and either still is or closes itself once the device is listed. */
 async function leaveSettings(page: Page, dialog: "is open" | "closes itself"): Promise<void> {
   if (dialog === "is open") await page.keyboard.press("Escape");
@@ -106,14 +117,7 @@ test("the rail follows the registered devices; a device that cannot be reached i
     // Registering a device, even an unreachable one, adds its tile; the center stays where it was.
     const centerBefore = await page.locator("[data-main-screen]").count();
     await page.locator(`[data-ssh-host="${ALIAS}"]`).click();
-    // A Host that never answers its look is added over SSH; it takes the Host's name, renamed from its row's ⋯ (Doop ⑥).
-    await page.locator('[data-add-device="true"]').click();
-    await expect(page.locator("[data-add-device-dialog]")).toHaveCount(0, { timeout: 20_000 });
-    await page.locator(`[data-device-menu="${ALIAS}"]`).click();
-    await page.locator(`[data-device-rename="${ALIAS}"]`).click();
-    await page.locator(`[data-device-rename-input="${ALIAS}"]`).fill("연구실 빌드 서버 자동화 장비");
-    await page.locator(`[data-device-rename-go="${ALIAS}"]`).click();
-    await expect(page.locator(`[data-device-row="${ALIAS}"] [data-device-name]`)).toHaveText("연구실 빌드 서버 자동화 장비");
+    await addAndRename(page, "연구실 빌드 서버 자동화 장비");
     await leaveSettings(page, "closes itself");
     await expect(rail.locator("[data-rail-tile]")).toHaveCount(2, { timeout: 20_000 });
     await expect(page.locator("[data-sidebar-mode]")).toHaveCount(0);
