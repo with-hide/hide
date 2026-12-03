@@ -379,7 +379,7 @@ pub fn record_sent(channel: &str, ring: &Ring) {
 fn sent_record(channel: &str, ring: &Ring) -> serde_json::Value {
     json!({
         "component": "notices", "kind": "notice.sent", "channel": channel,
-        "line": ring.notice.kind.as_str(), "key": opaque(&ring.notice.key),
+        "line": ring.notice.kind.as_str(), "line_id": opaque(&ring.notice.key),
         "age_ms": ring.age.map(|age| age.as_millis() as u64),
         "batch": ring.rows.len(),
     })
@@ -393,7 +393,7 @@ pub fn record_withdrawn(withdrawn: &Withdrawn) {
 fn withdrawn_record(withdrawn: &Withdrawn) -> serde_json::Value {
     json!({
         "component": "notices", "kind": "notice.withdrawn",
-        "line": withdrawn.kind.as_str(), "key": opaque(&withdrawn.key),
+        "line": withdrawn.kind.as_str(), "line_id": opaque(&withdrawn.key),
         "computer": withdrawn.went.computer, "phone": withdrawn.went.phone,
     })
 }

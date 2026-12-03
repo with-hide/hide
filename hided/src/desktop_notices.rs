@@ -456,7 +456,7 @@ impl DesktopNotices {
         let record = |place: &str, peer: Option<&str>| {
             hide_core::diagnostic!(json!({
                 "component": "desktop_notices", "kind": "desktop_notice.not_here",
-                "key": crate::notifier::opaque(&notice.key), "place": place, "peer": peer,
+                "line_id": crate::notifier::opaque(&notice.key), "place": place, "peer": peer,
             }));
         };
         loop {
@@ -486,7 +486,7 @@ impl DesktopNotices {
             if handed.waiting.len() + handed.shown.len() >= MAX_HANDED {
                 hide_core::diagnostic!(json!({
                     "component": "desktop_notices", "kind": "desktop_notice.handed_capped",
-                    "key": crate::notifier::opaque(&notice.key), "cap": MAX_HANDED,
+                    "line_id": crate::notifier::opaque(&notice.key), "cap": MAX_HANDED,
                 }));
                 return Placed::Fell;
             }
@@ -577,7 +577,7 @@ impl DesktopNotices {
                 };
                 hide_core::diagnostic!(json!({
                     "component": "desktop_notices", "kind": "desktop_notice.not_taken",
-                    "key": crate::notifier::opaque(&waiting.notice.key), "peer": waiting.key,
+                    "line_id": crate::notifier::opaque(&waiting.notice.key), "peer": waiting.key,
                 }));
                 use_state.unseat(&waiting.key);
                 if !stands(&waiting.notice.key) {

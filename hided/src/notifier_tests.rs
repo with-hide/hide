@@ -235,6 +235,15 @@ fn every_kind_of_line_rings_once_and_is_withdrawn_when_it_leaves() {
         for text in [&ring.notice.title, &ring.notice.key.pane_id] {
             assert!(!sent.to_string().contains(text.as_str()), "{name}: {sent}");
         }
+        // The log keeps every field: none is a name the sink masks, so the
+        // opaque id still ties a send to its withdrawal.
+        for field in sent.as_object().unwrap().keys() {
+            assert!(
+                !hide_memory::is_secret_field(field),
+                "{name}: {field} is masked"
+            );
+        }
+        assert_eq!(sent["line_id"], json!(opaque(&ring.notice.key)));
         notices.went(
             &ring.notice.key,
             Went {

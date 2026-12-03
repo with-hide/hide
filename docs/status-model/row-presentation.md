@@ -29,7 +29,7 @@ The notifier keeps five rules for every kind of line:
 3. When a line leaves the list, the notice that stood for it is withdrawn wherever it went: this machine's windows, the computer that was handed it, the phones as a `clear` tag on their next push.
    An agent line whose root left the projection (a device that dropped) keeps its notice for the ten-minute grace (`notifier::VANISHED_TTL`) and is the same line when it comes back.
 4. A line never rings again for an ask already rung, across a restart too: the rung asks are kept in `notices-rung.json` in the state folder (`hide_kit::layout::notices_rung`), written off every lock, the oldest dropped first past 4,096 (`notifier::RUNG_CAP`).
-5. Every send and every withdrawal is one structured diagnostic, `notice.sent` (channel, line kind, an opaque key, the line's age and the batch's size) or `notice.withdrawn`, with no text of the line.
+5. Every send and every withdrawal is one structured diagnostic, `notice.sent` (channel, line kind, an opaque `line_id`, the line's age and the batch's size) or `notice.withdrawn`, with no text of the line.
 
 The core names every ask a line stands for, by keys that stay the same across a restart (`TurnRow::asks`).
 An agent's are `RowState::ask_keys`: each question the core laid on the row by the id it laid it under (`laid:decision:<mission>#<key>`, a plan review, a question still waiting), a person's turn by its declaration, each raised descendant's ask by that descendant, its verb and since when, and a row's own demand by the moment the agent last changed state (`changed_at_unix_ms`, which the label store keeps across a restart).
