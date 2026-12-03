@@ -34,7 +34,7 @@ it("breathes only while a worker moves the node, in the agents' working grey, an
   expect([await breathes("working"), await breathes("waiting"), await breathes("stopped")]).toEqual([1, 0, 0]);
   const colour = async (props: Parameters<typeof draw>[0]) => (await draw(props)).querySelector("circle")!.getAttribute("class")!.split(" ").filter((name) => name.startsWith("fill-") || name.startsWith("opacity-"));
   expect(await colour({ look: "working" })).toEqual(["fill-status-working"]);
-  expect(await colour({ look: "working", pace: "waiting" })).toEqual(["fill-status-working"]);
+  expect(await colour({ look: "working", pace: "waiting" })).toEqual(["fill-status-working", "opacity-(--opacity-working-pulse)"]);
   // A grey dot is the working one now, so a node whose worker stopped or is gone rests as an agent at rest does.
   expect(await colour({ look: "working", pace: "stopped" })).toEqual(["fill-muted-foreground", "opacity-(--opacity-quiet-mark)"]);
 });

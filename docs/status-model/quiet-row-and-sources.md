@@ -6,7 +6,7 @@
 ## A quiet row that waits
 
 A row with no demand of its own, not blocked and stopped (idle or done) waits when something in progress will wake it: work that is still running, or an answer someone is still making for it.
-It has not finished, so it sits in Working, draws the in-progress dot standing still, has `status_code: waiting`, and is not emphasized.
+It has not finished, so it sits in Working, draws the in-progress dot held still at its faintest, has `status_code: waiting`, and is not emphasized.
 A watch on such a row tells its observer nothing while it waits, until its rest has lasted an hour, then once, `Still waiting for N minutes` ([delivery, Watch activity and completion](../delivery/notices-persistence-watch.md#watch-activity-and-completion)).
 In every list, the project tree included, its line leads with what it waits for and how many, `자식 2개 기다림`, `서브에이전트 3개 기다림`, `백그라운드 1개 기다림`, `답장 1개 기다림` (`agents.waitCount.*`, the count the row carries as `wait_count`) or `CI 기다림` (`agents.wait.*`), a root waiting on its children while its own subagents run too saying both, `자식 1개 · 서브에이전트 2개 기다림`, and goes on with the label's sentence or, with none, the cause's detail; a row with no proven cause leads with `대기 · ` (Waiting), so a still grey dot whose line is missing or does not start with one of these is an agent at work (status-marks D-18, B29; needs-you-cleanup D-05, D-14).
 Why it waits is one additive wire value, `wait`, beside `group: working`; absent means the row waits for nothing.

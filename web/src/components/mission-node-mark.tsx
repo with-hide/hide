@@ -1,6 +1,6 @@
 import type { NodeLook, NodePace } from "../missions";
 import { cn } from "../lib/utils";
-import { MARK_RESTING, MARK_WORKING, MarkCircle } from "./mark-shapes";
+import { MARK_RESTING, MARK_WAITING, MARK_WORKING, MarkCircle } from "./mark-shapes";
 import { Hint } from "./ui/tooltip";
 
 // A mission card's state as a mark of the same family as an agent's status
@@ -9,7 +9,7 @@ import { Hint } from "./ui/tooltip";
 // dot is a node someone moves or moved: in progress in the working grey,
 // breathing while the node is worked (`NodePace`); done in the done colour, a
 // failed verdict in the failed colour (PRD node-presets D-08), and the same
-// grey dot standing still while its worker rests on someone or sleeps, as an
+// grey dot held still at its faintest while its worker rests on someone or sleeps, as an
 // agent waiting on proven work is drawn (its label names the sleep, B1;
 // operator decision 2026-12-03). A ring is a node no one works now: one no one
 // moves because its worker stopped or is gone in the faint resting ring, since
@@ -42,7 +42,7 @@ const FAILED: Drawn = { filled: true, className: "fill-mission-failed stroke-mis
 
 const PACES: Record<NodePace, Drawn> = {
   working: { filled: true, className: MARK_WORKING },
-  waiting: { filled: true, className: MARK_WORKING },
+  waiting: { filled: true, className: MARK_WAITING },
   stopped: { filled: false, className: MARK_RESTING },
 };
 
