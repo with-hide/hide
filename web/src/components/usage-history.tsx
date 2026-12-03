@@ -6,6 +6,7 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { compactTokens, sumUsageDays, usageDate, usagePeriodDays } from "../usageHistory";
 import { UsageCost, UsageStatus, UsageSummary } from "./usage-amount";
+import { countedMachines, UsageDeviceSplit, UsageDevicesAsOf } from "./usage-devices";
 import { BoundedTokens } from "./usage-hide-ai";
 import { UsageHistoryTable } from "./usage-history-table";
 import { Button } from "./ui/button";
@@ -47,6 +48,7 @@ function CompactHistory({ node, outline, children, onHistory }: { node: NodeUsag
   const days = useMemo(() => range ? usagePeriodDays(range, period) : [], [range, period]);
   const total = useMemo(() => sumUsageDays(days), [days]);
   const totalLowerBound = days.some((day) => (day.hide_ai?.unknown_calls ?? 0) > 0);
+  const machines = useMemo(() => countedMachines(node.node, node.history?.devices, days), [node.node, node.history?.devices, days]);
   const [pinned, setPinned] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   if (!range) return children;
@@ -55,8 +57,10 @@ function CompactHistory({ node, outline, children, onHistory }: { node: NodeUsag
   const fmt = (n: number) => compactTokens(n, language);
   return <section className="usage-history flex min-w-0 flex-col gap-md" data-usage-history="popover" data-surface="popover">
     <div data-usage-detail="true" className="flex flex-col gap-sm">
-      <div className="flex items-center justify-between gap-xs text-caption text-muted-foreground"><span data-usage-date="true">{day.today ? t("usage.history.today") : usageDate(day.date, language, { month: "short", day: "numeric", weekday: "short" })}</span>{!selected.today ? <Button variant="ghost" size="sm" onClick={() => { setPinned(null); setPreview(null); }}>{t("usage.history.today")}</Button> : null}</div>
+      <div className="flex items-center justify-between gap-xs text-caption text-muted-foreground"><span data-usage-date="true">{day.today ? t("usage.history.today") : usageDate(day.date, language, { month: "short", day: "numeric", weekday: "short" })}{machines.length > 1 ? ` · ${t("usage.devices.all")}` : null}</span>{!selected.today ? <Button variant="ghost" size="sm" onClick={() => { setPinned(null); setPreview(null); }}>{t("usage.history.today")}</Button> : null}</div>
       <UsageSummary amount={day.amount} pending={day.pending} tokensLowerBound={(day.hide_ai?.unknown_calls ?? 0) > 0} announce />
+      <UsageDeviceSplit machines={machines} amounts={day.devices} />
+      <UsageDevicesAsOf states={node.history?.devices} />
       <details className="text-micro text-muted-foreground" data-usage-breakdown="true"><summary className="cursor-pointer">{t("usage.history.details")}</summary><div className="usage-token-detail"><span>{t("usage.history.input", { value: fmt(day.amount.tokens.input) })}</span><span>{t("usage.history.output", { value: fmt(day.amount.tokens.output) })}</span><span>{t("usage.history.cacheWrite", { value: fmt(day.amount.tokens.cache_write) })}</span><span>{t("usage.history.cacheRead", { value: fmt(day.amount.tokens.cache_read) })}</span></div></details>
     </div>
     <div className="usage-grass-section">

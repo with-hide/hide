@@ -1,7 +1,7 @@
 // Invented projection for visual states, not an accounting oracle. Reader,
 // retention and arithmetic acceptance run against the real Rust worker.
 import { sumUsageDays } from "../usageHistory";
-import type { NodeUsage, UsageAmount, UsageContribution, UsageDay, UsageHideAiDay, UsageRange, UsageShare } from "../generated/hided-ws";
+import type { NodeUsage, UsageAmount, UsageContribution, UsageDay, UsageDeviceState, UsageHideAiDay, UsageRange, UsageShare } from "../generated/hided-ws";
 
 const NAMES = ["claude", "codex", "antigravity", "pi", "omp", "grok"];
 const SHARES = [6000, 2000, 1000, 500, 300, 200];
@@ -47,7 +47,8 @@ export function ledgerScene(node: NodeUsage, state: string): NodeUsage {
       const hide_ai = selection === null && state !== "hide-none" && date_after(day.date, hideSince) ? hideAiDay(sessions, index, state) : null;
       // As the core projects it: a day's amount is the agents' sessions plus Hide AI, and a day with unknown calls is a lower bound.
       const value = hide_ai ? sumUsageDays([{ amount: sessions }, { amount: hide_ai.amount }] as UsageDay[]) : sessions;
-      return { ...day, week: Math.floor(index / 7), amount: value, agents, top_agents: agents.slice(0, 3), other_agents: Math.max(0, agents.length - 3), hide_ai };
+      const devices = selection === null && state === "devices" && value.calls ? DEVICE_SHARES.map(([device, share]) => ({ device, amount: amount(Math.round(value.new_tokens * share), state) })) : undefined;
+      return { ...day, week: Math.floor(index / 7), amount: value, agents, top_agents: agents.slice(0, 3), other_agents: Math.max(0, agents.length - 3), hide_ai, ...(devices ? { devices } : {}) };
     });
     const peak = selected.reduce((a, b) => a.amount.new_tokens > b.amount.new_tokens ? a : b);
     return { calendar_start: selected[0]!.date, calendar_end: selected.at(-1)!.date, days: selected.filter((day) => day.amount.calls > 0), amount: sumUsageDays(selected), since: selected.find((d) => d.amount.calls)?.date ?? null, active_days: selected.filter((d) => d.amount.calls).length, observed_days: selected.length, peak: { date: peak.date, new_tokens: peak.amount.new_tokens }, current_streak: 3, longest_streak: 5, reading, limited: state === "limited", files_done: 412, files_total: 1280, hide_ai_since: selection === null && state !== "hide-none" ? hideSince : null };
@@ -55,7 +56,7 @@ export function ledgerScene(node: NodeUsage, state: string): NodeUsage {
   const shares: UsageShare[] = NAMES.map((agent, i) => ({ contribution: { agent, new_tokens: range(i, "year").amount.new_tokens, share_basis_points: SHARES[i]! }, since: values.find((d) => d.amount.calls)?.date ?? null, lifetime: range(i, "year").amount, providers: agent === "pi" ? ["openai-codex"] : agent === "omp" ? ["anthropic"] : [] }));
   return {
     ...node,
-    history: { popover: { range: range(null, "popover"), shares }, year: { range: range(null, "year"), shares } },
+    history: { popover: { range: range(null, "popover"), shares }, year: { range: range(null, "year"), shares }, ...(state === "devices" ? { devices: deviceStates(Date.now()) } : {}) },
     agents: node.agents.map((row) => {
       const index = NAMES.indexOf(row.agent);
       return index < 0 ? row : { ...row, consumption: { state: "reading", freshness: "fresh", observed_at_ms: 1, value: { popover: range(index, "popover"), year: range(index, "year"), retained: { since: shares[index]!.since, amount: shares[index]!.lifetime, providers: shares[index]!.providers } } } };
@@ -64,3 +65,9 @@ export function ledgerScene(node: NodeUsage, state: string): NodeUsage {
 }
 
 const date_after = (date: string, since: string) => date >= since;
+
+/** The `devices` state's machines: this one, a paired Mac that answers, and an SSH device away for three and a half hours, sharing every day 6:3:1. */
+const DEVICE_SHARES = [["local", 0.6], ["mini", 0.3], ["windows-pc", 0.1]] as const;
+function deviceStates(now: number): UsageDeviceState[] {
+  return [{ device: "mini", as_of_ms: now - 60_000 }, { device: "windows-pc", as_of_ms: now - 3.5 * 3_600_000, away: true }];
+}

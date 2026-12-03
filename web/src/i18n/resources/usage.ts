@@ -86,7 +86,10 @@ export const usageEnglish = {
   "usage.reason.notBuilt": "Hide doesn’t read {{agent}}’s weekly limit yet.",
   "usage.reason.account": "No limit of its own; it counts toward the account it signs in with.",
   "usage.signedOut": "Signed out · run {{command}} to sign in",
-  "usage.notInstalled": "{{command}} is not installed"
+  "usage.notInstalled": "{{command}} is not installed",
+  "usage.devices.all": "All devices",
+  "usage.devices.split": "By device",
+  "usage.devices.asOf": "{{device}} · as of {{ago}}"
 } as const;
 
 const ko: Catalog<typeof usageEnglish> = {
@@ -174,7 +177,10 @@ const ko: Catalog<typeof usageEnglish> = {
   "usage.reason.notBuilt": "아직 {{agent}}의 주간 한도는 읽지 못해요.",
   "usage.reason.account": "자체 한도가 없어요. 로그인한 계정의 사용량에 합산돼요.",
   "usage.signedOut": "로그아웃됨 · 로그인하려면 {{command}} 명령을 실행하세요",
-  "usage.notInstalled": "{{command}} 명령이 설치돼 있지 않아요"
+  "usage.notInstalled": "{{command}} 명령이 설치돼 있지 않아요",
+  "usage.devices.all": "모든 기기",
+  "usage.devices.split": "기기별",
+  "usage.devices.asOf": "{{device}} · {{ago}} 기준"
 };
 
 const ja: Catalog<typeof usageEnglish> = {
@@ -262,7 +268,10 @@ const ja: Catalog<typeof usageEnglish> = {
   "usage.reason.notBuilt": "Hideはまだ{{agent}}の週間上限を読み取れません。",
   "usage.reason.account": "独自の上限はなく、ログインしたアカウントの使用量に加算されます。",
   "usage.signedOut": "ログアウト中 · {{command}}を実行してログインしてください",
-  "usage.notInstalled": "{{command}}がインストールされていません"
+  "usage.notInstalled": "{{command}}がインストールされていません",
+  "usage.devices.all": "すべてのデバイス",
+  "usage.devices.split": "デバイス別",
+  "usage.devices.asOf": "{{device}} · {{ago}}時点"
 };
 
 const zhCN: Catalog<typeof usageEnglish> = {
@@ -350,7 +359,10 @@ const zhCN: Catalog<typeof usageEnglish> = {
   "usage.reason.notBuilt": "Hide尚未读取{{agent}}的每周限额。",
   "usage.reason.account": "没有独立限额，用量计入登录的账户。",
   "usage.signedOut": "已退出登录 · 运行{{command}}登录",
-  "usage.notInstalled": "未安装{{command}}"
+  "usage.notInstalled": "未安装{{command}}",
+  "usage.devices.all": "所有设备",
+  "usage.devices.split": "按设备",
+  "usage.devices.asOf": "{{device}} · 截至{{ago}}"
 };
 
 export const usageCatalogs = { en: usageEnglish, ko, ja, "zh-CN": zhCN } satisfies Catalogs<typeof usageEnglish>;
