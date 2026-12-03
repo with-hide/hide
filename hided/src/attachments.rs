@@ -41,9 +41,6 @@ const MAX_STAGED_BYTES: u64 = 256 * 1024 * 1024;
 /// either is refused (`desk_full`). A message sent again whose file went is
 /// told so under it (`hide-core/src/runtime/desk/worker.rs`).
 const DESK_KEEP: usize = 64;
-/// The keyed Desk commits remembered (`Attachments::commit_keyed`); the
-/// oldest is let go past it, by then answered by the core's own record.
-const DESK_KEYED_MAX: usize = 64;
 const DESK_KEEP_BYTES: u64 = 256 * 1024 * 1024;
 /// The folder of a session input's and a phone reply's files keeps this many
 /// and no more bytes than this, the staging folder's own bounds: past
@@ -122,7 +119,7 @@ fn sent_name(name: &str) -> bool {
 }
 
 /// One staged file a commit hands on with its name (`commit_named`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CommittedFile {
     pub name: String,
     pub bytes: u64,
@@ -262,11 +259,6 @@ pub struct Attachments {
     /// core may not have queued yet; locked for a whole commit to Desk's
     /// folder, so two windows' commits take it one at a time.
     desk_recent: Mutex<Vec<(PathBuf, Instant)>>,
-    /// What a keyed Desk call's commit gave, by its key, newest last, at
-    /// most [`DESK_KEYED_MAX`]: the same call sent again, or at the same
-    /// time, gets the same files and never asks for its stages twice (PRD
-    /// Hide Bot 2 B52). Locked for a whole keyed commit.
-    desk_keyed: Mutex<VecDeque<(String, Vec<CommittedFile>)>>,
     /// The same for the folder of waiting input's files.
     input_recent: Mutex<Vec<(PathBuf, Instant)>>,
 }
@@ -320,7 +312,6 @@ impl Attachments {
             state_dir: state_dir.to_owned(),
             state: Mutex::new(State::default()),
             desk_recent: Mutex::new(Vec::new()),
-            desk_keyed: Mutex::new(VecDeque::new()),
             input_recent: Mutex::new(Vec::new()),
         }
     }
@@ -556,32 +547,6 @@ impl Attachments {
     /// `COMMIT_GRACE`, and when those alone leave no room for this message
     /// it is refused `desk_full` and its staged files let go. Blocks on the
     /// disk.
-    /// [`Self::commit_named`] for a call with its window's key `key`: the
-    /// first commit of the key gives its files, and the same call sent
-    /// again, or at the same time, gets those files again without asking
-    /// for its stages a second time, so a call the core did not finish, or
-    /// whose answer was lost, still converges on one result.
-    pub fn commit_keyed(
-        &self,
-        key: &str,
-        stages: &[String],
-        in_use: &[String],
-    ) -> Result<Vec<CommittedFile>, &'static str> {
-        let mut keyed = self
-            .desk_keyed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((_, files)) = keyed.iter().find(|(held, _)| held == key) {
-            return Ok(files.clone());
-        }
-        let files = self.commit_named(stages, in_use)?;
-        keyed.push_back((key.to_owned(), files.clone()));
-        if keyed.len() > DESK_KEYED_MAX {
-            keyed.pop_front();
-        }
-        Ok(files)
-    }
-
     pub fn commit_named(
         &self,
         stages: &[String],
@@ -1098,37 +1063,6 @@ mod tests {
         drop(service);
         let _ = Attachments::new(dir.path());
         assert_eq!(std::fs::read(&files[1].path).unwrap(), [9]);
-    }
-
-    /// PRD Hide Bot 2 B52: a keyed commit gives its files once, and the
-    /// same key, sent again or at the same time, gets the same files without
-    /// asking for its stages a second time; another key is its own.
-    #[test]
-    fn a_keyed_commit_gives_the_same_files_to_its_key_again() {
-        let (_dir, service) = attachments();
-        let stage = "0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e70-0";
-        service.begin(0, stage, "face.png", 3, false).unwrap();
-        assert_eq!(service.write(stage, &[1, 2, 3], true), Ok(true));
-        let service = std::sync::Arc::new(service);
-        let both: Vec<_> = (0..2)
-            .map(|_| {
-                let service = std::sync::Arc::clone(&service);
-                std::thread::spawn(move || service.commit_keyed("bot:k1", &[stage.to_owned()], &[]))
-            })
-            .collect();
-        let answers: Vec<_> = both.into_iter().map(|one| one.join().unwrap()).collect();
-        assert_eq!(answers[0], answers[1]);
-        let files = answers[0].clone().unwrap();
-        assert_eq!(files.len(), 1);
-        assert_eq!(
-            service.commit_keyed("bot:k1", &[stage.to_owned()], &[]),
-            Ok(files),
-            "sent again"
-        );
-        assert_eq!(
-            service.commit_keyed("bot:k2", &[stage.to_owned()], &[]),
-            Err("unknown_stage")
-        );
     }
 
     /// PRD desk-queue D-12, B21: a session input's files held for the

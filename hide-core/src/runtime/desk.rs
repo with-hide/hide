@@ -510,7 +510,6 @@ impl Runtime {
     pub(crate) fn install_desk_store(&mut self, desk: crate::desk::Restored) {
         self.desk.store = Some(desk.store);
         self.desk.stored = desk.stored;
-        let made = desk.bots_restored.made;
         self.desk
             .threads
             .install(desk.threads, desk.threads_restored);
@@ -520,10 +519,7 @@ impl Runtime {
             desk.files,
             desk.bots_restored,
         );
-        if made {
-            bots_changed |= self.desk_bot_own_fixed();
-        }
-        bots_changed |= self.desk_bot_own_matched();
+        bots_changed |= self.desk_bot_copy_matched();
         if bots_changed {
             self.desk_bots_save();
         }
@@ -531,65 +527,38 @@ impl Runtime {
     }
 
     /// The default bot's own agent, model and effort are its record's in
-    /// `bots.json`, one write, and `desk.json`'s default agent is the copy an
-    /// older Hide reads. At each start the two are made one again: a copy
-    /// that names another agent was changed by an older Hide, which knew no
-    /// model or effort, so the record takes that agent with none; a record
-    /// whose copy a stop kept from the disk writes it again. Whether the
-    /// bots changed.
-    fn desk_bot_own_matched(&mut self) -> bool {
+    /// `bots.json`, together, and `desk.json`'s default agent is the copy an
+    /// older Hide reads, written after the record by the bot files worker
+    /// (`desk_bot_copy_begin`). At each start a copy this build wrote, or
+    /// was writing when a stop cut it short, leaves the record as it is,
+    /// and the worker writes the copy again where they differ; a copy that
+    /// names anything else, none included, was changed by an older Hide,
+    /// which knew no model or effort, so the record takes that agent with
+    /// none (B8). Whether the bots changed.
+    fn desk_bot_copy_matched(&mut self) -> bool {
         let named = self.desk.stored.settings.default_agent;
-        let Some(hide) = self.desk.bots.list.get_mut(DEFAULT_BOT) else {
-            return false;
+        let list = &mut self.desk.bots.list;
+        let copy = list.copy.clone().unwrap_or(crate::desk::bots::DefaultCopy {
+            copied: named,
+            copying: None,
+        });
+        let wrote = copy.wrote(named);
+        let settled = crate::desk::bots::DefaultCopy {
+            copied: named,
+            copying: None,
         };
-        match (named, hide.agent) {
-            (Some(named), kept) if kept != Some(named) => {
-                hide.agent = Some(named);
-                hide.model = None;
-                hide.effort = None;
-                true
-            }
-            (None, Some(kept)) => {
-                self.desk.stored.settings.default_agent = Some(kept);
-                self.save_desk();
-                false
-            }
-            _ => false,
+        let mut changed = list.copy.as_ref() != Some(&settled);
+        list.copy = Some(settled);
+        if !wrote && let Some(hide) = list.get_mut(DEFAULT_BOT) {
+            hide.agent = named;
+            hide.model = None;
+            hide.effort = None;
+            changed = true;
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk", "kind": "desk.default_agent_from_older",
+            }));
         }
-    }
-
-    /// The first start of many bots fixes the default bot's own agent,
-    /// model and effort, as one, from what the box last picked, when
-    /// `desk.json` named no default agent or named the one picked: the three
-    /// go into its record in `bots.json` in the one write that makes the
-    /// file, so a stop before it makes the next start fix them again and a
-    /// stop after it keeps them; the agent is also written to `desk.json`
-    /// for an older Hide. From then a post's one-off pick never becomes them
-    /// (B8, D-10); whether the bots changed.
-    fn desk_bot_own_fixed(&mut self) -> bool {
-        let picked = self.desk.stored.selection.clone();
-        let named = self.desk.stored.settings.default_agent;
-        let within = |value: &Option<String>| {
-            value
-                .as_ref()
-                .is_none_or(|value| value.len() <= crate::model::DESK_BOT_VALUE_BYTES)
-        };
-        let Some(agent) = picked.agent else {
-            return false;
-        };
-        if named.is_some_and(|named| named != agent)
-            || !within(&picked.model)
-            || !within(&picked.effort)
-        {
-            return false;
-        }
-        let Some(hide) = self.desk.bots.list.get_mut(DEFAULT_BOT) else {
-            return false;
-        };
-        hide.agent = Some(agent);
-        hide.model = picked.model;
-        hide.effort = picked.effort;
-        true
+        changed
     }
 
     /// Starts Desk's worker with what `hided` provides, and looks at the
@@ -1918,7 +1887,7 @@ impl Runtime {
 
     /// Bot `bot`'s own agent, model and effort, together, which every new
     /// post of its starts from (D-10): its record's, the default bot's
-    /// among them (`desk_bot_own_matched`). A post's pick never becomes
+    /// among them (`desk_bot_copy_matched`). A post's pick never becomes
     /// them: with none fixed, the box keeps what it last picked and the bot
     /// has no agent of its own (B8, B30).
     pub(super) fn desk_bot_own(&self, bot: &str) -> crate::model::DeskSelection {
@@ -1957,12 +1926,14 @@ impl Runtime {
         if let Some(enabled) = payload.enabled {
             settings.enabled = enabled;
         }
-        let named = payload
-            .default_agent
-            .filter(|agent| *agent != settings.default_agent);
-        if let Some(agent) = named {
-            settings.default_agent = agent;
-        }
+        let own = self
+            .desk
+            .bots
+            .list
+            .get(DEFAULT_BOT)
+            .and_then(|hide| hide.agent);
+        let named = payload.default_agent.filter(|agent| *agent != own);
+        let settings = &mut self.desk.stored.settings;
         if let Some(location) = payload.location {
             settings.location = location;
         }
@@ -1982,19 +1953,20 @@ impl Runtime {
         if let Some(permission) = payload.permission {
             settings.permission = permission;
         }
-        if self.desk.stored.selection.agent.is_none() {
-            self.desk.stored.selection.agent = settings.default_agent;
-        }
-        // The default bot's own agent moves with it, and the model and
-        // effort picked for the agent before are no longer its (B8).
+        // The default agent is the default bot's own, and the model and
+        // effort picked for the agent before are no longer its; its copy in
+        // `desk.json` is written once the record is on disk (B8).
         if let Some(agent) = named
             && let Some(hide) = self.desk.bots.list.get_mut(DEFAULT_BOT)
-            && hide.agent != agent
         {
             hide.agent = agent;
             hide.model = None;
             hide.effort = None;
             self.desk_bots_save();
+            self.desk.bots.files.want(DEFAULT_BOT);
+        }
+        if self.desk.stored.selection.agent.is_none() {
+            self.desk.stored.selection.agent = self.desk_bot_own(DEFAULT_BOT).agent;
         }
         let enabled = self.desk.stored.settings.enabled;
         // A raised cap frees places: the queue fills them in order.
@@ -2043,7 +2015,7 @@ impl Runtime {
                 self.order(Order::Off);
             }
         }
-        before != self.desk.stored.settings
+        before != self.desk.stored.settings || named.is_some()
     }
 
     fn known_choices(&self, agent: AdapterId) -> Option<KnownChoices> {
@@ -2950,6 +2922,16 @@ impl Runtime {
         }
     }
 
+    /// [`Self::save_desk`], with the wait for that write; none with no store.
+    pub(super) fn save_desk_written(&self) -> Option<crate::latest_file::Written> {
+        Some(
+            self.desk
+                .store
+                .as_ref()?
+                .save_written(self.desk.stored.clone()),
+        )
+    }
+
     /// The `desk` section, a new `Arc` whenever it is composed.
     fn compose_desk(&mut self) {
         if self.desk.worker.is_none() {
@@ -2958,6 +2940,7 @@ impl Runtime {
         let catalog = self.desk_catalog();
         self.desk.catalog = catalog.clone();
         let bots = self.desk_bots_snapshot();
+        let own_agent = self.desk_bot_own(DEFAULT_BOT).agent;
         let desk = &self.desk;
         // An agent a bot's box or settings names is listed even switched
         // off, so the box says why it cannot go.
@@ -3005,7 +2988,12 @@ impl Runtime {
         self.snapshot.desk = Some(Arc::new(DeskSnapshot {
             selection: self.desk.stored.selection.clone(),
             agents,
-            settings: self.desk.stored.settings,
+            // What Settings shows as the default agent is the default bot's
+            // own, which its copy in `desk.json` follows.
+            settings: crate::model::DeskSettings {
+                default_agent: own_agent,
+                ..self.desk.stored.settings
+            },
             lane: self.desk.stored.lane,
             bots,
         }));
@@ -4860,10 +4848,9 @@ mod tests {
             json!({"default_agent": "codex"}),
         );
         assert_eq!(runtime.desk.stored.selection.agent, Some(AdapterId::CODEX));
-        assert_eq!(
-            runtime.desk.stored.settings.default_agent,
-            Some(AdapterId::CODEX)
-        );
+        // The default agent is the default bot's own; its copy in
+        // `desk.json` is the bot files worker's (B8).
+        assert_eq!(runtime.desk_bot_own("hide").agent, Some(AdapterId::CODEX));
         assert!(
             received
                 .try_iter()
