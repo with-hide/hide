@@ -26,7 +26,7 @@ import { AGENTS, CLAUDE_OPTIONS, storyJobs } from "./deskSceneData";
 export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
   { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
-  { state: "tabs", label: "③ A thread whose sessions overflow the strip fold into +n (B13, B52)" },
+  { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, a Conductor's tab wears the mission mark, and the replies tab gathers their chips (PRD Hide Bot 2 B39, B47, B48)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
@@ -122,7 +122,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
 
   useLayoutEffect(() => {
     const thread = OPEN[state] ?? null;
-    const extra = state === "tabs" ? ["gallery", "release", "record", "1b"] : [];
+    const extra = state === "tabs" ? ["conductor", "gallery", "release", "record", "1b"] : [];
     const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread }));
     const opened = list.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {
