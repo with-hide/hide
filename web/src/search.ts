@@ -14,7 +14,7 @@ import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import { PR_LOOK } from "./prMark";
 import { machineName, ownMachineName, windowDeviceId, windowFirst, wslPlace } from "./screenMachine";
-import { listedWorkspaces, type AgentRow, type Checkout, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
+import { listedWorkspaces, type AgentRow, type Checkout, type DeskThreadAsk, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
 import { workKey } from "./sessionWork";
 import { missionCounts } from "./missions";
 import { askSubjectText } from "./askSubject";
@@ -36,6 +36,7 @@ export const GITHUB_GROUP: SearchGroup = { id: "github", label: "search.group.gi
 export const SESSIONS_GROUP: SearchGroup = { id: "sessions", label: "sessionWork.sessions" };
 /** Desk's ⌘K lists the missions beside sessions and pull requests (PRD desk-2-ui B39); no other screen's does. */
 const MISSIONS_GROUP: SearchGroup = { id: "missions", label: "kind.mission" };
+const NEEDS_YOU_GROUP: SearchGroup = { id: "needs-you", label: "work.group.needs_you" };
 /** The Related list's own header; an entry in it keeps its kind's group for search. */
 export const RELATED_GROUP: SearchGroup = { id: "related", label: "search.group.related" };
 /** The empty query's second header: the checkouts last brought to the front (PRD cmdk-recent). */
@@ -43,7 +44,7 @@ export const RECENT_GROUP: SearchGroup = { id: "recent", label: "search.group.re
 /** How many Recent rows ⌘K shows; the core keeps ten so the exclusions still leave five. */
 export const RECENT_SHOWN = 5;
 
-type EntryKind = "agent" | "session" | "project" | "checkout" | "device" | "issue" | "pr" | "command" | "mission";
+type EntryKind = "agent" | "session" | "project" | "checkout" | "device" | "issue" | "pr" | "command" | "mission" | "thread";
 
 /** A colour family for a state; the palette maps each to a token class. */
 export type Tone = "working" | "attention" | "done" | "open" | "pending" | "failed" | "muted";
@@ -76,6 +77,8 @@ export type SearchEntry = {
   taskKey?: string;
   /** A mission row's mission. */
   missionId?: string;
+  /** A bot thread that asks the operator, and its bot: activating it opens the thread with the keyboard in its reply box. */
+  thread?: { number: number; bot: string | null };
   /** Where a pull request or issue lives on GitHub; a result the core searched is opened there. */
   url?: string | null;
   /** `owner/repo` of a GitHub search result. */
@@ -468,6 +471,21 @@ export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
       deviceId: mission.device_id,
     };
   });
+}
+
+/**
+ * The bot threads that ask the operator, as ⌘K's 내 차례 rows (letter 55650, review round 1 C6): the thread's title,
+ * then its bot and what it asks as the sidebar's line says it (`line`), each leading the list as the sidebar's do.
+ */
+export function threadAskEntries(asks: readonly DeskThreadAsk[], line: (ask: DeskThreadAsk) => string): SearchEntry[] {
+  return asks.map((ask) => ({
+    id: `thread:${ask.thread}`,
+    title: ask.title,
+    subtitle: line(ask),
+    kind: "thread",
+    group: NEEDS_YOU_GROUP,
+    thread: { number: ask.thread, bot: ask.bot ?? null },
+  }));
 }
 
 /** The digits of `273` or a hash-prefixed `273`, which name an issue or a pull request, else null. */

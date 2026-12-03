@@ -365,6 +365,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         scrollKey={paneId ? `thread:${paneId}` : null}
         machine={thread?.machine ?? null}
         job={job}
+        agent={kind ?? job?.agent_kind ?? null}
         running={working}
         workingSince={workingSince}
         lines={screen.lines}

@@ -44,6 +44,12 @@ export type DeskRoomWindow = {
    */
   answer: string | null;
   /**
+   * The thread whose reply box a press on its row in 내 차례 (the sidebar, the task list, a notice) asked for and has
+   * not given the keyboard yet (operator 2026-12-03): its replies take it once the box stands (`takeReply`), a waiting
+   * card staying above the box; any other open, a close or leaving Desk lets it go.
+   */
+  reply: number | null;
+  /**
    * The session panel shows the session's own terminal in place of its conversation (`터미널 ⌘J`): the pane's one
    * terminal, drawn here while Desk is in front and parked again when it is not. Every open of another session, a
    * `답하기` press, a close and leaving Desk start from the conversation again (operator decision 2026-12-01).
@@ -54,7 +60,7 @@ export type DeskRoomWindow = {
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, session: null, from: null, desk: false, expanded: false, explorer: false, answer: null, terminal: false };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, session: null, from: null, desk: false, expanded: false, explorer: false, answer: null, reply: null, terminal: false };
 
 /**
  * A bot's tile pressed (B7): its room, with 개요 at the right; the thread or session open in another bot's room is
@@ -62,7 +68,7 @@ export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null
  */
 export function openBot(room: DeskRoomWindow, bot: string): DeskRoomWindow {
   if (room.bot === bot) return room;
-  return { ...room, bot, thread: null, session: null, from: null, explorer: false, answer: null, terminal: false };
+  return { ...room, bot, thread: null, session: null, from: null, explorer: false, answer: null, reply: null, terminal: false };
 }
 
 /** Where the desk stands: attached to the session panel's left edge, or at the window's right edge with no session open (B16). */
@@ -93,16 +99,22 @@ export function openSession(room: DeskRoomWindow, pane: string, options: { answe
   const bot = options.bot ?? room.bot;
   // A `답하기` press asks for the box, which only the conversation has.
   if (room.session === pane && room.thread === thread && room.from === from && room.bot === bot) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
-  return { ...room, bot, thread, session: pane, from, explorer: false, answer, terminal: false };
+  return { ...room, bot, thread, session: pane, from, explorer: false, answer, reply: null, terminal: false };
 }
 
 /**
  * A thread opened at the right on its replies tab (B11, B12, B14, B54): a session open there gives way, as another
  * session's would; given its bot, that bot's room comes forward (PRD Hide Bot 2 B7, B18).
  */
-export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot): DeskRoomWindow {
-  if (room.thread === thread && room.session === null && room.bot === bot) return room;
-  return { ...room, bot, thread, session: null, from: null, explorer: false, answer: null, terminal: false };
+export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot, options: { reply?: boolean } = {}): DeskRoomWindow {
+  const reply = options.reply ? thread : null;
+  if (room.thread === thread && room.session === null && room.bot === bot) return reply === null || room.reply === reply ? room : { ...room, reply };
+  return { ...room, bot, thread, session: null, from: null, explorer: false, answer: null, reply, terminal: false };
+}
+
+/** The reply box of `thread` took the keyboard a press asked for: nothing takes it again. */
+export function takeReply(room: DeskRoomWindow, thread: number): DeskRoomWindow {
+  return room.reply === thread ? { ...room, reply: null } : room;
 }
 
 /**
@@ -181,7 +193,7 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
 /** `‹ 개요` or a thread's `✕` (B6, B11): 개요 stands there again; Hide Bot's desk stays as it was (B13). */
 export function closeSession(room: DeskRoomWindow): DeskRoomWindow {
   if (!room.session && room.thread === null) return room;
-  return { ...room, thread: null, session: null, from: null, explorer: false, answer: null, terminal: false };
+  return { ...room, thread: null, session: null, from: null, explorer: false, answer: null, reply: null, terminal: false };
 }
 
 /**
@@ -203,7 +215,7 @@ export function stepBack(room: DeskRoomWindow): DeskRoomWindow {
  * conversation.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.desk || room.expanded || room.explorer || room.answer !== null || room.terminal ? { ...room, desk: false, expanded: false, explorer: false, answer: null, terminal: false } : room;
+  return room.desk || room.expanded || room.explorer || room.answer !== null || room.reply !== null || room.terminal ? { ...room, desk: false, expanded: false, explorer: false, answer: null, reply: null, terminal: false } : room;
 }
 
 /**

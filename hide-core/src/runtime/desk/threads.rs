@@ -628,6 +628,8 @@ pub(super) struct Facts {
     pub(super) owes: bool,
     /// Its own Needs You line for its sessions stands (B17, B19, B45).
     pub(super) calls: bool,
+    /// Its sessions that still run (`Runtime::desk_running_by_thread`).
+    pub(super) running: u32,
 }
 
 /// Whether a thread has work (D-18): the one predicate the sweep, a body in
@@ -720,6 +722,9 @@ impl Runtime {
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
         }
+        for (number, running) in self.desk_running_by_thread() {
+            facts.entry(number).or_default().running = running;
+        }
         // What the sessions it started as their parent owe it (D-33).
         for number in self.desk_owed_threads() {
             let Some(line) = self.desk.threads.line(number) else {
@@ -731,6 +736,21 @@ impl Runtime {
             entry.calls = self.desk_session_call(line, entry).is_some();
         }
         facts
+    }
+
+    /// Every live session each thread started, a mission's Conductor one of
+    /// them became or one they handed off, and its workers among them,
+    /// which keep running when the thread or its bot is deleted (PRD Hide
+    /// Bot 2 B28): the one count a thread's row and its bot's card read.
+    pub(super) fn desk_running_by_thread(&self) -> HashMap<u64, u32> {
+        let mut running = HashMap::<u64, u32>::new();
+        let started = &self.hide_started;
+        for work in started.bot_work.iter().chain(&started.bot_handoffs) {
+            if self.desk.threads.line(work.thread).is_some() {
+                *running.entry(work.thread).or_default() += 1;
+            }
+        }
+        running
     }
 
     /// The sessions `spawned` names as cards, by intent (D-28), in one pass
@@ -937,6 +957,7 @@ impl Runtime {
             sessions: u32::try_from(line.spawned.len())
                 .unwrap_or(u32::MAX)
                 .saturating_sub(facts.spawned_cancelled),
+            running: facts.running,
             state,
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)

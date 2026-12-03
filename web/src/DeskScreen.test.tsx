@@ -234,24 +234,24 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
-  // PRD B7, B8, B30 and review round 1 (second reviewer): a thread answering a
-  // follow-up keeps its counts and agent mark; a new post shows its state alone.
-  it("keeps a thinking thread's counts and agent mark once it has replies, and shows a new post's state alone", async () => {
+  // PRD B7, B8, B30 (Doop `가독성 (Slack처럼) 12-03`, ReplyBar): a thread answering a follow-up keeps its reply count
+  // and the answering agent's badge on the bot's face; a new post shows its state's dot alone.
+  it("keeps a thinking thread's reply count and agent badge once it has replies, and shows a new post's state alone", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
     expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    // D-30: the agent's mark leads its last reply's line.
-    expect(row().querySelector("[data-desk-thread-preview] [title='Claude Code']")).not.toBeNull();
-    await show(desk(), thread([], { state: "thinking" }));
+    // The agent that answered is the badge on the bot's face, read from its definition, and named for a screen reader.
+    expect(row().querySelector("[data-desk-thread-bar] [data-bot-face-agent='claude']")).not.toBeNull();
+    expect(row().querySelector("[data-desk-thread-bar]")?.textContent).toContain("Claude Code");
+    await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
   });
 
-  // PRD D-30, B7, B8 (mockup row-polish-v2 U1): the reply line is Hide AI's summary after the agent's mark, else the
-  // reply's first line without Markdown marks; the footer is one state (none for done) and the counts, a zero left out,
-  // with no `새 답글` words.
-  it("draws a row's summary after the agent mark, else the first line without Markdown marks, and one state with the counts", async () => {
+  // PRD D-30, B7, B8 (Doop ReplyBar): the bar's line is Hide AI's summary, else the reply's first line without Markdown
+  // marks; at rest it shows no dot, `답글 n` alone counts, and the last reply's time stands before the line.
+  it("draws a bar's summary, else the first line without Markdown marks, with the reply count and no dot at rest", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const line = () => row().querySelector("[data-desk-thread-preview]")!;
@@ -261,48 +261,45 @@ describe("Hide Bot's room", () => {
     // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
     await show(desk(), thread([answered], { row: { preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
     expect(line().textContent).toBe("let x = 1;");
-    expect(line().querySelector("[title]")?.getAttribute("title")).toBe("Claude Code");
-    // A done thread says no state in words, and the sessions count it does not have is left out.
-    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-mark")).toBe("quiet");
+    // A thread at rest draws no dot; the sessions it started are not counted on the row.
+    expect(row().querySelector("[data-desk-thread-state]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
-    expect(row().textContent).not.toMatch(/new repl/i);
+    expect(row().querySelector("[data-desk-thread-bar] time")).not.toBeNull();
+    expect(row().textContent).not.toMatch(/new repl|session/i);
 
-    await show(desk(), thread([answered], { state: "working", row: { preview: { kind: "text", text: "## **Tests** pass" }, summary: "All three tests pass", sessions: 2 } }));
+    await show(desk(), thread([answered], { state: "working", row: { preview: { kind: "text", text: "## **Tests** pass" }, summary: "All three tests pass", sessions: 2, mark: "going" } }));
     expect(line().getAttribute("data-desk-thread-preview")).toBe("summary");
     expect(line().textContent).toBe("All three tests pass");
-    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("working");
-    expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply · 2 sessions");
+    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-mark")).toBe("going");
+    expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
   });
 
-  // PRD D-30, B8, B10 (mockups U1, V1, row-final): an unread reply puts a dot at the row's left edge with its words
-  // bold, the warning's dot for a question; the second line leads with the core's status mark for the state, as a
-  // sidebar task row, then the reply's line a type step under the words and muted; reading takes the dot and bold away
-  // even while the ask still waits in Needs You, whose turn mark stays bright, a read question's is dimmed, and no row
-  // has a fill or dims as a whole.
-  it("marks unread with a left dot and bold words alone, and the state with the core's status mark before the reply's line", async () => {
+  // PRD D-30, B8, B10 (Doop RoomPost and ReplyBar): an unread reply puts the blue dot at the row's left edge with the
+  // post's words bold, a question's too; the operator's turn is the bar's dot alone, dimmed once a read question left
+  // Needs You; reading takes the left dot and bold away; no row has a fill of its own or dims, my post never does.
+  it("marks unread with the left blue dot and bold words alone, and the state with the core's status mark on the bar", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const dot = () => row().querySelector("[data-desk-thread-dot]");
     const preview = { kind: "text" as const, text: "Which one?" };
-    const mark = () => row().querySelector("[data-desk-thread-preview] [data-desk-thread-state]")!;
-    const drawn = () => [mark().getAttribute("data-mark"), mark().getAttribute("data-mark-read")];
+    const mark = () => row().querySelector("[data-desk-thread-bar] [data-desk-thread-state]");
+    const drawn = () => [mark()?.getAttribute("data-mark") ?? null, mark()?.getAttribute("data-mark-read") ?? null];
     const plain = () => expect(row().className, "no row has a fill of its own or dims").not.toMatch(/bg-warning|opacity-/);
     await render(desk(), undefined, thread([answered], { state: "asking", row: { preview, unread: true, mark: "turn" } }));
-    // The thread open at the right is the selected row, whose fill is the selection's; this one is not open.
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
-    expect(row().getAttribute("data-desk-thread-unread")).toBe("asking");
-    // A thread that asks wears the operator's turn there, the warning dot (operator decisions 2026-12-02, 2026-12-03).
-    expect(dot()?.querySelector("circle")?.getAttribute("class")).toContain("fill-warning");
+    expect(row().getAttribute("data-desk-thread-unread")).toBe("true");
+    // The left edge carries unread alone, in blue, a question's too; the operator's turn is the bar's orange dot.
+    expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("unread");
+    expect(dot()?.className).toContain("bg-agent-working");
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
-    expect(row().querySelector("[data-desk-thread-preview]")?.className).toMatch(/text-body text-muted-foreground(?![\s\S]*font-semibold)/);
-    expect(drawn(), "the turn mark leads the reply's line").toEqual(["turn", null]);
-    expect(mark().nextElementSibling?.getAttribute("title"), "then the agent").toBe("Claude Code");
-    expect(row().textContent, "no state word on the last line").not.toMatch(/Asking/);
+    expect(row().querySelector("[data-desk-thread-preview]")?.className).not.toContain("font-semibold");
+    expect(drawn()).toEqual(["turn", null]);
+    expect(row().textContent, "no state word for a question").not.toMatch(/Asking/);
     plain();
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: true } }));
-    expect([...dot()!.querySelectorAll("circle")].map((circle) => circle.getAttribute("class")?.split(" ").filter((name) => name.startsWith("fill-")))).toEqual([["fill-foreground"]]);
-    expect(drawn(), "unread is never in the mark").toEqual(["quiet", null]);
+    expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("unread");
+    expect(drawn(), "unread is never in the mark, and rest draws none").toEqual([null, null]);
     plain();
 
     // Read: the dot and bold go; a question Hide AI read that left Needs You is a dimmed turn mark.
@@ -310,13 +307,12 @@ describe("Hide Bot's room", () => {
     expect(dot()).toBeNull();
     expect(row().querySelector("[data-desk-thread-text]")?.className).not.toContain("font-semibold");
     expect(drawn()).toEqual(["turn", "true"]);
-    // A card or a session's native question stays in Needs You after the thread is read: its turn mark stays bright, the dot goes.
     await show(desk(), thread([answered], { state: "asking", row: { preview, unread: false, mark: "turn", mark_read: false } }));
     expect(dot()).toBeNull();
     expect(drawn()).toEqual(["turn", null]);
     plain();
 
-    // A stopped thread rests its mark and says so in red on the last line; a waiting post with no reply yet names its place.
+    // A stopped thread says so in red on its bar; a waiting post with no reply yet keeps its words and its place.
     await show(desk(), thread([answered], { state: "stopped", row: { preview, mark: "quiet" } }));
     expect(row().querySelector("[data-desk-thread-stopped]")?.textContent).toBe("Stopped");
     expect(row().querySelector("[data-desk-thread-stopped]")?.className).toContain("text-destructive");
@@ -329,7 +325,7 @@ describe("Hide Bot's room", () => {
 
   // PRD D-31 (mockup row-files F1): a post's files stand under its words in the row, the first three and `+n`, and
   // under the first post at the right while it is folded.
-  it("draws a post's files under its words in the row, three and +n, and in the folded head at the right", async () => {
+  it("draws a post's files under its words in the row, three and +n, and all of them under the first post at the right", async () => {
     const file = (name: string): DeskAttachment => ({ name, bytes: 10, path: `/state/desk-attachments/${name}` });
     const files = ["a.pdf", "b.log", "c.txt", "d.md"].map(file);
     await render(desk(), undefined, thread([], { head: { text: "what is this", mentions: [], attachments: files } }));
@@ -337,9 +333,10 @@ describe("Hide Bot's room", () => {
     expect(listed.getAttribute("data-desk-thread-files")).toBe("4");
     expect([...listed.querySelectorAll("[data-desk-attachment]")].map((tile) => tile.textContent?.slice(0, 5))).toEqual(["a.pdf", "b.log", "c.txt"]);
     expect(listed.querySelector("[data-desk-sent-more]")?.textContent).toBe("+1");
-    const head = document.body.querySelector(`${OPEN} [data-desk-thread-head-files]`)!;
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-head]`)?.getAttribute("aria-expanded")).toBe("false");
-    expect(head.querySelectorAll("[data-desk-attachment]")).toHaveLength(4);
+    // The first post stands whole at the head of the replies, every file under its words.
+    const first = document.body.querySelector(`${OPEN} [data-desk-thread-first]`)!;
+    expect(first.querySelector("[data-desk-user-words]")?.textContent).toBe("what is this");
+    expect(first.querySelectorAll("[data-desk-attachment]")).toHaveLength(4);
   });
 
   // Operator decision 2026-11-27 (mission-109): leaving is the sidebar's row and the recent-tab chord, and a new
@@ -405,10 +402,141 @@ describe("Hide Bot's room", () => {
     await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     await settle();
     const items = [...document.body.querySelectorAll<HTMLElement>("[data-menu-item]")].map((item) => `${item.dataset.menuItem}${item.hasAttribute("data-disabled") ? " (off)" : ""}`);
-    expect(items).toEqual(["open", "unread (off)", "mention", "copy", "stop (off)", "cancel (off)"]);
+    expect(items).toEqual(["open", "unread (off)", "mention", "copy", "stop (off)", "cancel (off)", "delete"]);
     await act(async () => useUiStore.getState().setDeskDraft("hide", { text: "look at", mentions: [] }));
     await press("[data-menu-item='mention']");
     expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: "look at @thread(1 first post) ", mentions: [{ kind: "thread", id: "1", name: "first post" }] });
+  });
+
+  // `스레드 지우기…` (operator 2026-12-03): the menu's last item asks once, saying the sessions that still run keep
+  // running; a refusal is said in the question; once the core deleted it, its pane at the right closes.
+  it("deletes a thread from its row's menu after one question, and closes its open pane", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { running: 2 } }));
+    expect(useUiStore.getState().deskRoom.thread).toBe(1);
+    const ask = async () => {
+      await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      await settle();
+      const item = document.body.querySelector<HTMLElement>("[data-menu-item='delete']")!;
+      expect(item.textContent).toBe("Delete thread…");
+      await press("[data-menu-item='delete']");
+    };
+    await ask();
+    const question = () => document.body.querySelector("[data-desk-thread-delete='1']");
+    expect(question()?.textContent).toContain("This thread's conversation is deleted. This can't be undone.");
+    expect(question()?.textContent).toContain("2 sessions keep running.");
+    await press("[data-desk-thread-delete-confirm]");
+    await settle();
+    expect(threadCalls.made.at(-1)).toEqual({ delete: { thread: 1 } });
+    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the default answer refuses it").not.toBeNull();
+    expect(useUiStore.getState().deskRoom.thread, "a refused delete leaves the pane").toBe(1);
+
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("delete" in (call as DeskThreadCall) ? { ok: true, value: { thread: 1 } } : answer(call));
+    await press("[data-desk-thread-delete-confirm]");
+    await settle();
+    expect(question()).toBeNull();
+    expect(useUiStore.getState().deskRoom.thread).toBeNull();
+  });
+
+  // Review round 1 (C8): an answer that comes after its question closed says nothing to the question asked now.
+  it("leaves another thread's delete question as it is when an earlier delete answers late", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([]));
+    const second = threadRowOf(thread([], { row: { number: 2, title: "second", text: "second" } }), 1);
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, rows: [...useShellStore.getState().deskThreads!.rows, second] } }));
+    let late: (answer: unknown) => void = () => undefined;
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("delete" in (call as DeskThreadCall) && (call as { delete: { thread: number } }).delete.thread === 1 ? new Promise((done) => { late = done; }) : answer(call));
+    const ask = async (number: number) => {
+      await act(async () => { document.body.querySelector(`[data-desk-thread-menu='${number}']`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      await settle();
+      await press("[data-menu-item='delete']");
+    };
+    await ask(1);
+    await press("[data-desk-thread-delete-confirm]");
+    await act(async () => { document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1'] button:not([data-desk-thread-delete-confirm])")!.click(); });
+    await settle();
+    await ask(2);
+    expect(document.body.querySelector("[data-desk-thread-delete='2']")).not.toBeNull();
+    await act(async () => late({ ok: false, code: "desk_thread_delete_unsaved" }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete='2']"), "the second question stays").not.toBeNull();
+    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the first thread's refusal is not said in it").toBeNull();
+  });
+
+  // Review round 2 (C8): the same thread asked again and confirmed again; the first press's late answer, a refusal or
+  // a success, leaves the second press's question busy, and only its own answer closes it.
+  it.each([
+    ["refusal", { ok: false, code: "desk_thread_unsaved" }],
+    ["success", { ok: true, value: { thread: 1 } }],
+  ])("answers only the press a delete question waits on when the same thread is asked again (first press's %s)", async (_, first) => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([]));
+    const waiting: ((answer: unknown) => void)[] = [];
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("delete" in (call as DeskThreadCall) ? new Promise((done) => { waiting.push(done); }) : answer(call));
+    const askAndConfirm = async () => {
+      await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      await settle();
+      await press("[data-menu-item='delete']");
+      await press("[data-desk-thread-delete-confirm]");
+    };
+    const confirm = () => document.body.querySelector<HTMLButtonElement>("[data-desk-thread-delete-confirm]");
+    await askAndConfirm();
+    await act(async () => { document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1'] button:not([data-desk-thread-delete-confirm])")!.click(); });
+    await settle();
+    await askAndConfirm();
+    expect(waiting).toHaveLength(2);
+    await act(async () => waiting[0]!(first));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete='1']"), "the second question stays").not.toBeNull();
+    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "with no refusal said in it").toBeNull();
+    expect(confirm()?.disabled, "busy until its own answer").toBe(true);
+    await act(async () => waiting[1]!({ ok: true, value: { thread: 1 } }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete='1']"), "its own answer closes it").toBeNull();
+  });
+
+  // Doop `가독성 (Slack처럼) 12-03` (ThreadMsg, FeedDivider `count`): the head names the bot, its agent and model once;
+  // the first post stands whole with `답글 N` under it; every message stands at the left with its face, a writer's
+  // messages under five minutes apart grouped, and a model change is a line between messages that ends a group.
+  it("names the agent once in the head, and draws the replies as grouped messages under the first post", async () => {
+    const at = new Date(2026, 11, 3, 9, 0).getTime();
+    const minute = 60_000;
+    const reply = (id: number, ms: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: `reply ${id}`, at_ms: ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+    const items: DeskItem[] = [
+      reply(2, at + minute),
+      reply(3, at + 2 * minute),
+      { kind: "user", id: 4, text: "and this", at_ms: at + 20 * minute, mentions: [] },
+      { kind: "model", id: 5, model: null, effort: null },
+      reply(6, at + 21 * minute),
+    ];
+    await render(desk(), undefined, thread(items, { row: { replies: 3 } }));
+    const head = document.body.querySelector(`${OPEN} [data-desk-thread-head]`)!;
+    expect(head.querySelector("[data-desk-thread-agent='claude']")?.textContent).toContain("Claude Code");
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-count]`)?.textContent).toBe("3 replies");
+    const messages = [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-message]`)].map((one) => `${one.dataset.deskMessage}${one.dataset.deskMessageGrouped ? "+" : ""}`);
+    expect(messages, "first post, two replies a minute apart, my reply, then a reply past the model line").toEqual(["me", "bot", "bot+", "me", "bot"]);
+    // The agent stands as the badge on the bot's face, never as words in a message's head.
+    const firstReply = document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-message='bot']`)[0]!;
+    expect(firstReply.querySelector("[data-bot-face-agent='claude']")).not.toBeNull();
+    expect(firstReply.querySelector("[data-desk-message-head]")?.textContent).not.toContain("Claude");
+  });
+
+  // Operator 2026-12-03: a 내 차례 press opens its thread with the keyboard in the reply box, a waiting card above it.
+  it("puts the keyboard in the reply box when a 내 차례 press opens the thread, under its waiting card", async () => {
+    const card: DeskItem = { kind: "ask", id: 2, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([card], { state: "asking", row: { mark: "turn" } }));
+    const input = () => document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-composer-input]")!;
+    expect(document.activeElement).not.toBe(input());
+    await act(async () => actions.openDeskThread(1, undefined, { reply: true }));
+    await settle();
+    expect(document.activeElement).toBe(input());
+    expect(useUiStore.getState().deskRoom.reply, "the press is spent").toBeNull();
+    const waiting = document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-ask-card='waiting']")!;
+    expect(waiting.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING, "the card stands above the box").toBeTruthy();
   });
 
   it("lists only the room's bot's threads in its @ menu (B15)", async () => {
@@ -454,7 +582,12 @@ describe("Hide Bot's room", () => {
     await show(desk(), thread([reply, { kind: "user", id: 4, text: sentReply!.text, at_ms: 0, mentions: [] }]));
     await press("[data-desk-quote='3']");
     expect(document.body.querySelector("[data-scroll-anchor='3']")?.getAttribute("data-desk-quoted")).toBe("true");
-    expect(document.body.querySelector("[data-desk-item='user']")?.textContent).toContain("이걸로 문장까지 써 줘");
+    expect(document.body.querySelector("[data-scroll-anchor='4'] [data-desk-item='user']")?.textContent).toContain("이걸로 문장까지 써 줘");
+
+    // Review round 1 (C7): a reply quoting the first post finds it at the head.
+    await show(desk(), thread([{ kind: "user", id: 5, text: "> [나 · 09:00](#item-1)\n> first post\n\n이어서", at_ms: 0, mentions: [] }]));
+    await press("[data-desk-quote='1']");
+    expect(document.body.querySelector("[data-desk-thread-first='1']")?.getAttribute("data-desk-quoted")).toBe("true");
   });
 
   it("holds a session tab's menu, whose @로 넣기 puts the session's chip in the thread's box written last (B12, B13)", async () => {
@@ -614,12 +747,11 @@ describe("Hide Bot's room", () => {
     body = thread([], { head: { text: "왜 끊기는지 봐 줘", mentions: [], attachments: [{ name: "install.log", bytes: 2, path: `/state/desk-attachments/${stage}-install.log` }] } });
     await answer({ ok: true, value: { thread: 1 } });
     expect(tiles()).toEqual([["ready", expect.stringContaining("later.txt")]]);
-    // The post's thread opened at the right: its first post opens whole with its file.
-    await press("[data-desk-thread-head]");
-    expect(document.body.querySelector(`${OPEN} [data-desk-sent-attachments]`)?.textContent).toContain("install.log");
+    // The post's thread opened at the right: its first post stands whole with its file at the head of the replies.
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-first] [data-desk-sent-attachments]`)?.textContent).toContain("install.log");
     // The first post and its file carry the thread's post menu, as every post does (B12; review round 1).
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-top] [data-desk-post-menu]`)).not.toBeNull();
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-top] [data-desk-file-menu="install.log"]`)).not.toBeNull();
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-first] [data-desk-post-menu]`)).not.toBeNull();
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-first] [data-desk-file-menu="install.log"]`)).not.toBeNull();
   });
 
   // B52 (bots-contract-for-screens): a new post carries the window's key, the same on a resend of the same post, so
@@ -1026,6 +1158,53 @@ describe("Hide Bot's room", () => {
     expect(listed()).toEqual(["w1:lead", "w1:child", "w1:other"]);
   });
 
+  // Operator 2026-12-03: a long list of recent sessions pushed the other groups far below, and the arrow keys moved
+  // the highlight out of sight. With nothing after `@` each group shows five rows and `더 보기 n` at its end, which ↵
+  // opens in place; every move brings the highlighted row into view; a search lists every match.
+  it("shows five rows a group with 더 보기 n while nothing is searched, opens it in place, and keeps the highlight in view", async () => {
+    const many: DeskMentions = { sessions: Array.from({ length: 8 }, (_, at) => session(`w1:s${at}`, `s${at}`)), projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }] };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] } } });
+    await render(desk(), many);
+    expect(listed()).toEqual(["w1:s0", "w1:s1", "w1:s2", "w1:s3", "w1:s4"]);
+    const more = () => document.body.querySelector<HTMLElement>("[data-desk-mention-more='sessions']");
+    expect(more()?.textContent).toBe("3 more");
+    // The projects stay in reach under the sessions' five rows.
+    expect(document.body.querySelector("[data-desk-mention-project]")).not.toBeNull();
+    // Review round 1 (C5): the box points at the panel's list and at each row the arrows reach, so a screen reader
+    // reads it while the keyboard stays in the box.
+    const box = () => document.body.querySelector<HTMLElement>("[data-desk-composer-input]")!;
+    const pointed = () => document.getElementById(box().getAttribute("aria-activedescendant") ?? "");
+    expect(document.getElementById(box().getAttribute("aria-controls") ?? "")?.getAttribute("role")).toBe("listbox");
+    expect(pointed()?.getAttribute("data-desk-mention-session")).toBe("w1:s0");
+    for (let step = 0; step < 5; step += 1) await key("ArrowDown");
+    expect(more()?.getAttribute("aria-selected")).toBe("true");
+    expect(pointed(), "더 보기 too").toBe(more());
+    expect(shown.at(-1), "the highlighted row is brought into view going down").toBe(more());
+    await key("ArrowUp");
+    expect(shown.at(-1), "and going up").toBe(document.body.querySelector("[data-desk-mention-session='w1:s4']"));
+    await key("ArrowDown");
+    await key("Enter");
+    expect(listed()).toHaveLength(8);
+    expect(document.body.querySelector("[data-desk-mention-session='w1:s5']")?.getAttribute("aria-selected"), "the first row it brought in").toBe("true");
+    expect(useUiStore.getState().deskDrafts.hide?.text, "opening a group writes nothing").toBe("@");
+    // The open group's last row folds it again.
+    expect(more()?.textContent).toBe("Show fewer");
+    await press("[data-desk-mention-more='sessions']");
+    expect(listed()).toHaveLength(5);
+    await key("Escape");
+    expect(box().getAttribute("aria-activedescendant"), "a closed menu is pointed at no more").toBeNull();
+    expect(box().getAttribute("aria-controls")).toBeNull();
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    useUiStore.setState({ deskDrafts: { hide: { text: "@s", mentions: [] } } });
+    await render(desk(), many);
+    expect(listed(), "a search lists every match").toHaveLength(8);
+    expect(more()).toBeNull();
+  });
+
   it("says in one row that nothing matches what follows @ and still sends the words with ↵ (Doop MentionMenu empty)", async () => {
     useUiStore.setState({ deskDrafts: { hide: { text: "@zzzz", mentions: [] } } });
     await render(desk(), tree);
@@ -1232,16 +1411,218 @@ describe("Hide Bot's room", () => {
     }
   });
 
-  // Review round 1 (second reviewer): the opened first post held its chips
-  // inside the fold's button, and a gone thread's chip there was not dimmed.
-  it("keeps the opened first post's chips pressable without folding it, and dims a thread no longer kept (B12, B20)", async () => {
+  // Review round 1 (second reviewer): the first post's chips stay pressable, and a gone thread's chip there is dimmed.
+  it("keeps the first post's chips pressable, and dims a thread no longer kept (B12, B20)", async () => {
     const old = { kind: "thread" as const, id: "7", name: "old" };
-    await render(desk(), undefined, thread([], { head: { text: "@old 처럼 @repo 고쳐 줘", mentions: [old, repo], attachments: [] }, gone: [7] }));
-    await press(`${OPEN} [data-desk-thread-head]`);
+    await render(desk(), undefined, thread([], { head: { text: "@thread(7 old) 처럼 @project(/work/repo-home repo) 고쳐 줘", mentions: [old, repo], attachments: [] }, gone: [7] }));
     expect(document.body.querySelector(`${OPEN} button [data-mention-chip], ${OPEN} button button`)).toBeNull();
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`)).not.toBeNull();
-    await press(`${OPEN} [data-desk-thread-top] [data-mention-chip='project']`);
+    // The first post's words hold the box's tokens, read as chips, never shown as their spelling.
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-first]`)?.textContent).not.toContain("@thread(");
+    await press(`${OPEN} [data-desk-thread-first] [data-mention-chip='project']`);
     expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
+  });
+
+  // Review rounds 2 and 3 (C3): a chip on an earlier page is dimmed from that page's read; a sweep keeps the earlier
+  // replies where the reader is and asks which threads their chips name are gone (`gone`), each number once, a hundred
+  // a call, one call after another, so replies on pages cut short and replies the core no longer keeps are checked.
+  const naming: DeskItem = { kind: "user", id: 5, text: "@thread(7 old) 처럼 고쳐 줘", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }] };
+  const newest: DeskItem = { kind: "reply", id: 10, agent: "claude", text: "newest", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const sweepOnce = async () => {
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, sweep_rev: useShellStore.getState().deskThreads!.sweep_rev + 1 } }));
+    await settle();
+  };
+  const chipGone = () => document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`);
+  /** Answers reads with the newest page and `earlier` before it, and `gone` calls from `gone`, recording each. */
+  const fakeThreads = (earlier: (before: number) => unknown, gone: () => ReadonlySet<number>, asks: number[][] = []) => {
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if ("gone" in one) {
+        asks.push(one.gone.threads);
+        return { ok: true, value: { gone: one.gone.threads.filter((number) => gone().has(number)) } };
+      }
+      if (!("read" in one)) return answer(call);
+      const page = pageOf(thread([newest]), rev);
+      return one.read.before === undefined ? { ok: true, value: { ...page, more: true, gone_threads: [] } } : earlier(one.read.before);
+    };
+    return asks;
+  };
+  const earlierPage = (items: DeskItem[], more = false) => ({ ok: true, value: { ...pageOf(thread([newest]), rev), items, more, gone_threads: [] } });
+
+  it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
+    let gone = new Set<number>();
+    fakeThreads(() => earlierPage([naming]), () => gone);
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier reply is held").not.toBeNull();
+    expect(chipGone(), "its thread is kept").toBeNull();
+    gone = new Set([7]);
+    await sweepOnce();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the sweep keeps it where the reader is").not.toBeNull();
+    expect(chipGone(), "its thread is named gone").not.toBeNull();
+  });
+
+  it("checks every held earlier reply after a sweep, however short the core cut their pages", async () => {
+    let gone = new Set<number>();
+    const post = (id: number): DeskItem => (id === 1 ? { ...naming, id: 1 } : { kind: "user", id, text: `post ${id}`, at_ms: 0, mentions: [] });
+    const earlierOf: Record<number, number> = { 10: 6, 6: 5, 5: 4, 4: 3, 3: 2, 2: 1 };
+    fakeThreads((before) => earlierPage([post(earlierOf[before]!)], earlierOf[before]! > 1), () => gone);
+    await render(desk(), undefined, thread([newest]));
+    for (let page = 0; page < 6; page += 1) {
+      await press("[data-desk-thread-earlier]");
+      await settle();
+    }
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='1']`), "six earlier pages held").not.toBeNull();
+    gone = new Set([7]);
+    await sweepOnce();
+    expect(chipGone(), "the sixth earlier page's chip is checked").not.toBeNull();
+  });
+
+  it("checks a reply the core no longer keeps by the threads its chips name, a dimmed one and a live one", async () => {
+    let gone = new Set<number>();
+    const both: DeskItem = { kind: "user", id: 4, text: "@thread(7 old) @thread(8 alive)", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }, { kind: "thread", id: "8", name: "alive" }] };
+    let kept = true;
+    const asks = fakeThreads(() => (kept ? earlierPage([both, naming]) : { ok: false, code: "item_not_found" }), () => gone);
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    // Newer replies pushed these out of what the core keeps; the window still shows them.
+    kept = false;
+    gone = new Set([7]);
+    await sweepOnce();
+    expect(asks, "each number once, in one call").toEqual([[7, 8]]);
+    const chips = Array.from(document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-scroll-anchor='4'] [data-desk-thread-chip-gone]`));
+    expect(chips.map((chip) => chip.textContent), "the deleted one dims").toEqual(["7 old"]);
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='4'] button`)?.textContent, "the kept one still opens").toContain("8 alive");
+  });
+
+  it("asks about a hundred threads a call, one call after the other", async () => {
+    const many: DeskItem[] = Array.from({ length: 10 }, (_, at) => ({ kind: "user", id: at + 1, text: "chips", at_ms: 0, mentions: Array.from({ length: 15 }, (_, one) => ({ kind: "thread", id: String(100 + at * 15 + one), name: "t" })) }));
+    const asks = fakeThreads(() => earlierPage(many), () => new Set([249]));
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    await sweepOnce();
+    expect(asks.map((one) => one.length)).toEqual([100, 50]);
+    expect(new Set(asks.flat()).size, "no number twice").toBe(150);
+  });
+
+  it("checks the held earlier replies after a sweep even when a newer read overtakes it or a check call fails", async () => {
+    let gone = new Set<number>();
+    let newestReads = 0;
+    let sweptAt: number | null = null;
+    let failOnce = false;
+    const asks: number[][] = [];
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if ("gone" in one) {
+        asks.push(one.gone.threads);
+        if (failOnce) {
+          failOnce = false;
+          return { ok: false, code: "desk_unavailable" };
+        }
+        return { ok: true, value: { gone: one.gone.threads.filter((number) => gone.has(number)) } };
+      }
+      if (!("read" in one)) return answer(call);
+      const page = pageOf(thread([newest]), rev);
+      if (one.read.before !== undefined) return earlierPage([naming]);
+      newestReads += 1;
+      // The sweep's own newest read never answers: a newer one overtakes it.
+      if (sweptAt !== null && newestReads === sweptAt + 1) return new Promise(() => undefined);
+      return { ok: true, value: { ...page, more: true, gone_threads: [] } };
+    };
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    gone = new Set([7]);
+    sweptAt = newestReads;
+    failOnce = true;
+    await sweepOnce();
+    expect(chipGone(), "the check's call failed").toBeNull();
+    // The thread changes: a newer read, which starts the check again.
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, rows: [threadRowOf(thread([newest]), rev + 1)] } }));
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier reply stays").not.toBeNull();
+    expect(chipGone(), "the check ran again").not.toBeNull();
+    // Once done, a further change asks nothing more.
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, rows: [threadRowOf(thread([newest]), rev + 2)] } }));
+    await settle();
+    expect(asks).toEqual([[7], [7]]);
+  });
+
+  // Review round 4 (C3): a check whose call a closing socket refused resumes when the connection comes back, the thread
+  // quiet and its row and sweep unchanged, and on the next earlier page read in.
+  it("resumes a sweep's check that a closed socket refused when the connection comes back, the thread quiet", async () => {
+    let gone = new Set<number>();
+    let closed = false;
+    const asks: number[][] = [];
+    fakeThreads(() => earlierPage([naming]), () => gone, asks);
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("gone" in (call as DeskThreadCall) && closed ? (asks.push([]), { ok: false, code: "socket_closed" }) : answer(call));
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    gone = new Set([7]);
+    closed = true;
+    await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+    await sweepOnce();
+    expect(chipGone(), "the check's call was refused").toBeNull();
+    closed = false;
+    await act(async () => useShellStore.setState({ connection: "live" }));
+    await settle();
+    expect(chipGone(), "the connection back, the check ran").not.toBeNull();
+    expect(asks, "once refused, once answered").toEqual([[], [7]]);
+  });
+
+  it("resumes a sweep's refused check when the next earlier page is read in", async () => {
+    let gone = new Set<number>();
+    let refuse = true;
+    const asks: number[][] = [];
+    const older: DeskItem = { kind: "user", id: 3, text: "older", at_ms: 0, mentions: [] };
+    fakeThreads((before) => (before === 10 ? earlierPage([naming], true) : earlierPage([older])), () => gone, asks);
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      if (!("gone" in (call as DeskThreadCall)) || !refuse) return answer(call);
+      refuse = false;
+      return { ok: false, code: "socket_closed" };
+    };
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    gone = new Set([7]);
+    await sweepOnce();
+    expect(chipGone(), "the check's call was refused").toBeNull();
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='3']`), "the next page is read in").not.toBeNull();
+    expect(chipGone(), "and the check ran").not.toBeNull();
+    expect(asks).toEqual([[7]]);
+  });
+
+  it("drops an earlier read asked before a sweep, and the next scroll up reads it again", async () => {
+    const waiting: ((answer: unknown) => void)[] = [];
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = pageOf(thread([newest]), rev);
+      if (one.read.before === undefined) return { ok: true, value: { ...page, more: true, gone_threads: [] } };
+      const earlier = { ok: true, value: { ...page, items: [naming], more: false, gone_threads: waiting.length === 0 ? [] : [7] } };
+      return waiting.length === 0 ? new Promise((done) => { waiting.push(() => done(earlier)); }) : earlier;
+    };
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await sweepOnce();
+    await act(async () => waiting[0]!(undefined));
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the answer from before the sweep is dropped").toBeNull();
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "asked again, it comes").not.toBeNull();
+    expect(chipGone()).not.toBeNull();
   });
 
   it("opens the checkout a project chip names", async () => {

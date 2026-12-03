@@ -50,6 +50,8 @@ describe("deskRows", () => {
   it("draws a letter Desk sent as its band with the whole letter, and an approval card where it came, between the turn's calls", () => {
     const items = [user(1), handed(2), approval(3), reply(4, "맡겼어요.", [call(0, "a"), { kind: "item", at: 0, id: 2 }, { kind: "item", at: 0, id: 3 }, call(0, "b")])];
     expect(shape(deskRows(items, null, closed).rows)).toEqual(["item:user", "run:1", "letter:check it\nand the dark one", "item:approval", "run:1", "text:맡겼어요."]);
+    // Review round 1 (C2): an item that came inside the answer names that answer's turn, so it is the answer's message.
+    expect(deskRows(items, null, closed).rows.flatMap((row) => (row.kind === "item" ? [[row.item.id, row.turn ?? null]] : []))).toEqual([[1, null], [3, "r4"]]);
   });
 
   it("draws where background work ended as its own line, joined to the call that started it in an earlier turn, and draws its start nowhere", () => {

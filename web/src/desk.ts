@@ -441,8 +441,8 @@ export type ThreadLine =
    * `peer` is a letter's sender, when the record names it; `letterKind` its kind, and `summary` the first line a
    * doorbell's line names (the line itself is `text`).
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null }
-  /** `atMs` is when its record was written, when the record says (its first piece's time). */
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; atMs: number | null }
+  /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
   | { kind: "thought"; id: string; message: string | null; text: string }
   /**
@@ -591,7 +591,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           if (update.content.type === "image") last.images.push(update.content);
         } else {
           const hide = update._meta?.hide;
-          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null };
+          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, atMs: hide?.at_ms ?? null };
           senders.set(line, from);
           lines.push(line);
         }
