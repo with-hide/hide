@@ -256,3 +256,14 @@ export function missionAskMore<M extends MissionBrief>(ask: { mission: M; more: 
   if (ask.more <= 0 || !ask.next) return null;
   return t("mission.askMore", { count: ask.more, next: missionAskText({ mission: ask.mission, lead: ask.next }, t) });
 }
+
+/**
+ * A Missions list row's one line in 내 차례: its lead in the list's words, then the rest it asks counted with the next named, as the
+ * sidebar's row says it (mission-126 A1); any other row says its lead alone. Null when the lead has no line.
+ */
+export function entryLineText<M extends MissionBrief>(entry: MissionEntry<M>, t: TFunction<"translation">): string | null {
+  const line = rowLine(entry.mission, entry.lead);
+  if (!line) return null;
+  const more = entry.group === "turn" ? missionAskMore({ mission: entry.mission, more: entry.turn.length - 1, next: entry.turn[1] ?? null }, t) : null;
+  return [rowLineText(line, t), more].filter(Boolean).join(" · ");
+}
