@@ -19813,11 +19813,8 @@ fn a_taken_news_notice_leaves_the_held_counts_at_the_take_and_a_stale_pass_never
     post_news(&mut runtime, 1_000_000);
     let stale = pass(&mut runtime);
     runtime.publish_delivery_holds(stale.clone().into(), now);
-    let node = "node:mission-1:fix".to_owned();
-    assert_eq!(
-        held_subjects(&runtime),
-        ["heal:news".to_owned(), node.clone()]
-    );
+    let node = "node:mission-1:fix";
+    assert_eq!(held_subjects(&runtime), ["heal:news", node]);
     assert_eq!(mark(&runtime), Some(shown), "one bundle, one notice");
     assert_eq!(row(&mut runtime), Some((0, 1)));
 
@@ -19836,12 +19833,12 @@ fn a_taken_news_notice_leaves_the_held_counts_at_the_take_and_a_stale_pass_never
             .collect::<Vec<_>>(),
         ["heal:news"]
     );
-    assert_eq!(held_subjects(&runtime), [node.clone()], "the sibling stays");
+    assert_eq!(held_subjects(&runtime), [node], "the sibling stays");
     assert_eq!(mark(&runtime), Some(shown));
     assert_eq!(row(&mut runtime), Some((0, 1)));
     // The pass that read both cells before the take publishes after it.
     runtime.publish_delivery_holds(stale.into(), now);
-    assert_eq!(held_subjects(&runtime), [node.clone()], "never restored");
+    assert_eq!(held_subjects(&runtime), [node], "never restored");
 
     // A ring of the news alone: the take clears both counts and the mark.
     take(&mut runtime, None);
