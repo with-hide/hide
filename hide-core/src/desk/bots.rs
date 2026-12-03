@@ -196,6 +196,27 @@ pub(crate) fn make_folder(folder: &Path) -> Result<(), String> {
         .map_err(|error| format!("its folder could not be made: {error}"))
 }
 
+/// Made bot `bot`'s own folder under Desk's folder `desk`, made owner-only
+/// when it is not there, as the machine spells it with links followed;
+/// none unless it is exactly its place under Desk's folder read on its own,
+/// so a link at the bots' folder or at the bot's never lends a bot another
+/// folder's identity, its Memory or what a delete removes.
+pub(crate) fn own_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, String> {
+    let folder = bot_dir(desk, bot);
+    make_folder(&folder)?;
+    let real = hide_platform::fs::identity::canonical(&folder)
+        .map_err(|error| format!("its folder could not be read: {error}"))?;
+    Ok((Some(&real) == owned_place(desk, bot).as_ref()).then_some(real))
+}
+
+/// Where made bot `bot`'s folder is with every link above it followed and
+/// none of its own: its place under Desk's folder `desk` as the machine
+/// spells it; none when Desk's folder cannot be read.
+pub(crate) fn owned_place(desk: &Path, bot: &str) -> Option<PathBuf> {
+    let desk = hide_platform::fs::identity::canonical(desk).ok()?;
+    Some(bot_dir(&desk, bot))
+}
+
 /// Removes a bot's picture, a file directly in Desk's sent files `files`;
 /// a path anywhere else is no bot's and stays. One already gone is removed.
 pub(crate) fn remove_photo(files: &Path, path: &Path) -> Result<(), String> {
@@ -339,7 +360,6 @@ impl BotList {
         }
         let default = &mut self.bots[0];
         default.deleting = false;
-        default.agent = None;
         default.selection = DeskSelection::default();
         for bot in &mut self.bots {
             bot.name = cut_chars(bot.name.trim(), DESK_BOT_NAME_CHARS);
