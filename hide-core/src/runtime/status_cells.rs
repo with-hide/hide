@@ -84,7 +84,7 @@ fn bound(subjects: &mut BTreeMap<String, u64>, live: &BTreeSet<String>) -> bool 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Cell {
     /// What the cell is about: `node:<mission>:<node>`, `mission:<mission>`,
-    /// `child:<pane>` or `letter:<id>`.
+    /// `child:<pane>`, `letter:<id>`, `heal:<line>` or `resume:<worker>`.
     pub subject: String,
     /// What the receiver reads.
     pub line: String,

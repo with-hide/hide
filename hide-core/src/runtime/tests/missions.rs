@@ -11171,6 +11171,115 @@ fn a_node_in_progress_says_whether_its_worker_works_waits_or_is_gone() {
     );
 }
 
+/// hide-private docs/missions.md, A stopped worker: a worker an API error
+/// stopped is sent on its way by Hide, through the doorbell's status ring,
+/// 30 s after the refusal and 90 s after the next, its cell gone once it
+/// works again; a third refusal in the window is its Conductor's stop,
+/// warned at five minutes as any stop. A usage limit is never resumed.
+#[test]
+fn a_worker_an_api_error_stopped_is_sent_on_twice_before_its_stop_is_its_conductors() {
+    use crate::agent_hooks::facts::TurnRefused;
+    use crate::missions::{StopCause, WarningKind};
+    use hide_node_link::panes::{HookRefusal, RefusalKind};
+    const LINE: &str = "API Error: The response stopped arriving";
+    const GO_ON: &str = "Carry on with the work that was cut off.";
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    let session = runtime.delivery_observations["recipient"]
+        .actor
+        .session
+        .clone();
+    let row = |refused: Option<(RefusalKind, u64)>| {
+        let mut row = shown_row("recipient", "recipient", "idle");
+        row.lineage_session = session.clone();
+        row.changed_at_unix_ms = Some(STOPPED_SINCE);
+        row.refused = refused.map(|(kind, at_unix_ms)| TurnRefused {
+            refusal: HookRefusal {
+                kind,
+                line: LINE.into(),
+            },
+            at_unix_ms,
+        });
+        row
+    };
+    let mut working = row(None);
+    working.set_activity("working");
+    working.turn.phase = crate::model::TurnPhase::Working;
+    // What the doorbell would ring the worker for now, each marked rung as
+    // the bell marks it, so only a new episode rings again.
+    let rings = |runtime: &mut Runtime| -> Vec<String> {
+        let due: Vec<_> = runtime
+            .status_rings_due()
+            .into_iter()
+            .filter(|ring| ring.recipient == "agent-2")
+            .collect();
+        for ring in &due {
+            runtime.status_rung(ring);
+        }
+        due.into_iter().map(|ring| ring.line).collect()
+    };
+
+    let first = STOPPED_SINCE;
+    runtime.snapshot.navigator.agents = vec![row(Some((RefusalKind::Error, first)))];
+    runtime.warn_missions(first);
+    runtime.warn_missions(first + 29_000);
+    assert!(rings(&mut runtime).is_empty(), "not before 30 s");
+    runtime.warn_missions(first + 30_000);
+    assert_eq!(rings(&mut runtime), [GO_ON]);
+    runtime.warn_missions(first + 31_000);
+    assert!(rings(&mut runtime).is_empty(), "rung once per refusal");
+
+    runtime.snapshot.navigator.agents = vec![working.clone()];
+    runtime.warn_missions(first + 40_000);
+    let second = first + MINUTE;
+    runtime.snapshot.navigator.agents = vec![row(Some((RefusalKind::Error, second)))];
+    runtime.warn_missions(second + 89_000);
+    assert!(rings(&mut runtime).is_empty(), "the second waits 90 s");
+    runtime.warn_missions(second + 90_000);
+    assert_eq!(rings(&mut runtime), [GO_ON], "a new refusal rings again");
+
+    // A third refusal in the window is the Conductor's, as any stop is.
+    runtime.snapshot.navigator.agents = vec![working];
+    runtime.warn_missions(second + 100_000);
+    let third = second + 2 * MINUTE;
+    runtime.snapshot.navigator.agents = vec![row(Some((RefusalKind::Error, third)))];
+    runtime.warn_missions(third);
+    runtime.warn_missions(third + 4 * MINUTE);
+    assert!(rings(&mut runtime).is_empty(), "two resumes at most");
+    assert!(warnings_of(&runtime).0.is_empty());
+    runtime.warn_missions(third + 5 * MINUTE);
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let warning = &mission
+        .nodes()
+        .find(|node| node.key == "fix")
+        .unwrap()
+        .warnings;
+    assert_eq!(
+        warning
+            .iter()
+            .map(|warning| (warning.kind, warning.cause.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            WarningKind::Stopped,
+            Some(StopCause::Error { line: LINE.into() })
+        )]
+    );
+
+    // A usage limit waits for its reset or its Conductor, never a resume.
+    let limit = third + 30 * MINUTE;
+    runtime.snapshot.navigator.agents = vec![row(Some((RefusalKind::Limit, limit)))];
+    runtime.warn_missions(limit);
+    runtime.warn_missions(limit + 2 * MINUTE);
+    assert!(rings(&mut runtime).is_empty(), "a limit is not resumed");
+}
+
 /// When the `fix` node's worker (`agent-2`, the `recipient` pane) rests in
 /// `stopped_case`: the start of the fixtures' clock, so every time is after
 /// the node went to work.
