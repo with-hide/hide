@@ -10,6 +10,7 @@ import { useShellStore } from "./store";
 import { hasLimits } from "./usage";
 import { compactTokens, usageProvider } from "./usageHistory";
 import { machineName } from "./screenMachine";
+import { countedMachines } from "./components/usage-devices";
 
 export const UsageOverview = memo(function UsageOverview({ actions }: { actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
@@ -24,10 +25,11 @@ export const UsageOverview = memo(function UsageOverview({ actions }: { actions:
   }, [actions]);
   if (!node) return <p className="p-lg text-caption text-muted-foreground" role="status">{t("overview.usage.loading")}</p>;
   const loading = node.agents.some((row) => row.consumption.state === "loading");
+  const several = countedMachines(node.node, node.history?.devices, node.history?.year.range.days ?? []).length > 1;
   const stale = node.agents.some((row) => row.consumption.state === "reading" && row.consumption.freshness === "stale");
   const unavailable = node.agents.some((row) => row.consumption.state === "unavailable" && row.consumption.cause !== "no_records");
   return <div className="usage-overview" data-usage-overview="true">
-    <div className="flex flex-wrap items-center gap-sm text-caption text-muted-foreground" data-usage-global-scope="true"><span className="font-medium text-foreground" title={t(node.history?.devices?.length ? "overview.usage.scopeDevices" : "overview.usage.scope")}>{t("overview.usage.global", { device: node.history?.devices?.length ? t("usage.devices.all") : machineName(devices, node.node, t) })}</span>{stale || unavailable ? <span role="status">{t(stale ? "overview.usage.stale" : "overview.usage.unavailable")}</span> : null}</div>
+    <div className="flex flex-wrap items-center gap-sm text-caption text-muted-foreground" data-usage-global-scope="true"><span className="font-medium text-foreground" title={t(several ? "overview.usage.scopeDevices" : "overview.usage.scope")}>{t("overview.usage.global", { device: several ? t("usage.devices.all") : machineName(devices, node.node, t) })}</span>{stale || unavailable ? <span role="status">{t(stale ? "overview.usage.stale" : "overview.usage.unavailable")}</span> : null}</div>
     {node.history ? <div className="usage-overview-history"><UsageHistory node={node} surface="year" outline={null} /></div> : <p className="text-caption text-muted-foreground" role="status">{t(loading ? "overview.usage.loading" : "overview.usage.noHistory")}</p>}
     <details className="usage-account-details"><summary className="cursor-pointer text-caption text-muted-foreground">{t("usage.history.accountLimits")}</summary><div className="usage-overview-limits flex flex-col gap-md">
       {AGENT_ADAPTERS.filter(hasLimits).map((adapter) => <div key={adapter.id} className="flex flex-col gap-sm py-sm" data-usage-row={adapter.agent_cli}>

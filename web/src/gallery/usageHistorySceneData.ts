@@ -69,5 +69,5 @@ const date_after = (date: string, since: string) => date >= since;
 /** The `devices` state's machines: this one, a paired Mac that answers, and an SSH device away for three and a half hours, sharing every day 6:3:1. */
 const DEVICE_SHARES = [["local", 0.6], ["mini", 0.3], ["windows-pc", 0.1]] as const;
 function deviceStates(now: number): UsageDeviceState[] {
-  return [{ device: "mini", way: "asked", as_of_ms: now - 60_000 }, { device: "windows-pc", way: "read", as_of_ms: now - 3.5 * 3_600_000, away: true }];
+  return [{ device: "mini", as_of_ms: now - 60_000 }, { device: "windows-pc", as_of_ms: now - 3.5 * 3_600_000, away: true }];
 }

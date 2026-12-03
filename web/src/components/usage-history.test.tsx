@@ -78,6 +78,12 @@ it("names what each machine used of the chosen day and how old an away machine's
     expect(container.querySelector('[data-usage-device-as-of="windows-pc"]')!.textContent).toBe("windows-pc · as of 3 hr. ago");
     expect(container.querySelector('[data-usage-device-as-of="mini"]')).toBeNull();
 
+    // Removed from Hide, windows-pc is no longer listed: its days still count and keep its row, with no as-of line.
+    const removed = { ...node, history: { ...node.history!, devices: node.history!.devices!.filter((state) => state.device !== "windows-pc") } };
+    await act(async () => root.render(<TooltipProvider><UsageHistory node={removed} surface="popover" outline={null} /></TooltipProvider>));
+    expect([...container.querySelectorAll("[data-usage-device]")].map((item) => item.getAttribute("data-usage-device"))).toEqual(["local", "mini", "windows-pc"]);
+    expect(container.querySelector("[data-usage-device-as-of]")).toBeNull();
+
     await act(async () => root.render(<TooltipProvider><UsageHistory node={node} surface="year" outline={null} /></TooltipProvider>));
     const before = container.querySelectorAll("[data-usage-device-row]").length;
     await act(async () => container.querySelector<HTMLButtonElement>('[data-usage-date-row="2026-10-11"] button')!.click());
