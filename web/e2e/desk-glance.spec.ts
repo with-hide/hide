@@ -6,16 +6,18 @@ import { setAgentState } from "./fixture-agents";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 import { openBesideHideBot } from "./hide-bot-room";
+import { SPAWNS, startRooms } from "./hide-bot-stack";
 
 // 개요 at a bot room's right (PRD Hide Bot 2 D-47, B21, B50, B51; drawing ⑬):
 // shown whenever no thread or session is open in the room, listing from the top
-// the bot's sessions under 세션 n and the files they opened under 파일 n with the
-// session and when, an ended session behind `› 끝남 n` opened in place, and
-// `‹ 뷰 n` opening the folded desk; a session open beside the bot shows
-// `‹ 개요 › <session>` above it, whose `‹` and Escape go back, and its head has
-// no `✕`; the width dragged on 개요's edge is the session panel's width too.
-// The family fixture's agents run `hide` from their own panes, so a session's
-// file open is a real agent's.
+// the sessions the bot's threads started under 세션 n, never one the operator
+// opened beside the room, and the files they opened under 파일 n with the
+// session and when, an ended session behind `› 끝남 n` opened in place; a
+// session open beside the bot shows `‹ 개요 › <session>` above it, whose `‹`
+// and Escape go back, and its head has no `✕`; the width dragged on 개요's edge
+// is the session panel's width too. The lists run on Hide's thread 1 and the
+// session it started (`hide-bot-stack.ts`), whose `hide file open` is a real
+// agent's; the rest on the family fixture.
 
 type Stack = { page: Page; engine: AgentFixture; daemon: Daemon };
 
@@ -38,42 +40,40 @@ async function startGlance(page: Page, name: string): Promise<Stack> {
 
 const room = (page: Page) => page.locator("[data-desk-room]");
 
-test("개요 lists the sessions opened beside Hide Bot and the file one opened with its session and time, whose row opens it on the desk and turns it seen @platform", async ({ page }) => {
+test("개요 lists the session the bot's thread started and the file it opened with its session and time, whose row opens it on the desk and turns it seen, and leaves out a session the operator opened beside it @platform", async ({ page }) => {
   test.setTimeout(150_000);
-  const { engine, daemon } = await startGlance(page, "desk-glance-list");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { engine, daemon, agent } = await startRooms(page, "desk-glance-list", true);
   try {
-    const [parent, child] = engine.panes;
+    const [other, live] = engine.panes;
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    await expect(page.locator("[data-desk-glance-empty]")).toBeVisible();
-
-    await openBesideHideBot(page, parent!);
-    await openBesideHideBot(page, child!);
-    const notes = path.join(engine.root, "fixture", "notes.md");
-    fs.writeFileSync(notes, "# notes\n");
-    const opened = await engine.runAs(child!)(["file", "open", notes]);
-    expect(opened.status, opened.out).toBe(0);
-
-    await setAgentState(daemon, parent!, "working");
-    await setAgentState(daemon, child!, "working");
+    // The operator's own session, opened beside the room, is no bot's work, so 개요 never lists it (B21).
+    await openBesideHideBot(page, other!);
     await page.locator("[data-desk-glance-back]").click();
+    fs.writeFileSync(path.join(engine.root, "fixture", "notes.md"), "# notes\n");
+    const opened = await agent!(["file", "open", "notes.md"]);
+    expect(opened.status, opened.out).toBe(0);
+    await setAgentState(daemon, live!, "working");
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    // Both work, so the newest opened is first under 세션 2; no mission, so no 미션 part.
-    await expect(page.locator("[data-desk-glance-part]")).toHaveCount(2);
-    await expect(page.locator('[data-desk-glance-part="sessions"] h3')).toHaveText("Sessions 2");
-    await expect(page.locator("[data-desk-glance-session]")).toHaveCount(2);
-    await expect(page.locator("[data-desk-glance-session]").first()).toHaveAttribute("data-desk-glance-session", child!);
-    // The file is under 파일 1, naming its session as the sidebar does and when it opened it.
+    // Of the seven sessions the thread started, the one at work is listed and the six that ended wait behind 끝남 6.
+    await expect(page.locator('[data-desk-glance-part="sessions"] h3')).toHaveText(`Sessions ${SPAWNS}`);
+    await expect(page.locator("[data-desk-glance-session]")).toHaveCount(1);
+    await expect(page.locator("[data-desk-glance-session]")).toHaveAttribute("data-desk-glance-session", live!);
+    await expect(page.locator('[data-desk-glance-more="sessions"]')).toHaveText(`Ended ${SPAWNS - 1}`);
+    await page.locator('[data-desk-glance-more="sessions"]').click();
+    await expect(page.locator(`[data-desk-glance-session="${other}"]`)).toHaveCount(0);
+    await page.locator('[data-desk-glance-more="sessions"]').click();
+    // The file is under 파일 1, naming its session and when it opened it.
     await expect(page.locator('[data-desk-glance-part="files"] h3')).toHaveText("Files 1");
     const file = page.locator("[data-desk-glance-file]");
     await expect(file).toHaveCount(1);
     await expect(file).toContainText("notes.md");
-    await expect(file.locator("[data-desk-glance-by]")).toContainText("Agent two·");
     await expect(file).toHaveAttribute("data-desk-glance-unseen", "true");
     await screenshot(page, "desk-glance-list");
 
     await file.click();
     await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toContainText("notes.md");
-    await expect(page.locator("[data-desk-tab-panel]")).toHaveAttribute("data-desk-tab-panel", "beside_session");
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
     await expect(file).not.toHaveAttribute("data-desk-glance-unseen", "true");
@@ -81,8 +81,9 @@ test("개요 lists the sessions opened beside Hide Bot and the file one opened w
     // A bot's room has no edge tab for its folded desk (operator 2026-12-03): the reply chips and 개요 open what it holds.
     await expect(page.locator("[data-desk-opener]")).toHaveCount(0);
 
-    await page.locator(`[data-desk-glance-session="${parent}"]`).click();
-    await expect(page.locator(`[data-desk-thread-panel="${parent}"]`)).toBeVisible();
+    // The session's row opens the thread that started it on that session's tab (B21).
+    await page.locator(`[data-desk-glance-session="${live}"]`).click();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();
@@ -112,27 +113,27 @@ test("▯| folds 개요 so Desk's chat takes the room, the core keeps it folded 
 
 test("an ended session waits behind the 끝남 count and opens in place, a session at work is listed at once @platform", async ({ page }) => {
   test.setTimeout(150_000);
-  const { engine, daemon } = await startGlance(page, "desk-glance-ended");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { engine, daemon } = await startRooms(page, "desk-glance-ended", true);
   try {
-    const [parent, child] = engine.panes;
-    await openBesideHideBot(page, parent!);
-    await openBesideHideBot(page, child!);
-    await page.locator("[data-desk-glance-back]").click();
-    // At rest both have ended, so 세션 2 lists none until its line is pressed.
-    await expect(page.locator('[data-desk-glance-part="sessions"] h3')).toHaveText("Sessions 2");
+    const [, live] = engine.panes;
+    await setAgentState(daemon, live!, "idle");
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    // At rest every session the thread started has ended its work, so 세션 7 lists none until its line is pressed.
+    await expect(page.locator('[data-desk-glance-part="sessions"] h3')).toHaveText(`Sessions ${SPAWNS}`);
     await expect(page.locator("[data-desk-glance-session]")).toHaveCount(0);
     const ended = page.locator('[data-desk-glance-more="sessions"]');
-    await expect(ended).toHaveText("Ended 2");
+    await expect(ended).toHaveText(`Ended ${SPAWNS}`);
     await ended.click();
     await expect(ended).toHaveAttribute("aria-expanded", "true");
-    await expect(page.locator("[data-desk-glance-session]")).toHaveCount(2);
+    await expect(page.locator("[data-desk-glance-session]")).toHaveCount(SPAWNS);
     await ended.click();
     await expect(page.locator("[data-desk-glance-session]")).toHaveCount(0);
-    // One at work comes out from behind the line.
-    await setAgentState(daemon, parent!, "working");
+    // At work the live one comes out from behind the line.
+    await setAgentState(daemon, live!, "working");
     await expect(page.locator("[data-desk-glance-session]")).toHaveCount(1);
-    await expect(page.locator("[data-desk-glance-session]")).toHaveAttribute("data-desk-glance-session", parent!);
-    await expect(ended).toHaveText("Ended 1");
+    await expect(page.locator("[data-desk-glance-session]")).toHaveAttribute("data-desk-glance-session", live!);
+    await expect(ended).toHaveText(`Ended ${SPAWNS - 1}`);
     await screenshot(page, "desk-glance-ended");
   } finally {
     daemon.stop();
@@ -154,8 +155,7 @@ test("a session beside Desk shows the way back to 개요 above it, whose ‹ and
 
     await crumb.locator("[data-desk-glance-back]").click();
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    await setAgentState(daemon, parent!, "working");
-    await page.locator(`[data-desk-glance-session="${parent}"]`).click();
+    await openBesideHideBot(page, parent!);
     await expect(room(page)).toHaveAttribute("data-desk-room", "session");
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").focus();
     await page.keyboard.press("Escape");

@@ -1,11 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { agentPane, reportedMarker } from "./agent-pane";
-import { startFixture, type AgentFixture } from "./engine-fixture";
-import { seedLedger, startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot } from "./wire";
+import { SPAWNS, startRooms, type AgentRunner } from "./hide-bot-stack";
+import { screenshot } from "./wire";
 
 // PRD Hide Bot 2 (Doop drawings ①, ④, ⑦, ⑬, tabs.html) on an isolated engine
 // and hided: `+` beside 봇 makes a bot whose tile opens its own room, with 개요
@@ -19,105 +16,6 @@ import { enterWorkspace, screenshot } from "./wire";
 // starts, as the core keeps them; both panes run the stand-in agent, and the
 // thread's live session opens a file from its own pane as a real agent's
 // `hide file open` does.
-
-const POSTED = 1_796_000_000_000;
-const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-
-/** Hide Bot switched on. */
-function deskStore(): string {
-  return JSON.stringify({
-    schema_version: 1,
-    selection: { agent: "claude", model: null, effort: null },
-    settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, permission: "allow_all" },
-    conversation: { generation: 1, dropped: 0, next_id: 1, items: [] },
-    sessions: [],
-    choices: [],
-    read: true,
-    changed_at_ms: 1,
-  });
-}
-
-/** How many sessions thread 1 started: past what the strip shows at the panel's width, so its tabs slide. */
-const SPAWNS = 7;
-const intent = (at: number) => `rooms-intent-${at}`;
-
-/**
- * The ledger with Hide Bot registered and its spawns: the last runs in `live`, the fixture's second pane; the ones
- * before it ran in panes that are gone, whose tabs stay dimmed.
- */
-function ledger(node: string, live: string, repo: string, liveSession: string): string {
-  const desk = { pane_id: "hide:desk", name: "hide:desk", kind: "hide", device_id: node, session: digest("hide:desk") };
-  const agents: unknown[] = [{ id: "agent-1", name: "hide:desk", machine: node, host_scope: "hide", native_machine: "hide", session: "hide:desk", instance: "hide:desk", pane: "hide:desk", parent: null, origin: null, project: null, actor: desk, ended: false, forked: false }];
-  const spawns: unknown[] = [];
-  for (let at = 0; at < SPAWNS; at += 1) {
-    const running = at === SPAWNS - 1;
-    const pane = running ? live : `gone-${at}`;
-    const session = running ? liveSession : `gone-session-${at}`;
-    const name = `rooms-session-${at}`;
-    // One counter numbers agents and spawns alike: spawn-2, agent-3, spawn-4, agent-5, …
-    const spawn = 2 + 2 * at;
-    agents.push({ id: `agent-${spawn + 1}`, name, machine: node, host_scope: "claude", native_machine: "claude", session, instance: pane, pane, parent: null, origin: "agent-1", project: repo, actor: { pane_id: pane, name, kind: "claude", device_id: node, session: digest(session) }, ended: !running, forked: false });
-    spawns.push({ names: { workspace: "pending", tab: "pending" }, id: `spawn-${spawn}`, parent: "agent-1", mode: "handoff", machine: null, intent: intent(at), name, kind: "claude", repo, branch: "main", requested_path: null, args: [], path: repo, pane, terminal: null, typed: 0, shell: null, child: `agent-${spawn + 1}`, completed: true, auto_watch_id: null, reserved_at_unix_ms: at + 1 });
-  }
-  return JSON.stringify({ version: 1, next_id: 2 + 2 * SPAWNS, letters: [], watches: [], agents, spawns, spawn_placement_revision: 1 });
-}
-
-/** Thread 1: the operator's post, and a reply naming `other`, a session the thread did not start. */
-function threadFiles(other: string): { index: string; body: string } {
-  const text = "1.3.1 릴리스 준비됐어?";
-  const reply = `세션을 띄웠어요. 설치 화면은 @session(${other} Agent one)에서 보고 있어요.`;
-  const index = {
-    schema_version: 1,
-    next_number: 2,
-    lines: [{
-      number: 1, opener: { kind: "operator" }, at_ms: POSTED, last_at_ms: POSTED + 60_000, agent: "claude", text, replies: 1, files: 0,
-      preview: { kind: "text", text: reply }, last_reply: 2, seen: 2,
-      spawned: Array.from({ length: SPAWNS }, (_, at) => ({ intent: intent(at), at_ms: POSTED + at })),
-    }],
-  };
-  const body = {
-    schema_version: 1,
-    number: 1,
-    head: { item: 1, text, mentions: [], attachments: [], at_ms: POSTED },
-    conversation: { generation: 1, dropped: 0, next_id: 3, items: [
-      { kind: "reply", id: 2, agent: "claude", text: reply, at_ms: POSTED + 60_000, state: "done", thought_ms: null, mentions: [{ pane_id: other, name: "Agent one", agent_kind: "claude", mark: null }], missions: [] },
-    ] },
-    queued: [],
-  };
-  return { index: JSON.stringify(index), body: JSON.stringify(body) };
-}
-
-type AgentRunner = Awaited<ReturnType<typeof agentPane>>;
-type Stack = { page: Page; engine: AgentFixture; daemon: Daemon; agent: AgentRunner | null };
-
-/**
- * Hide Bot on, and with `thread` its thread 1 and spawns: both shell panes run the stand-in agent, the second the
- * thread's live session on the session it reported, whose `hide` runs come back as `agent`.
- */
-async function startRooms(page: Page, name: string, thread: boolean): Promise<Stack> {
-  const engine = await startFixture({ agents: false });
-  const repo = path.join(engine.root, "fixture");
-  const first = await startHided(engine, name);
-  const [other, live] = engine.panes;
-  let agent: AgentRunner | null = null;
-  if (thread) {
-    await agentPane(engine, first.stateDir, other);
-    agent = await agentPane(engine, first.stateDir, live);
-  }
-  const daemon = await first.restart((stateDir) => {
-    fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
-    if (!thread) return;
-    seedLedger(stateDir, ledger(first.node, live, repo, fs.readFileSync(reportedMarker(engine.root, live), "utf8")));
-    const { index, body } = threadFiles(other);
-    fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), index);
-    fs.writeFileSync(path.join(stateDir, "desk", "threads", "1.json"), body);
-  });
-  await page.goto("about:blank");
-  await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
-  await enterWorkspace(page, "fixture");
-  return { page, engine, daemon, agent };
-}
 
 const room = (page: Page) => page.locator("[data-desk-room]");
 
