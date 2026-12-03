@@ -46,9 +46,17 @@ export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: s
  */
 export type SessionEnd = { session: DeskSessionRef; stopped: boolean; reason: string | null; atMs: number | null };
 
+/** How a session's turn ended, as the core names it (`contracts/snapshot-wire-enums.json`: `session_end`). */
+export type SessionEndKind = Extract<DeskItem, { kind: "session_end" }>["end"];
+
+/** An end Hide recorded, as the shared line draws it. */
+export function sessionEnd(session: DeskSessionRef, end: SessionEndKind, atMs: number | null): SessionEnd {
+  return { session, stopped: end !== "done", reason: end === "done" ? null : end, atMs };
+}
+
 /** A thread's end line as the shared line draws it. */
 export function deskSessionEnd(item: Extract<DeskItem, { kind: "session_end" }>): SessionEnd {
-  return { session: { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id }, stopped: item.end !== "done", reason: item.end === "done" ? null : item.end, atMs: item.at_ms };
+  return sessionEnd({ name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id }, item.end, item.at_ms);
 }
 
 /** The session a letter's line names, the one it went to or came from, from the line's own mark and agent. */

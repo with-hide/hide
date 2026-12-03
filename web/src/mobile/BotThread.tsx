@@ -11,11 +11,12 @@ import { CornerDownRightIcon, MailIcon, PlusIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
+import { SessionEndLine } from "../components/conversation/session-end-line";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { DESK_ANSWER_MAX, markedMission } from "../desk";
+import { DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -239,6 +240,12 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
           <span aria-hidden="true">·</span>
           <span className="min-w-0 truncate font-mono text-foreground">{item.sent}</span>
         </p>
+      );
+    case "session_end":
+      return (
+        <div data-phone-bot-item="session_end">
+          <SessionEndLine end={sessionEnd({ name: item.name, mark: null, agent_kind: null }, item.end, item.at_ms)} />
+        </div>
       );
     case "job":
       return item.title ? (
