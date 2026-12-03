@@ -713,7 +713,8 @@ fn the_seats_are_shared_by_every_bot() {
 /// takes its threads out of every list and every message at once, and once
 /// they are let go the sessions run on as the operator's.
 #[test]
-fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
+fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go_with_every_chip_naming_one_gone()
+ {
     let root = tempfile::tempdir().unwrap();
     let mut fixture = Fixture::new(root.path());
     let child = fixture.ledger.agents.last().unwrap().id.clone();
@@ -734,10 +735,22 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
     assert!(runtime.bot_work_kept().is_empty());
     assert_eq!(bots(runtime)[1]["running"], 1);
     runtime.missions.book.missions.clear();
+    // Hide's thread names the bot's: its chip reads as gone once the bot is (B15).
+    let chip = json!([{"kind": "thread", "id": "1", "name": "fix"}]);
+    let naming = call(
+        runtime,
+        json!({"send": {"text": "@fix 이어서", "mentions": chip}}),
+    )
+    .unwrap();
+    let naming = naming["thread"].as_u64().unwrap();
 
     assert_eq!(delete(runtime, "b1"), Ok(json!({"bot": "b1"})));
     assert_eq!(bots(runtime).len(), 1, "it left every list at once");
-    assert!(rows(runtime).is_empty(), "and its threads with it");
+    let numbers: Vec<Value> = rows(runtime)
+        .iter()
+        .map(|row| row["number"].clone())
+        .collect();
+    assert_eq!(numbers, vec![json!(naming)], "and its threads with it");
     assert_eq!(
         call(runtime, json!({"send": {"thread": 1, "text": "late"}})).unwrap_err(),
         "thread_not_found"
@@ -755,6 +768,12 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
     assert!(runtime.desk.seats.of(1).is_none());
     runtime.desk_bot_deleted("b1");
     assert!(runtime.desk.bots.list.get("b1").is_none());
+    let page = call(runtime, json!({"read": {"thread": naming}})).unwrap();
+    assert_eq!(
+        page["gone_threads"],
+        json!([1]),
+        "the deleted bot's thread chip"
+    );
 }
 
 /// B28, B52, D-39: a mission's Conductor a thread handed off with no
