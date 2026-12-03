@@ -24,12 +24,12 @@ export const PHONE_TABS: readonly { id: PhoneTab; icon: LucideIcon; label: Messa
 
 /**
  * What waits on the operator in each place: the agent list's 내 차례, its rows, the automations that stopped for a person (each its own
- * line there, PRD automations D-12, B23), the once automations whose run ended (mission-104 S-5), the missions that are their own item and
+ * line there, PRD automations D-12, B23), the missions that are their own item and
  * the Hide Bot threads that ask (PRD Hide Bot 2 B37, B40), the number the desktop's 내 차례 says; and the missions with anything in
  * theirs; the bot, automations and PR tabs have no count (B28; Hide Bot 2 D-38: a bot tile's dot says it).
  */
 function useBadges(): Record<PhoneTab, number> {
-  const agents = usePhone((s) => (s.groups?.find((group) => group.group === "needs_you")?.count ?? 0) + s.automationAsks.length + s.automationLooks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
+  const agents = usePhone((s) => (s.groups?.find((group) => group.group === "needs_you")?.count ?? 0) + s.automationAsks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
   const missions = useMissionBadge();
   return { agents, missions, bots: 0, automations: 0, prs: 0 };
 }

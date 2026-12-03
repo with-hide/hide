@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { projectRows as listRows, activeCheckouts, cardSingleValue, checkoutHasSecondLine, checkoutNameParts, checkoutRowExpansion, projectCheckout, projectRowExpansion, relativeActivity, shownPullRequest } from "./projects";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { MissionAsk } from "./missions";
+import type { OwnAsk } from "./ownAsks";
 import type { AgentRow, Checkout, GithubStatus, PullRequest, Workspace } from "./snapshot";
 
 const t = initializeInterfaceI18n("en").t;
@@ -404,6 +405,15 @@ describe("a mission in Needs You (PRD mission-node-simple D-19, B14)", () => {
     expect(needsYou).toMatchObject({ kind: "raised", group: "needs_you", asks: [] });
     const raised = needsYou as Extract<typeof needsYou, { kind: "raised" }>;
     expect([raised.agents.map((row) => row.chip), raised.more.map((row) => row.agent.pane_id)]).toEqual([["Mac mini"], ["m2"]]);
+  });
+
+  // Operator decision 2026-12-03: a once automation's ended run is to read, so it opens Done, right after Needs You.
+  it("draws a once automation's result in Done, after Needs You, and opens Done for it alone", () => {
+    const look = { kind: "automation_look", ask: { automation: { id: "once" }, run: null, since_unix_ms: 4, device_id: "local" } } as unknown as OwnAsk;
+    const both = listRows([], {}, [], null, [], [{ kind: "mission", ask }, look]).filter((row) => row.kind === "raised");
+    expect(both.map((row) => [row.group, row.asks.map((own) => own.kind)])).toEqual([["needs_you", ["mission"]], ["done", ["automation_look"]]]);
+    const alone = listRows([], {}, [], null, [], [look]).filter((row) => row.kind === "raised");
+    expect(alone.map((row) => row.group)).toEqual(["done"]);
   });
 
   it("leaves Needs You out with no mission and no agent in it", () => {

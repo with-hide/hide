@@ -153,13 +153,13 @@ export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "pho
 
 const LOOK_AGENT = "l1";
 
-/** The one agent the scenes open: its row carries the 볼 것 mark (B11). */
+/** The one agent the scenes open: its row carries the 볼 것 mark (B11), in 읽을 것 (operator decision 2026-12-03). */
 export function phoneLookGroups(): AgentGroup[] {
   const parent = agent(LOOK_AGENT, "PR 2090 리뷰 반영", 3, {
-    group: "needs_you", mark: "look", status_code: "idle", emphasized: true, place: "hide · fix/review-2090",
-    line: { text: "경로 구분자 수정", mode: "request", tone: "warning" },
+    group: "done", mark: "look", status_code: "idle", emphasized: true, place: "hide · fix/review-2090",
+    line: { text: "경로 구분자 수정", mode: "news", tone: "news" },
   });
-  return [{ group: "needs_you", count: 1, rows: [row(parent)] }];
+  return [{ group: "done", count: 1, rows: [row(parent)] }];
 }
 
 const KEY: AgentKey = { device_id: "local", pane_id: LOOK_AGENT };

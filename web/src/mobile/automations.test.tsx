@@ -321,8 +321,10 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
 
 // mission-104 S-5: a once automation reads as its date with the clock mark, a
 // done one comes after the rest, and the one whose run ended is a line of
-// 내 차례 counted in the agents tab until the core takes it away.
-it("lists a once automation by its date, a done one last, and the one whose run ended as a counted line of 내 차례", async () => {
+// 읽을 것 until the core takes it away: a result to read, never the
+// operator's turn, so 내 차례 and the agents tab do not count it (operator
+// decision 2026-12-03).
+it("lists a once automation by its date, a done one last, and the one whose run ended as a line of 읽을 것", async () => {
   const once = { kind: "once" as const, date: "2026-11-26", time: "09:00" };
   const waiting = automation("week", { name: "Check webhooks", schedule: once, next_run_at_unix_ms: NOW + 7 * 24 * HOUR });
   const ended = automation("migration", {
@@ -332,12 +334,15 @@ it("lists a once automation by its date, a done one last, and the one whose run 
   const { container, serve, click, sent, unmount } = await connect(null);
   try {
     await serve({ type: "automations", items: [ended, automation("daily"), waiting], zone: ZONE, looks: ["migration"] });
-    const look = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-look="migration"]')!;
+    expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
+    const look = container.querySelector('[data-phone-group="done"] [data-phone-automation-look="migration"]')!;
     expect(look.querySelector('[data-automation-mark="once"]')).not.toBeNull();
+    expect(look.querySelector('[data-mark="done"]')).not.toBeNull();
+    expect(container.querySelector('[data-phone-group="done"] [data-phone-group-count]')!.getAttribute("data-phone-group-count")).toBe("1");
     const line = look.querySelector('[data-automation-look-line="ok"]')!;
     expect(line.textContent).toBe("Automation · once · Done · 4m");
     expect(line.querySelector("svg.text-success")).not.toBeNull();
-    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     // Opening the line looks at its run: the core is told once, with the run, and the automation's page opens.
     await click('[data-phone-automation-look="migration"] [data-slot="row-overlay-button"]');
     expect(sent()).toEqual([expect.objectContaining({ type: "automation", action: "look_seen", id: "migration", run: 1 })]);

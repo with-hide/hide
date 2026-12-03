@@ -250,6 +250,24 @@ it("gathers another computer's automations that stopped for a person", async () 
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);
 });
 
+// Operator decision 2026-12-03: another computer's once automation whose run ended is a line of 읽을 것 here, with its
+// computer's mark and the finished mark, never of 내 차례, and opens on it.
+it("gathers another computer's once automation results into 읽을 것", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await render(watch);
+  const run = { kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: 0, ended_at_unix_ms: 60_000, state: "succeeded", attempt: 1, seen: false };
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }] } as never);
+  expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-gathered-look]')).toBeNull();
+  const done = container.querySelector('[data-phone-group="done"]')!;
+  expect(done.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
+  const look = done.querySelector<HTMLElement>(`[data-phone-gathered-look="${MINI.room}|once"]`)!;
+  expect(look.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("done");
+  expect(chip(look)).toBe("맥미니");
+  await act(async () => look.querySelector<HTMLElement>("button")!.click());
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=once`);
+});
+
 // A list a computer cut to fit one relay message says so in 모두, per computer, as that computer's own list does.
 it("says which computer's list left agents out", async () => {
   pair(MAC, MINI);

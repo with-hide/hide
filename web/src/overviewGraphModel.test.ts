@@ -210,12 +210,13 @@ describe("current sessions in the Overview graph", () => {
 // Overview focus B2-B8, B17-B18: projection uses authoritative marks, not bucket.
 describe("Overview focus", () => {
   const panes = (model: Model) => model.agents.map((row) => row.agent.pane_id);
-  it("counts a turn by the core's group alone: a Seen demand or a read View stays on the map as idle, with operator-first list order", () => {
-    const p = project("focus", [agent("rest", { mark: "quiet" }), agent("sleep", { mark: "asleep" }), agent("unknown", { mark: "unknown" }), agent("result", { mark: "unread" }), agent("worker", { mark: "waiting" }), agent("seen-ask", { mark: "turn", group: "seen" }), agent("read-look", { mark: "look", group: "seen" }), agent("ask", { mark: "turn", group: "needs_you" }), agent("unread-look", { mark: "look", group: "needs_you" })]);
+  // A View to look at is to read (operator decision 2026-12-03): its row stands with the results, never the turn.
+  it("counts a turn by the core's group alone: a Seen demand stays on the map as idle and a View to look at with the results, with operator-first list order", () => {
+    const p = project("focus", [agent("rest", { mark: "quiet" }), agent("sleep", { mark: "asleep" }), agent("unknown", { mark: "unknown" }), agent("result", { mark: "unread" }), agent("worker", { mark: "waiting" }), agent("seen-ask", { mark: "turn", group: "seen" }), agent("ask", { mark: "turn", group: "needs_you" }), agent("look", { mark: "look", group: "done" })]);
     const all = overviewGraphModel([p], undefined, null);
-    expect(panes(all)).toEqual(["ask", "unread-look", "worker", "result", "unknown", "read-look", "rest", "seen-ask"]);
-    expect(all.counts).toEqual({ all: 8, turn: 2, working: 1, results: 1 });
-    for (const [focus, expected] of [["turn", ["ask", "unread-look"]], ["working", ["worker"]], ["results", ["result"]]] as const) {
+    expect(panes(all)).toEqual(["ask", "worker", "look", "result", "unknown", "rest", "seen-ask"]);
+    expect(all.counts).toEqual({ all: 7, turn: 1, working: 1, results: 2 });
+    for (const [focus, expected] of [["turn", ["ask"]], ["working", ["worker"]], ["results", ["look", "result"]]] as const) {
       expect(panes(overviewGraphModel([p], undefined, null, { focus, includeResting: false }))).toEqual(expected);
     }
     expect(panes(overviewGraphModel([p], undefined, null, { focus: "all", includeResting: true })).slice(-2)).toEqual(["seen-ask", "sleep"]);
