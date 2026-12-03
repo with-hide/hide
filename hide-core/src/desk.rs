@@ -1474,6 +1474,11 @@ impl DeskStore {
     pub(crate) fn save(&self, stored: Stored) {
         self.file.save(stored);
     }
+
+    /// [`Self::save`], with the wait for that write.
+    pub(crate) fn save_written(&self, stored: Stored) -> crate::latest_file::Written {
+        self.file.save_written(stored)
+    }
 }
 
 #[cfg(test)]

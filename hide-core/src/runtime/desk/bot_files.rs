@@ -20,7 +20,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::jobs::DeskHandle;
-use crate::desk::bots::BotMemory;
+use crate::desk::bots::{BotMemory, FolderRefused};
 use crate::latest_file::Written;
 use crate::model::MemoryAction;
 
@@ -51,6 +51,9 @@ pub(super) enum Step {
     Memory { on: bool, memory: Option<BotMemory> },
     /// The bot is being deleted.
     Delete,
+    /// The default bot's agent is copied to `desk.json` for an older Hide,
+    /// each write after the one before is on disk (B8).
+    Copy,
 }
 
 /// What the worker reaches, fixed for the runtime's life.
@@ -94,6 +97,13 @@ impl BotFiles {
 
     pub(super) fn installed(&self) -> bool {
         self.places.is_some()
+    }
+
+    /// Whether the worker has nothing left to do and no turn under way.
+    #[cfg(test)]
+    pub(super) fn idle(&self) -> bool {
+        let queue = self.lock();
+        !queue.active && queue.bots.is_empty() && queue.photos.is_empty()
     }
 
     /// Bot `bot` needs a turn: queued once, however often it is asked
@@ -237,6 +247,14 @@ fn turn(places: &Places, bot: &str) {
                 .handle
                 .apply(|runtime| runtime.desk_bot_memory_switched(bot, switched));
         }
+        Step::Copy => {
+            if let Err(error) = copy(places) {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.default_agent_copy_failed",
+                    "error": error,
+                }));
+            }
+        }
         Step::Delete => {
             if let Err(error) = delete(places, bot) {
                 crate::diagnostic!(json!({
@@ -279,9 +297,13 @@ fn switch(places: &Places, on: bool, memory: BotMemory) -> Switched {
 /// to another folder, never turns that project's Memory on, and a delete
 /// never reaches it.
 fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
-    let real = crate::desk::bots::own_folder(&places.desk, bot)
-        .map_err(Switched::Failed)?
-        .ok_or(Switched::Refused("desk_bot_memory_not_own"))?;
+    let real = match crate::desk::bots::bot_folder(&places.desk, bot, true) {
+        Ok(Some(real)) => real,
+        Ok(None) | Err(FolderRefused::NotOwn(_)) => {
+            return Err(Switched::Refused("desk_bot_memory_not_own"));
+        }
+        Err(FolderRefused::Failed(error)) => return Err(Switched::Failed(error)),
+    };
     let identity = crate::memory_hook::project_identity(
         places.link.as_ref(),
         &places.node,
@@ -316,12 +338,60 @@ fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
     Ok(memory)
 }
 
-/// Whether `memory` is bot `bot`'s own: the project of its folder at its
-/// place under Desk's folder, so a delete resumed from the disk never
-/// reaches another folder's Memory.
-fn owned(places: &Places, bot: &str, memory: &BotMemory) -> bool {
-    crate::desk::bots::owned_place(&places.desk, bot)
-        .is_some_and(|place| hide_platform::path::to_wire_lossy(&place) == memory.root)
+/// Whether `memory` is bot `bot`'s own: the project its own folder is now
+/// (`desk::bots::bot_folder`), by its id and folder, so a delete resumed
+/// from the disk never reaches another folder's Memory. A folder already
+/// gone took its Memory before it went, and one a link lends is no bot's;
+/// a folder or project that cannot be read fails the step, which a later
+/// start runs again.
+fn owned(places: &Places, bot: &str, memory: &BotMemory) -> Result<bool, String> {
+    let real = match crate::desk::bots::bot_folder(&places.desk, bot, false) {
+        Ok(Some(real)) => real,
+        Ok(None) | Err(FolderRefused::NotOwn(_)) => return Ok(false),
+        Err(FolderRefused::Failed(error)) => return Err(error),
+    };
+    let identity = crate::memory_hook::project_identity(
+        places.link.as_ref(),
+        &places.node,
+        &hide_platform::path::to_wire_lossy(&real),
+        PROJECT_WAIT,
+    )?;
+    Ok(identity.id == memory.id
+        && hide_platform::path::to_wire_lossy(&identity.root) == memory.root
+        && hide_platform::path::to_wire_lossy(&real) == memory.root)
+}
+
+/// The default bot's agent copied to `desk.json`: what the copy changes to
+/// is kept with the record and on disk first, then the copy is written,
+/// then kept as written, so a stop between any two leaves a start that
+/// tells this build's write from an older Hide's change
+/// (`Runtime::desk_bot_copy_matched`). A failed write leaves it for the
+/// next change or start.
+fn copy(places: &Places) -> Result<(), String> {
+    let Some((agent, kept)) = places
+        .handle
+        .change(|runtime| (runtime.desk_bot_copy_begin(), false))
+        .flatten()
+    else {
+        return Ok(());
+    };
+    kept.wait(DISK_WAIT)
+        .map_err(|error| format!("the bots it waited for: {error}"))?;
+    let Some(written) = places
+        .handle
+        .change(|runtime| (runtime.desk_bot_copy_write(agent), false))
+        .flatten()
+    else {
+        return Ok(());
+    };
+    written
+        .wait(DISK_WAIT)
+        .map_err(|error| format!("desk.json it waited for: {error}"))?;
+    places.handle.apply(|runtime| {
+        runtime.desk_bot_copy_done(agent);
+        false
+    });
+    Ok(())
 }
 
 fn wait_all(waits: Vec<Written>) -> Result<(), String> {
@@ -352,7 +422,7 @@ fn delete(places: &Places, bot: &str) -> Result<(), String> {
     // 3. Its Memory by the project it was turned on as, its folder and its
     // picture.
     if let Some(memory) = &gone.memory {
-        if owned(places, bot, memory) {
+        if owned(places, bot, memory)? {
             switch_memory(places, memory, MemoryAction::Delete)?;
         } else {
             crate::diagnostic!(json!({
@@ -361,7 +431,15 @@ fn delete(places: &Places, bot: &str) -> Result<(), String> {
             }));
         }
     }
-    crate::desk::bots::remove_folder(&places.desk, bot)?;
+    match crate::desk::bots::remove_folder(&places.desk, bot) {
+        Ok(()) => {}
+        // Another folder's: left with what it holds, and the delete goes on.
+        Err(FolderRefused::NotOwn(reason)) => crate::diagnostic!(json!({
+            "component": "desk", "kind": "desk.bot_folder_not_own",
+            "bot": bot, "reason": reason,
+        })),
+        Err(FolderRefused::Failed(error)) => return Err(error),
+    }
     if let Some(photo) = &gone.photo {
         crate::desk::bots::remove_photo(&places.files, photo)?;
     }

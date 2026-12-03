@@ -12,9 +12,11 @@ fn bot(id: &str, name: &str) -> Value {
     serde_json::json!({"id": id, "name": name, "agent": "codex", "memory": false, "at_ms": 1})
 }
 
-/// B30: a machine that only ever had Hide Bot gets the default bot from
-/// `desk.json`'s choice once, keeping the agent and the box in `desk.json`
-/// for an older Hide, and writes it on the start that made it.
+/// B8, B30: a machine that only ever had Hide Bot gets the default bot from
+/// `desk.json`'s choice once, its agent with the model and effort the box
+/// picked for it, together, the box kept in `desk.json` for an older Hide
+/// and the copy of its agent there as `desk.json` has it, and writes it on
+/// the start that made it.
 #[test]
 fn a_first_start_makes_the_default_bot_from_the_box_desk_json_kept() {
     let root = tempfile::tempdir().unwrap();
@@ -27,10 +29,17 @@ fn a_first_start_makes_the_default_bot_from_the_box_desk_json_kept() {
     };
     assert_eq!((hide.id.as_str(), hide.name.as_str()), ("hide", "Hide"));
     assert_eq!(hide.model.as_deref(), Some("opus"));
-    // Its agent and box stay `desk.json`'s, read by an older Hide too.
+    // Its box stays `desk.json`'s, read by an older Hide too.
     assert_eq!(
         (hide.agent, hide.selection.clone()),
-        (None, DeskSelection::default())
+        (Some(AdapterId::CLAUDE), DeskSelection::default())
+    );
+    assert_eq!(
+        restored.list.copy,
+        Some(DefaultCopy {
+            copied: None,
+            copying: None
+        })
     );
 
     // A default agent the box did not pick keeps no model of another agent.

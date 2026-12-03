@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use super::super::Runtime;
 use super::bot_files::{BotFiles, Dropped, Places, Step, Switched};
+use crate::desk::AdapterId;
 use crate::desk::bots::{
     Bot, BotList, BotMemory, BotProject, BotsRestored, DEFAULT_BOT, RECORDS_MAX,
 };
@@ -145,7 +146,7 @@ impl Runtime {
         if self.desk.threads.bots_written().is_none() {
             after();
         } else {
-            self.desk.bots.after_save.add(after);
+            self.desk.bots.after_save.add(after, "desk.bots");
         }
     }
 
@@ -188,11 +189,59 @@ impl Runtime {
             return Step::Delete;
         }
         if found.is_default() {
-            return Step::Nothing;
+            let copy = self.desk.bots.list.copy.as_ref();
+            let copying = copy.is_some_and(|copy| copy.copying.is_some());
+            return if copying || self.desk.stored.settings.default_agent != found.agent {
+                Step::Copy
+            } else {
+                Step::Nothing
+            };
         }
         Step::Memory {
             on: found.memory,
             memory: found.memory_project.clone(),
+        }
+    }
+
+    /// The default bot's copy turn begins: what its copy in `desk.json` is
+    /// changing to, the record's agent, kept in `bots.json` with the record
+    /// before the copy is written, and the wait for that write; none when
+    /// the copy already names it or the bots cannot be written (B8).
+    pub(super) fn desk_bot_copy_begin(&mut self) -> Option<(Option<AdapterId>, Written)> {
+        let agent = self.desk.bots.list.get(DEFAULT_BOT)?.agent;
+        let copy = self.desk.bots.list.copy.get_or_insert_default();
+        if copy.copying.is_none() && self.desk.stored.settings.default_agent == agent {
+            return None;
+        }
+        copy.copying = Some(crate::desk::bots::Copying { agent });
+        Some((agent, self.desk_bots_save()?))
+    }
+
+    /// The copy is written as `agent`, the wait for it; none when another
+    /// turn changed what is being written.
+    pub(super) fn desk_bot_copy_write(&mut self, agent: Option<AdapterId>) -> Option<Written> {
+        let copy = self.desk.bots.list.copy.as_ref()?;
+        if copy.copying != Some(crate::desk::bots::Copying { agent }) {
+            return None;
+        }
+        self.desk.stored.settings.default_agent = agent;
+        self.save_desk_written()
+    }
+
+    /// The copy was written as `agent`: kept as written, and another turn
+    /// asked for when the record moved on meanwhile.
+    pub(super) fn desk_bot_copy_done(&mut self, agent: Option<AdapterId>) {
+        let Some(copy) = self.desk.bots.list.copy.as_mut() else {
+            return;
+        };
+        if copy.copying != Some(crate::desk::bots::Copying { agent }) {
+            return;
+        }
+        copy.copied = agent;
+        copy.copying = None;
+        self.desk_bots_save();
+        if self.desk.bots.list.get(DEFAULT_BOT).map(|hide| hide.agent) != Some(agent) {
+            self.desk.bots.files.want(DEFAULT_BOT);
         }
     }
 
@@ -318,7 +367,6 @@ impl Runtime {
         let Some(bot) = self.desk.bots.list.get(self.desk.bots.owner(named)) else {
             return super::seat::SeatBot::default();
         };
-        let folder = self.desk_bot_dir(&bot.id);
         let project = bot.project.as_ref().and_then(|project| {
             self.catalog_workspaces()
                 .find(|workspace| workspace.id == project.id)
@@ -343,7 +391,7 @@ impl Runtime {
                 memory,
             });
         super::seat::SeatBot {
-            work: folder.filter(|_| !bot.is_default()),
+            made: (!bot.is_default()).then(|| bot.id.clone()),
             brief,
             memory,
         }
@@ -543,11 +591,9 @@ impl Runtime {
         }
         let own =
             (bot.agent, &bot.model, &bot.effort) != (before.agent, &before.model, &before.effort);
-        // The default bot's agent is copied where an older Hide reads it.
-        if bot.is_default() && bot.agent != before.agent {
-            self.desk.stored.settings.default_agent = bot.agent;
-            self.save_desk();
-        }
+        // The default bot's agent is copied where an older Hide reads it,
+        // once its record is on disk (B8).
+        let copy = bot.is_default() && bot.agent != before.agent;
         let memory = bot.memory != before.memory;
         let dropped = before
             .photo
@@ -557,6 +603,9 @@ impl Runtime {
             *kept = bot;
         }
         self.desk_bots_save();
+        if copy {
+            self.desk.bots.files.want(DEFAULT_BOT);
+        }
         // A new agent, model or effort is the box's next pick too (D-10).
         if own {
             self.desk_selection_reset(&id);
@@ -792,13 +841,6 @@ impl Runtime {
         self.desk_bots_save();
         crate::diagnostic!(json!({"component": "desk", "kind": "desk.bot_deleted", "bot": id}));
         false
-    }
-
-    /// The folder bot `id`'s threads run in ([`crate::desk::bots::bot_dir`]);
-    /// none before Desk's store is installed.
-    pub(super) fn desk_bot_dir(&self, id: &str) -> Option<PathBuf> {
-        let desk = self.desk.bots.folder.as_deref()?;
-        Some(crate::desk::bots::bot_dir(desk, id))
     }
 
     /// Whether this machine's `path` is Desk's folder or inside it, where

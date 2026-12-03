@@ -447,7 +447,7 @@ impl Threads {
             after();
             return;
         }
-        self.after_index.add(after);
+        self.after_index.add(after, "desk.thread_index");
     }
 
     /// The thread a post with key `intent` made, if one did.

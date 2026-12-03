@@ -162,17 +162,6 @@ impl Bot {
     }
 }
 
-/// The folder bot `bot`'s threads run in and its Memory is kept for
-/// (D-17), under Desk's folder `desk`: the default bot's is the one Hide Bot
-/// always ran in, so its threads' stored sessions load there.
-pub(crate) fn bot_dir(desk: &Path, bot: &str) -> PathBuf {
-    if bot == DEFAULT_BOT {
-        hide_desk::adapter::work_dir(desk)
-    } else {
-        hide_kit::layout::desk_bot_dir(desk, bot)
-    }
-}
-
 /// Desk's folder as the machine spells it, links followed, so a project
 /// path that reaches it another way is still known as its (B31): before
 /// the folder is made, its nearest folder that is there, with the rest
@@ -189,32 +178,62 @@ pub(crate) fn canonical_folder(desk: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Makes a made bot's folder, owner-only. It sits under Desk's folder in the
-/// core's state folder, beside the thread store, so the core keeps it.
-pub(crate) fn make_folder(folder: &Path) -> Result<(), String> {
-    hide_platform::fs::private::create_dir_all(folder)
-        .map_err(|error| format!("its folder could not be made: {error}"))
+/// Why a made bot's folder is not one to use.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FolderRefused {
+    /// A link, not a folder, or another account's, at the bots' folder or
+    /// the bot's: another folder's, which a bot never makes, uses or
+    /// removes anything in.
+    NotOwn(String),
+    Failed(String),
 }
 
-/// Made bot `bot`'s own folder under Desk's folder `desk`, made owner-only
-/// when it is not there, as the machine spells it with links followed;
-/// none unless it is exactly its place under Desk's folder read on its own,
-/// so a link at the bots' folder or at the bot's never lends a bot another
-/// folder's identity, its Memory or what a delete removes.
-pub(crate) fn own_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, String> {
-    let folder = bot_dir(desk, bot);
-    make_folder(&folder)?;
-    let real = hide_platform::fs::identity::canonical(&folder)
-        .map_err(|error| format!("its folder could not be read: {error}"))?;
-    Ok((Some(&real) == owned_place(desk, bot).as_ref()).then_some(real))
+/// Made bot `bot`'s own folder under Desk's folder `desk`, judged name by
+/// name from Desk's folder as the machine spells it: the bots' folder and
+/// the bot's are each a folder of this account, no link, so a link at
+/// either never lends a bot another folder's identity, its Memory, a
+/// session's working folder or what a delete removes. With `make`, Desk's
+/// folder and each are made owner-only when they are not there, and nothing
+/// is made below one that is refused; without it, a folder not there yet is
+/// none. The one check a bot's Memory, its sessions and its delete ask.
+pub(crate) fn bot_folder(
+    desk: &Path,
+    bot: &str,
+    make: bool,
+) -> Result<Option<PathBuf>, FolderRefused> {
+    let names = folder_names(bot)?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    hide_platform::fs::below::dir_below(desk, &names, make).map_err(FolderRefused::of)
 }
 
-/// Where made bot `bot`'s folder is with every link above it followed and
-/// none of its own: its place under Desk's folder `desk` as the machine
-/// spells it; none when Desk's folder cannot be read.
-pub(crate) fn owned_place(desk: &Path, bot: &str) -> Option<PathBuf> {
-    let desk = hide_platform::fs::identity::canonical(desk).ok()?;
-    Some(bot_dir(&desk, bot))
+/// The names from Desk's folder to made bot `bot`'s, as the layout names
+/// them; the default bot's folder is Desk's own and no made bot's.
+fn folder_names(bot: &str) -> Result<Vec<String>, FolderRefused> {
+    if bot == DEFAULT_BOT {
+        return Err(FolderRefused::Failed(format!(
+            "{bot} names no made bot's folder"
+        )));
+    }
+    hide_kit::layout::desk_bot_dir(Path::new(""), bot)
+        .iter()
+        .map(|name| {
+            name.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| FolderRefused::Failed(format!("{bot} names no made bot's folder")))
+        })
+        .collect()
+}
+
+impl FolderRefused {
+    /// A name refused below Desk's folder is not the bot's; any other
+    /// failure is one to try again.
+    fn of(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            Self::NotOwn(error.to_string())
+        } else {
+            Self::Failed(error.to_string())
+        }
+    }
 }
 
 /// Removes a bot's picture, a file directly in Desk's sent files `files`;
@@ -232,18 +251,17 @@ pub(crate) fn remove_photo(files: &Path, path: &Path) -> Result<(), String> {
 }
 
 /// Removes made bot `bot`'s folder under Desk's folder `desk`, with
-/// everything its sessions left there; the default bot's folder is Desk's
-/// own and is never removed. One already gone is removed.
-pub(crate) fn remove_folder(desk: &Path, bot: &str) -> Result<(), String> {
-    if bot == DEFAULT_BOT || bot.is_empty() || bot.contains(['/', '\\', '.']) {
-        return Err(format!("{bot} names no made bot's folder"));
-    }
-    match std::fs::remove_dir_all(hide_kit::layout::desk_bot_dir(desk, bot)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(format!("its folder could not be removed: {error}"))
-        }
-        _ => Ok(()),
-    }
+/// everything its sessions left there, only when it is the bot's own: the
+/// bots' folder and the bot's are each judged a folder and no link, and the
+/// bot's is removed through the open bots' folder reached from Desk's, so
+/// a link swapped in at either name never takes anything outside Desk's
+/// folder (`hide_platform::fs::below`). One that is not the bot's own is
+/// left with what it holds, as is the default bot's, which is Desk's own;
+/// one already gone is removed.
+pub(crate) fn remove_folder(desk: &Path, bot: &str) -> Result<(), FolderRefused> {
+    let names = folder_names(bot)?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    hide_platform::fs::below::remove_dir_below(desk, &names).map_err(FolderRefused::of)
 }
 
 /// The most bytes `text` takes as a JSON string: serde_json escapes a
@@ -276,29 +294,72 @@ pub(crate) struct BotList {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_thread: Option<u64>,
     pub bots: Vec<Bot>,
+    /// How far `desk.json`'s default agent, the copy of the default bot's
+    /// agent an older Hide reads, was written (B8); none in a list written
+    /// before it was kept, read as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<DefaultCopy>,
+}
+
+/// How far the copy of the default bot's agent in `desk.json` was written:
+/// its record is saved first, then what the copy is changing to, then the
+/// copy, then that the copy was written, so a start tells a write of this
+/// build that a stop cut short from a change an older Hide made (B8).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DefaultCopy {
+    /// What the copy named when this build last wrote or read it.
+    #[serde(default)]
+    pub copied: Option<AdapterId>,
+    /// What this build is writing to the copy now, kept before it writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copying: Option<Copying>,
+}
+
+/// The agent the copy is being changed to, none clearing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Copying {
+    pub agent: Option<AdapterId>,
+}
+
+impl DefaultCopy {
+    /// Whether `named`, what the copy names now, is what this build wrote
+    /// there or was writing; otherwise an older Hide changed it.
+    pub(crate) fn wrote(&self, named: Option<AdapterId>) -> bool {
+        named == self.copied || self.copying.is_some_and(|copying| copying.agent == named)
+    }
 }
 
 impl BotList {
     /// The list of a machine that has only ever had Hide Bot: the default
-    /// bot, on the model and effort `stored`'s box chose for the agent it
-    /// runs (B30). Its agent and its box stay `desk.json`'s
-    /// (`settings.default_agent`, `selection`), which an older Hide reads
-    /// too, so its record keeps neither.
+    /// bot on `desk.json`'s default agent, else the one its box last picked,
+    /// with the model and effort the box picked for that agent, together
+    /// (B8, B30), so a post's one-off pick after it never becomes them. Its
+    /// box stays `desk.json`'s `selection`, which an older Hide reads too,
+    /// and the copy of its agent there is as `stored` has it.
     pub(crate) fn of(stored: &Stored) -> Self {
         let selection = &stored.selection;
         let agent = stored.settings.default_agent.or(selection.agent);
         let chosen = agent.is_some() && agent == selection.agent;
-        let model = chosen.then(|| selection.model.clone()).flatten();
-        let effort = chosen.then(|| selection.effort.clone()).flatten();
+        let within = |value: &Option<String>| {
+            value
+                .clone()
+                .filter(|value| value.len() <= crate::model::DESK_BOT_VALUE_BYTES)
+        };
+        let model = chosen.then(|| within(&selection.model)).flatten();
+        let effort = chosen.then(|| within(&selection.effort)).flatten();
         Self {
             next_id: 1,
             first_thread: None,
+            copy: Some(DefaultCopy {
+                copied: stored.settings.default_agent,
+                copying: None,
+            }),
             bots: vec![Bot {
                 id: DEFAULT_BOT.to_owned(),
                 name: DEFAULT_NAME.to_owned(),
                 look: None,
                 photo: None,
-                agent: None,
+                agent,
                 model,
                 effort,
                 selection: DeskSelection::default(),
@@ -315,8 +376,9 @@ impl BotList {
     }
 
     /// The most bytes the file takes, every record's own bound and the
-    /// list's: a change that would pass [`READ_CAP`] is refused before it
-    /// is made, so a list a start cannot read is never written.
+    /// list's, its copy's within the 256: a change that would pass
+    /// [`READ_CAP`] is refused before it is made, so a list a start cannot
+    /// read is never written.
     pub(crate) fn encoded_bound(&self) -> usize {
         256 + self.bots.iter().map(Bot::encoded_bound).sum::<usize>()
     }
@@ -429,6 +491,12 @@ fn decode(bytes: &[u8]) -> Result<BotList, String> {
     }
     let next_id = file.get("next_id").and_then(Value::as_u64).unwrap_or(1);
     let first_thread = file.get("first_thread").and_then(Value::as_u64);
+    // A copy naming an agent this build does not speak with reads as none
+    // kept, so the start takes `desk.json` as written.
+    let copy = file
+        .get_mut("copy")
+        .map(Value::take)
+        .and_then(|copy| serde_json::from_value(copy).ok());
     let entries = match file.get_mut("bots").map(Value::take) {
         Some(Value::Array(entries)) => entries,
         _ => return Err("holds no list of bots".to_owned()),
@@ -464,6 +532,7 @@ fn decode(bytes: &[u8]) -> Result<BotList, String> {
         next_id,
         first_thread,
         bots,
+        copy,
     })
 }
 
@@ -477,8 +546,6 @@ pub(crate) struct BotsRestored {
     /// The list was made or settled here and differs from the file: it is
     /// saved once the store is in place.
     pub changed: bool,
-    /// The file was not there: this is the first start of many bots.
-    pub made: bool,
 }
 
 /// Reads `bots.json` before the lock, the default bot made from `stored`
@@ -494,14 +561,12 @@ pub(crate) fn restore(path: &Path, stored: &Stored) -> BotsRestored {
                 list,
                 unreadable: None,
                 changed,
-                made: false,
             }
         }
         Ok(None) => BotsRestored {
             list: BotList::of(stored),
             unreadable: None,
             changed: true,
-            made: true,
         },
         Err(reason) => {
             crate::diagnostic!(serde_json::json!({
@@ -511,7 +576,6 @@ pub(crate) fn restore(path: &Path, stored: &Stored) -> BotsRestored {
                 list: BotList::of(stored),
                 unreadable: Some(reason),
                 changed: false,
-                made: false,
             }
         }
     }
