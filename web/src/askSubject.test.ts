@@ -41,15 +41,23 @@ describe("a mission node raised to the operator, laid on its Conductor's row (PR
 });
 
 describe("a brief or a letter the agent has not confirmed, laid on its row", () => {
-  it("says which input in plain words, not received only when its composer held it, and when its typings are used up, in every language", async () => {
-    const { t: ko } = await createInterfaceI18n("ko");
-    const { t: en } = await createInterfaceI18n("en");
+  it("says it is not known whether the input went in and to check the terminal, as a stuck mission worker's cause does (B4), not received only when its composer held it, and when its typings are used up, in every language", async () => {
     const brief = { cause: "input_unconfirmed", input: "brief", spent: false, held: false } as const;
-    expect(askParts(ko, { verb: "answer", what: null, more: 0, subject: brief })).toEqual({ lead: null, text: "브리프 확인 안 됨", tail: null });
-    expect(askParts(ko, { verb: "answer", what: null, more: 0, subject: { ...brief, held: true } }).text).toBe("브리프 못 받음");
-    expect(askParts(ko, { verb: "answer", what: null, more: 0, subject: { ...brief, input: "letter", spent: true } }).text).toBe("편지 확인 안 됨 · 재시도 다 씀");
-    expect(askParts(en, { verb: "answer", what: null, more: 0, subject: brief }).text).toBe("Brief not confirmed");
-    expect(askParts(en, { verb: "answer", what: null, more: 0, subject: { ...brief, held: true } }).text).toBe("Brief not received");
+    const words = {
+      en: ["not known whether the sent text went in · check in the terminal", "Brief not received", "retries used up"],
+      ko: ["보낸 글이 들어갔는지 모름 · 터미널에서 확인", "브리프 못 받음", "재시도 다 씀"],
+      "zh-CN": ["不知道发送的内容是否已输入 · 请在终端中确认", "未收到简报", "重试已用完"],
+      ja: ["送った文が入ったか不明 · ターミナルで確認", "ブリーフ未受信", "再試行を使い切り"],
+    } as const;
+    for (const [language, [unknown, held, spent]] of Object.entries(words)) {
+      const { t } = await createInterfaceI18n(language as keyof typeof words);
+      expect(askParts(t, { verb: "answer", what: null, more: 0, subject: brief }), language).toEqual({ lead: null, text: unknown, tail: null });
+      expect(askParts(t, { verb: "answer", what: null, more: 0, subject: { ...brief, input: "letter" } }).text, language).toBe(unknown);
+      expect(askParts(t, { verb: "answer", what: null, more: 0, subject: { ...brief, held: true } }).text, language).toBe(held);
+      expect(askParts(t, { verb: "answer", what: null, more: 0, subject: { ...brief, spent: true } }).text, language).toBe(`${unknown} · ${spent}`);
+      // The same words the mission's 내 차례 and lists give the cause.
+      expect(unknown, language).toBe(t("mission.turn.cause.input_unconfirmed"));
+    }
   });
 });
 

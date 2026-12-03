@@ -12,7 +12,7 @@ import { cn } from "./lib/utils";
 import type { LinkedView, Mission } from "./snapshot";
 import { composingKey } from "./keys";
 import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer, type PressedAnswer } from "./missionAnswer";
-import { DECISION_VIEWS_SHOWN, gateAsked, gateWaitedLong } from "./missions";
+import { DECISION_VIEWS_SHOWN, decisionAnswered, gateAsked, gateWaitedLong } from "./missions";
 
 // The decision a mission waits on, answered where it is asked, first in the
 // page's 내 차례 (PRD mission-plan-visibility D-13, D-20, D-30, B25-B30, B39;
@@ -87,22 +87,25 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
   // Why the operator cannot answer now, or why the last answer did not arrive (B28, B39).
   const reason = view.reason ? t(reasonKey(view.reason), { device }) : null;
 
+  // Once answered, and while the answer is on its way, nothing here is the operator's turn: the banner shows the answer in grey (B3); an unconfirmed or failed delivery brings the decision colour back.
+  const answered = decisionAnswered(mission);
   // A question with nothing but its title and the write action carries that action on its title line, with no divider.
   const bare = !sent && !writing && !question && !options.length && others.length === 0 && views.length === 0;
   return (
     <div
       role="group"
       aria-label={mission.decision ?? undefined}
-      className="tone-hold flex min-w-0 flex-col gap-sm rounded-md border border-mission-hold/30 bg-mission-hold/8 px-md py-sm"
+      className={cn("flex min-w-0 flex-col gap-sm rounded-md border px-md py-sm", answered ? "border-border" : "tone-hold border-mission-hold/30 bg-mission-hold/8")}
       data-mission-banner="decision"
+      data-mission-banner-tone={answered ? "sent" : "turn"}
       data-mission-answer={sent?.state ?? (closed ? "closed" : "open")}
     >
       <div className={cn("flex min-w-0 items-center gap-sm", bare && "flex-wrap")}>
-        <StatusMark mark="turn" />
+        <StatusMark mark={answered ? "waiting" : "turn"} />
         <span className={cn("min-w-0 flex-1 truncate text-body font-semibold", bare && "basis-(--size-flow-title)")} title={mission.decision ?? undefined} data-mission-question="true">{mission.decision}</span>
         {stopped ? (
           // The node chip picks its node on the map below (PRD mission-map-git-criteria B25).
-          <button type="button" onClick={() => onNode(stopped.key)} className="max-w-(--size-flow-title) shrink-0 truncate rounded-xs bg-secondary px-xs text-caption text-mission-hold outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring" title={t("mission.banner.stopped", { node: stopped.title })} data-mission-banner-node={stopped.key}>
+          <button type="button" onClick={() => onNode(stopped.key)} className={cn("max-w-(--size-flow-title) shrink-0 truncate rounded-xs bg-secondary px-xs text-caption outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring", answered ? "text-muted-foreground" : "text-mission-hold")} title={t("mission.banner.stopped", { node: stopped.title })} data-mission-banner-node={stopped.key}>
             {t("mission.banner.stopped", { node: stopped.title })}
           </button>
         ) : null}

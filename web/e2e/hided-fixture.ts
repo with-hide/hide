@@ -188,6 +188,12 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
     PATH: engine.fixturePath,
     // `open_external` must not launch a GUI application on the runner.
     HIDE_OPEN_COMMAND: fixtureOpenCommand(engine.root),
+    // A fixture never reaches the production relay or the account's own
+    // Tailscale, whose door hided opens whenever a phone is paired or the QR
+    // window wants a code: a spec with a phone gives its loopback relay
+    // (`loopback-relay.ts`), and none runs a tailscale CLI.
+    HIDE_RELAY_URL: "ws://127.0.0.1:9/ws",
+    HIDE_TAILSCALE_BIN: path.join(dir, "no-tailscale"),
     ...engine.daemonEnv,
     ...extraEnv,
   };

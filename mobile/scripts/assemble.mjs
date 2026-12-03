@@ -127,16 +127,18 @@ export async function assemble({ dist, out, pins, expected, simulatorRelayPort, 
   await write(out, 'protocols.json', JSON.stringify(protocols));
 
   // Every page the app can open keeps the phone site's content policy: scripts from the app alone, connections to
-  // the app and the production relay alone. The frame that draws agent-made HTML keeps its own.
+  // the app, the production relay and, from the current bundle, the direct door on a tailnet name alone. The frame
+  // that draws agent-made HTML keeps its own.
   for (const page of await htmlFiles(out)) {
     const html = await readFile(resolve(out, page), 'utf8');
     if (/^p\/[1-9][0-9]*\/look-frame\.html$/.test(page)) framePolicy(html);
     else {
       const local = `connect-src 'self' ws://127.0.0.1:${simulatorRelayPort}`;
-      if (simulatorRelayPort !== undefined && (page === 'index.html' || page.startsWith(`p/${current}/`)) && !html.includes(local)) {
+      const own = page === 'index.html' || page.startsWith(`p/${current}/`);
+      if (simulatorRelayPort !== undefined && own && !html.includes(local)) {
         throw new Error(`Simulator page does not use the fixture relay: ${page}`);
       }
-      contentPolicy(simulatorRelayPort === undefined ? html : html.replace(local, "connect-src 'self' wss://relay.withhide.dev"));
+      contentPolicy(simulatorRelayPort === undefined ? html : html.replace(local, "connect-src 'self' wss://relay.withhide.dev"), { current: own });
     }
   }
   for (const number of protocols) await readFile(resolve(out, `p/${number}/index.html`));

@@ -48,9 +48,11 @@ pub enum RowMark {
     /// Hide put the agent to sleep; opening it wakes it. A grey moon, the
     /// one shape outside the four, counted on no badge (status-marks D-21).
     Asleep,
-    /// The operator's move is to look: the agent opened a View they have not
-    /// seen and nothing else is asked of them (PRD unseen-agent-views D-05,
-    /// D-15). The turn's badge with an eye, counted as the turn (B12).
+    /// To read: a stopped agent opened a View the operator has not seen and
+    /// nothing else is asked of them (PRD unseen-agent-views D-05, D-15). A
+    /// dot to read, never the turn's colour, and counted with the rows to
+    /// read, since looking is reading, not the operator's turn (operator
+    /// decision 2026-12-03, replacing B12's count as the turn).
     Look,
 }
 
@@ -84,13 +86,17 @@ impl RowMark {
         if tool && agent.human_turn.is_some() {
             return Self::Turn;
         }
-        // A View to look at is the turn only when nothing else is asked:
+        // A View to look at is the mark only when nothing else is asked:
         // a block, a question, an approval or a raise outranks it and takes
-        // the mark (D-18). Once the operator read the row it is no turn of
-        // theirs: the row draws its own mark and keeps the View's chip.
+        // the mark (D-18). Once the operator read the row it waits on no
+        // one: the row draws its own mark and keeps the View's chip, as a
+        // running row does, whose work in progress is its mark (operator
+        // decision 2026-12-03).
+        let running = activity == AgentActivity::Working || agent.wait.is_some();
         if agent.look.is_some()
+            && !running
             && (tool
-                || (super::axes::look_calls(agent)
+                || (super::axes::look_unread(agent)
                     && demand == AgentDemand::None
                     && !agent.blocked
                     && agent.raised.is_empty()
@@ -151,10 +157,10 @@ impl RowMark {
 
     pub(crate) fn count_into(self, counts: &mut crate::model::MarkCountsSnapshot) {
         match self {
-            Self::Turn | Self::Look => counts.turn += 1,
+            Self::Turn => counts.turn += 1,
             Self::Going | Self::Waiting => counts.going += 1,
             Self::Done => counts.done += 1,
-            Self::Unread => counts.unread += 1,
+            Self::Unread | Self::Look => counts.unread += 1,
             Self::Quiet | Self::Unknown | Self::Asleep => {}
         }
     }
@@ -201,10 +207,10 @@ fn rank_within(agent: &SidebarAgentSnapshot, ownership: Ownership) -> (u8, u8) {
         agent.blocked,
         ownership,
         agent.wait.is_some(),
-        // Only an operator row's View is the operator's to look at, while
-        // it calls; a delegated child's ranks among its siblings by its own
-        // axes (D-10).
-        agent.look.is_some() && look_calls(agent),
+        // Only an operator row's View is the operator's to read, while it
+        // waits unread; a delegated child's ranks among its siblings by its
+        // own axes (D-10).
+        agent.look.is_some() && look_unread(agent),
     );
     (group.rank(), demand_rank)
 }

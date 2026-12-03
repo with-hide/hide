@@ -19,7 +19,7 @@ export const GRAPH_FOCUS_DEFAULTS: GraphFocusOptions = { focus: "all", includeRe
 
 /**
  * A session's filter group on the operator's map: 내 차례 is the core's `group` alone, the rule every other number
- * of the operator's turns follows (docs/status-model.md), so a read question or a read View, Seen whatever its mark
+ * of the operator's turns follows (docs/status-model.md), so a read question, Seen whatever its mark
  * says, stays on the map as an idle session and is no one's turn.
  */
 export function graphActivity(agent: AgentRow): GraphActivity {
@@ -30,9 +30,9 @@ export function graphActivity(agent: AgentRow): GraphActivity {
 /** The session's own mark as a filter group; a tool's cell reads it too (`toolGraphActivity`). */
 function markActivity(agent: AgentRow): GraphActivity {
   switch (agent.mark) {
-    case "turn": case "look": return "turn";
+    case "turn": return "turn";
     case "going": case "waiting": return "working";
-    case "done": case "unread": return "results";
+    case "done": case "unread": case "look": return "results";
     case "quiet": return "idle";
     case "asleep": return "resting";
     default: return "unknown";

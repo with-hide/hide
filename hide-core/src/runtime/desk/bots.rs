@@ -793,7 +793,37 @@ impl Runtime {
         );
         numbers.sort_unstable();
         numbers.dedup();
-        // A turn under way stops and its seat closes, as Labs off closes it.
+        let Some(waits) = self.desk_threads_leave(&numbers, super::seats::Close::BotDeleted) else {
+            return (None, false);
+        };
+        crate::diagnostic!(json!({
+            "component": "desk", "kind": "desk.bot_threads_deleted",
+            "bot": id, "threads": numbers.len(),
+        }));
+        self.compose_desk_sections();
+        (
+            Some(Dropped {
+                waits,
+                memory,
+                photo,
+            }),
+            true,
+        )
+    }
+
+    /// Threads `numbers` leave at once, a bot's with it or one from its
+    /// row's right-click: a turn under way stops and its seat closes, as
+    /// Labs off closes it, and their lines leave in one index write, then
+    /// their files; the writes to wait for, none with an index this build
+    /// could not read. The sessions they started are the operator's from
+    /// the next read of the rows on (`bot_work_kept`), and their
+    /// registrations end at the next install of the ledger
+    /// (`desk_end_left_threads`).
+    pub(super) fn desk_threads_leave(
+        &mut self,
+        numbers: &[u64],
+        close: super::seats::Close,
+    ) -> Option<Vec<crate::latest_file::Written>> {
         let seats: Vec<(usize, bool)> = self
             .desk
             .seats
@@ -805,32 +835,16 @@ impl Runtime {
             if turn {
                 self.order(super::Order::Seat(seat, super::SeatOrder::Cancel));
             }
-            self.desk_seat_close(seat, super::seats::Close::BotDeleted);
+            self.desk_seat_close(seat, close);
         }
-        for number in &numbers {
+        for number in numbers {
             self.desk.cleared.remove(number);
         }
-        let Some(waits) = self.desk.threads.remove_all_written(&numbers) else {
-            return (None, false);
-        };
-        crate::diagnostic!(json!({
-            "component": "desk", "kind": "desk.bot_threads_deleted",
-            "bot": id, "threads": numbers.len(),
-        }));
-        // The lines left: the sessions they started are the operator's from
-        // the next read of the rows on.
+        let waits = self.desk.threads.remove_all_written(numbers)?;
         if !self.hide_started.bot_work.is_empty() {
             self.refresh_agent_lineage();
         }
-        self.compose_desk_sections();
-        (
-            Some(Dropped {
-                waits,
-                memory,
-                photo,
-            }),
-            true,
-        )
+        Some(waits)
     }
 
     /// A delete's last step, once its threads, Memory, folder and picture
@@ -871,16 +885,14 @@ impl Runtime {
                 .entry(self.desk.bots.owner(line.bot.as_deref()))
                 .or_default() += 1;
         }
-        // Every live session the bot's threads started, a mission's
-        // Conductor one of them became or one they handed off, and its
-        // workers among them, which keep running after a delete (B28).
+        // Every live session the bot's threads started, which keep running
+        // after a delete (B28): the threads' own counts, summed by bot.
         let mut running = std::collections::HashMap::<&str, u32>::new();
-        let started = &self.hide_started;
-        for work in started.bot_work.iter().chain(&started.bot_handoffs) {
-            if let Some(line) = self.desk.threads.line(work.thread) {
+        for (thread, count) in self.desk_running_by_thread() {
+            if let Some(line) = self.desk.threads.line(thread) {
                 *running
                     .entry(self.desk.bots.owner(line.bot.as_deref()))
-                    .or_default() += 1;
+                    .or_default() += count;
             }
         }
         self.desk

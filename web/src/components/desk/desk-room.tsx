@@ -50,16 +50,16 @@ export function DeskChatHead({ bot = null, agent = null, model = null, counts = 
         <span className="min-w-0 truncate text-body text-subtle-foreground" data-desk-head-agent={agent ?? "none"}>{t("desk.head.newPosts", { agent: agent ? [agent, model].filter(Boolean).join(" · ") : t("desk.head.noAgent") })}</span>
       </span>
       {counts.active > 0 ? (
-        <Hint label={t("desk.head.activeHint")}>
-          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-status-working/10 px-sm text-caption text-status-working hover:bg-status-working/15" data-desk-head-active={counts.active} onClick={onActive}>
-            <StatusMark mark="going" />{t("desk.head.active", { count: counts.active })}
+        <Hint label={`${t("desk.head.active", { count: counts.active })} · ${t("desk.head.activeHint")}`}>
+          <Button variant="ghost" size="sm" aria-label={t("desk.head.active", { count: counts.active })} className="h-(--size-control-compact) gap-xs px-xs font-mono text-caption tabular-nums text-subtle-foreground" data-desk-head-active={counts.active} onClick={onActive}>
+            <StatusMark mark="going" />{counts.active}
           </Button>
         </Hint>
       ) : null}
       {counts.asking > 0 ? (
-        <Hint label={t("desk.head.askingHint")}>
-          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-warning/10 px-sm text-caption text-warning hover:bg-warning/15" data-desk-head-asking={counts.asking} onClick={onAsking}>
-            <StatusMark mark="turn" />{t("desk.head.asking", { count: counts.asking })}
+        <Hint label={`${t("desk.head.asking", { count: counts.asking })} · ${t("desk.head.askingHint")}`}>
+          <Button variant="ghost" size="sm" aria-label={t("desk.head.asking", { count: counts.asking })} className="h-(--size-control-compact) gap-xs px-xs font-mono text-caption tabular-nums text-subtle-foreground" data-desk-head-asking={counts.asking} onClick={onAsking}>
+            <StatusMark mark="turn" />{counts.asking}
           </Button>
         </Hint>
       ) : null}

@@ -148,9 +148,8 @@ it("is the phone's failure line by its kind and result alone, with no chevron", 
   expect(line.textContent).toBe("Background command failed");
 });
 
-// Operator decision 2026-12-03, option A: a session's end is one dim line with a rule to the edge, the same words in a
-// thread and in a pane's conversation; the screen's chip stands for the name when it hands one in.
-it("draws a session's end as its mark, the session, how it ended and when, then a rule", async () => {
+// The screen's chip stands for the session's name when it hands one in.
+it("draws a session's end as its mark, the session, how it ended and when", async () => {
   const session = { name: "fix-login", mark: null, agent_kind: null, pane_id: "w1:p2" };
   const host = await render(
     <>

@@ -226,7 +226,7 @@ While saving, the committed name stays unchanged; a refusal or timeout keeps the
 Failure details go to diagnostics, with no banner; a successful name survives reconnect while the engine keeps the tab.
 Copy name copies the displayed name.
 A View tab carries the file-type mark, and a diff tab the comparison mark, so a kind is never told by color alone.
-A View an agent opened that the operator has not looked at yet leads its tab with the `볼 것` mark, the operator's turn, before that mark, and its hint and accessible name add `볼 것`; a tab drawn only one mark wide shows the `볼 것` mark in the mark's place (PRD unseen-agent-views B10).
+A View an agent opened that the operator has not looked at yet leads its tab with the `볼 것` mark, something to read, before that mark, and its hint and accessible name add `볼 것`; a tab drawn only one mark wide shows the `볼 것` mark in the mark's place (PRD unseen-agent-views B10).
 Its title is cut at the tail to fit, and its tooltip and accessible name carry the kind, the full path, and `Preview` or `Unavailable` while the view is one, so a long path stays readable.
 A dirty view shows a warning-colored mark after its title.
 Closing a view is always called Close view, distinct from moving a file to the Trash and from closing a pane or tab.
@@ -246,7 +246,7 @@ These commands do not move the keyboard target; a close that would lose the last
 `hide file open` puts a file into the calling pane's own Workspace, a file of another checkout of its device included, which stays that checkout's document, and `hide diff open` puts the calling pane's changed-file diff there; neither selects that Workspace or another tab.
 Each of them, and `hide browser open` for a page, opens one View, or finds the same file, diff or address where it already is; an agent never splits the View areas, which only the operator does (PRD unseen-agent-views D-24).
 An open with `--beside` opens nothing and is refused with the next action to run it again without `--beside`.
-What an agent opens is unseen until the operator looks at it, and waits in Needs You as `볼 것` (To look at) on its row ([status-model.md](../status-model.md#a-view-to-look-at)).
+What an agent opens is unseen until the operator looks at it, and waits as `볼 것` (To look at) on its row, in 읽을 것 once the agent stopped, never in Needs You ([status-model.md](../status-model.md#a-view-to-look-at)).
 The operator looks at it on any screen that shows this machine with the keyboard there: this machine's own window, or a paired computer's tile showing this machine's screen ([ADR 0063](../adr/0063-a-paired-view-is-the-operator.md)).
 Where it lands follows Views per Agent tab below: only the pane the operator watches puts it on a desk, and any other agent's waits in its pane's Views list (PRD lane-desk-pair-view B1, B2, D-36).
 `hide view select` follows the same rule as an open; `close`, `list` and `show` work on any View of the checkout, on a desk or not.

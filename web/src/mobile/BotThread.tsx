@@ -323,11 +323,14 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
     sendBot({ kind: "answer", thread, ask: item.id, way }, way === "direct" ? text : words);
   };
   const disabled = !connected || busy;
+  // Headed with the asking bot's name, as the desktop's card is; the session it asks about follows it.
+  const title = t("desk.botAsk.titleBy", { name: bot.name });
   return (
-    <section className={cn(BOT_ASK_FRAME, "gap-sm rounded-xl bg-card px-lg py-md")} aria-label={t("desk.botAsk.title")} data-phone-bot-card="waiting" data-phone-bot-card-id={item.id}>
+    <section className={cn(BOT_ASK_FRAME, "gap-sm rounded-xl bg-card px-lg py-md")} aria-label={title} data-phone-bot-card="waiting" data-phone-bot-card-id={item.id}>
       <p className="flex min-w-0 flex-wrap items-baseline gap-x-sm text-body">
         <span className="font-semibold text-warning">{t("desk.botAsk.kind")}</span>
-        <span className="min-w-0 text-muted-foreground">{t("mobile.bots.whoAsks", { name: item.session ?? bot.name })}</span>
+        <span className="min-w-0 font-medium text-foreground" data-phone-bot-card-title="true">{title}</span>
+        {item.session ? <span className="min-w-0 truncate text-muted-foreground" data-phone-bot-card-session="true">{item.session}</span> : null}
       </p>
       <p className="whitespace-pre-wrap break-keep text-headline font-semibold wrap-anywhere" data-phone-bot-question="true">{item.question}</p>
       {item.choices.length > 0 ? (

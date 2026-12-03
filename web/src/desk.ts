@@ -463,8 +463,8 @@ export type ThreadLine =
    * `peer` is a letter's sender, when the record names it; `letterKind` its kind, and `summary` the first line a
    * doorbell's line names (the line itself is `text`); `end` the session end Hide's own doorbell line tells.
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null }
-  /** `atMs` is when its record was written, when the record says (its first piece's time). */
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
+  /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
   | { kind: "thought"; id: string; message: string | null; text: string }
   /**
@@ -613,9 +613,10 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           if (update.content.type === "image") last.images.push(update.content);
         } else {
           const hide = update._meta?.hide;
+          const atMs = hide?.at_ms ?? null;
           const notice = hide?.notice;
-          const end = notice ? { session: session(notice.name), stopped: notice.stopped, reason: notice.reason, atMs: hide?.at_ms ?? null } : null;
-          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, end };
+          const end = notice ? { session: session(notice.name), stopped: notice.stopped, reason: notice.reason, atMs } : null;
+          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, end, atMs };
           senders.set(line, from);
           lines.push(line);
         }

@@ -24,7 +24,7 @@ import { cn } from "../lib/utils";
 import { pressAutomation, seeAutomationLook } from "./connection";
 import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
-import { noticeText, type PhoneAutomation } from "./protocol";
+import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
 import { SettingsButton, TabBar } from "./TabBar";
 import { ScreenHead, TwoLineRow } from "./layout";
 import { automationOf, openAutomation, usePhone } from "./store";
@@ -141,20 +141,13 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
   const { t } = useInterfaceTranslation();
   const automations = usePhone((s) => s.automations);
   const asks = usePhone((s) => s.automationAsks);
-  const looks = usePhone((s) => s.automationLooks);
   const connected = usePhone((s) => s.connected);
   const asking = asks.flatMap((id) => {
     const automation = automationOf(automations, id);
     return automation?.paused ? [{ automation, paused: automation.paused }] : [];
   });
-  const looking = looks.flatMap((id) => {
-    const automation = automationOf(automations, id);
-    return automation ? [automation] : [];
-  });
-  if (asking.length + looking.length === 0) return null;
+  if (asking.length === 0) return null;
   return (
-    <>
-    {asking.length === 0 ? null : (
     <ul data-phone-automation-asks={asking.length}>
       {asking.map(({ automation, paused }) => (
         <li key={automation.id} className="relative" data-phone-automation-ask={automation.id}>
@@ -180,31 +173,42 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
         </li>
       ))}
     </ul>
-    )}
-    {looking.length > 0 ? (
-      <ul data-phone-automation-looks={looking.length}>
-        {looking.map((automation) => (
-          <li key={automation.id} className="relative" data-phone-automation-look={automation.id}>
-            <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => { if (automation.look_run !== undefined) seeAutomationLook(automation.id, automation.look_run); openAutomation(automation.id); }} />
-            <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-              <span className="flex min-w-0 flex-1">
-                <TwoLineRow
-                  lead={<StatusMark mark="turn" />}
-                  head={<><AutomationMark kind="once" className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
-                  line={
-                    <span className="min-w-0 break-keep wrap-anywhere">
-                      {computer ? <DeviceTag label={computer} computer /> : null}
-                      <PhoneLookLine automation={automation} />
-                    </span>
-                  }
-                />
-              </span>
-            </div>
-          </li>
-        ))}
-      </ul>
-    ) : null}
-    </>
+  );
+}
+
+/** The once automations whose run ended, the one that ended first first, each one line of 읽을 것 (mission-104 S-4, operator decision 2026-12-03): the finished mark, its name and how the run ended; the line looks at the run and opens its page. */
+/** `computer` is the gathered view's: the name of the computer these automations run on, drawn under each one's line. */
+export function AutomationLookRows({ computer, group = "done" }: { computer?: string; /** The group the core puts the results in, whose mark they wear. */ group?: GroupId } = {}) {
+  const { t } = useInterfaceTranslation();
+  const automations = usePhone((s) => s.automations);
+  const looks = usePhone((s) => s.automationLooks);
+  const looking = looks.flatMap((id) => {
+    const automation = automationOf(automations, id);
+    return automation ? [automation] : [];
+  });
+  if (looking.length === 0) return null;
+  return (
+    <ul data-phone-automation-looks={looking.length}>
+      {looking.map((automation) => (
+        <li key={automation.id} className="relative" data-phone-automation-look={automation.id}>
+          <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => { if (automation.look_run !== undefined) seeAutomationLook(automation.id, automation.look_run); openAutomation(automation.id); }} />
+          <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
+            <span className="flex min-w-0 flex-1">
+              <TwoLineRow
+                lead={<StatusMark mark={ownMark(group)} />}
+                head={<><AutomationMark kind="once" className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
+                line={
+                  <span className="min-w-0 break-keep wrap-anywhere">
+                    {computer ? <DeviceTag label={computer} computer /> : null}
+                    <PhoneLookLine automation={automation} />
+                  </span>
+                }
+              />
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

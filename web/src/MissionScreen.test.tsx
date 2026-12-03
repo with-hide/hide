@@ -268,25 +268,57 @@ describe("what the detail opens as a card tab on a desk (D-09)", () => {
   });
 });
 
-describe("the turn pill (B5)", () => {
-  it("words the operator's action with no `!`, draws no pill on the row that has the 이어받기 button, and opens a row on a press", async () => {
+describe("a row drawn as the sidebar's 내 차례 row (B5; operator decision 2026-12-04, list-tidy option 가)", () => {
+  it("draws a status mark, the number, the title and one line, orange only on a 내 차례 row, no pill, and its action at the line's end shown on hover and focus", async () => {
     const gone = mission("mission-4", { conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true } });
     const { q, press, actions } = await mount({ missions: { items: [mission("mission-1", { decision: "Which order?" }), gone] } });
     const row = (id: string) => q(`[data-mission-row="${id}"]`)!;
-    expect(row("mission-4").dataset.missionRowGroup).toBe("turn");
-    expect(row("mission-4").querySelector("[data-mission-row-pill]")).toBeNull();
-    expect(row("mission-4").querySelector("[data-mission-takeover]")?.textContent).toBe("Resume command");
-    expect(row("mission-1").querySelector("[data-mission-row-pill]")?.textContent).toBe("Answer");
-    for (const id of ["mission-1", "mission-4"]) expect(row(id).textContent).not.toContain("!");
+    for (const id of ["mission-1", "mission-4"]) {
+      expect(row(id).dataset.missionRowGroup).toBe("turn");
+      // The group's head says the state, so the row has no pill and no `!`.
+      expect(row(id).querySelector("[data-mission-row-pill]")).toBeNull();
+      expect(row(id).textContent).not.toContain("!");
+      expect(row(id).querySelector("[data-mission-row-mark]")?.getAttribute("data-mark")).toBe("turn");
+      expect(row(id).querySelector("[data-mission-row-text]")?.className).toContain("text-mission-hold");
+    }
+    expect(row("mission-1").querySelector("[data-mission-row-text]")?.textContent).toBe("Which order?");
+    expect(row("mission-4").querySelector("[data-mission-row-text]")?.textContent).toBe("No Conductor · Nothing left but the report");
+    // One small button at the line's end, hidden until the row is hovered or holds the keyboard, and always in the accessibility tree.
+    const answer = row("mission-1").querySelector<HTMLElement>("[data-mission-row-action]")!;
+    expect([answer.textContent, answer.className.includes("opacity-0"), answer.className.includes("group-hover/mission-row:opacity-100"), answer.className.includes("group-focus-within/mission-row:opacity-100")]).toEqual(["Answer", true, true, true]);
+    expect(answer.getAttribute("aria-hidden")).toBeNull();
+    const resume = row("mission-4").querySelector<HTMLElement>("[data-mission-takeover]")!;
+    expect([resume.textContent, resume.className.includes("opacity-0")]).toEqual(["Resume command", true]);
     const open = vi.spyOn(actions, "showMissionOnScreen");
-    await press(row("mission-4").querySelector<HTMLElement>('[data-slot="row-overlay-button"]'));
-    expect(open).toHaveBeenCalledWith("mission-4");
-    // The narrow list beside a detail marks a turn as every other row, with the mission mark and the action under the title, and no `!`.
-    act(() => actions.showMissionOnScreen("mission-1"));
+    // The action opens the mission where it is answered, as the row does.
+    await press(answer);
+    expect(open).toHaveBeenCalledWith("mission-1");
+    // The narrow list beside a detail draws the same mark and line, with no `!`.
     const list = q('[data-mission-list-row="mission-4"]')!;
-    expect(list.textContent).toContain("Resume command");
+    expect(list.querySelector("[data-mission-row-mark]")?.getAttribute("data-mark")).toBe("turn");
+    expect(list.textContent).toContain("No Conductor");
     expect(list.textContent).not.toContain("!");
     expect(q('[data-mission-list-row="mission-1"]')!.textContent).not.toContain("!");
+  });
+
+  it("draws a mission at work with a breathing grey dot, and a sent answer as `답 보냄 · 전달 대기` with a still dot outside 내 차례, asking again when the answer did not arrive (B3)", async () => {
+    const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
+    const sent = mission("mission-1", { decision: "Which order?", question, answer: { key: 1, text: "A first", option: 0, state: "waiting" } });
+    const failed = mission("mission-2", { decision: "Which base?", question, answer: { key: 1, text: "main", option: 0, state: "unconfirmed" } });
+    const { q, actions } = await mount({ missions: { items: [sent, failed, mission("mission-3", { status: "planning" })] } });
+    const row = (id: string) => q(`[data-mission-row="${id}"]`)!;
+    expect(row("mission-3").querySelector("[data-mission-row-mark]")?.getAttribute("data-mark")).toBe("going");
+    expect(row("mission-1").dataset.missionRowGroup).toBe("running");
+    expect(row("mission-1").querySelector("[data-mission-row-mark]")?.getAttribute("data-mark")).toBe("waiting");
+    const text = row("mission-1").querySelector<HTMLElement>("[data-mission-row-text]")!;
+    expect([text.textContent, text.className.includes("text-muted-foreground"), text.className.includes("text-mission-hold")]).toEqual(["Answer sent · waiting to deliver", true, false]);
+    expect(row("mission-1").querySelector("[data-mission-row-action]")).toBeNull();
+    expect(row("mission-2").dataset.missionRowGroup).toBe("turn");
+    expect(row("mission-2").querySelector("[data-mission-row-action]")?.textContent).toBe("Answer");
+    // The narrow list beside a detail says it the same way.
+    act(() => actions.showMissionOnScreen("mission-2"));
+    const lead = q('[data-mission-list-row="mission-1"] [data-mission-row-text]')!;
+    expect([lead.textContent, lead.className.includes("text-muted-foreground")]).toEqual(["Answer sent · waiting to deliver", true]);
   });
 });
 

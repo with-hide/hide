@@ -107,7 +107,7 @@ export function toolTaskList(rest: SnapshotRest | null, cell: ToolCell, rows: Re
   const away = devices.filter((device) => device.device_id !== local).flatMap((device) => device.tasks.cards.map((card) => ({ card, device: name(device.device_id), deviceId: device.device_id })));
   const missions = rest?.missions?.failed ? [] : (rest?.missions?.items ?? []);
   const asks = missionAsks(missions, cell.mission_asks ?? []);
-  return taskList(own, local, rows, catalogWorkspaces(rest), view, [], missionOwnAsks(project ? asks.filter((ask) => ask.mission.workspace_id === project.workspace_id) : asks), away);
+  return taskList(own, local, rows, catalogWorkspaces(rest), view, [], missionOwnAsks(rest?.navigator?.agent_scope?.own_groups, project ? asks.filter((ask) => ask.mission.workspace_id === project.workspace_id) : asks), away);
 }
 
 /**

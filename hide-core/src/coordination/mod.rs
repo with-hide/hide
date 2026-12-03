@@ -506,17 +506,17 @@ pub enum TaskHome {
     Suggestions,
     /// The automation screen, on the automation the task's target names
     /// (PRD automations D-11): its run list shows the work and opens its
-    /// terminal. Unlike the 제안 tab's work, a View the agent opened calls
-    /// the operator too (B15).
+    /// terminal. Unlike the 제안 tab's work, a View the agent opened is
+    /// the operator's to read too (B15).
     Automations,
 }
 
 impl TaskHome {
     /// Whether a View the agent opened and the operator has not looked at
-    /// brings its row to Needs You (PRD automations B15): the automation's
-    /// home shows no result of its own, so what its run opened is the
-    /// result.
-    pub fn calls_on_look(self) -> bool {
+    /// brings its row to the results to read once its run stopped (PRD
+    /// automations B15, operator decision 2026-12-03): the automation's home
+    /// shows no result of its own, so what its run opened is the result.
+    pub fn reads_on_look(self) -> bool {
         matches!(self, Self::Automations)
     }
 }

@@ -446,7 +446,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -458,18 +458,18 @@ export type ServerFrame =
   | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null }
   /** The missions this Mac holds, newest first in each state; `failed` when the record could not be read; `omitted` counts the ones past the frame's caps. */
   /** `asks`: the listed missions that are their own 내 차례 item, oldest first, as the computer counts them in Needs You; absent from a Mac before it. */
-  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[] }
+  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[]; own_groups?: OwnGroups }
   /** hided's answer to `answer_mission`, `ask_mission_material` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
   | { type: "mission_result"; request_id?: string; mission?: string | null; ok: boolean; reason: string | null }
   /** The open pull requests this Mac lists, the cards it read and its one feedback read; `omitted` counts the ones past the frame's cap. */
   | { type: "prs"; projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted?: number }
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
-  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; unreadable?: boolean }
+  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; own_groups?: OwnGroups; unreadable?: boolean }
   /**
    * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › Labs › Hide Bot is on (none while
    * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
    */
-  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; unreadable?: boolean }
+  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; own_groups?: OwnGroups; unreadable?: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
   | { type: "bot_thread_result"; request_id: string; ok: boolean; value?: unknown; code?: string }
   /** hided's answer to an `automation` press: whether it sent the core's event; what the core did comes back on the automation. */
@@ -693,6 +693,45 @@ export type Notice = { key: PlainKey } | { key: LimitKey; limit: number };
 /** `words` fills a notice about one pull request with what its host calls it (`noun`). */
 export function noticeText(t: TFunction<"translation">, notice: Notice, words?: { noun: string }): string {
   return "limit" in notice ? t(notice.key, { limit: notice.limit }) : t(notice.key, words);
+}
+
+/**
+ * The group each kind of a computer's own lines, the items with no agent row, stands in, as its core decides and counts it
+ * (`own_groups` on its missions, automations and bots frames, operator decision 2026-12-03); the phone places them by it alone.
+ */
+export type OwnGroups = { mission_asks: GroupId; automation_asks: GroupId; automation_looks: GroupId; desk_asks: GroupId };
+export type OwnLineKind = keyof OwnGroups;
+
+/** The order a group draws its own lines in: a Hide Bot's question, an automation stopped for a person, a mission's item, a once automation's result. */
+export const OWN_LINE_KINDS: readonly OwnLineKind[] = ["desk_asks", "automation_asks", "mission_asks", "automation_looks"];
+
+/** What a computer of a build before `own_groups` counted, every own line in 내 차례, for its frames, which carry none. */
+export const LEGACY_OWN_GROUPS: OwnGroups = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "needs_you", desk_asks: "needs_you" };
+
+/** One kind of own lines: the group its core puts it in and how many there are. */
+export type OwnLines = { kind: OwnLineKind; group: GroupId; count: number };
+
+/** How many own lines stand in `group`. */
+export function ownCount(lines: readonly OwnLines[], group: GroupId): number {
+  return lines.reduce((sum, line) => sum + (line.group === group ? line.count : 0), 0);
+}
+
+/** The mark an own line wears in `group`: the operator's turn in 내 차례, a result to read anywhere else. */
+export function ownMark(group: GroupId): "turn" | "done" {
+  return group === "needs_you" ? "turn" : "done";
+}
+
+const GROUP_ORDER: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
+
+/** The groups to draw: the core's, in its order, with a group only own lines fill put in its place among them (`lines`). */
+export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): GroupId[] {
+  const out = [...ids];
+  for (const group of GROUP_ORDER) {
+    if (out.includes(group) || ownCount(lines, group) === 0) continue;
+    const after = out.findIndex((id) => GROUP_ORDER.indexOf(id) > GROUP_ORDER.indexOf(group));
+    out.splice(after === -1 ? out.length : after, 0, group);
+  }
+  return out;
 }
 
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
@@ -964,8 +1003,6 @@ export const REFUSAL_NOTICE: Record<Refusal, Notice> = {
   no_credential: { key: "mobile.refusal.noCredential" },
 };
 
-export const UNREACHABLE_NOTICE = REFUSAL_NOTICE.mobile_off;
-
 /**
  * The detail's quiet line over the conversation, 볼 것 and a View once the agent left the list (B28): no longer listed, and no
  * reply goes. Not "ended": a row Hide AI's home or a tool keeps leaves the list when it stops calling the operator, while its
@@ -1121,47 +1158,12 @@ export function messageTime(atMs: number, now: Date = new Date()): string {
   return sameDay ? time : `${at.getMonth() + 1}/${at.getDate()} ${time}`;
 }
 
-/** The QR's payload (D-22): `{v:1, endpoint, code}` as base64url JSON. */
-export type PairPayload = { v: 1; endpoint: string; code: string };
-
-function fromBase64Url(text: string): string {
-  const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
-  return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
-}
-
-export function toBase64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-export function parsePair(value: string): PairPayload | null {
-  try {
-    const parsed: unknown = JSON.parse(fromBase64Url(value));
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const { v, endpoint, code } = parsed as Record<string, unknown>;
-    if (v !== 1 || typeof endpoint !== "string" || typeof code !== "string" || code.length === 0) return null;
-    return { v: 1, endpoint, code };
-  } catch {
-    return null;
-  }
-}
-
-/** What the page address carries after `#` (D-22): a pairing code, a credential, a deep link. */
-export type Fragment = { pair: PairPayload | null; credential: string | null; open: AgentKey | null };
+/** What a start-page address's `#open=` carries: a deep link to one agent (D-22). */
+export type Fragment = { open: AgentKey | null };
 
 export function parseFragment(hash: string): Fragment {
-  const params = new URLSearchParams(hash.replace(/^#/, ""));
-  const pair = params.get("pair");
-  const credential = params.get("k");
-  const open = params.get("open");
-  return {
-    pair: pair ? parsePair(pair) : null,
-    credential: credential && /^[0-9a-f]{64}$/.test(credential) ? credential : null,
-    open: open ? openKey(open) : null,
-  };
+  const open = new URLSearchParams(hash.replace(/^#/, "")).get("open");
+  return { open: open ? openKey(open) : null };
 }
 
 /** A deep link names one agent as `device|pane`, the notification tag's form (D-17). */
@@ -1173,24 +1175,6 @@ export function openKey(value: string): AgentKey | null {
 
 export function keyTag(key: AgentKey): string {
   return `${key.device_id}|${key.pane_id}`;
-}
-
-/**
- * The page address a paired phone keeps, so "Add to Home Screen" carries the
- * credential into the installed app, whose storage iOS may keep apart from
- * Safari's (PRD Risks).
- */
-export function credentialHash(credential: string): string {
-  return `#k=${credential}`;
-}
-
-/** The Mac's name before pairing: the first label of the ts.net address; empty when the address names none. */
-export function macNameOf(endpoint: string): string {
-  try {
-    return new URL(endpoint).hostname.split(".")[0] ?? "";
-  } catch {
-    return "";
-  }
 }
 
 /** The Mac's name with the names of the devices it reaches that are connected: `MacBook Pro + Mac mini` (PRD mobile-companion-ui B8). */

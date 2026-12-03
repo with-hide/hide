@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, rightSide, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { closeSession, rightSide, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -223,6 +223,20 @@ describe("a thread at the right", () => {
     const plain = openSession(openThread(DESK_ROOM_CLOSED, 3), "p9");
     expect(plain).toMatchObject({ thread: null, session: "p9" });
     expect(rightSide(plain, false)).toBe("session");
+  });
+
+  // Operator 2026-12-03: a 내 차례 press asks for the reply box's keyboard, already open or not; once the box took it,
+  // or any other open, a close or leaving the room, nothing takes it again.
+  it("asks for the reply box's keyboard on a 내 차례 open until the box takes it or the room moves on", () => {
+    const asked = openThread(DESK_ROOM_CLOSED, 12, DESK_ROOM_CLOSED.bot, { reply: true });
+    expect(asked).toMatchObject({ thread: 12, reply: 12 });
+    expect(openThread(openThread(DESK_ROOM_CLOSED, 12), 12, DESK_ROOM_CLOSED.bot, { reply: true }).reply, "already open").toBe(12);
+    expect(takeReply(asked, 12).reply).toBeNull();
+    expect(takeReply(asked, 3)).toBe(asked);
+    expect(openThread(asked, 3).reply).toBeNull();
+    expect(openSession(asked, "p4", { thread: 12 }).reply).toBeNull();
+    expect(closeSession(asked).reply).toBeNull();
+    expect(leaveRoom(asked).reply).toBeNull();
   });
 
   it("brings 한눈에 back when the thread closes, from either tab", () => {

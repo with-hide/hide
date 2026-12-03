@@ -130,7 +130,7 @@ mod worktree_control;
 mod worktrees;
 mod zoneinfo;
 
-pub use handle::{Core, ExecAsk, PreparedChanges};
+pub use handle::{Core, DeskThreadAnswer, ExecAsk, PreparedChanges};
 pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, LookChange, LookView, LookViews, RemoteFileListSnapshot,

@@ -11,10 +11,11 @@ import { quietFor } from "./wait";
 import { enterWorkspace, openTaskFolds, screenshot, showTasks } from "./wire";
 
 // A View an agent opens while the operator is elsewhere waits on its row as
-// To look at (PRD unseen-agent-views): the row is in Needs You with the look
-// mark and the View as a chip under it, and the pane's View list marks it.
+// To look at (PRD unseen-agent-views): the stopped row is to read (읽을 것),
+// never in Needs You (operator decision 2026-12-03), with the look mark and
+// the View as a chip under it, and the pane's View list marks it.
 // Pressing the row goes to the agent only and leaves the View to look at:
-// read, the row leaves Needs You and rests in the 태스크 list with the chip
+// read, the row leaves 읽을 것 and rests in the 태스크 list with the chip
 // kept (the 프로젝트 tree draws no chip); pressing the chip opens the View in
 // focus mode beside the agent's pane, with the keyboard on it, which sees it
 // (operator decisions 2026-11-23). The
@@ -50,11 +51,13 @@ test("an agent's open the operator has not looked at waits on its row until its 
     const row = page.locator(`nav[data-sidebar] [data-pane="${pane}"]`).first();
     const mark = row.locator("[data-agent-status-mark]");
 
-    // B1: with the keyboard in the other pane, the agent's open puts its row in Needs You as To look at.
+    // B1: with the keyboard in the other pane, the agent's open puts its row to read as To look at, never in Needs You.
     await page.locator(`[data-pane-view="${other}"] .xterm-screen`).click();
     await expect(page.locator(`[data-pane-view="${other}"]`)).toHaveAttribute("data-focused", "true");
     await hide(["file", "open", "login.md"]);
     await expect(mark).toHaveAttribute("data-agent-status-mark", "look");
+    await expect(page.locator(`[data-raised-group="done"] [data-pane="${pane}"]`).first()).toBeVisible();
+    await expect(page.locator(`[data-raised-group="needs_you"] [data-pane="${pane}"]`)).toHaveCount(0);
     const chip = row.locator("[data-look-chip]");
     await expect(chip).toContainText("login.md");
     // B10: the pane's View list marks the View the operator has not looked at, and so does its `N views` chip.
@@ -64,7 +67,7 @@ test("an agent's open the operator has not looked at waits on its row until its 
     await page.keyboard.press("Escape");
     await screenshot(page, "unseen-view-row");
 
-    // The row goes to the agent only: the View stays to look at, on no desk. Read, the row leaves Needs You for its
+    // The row goes to the agent only: the View stays to look at, on no desk. Read, the row leaves 읽을 것 for its
     // project's tree, which draws no chip, and the pane's View list still marks the View (operator decision 2026-11-23).
     // The press lands on the title's line: the row's middle is the chip's, which opens the View.
     await row.locator(`[data-agent-open="${pane}"]`).click({ position: { x: 40, y: 10 } });

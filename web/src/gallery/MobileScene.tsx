@@ -1,7 +1,7 @@
 // Production Settings › Devices with its phone group over invented relay
-// states (operator review 2026-11-23): this Mac, one paired Mac mini, and the
-// phones. `state=connected|off|connecting|retrying|outdated|cap|cleanup|qr|
-// expired|empty|full|renamed|tailscale|tailscale-failed` is the `mobile` frame;
+// states (operator review 2026-11-23; mission-127): this Mac, one paired Mac
+// mini, and the phones. `state=connected|direct|connecting|retrying|outdated|
+// cap|qr|expired|empty|full|renamed|rescan` is the `mobile` frame;
 // `screen=other` is a screen another machine shows of this one. The Add
 // dialog, the QR window and each phone's ⋯ open by pressing them. No network
 // or keys.
@@ -24,22 +24,18 @@ function fixture(state: string): MobileState {
   const now = Date.now();
   const reason = state === "outdated" ? "unsupported_version" : state === "cap" ? "daily_limit" : undefined;
   const qr = `https://app.withhide.dev/#pair=${btoa(JSON.stringify({v:2,name:"Home computer",device_key:"A".repeat(43),noise_key:"B".repeat(43),room:"C".repeat(43),code:"D".repeat(22)}))}`;
-  const tailscale = state.startsWith("tailscale");
   const down = ["retrying", "outdated", "cap"].includes(state);
   const phones: PhoneRow[] = state === "empty" ? []
     : state === "full" ? [0, 1, 2, 3].map((n) => phone(`gallery-phone-${n}`, n === 0 ? "iPhone" : `iPhone ${n + 1}`, {}, now))
     : [
-      phone("gallery-phone", state === "renamed" ? "회사 iPhone" : "iPhone", { connected: !down && state !== "off", own_name: state === "renamed" ? "iPhone" : null, last_seen_ms: down || state === "off" ? now - 3 * 3_600_000 : now }, now),
+      phone("gallery-phone", state === "renamed" ? "회사 iPhone" : "iPhone", { connected: !down, road: down ? null : state === "direct" ? "direct" : "relay", own_name: state === "renamed" ? "iPhone" : null, last_seen_ms: down ? now - 3 * 3_600_000 : now }, now),
       phone("gallery-pixel", "Android", { connected: false, notifications: "unasked", last_seen_ms: now - 2 * DAY, revoke_at_ms: now + 5 * DAY }, now),
+      // Paired the old Tailscale way: it says to scan the QR again, outside the four.
+      ...(state === "rescan" ? [phone("gallery-old", "iPad", { connected: false, rescan: true, notifications: "off", last_seen_ms: now - 4 * DAY, revoke_at_ms: now + 3 * DAY }, now)] : []),
     ];
   return {
-    enabled: state !== "off", method: tailscale ? "tailscale" : "relay",
-    exposure: state === "off" ? "off" : state === "tailscale-failed" ? "checking" : ["connecting", "retrying", "outdated", "cap"].includes(state) ? "checking" : "exposed",
-    relay: { state: tailscale || state === "off" ? "off" : reason ? "refused" : state === "retrying" ? "retrying" : state === "connecting" ? "connecting" : "connected", reason },
-    checklist: tailscale ? { installed: "ok", logged_in: state === "tailscale-failed" ? "failed" : "ok", https: "ok", host_name: "studio" } : null,
-    download_url: "https://tailscale.com/download", admin_url: "https://login.tailscale.com/admin/dns",
-    foreign_target: null, failure: state === "cleanup" ? {step:"remove",message:"Tailscale CLI unavailable"} : null,
-    url: tailscale ? "https://studio.tail1234.ts.net" : "https://app.withhide.dev/", qr: state === "qr" || state === "expired" ? qr : null,
+    relay: { state: state === "empty" ? "off" : reason ? "refused" : state === "retrying" ? "retrying" : state === "connecting" ? "connecting" : "connected", reason },
+    url: "https://app.withhide.dev/", qr: state === "qr" || state === "expired" ? qr : null,
     code_expires_at_ms: state === "qr" ? now + 300_000 : state === "expired" ? now - 1_000 : null,
     phones, max_phones:4, push_mode:"app_closed", now_ms:now,
   };
@@ -65,7 +61,6 @@ function MobileSettingsScene({ params, state }: { params: URLSearchParams; state
   const actions = useMemo(() => createActions((event) => {
     const current = useShellStore.getState().mobile;
     if (!current) return true;
-    if (event.kind === "mobile_enable") useShellStore.setState({ mobile: fixture("connected") });
     if (event.kind === "mobile_show_code") useShellStore.setState({ mobile: { ...fixture("qr"), phones: current.phones } });
     if (event.kind === "mobile_hide_code") useShellStore.setState({ mobile: { ...current, qr: null, code_expires_at_ms: null } });
     return true;

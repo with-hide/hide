@@ -68,7 +68,27 @@ impl Runtime {
         surface: crate::product_analytics::ActiveSurface,
     ) {
         use crate::product_analytics::{Daily, Event};
-        self.note_daily(Daily::Surface(surface), Event::Active { surface });
+        self.note_daily(
+            Daily::Surface(surface),
+            Event::Active {
+                surface,
+                road: None,
+            },
+        );
+    }
+
+    /// A phone's own action reached this core by `road`: the phone's first
+    /// action of a UTC day sends `hide_active` with the road, as
+    /// `note_operator_active` does for a surface (mission-127).
+    pub(crate) fn note_phone_active(&mut self, road: crate::product_analytics::PhoneRoad) {
+        use crate::product_analytics::{ActiveSurface, Daily, Event};
+        self.note_daily(
+            Daily::Surface(ActiveSurface::Phone),
+            Event::Active {
+                surface: ActiveSurface::Phone,
+                road: Some(road),
+            },
+        );
     }
 
     /// The operator used a main feature: its first use of a UTC day sends

@@ -17,6 +17,7 @@
 use serde::Serialize;
 
 use super::{LIST_BUDGET, wire_len};
+use crate::agent_state::tally::scope::{OWN_GROUPS, OwnGroups};
 use crate::automations::{
     AutomationSnapshot, AutomationsSnapshot, MissedReason, Pause, RecordSnapshot, RunSnapshot,
     RunState, Schedule, SkipReason, Trigger,
@@ -42,14 +43,19 @@ pub struct PhoneAutomations {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
     /// The listed automations paused for a reason a person fixes, the oldest
-    /// pause first, as the core counts them in Needs You (D-12, B23).
+    /// pause first, each a line of the group `own_groups.automation_asks`
+    /// names, Needs You (D-12, B23).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<String>,
     /// The listed once automations whose run ended and waits for the
-    /// operator to open it, the one that ended first first, as the core
-    /// counts them in Needs You (mission-104 O-4).
+    /// operator to open it, the one that ended first first, each a line of
+    /// the group `own_groups.automation_looks` names, 읽을 것 (mission-104
+    /// O-4, operator decision 2026-12-03).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub looks: Vec<String>,
+    /// The group each own line stands in, the scope's one table, which the
+    /// phone places `asks` and `looks` by.
+    pub own_groups: OwnGroups,
     /// The book before could not be read and was set aside: one line above
     /// the list. The file it was set aside under stays on the Mac.
     #[serde(skip_serializing_if = "is_false")]
@@ -165,6 +171,7 @@ impl PhoneAutomations {
             zone: section.zone.clone(),
             asks,
             looks,
+            own_groups: OWN_GROUPS,
             unreadable: section.unreadable.is_some(),
         }
     }

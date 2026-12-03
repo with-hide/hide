@@ -389,9 +389,10 @@ test("a run's screen draws its terminal beside the run's desk, which leads with 
 });
 
 // mission-104 S-1 to S-4: a once automation made from the form a week ahead
-// waits in its own group; one due at the next minute runs once, stands in
-// Needs You with the clock until its run is opened, and folds with the done.
-test("a once automation waits in its group, runs once at its minute, stands in Needs You with the clock until its run is opened, and folds under the done ones", async ({ page }) => {
+// waits in its own group; one due at the next minute runs once, stands to
+// read with the clock until its run is opened, never in Needs You (operator
+// decision 2026-12-03), and folds with the done.
+test("a once automation waits in its group, runs once at its minute, stands to read with the clock until its run is opened, and folds under the done ones", async ({ page }) => {
   test.setTimeout(360_000); // wait-ok: a once time is a wall minute, so the run waits up to two minutes for it
   const stack = await start(page, "automations-once");
   try {
@@ -434,17 +435,18 @@ test("a once automation waits in its group, runs once at its minute, stands in N
 
     // Its run's agent starts at that minute, works and finishes its turn, with no one looking at it.
     const pane = await withControl(stack.daemon, (control) => control.until((rest) => ((rest.navigator as { agents?: { pane_id: string; hide_ai?: { task?: { target?: string } } }[] } | undefined)?.agents ?? []).find((row) => row.hide_ai?.task?.target === id)?.pane_id, "the once run's agent", 180_000));
-    // The count is read before the run's agent moves, since the turn's end is what puts the line in Needs You.
+    // The count is read before the run's agent moves, since the turn's end is what puts the line to read.
     const askingBefore = await askingCount(page);
     await setAgentState(stack.daemon, pane, "working");
     await setAgentState(stack.daemon, pane, "idle");
 
-    // S-4: its line stands in Needs You with the clock and its run's result, and the count of Needs You takes it in.
-    const look = page.locator(`[data-project-list] [data-automation-look="${id}"]`);
-    await expect(look).toHaveCount(1, { timeout: 60_000 }); // wait-ok: the core recorded the run as ended and put its line in Needs You
+    // S-4: its line stands in Done with the clock and its run's result, and the count of Needs You does not take it in.
+    const look = page.locator(`[data-project-list] [data-raised-group="done"] [data-automation-look="${id}"]`);
+    await expect(look).toHaveCount(1, { timeout: 60_000 }); // wait-ok: the core recorded the run as ended and put its line to read
     await expect(look.locator('[data-automation-mark="once"]')).toHaveCount(1);
     await expect(look.locator('[data-automation-look-line="ok"]')).toContainText("Automation · once · Done");
-    await expect.poll(() => askingCount(page)).toBe(askingBefore + 1);
+    await expect(page.locator(`[data-project-list] [data-raised-group="needs_you"] [data-automation-look="${id}"]`)).toHaveCount(0);
+    expect(await askingCount(page)).toBe(askingBefore);
 
     // S-1: done, it leaves the waiting group for the fold, closed until pressed.
     await expect(waiting.locator("[data-automation-open]")).toHaveCount(1);

@@ -748,6 +748,13 @@ pub enum AgentGroup {
     Seen,
 }
 
+/// A group is its name on the wire, as a row's `group` is.
+impl serde::Serialize for AgentGroup {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
 impl AgentGroup {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -812,30 +819,39 @@ pub fn agent_group_for(
         // from the row: the thread's own line does (B17).
         return AgentGroup::Seen;
     }
+    // Running work is never the operator's to read yet, whatever it opened:
+    // a View to look at waits under the row's chip until the work stops.
+    let running = activity == AgentActivity::Working || waiting;
     if let Ownership::HideAi {
         operator_turn,
-        look_calls,
+        look_reads,
     } = ownership
     {
         // Its home shows the work's progress and result; the operator is
         // called out only for what the operator has to do: the agent's own
-        // question or block, read like any row's, the home's turn, or, for
-        // a home that shows no result of its own, a View the agent opened.
-        return if operator_turn
-            || blocked
-            || (demand != AgentDemand::None && unread)
-            || (look_calls && look)
-        {
+        // question or block, read like any row's, or the home's turn. For a
+        // home that shows no result of its own, a View the agent opened is
+        // the result, as any agent's is: in Working while the work runs and
+        // to read once it stopped (operator decision 2026-12-03).
+        return if operator_turn || blocked || (demand != AgentDemand::None && unread) {
             AgentGroup::NeedsYou
+        } else if look_reads && look {
+            if running {
+                AgentGroup::Working
+            } else {
+                AgentGroup::Done
+            }
         } else {
             AgentGroup::Seen
         };
     }
-    // An agent's open the operator has not looked at is theirs to look at
-    // (PRD unseen-agent-views D-05, D-08) until they read the row, as an ask
-    // is (`look` is `axes::look_calls`): the View stays unseen and its chip
-    // with it, wherever the row is listed (operator decision 2026-11-23).
-    if blocked || (demand != AgentDemand::None && unread) || look {
+    // Only what the operator has to do is Needs You (operator decision
+    // 2026-12-03): an unread question or approval, or a block. A View an
+    // agent opened for them is something to read, not to do (`look` is
+    // `axes::look_unread`): a stopped row with one stands with the finished
+    // work to read, and a running one stays in Working with the View's chip,
+    // until the operator reads the row (operator decision 2026-11-23).
+    if blocked || (demand != AgentDemand::None && unread) {
         AgentGroup::NeedsYou
     } else if waiting {
         AgentGroup::Working
@@ -847,6 +863,8 @@ pub fn agent_group_for(
         AgentGroup::Done
     } else if activity == AgentActivity::Working {
         AgentGroup::Working
+    } else if look {
+        AgentGroup::Done
     } else {
         AgentGroup::Seen
     }
@@ -1088,7 +1106,7 @@ pub fn group_of(agent: &SidebarAgentSnapshot) -> AgentGroup {
         agent.blocked,
         ownership_of(agent),
         agent.wait.is_some(),
-        super::axes::look_calls(agent),
+        super::axes::look_unread(agent),
     )
 }
 
@@ -1127,7 +1145,7 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
         agent.blocked,
         ownership_of(agent),
         waiting,
-        super::axes::look_calls(agent),
+        super::axes::look_unread(agent),
     );
     let raised = raise_calls(agent);
     let group = if raised || human {
@@ -1851,37 +1869,89 @@ mod row_tests {
         project_agents(payload).agents.remove(0)
     }
 
-    /// PRD automations B15: a View an automation run's agent opened calls
-    /// the operator to Needs You, since the automation's home shows no
-    /// result of its own; another Hide AI home's row stays Seen for it.
+    /// Operator decision 2026-12-03: Needs You holds only what the operator
+    /// has to do, so a View an agent opened for them is something to read.
+    /// While the agent works it stays in Working with its own mark (the
+    /// View's chip under it); stopped, it is in Done with the `look` mark,
+    /// counted with the rows to read and never as the turn; an unread
+    /// question on the same row is still the operator's turn.
     #[test]
-    fn a_view_an_automation_run_opened_calls_the_operator_and_another_homes_does_not() {
-        let group = |look_calls| {
+    fn a_view_to_look_at_is_to_read_once_the_agent_stops_and_never_the_turn() {
+        let derived = |activity: &str, demand: &str| {
+            let mut agent = row();
+            agent.set_activity(activity);
+            agent.demand = demand.into();
+            agent.unread = true;
+            agent.unseen_views = vec![crate::model::UnseenViewFact {
+                device_id: crate::node::TEST_NODE.into(),
+                path: "/fixture/work".into(),
+                view_id: "v1".into(),
+                label: "report.html".into(),
+                workspace_id: None,
+                checkout_id: None,
+                opened_unix_ms: 1,
+                ancestors_read: false,
+            }];
+            crate::agent_state::rederive(&mut agent);
+            let mut counts = crate::model::MarkCountsSnapshot::default();
+            agent.mark.count_into(&mut counts);
+            (
+                agent.group,
+                agent.mark,
+                counts.turn,
+                counts.unread,
+                agent.look.is_some(),
+            )
+        };
+        use crate::agent_state::RowMark;
+        assert_eq!(
+            derived("working", "none"),
+            ("working".into(), RowMark::Going, 0, 0, true)
+        );
+        assert_eq!(
+            derived("stopped", "none"),
+            ("done".into(), RowMark::Look, 0, 1, true)
+        );
+        assert_eq!(
+            derived("stopped", "question"),
+            ("needs_you".into(), RowMark::Turn, 1, 0, true)
+        );
+    }
+
+    /// PRD automations B15: a View an automation run's agent opened is the
+    /// run's result, in Working while the run works and to read once it
+    /// stopped, as any agent's View is, since the automation's home shows no
+    /// result of its own; it is never the operator's turn (operator decision
+    /// 2026-12-03). Another Hide AI home's row stays Seen for it.
+    #[test]
+    fn a_view_an_automation_run_opened_is_to_read_and_another_homes_is_not() {
+        let group = |look_reads, activity| {
             agent_group_for(
                 AgentDemand::None,
-                AgentActivity::Stopped,
+                activity,
                 true,
                 false,
                 false,
                 Ownership::HideAi {
                     operator_turn: false,
-                    look_calls,
+                    look_reads,
                 },
                 false,
                 true,
             )
         };
-        assert_eq!(group(true), AgentGroup::NeedsYou);
-        assert_eq!(group(false), AgentGroup::Seen);
+        assert_eq!(group(true, AgentActivity::Stopped), AgentGroup::Done);
+        assert_eq!(group(true, AgentActivity::Working), AgentGroup::Working);
+        assert_eq!(group(false, AgentActivity::Stopped), AgentGroup::Seen);
         assert!(
             crate::coordination::TaskKind::Automation
                 .home()
-                .is_some_and(|home| home.calls_on_look())
+                .is_some_and(|home| home.reads_on_look())
         );
         assert!(
             !crate::coordination::TaskKind::MemoryPromote
                 .home()
-                .is_some_and(|home| home.calls_on_look())
+                .is_some_and(|home| home.reads_on_look())
         );
     }
 
@@ -1902,7 +1972,7 @@ mod row_tests {
             super::super::axes::ownership_of(&agent),
             Ownership::HideAi {
                 operator_turn: false,
-                look_calls: true
+                look_reads: true
             }
         );
         agent.hide_ai.as_mut().unwrap().once = true;
@@ -1911,7 +1981,7 @@ mod row_tests {
             ownership,
             Ownership::HideAi {
                 operator_turn: false,
-                look_calls: false
+                look_reads: false
             }
         );
         let group = |demand| {

@@ -7,7 +7,7 @@
 import type { ProjectTasksScope, TaskCardScope, TaskState } from "./agentScope";
 import { archivedProject } from "./archive";
 import { runAutomationId } from "./hideAiOrigin";
-import { ownAskProject, ownAskSince, standOwnAsks, type OwnAsk } from "./ownAsks";
+import { ownAskGroup, ownAskProject, ownAskSince, standOwnAsks, type OwnAsk } from "./ownAsks";
 import type { AgentRow, ArchivedSession, Device, TaskView, Workspace } from "./snapshot";
 
 /**
@@ -41,7 +41,7 @@ export type TaskGroup = {
   entries: TaskEntry[];
   /**
    * The open rows cut by state in `TASK_GROUPS` order; a 상태별 group has one band, a 프로젝트별 group labels each (B32).
-   * The 내 차례 band's `asks` are the missions and automations that are their own Needs You item, drawn among its rows (`rows`).
+   * A band's `asks` are the items with no agent row the core counts in its state (`ownAskGroup`), drawn among its rows (`rows`).
    */
   bands: TaskBand[];
   /** Per state, the open rows and own-ask rows a project's head counts (B6). */
@@ -86,9 +86,9 @@ function inGroup(open: readonly TaskEntry[], state: TaskGroupState): TaskEntry[]
   return state === "working" ? [...entries.filter(({ card }) => card.state !== "waiting"), ...entries.filter(({ card }) => card.state === "waiting")] : entries;
 }
 
-/** A band of `state`, holding `asks` only in 내 차례. */
+/** A band of `state`, holding the `asks` the core counts in it: 내 차례's, and 읽을 것's once automation results (`ownAskGroup`). */
 function band(state: TaskGroupState, entries: TaskEntry[], asks: readonly OwnAsk[], deviceId: string): TaskBand {
-  const held = state === "needs_you" ? [...asks] : [];
+  const held = asks.filter((own) => ownAskGroup(own) === state);
   return { state, entries, asks: held, rows: bandRows(entries, held, deviceId) };
 }
 
@@ -101,15 +101,16 @@ function bandRows(entries: readonly TaskEntry[], asks: readonly OwnAsk[], device
 /**
  * The list for one view. A card whose root row the snapshot no longer holds
  * is left out until it does, rather than drawn without a title. `asks`
- * are the device's missions and automations that are their own Needs You
- * item (`ownAsks.ts`), counted and drawn in 내 차례 with the tasks, under
- * their project in 프로젝트별 (an automation under none). `elsewhere` are other devices' 내 차례 tasks,
+ * are the device's items with no agent row (`ownAsks.ts`): its missions and
+ * automations that are their own Needs You item, drawn in 내 차례 with the
+ * tasks, and its once automations' results, drawn in 읽을 것 (`ownAskGroup`),
+ * under their project in 프로젝트별 (an automation under none). `elsewhere` are other devices' 내 차례 tasks,
  * after the device's own in 내 차례 and under their own projects in 프로젝트별
  * (operator decision 2026-11-08); the total leaves them out. `rests` are the
- * automation runs the operator looked at after they came to Needs You
- * (`automationRests`), in 쉬는 중 with no project; an automation that stands
- * in 내 차례, by a run's row or its own line, rests nowhere else, so the list
- * draws it once.
+ * automation runs the operator looked at after they came to Needs You or
+ * 읽을 것 (`automationRests`), in 쉬는 중 with no project; an automation that
+ * stands in either, by a run's row or its own line, rests nowhere else, so
+ * the list draws it once.
  */
 export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: string, rows: ReadonlyMap<string, AgentRow>, projects: readonly Workspace[], view: TaskView, archivedRows: readonly ArchivedSession[] = [], asks: readonly OwnAsk[] = [], elsewhere: readonly ElsewhereTask[] = [], rests: readonly OwnAsk[] = []): TaskList {
   const byCheckout = new Map(projects.flatMap((project) => project.checkouts.map((checkout) => [checkout.id, project] as const)));
@@ -140,7 +141,7 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
   for (const own of [...asks, ...restingItems]) if (!order.includes(askProject(own))) order.push(askProject(own));
   // A project whose sessions are all archived still stands, after the ones with work.
   for (const { project } of archived) if (!order.includes(project)) order.push(project);
-  const asking = (project: Workspace | null) => asks.some((own) => askProject(own) === project) || open.some((entry) => entry.project === project && groupOf(entry.card.state) === "needs_you");
+  const asking = (project: Workspace | null) => asks.some((own) => ownAskGroup(own) === "needs_you" && askProject(own) === project) || open.some((entry) => entry.project === project && groupOf(entry.card.state) === "needs_you");
   const sorted = [...order.filter(asking), ...order.filter((project) => !asking(project))];
   const groups = sorted.map((project) => {
     const mine = (list: TaskEntry[]) => list.filter((entry) => entry.project === project);

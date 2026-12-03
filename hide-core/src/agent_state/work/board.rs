@@ -125,7 +125,8 @@ pub struct Issue {
 /// What a live agent is doing on a pull request, most urgent first (D-08).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Stand {
-    /// Waiting on a question, an approval or an error (`Needs You`).
+    /// Waiting on a question, an approval or an error (`Needs You`): its
+    /// row says so, so the pull request stands in Working.
     Asking,
     /// Working with no movement for the watch's first inactivity window (D-10).
     Stalled,
@@ -488,8 +489,12 @@ pub(crate) fn project(
             let inner = standing(pr).map_or_else(|| Reason::of("checking"), |p| p.reason);
             place("bots", inner)
         } else if let (Some(agent), Some(Stand::Asking)) = (lead, lead_stand) {
+            // The agent's own row already stands in the operator's Needs
+            // You, so its pull request is work in progress here, with what
+            // the agent asks as its reason, never a second line to answer
+            // (operator decision 2026-12-03).
             place(
-                "needs_you",
+                "working",
                 Reason::of("reply")
                     .name(agent.identity_label.clone())
                     .text(question(agent)),
@@ -833,13 +838,17 @@ mod tests {
             (row(&board, 1).group, row(&board, 1).reason.kind),
             ("working", "working")
         );
+        // The asking agent's own row is in the operator's Needs You, so its
+        // clean pull request is work in progress, not a merge to do
+        // (operator decision 2026-12-03).
         let reply = row(&board, 2);
-        assert_eq!((reply.group, reply.reason.kind), ("needs_you", "reply"));
+        assert_eq!((reply.group, reply.reason.kind), ("working", "reply"));
         assert_eq!(reply.reason.text.as_deref(), Some("Which branch?"));
         assert_eq!(reply.agent_pane.as_deref(), Some("p2"));
         let check = row(&board, 3);
         assert_eq!((check.group, check.reason.kind), ("needs_you", "check"));
         assert_eq!(check.reason.since_unix_ms, Some(NOW - INACTIVITY_MS - 1));
+        assert_eq!(board.needs_you, 1, "only the stalled agent's pull request");
     }
 
     #[test]

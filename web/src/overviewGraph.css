@@ -93,7 +93,7 @@
 .og-orb [data-agent-mark-badged] { width: 60%; height: 60%; }
 .og-orb [data-agent-mark-badged] > .og-provider { width: 100%; height: 100%; }
 .og-session[data-mark="going"] .og-orb, .og-session[data-mark="waiting"] .og-orb { border-color: var(--status-working); }
-.og-session[data-mark="turn"] .og-orb, .og-session[data-mark="look"] .og-orb, .og-session[data-folded-turn="true"] .og-orb { border-color: var(--warning); box-shadow: 0 0 0 var(--size-hairline) var(--warning), var(--elevation-raised); }
+.og-session[data-mark="turn"] .og-orb, .og-session[data-folded-turn="true"] .og-orb { border-color: var(--warning); box-shadow: 0 0 0 var(--size-hairline) var(--warning), var(--elevation-raised); }
 .og-session[data-mark="done"] .og-orb { border-color: var(--success); }
 .og-session[data-mark="unread"] .og-orb { border-color: var(--foreground); }
 /* The subagents a session runs inside itself: one small dot each, slowly circling just outside its circle, which itself stays as it is (docs/UI_BEHAVIOR.md, Subagents). Lighter than the circle and the status badge, so it never reads as a child. */

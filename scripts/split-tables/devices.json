@@ -1,0 +1,36 @@
+{
+  "source": "docs/ui-behavior/devices.md",
+  "folder": "docs/ui-behavior/devices",
+  "pieces": [
+    {
+      "name": "rail",
+      "title": "Device rail and another machine's work",
+      "code": [
+        "web/src/components/device-rail.tsx",
+        "web/src/devices.ts",
+        "web/src/RemoteStage.tsx",
+        "web/src/computers.ts",
+        "web/src/screenMachine.ts",
+        "web/src/guestWork.ts",
+        "web/src/GuestWorkRows.tsx"
+      ],
+      "sections": [
+        "Device rail",
+        "Another machine's work on this computer"
+      ]
+    },
+    {
+      "name": "phone",
+      "title": "The phone companion",
+      "code": [
+        "web/src/settings/PhoneRows.tsx",
+        "web/src/settings/ExternalToolsTab.tsx",
+        "web/src/mobile/HostList.tsx",
+        "web/src/mobile/demoSocket.ts"
+      ],
+      "sections": [
+        "Mobile companion"
+      ]
+    }
+  ]
+}

@@ -38,10 +38,13 @@ pub struct PhoneBots {
     /// Rows past the frame's budget, the oldest first, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The threads that ask the operator, each one line of 내 차례 (B37),
-    /// oldest first, as the desktop's Needs You lists them.
+    /// The threads that ask the operator, each one line of the group
+    /// `own_groups.desk_asks` names, 내 차례 (B37), oldest first, as the
+    /// desktop lists them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<PhoneBotAsk>,
+    /// The group each own line stands in, the scope's one table.
+    pub own_groups: crate::agent_state::tally::scope::OwnGroups,
     /// The thread folder holds an index this build cannot read: nothing can
     /// be posted or read.
     #[serde(skip_serializing_if = "is_false")]
@@ -186,6 +189,7 @@ impl PhoneBots {
             rows,
             omitted,
             asks,
+            own_groups: crate::agent_state::tally::scope::OWN_GROUPS,
             unreadable: threads.unreadable,
         }
     }
@@ -414,6 +418,7 @@ mod tests {
             replies: 2,
             projects: Vec::new(),
             sessions: 1,
+            running: 0,
             state: DeskThreadState::Done,
             wait: None,
             unread: false,

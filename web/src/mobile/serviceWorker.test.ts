@@ -10,9 +10,12 @@ function phoneWorker() {
   const stored = new Map<string, Response>();
   const shown: { title: string; body: string; tag: string }[] = [];
   const closed: string[] = [];
+  // The app origin's root worker (`/sw.js` at `/`), as the app registers it.
   const self = {
     addEventListener: (kind: string, listener: (event: Event) => void) => listeners.set(kind, listener),
+    location: new URL("https://app.withhide.dev/sw.js"),
     registration: {
+      scope: "https://app.withhide.dev/",
       showNotification: async (title: string, options: { body: string; tag: string }) => { shown.push({ title, body: options.body, tag: options.tag }); },
       getNotifications: async () => [{ tag: "old", close: () => closed.push("old") }],
     },

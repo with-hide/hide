@@ -1,34 +1,27 @@
 // A Hide Bot thread at the room's right (PRD hide-bot-threads D-15, B11-B16,
-// B21, B31, B52; Doop ThreadTop, ThreadTab): the thread's first post, a tab
-// strip of its replies and of each session it started, in the order they
-// started, the session tabs sliding past the panel's width, and under it the replies
-// with the thread's own box or the session tab's panel. The thread's body is
-// read by `desk_thread_call` `read`, again whenever its row's `rev` moves;
-// the reply being written comes through `desk_live`.
+// B21, B31, B52; Doop page `가독성 (Slack처럼) 12-03`, ThreadTab): its head,
+// which names the bot, its agent and its model, a tab strip of its replies
+// and of each session it started, in the order they started, the session
+// tabs sliding past the panel's width, and under it the replies with the
+// thread's own box or the session tab's panel. The thread's body is read by
+// `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
+// being written comes through `desk_live`.
 
 import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { commandLabel } from "../../shortcutLabels";
 import { WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
-import { agentProductName } from "../../agentAdapters";
-import { callDeskThreads } from "../../deskThreadCall";
+import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskItem, DeskJob, DeskThreadPage, DeskThreadRow } from "../../snapshot";
+import { useShellStore } from "../../store";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
-import { RowOverlayButton } from "../ui/row-button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
-import { PicturePreview } from "../conversation/image-preview";
-import { MentionText, SentFiles } from "./desk-chat";
-import { PostMenu, type DeskPostMenu, type QuotedPost } from "./post-menu";
-
-/** What the head's menu names before the thread's page is read; no menu is drawn then. */
-const NO_POST: QuotedPost = { item: 0, who: null, at_ms: 0, text: "", mentions: [] };
-import { ThreadClock } from "./desk-thread-list";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed" };
@@ -52,7 +45,20 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
  * loaded in front of the newest page; a thread no longer kept answers
  * `thread_not_found` (B45). A read, newest or earlier, that answers after
- * the thread changed is dropped.
+ * the thread changed is dropped. Each read names the threads its page's
+ * chips point to that are gone (`gone_threads`), and a thread once gone
+ * stays gone, so the held page keeps every read's.
+ *
+ * A sweep keeps the earlier replies where the reader is and checks the
+ * threads their chips name (review rounds 2 and 3, C3): each number once,
+ * less the ones known gone, a hundred a `gone` call, one call after another,
+ * which reaches replies on pages cut short by bytes and replies the core no
+ * longer keeps alike. The newest reads do not end it; a failed call (a
+ * socket that closed refuses it) leaves it pending, and the connection
+ * coming back, the hook's next read or an earlier page read in resumes it,
+ * one check at a time (review round 4, C3); a newer sweep starts it over and
+ * another thread drops it. An earlier read asked before a sweep
+ * is dropped when it answers after it, and the next scroll up asks again.
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
@@ -61,35 +67,84 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   const earlierLoaded = useRef(false);
   const asked = useRef(0);
   const current = useRef(thread);
+  // Which sweep the reads answer for: a read asked under an older one is dropped.
+  const swept = useRef(sweep);
+  const sweeps = useRef(0);
+  // The page held, whose chips a sweep's check reads.
+  const page = useRef<DeskThreadPage | null>(null);
+  // The sweep whose check of the held chips is still to do, and the one whose check is on its way.
+  const pending = useRef<number | null>(null);
+  const checking = useRef<number | null>(null);
   useEffect(() => {
     current.current = thread;
     earlierLoaded.current = false;
+    pending.current = null;
+    checking.current = null;
     setHeld({ page: null, state: "reading" });
   }, [thread]);
   useEffect(() => {
+    page.current = held.page;
+  }, [held.page]);
+  // A pending check resumes once nothing else runs it: on the hook's next read, an earlier page read in, or the
+  // connection coming back, which a check's call failed on when the socket closed (review round 4, C3).
+  const resume = () => {
+    if (pending.current === sweeps.current && checking.current !== sweeps.current && page.current) check(sweeps.current, namedThreads(page.current));
+  };
+  const live = useShellStore((state) => state.connection === "live");
+  useEffect(() => {
+    if (live) resume();
+  }, [live]);
+  const check = (round: number, numbers: readonly number[]) => {
+    if (numbers.length === 0) {
+      pending.current = null;
+      checking.current = null;
+      return;
+    }
+    checking.current = round;
+    void callDeskThreads({ gone: { threads: numbers.slice(0, DESK_THREAD_GONE_MAX) } }).then((answer) => {
+      if (current.current !== thread || round !== sweeps.current) return;
+      // Still to do: the hook's next read starts it again.
+      if (!answer.ok) return void (checking.current = null);
+      setHeld((now) => (now.page ? { ...now, page: { ...now.page, gone_threads: goneOf(now.page, { gone_threads: answer.value.gone }) } } : now));
+      check(round, numbers.slice(DESK_THREAD_GONE_MAX));
+    });
+  };
+  useEffect(() => {
     const call = ++asked.current;
+    if (swept.current !== sweep) {
+      swept.current = sweep;
+      sweeps.current += 1;
+      checking.current = null;
+      if (earlierLoaded.current) pending.current = sweeps.current;
+    }
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
       const first = answer.value.items[0]?.id ?? Infinity;
       setHeld((now) => {
         const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
-        return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more } : answer.value, state: "ready" };
+        return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
       });
     });
+    // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
+    resume();
   }, [thread, rev, sweep]);
   const earlier = useCallback(() => {
     const before = held.page?.items[0]?.id;
     if (before === undefined) return;
+    const round = sweeps.current;
     void callDeskThreads({ read: { thread, before } }).then((answer) => {
-      if (!answer.ok || current.current !== thread) return;
+      // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.
+      if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
       setHeld((now) => {
         // Another thread, or the same earlier replies already in front: this answer is for a page no longer drawn.
         if (!now.page || now.page.items[0]?.id !== before) return now;
         const page = now.page;
         earlierLoaded.current = true;
-        return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more } };
+        return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more, gone_threads: goneOf(page, answer.value) } };
       });
+      // This page's chips are named by its own read; the ones held before it wait on the sweep's check.
+      resume();
     });
   }, [held.page, thread]);
   useEffect(() => {
@@ -99,6 +154,27 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
   return { ...held, earlier };
+}
+
+/** The threads the chips of a held page name, each once, less the ones it already knows are gone. */
+function namedThreads(page: DeskThreadPage): number[] {
+  const known = new Set(page.gone_threads);
+  const named = new Set<number>();
+  const take = (mentions: readonly { kind: string; id: string }[]) => {
+    for (const mention of mentions) {
+      const number = Number(mention.id);
+      if (mention.kind === "thread" && Number.isInteger(number) && number > 0 && !known.has(number)) named.add(number);
+    }
+  };
+  take(page.head.mentions);
+  for (const item of page.items) if (item.kind === "user") take(item.mentions);
+  for (const message of page.queued) take(message.mentions);
+  return [...named];
+}
+
+/** The gone threads two reads of one thread name together, each once. */
+function goneOf(held: { gone_threads: readonly number[] }, read: { gone_threads: readonly number[] }): number[] {
+  return [...new Set([...held.gone_threads, ...read.gone_threads])];
 }
 
 /** A session tab of the thread (B13): its card, its pane once it has one, ended or not. */
@@ -227,51 +303,40 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
 }
 
 /**
- * The top of an open thread (Doop ThreadTop, mockup row-files F1): `스레드` and its `✕`, the first post in two lines at
- * most, which a press opens whole with its chips (B12), its files under it whether it is open or not (D-31), who
- * wrote it, when and on which agent, then the tab strip.
+ * The top of an open thread (Doop page `가독성 (Slack처럼) 12-03`): `스레드` and the bot's name, then the one place the
+ * thread's agent and model are named, `· [logo] Claude Code · Opus 5.5`, and its `✕`; the tab strip under it. The first
+ * post stands whole at the head of the replies (`DeskChat`).
  */
-export function DeskThreadTop({ row, page, tabs, posts = null, onClose, onMention }: {
+export function DeskThreadTop({ row, bot, agent, model, tabs, onClose }: {
   row: DeskThreadRow;
-  page: DeskThreadPage | null;
+  /** The bot whose thread it is. */
+  bot: string;
+  /** The agent its bot runs on, its logo read from its definition and its name; none while the thread names none. */
+  agent: { id: string; label: string } | null;
+  /** The model as its menu names it; null while it reads as the agent's default. */
+  model: string | null;
   tabs: ReactNode;
-  /** The thread's posts' right-click, which the first post and its files carry as every post of the thread does (B12). */
-  posts?: DeskPostMenu | null;
   onClose: () => void;
-  onMention: Parameters<typeof MentionText>[0]["onMention"];
 }) {
   const { t } = useInterfaceTranslation();
-  const [whole, setWhole] = useState(false);
-  useEffect(() => setWhole(false), [row.number]);
-  const head = page?.head ?? null;
-  // Before the page is read, the row's first files stand in for the post's.
-  const files = head?.attachments ?? row.attachments;
-  const menu = head && posts ? { post: { item: head.item, who: null, at_ms: head.at_unix_ms, text: head.text, mentions: head.mentions }, actions: posts } : undefined;
   return (
     <div className="flex shrink-0 flex-col bg-sidebar" data-desk-thread-top={row.number}>
-      <div className="flex h-(--size-tab-strip) items-center px-lg text-body font-semibold text-foreground">
-        <span className="flex-1">{t("desk.panel.title")}</span>
+      <div className="flex h-xxxl min-w-0 items-center gap-xs px-lg" data-desk-thread-head="true">
+        <span className="shrink-0 text-body font-semibold text-foreground">{t("desk.panel.title")}</span>
+        <span className="min-w-0 shrink truncate text-body text-muted-foreground" data-desk-thread-bot="true">{bot}</span>
+        {agent ? (
+          <span className="flex min-w-0 shrink items-center gap-xxs text-caption text-muted-foreground" data-desk-thread-agent={agent.id}>
+            <span aria-hidden="true">·</span>
+            <AgentMark kind={agent.id} className="size-(--size-icon-sm)" />
+            <span className="truncate">{agent.label}</span>
+            {model ? <><span aria-hidden="true">·</span><span className="truncate" data-desk-thread-model="true">{model}</span></> : null}
+          </span>
+        ) : null}
+        <span className="flex-1" />
         <Hint label={t("desk.panel.close")}>
           <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
         </Hint>
       </div>
-      {/* The opened post keeps its chips and files pressable, so the fold is a button behind it, not around it. */}
-      <PostMenu post={menu?.post ?? NO_POST} menu={menu?.actions}>
-      <div className="relative flex min-w-0 px-lg">
-        <RowOverlayButton hover={false} className="rounded-none" aria-label={row.title} aria-expanded={whole} data-desk-thread-head="true" onClick={() => setWhole((now) => !now)} />
-        <span className="pointer-events-none relative flex min-w-0 flex-col gap-xs text-body text-foreground [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
-          {whole && head ? <span className="whitespace-pre-wrap break-words"><MentionText text={head.text} mentions={head.mentions} onMention={onMention} /></span>
-            : row.text || !files.length ? <span className="line-clamp-2 min-w-0">{row.text || row.title}</span> : null}
-          {files.length ? <div className="pointer-events-auto self-start" data-desk-thread-head-files={files.length}><PicturePreview><SentFiles attachments={files} small menu={menu} /></PicturePreview></div> : null}
-        </span>
-      </div>
-      </PostMenu>
-      <p className="flex items-center gap-xxs px-lg pt-xs pb-sm text-micro text-muted-foreground">
-        <span>{t("desk.list.me")}</span>
-        <span aria-hidden="true">·</span>
-        <ThreadClock at={row.at_unix_ms} />
-        {row.agent ? <><span aria-hidden="true">·</span><span>{agentProductName(row.agent)}</span></> : null}
-      </p>
       {tabs}
     </div>
   );

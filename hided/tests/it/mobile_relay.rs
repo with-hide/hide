@@ -237,22 +237,32 @@ async fn closed(device: &mut Device, connection: u32) {
 }
 
 #[tokio::test]
-async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
+async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let running = hided::start_daemon(env(dir.path(), listener.local_addr().unwrap().port()))
         .await
         .unwrap();
     let mut shell = shell(&running).await;
+    // With no phone and no QR window asking, nothing runs: there is no
+    // switch, and Settings opening starts nothing (mission-127).
     let off = state(&mut shell, |_| true).await;
-    assert_eq!(off["method"], "relay");
-    assert_eq!(off["enabled"], false);
-    event(&mut shell, "mobile_enable", json!({"enabled":true})).await;
-    let mut device = accept(&listener).await;
-    let connected = state(&mut shell, |s| s["relay"]["state"] == "connected").await;
-    assert!(connected["checklist"].is_null());
+    assert_eq!(off["relay"]["state"], "off");
+    assert!(off.get("method").is_none() && off.get("enabled").is_none());
+    event(&mut shell, "mobile_observe", json!({"observing":true})).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1200), listener.accept())
+            .await
+            .is_err()
+    );
+    // The QR window asks for a code: the relay comes up for it, and the code
+    // is made once it is connected.
     event(&mut shell, "mobile_show_code", json!({})).await;
-    let code = state(&mut shell, |s| s["qr"].is_string()).await;
+    let mut device = accept(&listener).await;
+    let code = state(&mut shell, |s| {
+        s["relay"]["state"] == "connected" && s["qr"].is_string()
+    })
+    .await;
     let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
     assert_eq!(code["url"], "https://app.withhide.dev/");
     assert!(hide_platform::fs::private::is_private(&dir.path().join("state/mobile.json")).unwrap());
@@ -268,12 +278,16 @@ async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
     // long it keeps a silent one, which a phone back from the background reads.
     let hello = receive(&mut device, &mut first, "hello").await;
     assert_eq!(hello["silent_limit_ms"], 45_000);
+    // No Tailscale here, so no direct door is named.
+    assert!(hello.get("direct").is_none(), "{hello}");
     receive(&mut device, &mut first, "agents").await;
     let listed = state(&mut shell, |s| {
-        s["phones"].as_array().is_some_and(|p| p.len() == 1)
+        s["phones"].as_array().is_some_and(|p| p.len() == 1) && s["phones"][0]["connected"] == true
     })
     .await;
     assert!(listed["qr"].is_null(), "single use code");
+    assert_eq!(listed["phones"][0]["road"], "relay");
+    assert_eq!(listed["phones"][0]["rescan"], false);
     // Retry must not cancel a healthy link; the new QR fences the renderer
     // command before the original encrypted session answers the next ping.
     event(&mut shell, "mobile_retry", json!({})).await;
@@ -357,28 +371,10 @@ async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
         running.mobile.reserve_input(phone_id, "lost-answer"),
         hided::mobile::Reservation::Seen(hided::mobile::InputState::Written)
     ));
-    event(&mut shell, "mobile_method", json!({"method":"tailscale"})).await;
-    let direct = state(&mut shell, |s| s["method"] == "tailscale").await;
-    assert_eq!(direct["phones"], json!([]));
-    assert!(matches!(
-        next(&mut device).await,
-        None | Some(Message::Close(_))
-    ));
-    event(&mut shell, "mobile_method", json!({"method":"relay"})).await;
-    let mut device = accept(&listener).await;
-    let back = state(&mut shell, |s| {
-        s["relay"]["state"] == "connected" && s["method"] == "relay"
-    })
-    .await;
-    assert_eq!(back["phones"][0]["id"], paired["phone_id"]);
-    let mut third = phone(
-        &mut device,
-        &qr,
-        1,
-        json!({"client_kind":"phone","token":paired["credential"]}),
-    )
-    .await;
-    receive(&mut device, &mut third, "agents").await;
+    // The QR the retry check asked for goes; the paired phone keeps the
+    // relay up on its own.
+    event(&mut shell, "mobile_hide_code", json!({})).await;
+    state(&mut shell, |s| s["qr"].is_null()).await;
     event(
         &mut shell,
         "mobile_revoke",
@@ -386,26 +382,15 @@ async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
     )
     .await;
     closed(&mut device, 1).await;
-    let mut revoked = phone(
-        &mut device,
-        &qr,
-        2,
-        json!({"client_kind":"phone","token":paired["credential"]}),
-    )
-    .await;
-    assert_eq!(
-        receive(&mut device, &mut revoked, "refused").await["reason"],
-        "revoked"
-    );
-    closed(&mut device, 2).await;
-    event(&mut shell, "mobile_enable", json!({"enabled":false})).await;
-    state(&mut shell, |s| s["enabled"] == false).await;
+    // With no phone left and no QR asked for, the relay link goes.
+    state(&mut shell, |s| s["relay"]["state"] == "off").await;
     assert!(matches!(
         next(&mut device).await,
         None | Some(Message::Close(_))
     ));
-    // Explicit retry while disabled cannot open a link. The renderer answer
-    // fences the command; the interval covers the first reconnect ceiling.
+    // Explicit retry with nothing to carry cannot open a link. The renderer
+    // answer fences the command; the interval covers the first reconnect
+    // ceiling.
     event(&mut shell, "mobile_retry", json!({})).await;
     assert!(
         tokio::time::timeout(Duration::from_millis(1200), listener.accept())
@@ -415,32 +400,79 @@ async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
     running.stop();
 }
 
+/// The phones' roads run only while a phone that can connect is paired or
+/// the QR window wants a code (mission-127): a phone paired the old Tailscale
+/// way is listed to scan the QR again and keeps nothing running, an older
+/// settings file's switch and method start nothing, and a pairing is a new
+/// row beside it.
 #[tokio::test]
-async fn an_upgrade_keeps_a_direct_setup_and_a_new_setup_chooses_relay() {
-    for (settings, expected) in [
-        (json!({}), "relay"),
-        (json!({"last_tailnet":"fixture.ts.net"}), "tailscale"),
-        (
-            json!({"serve":{"dns_name":"fixture.ts.net","port":1234,"added_at":1}}),
-            "tailscale",
-        ),
-        (
-            json!({"method":"relay","last_tailnet":"fixture.ts.net"}),
-            "relay",
-        ),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("state")).unwrap();
-        std::fs::write(dir.path().join("state/mobile.json"), settings.to_string()).unwrap();
-        let running = hided::start_daemon(env(dir.path(), 9)).await.unwrap();
-        let mut shell = shell(&running).await;
-        assert_eq!(state(&mut shell, |_| true).await["method"], expected);
-        running.stop();
-    }
+async fn phones_paired_the_old_tailscale_way_are_listed_to_scan_again_and_start_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    std::fs::create_dir(&state_dir).unwrap();
+    std::fs::write(
+        state_dir.join("mobile.json"),
+        json!({"enabled":true,"method":"tailscale","last_tailnet":"fixture.ts.net"}).to_string(),
+    )
+    .unwrap();
+    let now = hided::mobile::now_ms();
+    std::fs::write(
+        state_dir.join("phones.json"),
+        json!({"phones":[{
+            "id":"old","name":"Galaxy","credential_sha256":"0".repeat(64),
+            "paired_at_ms":now,"last_seen_ms":now,"origin":{"paired":"fixture.ts.net"},
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let running = hided::start_daemon(env(dir.path(), listener.local_addr().unwrap().port()))
+        .await
+        .unwrap();
+    let mut shell = shell(&running).await;
+    let listed = state(&mut shell, |_| true).await;
+    assert_eq!(listed["relay"]["state"], "off");
+    assert_eq!(listed["phones"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["phones"][0]["id"], "old");
+    assert_eq!(listed["phones"][0]["rescan"], true);
+    assert_eq!(listed["phones"][0]["connected"], false);
+    assert!(listed["phones"][0]["road"].is_null());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1200), listener.accept())
+            .await
+            .is_err(),
+        "an old phone alone keeps nothing running"
+    );
+    event(&mut shell, "mobile_show_code", json!({})).await;
+    let mut device = accept(&listener).await;
+    let code = state(&mut shell, |s| s["qr"].is_string()).await;
+    let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
+    let mut again = phone(
+        &mut device,
+        &qr,
+        1,
+        json!({"client_kind":"phone","pair":qr.code,"name":"Galaxy"}),
+    )
+    .await;
+    let paired = receive(&mut device, &mut again, "paired").await;
+    let both = state(&mut shell, |s| {
+        s["phones"].as_array().is_some_and(|p| p.len() == 2)
+    })
+    .await;
+    // The pairing is the current row; the old one stays until 빼기 or the
+    // seven-day rule.
+    assert_eq!(both["phones"][0]["id"], paired["phone_id"]);
+    assert_eq!(both["phones"][0]["rescan"], false);
+    assert_eq!(both["phones"][1]["id"], "old");
+    assert_eq!(both["phones"][1]["rescan"], true);
+    running.stop();
 }
 
+/// An entry an older build left on 443 (the `/m/` page's) has its record
+/// dropped when no Tailscale command is there to remove it, and the relay
+/// carries the phone on.
 #[tokio::test]
-async fn a_missing_tailscale_cli_does_not_block_relay_and_keeps_the_cleanup_warning() {
+async fn a_missing_tailscale_cli_drops_an_older_serve_record_and_the_relay_carries_on() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("state")).unwrap();
     std::fs::write(
@@ -457,55 +489,20 @@ async fn a_missing_tailscale_cli_does_not_block_relay_and_keeps_the_cleanup_warn
         .await
         .unwrap();
     let mut shell = shell(&running).await;
-    let _device = accept(&listener).await;
-    let connected = state(&mut shell, |s| s["relay"]["state"] == "connected").await;
-    assert_eq!(connected["failure"]["step"], "remove");
     event(&mut shell, "mobile_show_code", json!({})).await;
-    assert!(state(&mut shell, |s| s["qr"].is_string()).await["qr"].is_string());
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
-            .unwrap();
-    assert!(saved["serve"].is_null());
-    assert_eq!(saved["last_tailnet"], "fixture.ts.net");
-    running.stop();
-}
-
-#[tokio::test]
-async fn switching_back_restores_direct_phones_without_a_live_tailscale_or_serve_entry() {
-    let dir = tempfile::tempdir().unwrap();
-    let state_dir = dir.path().join("state");
-    std::fs::create_dir(&state_dir).unwrap();
-    std::fs::write(
-        state_dir.join("mobile.json"),
-        json!({"enabled":false,"method":"relay","last_tailnet":"fixture.ts.net"}).to_string(),
-    )
-    .unwrap();
-    let now = hided::mobile::now_ms();
-    let record = |id: &str, origin: Value| {
-        json!({
-            "id":id,"name":"Phone","credential_sha256":"0".repeat(64),
-            "paired_at_ms":now,"last_seen_ms":now,"origin":origin,
-        })
-    };
-    std::fs::write(
-        state_dir.join("phones.json"),
-        json!({"phones":[record("direct", json!({"paired":"fixture.ts.net"})), record("relay", json!("relay"))]}).to_string(),
-    )
-    .unwrap();
-    let running = hided::start_daemon(env(dir.path(), 9)).await.unwrap();
-    let mut shell = shell(&running).await;
-    let relay = state(&mut shell, |s| s["method"] == "relay").await;
-    assert_eq!(relay["phones"].as_array().unwrap().len(), 1);
-    assert_eq!(relay["phones"][0]["id"], "relay");
-    for method in ["tailscale", "relay", "tailscale"] {
-        event(&mut shell, "mobile_method", json!({"method":method})).await;
-        let shown = state(&mut shell, |s| s["method"] == method).await;
-        assert_eq!(shown["phones"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            shown["phones"][0]["id"],
-            if method == "relay" { "relay" } else { "direct" }
-        );
-        assert!(shown["qr"].is_null());
+    let _device = accept(&listener).await;
+    let shown = state(&mut shell, |s| s["qr"].is_string()).await;
+    assert!(shown.get("failure").is_none(), "{shown}");
+    let deadline = std::time::Instant::now() + GUARD;
+    loop {
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
+                .unwrap();
+        if saved["serve"].is_null() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{saved}");
+        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the door's pass runs on the resident loop's tick
     }
     running.stop();
 }
@@ -519,10 +516,8 @@ async fn unauthenticated_peers_expire_without_using_paired_phone_slots() {
         .unwrap();
     let mut shell = shell(&running).await;
     state(&mut shell, |_| true).await;
-    event(&mut shell, "mobile_enable", json!({"enabled":true})).await;
-    let mut device = accept(&listener).await;
-    state(&mut shell, |s| s["relay"]["state"] == "connected").await;
     event(&mut shell, "mobile_show_code", json!({})).await;
+    let mut device = accept(&listener).await;
     let code = state(&mut shell, |s| s["qr"].is_string()).await;
     let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
     // Two peers stop before Noise; two finish Noise but never send credentials.
@@ -581,7 +576,7 @@ async fn relay_reports_version_and_capacity_refusals_in_the_connection_line() {
         .unwrap();
     let mut shell = shell(&running).await;
     state(&mut shell, |_| true).await;
-    event(&mut shell, "mobile_enable", json!({"enabled":true})).await;
+    event(&mut shell, "mobile_show_code", json!({})).await;
     let mut device = accept(&listener).await;
     control(
         &mut device,
@@ -673,7 +668,8 @@ async fn an_app_phone_is_notified_through_the_relay_and_a_gone_token_is_dropped(
         .await
         .unwrap();
     let mut shell = shell(&running).await;
-    event(&mut shell, "mobile_enable", json!({"enabled":true})).await;
+    // The QR window asking for a code brings the relay up for it.
+    event(&mut shell, "mobile_show_code", json!({})).await;
     let mut device = accept_answering(
         &listener,
         ServerMessage::Registered {
@@ -820,7 +816,8 @@ async fn paired_app_phone(
         .await
         .unwrap();
     let mut shell = shell(&running).await;
-    event(&mut shell, "mobile_enable", json!({"enabled":true})).await;
+    // The QR window asking for a code brings the relay up for it.
+    event(&mut shell, "mobile_show_code", json!({})).await;
     let mut device = accept_answering(
         &listener,
         ServerMessage::Registered { push, fcm }.encode().unwrap(),
@@ -1017,7 +1014,7 @@ async fn an_older_relay_keeps_the_link_and_is_never_sent_a_push_request() {
         .await
         .unwrap();
     let mut shell = shell(&running).await;
-    event(&mut shell, "mobile_enable", json!({"enabled":true})).await;
+    event(&mut shell, "mobile_show_code", json!({})).await;
     // Exactly what a relay from before push answers.
     let mut device = accept_answering(&listener, r#"{"type":"registered"}"#.to_owned()).await;
     state(&mut shell, |s| s["relay"]["state"] == "connected").await;
@@ -1121,10 +1118,7 @@ async fn an_operator_notice_reaches_an_app_phone_through_the_relay() {
         "delivery-ledger.json",
         serde_json::to_value(&ledger).unwrap(),
     );
-    private(
-        "mobile.json",
-        json!({"enabled": true, "method": "relay", "push_mode": "always"}),
-    );
+    private("mobile.json", json!({"push_mode": "always"}));
     let key = AppKey::new();
     let registration = key.registration(APP_TOKEN);
     private(
@@ -1213,10 +1207,7 @@ fn write_app_phone(dir: &Path, key: &AppKey) {
         .unwrap()
         .as_millis() as u64;
     let registration = key.registration(APP_TOKEN);
-    private(
-        "mobile.json",
-        json!({"enabled": true, "method": "relay", "push_mode": "always"}),
-    );
+    private("mobile.json", json!({"push_mode": "always"}));
     private(
         "phones.json",
         json!({"phones": [{

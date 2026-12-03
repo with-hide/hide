@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type Ref, type UIEvent } from "react";
+import type { DeskMenuIds } from "./desk-menu";
 import { createPortal } from "react-dom";
 import { markedMention } from "../../desk";
 import { chipDelete, chipStep, draftChips, replaceRange, type DraftChip } from "../../deskComposer";
@@ -116,9 +117,11 @@ function placeCaret(box: HTMLElement, caret: number) {
  * Shift+↵ starts a line, a paste comes in as plain text, and the keys the
  * composer needs (↵, the `@` menu's) reach `onKeyDown` first.
  */
-export function MentionInput({ draft, label, placeholder, autoFocus = false, className, onChange, onCaret, onKeyDown, onScroll, ref }: {
+export function MentionInput({ draft, label, placeholder, autoFocus = false, className, menuIds = null, onChange, onCaret, onKeyDown, onScroll, ref }: {
   draft: DeskDraft;
   label: string;
+  /** The open `/` or `@` menu's list and highlighted row, which the box points at (`DeskMenuList`, review round 1, C5). */
+  menuIds?: DeskMenuIds | null;
   placeholder: string;
   autoFocus?: boolean;
   className?: string;
@@ -268,6 +271,9 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
         role="textbox"
         aria-multiline="true"
         aria-label={label}
+        aria-autocomplete={menuIds ? "list" : undefined}
+        aria-controls={menuIds?.list}
+        aria-activedescendant={menuIds?.option ?? undefined}
         aria-placeholder={placeholder}
         contentEditable
         suppressContentEditableWarning

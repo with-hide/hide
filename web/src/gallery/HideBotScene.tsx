@@ -48,7 +48,7 @@ function row(number: number, now: number, text: string, extra: Partial<DeskThrea
   };
 }
 
-/** The room's posts: one of each state the list draws, a question and a reply no window has read (mockup U1), and a post with files (F1). */
+/** The room's posts: one of each state the list draws, a question and a reply no window has read (mockup U1), a post with files (F1), and answers by three agents, each its badge on the bot's face (Doop `가독성 (Slack처럼) 12-03` C). */
 function rows(now: number): DeskThreadRow[] {
   const file = (name: string, bytes: number) => ({ name, bytes, path: `/state/desk-attachments/${name}` });
   return [
@@ -58,7 +58,7 @@ function rows(now: number): DeskThreadRow[] {
     row(44, now, "어제 머지된 PR 요약해 줘", { replies: 1, sessions: 0, unread: true, agent: "codex", preview: { kind: "text", text: "## 어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
     row(45, now, "record-now 다시 돌려 봐", { agent: "codex", state: "thinking", mark: "going" }),
     row(46, now, "reel 자막 타이밍 맞춰 줘", { state: "waiting", wait: 1, mark: "waiting" }),
-    row(47, now, "이게 뭔지 읽어봐", { replies: 1, files: 4, attachments: [file("IMG_2041.jpg", 482_113), file("계약서.pdf", 96_420), file("notes.md", 1_204)], preview: { kind: "text", text: "부동산 담보대출 준비서류 안내표예요." }, summary: "담보대출 준비서류 안내표를 읽어 정리함" }),
+    row(47, now, "이게 뭔지 읽어봐", { replies: 1, files: 4, agent: "agy", attachments: [file("IMG_2041.jpg", 482_113), file("계약서.pdf", 96_420), file("notes.md", 1_204)], preview: { kind: "text", text: "부동산 담보대출 준비서류 안내표예요." }, summary: "담보대출 준비서류 안내표를 읽어 정리함" }),
     row(48, now, "온보딩 문구 두 안 비교해 줘", { replies: 2, state: "asking", mark: "turn", mark_read: true, preview: { kind: "text", text: "A안과 B안 중 어느 쪽으로 갈까요?" }, summary: "A안과 B안 중 고르기" }),
   ];
 }

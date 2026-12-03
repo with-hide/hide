@@ -10,7 +10,17 @@ import { applyFrame, patch, usePhone } from "./store";
 
 let root: Root;
 let browserLanguage = "en-US";
-const postMessage = vi.fn();
+const postMessage = vi.hoisted(() => vi.fn());
+
+// The computer this page is open on, whose own push worker (`/push/<room>/`) keeps the words.
+vi.mock("./connection", async (original) => ({
+  ...(await original<typeof import("./connection")>()),
+  currentHost: () => ({ room: "r".repeat(43), noiseKey: "n".repeat(43), name: "Mac", credential: "c", protocol: 5, lastSeen: null }),
+}));
+vi.mock("./hosts", async (original) => ({
+  ...(await original<typeof import("./hosts")>()),
+  registerHostPush: async () => ({ active: { postMessage } }),
+}));
 
 async function mount(): Promise<void> {
   await act(async () => root.render(<PhoneLanguageBoundary />));
@@ -25,7 +35,7 @@ beforeEach(() => {
   browserLanguage = "en-US";
   vi.spyOn(window.navigator, "language", "get").mockImplementation(() => browserLanguage);
   postMessage.mockReset();
-  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { ready: Promise.resolve({ active: { postMessage } }) } });
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: {} });
   root = createRoot(document.createElement("div"));
 });
 

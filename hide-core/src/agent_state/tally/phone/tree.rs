@@ -321,25 +321,25 @@ mod tests {
         );
     }
 
-    /// mobile-companion-ui B24: an agent with a View to look at stands in
-    /// Needs You on the phone as on the desktop; notices keep the group it
-    /// has with nothing to look at and the newest View's name.
+    /// mobile-companion-ui B24: a stopped agent with a View to look at stands
+    /// in Done (읽을 것) on the phone as on the desktop, never in Needs You
+    /// (operator decision 2026-12-03); notices keep the group it has with
+    /// nothing to look at and the newest View's name.
     #[test]
-    fn a_row_with_a_view_to_look_at_is_listed_in_needs_you_and_notices_follow_the_group_without_it()
-    {
+    fn a_row_with_a_view_to_look_at_is_listed_to_read_and_notices_follow_the_group_without_it() {
         let projection = projected(vec![
             agent(
                 "a",
-                "needs_you",
+                "done",
                 10,
                 json!({"mark": "look", "look": {"group": "seen", "count": 1, "label": "report.html"}}),
             ),
             agent("b", "seen", 9, json!({})),
         ]);
-        let row = top(&projection, "needs_you", "a");
+        let row = top(&projection, "done", "a");
         assert_eq!(
             (row.group.as_str(), row.notice_group.as_str()),
-            ("needs_you", "seen")
+            ("done", "seen")
         );
         assert_eq!(row.mark, "look");
         assert_eq!(row.look.as_deref(), Some("report.html"));

@@ -1,4 +1,6 @@
-//! One phone's connection on `/ws` (PRD D-04, D-13, D-16, D-17).
+//! One phone's encrypted session (PRD D-04, D-13, D-16, D-17), whichever
+//! road it came by: a relay `peer_joined` (`relay.rs`) or the direct door on
+//! the tailnet (`direct.rs`) hand the same Noise session here.
 //!
 //! The first frame names it: `{client_kind: "phone", token}` for a paired
 //! phone, `{client_kind: "phone", pair, name}` to pair with the live code.
@@ -18,14 +20,14 @@
 //! one setting is the interface language, which rides each `agents` frame so
 //! the phone speaks the language the operator chose.
 //!
-//! Every frame to the phone goes through `encode`, the one place a relay
-//! transport would wrap in end-to-end encryption (PRD D-01).
+//! Every frame to the phone goes through `encode` and then the session's
+//! Noise encryption, on both roads.
 
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{CloseFrame, Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message};
 use hide_core::agent_state::phone::{DormantPhase, FRAME_LIMIT, SleepId, wire_len};
 use hide_holder_protocol::{MAX_COLS, MAX_READ_BYTES, styled};
 use serde_json::{Value, json};
@@ -39,7 +41,7 @@ use super::pane::{self, PaneError};
 use super::projection::{AgentKey, PhoneAutomations, PhoneMissions, PhonePrs, Projection};
 use super::prs;
 use super::store::{ApnsRegistration, FcmRegistration, Notifications, PushSubscription};
-use super::{InputState, Mobile, PhoneMeta, Reservation};
+use super::{InputState, Mobile, PhoneMeta, Reservation, Road};
 use hide_core::operator_input::{self, Typed};
 
 /// How often an open detail reads its pane again.
@@ -48,11 +50,11 @@ const DETAIL_INTERVAL: Duration = Duration::from_secs(1);
 pub(super) const MAX_FRAME: usize = 16 * 1024;
 /// The close code for a refused phone: the PWA shows why from the frame before it.
 const CLOSE_REFUSED: u16 = 4001;
-/// How often a live phone is pinged; the browser answers on its own.
+/// How often this loop checks the phone's silence.
 const PING_INTERVAL: Duration = Duration::from_secs(20);
-/// A phone that sent nothing, not even a pong, for this long is gone: its
-/// socket through tailscaled can stay half-open for minutes, holding a
-/// client slot and a "viewing" that would hold back its push (B33).
+/// A phone that sent nothing for this long is gone: a socket can stay
+/// half-open for minutes, holding a "viewing" that would hold back its push
+/// (B33). The phone keeps it alive with its own JSON ping.
 const SILENT_LIMIT: Duration = Duration::from_secs(45);
 /// How long one frame may take to leave: a send into a half-open socket
 /// whose buffer is full would otherwise block the loop, and with it the
@@ -82,20 +84,17 @@ async fn send(socket: &mut Socket, message: Message, phone_id: &str) -> bool {
     }
 }
 
-/// The one function every application frame to a phone passes through.
-/// Relay messages leave this boundary only as authenticated ciphertext.
+/// The one function every application frame to a phone passes through: it
+/// leaves this boundary only as authenticated ciphertext, on either road.
 fn encode(
     text: String,
-    session: Option<&mut hide_relay_protocol::noise::Session>,
+    session: &mut hide_relay_protocol::noise::Session,
 ) -> Result<Vec<Message>, hide_relay_protocol::Error> {
-    match session {
-        Some(session) => Ok(session
-            .send_message(text.as_bytes())?
-            .into_iter()
-            .map(|bytes| Message::Binary(bytes.into()))
-            .collect()),
-        None => Ok(vec![Message::Text(text.into())]),
-    }
+    Ok(session
+        .send_message(text.as_bytes())?
+        .into_iter()
+        .map(|bytes| Message::Binary(bytes.into()))
+        .collect())
 }
 
 /// Sends one frame; false when the connection should end. A frame past
@@ -155,11 +154,7 @@ fn over_limit_answer(frame: &Value) -> Option<Value> {
 }
 
 async fn send_text(socket: &mut Socket, text: String, phone_id: &str) -> bool {
-    let session = match socket {
-        Socket::Direct(_) => None,
-        Socket::Relay(relay) => Some(&mut relay.session),
-    };
-    let messages = match encode(text, session) {
+    let messages = match encode(text, &mut socket.session) {
         Ok(messages) => messages,
         Err(reason) => {
             hide_core::diagnostic!(
@@ -176,85 +171,81 @@ async fn send_text(socket: &mut Socket, text: String, phone_id: &str) -> bool {
     true
 }
 
-pub(super) enum Socket {
-    Direct(Box<WebSocket>),
-    Relay(Box<RelaySocket>),
-}
-pub(super) struct RelaySocket {
+/// One phone's end-to-end encrypted session over a stream of envelopes: the
+/// relay's routed frames or the direct door's own socket, which `road`
+/// names. Both carry the same Noise session; only the carrier differs.
+pub(super) struct Socket {
     session: hide_relay_protocol::noise::Session,
     incoming: mpsc::Receiver<Vec<u8>>,
     outgoing: mpsc::Sender<super::relay::Output>,
     clock: tokio::time::Instant,
     timer: tokio::time::Interval,
     connection: u32,
+    road: Road,
 }
 impl Socket {
-    pub(super) fn relay(
+    pub(super) fn new(
         session: hide_relay_protocol::noise::Session,
         incoming: mpsc::Receiver<Vec<u8>>,
         outgoing: mpsc::Sender<super::relay::Output>,
         connection: u32,
+        road: Road,
     ) -> Self {
         let mut timer = tokio::time::interval(Duration::from_secs(1));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        Self::Relay(Box::new(RelaySocket {
+        Self {
             session,
             incoming,
             outgoing,
             clock: tokio::time::Instant::now(),
             timer,
             connection,
-        }))
+            road,
+        }
     }
     async fn send(&mut self, message: Message) -> Result<(), ()> {
-        match self {
-            Self::Direct(socket) => socket.send(message).await.map_err(|_| ()),
-            Self::Relay(relay) => match message {
-                Message::Binary(bytes) => relay
-                    .outgoing
-                    .try_send(super::relay::Output::Frame {
-                        connection: relay.connection,
-                        bytes: bytes.to_vec(),
-                    })
-                    .map_err(|_| ()),
-                // Relay liveness uses the phone protocol's JSON ping. Closing the
-                // serving task tells the supervisor to send the routing close.
-                Message::Ping(_) | Message::Close(_) => Ok(()),
-                _ => Err(()),
-            },
+        match message {
+            Message::Binary(bytes) => self
+                .outgoing
+                .try_send(super::relay::Output::Frame {
+                    connection: self.connection,
+                    bytes: bytes.to_vec(),
+                })
+                .map_err(|_| ()),
+            // Liveness uses the phone protocol's JSON ping. Closing the
+            // serving task tells the carrier to close the phone's socket.
+            Message::Ping(_) | Message::Close(_) => Ok(()),
+            _ => Err(()),
         }
     }
     pub(super) async fn recv(&mut self) -> Option<Result<Message, ()>> {
-        match self {
-            Self::Direct(socket) => socket.recv().await.map(|result| result.map_err(|_| ())),
-            Self::Relay(relay) => loop {
-                let result = tokio::select! {
-                    incoming = relay.incoming.recv() => {
-                        let bytes = incoming?;
-                        relay.session.recv_message(&bytes, relay.clock.elapsed().as_millis() as u64)
-                    },
-                    _ = relay.timer.tick() => {
-                        relay.session.check_timeout(relay.clock.elapsed().as_millis() as u64).map(|()| None)
-                    },
-                };
-                match result {
-                    Ok(Some(bytes)) => {
-                        return Some(
-                            String::from_utf8(bytes)
-                                .map(|text| Message::Text(text.into()))
-                                .map_err(|_| ()),
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(reason) => {
-                        hide_core::diagnostic!(
-                            json!({"component":"mobile_relay", "kind":"phone.cipher_refused",
-                            "connection":relay.connection, "reason":reason.to_string()})
-                        );
-                        return Some(Err(()));
-                    }
+        loop {
+            let result = tokio::select! {
+                incoming = self.incoming.recv() => {
+                    let bytes = incoming?;
+                    self.session.recv_message(&bytes, self.clock.elapsed().as_millis() as u64)
+                },
+                _ = self.timer.tick() => {
+                    self.session.check_timeout(self.clock.elapsed().as_millis() as u64).map(|()| None)
+                },
+            };
+            match result {
+                Ok(Some(bytes)) => {
+                    return Some(
+                        String::from_utf8(bytes)
+                            .map(|text| Message::Text(text.into()))
+                            .map_err(|_| ()),
+                    );
                 }
-            },
+                Ok(None) => {}
+                Err(reason) => {
+                    hide_core::diagnostic!(
+                        json!({"component":"mobile_relay", "kind":"phone.cipher_refused",
+                        "connection":self.connection, "road": self.road.as_str(), "reason":reason.to_string()})
+                    );
+                    return Some(Err(()));
+                }
+            }
         }
     }
 }
@@ -315,11 +306,13 @@ fn note_agents_omitted(phone_id: &str, before: &mut usize, omitted: usize) {
 }
 
 /// The missions the phone lists (PRD mobile-companion-ui B28, B31-B36): the
-/// record's trimmed projection, republished when it changes.
+/// record's trimmed projection, republished when it changes, with the group
+/// its own items (`asks`) stand in (`own_groups`, the core's one table).
 fn missions_frame(missions: &PhoneMissions) -> Value {
     json!({
         "type": "missions", "items": missions.items, "failed": missions.failed,
         "omitted": missions.omitted, "asks": missions.asks,
+        "own_groups": missions.own_groups,
     })
 }
 
@@ -338,13 +331,14 @@ fn prs_frame(prs: &PhonePrs) -> Value {
 /// changes.
 /// The phone's automations frame: the list, the ones stopped for a person
 /// (`asks`) and the once automations whose run ended and waits to be opened
-/// (`looks`, mission-104 O-4), each one line of the phone's Needs You as on
-/// the desktop. An older bundle ignores `looks`.
+/// (`looks`, mission-104 O-4), each one line of the phone's list in the
+/// group `own_groups` names, as on the desktop. An older bundle ignores
+/// `looks` and `own_groups`.
 pub(super) fn automations_frame(automations: &PhoneAutomations) -> Value {
     json!({
         "type": "automations", "items": automations.items, "omitted": automations.omitted,
         "zone": automations.zone, "asks": automations.asks, "looks": automations.looks,
-        "unreadable": automations.unreadable,
+        "own_groups": automations.own_groups, "unreadable": automations.unreadable,
     })
 }
 
@@ -1092,24 +1086,6 @@ pub(super) fn request_id_of(message: &Value) -> Option<&str> {
         })
 }
 
-/// Serves a phone after the daemon counted it toward `MAX_CLIENTS`.
-pub async fn serve(
-    socket: WebSocket,
-    first: Value,
-    mobile: Arc<Mobile>,
-    connection: u64,
-    user_agent: String,
-) {
-    serve_socket(
-        Socket::Direct(Box::new(socket)),
-        first,
-        mobile,
-        connection,
-        user_agent,
-    )
-    .await;
-}
-
 pub(super) async fn serve_socket(
     mut socket: Socket,
     first: Value,
@@ -1152,7 +1128,7 @@ pub(super) async fn serve_socket(
     };
     // Registered before anything is sent, then checked again: a revoke or a
     // switch-off that lands in between closes this socket like any other.
-    let close = mobile.register(connection, &phone.id);
+    let close = mobile.register(connection, &phone.id, socket.road);
     struct Registration(Arc<Mobile>, u64);
     impl Drop for Registration {
         fn drop(&mut self) {
@@ -1232,15 +1208,19 @@ async fn run(
     // This computer's product device id, which another computer's
     // `machines` names it by, so the phone knows which of those it has.
     hello["machine"] = json!(mobile.node().as_str());
-    // An addition (docs/adr/0059-mobile-companion/files-and-input.md): over
-    // the relay this loop hears only the phone's own frames, and ends a
+    // An addition (docs/adr/0059-mobile-companion/files-and-input.md): on
+    // either road this loop hears only the phone's own frames, and ends a
     // connection silent for `SILENT_LIMIT`; a phone back from the background
     // that sent nothing for that long replaces its socket at once instead of
-    // pinging one this loop may have ended. A direct socket's browser answers
-    // the protocol ping on its own, so its page's silence says nothing and
-    // the field is left out; an older bundle ignores it.
-    if matches!(socket, Socket::Relay(_)) {
-        hello["silent_limit_ms"] = json!(SILENT_LIMIT.as_millis() as u64);
+    // pinging one this loop may have ended. An older bundle ignores it.
+    hello["silent_limit_ms"] = json!(SILENT_LIMIT.as_millis() as u64);
+    // An addition (mission-127, the direct road): where this computer's
+    // direct door answers on the tailnet, while it does; the phone app tries
+    // it before the relay on its next connect, and forgets it when a hello
+    // comes without it. An older bundle ignores it, so `PHONE_PROTOCOL`
+    // stays.
+    if let Some(host) = mobile.direct_host() {
+        hello["direct"] = json!({"host": host});
     }
     let mut agents_omitted = 0;
     let (agents, omitted) = agents_frame(&projection.borrow_and_update());
@@ -1360,10 +1340,7 @@ async fn handle(
 ) -> Option<Value> {
     let kind = message.get("type").and_then(Value::as_str).unwrap_or("");
     if operator_action(kind) {
-        mobile
-            .config
-            .core
-            .note_operator_active(hide_core::product_analytics::ActiveSurface::Phone);
+        mobile.note_phone_active(connection);
     }
     match kind {
         "open" => {
@@ -1497,10 +1474,7 @@ async fn handle(
         "queue" => Some(queue_request(mobile, phone_id, message, projection).await),
         "bot_thread" => {
             if message.pointer("/call/send").is_some() {
-                mobile
-                    .config
-                    .core
-                    .note_operator_active(hide_core::product_analytics::ActiveSurface::Phone);
+                mobile.note_phone_active(connection);
             }
             super::bots::bot_thread(mobile, phone_id, message, frames, &mut open.bot_calls)
         }
@@ -3493,7 +3467,7 @@ mod tests {
                 .unwrap();
             let (incoming, rx) = mpsc::channel(8);
             let (tx, outgoing) = mpsc::channel(32);
-            let socket = Socket::relay(responder, rx, tx, id);
+            let socket = Socket::new(responder, rx, tx, id, Road::Relay);
             let auth = json!({"client_kind":"phone", "token":credential});
             let task = tokio::spawn(serve_socket(
                 socket,
@@ -3529,8 +3503,6 @@ mod tests {
         mobile.projection.send_replace(Arc::new(listed));
         let code = {
             let mut inner = mobile.lock();
-            inner.settings.enabled = true;
-            inner.exposure = super::super::Exposure::Relay;
             inner.phones.new_code(super::super::now_ms());
             inner.phones.code().unwrap().0.to_owned()
         };
@@ -3733,7 +3705,7 @@ mod tests {
             .unwrap();
         let (_incoming, rx) = mpsc::channel(8);
         let (tx, mut outgoing) = mpsc::channel(32);
-        let mut socket = Socket::relay(responder, rx, tx, 1);
+        let mut socket = Socket::new(responder, rx, tx, 1, Road::Relay);
         let mut received = async || loop {
             let Some(super::super::relay::Output::Frame { bytes, .. }) = outgoing.recv().await
             else {
@@ -4240,8 +4212,6 @@ mod tests {
     fn paired(mobile: &Arc<Mobile>) -> String {
         let code = {
             let mut inner = mobile.lock();
-            inner.settings.enabled = true;
-            inner.exposure = super::super::Exposure::Relay;
             inner.phones.new_code(super::super::now_ms());
             inner.phones.code().unwrap().0.to_owned()
         };
@@ -4428,6 +4398,7 @@ mod tests {
         PhoneAutomations {
             asks: Vec::new(),
             looks: Vec::new(),
+            own_groups: Default::default(),
             unreadable: false,
             items: vec![hide_core::agent_state::phone::PhoneAutomation {
                 id: "auto-1".into(),
@@ -4481,6 +4452,25 @@ mod tests {
         assert_eq!(repeating["looks"], json!([]));
         assert_eq!(repeating["items"][0]["done"], json!(false));
         assert_eq!(repeating["items"][0].get("look_run"), None);
+    }
+
+    /// Operator decision 2026-12-03: every frame that carries own lines (a
+    /// mission's items, an automation's asks and results, a Hide Bot thread's
+    /// question) carries the core's one table of the group each stands in,
+    /// so no frame the phone takes after another sets its lines back to an
+    /// older build's places.
+    #[test]
+    fn every_frame_with_own_lines_carries_the_cores_table_of_their_groups() {
+        let table = json!({
+            "mission_asks": "needs_you", "automation_asks": "needs_you",
+            "automation_looks": "done", "desk_asks": "needs_you",
+        });
+        let missions = missions_frame(&PhoneMissions::default());
+        let automations = automations_frame(&listed_automations(false));
+        let bots = super::super::bots::bots_frame(&Default::default());
+        for frame in [&missions, &automations, &bots] {
+            assert_eq!(frame["own_groups"], table, "{}", frame["type"]);
+        }
     }
 
     /// A phone's [지금 실행], [멈춤] and [다시 켜기] are the desktop's own
@@ -4837,8 +4827,8 @@ mod tests {
             )
             .await
         };
-        let _ = mobile.register(1, "phone-1");
-        let _ = mobile.register(2, "phone-2");
+        let _ = mobile.register(1, "phone-1", Road::Relay);
+        let _ = mobile.register(2, "phone-2", Road::Direct);
         let open = json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "conversation"});
         let looked_at = std::collections::BTreeSet::from(["w1:p1".to_owned()]);
 
