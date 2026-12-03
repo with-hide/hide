@@ -7,7 +7,7 @@
 
 What the code still calls Desk is Hide Bot on every screen: the sidebar, the room, Settings › Labs, the command palette, the shortcut help and the notices, in every language the catalogs carry.
 Hide's face is the Hide icon at rest, never blinking (`design/brand/hide-icon.svg`, `HideBotFace` in `web/src/components/bot-mark.tsx`) and every other bot's is its animal on its tile colour or its picture (`BotFace`, PRD Hide Bot 2 D-19), drawn wherever the bot is: its sidebar tile, the room's head, a thread's replies, its 내 차례 rows, the `@` menu's threads and Settings › Bots; Hide AI keeps its own mark (`HideMark`).
-The rest of the room (the session beside it, its desk, 한눈에, the composer's menus and the conversation's parts) is [Desk and the Hide AI tool](desk.md#desk), read with Hide Bot for Desk.
+The rest of the room (the session beside it, its desk, 개요, the composer's menus and the conversation's parts) is [Desk and the Hide AI tool](desk.md#desk), read with Hide Bot for Desk.
 
 ## The sidebar's bots and 내 차례
 
@@ -56,12 +56,12 @@ The reply line is one type step under the words and muted, read or not, and stay
 Reading its replies tab takes the dot and the bold away in every window, always, even while an approval or a native question of the thread still waits in 내 차례, whose turn mark stays bright (a question Hide AI read leaves 내 차례 in the same moment and its mark dims); the question stays until the thread's next turn, which keeps the last reply's line on the row while it runs.
 A post waiting for a seat carries `취소`, which takes the post back into the center box with its files.
 While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`).
-The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 한눈에 at the right, the new thread opens there.
+The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 개요 at the right, the new thread opens there.
 
 ## A thread at the right
 
-A press on a row opens its thread at the right, drawn as the room's right side is: the thread's first post, two lines, which a press unfolds with its chips, its files under it at the tray's size whether it is unfolded or not, `나 · <time> · <agent>` under it, and `✕`, which goes back to 한눈에.
-Escape steps back once: from a session tab to the thread's replies, and from the replies to 한눈에.
+A press on a row opens its thread at the right, drawn as the room's right side is: the thread's first post, two lines, which a press unfolds with its chips, its files under it at the tray's size whether it is unfolded or not, `나 · <time> · <agent>` under it, and `✕`, which goes back to 개요.
+Escape steps back once: from a session tab to the thread's replies, and from the replies to 개요.
 Under it a strip of tabs: `답글 n`, then one tab per session the thread started, in the order it started them, a finished session's tab dimmed; tabs past the strip's width fold into `+n`, and a tab picked there comes into the strip in place of the last one shown (`fitTabs`).
 A session the thread starts adds its tab with a dot and the replies tab stays in front; a press on a session's card in the replies goes to its tab.
 A session tab draws that session as the session beside Hide Bot does, its head one line with no way back of its own.

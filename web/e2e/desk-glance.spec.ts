@@ -7,15 +7,15 @@ import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 import { openBesideHideBot } from "./hide-bot-room";
 
-// 한눈에 at Desk's right (the approved picture's sections
-// 1 and 2, and plan B of Desk 다듬기 2): shown whenever no session is open
-// beside Desk, listing the sessions opened beside Desk in its 세션 tab and
-// the files they opened in its 파일 tab, its tab and group folds kept by the
-// core, and `‹ 뷰 n` opening the folded desk; a session open
-// beside Desk shows `‹ 한눈에 › <session>` above it, whose `‹` and Escape go
-// back, and its head has no `✕`; the width dragged on 한눈에's edge is the
-// session panel's width too. The family fixture's agents run `hide` from
-// their own panes, so a session's file open is a real agent's.
+// 개요 at a bot room's right (PRD Hide Bot 2 D-47, B21, B50, B51; drawing ⑬):
+// shown whenever no thread or session is open in the room, listing from the top
+// the bot's sessions under 세션 n and the files they opened under 파일 n with the
+// session and when, an ended session behind `› 끝남 n` opened in place, and
+// `‹ 뷰 n` opening the folded desk; a session open beside the bot shows
+// `‹ 개요 › <session>` above it, whose `‹` and Escape go back, and its head has
+// no `✕`; the width dragged on 개요's edge is the session panel's width too.
+// The family fixture's agents run `hide` from their own panes, so a session's
+// file open is a real agent's.
 
 type Stack = { page: Page; engine: AgentFixture; daemon: Daemon };
 
@@ -38,7 +38,7 @@ async function startGlance(page: Page, name: string): Promise<Stack> {
 
 const room = (page: Page) => page.locator("[data-desk-room]");
 
-test("한눈에 lists the sessions opened beside Desk and the file one opened, whose row opens it on Desk's desk and turns it seen @platform", async ({ page }) => {
+test("개요 lists the sessions opened beside Hide Bot and the file one opened with its session and time, whose row opens it on the desk and turns it seen @platform", async ({ page }) => {
   test.setTimeout(150_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-list");
   try {
@@ -57,16 +57,17 @@ test("한눈에 lists the sessions opened beside Desk and the file one opened, w
     await setAgentState(daemon, child!, "working");
     await page.locator("[data-desk-glance-back]").click();
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    // Both work, so the newest opened is first under 작업 중.
+    // Both work, so the newest opened is first under 세션 2; no mission, so no 미션 part.
+    await expect(page.locator("[data-desk-glance-part]")).toHaveCount(2);
+    await expect(page.locator('[data-desk-glance-part="sessions"] h3')).toHaveText("Sessions 2");
     await expect(page.locator("[data-desk-glance-session]")).toHaveCount(2);
     await expect(page.locator("[data-desk-glance-session]").first()).toHaveAttribute("data-desk-glance-session", child!);
-    await expect(page.locator('[data-desk-glance-group-head="working"]')).toContainText("2");
-    // The file is on the 파일 tab, naming its session as the sidebar does.
-    await page.locator('[data-desk-glance-tab-trigger="files"]').click();
+    // The file is under 파일 1, naming its session as the sidebar does and when it opened it.
+    await expect(page.locator('[data-desk-glance-part="files"] h3')).toHaveText("Files 1");
     const file = page.locator("[data-desk-glance-file]");
     await expect(file).toHaveCount(1);
     await expect(file).toContainText("notes.md");
-    await expect(file.locator("[data-desk-glance-by]")).toHaveText("Agent two");
+    await expect(file.locator("[data-desk-glance-by]")).toContainText("Agent two·");
     await expect(file).toHaveAttribute("data-desk-glance-unseen", "true");
     await screenshot(page, "desk-glance-list");
 
@@ -77,7 +78,7 @@ test("한눈에 lists the sessions opened beside Desk and the file one opened, w
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
     await expect(file).not.toHaveAttribute("data-desk-glance-unseen", "true");
 
-    // The desk is folded and holds the file: `‹ 뷰 1` on 한눈에's left edge opens it there, as ⌘E does.
+    // The desk is folded and holds the file: `‹ 뷰 1` on 개요's left edge opens it there, as ⌘E does.
     const opener = page.locator("[data-desk-opener]");
     await expect(opener).toHaveAttribute("data-desk-opener", "1");
     await opener.locator("[data-desk-opener-button]").click();
@@ -86,7 +87,6 @@ test("한눈에 lists the sessions opened beside Desk and the file one opened, w
     await page.keyboard.press("Escape");
     await expect(opener).toBeVisible();
 
-    await page.locator('[data-desk-glance-tab-trigger="sessions"]').click();
     await page.locator(`[data-desk-glance-session="${parent}"]`).click();
     await expect(page.locator(`[data-desk-thread-panel="${parent}"]`)).toBeVisible();
   } finally {
@@ -95,7 +95,7 @@ test("한눈에 lists the sessions opened beside Desk and the file one opened, w
   }
 });
 
-test("▯| folds 한눈에 so Desk's chat takes the room, the core keeps it folded across a reload, and Desk's head unfolds it @platform", async ({ page }) => {
+test("▯| folds 개요 so Desk's chat takes the room, the core keeps it folded across a reload, and Desk's head unfolds it @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-fold");
   try {
@@ -116,50 +116,37 @@ test("▯| folds 한눈에 so Desk's chat takes the room, the core keeps it fold
   }
 });
 
-test("한눈에's open tab and folded groups are the core's: a search keeps the rows by name, and a reload keeps the tab and the folds @platform", async ({ page }) => {
+test("an ended session waits behind `› 끝남 n` and opens in place, a session at work is listed at once @platform", async ({ page }) => {
   test.setTimeout(150_000);
-  const { engine, daemon } = await startGlance(page, "desk-glance-tabs");
+  const { engine, daemon } = await startGlance(page, "desk-glance-ended");
   try {
     const [parent, child] = engine.panes;
     await openBesideHideBot(page, parent!);
     await openBesideHideBot(page, child!);
     await page.locator("[data-desk-glance-back]").click();
-    // At rest both are 끝남, which starts folded; at work they are listed under 작업 중.
-    const ended = page.locator('[data-desk-glance-group-head="ended"]');
-    await expect(ended).toHaveAttribute("aria-expanded", "false");
+    // At rest both have ended, so 세션 2 lists none until its line is pressed.
+    await expect(page.locator('[data-desk-glance-part="sessions"] h3')).toHaveText("Sessions 2");
     await expect(page.locator("[data-desk-glance-session]")).toHaveCount(0);
-    await setAgentState(daemon, parent!, "working");
-    await setAgentState(daemon, child!, "working");
-    const working = page.locator('[data-desk-glance-group-head="working"]');
-    await expect(working).toHaveAttribute("aria-expanded", "true");
+    const ended = page.locator('[data-desk-glance-more="sessions"]');
+    await expect(ended).toHaveText("Ended 2");
+    await ended.click();
+    await expect(ended).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator("[data-desk-glance-session]")).toHaveCount(2);
-
-    // The search keeps the sessions whose name holds the typed words, ignoring case.
-    const search = page.locator('[data-desk-glance-search="sessions"]');
-    await search.fill("agent ONE");
+    await ended.click();
+    await expect(page.locator("[data-desk-glance-session]")).toHaveCount(0);
+    // One at work comes out from behind the line.
+    await setAgentState(daemon, parent!, "working");
     await expect(page.locator("[data-desk-glance-session]")).toHaveCount(1);
     await expect(page.locator("[data-desk-glance-session]")).toHaveAttribute("data-desk-glance-session", parent!);
-    await search.fill("");
-
-    await working.click();
-    await expect(working).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("[data-desk-glance-session]")).toHaveCount(0);
-    await page.locator('[data-desk-glance-tab-trigger="files"]').click();
-    await expect(page.locator("[data-desk-glance-tab]")).toHaveAttribute("data-desk-glance-tab", "files");
-
-    await page.reload();
-    await page.locator('[data-sidebar-bot="hide"]').click();
-    await expect(page.locator("[data-desk-glance-tab]")).toHaveAttribute("data-desk-glance-tab", "files");
-    await page.locator('[data-desk-glance-tab-trigger="sessions"]').click();
-    await expect(working).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("[data-desk-glance-session]")).toHaveCount(0);
+    await expect(ended).toHaveText("Ended 1");
+    await screenshot(page, "desk-glance-ended");
   } finally {
     daemon.stop();
     engine.stop();
   }
 });
 
-test("a session beside Desk shows the way back to 한눈에 above it, whose ‹ and Escape go back there, and its head has no ✕ but keeps ↗ @platform", async ({ page }) => {
+test("a session beside Desk shows the way back to 개요 above it, whose ‹ and Escape go back there, and its head has no ✕ but keeps ↗ @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-crumb");
   try {
@@ -185,7 +172,7 @@ test("a session beside Desk shows the way back to 한눈에 above it, whose ‹ 
   }
 });
 
-test("the width dragged on 한눈에's edge is the width the session beside Desk opens at @platform", async ({ page }) => {
+test("the width dragged on 개요's edge is the width the session beside Desk opens at @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-width");
   try {

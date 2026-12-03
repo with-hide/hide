@@ -41,7 +41,7 @@ import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
 import { OutputShelf } from "./components/desk/output-shelf";
-import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
+import { botGlance, GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
@@ -714,7 +714,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       widths={lane}
       expanded={place.expanded}
       glance={side === "glance"}
-      session={side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance actions={actions} room={room} /> : null}
+      session={side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? <DeskDeskView view={view} actions={deskActions} room={room} scope={place.explorer ? scope : null} expanded={place.expanded} /> : null}
       opener={deskOpener(place, view?.layout.display_count ?? 0)}
       openerChord={openerChord}
@@ -1039,26 +1039,35 @@ function currentDraft(thread: number | null, bot: string | null): DeskDraft {
 }
 
 /**
- * 한눈에 at Desk's right while no session is open beside it: a session row
- * opens that session beside Desk, a file row opens it in front of Desk's desk
- * and turns it seen; its tab, its groups' folds and `▯|`, which folds it
- * whole, are the core's.
+ * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51): a
+ * mission row opens its thread with the Conductor's tab in front and the map on the room's desk, a session row opens
+ * the thread that started it with that session's tab in front, a file row opens it in front of the desk and turns it
+ * seen; `▯|`, which folds it whole, is the core's.
  */
-function DeskGlance({ actions, room }: { actions: Actions; room: RoomActions }) {
+function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: RoomActions; bot: string; older: readonly DeskThreadRow[] }) {
   const section = useShellStore((s) => s.deskJobs);
-  const tab = useShellStore((s) => s.desk?.lane.glance_tab);
-  const folds = useShellStore((s) => s.desk?.lane.glance_groups);
+  const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
-  if (!section) return null;
+  const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
+  if (!glance) return null;
+  const threadLabel = (number: number) => {
+    const row = threadRow(number, threads, older);
+    return row ? `#${number} ${row.title}` : `#${number}`;
+  };
+  // A pane that moved opens where its session runs now, as a card's press does.
+  const openCard = (card: DeskJob) => {
+    if (!card.pane_id) return useShellStore.getState().noteDiagnostic("desk glance: no pane behind the row pressed");
+    actions.openDeskSession(livePane(section?.moved, card.pane_id), card.thread != null ? { thread: card.thread } : {});
+  };
   return (
     <GlancePanel
-      glance={section.glance}
-      cards={cards}
-      tab={tab}
-      folds={folds}
-      onTab={(next) => actions.deskGlanceTab(next)}
-      onGroup={(group, folded) => actions.deskGlanceGroup(group, folded)}
-      onSession={(pane) => room.session({ name: "", mark: null, agent_kind: null, pane_id: pane })}
+      glance={glance}
+      threadLabel={threadLabel}
+      onMission={(card, mission) => {
+        openCard(card);
+        room.mission(mission);
+      }}
+      onSession={openCard}
       onFile={(file) => actions.deskOpen({ kind: "output", output: file })}
       onFold={() => actions.deskGlanceFold(true)}
     />
