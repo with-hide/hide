@@ -21,7 +21,7 @@ import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
 import { waitForTerminal } from "./group-start-helper";
 import { startHided, type Daemon } from "./hided-fixture";
 import { toPage } from "../../desktop/src/main/wirePath";
-import { openOtherCheckouts, rest, screenshot } from "./wire";
+import { openOtherCheckouts, rest, screenshot, taskRow } from "./wire";
 import { chord, commandLabel } from "./chords";
 
 test.describe.configure({ timeout: 180_000 });
@@ -328,9 +328,13 @@ test("the agent row's menu is the 태스크 list's menu for the same session, an
     await page.locator('[data-menu-item="copy_reference"]').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`^@.+ \\(pane ${worktreePane} · 사이드바 메뉴 구현\\)$`));
     // The same session's row in the 태스크 list draws the same lines, with the keys that list binds.
-    await page.locator('[data-sidebar-lens-option="tasks"]').click();
-    menu = await openMenu(page, page.locator(`[data-task-row="${worktreePane}"]`), "More for 사이드바 메뉴 구현");
+    menu = await openMenu(page, await taskRow(page, worktreePane, "사이드바 메뉴 구현"), "More for 사이드바 메뉴 구현");
     expect(await menuLines(menu)).toEqual(tree.map((line) => line === "View record" ? "View record Space" : line === "Go to terminal" ? "Go to terminal ↩" : line));
+    await screenshot(page, "sidebar-menus-task-dark");
+    // Its Rename… names the session in the task row's own title, as the tree's row does.
+    await menu.locator('[data-menu-item="rename_session"]').click();
+    await expect(page.locator(`[data-task-row="${worktreePane}"] [data-session-renaming]`)).toBeFocused();
+    await screenshot(page, "sidebar-menus-task-rename-dark");
   } finally { stop(); }
 });
 
