@@ -434,7 +434,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     setDeleting({ row, busy: true, failed: false });
     void callDeskThreads({ delete: { thread: row.number } }).then((answer) => {
       // The answer says only this thread's question; one closed since, or another thread's asked now, stays as it is.
-      const mine = (now: typeof deleting) => now?.row.number === row.number;
+      const mine = (now: { row: DeskThreadRow } | null) => now?.row.number === row.number;
       if (!answer.ok) {
         useShellStore.getState().noteDiagnostic(`desk thread delete: ${answer.code}`);
         return setDeleting((now) => (mine(now) ? { row, busy: false, failed: true } : now));
