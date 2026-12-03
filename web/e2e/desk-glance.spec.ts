@@ -116,7 +116,7 @@ test("▯| folds 개요 so Desk's chat takes the room, the core keeps it folded 
   }
 });
 
-test("an ended session waits behind `› 끝남 n` and opens in place, a session at work is listed at once @platform", async ({ page }) => {
+test("an ended session waits behind the 끝남 count and opens in place, a session at work is listed at once @platform", async ({ page }) => {
   test.setTimeout(150_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-ended");
   try {
