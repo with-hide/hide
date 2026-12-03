@@ -405,15 +405,11 @@ impl Runtime {
         }
     }
 
-    /// The doorbell's reasons for each pending letter after a pass at `now`.
-    /// A pass that moves neither a raise nor a waiting mark publishes
-    /// nothing, so the mark costs one publish when it shows and one when it
-    /// goes, never one per pass.
-    pub(crate) fn publish_delivery_holds(
-        &mut self,
-        holds: BTreeMap<String, crate::delivery::doorbell::Hold>,
-        now: u64,
-    ) {
+    /// The doorbell's reasons for each pending letter and each due status
+    /// ring after a pass at `now`. A pass that moves neither a raise nor a
+    /// waiting mark publishes nothing, so the mark costs one publish when it
+    /// shows and one when it goes, never one per pass.
+    pub(crate) fn publish_delivery_holds(&mut self, holds: crate::delivery::held::Holds, now: u64) {
         let waiting = self
             .delivery_ledger
             .as_ref()
@@ -443,8 +439,9 @@ impl Runtime {
         }
     }
 
-    /// Logs each pane whose waiting mark appears or goes, with its count and
-    /// never a letter, so a held letter shown to the operator can be traced.
+    /// Logs each pane whose waiting mark appears or goes, with its counts
+    /// and never a letter or a notice's words, so a held letter or notice
+    /// shown to the operator can be traced.
     pub(super) fn set_letters_waiting(
         &mut self,
         waiting: BTreeMap<String, crate::delivery::held::Waiting>,
@@ -452,8 +449,8 @@ impl Runtime {
         for (pane, shown) in &waiting {
             if self.letters_waiting.get(pane) != Some(shown) {
                 crate::diagnostic!(serde_json::json!({"component":"delivery",
-                    "kind":"letter_mark.shown","pane_id":pane,"letters":shown.count,
-                    "reason":shown.reason}));
+                    "kind":"letter_mark.shown","pane_id":pane,"letters":shown.letters,
+                    "notices":shown.notices,"reason":shown.reason}));
             }
         }
         for pane in self.letters_waiting.keys() {
@@ -478,7 +475,7 @@ impl Runtime {
             row.escalation = escalation::of(
                 row,
                 self.delivery_ledger.as_ref().ok().map(AsRef::as_ref),
-                &self.delivery_holds,
+                &self.delivery_holds.letters,
                 at,
             );
             // A blocked child's grace ends on the same clock as the
@@ -487,7 +484,12 @@ impl Runtime {
                 deadline = deadline.min(end);
             }
             let waiting = self.letters_waiting.get(&row.pane_id);
-            row.letters_waiting = waiting.map(|shown| shown.count);
+            row.letters_waiting = waiting
+                .map(|shown| shown.letters)
+                .filter(|&count| count > 0);
+            row.notices_waiting = waiting
+                .map(|shown| shown.notices)
+                .filter(|&count| count > 0);
             row.letters_reason = waiting.map(|shown| shown.reason);
             let record = self.snapshot.ui_state.resolved_sessions.get(&row.pane_id);
             let pending = self.pending_session_resolutions.get(&row.pane_id);

@@ -1411,13 +1411,15 @@ impl Runtime {
         }
     }
 
-    /// The operator pressed Deliver now on a pane whose letters wait on a
-    /// possible draft (docs/delivery.md, Delivering a held letter now). The
-    /// press says the composer holds nothing of theirs, so the input before
-    /// it no longer holds the bell, and the doorbell's next pass rings with
-    /// every guard it always applies and types the same line. A press the
-    /// mark no longer stands for (a key reached the pane, the letters went or
-    /// were taken in since the last pass) changes nothing and is logged.
+    /// The operator pressed Deliver now on a pane whose letters or Hide's
+    /// notices wait on a possible draft (docs/delivery.md, Delivering a held
+    /// letter now). The press says the composer holds nothing of theirs, so
+    /// the input before it no longer holds the bell, and the doorbell's next
+    /// pass rings with every guard it always applies and types the same
+    /// line, a letter's bell and a status ring alike. A press the mark no
+    /// longer stands for (a key reached the pane, the letters went or were
+    /// taken in, the notice rang or its cells were taken since the last
+    /// pass) changes nothing and is logged.
     pub(super) fn deliver_letters_now(&mut self, pane_id: &str) -> bool {
         use crate::delivery::doorbell::WAITING_MARK_REST_MS;
         let now = unix_milliseconds();
@@ -1446,11 +1448,11 @@ impl Runtime {
             }
             (Some(shown), Some(observation)) => {
                 observation.released_input_at_unix_ms = observation.last_input_at_unix_ms;
-                Ok(shown.count)
+                Ok(shown)
             }
         };
-        let letters = match refusal {
-            Ok(letters) => letters,
+        let shown = match refusal {
+            Ok(shown) => shown,
             Err(reason) => {
                 crate::diagnostic!(serde_json::json!({"component":"delivery",
                     "kind":"deliver_now.refused","pane_id":pane_id,"reason":reason}));
@@ -1458,7 +1460,8 @@ impl Runtime {
             }
         };
         crate::diagnostic!(serde_json::json!({"component":"delivery",
-            "kind":"deliver_now.released","pane_id":pane_id,"letters":letters}));
+            "kind":"deliver_now.released","pane_id":pane_id,"letters":shown.letters,
+            "notices":shown.notices}));
         self.sync_composer_mark(pane_id, now);
         let mut waiting = self.letters_waiting.clone();
         waiting.remove(pane_id);

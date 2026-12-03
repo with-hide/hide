@@ -844,7 +844,7 @@ impl Runtime {
 }
 
 /// Whom a mission's recorded wake is for: the worker it names, else the
-/// Conductor's registration, else the Conductor's pane.
+/// Conductor (`conductor_recipient`).
 fn wake_recipient(
     mission: &crate::missions::Mission,
     wake: &PendingWake,
@@ -852,8 +852,95 @@ fn wake_recipient(
 ) -> String {
     wake.to
         .clone()
-        .or_else(|| mission.conductor.agent_id.clone())
+        .unwrap_or_else(|| conductor_recipient(mission, ledger))
+}
+
+/// The key `mission`'s Conductor's cells are kept under: its registration,
+/// else its pane.
+fn conductor_recipient(mission: &crate::missions::Mission, ledger: Option<&Ledger>) -> String {
+    mission
+        .conductor
+        .agent_id
+        .clone()
         .unwrap_or_else(|| recipient_key(ledger, &mission.conductor.actor))
+}
+
+/// Whether a mission's Conductor got Hide's notice about one of its nodes
+/// (the node's cell, `node_subject`): what `hide mission show` says of a
+/// node's warning, so "told" means received, not queued.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ConductorNotice {
+    /// The Conductor took the cell's episode, at a turn's prompt or in
+    /// `hide inbox`, or no cell for the node stands.
+    Told,
+    /// The ring that would tell it waits on something the operator lifts
+    /// (`delivery::held::HeldFor`), since when it first waited.
+    Held {
+        reason: crate::delivery::held::HeldFor,
+        since_unix_ms: u64,
+    },
+    /// The cell waits for the Conductor's next turn or its ring.
+    Untold,
+}
+
+impl Runtime {
+    /// Why `mission`'s Conductor has not got Hide's notice about node
+    /// `node`, when the doorbell holds that ring for a reason the operator
+    /// lifts, and since when; none otherwise.
+    pub(crate) fn conductor_notice_held(
+        &self,
+        mission: &crate::missions::Mission,
+        node: &str,
+        ledger: Option<&Ledger>,
+    ) -> Option<(crate::delivery::held::HeldFor, u64)> {
+        self.delivery_holds.notice_held(
+            &conductor_recipient(mission, ledger),
+            &node_subject(&mission.id, node),
+        )
+    }
+
+    /// Where Hide's notice about `mission`'s node `node` stands for its
+    /// Conductor: taken once what the Conductor saw covers the episode of
+    /// the node's cell, held while the doorbell holds its ring for a reason
+    /// the operator lifts, and untold otherwise.
+    pub(crate) fn conductor_notice(
+        &self,
+        mission: &crate::missions::Mission,
+        node: &str,
+        ledger: Option<&Ledger>,
+    ) -> ConductorNotice {
+        // The cell the Conductor is given is the node's newest wake to it.
+        let Some(episode) = mission
+            .wakes
+            .iter()
+            .filter(|wake| wake.node == node && wake.to.is_none())
+            .max_by_key(|wake| wake.seq)
+            .map(|wake| wake.opened_seq.unwrap_or(wake.seq))
+        else {
+            return ConductorNotice::Told;
+        };
+        let recipient = conductor_recipient(mission, ledger);
+        let seen = self
+            .status_cells
+            .seen
+            .as_ref()
+            .or(ledger.map(|ledger| &ledger.status_seen));
+        let subject = node_subject(&mission.id, node);
+        if seen
+            .and_then(|seen| seen.get(&recipient)?.get(&subject))
+            .is_some_and(|&looked| looked >= episode)
+        {
+            return ConductorNotice::Told;
+        }
+        match self.conductor_notice_held(mission, node, ledger) {
+            Some((reason, since_unix_ms)) => ConductorNotice::Held {
+                reason,
+                since_unix_ms,
+            },
+            None => ConductorNotice::Untold,
+        }
+    }
 }
 
 /// Adds the caller's changed status cells to a delivery answer: for a

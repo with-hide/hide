@@ -12130,7 +12130,7 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     let draft = conductor_letter(&mut runtime, 5 * MINUTE);
     let quiet = conductor_letter(&mut runtime, 5 * MINUTE);
     let fresh = conductor_letter(&mut runtime, MINUTE);
-    runtime.delivery_holds = [
+    runtime.delivery_holds.letters = [
         (draft.clone(), Hold::Draft),
         (quiet, Hold::Quiet),
         (fresh.clone(), Hold::Absent),
@@ -12143,14 +12143,14 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     );
 
     let unreachable = conductor_letter(&mut runtime, 3 * MINUTE);
-    runtime.delivery_holds.insert(unreachable, Hold::Absent);
+    runtime.delivery_holds.letters.insert(unreachable, Hold::Absent);
     assert_eq!(
         held(&runtime),
         Some((1, HeldFor::Draft)),
         "a pane Hide cannot reach is Hide's to settle"
     );
     let gone = conductor_letter(&mut runtime, 3 * MINUTE);
-    runtime.delivery_holds.insert(gone.clone(), Hold::Blocked);
+    runtime.delivery_holds.letters.insert(gone.clone(), Hold::Blocked);
     let shown = runtime
         .mission_view_of("mission-1")
         .unwrap()
@@ -12171,7 +12171,7 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     }
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     assert_eq!(held(&runtime), None, "delivered letters leave");
-    assert!(runtime.delivery_holds.contains_key(&fresh));
+    assert!(runtime.delivery_holds.letters.contains_key(&fresh));
 
     // A letter that ended with no recipient asks nothing of the operator:
     // it went to a Conductor that is gone, and only its sender sees it
@@ -19545,6 +19545,101 @@ fn a_stopped_worker_holds_the_safety_net_only_after_twenty_minutes() {
         Some((now - 21 * MINUTE, 1)),
         "21 minutes after the stop, counted from it"
     );
+}
+
+/// B2 (mission-124, 2026-12-03): a worker stopped, Hide queued its notice
+/// for the Conductor, and the ring that types it waited behind text in the
+/// Conductor's input. The mission's row counts that notice beside the
+/// letters, the safety net says the Conductor has not heard rather than not
+/// settled, and `hide mission show` says "told" only once the Conductor took
+/// the node's cell: queued is not told, and held says why. A notice held for
+/// something that ends on its own (work) asks nothing of the operator.
+#[test]
+fn a_conductors_held_notice_is_counted_and_never_read_as_told() {
+    use crate::delivery::doorbell::Hold;
+    use crate::delivery::held::{HeldFor, HeldLetters, NoticeHold};
+    const MINUTE: u64 = 60_000;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.snapshot.navigator.agents = vec![conductor_row()];
+    running(&mut runtime);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_mission_health(now - 120 * MINUTE);
+    warn_stopped(
+        &mut runtime,
+        "fix",
+        now - 25 * MINUTE,
+        Some(now - 25 * MINUTE),
+    );
+    let notice = |runtime: &mut Runtime| {
+        let (shown, _) =
+            command(runtime, "sender", json!({"op": "show", "node": "fix"})).unwrap();
+        shown["node"]["conductor_notice"].clone()
+    };
+    let view = |runtime: &Runtime| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        (
+            view.conductor_letters,
+            view.safety_net.expect("held 25 minutes").notice_held,
+        )
+    };
+    assert_eq!(notice(&mut runtime), json!({"state": "untold"}), "queued");
+    assert_eq!(view(&runtime), (None, None));
+
+    // The doorbell holds the ring on a draft, as its pass publishes it.
+    let ring = runtime
+        .status_rings_due()
+        .into_iter()
+        .find(|ring| ring.subjects.iter().any(|subject| subject == "node:mission-1:fix"))
+        .expect("the Conductor is due a ring about the node");
+    let since = now - 22 * MINUTE;
+    let hold = |hold| NoticeHold {
+        actor: ring.actor.clone(),
+        hold,
+        since_unix_ms: since,
+        subjects: ring
+            .subjects
+            .iter()
+            .cloned()
+            .zip(ring.episodes.iter().copied())
+            .collect(),
+    };
+    runtime
+        .delivery_holds
+        .notices
+        .insert(ring.recipient.clone(), hold(Hold::Draft));
+    assert_eq!(
+        notice(&mut runtime),
+        json!({"state": "held", "reason": "draft", "since_unix_ms": since})
+    );
+    assert_eq!(
+        view(&runtime),
+        (
+            Some(HeldLetters {
+                count: 0,
+                notices: 1,
+                reason: HeldFor::Draft,
+                since_unix_ms: since,
+            }),
+            Some(HeldFor::Draft)
+        )
+    );
+
+    runtime
+        .delivery_holds
+        .notices
+        .insert(ring.recipient.clone(), hold(Hold::Working));
+    assert_eq!(notice(&mut runtime), json!({"state": "untold"}));
+    assert_eq!(view(&runtime), (None, None), "work ends on its own");
+
+    // The Conductor takes the cell at a turn: told, whatever the doorbell
+    // last published.
+    runtime
+        .delivery_holds
+        .notices
+        .insert(ring.recipient.clone(), hold(Hold::Draft));
+    assert!(!runtime.take_conductor_cells("mission-1").is_empty());
+    assert_eq!(notice(&mut runtime), json!({"state": "told"}));
 }
 
 /// What a registered Conductor saw outlives the core: the delivery store

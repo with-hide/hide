@@ -915,6 +915,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         revisit: None,
         escalation: None,
         letters_waiting: None,
+        notices_waiting: None,
         letters_reason: None,
         raised: Vec::new(),
         human_below: Vec::new(),

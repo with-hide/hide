@@ -375,40 +375,33 @@ pub(crate) fn takes_keys(observation: &Observation) -> Result<(), Hold> {
     }
 }
 
-/// The panes the operator is shown letters waiting on, with how many and
-/// why: a pending letter waits there only because a draft may stand in the
-/// composer (`Hold::Draft`, the doorbell's last reason for it, while the
-/// pane still holds that draft) or because the screen shows no composer to
-/// read (`Hold::ComposerUnreadable`: the pane is too narrow, or something
-/// covers it), and the pane has rested for `WAITING_MARK_REST_MS`. Every
-/// other hold resolves itself and shows nothing. A pane is listed only while
-/// a bell can still ring for one of its letters, since Deliver now rings as
-/// the doorbell does; the count is every letter held there, which the bell
-/// turn brings together, and the reason the first of theirs
-/// (`held::HeldFor`). Memory only, bounded by the open letters.
+/// The panes the operator is shown letters and Hide's notices waiting on,
+/// with how many of each and why: a pending letter or a status ring waits
+/// there only because a draft may stand in the composer (`Hold::Draft`, the
+/// doorbell's last reason for it, while the pane still holds that draft) or
+/// because the screen shows no composer to read (`Hold::ComposerUnreadable`:
+/// the pane is too narrow, or something covers it), and the pane has rested
+/// for `WAITING_MARK_REST_MS`. Every other hold resolves itself and shows
+/// nothing. A pane is listed only while a bell can still ring for one of
+/// them, since Deliver now rings as the doorbell does; the counts are
+/// everything held there, which the bell turn brings together, and the
+/// reason the first of theirs (`held::HeldFor`). Letters and notices are
+/// one reading of the holds (`held::Holds::items`). Memory only, bounded by
+/// the open letters and the due rings.
 pub(crate) fn letters_waiting(
     ledger: &Ledger,
-    holds: &BTreeMap<String, Hold>,
+    holds: &super::held::Holds,
     observations: &HashMap<String, Observation>,
     now: u64,
 ) -> BTreeMap<String, super::held::Waiting> {
     use super::held::{HeldFor, Waiting};
-    let shown = |hold: &Hold| matches!(hold, Hold::Draft | Hold::ComposerUnreadable);
-    if !holds.values().any(shown) {
-        return BTreeMap::new();
-    }
+    let shown = |hold: Hold| matches!(hold, Hold::Draft | Hold::ComposerUnreadable);
     let mut waiting = BTreeMap::<&str, (Waiting, bool)>::new();
-    for letter in &ledger.letters {
-        if letter.state != State::Pending {
-            continue;
-        }
-        let Some(&hold) = holds.get(&letter.id).filter(|hold| shown(hold)) else {
-            continue;
-        };
-        let pane = letter.recipient.pane_id.as_str();
+    for item in holds.items(ledger).filter(|item| shown(item.hold)) {
+        let pane = item.recipient.pane_id.as_str();
         let Some(observation) = observations.get(pane).filter(|observation| {
-            observation.actor.same_identity(&letter.recipient)
-                && (hold == Hold::ComposerUnreadable || observation.unsent_draft())
+            observation.actor.same_identity(item.recipient)
+                && (item.hold == Hold::ComposerUnreadable || observation.unsent_draft())
         }) else {
             continue;
         };
@@ -418,17 +411,26 @@ pub(crate) fn letters_waiting(
         if now.saturating_sub(rest_since) < WAITING_MARK_REST_MS {
             continue;
         }
-        let reason = if hold == Hold::Draft {
+        let reason = if item.hold == Hold::Draft {
             HeldFor::Draft
         } else {
             HeldFor::Unreadable
         };
-        let (shown, ringable) = waiting
-            .entry(pane)
-            .or_insert((Waiting { count: 0, reason }, false));
-        shown.count += 1;
+        let (shown, ringable) = waiting.entry(pane).or_insert((
+            Waiting {
+                letters: 0,
+                notices: 0,
+                reason,
+            },
+            false,
+        ));
+        if item.notice {
+            shown.notices += 1;
+        } else {
+            shown.letters += 1;
+        }
         shown.reason = shown.reason.min(reason);
-        *ringable |= letter.attempts() < BELLS && !letter.handed;
+        *ringable |= item.ringable;
     }
     waiting
         .into_iter()
@@ -556,9 +558,10 @@ pub(crate) struct Doorbell {
     /// episode moves or its retry time comes. Bounded by the receivers with a
     /// subject they were never rung for.
     status_tried: HashMap<String, Tried>,
-    /// Why each status ring waits, by recipient, logged once per change.
-    /// Bounded as `status_tried` is.
-    status_held: HashMap<String, Hold>,
+    /// Why each status ring waits, by recipient, logged once per change,
+    /// with since when and the cells it is for, which the pass publishes
+    /// beside the letters' holds. Bounded as `status_tried` is.
+    status_held: HashMap<String, super::held::NoticeHold>,
 }
 
 /// A handed letter's ask of its pane's node.
@@ -1075,10 +1078,18 @@ impl Doorbell {
         }
         let mut guard = owner.lock().unwrap_or_else(|error| error.into_inner());
         guard.publish_delivery_holds(
-            self.held
-                .iter()
-                .map(|(id, hold)| (id.clone(), *hold))
-                .collect(),
+            super::held::Holds {
+                letters: self
+                    .held
+                    .iter()
+                    .map(|(id, hold)| (id.clone(), *hold))
+                    .collect(),
+                notices: self
+                    .status_held
+                    .iter()
+                    .map(|(recipient, held)| (recipient.clone(), held.clone()))
+                    .collect(),
+            },
             now,
         );
     }
@@ -1225,7 +1236,7 @@ impl Doorbell {
                     } else {
                         reason
                     };
-                    self.status_hold(&ring, reason);
+                    self.status_hold(&ring, reason, now);
                     continue;
                 }
             };
@@ -1286,7 +1297,7 @@ impl Doorbell {
                     }
                 }
                 Ok(Outcome::Held(reason)) => {
-                    self.status_hold(&ring, reason);
+                    self.status_hold(&ring, reason, now);
                     self.status_tried.insert(
                         ring.recipient.clone(),
                         Tried {
@@ -1471,10 +1482,30 @@ impl Doorbell {
         }
     }
 
-    /// Logs a status ring's reason for waiting once per change of reason,
-    /// with its receiver and pane and never its line.
-    fn status_hold(&mut self, ring: &crate::runtime::StatusRing, reason: Hold) {
-        if self.status_held.insert(ring.recipient.clone(), reason) != Some(reason) {
+    /// Keeps why a status ring waits, from when it first waited at `now`
+    /// and for the cells it is for now, and logs its reason once per change
+    /// of reason, with its receiver and pane and never its line.
+    fn status_hold(&mut self, ring: &crate::runtime::StatusRing, reason: Hold, now: u64) {
+        let subjects = ring
+            .subjects
+            .iter()
+            .cloned()
+            .zip(ring.episodes.iter().copied())
+            .collect();
+        let since_unix_ms = self
+            .status_held
+            .get(&ring.recipient)
+            .map_or(now, |held| held.since_unix_ms);
+        let before = self.status_held.insert(
+            ring.recipient.clone(),
+            super::held::NoticeHold {
+                actor: ring.actor.clone(),
+                hold: reason,
+                since_unix_ms,
+                subjects,
+            },
+        );
+        if before.map(|before| before.hold) != Some(reason) {
             crate::diagnostic!(json!({"component":"status","kind":"status.ring_held",
                 "recipient":ring.recipient,"pane_id":ring.actor.pane_id,
                 "reason":reason.code()}));
@@ -4812,11 +4843,12 @@ mod tests {
         let observed = |pane: &Observation| HashMap::from([(pane_id.clone(), pane.clone())]);
         let draft = BTreeMap::from([(first.clone(), Hold::Draft), (second.clone(), Hold::Draft)]);
         let waiting = |ledger: &Ledger, holds: &BTreeMap<String, Hold>, pane: &Observation, at| {
-            letters_waiting(ledger, holds, &observed(pane), at)
+            letters_waiting(ledger, &holds.clone().into(), &observed(pane), at)
                 .into_iter()
                 .map(|(pane, shown)| {
                     assert_eq!(shown.reason, crate::delivery::held::HeldFor::Draft);
-                    (pane, shown.count)
+                    assert_eq!(shown.notices, 0);
+                    (pane, shown.letters)
                 })
                 .collect::<BTreeMap<_, _>>()
         };
@@ -4920,7 +4952,7 @@ mod tests {
         pane.last_input_at_unix_ms = NOW - 700_000;
         assert!(!pane.unsent_draft());
         let pane_id = pane.actor.pane_id.clone();
-        let holds = BTreeMap::from([(id, Hold::ComposerUnreadable)]);
+        let holds = BTreeMap::from([(id, Hold::ComposerUnreadable)]).into();
         let waiting = |pane: &Observation, at| {
             letters_waiting(
                 &ledger,
@@ -4932,7 +4964,8 @@ mod tests {
         let shown = BTreeMap::from([(
             pane_id.clone(),
             Waiting {
-                count: 1,
+                letters: 1,
+                notices: 0,
                 reason: HeldFor::Unreadable,
             },
         )]);
@@ -5386,6 +5419,77 @@ mod tests {
         assert_eq!(held, ["draft"]);
     }
 
+    /// B2 (mission-124, 2026-12-03): Hide's notice held behind a possible
+    /// draft shows on the pane's mark as a notice once the pane rested two
+    /// minutes, and Deliver now lets it through as it lets a letter through:
+    /// the next pass reads the composer right before typing and rings only
+    /// when it reads empty; text there is never typed over. Before, a held
+    /// notice showed nothing and the press refused it.
+    #[test]
+    fn deliver_now_lets_a_held_notice_through_only_into_an_empty_composer() {
+        for (screen, rung) in [(CODEX_EMPTY, 1), (CODEX_DRAFT, 0)] {
+            let bell = Bell::start(json!({}));
+            let rows: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+                "agents": [{"id":"recipient","pane_id":"recipient","agent":"codex",
+                    "agent_status":"idle","state_change_seq":2}]
+            }))
+            .unwrap();
+            crate::runtime::delivery::tests::show_agents(&mut bell.runtime.lock().unwrap(), rows);
+            let start = now();
+            only_a_status_cell(&bell);
+            bell.runtime
+                .lock()
+                .unwrap()
+                .note_delivery_key_at("recipient", start - WAITING_MARK_REST_MS - 10_000);
+            let marks = || {
+                let guard = bell.runtime.lock().unwrap();
+                let row = guard
+                    .snapshot()
+                    .navigator
+                    .agents
+                    .iter()
+                    .find(|row| row.pane_id == "recipient")
+                    .unwrap();
+                (row.letters_waiting, row.notices_waiting, row.letters_reason)
+            };
+            let mut doorbell = Doorbell::default();
+            for at in [start, start + 250, start + 500] {
+                bell.pass(&mut doorbell, at);
+            }
+            assert!(rings_typed(&bell).is_empty());
+            assert_eq!(
+                marks(),
+                (None, Some(1), Some(crate::delivery::held::HeldFor::Draft)),
+                "one notice, no letter"
+            );
+
+            *bell.screen.lock().unwrap() = screen.into();
+            let pressed = crate::diagnostics::capture(|| {
+                bell.runtime.lock().unwrap().dispatch_json(
+                    &serde_json::to_vec(&json!({"schema_version": crate::model::SCHEMA_VERSION,
+                        "kind": "deliver_letters_now", "payload": {"pane_id": "recipient"}}))
+                    .unwrap(),
+                )
+            })
+            .1;
+            let released = pressed
+                .iter()
+                .find(|record| record["kind"] == "deliver_now.released")
+                .expect("the press stands for the held notice");
+            assert_eq!((&released["letters"], &released["notices"]), (&json!(0), &json!(1)));
+            assert_eq!(marks(), (None, None, None));
+            let at = now();
+            for pass in [at, at + RETRY_FIRST_MS] {
+                bell.pass(&mut doorbell, pass);
+            }
+            assert_eq!(rings_typed(&bell).len(), rung, "{screen:?}");
+            assert!(
+                bell.reads() >= 1,
+                "the composer is read right before the ring is typed"
+            );
+        }
+    }
+
     /// A key that reaches the pane while the screen is read right before the
     /// ring is typed stops it: the memory is checked again after that read,
     /// as for a letter's bell.
@@ -5709,11 +5813,12 @@ mod tests {
             );
         }
         // What the pass publishes (`Runtime::publish_delivery_holds`).
-        let holds: BTreeMap<String, Hold> = doorbell
+        let holds = doorbell
             .held
             .iter()
             .map(|(id, hold)| (id.clone(), *hold))
-            .collect();
+            .collect::<BTreeMap<_, _>>()
+            .into();
         let recipient =
             crate::runtime::delivery::tests::observed(&bell.runtime.lock().unwrap(), "recipient")
                 .actor;

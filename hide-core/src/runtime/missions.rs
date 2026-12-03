@@ -692,6 +692,12 @@ pub struct SafetyNetView {
     pub since_unix_ms: u64,
     /// The held nodes, oldest raise first.
     pub nodes: Vec<HeldNodeView>,
+    /// Why the Conductor has not got Hide's notice about a held node, when
+    /// the doorbell holds that notice for something the operator lifts
+    /// (`Runtime::conductor_notice_held`): the card then says the Conductor
+    /// has not heard, not that it has not settled. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_held: Option<crate::delivery::held::HeldFor>,
 }
 
 /// One node the safety net holds: what its unresolved cell is (its raise's
@@ -3512,6 +3518,10 @@ impl Runtime {
                 let mut shown = json!(view);
                 self.name_worker_items(mission, &view, &mut shown);
                 let node = mission.node(&key).ok_or("mission_node_unknown")?;
+                // Whether the Conductor got Hide's notice about the node,
+                    // which its warnings' "told" reads.
+                    shown["conductor_notice"] =
+                        json!(self.conductor_notice(mission, &key, ledger.as_deref()));
                 let mut answer = json!({
                     "mission_id": id,
                     "node": shown,
@@ -5420,8 +5430,19 @@ impl Runtime {
         let mut rests: Vec<_> = self.missions.conductor_rest_seen.iter().collect();
         rests.sort_unstable();
         rests.hash(&mut hasher);
-        for (letter, hold) in &self.delivery_holds {
+        for (letter, hold) in &self.delivery_holds.letters {
             (letter, crate::delivery::held::held_for(*hold)).hash(&mut hasher);
+        }
+        // A Conductor's held notices count beside its letters, and say on
+        // the safety net which of its nodes it was not told of.
+        for (recipient, notice) in &self.delivery_holds.notices {
+            (
+                recipient,
+                crate::delivery::held::held_for(notice.hold),
+                notice.since_unix_ms,
+                &notice.subjects,
+            )
+                .hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -5838,6 +5859,10 @@ impl Runtime {
             safety_net: self
                 .mission_safety_net(mission, crate::delivery::worker::now())
                 .map(|net| SafetyNetView {
+                    notice_held: net.nodes.iter().find_map(|&at| {
+                        self.conductor_notice_held(mission, &mission.node_at(at).key, ledger)
+                            .map(|(reason, _)| reason)
+                    }),
                     conductor_present: net.conductor_present,
                     since_unix_ms: net.since_unix_ms,
                     nodes: net
