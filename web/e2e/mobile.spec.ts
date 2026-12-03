@@ -285,7 +285,8 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // B58: the QR window brings the relay up and shows the one relay QR with its countdown.
     const firstUrl = await shownPairingUrl(page, relay);
     expect(relay.rooms()).toBe(1);
-    await expect(page.locator("[data-mobile-url]")).toHaveAttribute("data-mobile-url", "https://app.withhide.dev/");
+    // The QR is the phone app's address with the code (`pairingUrl`), with no address line under it (Doop ④).
+    await expect(page.locator("[data-mobile-url]")).toHaveCount(0);
     await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Expires in [45]:\d\d · Works once/);
     await screenshot(page, "mobile-settings-qr");
 
