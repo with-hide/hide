@@ -626,4 +626,17 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     let mut body = body_of(vec![card(4, false, false)], 0);
     assert!(line.settle_ask(&mut body));
     assert!(line.ask.is_none() && waiting(&body).is_empty());
+
+    // Asked, its index written and its body file gone (review round 3,
+    // S3): the body made again holds the card, so the thread shows the
+    // question Needs You asks.
+    let _ = started(Some(3), Vec::new(), 0);
+    std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 1)).unwrap();
+    let mut stored = Stored::default();
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+    assert_eq!(restored.index.lines[0].ask.as_ref().map(|ask| ask.item), Some(3));
+    let mut body = restored.bodies.get(&1).cloned().unwrap();
+    assert_eq!(waiting(&body), [3]);
+    assert!(body.conversation.next_id() > 3);
+    assert_eq!(restored.rebuilt, [1]);
 }

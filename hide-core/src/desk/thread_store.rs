@@ -5,8 +5,9 @@
 //! `desk/threads/<n>.json` holds a thread's body (its first post, its
 //! conversation and its waiting messages), read only while the thread has
 //! work or is asked for, and written off the lock by one save thread
-//! (`LatestFiles`), each body before the index that names it and each
-//! removal after the index that dropped its line.
+//! (`LatestFiles`): a body is a leaf and the index a root, so every body
+//! waiting is written before the index, and each removal after the index
+//! that dropped its line.
 //!
 //! The folder is beside `desk.json` and outside it, so an older Hide neither
 //! reads nor removes it: a downgrade hides the threads and an upgrade brings
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{AdapterId, Conversation, NamedSession, Stored};
-use crate::latest_file::{LatestFiles, keep_first_copy, read_capped};
+use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
 use crate::model::{
     DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskThreadOpener as ThreadOpener,
     DeskThreadPreview as ThreadPreview,
@@ -663,6 +664,7 @@ impl ThreadStore {
         self.files.save_written(
             hide_kit::layout::desk_threads_index(&self.dir),
             ThreadFile::Index(index),
+            Tier::Root,
         )
     }
 
@@ -670,6 +672,7 @@ impl ThreadStore {
         self.files.save(
             hide_kit::layout::desk_thread_file(&self.dir, body.number),
             ThreadFile::Body(Box::new(body)),
+            Tier::Leaf,
         );
     }
 
@@ -716,9 +719,10 @@ impl ThreadBody {
 
     /// The body of a thread whose file is gone (the process ended between
     /// the index's write and its body's, or the file was removed): its
-    /// first post as the line keeps it, no conversation and nothing
-    /// waiting, so the thread reads and takes replies again rather than
-    /// answering `thread_not_found` with work it can never do.
+    /// first post as the line keeps it, the question the line holds
+    /// ([`ThreadLine::settle_ask`]), and nothing waiting, so the thread
+    /// reads and takes replies again rather than answering
+    /// `thread_not_found` with work it can never do.
     pub(crate) fn lost(line: &mut ThreadLine) -> Self {
         let lost = line.queued;
         line.queued = 0;
@@ -731,7 +735,7 @@ impl ThreadBody {
             "thread": line.number,
             "queued": lost,
         }));
-        Self {
+        let mut body = Self {
             number: line.number,
             head: ThreadHead {
                 item: 0,
@@ -743,7 +747,9 @@ impl ThreadBody {
             conversation: Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
-        }
+        };
+        line.settle_ask(&mut body);
+        body
     }
 }
 
