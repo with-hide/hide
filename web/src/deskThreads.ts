@@ -102,6 +102,18 @@ export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.c
  */
 export const shownKey = (output: DeskOutput) => `${output.device_id}:${output.path ?? output.url ?? `${output.checkout}:${output.id}`}`;
 
+/** `items` with each file or page once (`shownKey`), where it was first listed, not looked at while any of its Views is not. */
+export function oneRowPerShown<T extends DeskOutput>(items: readonly T[]): T[] {
+  const rows = new Map<string, T>();
+  for (const item of items) {
+    const key = shownKey(item);
+    const listed = rows.get(key);
+    if (!listed) rows.set(key, item);
+    else if (listed.seen && !item.seen) rows.set(key, { ...listed, seen: false });
+  }
+  return [...rows.values()];
+}
+
 /**
  * The replies tab's chips (D-43, B47): every mission the thread's sessions lead, each once; the Views each session
  * opened and the ones the bot opened in this thread (`glance.files` naming it), each once; and each session's pull

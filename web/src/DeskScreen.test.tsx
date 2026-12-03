@@ -42,7 +42,7 @@ vi.mock("./terminals", async (load) => ({
   focusTerminal: () => undefined,
 }));
 
-const NO_GLANCE = { sessions: [], files: [], files_more: {} };
+const NO_GLANCE = { sessions: [], files: [], files_more: 0 };
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;

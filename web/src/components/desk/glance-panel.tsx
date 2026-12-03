@@ -2,6 +2,8 @@ import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, P
 import { useState, type ReactNode } from "react";
 import { glanceGroup, glanceSessions, type DeskJob } from "../../desk";
 import { startedBy } from "../../deskBots";
+import { DEFAULT_BOT } from "../../deskRoom";
+import { oneRowPerShown } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskGlance, DeskGlanceFile, DeskMission } from "../../snapshot";
@@ -35,10 +37,13 @@ export function botGlance(glance: DeskGlance, cards: readonly DeskJob[], bot: st
     if (card.mission && own(card) && !missions.some((one) => one.mission?.id === card.mission?.id)) missions.push(card);
   }
   const sessions = glanceSessions(glance.sessions, cards).filter((card) => own(card) && !card.mission);
-  const files = glance.files.filter((file) => startedBy(file) === bot);
+  // The core keeps a file once per thread that opened it, for each thread's chips; the room lists it once.
+  const files = oneRowPerShown(glance.files.filter((file) => startedBy(file) === bot));
   // A file names the session that opened it, a mission's Conductor among them.
   const names = new Map(cards.flatMap((card) => (card.pane_id ? [[card.pane_id, card.title] as const] : [])));
-  return { missions, sessions, files, filesMore: glance.files_more[bot] ?? 0, names };
+  // An older core counts every View past its list as Hide's, with no count by bot.
+  const filesMore = glance.bot_files_more ? (glance.bot_files_more[bot] ?? 0) : bot === DEFAULT_BOT ? glance.files_more : 0;
+  return { missions, sessions, files, filesMore, names };
 }
 
 /**

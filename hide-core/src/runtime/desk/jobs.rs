@@ -3403,7 +3403,7 @@ pub(super) mod tests {
     /// parent row reads it (`has_work_in_progress`), so its thread stays
     /// working and never draws the resting ring meanwhile.
     #[test]
-    fn a_thread_stays_working_while_its_session_s_children_or_subagents_work() {
+    fn a_thread_and_its_session_s_card_stay_working_while_its_turn_children_or_subagents_work() {
         use crate::model::DeskThreadState;
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), 4, &["b0"]);
@@ -3422,8 +3422,19 @@ pub(super) mod tests {
         let mut subagents = session_row("p0", "s-b0", false, false);
         subagents.subagents = 2;
         assert_eq!(state(&mut runtime, subagents), DeskThreadState::Working);
+        // Its own turn works while a file it opened waits to be seen, so its
+        // row stands in Needs You: the thread and the session's card both read
+        // it working, and 개요 lists it at work, not behind 끝남.
+        let mut looking = session_row("p0", "s-b0", false, false);
+        looking.group = "needs_you".into();
+        looking.turn.phase = crate::model::TurnPhase::Working;
+        assert_eq!(state(&mut runtime, looking), DeskThreadState::Working);
+        let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+        assert_eq!(card.activity, Some(DeskJobActivity::Working));
         let rested = session_row("p0", "s-b0", false, false);
         assert_eq!(state(&mut runtime, rested), DeskThreadState::Done);
+        let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+        assert_eq!(card.activity, Some(DeskJobActivity::Done));
     }
 
     /// D-30: a thread whose session asks draws a filled `!` while that ask

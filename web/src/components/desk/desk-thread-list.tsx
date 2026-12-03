@@ -28,6 +28,8 @@ import { RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { SentFiles } from "./desk-chat";
 import { useOverflowing } from "./useOverflowing";
+import { callDeskThreads } from "../../deskThreadCall";
+import { useShellStore } from "../../store";
 
 /**
  * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
@@ -120,7 +122,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, cancelFaile
           <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
           <ThreadClock at={row.at_unix_ms} />
         </div>
-        {row.text ? <RowPost text={row.text} cut={row.text_cut} unread={row.unread} /> : null}
+        {row.text ? <RowPost thread={row.number} text={row.text} cut={row.text_cut} unread={row.unread} /> : null}
         {shownFiles > 0 ? (
           <div className="mt-xs self-start [&_button]:pointer-events-auto" data-desk-thread-files={row.files}>
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
@@ -150,21 +152,32 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, cancelFaile
 }
 
 /**
- * The thread's first post on its row (operator 2026-12-03): up to three lines, and past them `더 보기`, which shows it
- * whole on the row, and `접기`, which folds it again; the rest of the row still opens the thread.
+ * The thread's first post on its row (operator 2026-12-03): up to six lines, and past them `더 보기`, which shows it whole
+ * on the row, and `접기`, which folds it again. The row holds only the post's first 1 KiB, which ends in `…` when there is
+ * more; `더 보기` then reads the post whole from its thread, as `첫 글 복사` does, keeping it while the row is drawn, and
+ * shows the row's part until it comes. The rest of the row still opens the thread.
  */
-function RowPost({ text, cut, unread }: { text: string; cut: boolean; unread: boolean }) {
+function RowPost({ thread, text, cut, unread }: { thread: number; text: string; cut: boolean; unread: boolean }) {
   const { t } = useInterfaceTranslation();
   const block = useRef<HTMLParagraphElement>(null);
   const [whole, setWhole] = useState(false);
-  const long = useOverflowing(block, !whole, text);
+  const [full, setFull] = useState<string | null>(null);
+  const long = useOverflowing(block, !whole, text) || cut;
+  const unfold = () => {
+    setWhole(!whole);
+    if (whole || !cut || full !== null) return;
+    void callDeskThreads({ read: { thread } }).then((page) => {
+      if (page.ok) setFull(page.value.head.text);
+      else useShellStore.getState().noteDiagnostic(`desk thread post: ${page.code}`);
+    });
+  };
   return (
     <>
-      <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead text-foreground", !whole && "line-clamp-3", unread && "font-semibold")} data-desk-thread-text={whole ? "whole" : long ? "folded" : "short"}>
-        {whole && cut ? `${text}…` : text}
+      <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? (full !== null || !cut ? "whole" : "reading") : long ? "folded" : "short"}>
+        {whole && full !== null ? full : cut ? `${text}…` : text}
       </p>
       {long || whole ? (
-        <Button variant="text" size="inline" className="pointer-events-auto self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={() => setWhole(!whole)}>
+        <Button variant="text" size="inline" className="pointer-events-auto self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>
           {t(whole ? "desk.list.postLess" : "desk.list.postMore")}
           {whole ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
         </Button>

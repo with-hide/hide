@@ -134,7 +134,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const deskThreads = section(list, asks);
     const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
-      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: {} } }, deskLive: null,
+      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: 0 } }, deskLive: null,
       rest: { ui_state: { interface_language: "ko" }, navigator: { devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }] } },
       access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
     } as never);

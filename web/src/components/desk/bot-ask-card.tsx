@@ -39,8 +39,10 @@ export function BotAskFold({ answered, question, size, ...data }: { answered: bo
   );
 }
 
-export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
+export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
   item: DeskBotAsk;
+  /** The asking bot's name, which heads the card; absent, it is Hide Bot's (PRD Hide Bot 2). */
+  who?: string;
   /** Sends `text` as the thread's reply; false when the core refused it, so the card can be answered again. */
   /** `way`: a choice pressed, or the operator's own words, even when they spell a choice (B52). */
   onAnswer: (text: string, way: AskWay) => Promise<boolean>;
@@ -59,6 +61,7 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
     return <BotAskFold answered={answer !== null} question={item.question} size="compact" data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
+  const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
   const answer = (text: string, way: AskWay) => {
     const words = text.trim();
     if (sending || !words) return;
@@ -68,10 +71,10 @@ export function DeskBotAskCard({ item, onAnswer, onSession, defaultOwn }: {
     });
   };
   return (
-    <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm")} aria-label={t("desk.botAsk.title")} data-desk-item="ask" data-desk-ask-card="waiting">
+    <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm")} aria-label={title} data-desk-item="ask" data-desk-ask-card="waiting">
       <p className="flex min-w-0 items-baseline gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning">{t("desk.botAsk.kind")}</span>
-        <span className="min-w-0 shrink-0 font-medium text-foreground">{t("desk.botAsk.title")}</span>
+        <span className="min-w-0 shrink-0 font-medium text-foreground">{title}</span>
         {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} onPress={() => onSession(item.session!.pane_id)} /></span> : null}
       </p>
       <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground [overflow-wrap:anywhere]" data-desk-ask-question="true">{item.question}</p>

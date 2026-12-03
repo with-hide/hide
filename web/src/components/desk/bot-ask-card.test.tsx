@@ -62,6 +62,14 @@ it("sends a choice's words or the operator's own, and goes to the session it is 
   expect(onAnswer).toHaveBeenLastCalledWith("Wait for Monday", "direct");
 });
 
+// Verifier round 2 (O1): a made bot's card said Hide Bot asked.
+it("is headed by the asking bot's name, and Hide Bot's with none given", async () => {
+  const made = await render(<DeskBotAskCard item={ask} who="Release" onAnswer={() => Promise.resolve(true)} onSession={() => undefined} />);
+  expect(made.querySelector("[data-desk-ask-card]")?.getAttribute("aria-label")).toBe("Release asks you");
+  const hide = await render(<DeskBotAskCard item={ask} onAnswer={() => Promise.resolve(true)} onSession={() => undefined} />);
+  expect(hide.querySelector("[data-desk-ask-card]")?.getAttribute("aria-label")).toBe("Hide Bot asks you");
+});
+
 /** A refused answer leaves the card to answer again; an answered card, or one the agent's next question replaced, is one dim line with nothing to press. */
 it("can be answered again after a refusal and folds once answered or replaced", async () => {
   const onAnswer = vi.fn(() => Promise.resolve(false));
