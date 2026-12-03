@@ -634,7 +634,10 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 1)).unwrap();
     let mut stored = Stored::default();
     let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
-    assert_eq!(restored.index.lines[0].ask.as_ref().map(|ask| ask.item), Some(3));
+    assert_eq!(
+        restored.index.lines[0].ask.as_ref().map(|ask| ask.item),
+        Some(3)
+    );
     let mut body = restored.bodies.get(&1).cloned().unwrap();
     assert_eq!(waiting(&body), [3]);
     assert!(body.conversation.next_id() > 3);
