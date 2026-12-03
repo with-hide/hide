@@ -579,7 +579,8 @@ impl Runtime {
             }
         }
         let ledger = self.delivery_ledger.as_ref().ok();
-        escalation::lift(&mut rows, |id| {
+        let mission_workers = self.mission_worker_panes(ledger.map(AsRef::as_ref));
+        escalation::lift(&mut rows, &mission_workers, |id| {
             ledger?
                 .letters
                 .iter()

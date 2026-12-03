@@ -1916,7 +1916,7 @@ impl Runtime {
             .items
             .iter()
             .find(|mission| mission.id == id)
-            .and_then(super::missions::newest_ask_since);
+            .and_then(super::mission_asks::newest_ask_since);
         let refused = |code: &str| {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.put_away_refused",
@@ -2240,22 +2240,15 @@ impl Runtime {
         }
     }
 
-    /// Claims the notices for what waits on the operator outside a Needs You
-    /// row (B5): a raise only the operator settles with neither the
-    /// Conductor nor the node's worker standing to carry it, and a mission's
+    /// Claims the notices for what waits on the operator on a mission's own
+    /// 내 차례 row (B5): a raise only the operator settles, and a mission's
     /// safety net as it comes up, once for the raises it holds (no held raise
     /// told before). Each is told once, marked in the book before any channel
     /// runs, so a restart never tells it again; the rest wait for the next
     /// pass past the cap.
     pub(crate) fn claim_mission_notices(&mut self) -> Vec<crate::delivery::worker::HumanNotice> {
         use crate::delivery::worker::{HumanNotice, HumanNoticeKind};
-        // Whether a row carries a raise is what is laid on the rows, so the
-        // questions are laid as they stand before any is judged unshown.
-        if self.refresh_plan_reviews() {
-            self.announce_missions();
-        }
         let now = super::memory::now_ms();
-        let ledger = self.delivery_state().ok();
         // Per claim, the mission and the nodes it tells of, the first named.
         let mut claims: Vec<(usize, Vec<usize>, &'static str)> = Vec::new();
         // A standing net owns one notice. A new raise inherits that notice
@@ -2278,7 +2271,7 @@ impl Runtime {
                 let waits = node.attention.as_ref().is_some_and(|attention| {
                     attention.reason.operator_first() && !attention.notified
                 });
-                if waits && !self.mission_attention_has_row(ledger.as_deref(), mission, node) {
+                if waits {
                     claims.push((at, vec![index], "mission.attention_noticed"));
                 }
             }

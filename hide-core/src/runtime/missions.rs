@@ -127,6 +127,13 @@ pub struct MissionView {
     /// per node (hide-private docs/missions.md, the principle of
     /// 2026-11-11).
     pub safety_net: Option<SafetyNetView>,
+    /// Everything the mission asks of the operator now, the first asked
+    /// first (`mission_asks::asks_of`): its one 내 차례 row leads with the
+    /// first and counts the rest, the device's Needs You counts the mission
+    /// once while it holds any, and the Conductor's own row carries none of
+    /// them. Empty while it asks nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<super::mission_asks::MissionAskView>,
     /// The lines the Conductor skipped on its own, with no decision of the
     /// operator's, oldest first: what the map's `Conductor가 정한 것` and the
     /// close report list.
@@ -784,15 +791,6 @@ pub struct AttentionView {
     pub to: AttentionTo,
     /// When it was raised, which names it in the operator's answer.
     pub since_unix_ms: u64,
-    /// Waiting on the operator, a Needs You row carries it: its Conductor's
-    /// or its worker's. Without one the mission itself is the Needs You
-    /// item (PRD mission-node-simple D-19, B14).
-    pub on_row: bool,
-    /// The mission itself is a Needs You item for it: it waits on the
-    /// operator with no row to carry it, in a mission that still asks and
-    /// on a node not dropped. The one rule the count and the list read
-    /// (`publish_mission_asks`), never worked out again by the screen.
-    pub item: bool,
     /// The operator's choices for it, in order (`AttentionReason::choices`).
     pub choices: Vec<crate::missions::OperatorAction>,
     /// For a refused close, how many finished nodes have a line empty now,
@@ -1066,9 +1064,6 @@ struct ViewsMadeFrom {
     announced: bool,
     /// The missions' workers Hide holds asleep, which their cards read.
     sleeping: crate::coordination::RegistrationFacts,
-    /// The rows carrying a core question, which decide whether a node's
-    /// attention is on a row (`on_row`).
-    laid: Vec<String>,
     /// While a mission runs: a digest of every agent row's activity, which
     /// a node's `work` reads, and of the doorbell's holds, which its
     /// Conductor's held letters read; zero with none running.
@@ -5431,6 +5426,8 @@ impl Runtime {
                     *id,
                     self.worker_activity(record),
                     self.worker_row_stopped(record),
+                    // What a worker asks the operator is the mission's ask.
+                    self.worker_ask(record),
                 )
             })
             .collect();
@@ -5683,8 +5680,6 @@ impl Runtime {
                     plan: record.and_then(|record| self.worker_plan(record)),
                     attention: node.attention.as_ref().map(|attention| {
                         let operator = attention.reason.operator_first();
-                        let on_row =
-                            operator && self.mission_attention_has_row(ledger, mission, node);
                         AttentionView {
                             reason: attention.reason,
                             pr: attention.pr,
@@ -5695,13 +5690,6 @@ impl Runtime {
                                 AttentionTo::Conductor
                             },
                             since_unix_ms: attention.since_unix_ms,
-                            on_row,
-                            // A cancelled mission and a dropped node keep
-                            // their record but ask nothing now.
-                            item: operator
-                                && !on_row
-                                && mission.status.asks()
-                                && node.status != NodeStatus::Dropped,
                             choices: attention.reason.choices(conductor_present),
                             unmet_nodes: if attention.reason
                                 == crate::missions::AttentionReason::CloseRefused
@@ -5781,7 +5769,7 @@ impl Runtime {
                 crate::coordination::running().as_deref(),
             )
         });
-        MissionView {
+        let mut view = MissionView {
             id: mission.id.clone(),
             title: mission.blueprint.title.clone(),
             tool: self.mission_tool(mission),
@@ -5916,7 +5904,73 @@ impl Runtime {
             stale: self.mission_stale(mission),
             github_stale: github.is_some_and(|github| github.status.stale),
             github_read_at_unix_ms: github.and_then(|github| github.status.last_success_at_unix_ms),
+            asks: Vec::new(),
+        };
+        view.asks = super::mission_asks::asks_of(&view, |node| {
+            let record = node.agent_id.as_deref().and_then(|id| agents.get(id))?;
+            self.worker_ask(record)
+        });
+        view
+    }
+
+    /// The panes of the workers of open missions' nodes in progress, whose
+    /// escalation is their mission's ask (`mission_asks::asks_of`) and is
+    /// never lifted onto their Conductor's row (`escalation::lift`). Empty
+    /// with no open mission, without reading the ledger.
+    pub(super) fn mission_worker_panes(
+        &self,
+        ledger: Option<&crate::delivery::ledger::Ledger>,
+    ) -> std::collections::HashSet<String> {
+        let mut open = self
+            .missions
+            .book
+            .missions
+            .iter()
+            .filter(|mission| mission.status.open())
+            .peekable();
+        if open.peek().is_none() {
+            return std::collections::HashSet::new();
         }
+        let missions: Vec<&Mission> = open.collect();
+        let records = worker_records(ledger, missions.iter().copied());
+        missions
+            .iter()
+            .flat_map(|mission| mission.nodes())
+            .filter(|node| node.status == NodeStatus::Working)
+            .filter_map(|node| records.get(node.agent_id.as_deref()?))
+            .map(|record| record.pane_on(self.node.as_str()))
+            .collect()
+    }
+
+    /// A node worker's escalation as its row carries it now: none while its
+    /// machine does not answer, since a device that dropped keeps its last
+    /// rows and they no longer say what the worker asks.
+    fn worker_ask(
+        &self,
+        record: &crate::coordination::AgentRecord,
+    ) -> Option<super::mission_asks::WorkerAsk> {
+        if !self.device_answers(&record.machine) {
+            return None;
+        }
+        let row = self.agent_row(&record.pane_on(self.node.as_str()))?;
+        let escalation = row.escalation.as_ref()?;
+        let line = row
+            .request
+            .as_ref()
+            .filter(|request| request.end == Some(crate::labels::analysis::LabelEnd::Blocked))
+            .and_then(|request| request.line.clone());
+        Some(super::mission_asks::WorkerAsk {
+            cause: escalation.cause,
+            since_unix_ms: escalation.since_unix_ms,
+            line,
+            human: row
+                .declared_human_turn
+                .as_ref()
+                .map(|human| super::mission_asks::AskHuman {
+                    kind: human.kind,
+                    place: human.place.clone(),
+                }),
+        })
     }
 
     /// Makes the published missions what the record and the facts beside
@@ -5985,7 +6039,6 @@ impl Runtime {
         let sleeping = self.sleeping_registrations(std::iter::once(()).flat_map(|()| {
             worker_records(ledger.as_deref(), self.missions.book.missions.iter()).into_values()
         }));
-        let laid = self.laid_panes();
         let rows_and_holds = self.rows_and_holds_digest(ledger.as_deref());
         let views_generation: Vec<u64> = self
             .missions
@@ -6021,7 +6074,6 @@ impl Runtime {
             && before.github_edit == self.missions.github_edit
             && before.stale == stale
             && before.sleeping == sleeping
-            && before.laid == laid
             && before.defaults == defaults
             && before.tools == tools
             && before.running == running;
@@ -6123,7 +6175,6 @@ impl Runtime {
             unreadable,
             until,
             sleeping,
-            laid,
             rows_and_holds,
             views_generation,
             defaults,
@@ -6149,15 +6200,11 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// Lays each device's missions that are their own Needs You item on that
-    /// device's scope, oldest first, so its Needs You number counts them: a
-    /// mission whose safety net holds, one with a raise only the operator
-    /// settles that no Conductor or worker row carries (B14), and one with a
-    /// ready pull request its plan left to the operator to merge (PRD
-    /// mission-destination D-11, D-22; `MergeStep::Due`, never a scope `pr`
-    /// mission's), waited on since its node was done. One per mission,
-    /// however many nodes it holds. Run after the mission views, which
-    /// decide `on_row`, the safety net and the merge.
+    /// Lays each device's missions that ask the operator anything
+    /// (`MissionView::asks`) on that device's scope, by their first ask,
+    /// oldest first, so its Needs You number counts each once however much
+    /// it asks: the mission's one 내 차례 row, never the Conductor's row as
+    /// well. Run after the mission views, which decide the asks.
     ///
     /// A mission an external tool keeps asks the tool, never the operator:
     /// it is laid on the tool's cell instead, whose grey number counts it
@@ -6170,16 +6217,10 @@ impl Runtime {
         let mut kept: std::collections::BTreeMap<String, Vec<(u64, String)>> =
             std::collections::BTreeMap::new();
         for mission in &self.snapshot.missions.items {
-            let oldest = mission
-                .nodes
-                .iter()
-                .filter_map(|node| node.attention.as_ref())
-                .filter(|attention| attention.item)
-                .map(|attention| attention.since_unix_ms)
-                .chain(mission.nodes.iter().filter_map(merge_due_since))
-                .chain(mission.safety_net.as_ref().map(|net| net.since_unix_ms))
-                .min();
-            let Some(since) = oldest else { continue };
+            // Oldest first, as the view orders them.
+            let Some(since) = mission.asks.first().map(|ask| ask.since_unix_ms) else {
+                continue;
+            };
             let owner = match mission.tool.as_ref().filter(|tool| tool.owns) {
                 Some(tool) => kept.entry(tool.connection.clone()),
                 None => {
@@ -6190,7 +6231,8 @@ impl Runtime {
                         .get(&mission.id)
                         .and_then(|record| record.put_away_unix_ms);
                     if put_away.is_some_and(|at| {
-                        newest_ask_since(mission).is_some_and(|newest| newest <= at)
+                        super::mission_asks::newest_ask_since(mission)
+                            .is_some_and(|newest| newest <= at)
                     }) {
                         continue;
                     }
@@ -6226,38 +6268,6 @@ impl Runtime {
         let tools = self.agent_scope_cache.note_tools(tools, oldest_first(kept));
         (devices || tools) && self.refresh_agent_scopes()
     }
-}
-
-/// Since when `node`'s merge has been the operator's turn: from its finish,
-/// which a ready pull request the operator merges makes (`MergeStep::Due`);
-/// none for a node whose merge is not due.
-/// The newest of what a mission asks the operator now, by when each was
-/// raised: a node's own card, a merge due, a node its safety net holds (the
-/// net's own time while it holds none). None while it asks nothing; the
-/// operator's 치우기 holds the row out until this passes it.
-pub(super) fn newest_ask_since(mission: &MissionView) -> Option<u64> {
-    mission
-        .nodes
-        .iter()
-        .filter_map(|node| node.attention.as_ref())
-        .filter(|attention| attention.item)
-        .map(|attention| attention.since_unix_ms)
-        .chain(mission.nodes.iter().filter_map(merge_due_since))
-        .chain(mission.safety_net.iter().map(|net| {
-            net.nodes
-                .iter()
-                .map(|node| node.since_unix_ms)
-                .max()
-                .unwrap_or(net.since_unix_ms)
-        }))
-        .max()
-}
-
-fn merge_due_since(node: &NodeView) -> Option<u64> {
-    node.merge
-        .as_ref()
-        .filter(|merge| merge.state == super::mission_landing::MergeStep::Due)
-        .map(|_| node.finished_at_unix_ms.unwrap_or_default())
 }
 
 /// Whether a node of a closed `mission` may wait on the operator: any raise

@@ -9,7 +9,7 @@ use crate::delivery::held::{HeldFor, held_for};
 use crate::delivery::ledger::{Ledger, State};
 use crate::model::SidebarAgentSnapshot;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
     ParentBlocked,
@@ -253,8 +253,12 @@ pub struct RaisedAsk {
 /// Lifts every raised descendant to its lineage root (PRD D-10, D-27): the
 /// root's asks, lead first, and each row's descendant mark. Rows are the
 /// session rows in projection order; `letters` reads a letter's first line.
+/// A row in `mission_workers` (a mission node's worker pane) is never lifted:
+/// what it asks is its mission's, on the mission's one 내 차례 row
+/// (`runtime::mission_asks`), and its Conductor's row does not say it again.
 pub(crate) fn lift(
     rows: &mut [SidebarAgentSnapshot],
+    mission_workers: &std::collections::HashSet<String>,
     letter_line: impl Fn(&str) -> Option<String>,
 ) {
     use std::collections::HashMap;
@@ -304,6 +308,9 @@ pub(crate) fn lift(
         let Some(escalation) = rows[i].escalation.as_ref() else {
             continue;
         };
+        if mission_workers.contains(&rows[i].pane_id) {
+            continue;
+        }
         let Some(verb) = escalation.cause.verb() else {
             continue;
         };
@@ -635,7 +642,7 @@ mod tests {
             below("waiting", "stopped", TurnPhase::Waiting),
             below("resting", "stopped", TurnPhase::Resting),
         ];
-        lift(&mut rows, |_| None);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
         assert_eq!(
             rows[0].descendant_mark,
             Some(DescendantMark {
@@ -666,6 +673,33 @@ mod tests {
             human_notice: false,
         });
         vec![root, middle, raised]
+    }
+
+    /// Mission-126 A1: a mission node's worker raised past its Conductor is
+    /// its mission's ask, never lifted onto the root or marked below it, while
+    /// another descendant's raise still reaches the root.
+    #[test]
+    fn a_mission_workers_raise_is_never_lifted_onto_its_root() {
+        let workers: std::collections::HashSet<String> = ["raised".to_owned()].into();
+        let mut rows = raised_lineage(Cause::HumanTurn);
+        declare(&mut rows[2], human_turn("agent-3.1"), 10);
+        lift(&mut rows, &workers, |_| None);
+        assert!(rows[0].raised.is_empty());
+        assert!(rows[0].human_below.is_empty() && rows[1].human_below.is_empty());
+        assert!(
+            rows[0]
+                .descendant_mark
+                .is_none_or(|mark| mark.kind != MarkKind::Raised)
+        );
+
+        let mut rows = raised_lineage(Cause::HumanTurn);
+        declare(&mut rows[2], human_turn("agent-3.1"), 10);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+        assert_eq!(
+            rows[0].raised.len(),
+            1,
+            "outside a mission it reaches the root"
+        );
     }
 
     /// Lays `subject`, a person's turn, on `row` as the core does: in its
@@ -740,7 +774,7 @@ mod tests {
         declare(&mut later, human_turn("agent-5.20"), 20);
         later.escalation = of(&later, None, &BTreeMap::new(), LATER);
         rows.extend([declared, later]);
-        lift(&mut rows, |_| None);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
         let causes: Vec<_> = rows[0]
             .raised
             .iter()
@@ -827,7 +861,7 @@ mod tests {
                 row.escalation = of(&row, None, &BTreeMap::new(), LATER);
                 rows.push(row);
             }
-            lift(&mut rows, |_| None);
+            lift(&mut rows, &std::collections::HashSet::new(), |_| None);
             for row in &mut rows {
                 super::super::turn::derive_from_axes(row);
             }
@@ -881,7 +915,7 @@ mod tests {
             kind: hide_session::turns::UserTurnKind::Question,
             content: None,
         });
-        lift(&mut rows, |_| None);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
         let ask = &rows[0].raised[0];
         assert_eq!(ask.verb, Verb::Answer);
         assert_eq!(ask.what.as_deref(), Some("Keep the old stdin path?"));
@@ -904,7 +938,7 @@ mod tests {
         });
         let subject = crate::model::AskSubject::PlanReview { steps: 4 };
         rows[2].ask_subject = Some(subject.clone());
-        lift(&mut rows, |_| None);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
         let ask = &rows[0].raised[0];
         assert_eq!(
             (ask.verb, ask.what.as_deref(), ask.subject.clone()),
@@ -925,7 +959,7 @@ mod tests {
         rows[0].unread = false;
         rows[0].group = "needs_you".into();
         rows[0].wait = Some(crate::model::AgentWait::Children);
-        lift(&mut rows, |_| None);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
         assert_eq!(super::super::turn::demand_verb(&rows[0]), None);
         rows[0].mark = super::super::tally::RowMark::of(&rows[0]);
         assert_eq!(rows[0].mark, super::super::tally::RowMark::Turn);
@@ -940,11 +974,11 @@ mod tests {
     fn a_blocked_menu_is_an_approval_and_a_draft_opens_the_parent_holding_it() {
         let mut rows = raised_lineage(Cause::ChildBlocked);
         rows[2].blocked = true;
-        lift(&mut rows, |_| None);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
         assert_eq!(rows[0].raised[0].verb, Verb::Approval);
 
         let mut rows = raised_lineage(Cause::Draft);
-        lift(&mut rows, |_| None);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
         let ask = &rows[0].raised[0];
         assert_eq!(ask.verb, Verb::Draft);
         assert_eq!(
