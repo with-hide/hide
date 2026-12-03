@@ -53,12 +53,12 @@ it("draws every mark as one circle of the same size, so no mark reads bigger or 
   expect(new Set(sizes).size).toBe(1);
 });
 
-it("draws working as a grey dot that breathes and a waiting agent as a still ring in the same grey", async () => {
+it("draws working as a grey dot that breathes and a waiting agent as the same grey dot standing still", async () => {
   const going = await draw(<StatusMark mark="going" />);
   expect(shape(going)).toEqual(["dot fill-status-working stroke-status-working"]);
   // The dot itself fades and comes back where motion is allowed; nothing is drawn behind it.
   expect(going.querySelector("circle")!.getAttribute("class")).toContain("motion-safe:animate-working-pulse");
-  expect(shape(await draw(<StatusMark mark="waiting" />))).toEqual(["ring fill-status-working stroke-status-working"]);
+  expect(shape(await draw(<StatusMark mark="waiting" />))).toEqual(["dot fill-status-working stroke-status-working"]);
   for (const still of ["turn", "waiting", "done", "unread", "quiet"] as const) {
     expect((await draw(<StatusMark mark={still} />)).innerHTML).not.toContain("animate");
   }
@@ -77,7 +77,7 @@ it("changes the same circle when the mark changes, so its colour and fill move r
 
 it("dims a read turn and keeps the moon for a sleeping agent and an empty slot for an unknown row", async () => {
   const read = await draw(<StatusMark mark="turn" read />);
-  expect(read.className).toContain("opacity-(--opacity-read-status)");
+  expect(read.className).toContain("opacity-(--opacity-read-turn)");
   expect((await draw(<StatusMark mark="asleep" />)).querySelector(".lucide-moon")).not.toBeNull();
   expect((await draw(<StatusMark mark="unknown" />)).childElementCount).toBe(0);
 });

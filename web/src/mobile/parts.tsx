@@ -26,7 +26,7 @@ const clipboard = browserClipboard((message) => console.warn("phone.copy_failed"
 export function AgentStatusMark({ agent }: { agent: PhoneAgent }) {
   if (agent.starred && agent.group === "revisit") return <RevisitStarShape slot data-phone-mark="star" />;
   if (agent.read) return <StatusMark mark="turn" read human={agent.human_turn != null} data-phone-mark="turn" />;
-  return <StatusMark mark={agent.mark} human={agent.human_turn != null} className={(agent.mark === "turn" || agent.mark === "look") && !agent.emphasized ? "opacity-(--opacity-read-status)" : undefined} data-phone-mark={agent.mark} />;
+  return <StatusMark mark={agent.mark} human={agent.human_turn != null} className={(agent.mark === "turn" || agent.mark === "look") && !agent.emphasized ? "opacity-(--opacity-read-turn)" : undefined} data-phone-mark={agent.mark} />;
 }
 
 /**

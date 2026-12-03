@@ -8,12 +8,12 @@ import { Hint } from "./ui/tooltip";
 // size in every state, a change of state moving its colour and fill. A filled
 // dot is a node someone moves or moved: in progress in the working grey,
 // breathing while the node is worked (`NodePace`); done in the done colour, a
-// failed verdict in the failed colour (PRD node-presets D-08). A ring is a
-// node no one works now: in the working grey while its worker rests on
-// someone or sleeps, as an agent waiting on proven work is drawn (its label
-// names the sleep, B1); a node no one moves because its worker stopped or is
-// gone in the faint resting ring, since a grey dot is now the working one
-// (operator decision 2026-12-03); waiting to start, an outside node still
+// failed verdict in the failed colour (PRD node-presets D-08), and the same
+// grey dot standing still while its worker rests on someone or sleeps, as an
+// agent waiting on proven work is drawn (its label names the sleep, B1;
+// operator decision 2026-12-03). A ring is a node no one works now: one no one
+// moves because its worker stopped or is gone in the faint resting ring, since
+// a grey dot is the one in progress (operator decision 2026-12-03); waiting to start, an outside node still
 // watching (its `↗` drawn beside its number on the card in every state),
 // cancelled in the cancelled colour, dropped dimmed. What someone has to look
 // at is the card's `!` tag, not a mark. The hover and the accessible name say
@@ -42,7 +42,7 @@ const FAILED: Drawn = { filled: true, className: "fill-mission-failed stroke-mis
 
 const PACES: Record<NodePace, Drawn> = {
   working: { filled: true, className: MARK_WORKING },
-  waiting: { filled: false, className: MARK_WORKING },
+  waiting: { filled: true, className: MARK_WORKING },
   stopped: { filled: false, className: MARK_RESTING },
 };
 

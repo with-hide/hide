@@ -52,7 +52,7 @@ it("keeps the lead and the tail whole and cuts only the sentence, with one separ
   }
 });
 
-it("draws a waiting ring still and names it by its whole line, and draws a sleeping row's moon with no line, undimmed", async () => {
+it("draws a waiting dot still and names it by its whole line, and draws a sleeping row's moon with no line, undimmed", async () => {
   await clientI18n.changeLanguage("ko");
   const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
   const waiting: AgentRow = legacyAgentRow({ id: "w", pane_id: "w", identity_label: "CI 확인", agent_kind: "claude", mark: "waiting", group: "working", status_code: "waiting", wait: "checks", activity: "stopped", changed_at_unix_ms: null, emphasized: false, unread: false });
@@ -63,11 +63,11 @@ it("draws a waiting ring still and names it by its whole line, and draws a sleep
   try {
     const item = (pane: string) => container.querySelector(`[data-pane="${pane}"]`)!;
     expect(item("w").querySelector("[data-agent-line]")!.textContent).toBe("CI 기다림 · PR #58");
-    // A waiting agent is a ring in the working grey, standing still, and says so (status-marks D-25, B36; operator decisions 2026-12-02, 2026-12-03).
+    // A waiting agent is the working grey dot standing still, and says so (status-marks D-25, B36; operator decisions 2026-12-02, 2026-12-03).
     expect(item("w").querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("waiting");
     expect(item("w").querySelector("[data-mark] svg")?.innerHTML).not.toContain("animate");
-    const ring = item("w").querySelector("[data-mark] circle");
-    expect([ring?.getAttribute("fill-opacity"), ring?.getAttribute("class")?.includes("stroke-status-working")]).toEqual(["0", true]);
+    const dot = item("w").querySelector("[data-mark] circle");
+    expect([dot?.getAttribute("fill-opacity"), dot?.getAttribute("class")?.includes("stroke-status-working")]).toEqual(["1", true]);
     expect(item("w").querySelector("[data-agent-open]")!.getAttribute("aria-label")).toContain("진행 중 · CI 기다림");
     expect(item("w").querySelector("[data-agent-open]")!.getAttribute("aria-label")).toContain("CI 기다림 · PR #58");
     expect(item("s").querySelector('[data-mark="asleep"]')).not.toBeNull();

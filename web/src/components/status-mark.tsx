@@ -11,14 +11,15 @@ import { Hint } from "./ui/tooltip";
  * lists agents (docs/status-model.md, One meaning across surfaces). The core
  * names the mark; this draws it. Every mark is one circle of the same size
  * (operator decision 2026-12-02, after a designer's review asked for dot,
- * colour and motion in place of six shapes), filled or a ring: a filled dot
- * is an agent that moves or has something to read, and a ring one at rest,
- * its colour saying whether work it started still runs. The operator's turn
- * is a warning dot (a question, an approval, a block, a View to look at, a
- * step only a person can take, an automation's, a Hide Bot thread's unread
- * ask); working is a grey dot that breathes, waiting on proven work (D-25) a
- * ring in the same grey, the agent resting while its background task,
- * children or checks run; to read is a dot in the foreground colour, green
+ * colour and motion in place of six shapes), filled or a ring: a grey dot is
+ * work in progress, a coloured dot is the operator's to answer or read, and
+ * the one ring is an agent at rest with nothing running (operator decision
+ * 2026-12-03). The operator's turn is a warning dot (a question, an approval,
+ * a block, a View to look at, a step only a person can take, an
+ * automation's, a Hide Bot thread's unread ask); working is a grey dot that
+ * breathes, waiting on proven work (D-25) the same grey dot standing still,
+ * the agent resting while its background task, children or checks run, so
+ * only the breath tells them apart; to read is a dot in the foreground colour, green
  * only when the label read the turn as finished; quiet, an agent at rest with
  * nothing running, is a faint grey ring (sidebar-quiet-mark-indent D-02).
  * Colour stays for what waits on the operator, so working is grey rather than
@@ -29,10 +30,12 @@ import { Hint } from "./ui/tooltip";
  * outside the circle (status-marks D-21). A row of unknown state, and a slot
  * with no live agent behind it (`null`: an ended session, a disconnected
  * device's row), keep the slot empty so titles line up (D-04, D-05). `read`
- * dims the mark to the read-status opacity on every surface, as a caller's
- * `markTone` class dims a read turn (operator decision 2026-11-24). A surface
+ * dims the mark to the read-turn opacity on every surface, as a caller's
+ * `markTone` class dims a read turn (operator decisions 2026-11-24,
+ * 2026-12-03): fainter than a read line, since a filled warning dot outweighs
+ * a line of grey words and a read turn otherwise still asks for a look. A surface
  * with no second line passes `label`, the mark's words, so its hover and
- * accessible name tell a waiting ring from a working one, and say the turn's
+ * accessible name tell a still waiting dot from a working one, and say the turn's
  * verb, which the one turn mark leaves to words (B36). Who started a row (an
  * automation, Hide AI, a bot) stands where its logo stands, never in this
  * mark (`AutomationMark`, `AgentMark`).
@@ -41,7 +44,7 @@ const LOOKS: Record<Exclude<RowMark, "unknown" | "asleep">, { filled: boolean; c
   turn: { filled: true, className: "fill-warning stroke-warning" },
   look: { filled: true, className: "fill-warning stroke-warning" },
   going: { filled: true, className: MARK_WORKING },
-  waiting: { filled: false, className: MARK_WORKING },
+  waiting: { filled: true, className: MARK_WORKING },
   done: { filled: true, className: "fill-success stroke-success" },
   unread: { filled: true, className: "fill-foreground stroke-foreground" },
   quiet: { filled: false, className: MARK_RESTING },
@@ -58,7 +61,7 @@ export function StatusMark({ mark, label, read = false, human = false, className
       data-mark={mark ?? undefined}
       data-mark-read={read ? "true" : undefined}
       data-mark-human={person ? "true" : undefined}
-      className={cn("inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center", read && "opacity-(--opacity-read-status)", className)}
+      className={cn("inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center", read && "opacity-(--opacity-read-turn)", className)}
       {...rest}
     >
       {look ? (
