@@ -205,6 +205,7 @@ case "$command" in
         # The debug build's inputs (src/debug DebugInputs.java); the link goes as the App Link intent a camera would send.
         extras=()
         if [[ -n "${HIDE_TAPS:-}" ]]; then extras+=(--es hide_debug_taps "$(device_quote "$HIDE_TAPS")"); fi
+        if [[ -n "${HIDE_SCAN:-}" ]]; then extras+=(--es hide_debug_scan "$(device_quote "$HIDE_SCAN")"); fi
         if [[ -n "${HIDE_PAIR_LINK:-}" ]]; then
             adb -s "$serial" shell am start -W -a android.intent.action.VIEW -d "$(device_quote "$HIDE_PAIR_LINK")" -n "$package/.ShellActivity" \
                 --ez hide_debug_connect true ${extras[@]+"${extras[@]}"} > /dev/null
