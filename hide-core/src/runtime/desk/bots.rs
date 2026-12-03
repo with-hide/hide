@@ -621,9 +621,12 @@ impl Runtime {
     }
 
     /// The fields of `edit` but its name and id, set on `bot`, each checked
-    /// before any is set.
+    /// before any is set. Only a move to an agent that is off is refused: a
+    /// new bot's window sends the agent it starts on, which stays the bot's
+    /// while it is off, as an edit that leaves it does.
     fn desk_bot_apply(&self, bot: &mut Bot, edit: &DeskBotEdit) -> Result<(), &'static str> {
         if let Some(Some(agent)) = edit.agent
+            && bot.agent != Some(agent)
             && self.desk_agent_state(agent) == DeskAgentState::Off
         {
             return Err("agent_not_offered");

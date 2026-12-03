@@ -1466,3 +1466,40 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     ));
     assert!(lane(&runtime).get("bot_filters").is_none());
 }
+
+/// B4: a new bot's window sends the agent it starts on, the default bot's;
+/// one that is off there still makes the bot, while a move to an agent that
+/// is off is refused with nothing changed.
+#[test]
+fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    for agent in &mut kit.agents {
+        agent.enabled = agent.id != "claude-code";
+    }
+    runtime.kit_states.insert(node, kit);
+
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Release", "agent": "claude"})),
+        Ok(json!({"bot": "b1"}))
+    );
+    assert_eq!(bots(&runtime)[1]["agent"], "claude");
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Review", "agent": "codex"})),
+        Ok(json!({"bot": "b2"}))
+    );
+    assert_eq!(
+        call(
+            &mut runtime,
+            json!({"bot_edit": {"id": "b2", "agent": "claude"}})
+        ),
+        Err("agent_not_offered".to_owned())
+    );
+    assert_eq!(
+        bots(&runtime)[2]["agent"],
+        "codex",
+        "a refusal changes nothing"
+    );
+}
