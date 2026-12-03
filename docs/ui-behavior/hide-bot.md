@@ -32,7 +32,7 @@ The thread's agent's own question (`hide thread ask`, its question card in the r
 A session the thread started never has a line of its own: when it asks and the thread cannot take it up (stopped or signed out), rests with the question still open, or waits on a sign-in or a permission, the thread's line is `<session> · <what it asks>`, and it leaves once the session no longer asks or the thread's turn takes it up (B17, B19, B45).
 The core names the lines (`agent_scope.desk_asks`) and holds their words (`desk_threads.asks`); the 내 차례 count and the app icon count each line once, and the phone shows none.
 Pressing a line, from any screen, opens Hide Bot with that thread's replies tab at the right, a thread older than the newest fifty too.
-A line that appears is one desktop notice under the Needs You switch, its first post as the title and `Hide Bot · <what it asks>` as the body; a line that goes takes its notice back, and a click opens the thread as the line does.
+A line that appears rings once from hided's one notifier, under the notifications switch, its first post as the title and `Hide Bot · <what it asks>` as the body; a line that goes takes its notice back, and a click opens the thread as the line does.
 
 ## The room
 
