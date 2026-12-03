@@ -95,7 +95,7 @@ describe("threadShelf (PRD Hide Bot 2 D-43, B47)", () => {
 
 describe("mentionNames", () => {
   it("reads each session and project mention as the name its chip shows, and leaves other words as they are", () => {
-    expect(mentionNames("서명은 @session(h1:p2 release-check)에서 보고 @project(~/projects/herdr-ide herdr-ide)에 올려요")).toBe("서명은 release-check에서 보고 herdr-ide에 올려요");
+    expect(mentionNames("서명은 @session(h1:p2 release-check)에서 보고 @project(~/projects/shop-app shop-app)에 올려요")).toBe("서명은 release-check에서 보고 shop-app에 올려요");
     expect(mentionNames("@session(w1:p3 Windows 설치 확인) 끝났어요 @someone")).toBe("Windows 설치 확인 끝났어요 @someone");
   });
 });
