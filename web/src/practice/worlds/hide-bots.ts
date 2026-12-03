@@ -93,7 +93,7 @@ function sections(model: HideBotsModel): HideBotSections {
       rows: listed ? [listed] : [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, active: thinking.length }, asking: [], active: thinking, unread: false, asks: [], unreadable: false,
       bots: model.bots.map((one) => ({ bot: one.id, unread: false, turn: false, counts: { asking: 0, active: one.id === MADE_BOT ? thinking.length : 0 }, more: false })),
     },
-    jobs: { jobs: card ? [card] : [], workers: [], named: [], records: [], moved: [], glance: { sessions: card ? [SESSION_PANE] : [], files: card ? [file(model)] : [], files_more: 0 } },
+    jobs: { jobs: card ? [card] : [], workers: [], named: [], records: [], moved: [], glance: { sessions: card ? [SESSION_PANE] : [], files: card ? [file(model)] : [], files_more: {} } },
     mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed ? [{ number: 1, bot: MADE_BOT, title: listed.title, state: listed.state }] : [] },
   };
 }

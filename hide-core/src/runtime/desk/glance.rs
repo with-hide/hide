@@ -14,6 +14,8 @@
 //! stamps on the View it lands in ([`Runtime::desk_opener`], in
 //! `desk_commit_open`); each View's own record says whether it was looked at.
 
+use std::collections::{BTreeMap, HashMap};
+
 use super::super::Runtime;
 use super::jobs::{CardIndex, view_output};
 use crate::model::{DeskGlanceFile, DeskGlanceSnapshot, DeskJobSnapshot};
@@ -160,13 +162,15 @@ impl Runtime {
             // The bot of the thread that opened it, or of the thread that
             // started the session that did (B51).
             let bot = match (thread, pane_id.as_deref()) {
-                (Some(thread), _) => Some(self.desk_thread_bot(thread)),
+                (Some(thread), _) => self.desk_thread_bot(thread),
                 (None, Some(pane)) => carded
                     .iter()
                     .flat_map(|cards| cards.iter())
                     .find(|card| card.pane_id.as_deref() == Some(pane))
                     .and_then(|card| card.bot.clone()),
-                (None, None) => None,
+                // Desk's agent opened it before threads were recorded, when
+                // Hide was the only bot.
+                (None, None) => Some(crate::desk::bots::DEFAULT_BOT.to_owned()),
             };
             files.push((
                 display.opened_stamp,
@@ -186,8 +190,22 @@ impl Runtime {
                 .cmp(&other.output.seen)
                 .then(other_at.cmp(at))
         });
-        let files_more = files.len().saturating_sub(MAX_GLANCE_FILES);
-        files.truncate(MAX_GLANCE_FILES);
+        // Each bot keeps its own newest, so one busy bot never pushes
+        // another's out of its room; the Views no bot's work opened, which no
+        // room lists, are kept as one more such group.
+        let mut kept: HashMap<Option<String>, usize> = HashMap::new();
+        let mut files_more: BTreeMap<String, usize> = BTreeMap::new();
+        files.retain(|(_, file)| {
+            let count = kept.entry(file.bot.clone()).or_default();
+            if *count < MAX_GLANCE_FILES {
+                *count += 1;
+                return true;
+            }
+            if let Some(bot) = &file.bot {
+                *files_more.entry(bot.clone()).or_default() += 1;
+            }
+            false
+        });
         DeskGlanceSnapshot {
             sessions,
             files: files.into_iter().map(|(_, file)| file).collect(),

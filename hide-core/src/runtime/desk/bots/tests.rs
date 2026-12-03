@@ -1150,8 +1150,16 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go_with_every_
     .unwrap();
     let naming = naming["thread"].as_u64().unwrap();
 
+    // What thread 1 started and opened is the bot's work in its 개요.
+    assert_eq!(runtime.desk_thread_bot(1).as_deref(), Some("b1"));
+
     assert_eq!(delete(runtime, "b1"), Ok(json!({"bot": "b1"})));
     assert_eq!(bots(runtime).len(), 1, "it left every list at once");
+    assert_eq!(
+        runtime.desk_thread_bot(1),
+        None,
+        "while the delete lets the thread go, its work is in no room's 개요, Hide's neither (B21, B51)"
+    );
     let numbers: Vec<Value> = rows(runtime)
         .iter()
         .map(|row| row["number"].clone())
@@ -1172,6 +1180,7 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go_with_every_
         "the session is the operator's"
     );
     assert!(runtime.desk.seats.of(1).is_none());
+    assert_eq!(runtime.desk_thread_bot(1), None, "nor once its line is gone");
     runtime.desk_bot_deleted("b1");
     assert!(runtime.desk.bots.list.get("b1").is_none());
     let page = call(runtime, json!({"read": {"thread": naming}})).unwrap();

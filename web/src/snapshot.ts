@@ -3872,10 +3872,10 @@ export type DeskJobsSection = {
 export type DeskGlance = {
   /** The sessions by pane, newest first, at most 32; each has its card among `jobs`, `workers` and `named`. */
   sessions: string[];
-  /** The Views those sessions and Desk's agent opened: not looked at first, then newest first, at most 32. */
+  /** The Views those sessions and Desk's agent opened: not looked at first, then newest first, at most 32 of each bot's. */
   files: DeskGlanceFile[];
-  /** How many more such Views there are than `files` holds. */
-  files_more: number;
+  /** How many more of each bot's Views there are than `files` holds, by bot id; a bot with none more is not named. */
+  files_more: Record<string, number>;
 };
 /**
  * One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent; `thread` the thread

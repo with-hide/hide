@@ -377,14 +377,13 @@ impl Runtime {
             .map(|workspace| workspace.label.clone())
     }
 
-    /// The bot whose room thread `thread` is in (PRD Hide Bot 2 D-06).
-    pub(in crate::runtime) fn desk_thread_bot(&self, thread: u64) -> String {
-        let bot = self
-            .desk
-            .threads
-            .line(thread)
-            .and_then(|line| line.bot.as_deref());
-        self.desk.bots.owner(bot).to_owned()
+    /// The bot whose room thread `thread` is in (PRD Hide Bot 2 D-06), none
+    /// for a thread no line holds any more or one whose bot is being
+    /// deleted, so what it started is in no room's 개요 (B21, B50, B51).
+    pub(in crate::runtime) fn desk_thread_bot(&self, thread: u64) -> Option<String> {
+        let line = self.desk.threads.line(thread)?;
+        let bot = line.bot.as_deref();
+        (!self.desk.bots.leaving(bot)).then(|| self.desk.bots.owner(bot).to_owned())
     }
 
     /// The thread whose line holds the session `intent` (D-28).
@@ -1073,7 +1072,7 @@ impl Runtime {
         DeskJobSnapshot {
             id: intent.to_owned(),
             thread,
-            bot: thread.map(|thread| self.desk_thread_bot(thread)),
+            bot: thread.and_then(|thread| self.desk_thread_bot(thread)),
             agent_id: None,
             pane_id: None,
             title: name.to_owned(),

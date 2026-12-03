@@ -1,7 +1,7 @@
 import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PanelRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { glanceGroup, glanceSessions, type DeskJob } from "../../desk";
-import { rowBot } from "../../deskBots";
+import { startedBy } from "../../deskBots";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskGlance, DeskGlanceFile, DeskMission } from "../../snapshot";
@@ -29,17 +29,16 @@ export type BotGlance = { missions: DeskJob[]; sessions: DeskJob[]; files: DeskG
  * sessions opened, newest first after the ones not looked at (the core's order).
  */
 export function botGlance(glance: DeskGlance, cards: readonly DeskJob[], bot: string): BotGlance {
-  const own = (card: DeskJob) => rowBot(card) === bot;
+  const own = (card: DeskJob) => startedBy(card) === bot;
   const missions: DeskJob[] = [];
   for (const card of cards) {
     if (card.mission && own(card) && !missions.some((one) => one.mission?.id === card.mission?.id)) missions.push(card);
   }
   const sessions = glanceSessions(glance.sessions, cards).filter((card) => own(card) && !card.mission);
-  const files = glance.files.filter((file) => rowBot(file) === bot);
-  // Past the core's list a file's bot is not known; only Hide's room counts them, as before many bots.
+  const files = glance.files.filter((file) => startedBy(file) === bot);
   // A file names the session that opened it, a mission's Conductor among them.
   const names = new Map(cards.flatMap((card) => (card.pane_id ? [[card.pane_id, card.title] as const] : [])));
-  return { missions, sessions, files, filesMore: rowBot({ bot }) === "hide" ? glance.files_more : 0, names };
+  return { missions, sessions, files, filesMore: glance.files_more[bot] ?? 0, names };
 }
 
 /**

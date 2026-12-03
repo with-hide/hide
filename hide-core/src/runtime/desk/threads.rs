@@ -773,7 +773,7 @@ impl Runtime {
             };
             let mut card = self.desk_row_card(row, index);
             card.thread = index.threads.get(intent).copied();
-            card.bot = card.thread.map(|thread| self.desk_thread_bot(thread));
+            card.bot = card.thread.and_then(|thread| self.desk_thread_bot(thread));
             cards.insert(
                 intent.to_owned(),
                 ThreadCard {

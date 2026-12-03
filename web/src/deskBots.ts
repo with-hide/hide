@@ -27,6 +27,15 @@ export function rowBot(row: { bot?: string | null }): string {
   return row.bot ?? DEFAULT_BOT;
 }
 
+/**
+ * The bot whose work a card or a View in 개요 is (B21, B50, B51): `null` is no bot's (the operator's own session, a
+ * mission's worker, a thread gone with its deleted bot), so no room lists it; one from a core before many bots, which
+ * names none, is the default bot's.
+ */
+export function startedBy(item: { bot?: string | null }): string | null {
+  return item.bot === undefined ? DEFAULT_BOT : item.bot;
+}
+
 /** One bot's dots and counts (B2, B7). */
 export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | undefined, bot: string): DeskBotThreads | null {
   return section?.bots?.find((one) => one.bot === bot) ?? null;

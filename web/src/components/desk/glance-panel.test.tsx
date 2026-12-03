@@ -60,7 +60,7 @@ it("gathers the room's bot's missions, sessions and files from the top, a Conduc
     card("c2", "끝난 Conductor", "done", { bot: "b2", thread: 4, mission: mission("mission-120", "done") }),
   ];
   const files = [file("a", "p1", false, { bot: "b2", opened_at_unix_ms: Date.now() - 3 * 60_000 }), file("b", null, true, { bot: "b2", thread: 9 }), file("c", "p2", true, { bot: "b2" }), file("d", "p2", true, { bot: "b2" }), file("e", "p4", true, { bot: "hide" })];
-  const glance: DeskGlance = { sessions: ["p1", "p2", "p3", "p4", "c1"], files, files_more: 0 };
+  const glance: DeskGlance = { sessions: ["p1", "p2", "p3", "p4", "c1"], files, files_more: {} };
   const opened: string[] = [];
   await render(<GlancePanel glance={botGlance(glance, cards, "b2")} threadLabel={label} onMission={(conductor, id) => opened.push(`${conductor.pane_id} ${id}`)} onSession={(job) => opened.push(job.pane_id!)} onFile={noop} onFold={noop} />);
   expect(parts()).toEqual([["missions", "Missions 2"], ["sessions", "Sessions 3"], ["files", "Files 4"]]);
@@ -83,26 +83,33 @@ it("gathers the room's bot's missions, sessions and files from the top, a Conduc
 });
 
 it("leaves out a part with nothing and says in one line when the bot has gathered nothing", async () => {
-  await render(<GlancePanel glance={botGlance({ sessions: ["p1"], files: [], files_more: 0 }, [card("p1", "세션", "working", { bot: "b2" })], "b2")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
+  await render(<GlancePanel glance={botGlance({ sessions: ["p1"], files: [], files_more: {} }, [card("p1", "세션", "working", { bot: "b2" })], "b2")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
   expect(parts()).toEqual([["sessions", "Sessions 1"]]);
   document.body.innerHTML = "";
-  await render(<GlancePanel glance={botGlance({ sessions: [], files: [], files_more: 0 }, [], "b2")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
+  await render(<GlancePanel glance={botGlance({ sessions: [], files: [], files_more: {} }, [], "b2")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
   expect(parts()).toEqual([]);
   expect(document.querySelector("[data-desk-glance-empty]")?.textContent).toContain("gather here");
 });
 
 it("says a session on a device that is not connected is so, dimmed, as its card does", async () => {
   const away = { ...card("p1", "기기 세션", "working"), disconnected: true };
-  await render(<GlancePanel glance={botGlance({ sessions: ["p1"], files: [], files_more: 0 }, [away], "hide")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
+  await render(<GlancePanel glance={botGlance({ sessions: ["p1"], files: [], files_more: {} }, [away], "hide")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
   const row = document.querySelector<HTMLElement>("[data-desk-glance-session]")!;
   expect(row.dataset.deskGlanceDisconnected).toBe("true");
   expect(row.textContent).toContain("Not connected");
 });
 
-it("shows the newest files alone until `› n개 더`, which counts the ones past the core's list in Hide's room", () => {
+it("shows the newest files alone until `› n개 더`, which counts each bot's own past the core's list", () => {
   const files = Array.from({ length: GLANCE_FILE_ROWS + 1 }, (_, at) => file(`f${at}`, null, true));
-  expect(botGlance({ sessions: [], files, files_more: 4 }, [], "hide").filesMore).toBe(4);
-  expect(botGlance({ sessions: [], files, files_more: 4 }, [], "b2").files).toEqual([]);
+  expect(botGlance({ sessions: [], files, files_more: { hide: 4, b2: 1 } }, [], "hide").filesMore).toBe(4);
+  expect(botGlance({ sessions: [], files, files_more: { hide: 4, b2: 1 } }, [], "b2")).toMatchObject({ files: [], filesMore: 1 });
+  expect(botGlance({ sessions: [], files, files_more: { hide: 4 } }, [], "b3").filesMore).toBe(0);
+});
+
+it("lists no bot's work in any room, Hide's included: the operator's own session, a worker, a deleted bot's thread", () => {
+  const cards = [card("p1", "내 세션", "working", { bot: null }), card("w1", "일꾼", "working", { bot: null, thread: 9 }), card("c1", "Conductor", "working", { bot: null, thread: 4, mission: mission("mission-130", "running") })];
+  const files = [file("a", "p1", false, { bot: null }), file("b", null, false, { bot: null, thread: 4 })];
+  for (const bot of ["hide", "b2"]) expect(botGlance({ sessions: ["p1", "w1", "c1"], files, files_more: {} }, cards, bot)).toMatchObject({ missions: [], sessions: [], files: [] });
 });
 
 it("goes back from the session to 개요 with `‹ 개요`", async () => {
