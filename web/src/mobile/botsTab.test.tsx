@@ -165,6 +165,9 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
     await answer({ ok: true, value: page() });
     expect(q("[data-phone-bot-card=waiting]")!.getAttribute("data-phone-bot-card-id")).toBe("40");
+    // Headed with the asking bot's name, as the desktop's card is (#3480).
+    expect(q("[data-phone-bot-card-title]")!.textContent).toBe("Bot deploy asks you");
+    expect(q("[data-phone-bot-card=waiting]")!.getAttribute("aria-label")).toBe("Bot deploy asks you");
     expect(scrolled.at(-1)).toBe(q("[data-phone-bot-card=waiting]"));
     await click('[data-phone-bot-choice="1"]');
     await click("[data-phone-bot-answer]");
