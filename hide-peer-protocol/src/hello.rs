@@ -32,7 +32,7 @@ pub const NEWEST_LINK: u32 = 1;
 
 /// What this build can do beyond its device connection number. A sender
 /// uses an act only when the peer listed its capability.
-pub const CAPABILITIES: &[&str] = &[SSH_PATH];
+pub const CAPABILITIES: &[&str] = &[SSH_PATH, SETTINGS_COPY];
 
 /// A connection may run over SSH: this build names each
 /// connection it dials and the one a move replaces ([`Hello::dial`],
@@ -41,6 +41,13 @@ pub const CAPABILITIES: &[&str] = &[SSH_PATH];
 /// ([`HelloFrame::Beat`]). An SSH connection exists only between two builds
 /// that both name it.
 pub const SSH_PATH: &str = "ssh_path";
+
+/// A machine's settings may be copied onto a machine it opens (mission-121):
+/// this build hands its settings to a machine it holds an active grant to
+/// open when that machine asks ([`crate::core::Ask::Settings`]), and asks a
+/// machine that opens it for theirs. A machine never asks one that does not
+/// name it, so the copy is offered only between two builds that both do.
+pub const SETTINGS_COPY: &str = "settings_copy";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkRange {

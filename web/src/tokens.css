@@ -243,6 +243,8 @@
   --size-rail: 48px;
   --size-rail-badge: 13px;
   --size-rail-badge-text: 9px;
+  --size-rail-link: 14px;
+  --size-rail-link-glyph: 10px;
   --size-rail-mark: 8px;
   --size-pane-header: 28px;
   --size-sidebar-min: 220px;
@@ -432,6 +434,9 @@
   --size-icon-sm: 12px;
   --size-icon-lg: 20px;
   --size-onboarding-dialog-w: 640px;
+  --size-whats-new-dialog-w: 1180px;
+  --size-whats-new-stage-w: 760px;
+  --size-whats-new-chrome-h: 176px;
   --size-onboarding-tile: 112px;
   --size-agent-logo: 40px;
   --size-overview-panel-breakpoint: 1280px;
@@ -462,7 +467,9 @@
   --motion-update-pulse: 1.2;
   --motion-owl-look: 2.4;
   --size-working-owl: 24px;
-  --motion-working-turn: 1.6;
+  --motion-working-glow: 3;
+  --scale-working-glow: 1.7;
+  --blur-working-glow: 1.4px;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;

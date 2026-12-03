@@ -93,7 +93,7 @@ use crate::error::HostError;
 /// 28: a node may dial its core (PRD core-host-node-remote-core D-04): the
 /// core reaches such a node's Herdr and its desktop's browser gateway
 /// through streams inside the link (`link_open`, `link_write`, `link_close`
-/// and [`crate::panes::NodeEvent::LinkData`]), asks that gateway for a
+/// and the `link_data` event, until 111), asks that gateway for a
 /// capability (`browser_gateway`), takes a label generator's lock on the
 /// node that owns the Herdr server, and terminal lines name the screen a
 /// view or a key came from. A node on 27 would refuse the first as unknown,
@@ -166,9 +166,9 @@ use crate::error::HostError;
 /// is refused at Hello and upgraded.
 /// 43: `opencode_fork` forks an OpenCode session for a pane to open: by
 /// OpenCode 1.x's own `--fork`, or through OpenCode 2.x's server, whose
-/// interactive command has no `--fork` (docs/ARCHITECTURE.md, OpenCode). A
-/// helper on 42 would refuse the call, so no OpenCode session on that device
-/// could be forked; it is refused at Hello and upgraded.
+/// interactive command has no `--fork`. A helper on 42 would refuse the
+/// call, so no OpenCode session on that device could be forked; it is
+/// refused at Hello and upgraded. The call is gone in 112.
 /// 44: a Hide AI request carries the effort it asks of each provider
 /// (`provider_efforts`), and the device's Codex backend honours a
 /// `PlainJson` request by naming the schema in its instructions instead of
@@ -433,7 +433,8 @@ use crate::error::HostError;
 /// 100: the kit carries the store of skills and MCP items (PRD
 /// skill-mcp-manager): a kit report carries the store's, the `store` pass
 /// and the `follow_store` check answer the store's report alone, and
-/// `store_export` reads a store for a copy to a device; a helper on 99 knows
+/// `store_export` reads a store for a copy (to a device then, as the settings
+/// copy's Skills & MCP item since mission-121); a helper on 99 knows
 /// none of these calls, so it is refused at Hello and upgraded with its
 /// core.
 /// 101: the core's own node runs `glab` (`Glab`, `crate::glab::allowed`) to
@@ -489,7 +490,20 @@ use crate::error::HostError;
 /// (`panes::HookStatusReport::background`), so the turn rests as waiting on
 /// them at once; a core on 109 refuses a report with a field it does not
 /// know, so a helper upgrades with its core.
-pub const PROTOCOL_VERSION: u32 = 110;
+/// 111: from the byte after a node's answer to its first `Hello`, a link's
+/// carrier is the streams of `hide_peer::mux` rather than lines: the lines
+/// are its first stream, and each page or browser relay connection is a
+/// stream of its own whose first byte names its end ([`LinkEnd::byte`]), so
+/// a sender waits for its reader instead of the stream being ended. The
+/// `link_open`, `link_write` and `link_close` calls and the `link_data` and
+/// `link_closed` events are gone with the queue they fed. A node on 110
+/// keeps writing lines after its answer, so it is refused at Hello and
+/// upgraded with its core, and an older core refuses 111.
+/// 112: OpenCode is no longer an agent, `opencode_fork` is gone and no
+/// session, reader or report names `opencode`; a node on 111 could still
+/// report an OpenCode session the core no longer reads, so it is refused at
+/// Hello and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 112;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -557,28 +571,6 @@ pub struct AntigravityForkMark {
     pub steps: i64,
 }
 
-/// How an OpenCode session is forked ([`Call::OpenCodeFork`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "route", rename_all = "snake_case")]
-pub enum OpenCodeFork {
-    /// OpenCode 1.x: the pane forks it itself, `opencode -s <source> --fork`.
-    Flag,
-    /// OpenCode 2.x: its server made the session `id`, which the pane opens
-    /// with `opencode -s <id>`.
-    Forked { id: String },
-}
-
-/// How long a core waits for a node's OpenCode fork ([`Call::OpenCodeFork`]).
-pub const OPENCODE_FORK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// How long a node gives OpenCode 2.x's server to make the fork, the
-/// `opencode` CLI's own start included. It is short of
-/// [`OPENCODE_FORK_TIMEOUT`], so a fork that runs out is the node's answer
-/// while its core still waits, rather than a call the core gave up on.
-pub const OPENCODE_FORK_TIME: std::time::Duration = std::time::Duration::from_secs(20);
-
-const _: () = assert!(OPENCODE_FORK_TIME.as_secs() + 10 <= OPENCODE_FORK_TIMEOUT.as_secs());
-
 /// What confirms readiness of the owning node's shell recipe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -600,8 +592,9 @@ pub struct ShellLaunch {
     pub env: std::collections::BTreeMap<String, String>,
 }
 
-/// What a link stream the core opens on a node reaches on the node's
-/// machine ([`Call::LinkOpen`]).
+/// What a stream the core opens on a node's link reaches on the node's
+/// machine. The core names it in the stream's first byte ([`Self::byte`]);
+/// only the core opens streams, and the node serves the ends it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkEnd {
@@ -627,10 +620,22 @@ impl LinkEnd {
         }
     }
 
-    /// Whether `other` counts against the same cap: every page stream does,
-    /// whichever port it reaches.
-    pub fn shares_cap(self, other: Self) -> bool {
-        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    /// The first byte of a stream to this end.
+    pub const fn byte(self) -> u8 {
+        match self {
+            Self::BrowserRelay => 1,
+            Self::PageProxy => 2,
+        }
+    }
+
+    /// The end a stream's first byte names; none for a byte no end has,
+    /// whose stream the node ends unread.
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            1 => Some(Self::BrowserRelay),
+            2 => Some(Self::PageProxy),
+            _ => None,
+        }
     }
 }
 
@@ -1238,20 +1243,6 @@ pub enum Call {
         cwd: String,
         mark: AntigravityForkMark,
     },
-    /// Forks the OpenCode root session `source` in `cwd` for a pane to open,
-    /// an [`OpenCodeFork`]: decided by the schema of the database holding it
-    /// (`hide_session::opencode::fork_route`), and for OpenCode 2.x made by its
-    /// server before the answer, within the node's own bound.
-    /// `profile` is the profile the fork's agent starts with, as its
-    /// machine answered it ([`Call::ProfileLaunch`]): OpenCode runs with its
-    /// variables and program, as the agent will (PRD agent-profiles D-26).
-    #[serde(rename = "opencode_fork")]
-    OpenCodeFork {
-        source: String,
-        cwd: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        profile: Option<crate::profiles::ProfileStart>,
-    },
     /// Records (`trusted`) or takes out an agent's trust of a worktree Hide
     /// made, in the agent's settings of the account the start runs in
     /// (`hide_agent_hooks::folder_trust`): the account of `profile` when the
@@ -1472,25 +1463,6 @@ pub enum Call {
     StreamClose {
         stream: u64,
     },
-    /// Opens `stream` to `end` on this node's machine for the core: the
-    /// only way a core reaches what listens only there on a node that
-    /// dialed it (PRD core-host-node-remote-core D-18, D-19, B15). What the
-    /// node reads arrives as [`crate::panes::NodeEvent::LinkData`]. A node
-    /// with nothing at that end, a device its core dialed included,
-    /// refuses it.
-    LinkOpen {
-        stream: u64,
-        end: LinkEnd,
-    },
-    /// Base64 bytes for `stream`'s end; answered once they are written.
-    LinkWrite {
-        stream: u64,
-        data: String,
-    },
-    /// Ends `stream` from the core's side.
-    LinkClose {
-        stream: u64,
-    },
     /// Asks the browser gateway of the desktop window on this node's
     /// machine for a capability in `scope` (the Workspace, area and display
     /// the core decided for its caller). Answered with the gateway's
@@ -1559,13 +1531,10 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, a pane's proof answer or stream, or a link stream. Each is
-    /// short on the node, so both ends run them in a lane of their own, and
-    /// four slow machine calls (a port scan, a disk walk) never hold a pane's
-    /// reply or a stream write behind them. One may still wait: a link write
-    /// to an end that stops reading holds its worker until the write
-    /// deadline (`hide_host::link_bridge`, 5 s) and then ends that stream,
-    /// so four such streams can hold the lane for one such window.
+    /// greeting, or a pane's proof answer or stream. Each is short on the
+    /// node, so both ends run them in a lane of their own, and four slow
+    /// machine calls (a port scan, a disk walk) never hold a pane's reply or
+    /// a stream write behind them.
     pub fn is_control(&self) -> bool {
         matches!(
             self,
@@ -1573,9 +1542,6 @@ impl Call {
                 | Self::PaneProofAnswer { .. }
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
-                | Self::LinkOpen { .. }
-                | Self::LinkWrite { .. }
-                | Self::LinkClose { .. }
         )
     }
 
@@ -1665,7 +1631,6 @@ impl Call {
             | Self::PromptFileRemove { .. }
             | Self::AntigravityForkMark { .. }
             | Self::AntigravityFork { .. }
-            | Self::OpenCodeFork { .. }
             | Self::AgentTrust { .. }
             | Self::ShellIntegration
             | Self::ProcessStarts { .. }
@@ -1697,9 +1662,6 @@ impl Call {
             | Self::PaneWatch
             | Self::StreamWrite { .. }
             | Self::StreamClose { .. }
-            | Self::LinkOpen { .. }
-            | Self::LinkWrite { .. }
-            | Self::LinkClose { .. }
             | Self::BrowserGateway { .. }
             | Self::Feedback { .. }
             | Self::StageAttachment { .. }
@@ -1767,11 +1729,12 @@ pub enum KitAction {
     /// (`hide_kit::follow_store`): a pass when a followed folder changed,
     /// answered with its report, else `null`.
     FollowStore,
-    /// This machine's store as a copy to a device carries it
-    /// (`hide_kit::export_store`, PRD skill-mcp-manager B28), answered with a
-    /// `hide_kit::store::StoreExport` that holds each skill's files and each
-    /// MCP server's key values: the core keeps it in memory and hands each
-    /// item to the device as a `receive` change, and logs none of it.
+    /// This machine's store as the settings copy carries it to another
+    /// machine (`hide_kit::export_store`, mission-121), answered with a
+    /// `hide_kit::store::StoreExport`: each folder skill's files, each git
+    /// skill by its source and each MCP server without its key values. The
+    /// core hands it to the machine that asked on a `store` stream and logs
+    /// none of it.
     StoreExport,
     Status,
     /// The device is being removed from Hide: Hide's parts come off, then

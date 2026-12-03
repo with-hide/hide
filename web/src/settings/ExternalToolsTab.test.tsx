@@ -253,3 +253,20 @@ it("waits for the core's section before drawing either list", async () => {
   expect(q("[data-access-count]")).toBeNull();
   await unmount();
 });
+
+// PRD hide-bot-threads B49, review round 1 (second reviewer): Hide Bot is the
+// built-in bot, listed above the connected ones and never counted in n / 16;
+// its line says on or off and how many threads run, and a press opens Labs.
+it("lists Hide Bot as the built-in bot above n / 16, on or off with its running threads, and opens Labs on a press (B49)", async () => {
+  const desk = (enabled: boolean) => ({ settings: { enabled } });
+  const { q, press, unmount } = await mount(section({ connections: [tool({ id: "a" })] }), "en", { desk: desk(true), deskThreads: { counts: { asking: 0, active: 2 } } });
+  expect(q("[data-access-hide-bot]")?.getAttribute("data-access-hide-bot")).toBe("on");
+  expect(q("[data-access-hide-bot-line]")?.textContent).toContain("2");
+  expect(q("[data-access-count]")?.textContent).toBe("1 / 16");
+  await press("[data-access-hide-bot-open]");
+  expect(useUiStore.getState().settingsTab).toBe("labs");
+  await act(async () => useShellStore.setState({ desk: desk(false) } as never));
+  expect(q("[data-access-hide-bot]")?.getAttribute("data-access-hide-bot")).toBe("off");
+  expect(q("[data-access-hide-bot-line]")?.textContent).not.toContain("2");
+  await unmount();
+});

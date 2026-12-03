@@ -106,7 +106,8 @@ impl UninstrumentedReason {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PaneObservation {
     /// The hook dialect of the agent the engine detected in this pane, when Hide
-    /// instruments it (Claude Code's and Codex's hooks, OpenCode's plugin).
+    /// instruments it (Claude Code's and Codex's hooks, Pi's and omp's
+    /// extension).
     /// `None` is an agent Hide cannot instrument.
     pub dialect: Option<hide_agent_adapter::HookDialect>,
     /// The version carried by the pane's `hide_hooks` token, when the hook

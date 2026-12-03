@@ -15,13 +15,16 @@
 // notification group whose switch is on. A once automation whose run ended
 // is a Needs You line no agent row carries (mission-104 S-4), so this window
 // notifies it itself, once, when the line appears; a click opens that run.
+// A Hide Bot thread that asks is one too (PRD hide-bot-threads D-29, B54):
+// notified once per ask, taken back when its line goes, and a click opens the
+// thread's replies tab.
 
 import { useEffect, useRef } from "react";
 import type { Actions } from "./actions";
 import { statusText } from "./agentStatus";
 import { lookText } from "./automationWords";
 import { requireInterfaceLanguage } from "./i18n/locale";
-import { everyDeviceLooks, type AutomationLook } from "./ownAsks";
+import { deskAskLine, everyDeviceDeskAsks, everyDeviceLooks, type AutomationLook, type DeskAsk } from "./ownAsks";
 import { askSubjectLead, askSubjectNotice } from "./askSubject";
 import { AGENT_NOTICE_PREFIX } from "./firstRun";
 import type { AgentNotice } from "./generated/hided-ws";
@@ -38,7 +41,12 @@ function lookTag(look: AutomationLook): string {
   return `${AGENT_NOTICE_PREFIX}${LOOK_TAG_PREFIX}${look.automation.id}|${look.automation.look_run ?? ""}`;
 }
 
-/** Every device's once automations whose run waits to be opened, which a notification announces and a click opens. */
+/** How this window tags a Hide Bot ask: `desk-ask:<thread>|<ask id>`; the core's id (`desk:<thread>:<item>`) is new for each card or question, so each is told once. */
+const DESK_TAG_PREFIX = "desk-ask:";
+
+function deskTag(ask: DeskAsk): string {
+  return `${AGENT_NOTICE_PREFIX}${DESK_TAG_PREFIX}${ask.thread}|${ask.id}`;
+}
 
 /** How hided tags a notice another machine handed over: `peer:<connection id>|<that machine's tag>`. */
 const PEER_TAG_PREFIX = "peer:";
@@ -97,7 +105,7 @@ export function notificationBadgeCount(rest: SnapshotRest | null): number {
     for (const group of scope.raised) {
       if (group.group === "needs_you") count += group.shown.length + group.more.length;
     }
-    count += (scope.mission_asks?.length ?? 0) + (scope.automation_asks?.length ?? 0) + (scope.automation_looks?.length ?? 0);
+    count += (scope.mission_asks?.length ?? 0) + (scope.automation_asks?.length ?? 0) + (scope.automation_looks?.length ?? 0) + (scope.desk_asks?.length ?? 0);
   }
   return count;
 }
@@ -158,7 +166,7 @@ export function useAgentNotifications(actions: Actions) {
       listeners.delete(listener);
     };
   }, [bridge, live, needsYouEnabled, doneEnabled, t]);
-  // A once automation's line appearing is notified once, as the Needs You switch says; the lines there when the page went live are
+  // A once automation's line or a Hide Bot ask appearing is notified once, as the Needs You switch says; the lines there when the page went live are
   // not, as hided seeds its own (B33); a line put away takes its notification back. The snapshot is read through a subscription,
   // not a selector, so a snapshot that moves no line renders nothing here.
   const shownLooks = useRef<Set<string> | null>(null);
@@ -167,9 +175,10 @@ export function useAgentNotifications(actions: Actions) {
       shownLooks.current = null;
       return undefined;
     }
-    const observe = (state: Pick<ReturnType<typeof useShellStore.getState>, "rest" | "automations">) => {
+    const observe = (state: Pick<ReturnType<typeof useShellStore.getState>, "rest" | "automations" | "deskThreads">) => {
       const looks = everyDeviceLooks(state.rest, state.automations);
-      const now = new Set(looks.map(lookTag));
+      const asks = everyDeviceDeskAsks(state.rest, state.deskThreads);
+      const now = new Set([...looks.map(lookTag), ...asks.map(deskTag)]);
       const before = shownLooks.current;
       shownLooks.current = now;
       if (before === null) return;
@@ -184,10 +193,15 @@ export function useAgentNotifications(actions: Actions) {
         const body = [t("automationScreen.look.kind"), result, look.run?.answer?.trim()].filter(Boolean).join(" · ");
         bridge.notify(tag, cut(look.automation.name, TITLE_LIMIT), cut(body, BODY_LIMIT), { unlessFocused: true });
       }
+      for (const ask of asks) {
+        const tag = deskTag(ask);
+        if (before.has(tag)) continue;
+        bridge.notify(tag, cut(ask.title, TITLE_LIMIT), cut(`${t("desk.name")} · ${deskAskLine(ask, t)}`, BODY_LIMIT), { unlessFocused: true });
+      }
     };
     observe(useShellStore.getState());
     return useShellStore.subscribe((state, previous) => {
-      if (state.rest !== previous.rest || state.automations !== previous.automations) observe(state);
+      if (state.rest !== previous.rest || state.automations !== previous.automations || state.deskThreads !== previous.deskThreads) observe(state);
     });
   }, [bridge, live, needsYouEnabled, t, i18n.language]);
   useEffect(() => {
@@ -195,6 +209,11 @@ export function useAgentNotifications(actions: Actions) {
     return bridge.onNotificationOpen((id) => {
       if (!id.startsWith(AGENT_NOTICE_PREFIX)) return;
       const tag = id.slice(AGENT_NOTICE_PREFIX.length);
+      if (tag.startsWith(DESK_TAG_PREFIX)) {
+        const thread = Number(tag.slice(DESK_TAG_PREFIX.length).split("|")[0]);
+        if (Number.isInteger(thread)) actions.showScreen(null, () => actions.openDeskThread(thread));
+        return;
+      }
       if (tag.startsWith(LOOK_TAG_PREFIX)) {
         const [automation, run] = tag.slice(LOOK_TAG_PREFIX.length).split("|");
         if (automation) actions.showScreen(null, () => actions.openAutomation(automation, run ? Number(run) : null));

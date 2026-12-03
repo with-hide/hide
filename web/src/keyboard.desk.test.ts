@@ -21,8 +21,8 @@ let sequence: number;
 let remove: (() => void) | undefined;
 const actions = createActions(() => true);
 
-function emit(type: string, key: string, modifiers: { metaKey?: boolean; altKey?: boolean; ctrlKey?: boolean } = {}) {
-  const event = { key, code: key === "Alt" ? "AltLeft" : key, metaKey: modifiers.metaKey ?? false, altKey: modifiers.altKey ?? false, ctrlKey: modifiers.ctrlKey ?? false, shiftKey: false, isComposing: false, keyCode: 0, target: null, preventDefault() {}, stopPropagation() {} } as unknown as KeyboardEvent;
+function emit(type: string, key: string, modifiers: { metaKey?: boolean; altKey?: boolean; ctrlKey?: boolean } = {}, target: unknown = null) {
+  const event = { key, code: key === "Alt" ? "AltLeft" : key, metaKey: modifiers.metaKey ?? false, altKey: modifiers.altKey ?? false, ctrlKey: modifiers.ctrlKey ?? false, shiftKey: false, isComposing: false, keyCode: 0, target, preventDefault() {}, stopPropagation() {} } as unknown as KeyboardEvent;
   for (const listener of listeners.get(type) ?? []) listener(event);
 }
 
@@ -83,6 +83,27 @@ describe("Desk with a session open beside it", () => {
     });
     emit("keydown", "Escape");
     expect(closed).toEqual(["panel"]);
+    expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom.session).toBeNull();
+  });
+
+  // PRD hide-bot-threads B11, review round 1: in a thread, Escape steps back once: from a session tab to the thread's
+  // replies, and from the replies to 한눈에.
+  it("goes from a thread's session tab to its replies, and from its replies to 한눈에", () => {
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 4, session: "w1:p2" } });
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 4, session: null });
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, session: null });
+  });
+
+  // Operator decision 2026-12-01: the session's terminal shown in place of its conversation (`터미널 ⌘J`) keeps
+  // Escape, which is the agent's there (Claude's stop); `‹ 한눈에` closes the panel.
+  it("leaves Escape to the session's terminal shown in the panel", () => {
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2", terminal: true } });
+    const terminal = Object.assign(new HTMLTextAreaElement(), { value: "", closest: (selector: string) => (selector === ".xterm" ? {} : null) });
+    emit("keydown", "Escape", {}, terminal);
     expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
     emit("keydown", "Escape");
     expect(useUiStore.getState().deskRoom.session).toBeNull();

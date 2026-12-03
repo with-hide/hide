@@ -352,7 +352,7 @@ fn a_loaded_session_s_replay_arrives_before_the_next_prompt_s_mark() {
 
     // As Desk's worker does: the mark read just before the prompt, and
     // every message read only after it, the replay still waiting.
-    let mut turn = session::TurnReader::new(opened.prelude.clone(), None, None);
+    let mut turn = session::TurnReader::new(opened.prelude.clone(), None);
     let from = arrivals.next();
     session::prompt(&connection, "s1", "델타넷째", 9).unwrap();
     turn.start(9, from);
@@ -437,18 +437,17 @@ fn a_command_desk_s_agent_runs_finds_desk_s_own_hide_before_the_account_s() {
     session::prompt(&connection, "s1", "which hide", 1).unwrap();
     let found = text(next(&received));
     assert_eq!(
-        std::fs::canonicalize(&found).unwrap(),
-        std::fs::canonicalize(&desk_hide).unwrap(),
+        hide_platform::fs::identity::canonical(&found).unwrap(),
+        hide_platform::fs::identity::canonical(&desk_hide).unwrap(),
         "{found}"
     );
     host.end().unwrap();
 }
 
 /// A provider key the account's startup files export reaches the agent, as
-/// it reaches one the operator starts in a terminal (OpenCode's
-/// `{env:BAI_API_KEY}`) and so does its own configuration, as in its
-/// terminal (D-92), while a pane's identity and Hide's own variables do not,
-/// wherever they come from.
+/// it reaches one the operator starts in a terminal, and so does its own
+/// settings folder (Grok's `GROK_HOME`), as in its terminal (D-92), while a
+/// pane's identity and Hide's own variables do not, wherever they come from.
 #[test]
 fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() {
     let root = tempfile::tempdir().unwrap();
@@ -458,13 +457,13 @@ fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() 
         ("HERDR_PANE_ID", "w1:p1"),
         ("HIDE_STATE_DIR", "/elsewhere"),
         ("hide_cap_ref", "/a-pane-s.json"),
-        ("OPENCODE_CONFIG_CONTENT", "{}"),
+        ("GROK_HOME", "/home/me/.grok"),
     ]
     .into_iter()
     .map(|(name, value)| (name.into(), value.into()))
     .collect();
     let mut launch = adapter::launch(
-        AdapterId::OPENCODE,
+        AdapterId::GROK,
         &Paths {
             package: None,
             own_cli: Some(&std::env::current_exe().unwrap()),
@@ -485,7 +484,7 @@ fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() 
     session::prompt(
         &connection,
         "s1",
-        "env DESK_PROVIDER_KEY,HERDR_PANE_ID,HIDE_STATE_DIR,HIDE_CAP_REF,OPENCODE_CONFIG_CONTENT",
+        "env DESK_PROVIDER_KEY,HERDR_PANE_ID,HIDE_STATE_DIR,HIDE_CAP_REF,GROK_HOME",
         1,
     )
     .unwrap();
@@ -499,7 +498,7 @@ fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() 
     ];
     let lines: Vec<&str> = seen.lines().collect();
     assert_eq!(lines[..4], expected, "{seen}");
-    assert_eq!(lines[4], "OPENCODE_CONFIG_CONTENT={}", "{seen}");
+    assert_eq!(lines[4], "GROK_HOME=/home/me/.grok", "{seen}");
     host.end().unwrap();
 }
 

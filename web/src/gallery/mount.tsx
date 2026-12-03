@@ -45,6 +45,7 @@ import { PlanScene } from "./PlanScene";
 import { SharedPartsScene } from "./SharedPartsScene";
 import { DeskScene } from "./DeskScene";
 import { DeskThreadScene } from "./DeskThreadScene";
+import { HideBotScene } from "./HideBotScene";
 import { PracticeScene, practiceSceneParams } from "./PracticeScene";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
@@ -159,6 +160,11 @@ export function mountGallery(root: Root) {
     if (scene === "desk-thread") {
       document.title = "hide · Desk thread scene";
       root.render(<StrictMode><DeskThreadScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "hide-bot") {
+      document.title = "hide · Hide Bot scene";
+      root.render(<StrictMode><HideBotScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "desk") {

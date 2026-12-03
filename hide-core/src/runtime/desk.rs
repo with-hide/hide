@@ -1,8 +1,11 @@
-//! The Desk room in the runtime (PRD Desk 1차 B1-B13): the operator's
-//! messages, the agent's replies, approval cards, the agent, model and
-//! effort chosen, and the settings. The core decides each state here; the
-//! worker (`desk/worker.rs`) owns the one Desk process and does every call,
-//! and the shell only shows the `desk` and `desk_live` sections and
+//! The Hide Bot room in the runtime (PRD Desk 1차 B1-B13, PRD
+//! hide-bot-threads, ADR 0066): every post is a thread (`desk/threads.rs`),
+//! each with its own conversation, waiting messages, agent, model and
+//! effort; a seat (`desk/seats.rs`) is the agent process a thread sits in,
+//! with the turn it runs and the cards it waits on. The core decides each
+//! state here; the worker (`desk/worker.rs`) owns the process and does
+//! every call, and the shell only shows the `desk`, `desk_threads` and
+//! `desk_live` sections, reads a thread by `desk_thread_call`, and
 //! dispatches the `desk_*` events.
 //!
 //! A permission request is answered here from the choice under Desk's box
@@ -11,15 +14,22 @@
 //! the agent as the one the operator pressed, but a line of `hide` commands,
 //! which Hide allows once itself. A request that offers no allow-once
 //! option is a card under either. Hide picks no other option for the
-//! operator and keeps no allowance of its own. A new conversation, a restart
-//! or the process's end closes a waiting card as a refusal.
+//! operator and keeps no allowance of its own. A restart or the process's
+//! end closes a waiting card as a refusal.
 
+mod ask;
 mod glance;
 pub(super) mod jobs;
 mod lists;
 mod named;
 mod opens;
+mod parent;
+mod record;
+mod seat;
+mod seats;
+mod thread_call;
 pub(super) mod thread_cards;
+mod threads;
 pub(super) mod views;
 mod worker;
 
@@ -30,23 +40,33 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Runtime;
+use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, Stored,
 };
 use crate::handle::ChangeNotifier;
 use crate::model::{
-    DESK_CAP_MAX, DESK_QUEUED_MAX, DeskAgentSnapshot, DeskAgentState, DeskApprovalState,
-    DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskConversationSnapshot, DeskHostSnapshot,
-    DeskHostState, DeskItem, DeskLiveSnapshot, DeskLocation, DeskMention, DeskNotice,
-    DeskPermission, DeskQueuedMessage, DeskReplyState, DeskSnapshot,
+    DESK_CAP_MAX, DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState,
+    DeskApprovalState, DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem,
+    DeskLiveSnapshot, DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskPermission,
+    DeskQueuedMessage, DeskReplyState, DeskSnapshot,
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
-use worker::{Order, Report, TurnEnd, TurnOutcome};
+#[cfg(test)]
+use seat::EndCause;
+use seat::{SeatOrder, SeatReport, TurnEnd, TurnOutcome};
+use worker::{Order, Report};
 
 /// A mention's id or name; a longer one is refused with its message.
 const MAX_MENTION_BYTES: usize = 1024;
+
+/// The ended turns kept for their record's late lines: the turns a record's
+/// mark may belong to (`record::TURNS`) in each seat, since up to
+/// [`DESK_THREADS_CAP_MAX`] seats end turns side by side; past it the
+/// oldest goes.
+const ENDED_TURNS: usize = record::TURNS * DESK_THREADS_CAP_MAX as usize;
 /// The line `거절…` sends Desk; a longer one is refused with the answer.
 const MAX_REFUSAL_BYTES: usize = 2048;
 
@@ -60,16 +80,19 @@ pub(super) struct Desk {
     agents: BTreeMap<AdapterId, (DeskAgentState, Option<String>)>,
     /// What the catalog said of each agent when the bar was last composed.
     catalog: Vec<CatalogAgent>,
-    host: Host,
-    /// The turn under way: its tag and the reply written so far.
-    turn: Option<Turn>,
+    threads: threads::Threads,
+    /// What each thread owes the sessions it started (`parent.rs`); never
+    /// stored.
+    parent: parent::Parent,
+    seats: seats::Seats,
+    /// The last turns that ended, as many as a mark of an agent's record
+    /// may belong to in every seat ([`ENDED_TURNS`]), each by its tag, its
+    /// thread, the reply it left, if any, and when each piece of its words
+    /// began: a read taken as one closed, or the next turn's read after the
+    /// agent rested, may still bring where its background work ended
+    /// (`record.rs`); never stored.
+    ended: std::collections::VecDeque<Ended>,
     next_tag: u64,
-    approvals: Vec<Approval>,
-    /// The operator's last refusal in the turn under way, told to the agent
-    /// once that turn ends: always when it carries a line (`거절…`), and a
-    /// plain one only when the agent wrote nothing after it and no message
-    /// of the operator's waits.
-    refusal: Option<Refusal>,
     /// Watch asks for Desk's sessions that have no watch yet, by intent;
     /// only sessions the ledger still holds are kept.
     watch_asks: HashMap<String, jobs::WatchAsk>,
@@ -87,14 +110,16 @@ pub(super) struct Desk {
     /// The records of the sessions the conversation names whose pane is
     /// gone, as the link record answered (`named.rs`); never stored.
     records: named::Records,
-    /// The agent refused the last start (its sign-in, a process that did
-    /// not open): the queued messages wait for the
-    /// operator's next send, `다시 시작` or a session that opens, rather
-    /// than meet the same refusal one after another.
-    held: bool,
-    /// What `모두 지우기` took from the waiting line, while `되돌리기` can
-    /// bring it back (PRD desk-queue D-17); never stored.
-    cleared: Option<DeskCleared>,
+    /// What `모두 지우기` took from each thread's waiting line, while
+    /// `되돌리기` can bring it back (PRD desk-queue D-17); beside the threads
+    /// rather than in a body, so letting a body go keeps it; never stored.
+    cleared: BTreeMap<u64, DeskCleared>,
+    /// The files of posts cancelled while they waited, held for the box
+    /// that took them back (B24); never stored.
+    kept: std::collections::VecDeque<thread_call::Kept>,
+    /// Replies to ask Hide AI about, one per thread, handed to the label
+    /// analyzer once the lock is let go (`take_desk_verdicts`).
+    verdicts: Vec<VerdictAsk>,
     /// Agents that refused Desk for their sign-in since their last session
     /// opened: their word reads signed out whatever Hide AI's read of the
     /// login says, since a login file can outlive its sign-in.
@@ -102,21 +127,18 @@ pub(super) struct Desk {
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
     unread: BTreeMap<AdapterId, crate::model::DeskCommandsUnread>,
-    /// The session that opened new on a command and has not been told
-    /// Desk's guide yet, which goes with its first ordinary message
-    /// (`hide_desk::Guide`). It joins `stored.sessions` only once that
-    /// message's turn ended done in an open session (`desk_session_told`),
-    /// so a session loaded again is always one that was told. Each open
-    /// sets it afresh, so one left by a process that ended first (its end,
-    /// a failed open, a switch, a new conversation, Desk off) is never
-    /// stored: the next message opens a new session that carries the
-    /// conversation. It lives in memory only, since a session never told
-    /// is never loaded again.
-    untold: Option<(AdapterId, String)>,
     /// The queued starts the queue handed to be run, in order; tests answer
     /// them themselves.
     #[cfg(test)]
     launched: Vec<String>,
+}
+
+/// A finished reply Hide AI is to read for a question (D-11, D-29).
+pub(super) struct VerdictAsk {
+    pub(super) thread: u64,
+    pub(super) reply: u64,
+    pub(super) operator: String,
+    pub(super) text: String,
 }
 
 /// What `모두 지우기` took from Desk's waiting line.
@@ -165,20 +187,29 @@ fn signed_in(provider: &crate::model::BackgroundAiProviderSnapshot) -> Option<bo
     }
 }
 
-#[derive(Default)]
-struct Host {
-    state: Option<DeskHostState>,
-    detail: Option<String>,
-    /// A session is open in the Desk process.
-    open: bool,
+use seats::Host;
+
+/// The last turn that ended, for a read of the agent's record that lands
+/// after it (`Desk::ended`).
+struct Ended {
+    tag: u64,
+    thread: u64,
+    reply: Option<u64>,
+    words: std::collections::VecDeque<(u64, usize)>,
 }
 
 struct Turn {
     tag: u64,
+    /// The thread it answers in.
+    thread: u64,
     agent: AdapterId,
     /// The operator's message the turn answers; none for a turn Desk
     /// started itself to tell the agent of a plain refusal.
     message: Option<u64>,
+    /// What reached the agent in place of that message's words, an answer
+    /// to its question, which goes again with it if the agent never took
+    /// it (`DeskQueuedMessage::to_agent`).
+    to_agent: Option<String>,
     /// The words so far, with the sessions and missions they name read as
     /// each token closes.
     answer: hide_desk::Answer,
@@ -189,15 +220,19 @@ struct Turn {
     lines: crate::desk::TurnLines,
     /// What its newest tool call does, until the agent writes again.
     now: Option<crate::model::DeskStepKind>,
-    /// The compaction the agent told outside its reply.
-    compaction: Option<crate::model::DeskCompaction>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
+    /// The letters of its sessions it was handed, its thread's intake once
+    /// it ends done (`parent.rs`).
+    letters: Vec<String>,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
 struct Approval {
     item: u64,
+    /// When it came, which orders the Needs You rows (D-29).
+    since_ms: u64,
+    card: DeskCardKind,
     rpc_id: Value,
     /// The agent's options, one of which goes back to it.
     options: Vec<permission::Choice>,
@@ -216,16 +251,26 @@ struct Refusal {
     /// How much of the turn's reply had been written when the operator
     /// refused: a plain refusal is sent only if nothing was written after.
     said: usize,
+    /// Its turn ended and it is to be told: `desk_dispatch` starts it next
+    /// in its seat, before any waiting message.
+    due: bool,
+}
+
+/// A thread's body read off the lock (`Core::desk_thread_read`), handed to
+/// the runtime in the hold that uses it: none when its file is gone.
+pub(crate) struct DeskBodyRead {
+    pub(crate) thread: u64,
+    pub(crate) body: Result<Option<ThreadBody>, String>,
 }
 
 /// What the shell asked (`desk_*`).
 #[derive(Debug)]
 pub(super) enum DeskEvent {
-    Send(SendPayload),
-    Stop,
+    Stop(ThreadPayload),
     Approval(ApprovalPayload),
-    NewConversation,
-    Restart,
+    /// `다시 시작` on a thread, which also frees the threads held by the
+    /// same agent's sign-in (B35).
+    Restart(ThreadPayload),
     Select(SelectPayload),
     Install(InstallPayload),
     SettingsSet(SettingsPayload),
@@ -249,17 +294,36 @@ pub(super) enum DeskEvent {
     /// written: it goes alone (PRD desk-queue B16).
     QueuedSend(QueuedPayload),
     /// `▶ 이어 보내기`: the stopped line waits again (B15).
-    QueuedResume,
+    QueuedResume(ThreadPayload),
     /// `모두 지우기` (B17).
-    QueuedClear,
+    QueuedClear(ThreadPayload),
     /// `되돌리기` after `모두 지우기` (B17).
-    QueuedRestore,
+    QueuedRestore(ThreadPayload),
     /// The `/` menu opened on an agent.
     CommandsCheck(CommandsCheckPayload),
+    /// The operator read a thread's replies through an item (D-16).
+    ThreadSeen(SeenPayload),
+}
+
+/// The thread an event acts on; absent only from the old box, which acts on
+/// the newest thread (`desk/transition.rs`).
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct ThreadPayload {
+    #[serde(default)]
+    thread: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct SeenPayload {
+    thread: u64,
+    /// The newest item of the replies the window showed.
+    through: u64,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct QueuedPayload {
+    #[serde(default)]
+    thread: Option<u64>,
     id: u64,
 }
 
@@ -302,23 +366,9 @@ pub(super) struct JobPayload {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct SendPayload {
-    text: String,
-    #[serde(default)]
-    mentions: Vec<DeskMention>,
-    /// The files the composer sent, staged by the window's hided, which is
-    /// the only maker of this field (`hided/src/server.rs`,
-    /// `handle_desk_send`).
-    #[serde(default)]
-    files: Vec<DeskAttachment>,
-    /// `다시 시도`: the operator's message it sends again, whose files go
-    /// with it when this send carries none.
-    #[serde(default)]
-    again: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct ApprovalPayload {
+    #[serde(default)]
+    thread: Option<u64>,
     id: u64,
     /// The id of the agent's option the operator pressed; none is `거절…`
     /// on a card that offers no rejecting option, sent to the agent as
@@ -332,8 +382,15 @@ pub(super) struct ApprovalPayload {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct SelectPayload {
+    /// The thread whose model or effort changes; absent, the choice for the
+    /// next post, the only one that names an agent (D-10).
+    #[serde(default)]
+    thread: Option<u64>,
+    #[serde(default)]
     agent: Option<AdapterId>,
+    #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
     effort: Option<String>,
 }
 
@@ -357,6 +414,9 @@ pub(super) struct SettingsPayload {
     default_agent: Option<Option<AdapterId>>,
     location: Option<DeskLocation>,
     cap: Option<u8>,
+    /// How many threads run at once (D-07).
+    #[serde(default)]
+    threads_cap: Option<u8>,
     /// The choice under Desk's box (D-92).
     permission: Option<DeskPermission>,
 }
@@ -368,11 +428,9 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 20] = [
-        "desk_send",
+    pub(super) const KINDS: [&'static str; 19] = [
         "desk_stop",
         "desk_approval",
-        "desk_new_conversation",
         "desk_restart",
         "desk_select",
         "desk_install",
@@ -389,18 +447,24 @@ impl DeskEvent {
         "desk_queued_clear",
         "desk_queued_restore",
         "desk_commands_check",
+        "desk_thread_seen",
     ];
 
     pub(super) fn decode(kind: &str, payload: Value) -> Option<Self> {
         fn parse<T: serde::de::DeserializeOwned>(payload: Value) -> Option<T> {
             serde_json::from_value(payload).ok()
         }
+        // The old box sends these with no payload at all.
+        fn thread(payload: Value) -> Option<ThreadPayload> {
+            if payload.is_null() {
+                return Some(ThreadPayload::default());
+            }
+            parse(payload)
+        }
         Some(match kind {
-            "desk_send" => Self::Send(parse(payload)?),
-            "desk_stop" => Self::Stop,
+            "desk_stop" => Self::Stop(thread(payload)?),
             "desk_approval" => Self::Approval(parse(payload)?),
-            "desk_new_conversation" => Self::NewConversation,
-            "desk_restart" => Self::Restart,
+            "desk_restart" => Self::Restart(thread(payload)?),
             "desk_select" => Self::Select(parse(payload)?),
             "desk_install" => Self::Install(parse(payload)?),
             "desk_settings_set" => Self::SettingsSet(parse(payload)?),
@@ -412,20 +476,29 @@ impl DeskEvent {
             "desk_view_open" => Self::ViewOpen(parse(payload)?),
             "desk_queued_remove" => Self::QueuedRemove(parse(payload)?),
             "desk_queued_send" => Self::QueuedSend(parse(payload)?),
-            "desk_queued_resume" => Self::QueuedResume,
-            "desk_queued_clear" => Self::QueuedClear,
-            "desk_queued_restore" => Self::QueuedRestore,
+            "desk_queued_resume" => Self::QueuedResume(thread(payload)?),
+            "desk_queued_clear" => Self::QueuedClear(thread(payload)?),
+            "desk_queued_restore" => Self::QueuedRestore(thread(payload)?),
             "desk_commands_check" => Self::CommandsCheck(parse(payload)?),
+            "desk_thread_seen" => Self::ThreadSeen(parse(payload)?),
             _ => return None,
         })
     }
 }
 
 impl Runtime {
-    /// Desk's store, read before the lock by the caller.
-    pub(crate) fn install_desk_store(&mut self, store: DeskStore, stored: Stored) {
+    /// Desk's store and Hide Bot's threads, read before the lock by the
+    /// caller.
+    pub(crate) fn install_desk_store(
+        &mut self,
+        store: DeskStore,
+        stored: Stored,
+        threads: crate::desk::thread_store::ThreadStore,
+        restored: crate::desk::thread_store::ThreadsRestored,
+    ) {
         self.desk.store = Some(store);
         self.desk.stored = stored;
+        self.desk.threads.install(threads, restored);
         self.compose_desk_sections();
     }
 
@@ -482,24 +555,38 @@ impl Runtime {
                 | DeskEvent::JobRead(_)
                 | DeskEvent::OutputSeen(_)
                 | DeskEvent::ViewOpen(_)
+                | DeskEvent::ThreadSeen(_)
         );
         // A width moves only the `desk` section's lane; an open on Desk's
         // desk moves the desk, saved on its own, and an output it took as
         // seen moves the cards.
-        let jobs = !matches!(event, DeskEvent::Lane(_));
+        let jobs = !matches!(event, DeskEvent::Lane(_) | DeskEvent::ThreadSeen(_));
         // An output seen moves the View's seen state, which the core keeps
         // with the View, not in Desk's store.
-        let stored = !matches!(event, DeskEvent::OutputSeen(_) | DeskEvent::ViewOpen(_));
+        // A thread's `seen` is the thread folder's, saved on its own.
+        let stored = !matches!(
+            event,
+            DeskEvent::OutputSeen(_) | DeskEvent::ViewOpen(_) | DeskEvent::ThreadSeen(_)
+        );
+        // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
-            DeskEvent::Send(payload) => {
-                // Only the Desk composer sends it.
-                self.note_operator_active(crate::product_analytics::ActiveSurface::Desktop);
-                self.desk_send(payload)
+            DeskEvent::Stop(payload) => self
+                .desk_event_thread(payload.thread)
+                .is_some_and(|thread| self.desk_stop(thread)),
+            DeskEvent::Approval(payload) => match self.desk_event_thread(payload.thread) {
+                Some(thread) => self.desk_answer(thread, payload),
+                None => refused("approval_unknown"),
+            },
+            DeskEvent::Restart(payload) => {
+                let thread = match payload.thread {
+                    Some(thread) => match self.desk_event_thread(Some(thread)) {
+                        Some(thread) => Some(thread),
+                        None => return false,
+                    },
+                    None => self.desk.threads.newest(),
+                };
+                self.desk_restart(thread)
             }
-            DeskEvent::Stop => self.desk_stop(),
-            DeskEvent::Approval(payload) => self.desk_answer(payload),
-            DeskEvent::NewConversation => self.desk_new_conversation(),
-            DeskEvent::Restart => self.desk_restart(),
             DeskEvent::Select(payload) => self.desk_select(payload),
             DeskEvent::Install(payload) => {
                 self.order(Order::Install {
@@ -519,15 +606,24 @@ impl Runtime {
             }
             DeskEvent::Lane(payload) => self.desk_lane(payload),
             DeskEvent::ViewOpen(payload) => self.desk_view_open(payload),
-            DeskEvent::QueuedRemove(payload) => self.desk_queued_remove(payload.id),
-            DeskEvent::QueuedSend(payload) => self.desk_queued_send(payload.id),
-            DeskEvent::QueuedResume => {
-                let resumed = self.desk.stored.queued_paused;
-                self.desk.stored.queued_paused = false;
-                resumed
+            DeskEvent::QueuedRemove(payload) => self
+                .desk_event_thread(payload.thread)
+                .is_some_and(|thread| self.desk_queued_remove(thread, payload.id)),
+            DeskEvent::QueuedSend(payload) => self
+                .desk_event_thread(payload.thread)
+                .is_some_and(|thread| self.desk_queued_send(thread, payload.id)),
+            DeskEvent::QueuedResume(payload) => self
+                .desk_event_thread(payload.thread)
+                .is_some_and(|thread| self.desk_queued_resume(thread)),
+            DeskEvent::QueuedClear(payload) => self
+                .desk_event_thread(payload.thread)
+                .is_some_and(|thread| self.desk_queued_clear(thread)),
+            DeskEvent::QueuedRestore(payload) => self
+                .desk_event_thread(payload.thread)
+                .is_some_and(|thread| self.desk_queued_restore(thread)),
+            DeskEvent::ThreadSeen(payload) => {
+                self.desk_thread_seen(payload.thread, payload.through)
             }
-            DeskEvent::QueuedClear => self.desk_queued_clear(),
-            DeskEvent::QueuedRestore => self.desk_queued_restore(),
             DeskEvent::CommandsCheck(payload) => {
                 // The `/` menu opened on this agent: the reader looks at
                 // what its list depends on and reads it again only when
@@ -536,7 +632,7 @@ impl Runtime {
                 false
             }
         };
-        let sent = self.desk_send_queued();
+        let sent = self.desk_dispatch();
         if changed || sent {
             if stored || sent {
                 self.save_desk();
@@ -549,6 +645,89 @@ impl Runtime {
             }
         }
         changed || sent
+    }
+
+    /// The loaded thread an event names, or the newest for the old box; an
+    /// event for a thread whose body is not in memory was loaded first by
+    /// `Core::desk_thread_event`, so one still not loaded is gone.
+    fn desk_event_thread(&self, thread: Option<u64>) -> Option<u64> {
+        let thread = thread.or_else(|| self.desk.threads.newest())?;
+        if self.desk.threads.body(thread).is_none() {
+            refused("thread_not_found");
+            return None;
+        }
+        Some(thread)
+    }
+
+    /// The thread whose body an event needs and memory does not hold, so
+    /// the caller reads it off the lock first.
+    pub(crate) fn desk_thread_to_load(
+        &self,
+        thread: Option<u64>,
+    ) -> Option<(u64, std::path::PathBuf)> {
+        let thread = thread.or_else(|| self.desk.threads.newest())?;
+        if self.desk.threads.line(thread).is_none() || self.desk.threads.body(thread).is_some() {
+            return None;
+        }
+        Some((thread, self.desk.threads.dir()?))
+    }
+
+    /// What thread `thread` has besides its line, read for it alone.
+    fn desk_thread_facts(&self, thread: u64) -> threads::Facts {
+        self.desk_all_thread_facts()
+            .remove(&thread)
+            .unwrap_or_default()
+    }
+
+    /// A body read off the lock joins its thread, in the hold that uses
+    /// it; a file that was gone is made again empty
+    /// (`ThreadBody::lost`). Whether this read brought the body into
+    /// memory, for `desk_thread_let_go`.
+    pub(crate) fn desk_thread_read_in(&mut self, read: Option<DeskBodyRead>) -> Option<u64> {
+        let DeskBodyRead { thread, body } = read?;
+        match body {
+            Ok(Some(body)) => self.desk.threads.install_body(body),
+            Ok(None) => self.desk.threads.rebuild_lost(thread),
+            Err(error) => {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.thread_unreadable",
+                    "thread": thread,
+                    "error": error,
+                }));
+                return None;
+            }
+        }
+        Some(thread)
+    }
+
+    /// A body a read brought into memory leaves again once the read is
+    /// answered, unless the thread has work now.
+    pub(crate) fn desk_thread_let_go(&mut self, loaded: Option<u64>) {
+        let Some(thread) = loaded else {
+            return;
+        };
+        let facts = self.desk_thread_facts(thread);
+        if let Some(line) = self.desk.threads.line(thread)
+            && !threads::has_work(line, &facts)
+        {
+            self.desk.threads.drop_body(thread);
+        }
+    }
+
+    /// `seen` of a thread moves forward to `through` (D-16): its unread dot
+    /// and a question's Needs You row leave.
+    fn desk_thread_seen(&mut self, thread: u64, through: u64) -> bool {
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return refused("thread_not_found");
+        };
+        if through <= line.seen {
+            return false;
+        }
+        line.seen = through;
+        self.desk.threads.line_changed(thread);
+        self.compose_desk_threads();
+        true
     }
 
     /// The widths the operator dragged Desk's panels to (B22, B23), whether
@@ -586,24 +765,31 @@ impl Runtime {
         self.desk.worker.is_some()
     }
 
-    /// Whether the Desk process runs with a session open: only then does a
-    /// `hide:desk` capability act.
-    pub(super) fn desk_running(&self) -> bool {
-        self.desk.worker.is_some() && self.desk.host.open
+    /// Whether a seat's open process holds `grant` on this daemon.
+    pub(super) fn desk_grant_live(&self, grant: u64) -> bool {
+        self.desk.worker.is_some() && self.desk.seats.granted(grant).is_some()
     }
 
-    /// The context and identity a Desk command acts with, on this machine
-    /// alone and while the Desk process runs.
-    pub(super) fn desk_authority(
+    /// The context and identity a command of `hide:desk:<grant>` acts
+    /// with: on this machine alone, and only while a seat's process holds
+    /// that grant with its session open, so the identity of a process that
+    /// ended, or whose seat closed or went to another thread, is refused
+    /// (D-06). A seat acts as the identity of the thread sitting in it
+    /// (`Actor::desk_thread`, PRD Hide Bot 2 D-33), the one parent seat of
+    /// the sessions that thread starts and the one recipient of their
+    /// letters, whatever seat or program it runs in next.
+    pub(crate) fn desk_authority(
         &self,
         device: &str,
+        grant: u64,
     ) -> Result<(crate::workspace_control::Context, crate::delivery::Actor), String> {
-        if self.node != device || !self.desk_running() {
+        if self.node != device || !self.desk_grant_live(grant) {
             return Err("desk_not_running".into());
         }
+        let thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
         Ok((
             crate::desk::desk_context(self.node.as_str()),
-            crate::delivery::Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str()),
+            crate::delivery::Actor::desk_thread(thread, self.node.as_str()),
         ))
     }
 
@@ -613,174 +799,270 @@ impl Runtime {
         }
     }
 
-    fn desk_send(&mut self, payload: SendPayload) -> bool {
-        let text = payload.text.trim();
-        let files = match payload.again {
-            Some(again) if payload.files.is_empty() => self
-                .desk
-                .stored
-                .conversation
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    DeskItem::User {
-                        id, attachments, ..
-                    } if *id == again => Some(attachments.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default(),
-            _ => payload.files,
-        };
+    /// What refuses a message to Hide Bot, a post or a reply: its size, a
+    /// file's path holding the quote a prompt wraps it in
+    /// (`desk_start_turn`), or its mentions.
+    fn desk_message_refusal(
+        text: &str,
+        files: &[DeskAttachment],
+        mentions: &[DeskMention],
+    ) -> Option<&'static str> {
         if (text.is_empty() && files.is_empty()) || text.len() > MAX_MESSAGE_BYTES {
-            return refused("message_size");
+            return Some("message_size");
         }
-        // hided names each file, so none holds the quote a prompt wraps a
-        // path in (`desk_start_turn`).
         if files.iter().any(|file| file.path.contains('"')) {
-            return refused("attachments");
+            return Some("attachments");
         }
-        if payload.mentions.len() > MAX_MENTIONS
-            || payload.mentions.iter().any(|mention| {
+        Self::desk_mentions_refusal(mentions)
+    }
+
+    /// Why a message's chips are refused: too many, or one past its size.
+    pub(super) fn desk_mentions_refusal(mentions: &[DeskMention]) -> Option<&'static str> {
+        if mentions.len() > MAX_MENTIONS
+            || mentions.iter().any(|mention| {
                 mention.id.is_empty()
                     || mention.id.len() > MAX_MENTION_BYTES
                     || mention.name.len() > MAX_MENTION_BYTES
             })
         {
-            return refused("mentions");
+            return Some("mentions");
         }
-        let Some(agent) = self.desk.stored.selection.agent else {
-            return refused("no_agent");
-        };
+        None
+    }
+
+    /// A post (D-02): a new thread whose first message waits for its seat,
+    /// on the agent, model and effort the box chose; refused with nothing
+    /// made, so the box keeps its words and files.
+    fn desk_thread_post(
+        &mut self,
+        text: &str,
+        mentions: Vec<DeskMention>,
+        files: Vec<DeskAttachment>,
+    ) -> Result<u64, &'static str> {
+        if self.desk.threads.unreadable() {
+            return Err("desk_threads_unreadable");
+        }
+        if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
+            return Err(code);
+        }
+        let selection = self.desk.stored.selection.clone();
+        let agent = selection.agent.ok_or("no_agent")?;
         if self.desk_agent_state(agent) != DeskAgentState::Ready {
-            return refused("agent_not_ready");
+            return Err("agent_not_ready");
         }
-        // A command Desk keeps from this agent never goes: the message
-        // stays in the conversation with the notice that says so.
+        // A command Hide Bot keeps from this agent never goes (B32).
         if hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut
         {
-            let id = self.desk.stored.conversation.next_id();
-            self.desk.stored.conversation.push(DeskItem::User {
-                id,
-                text: text.to_owned(),
-                at_ms: crate::links::now_ms(),
-                mentions: payload.mentions,
-                attachments: files,
-            });
-            self.push_notice(DeskNotice::CommandLeftOut, Some(agent), None);
-            return true;
+            return Err("desk_command_left_out");
         }
-        // While a reply is being written, or earlier messages still wait,
-        // the message waits its turn with its files (letter-47148). A line
-        // stopped with ■ holds nothing back while no reply is being written:
-        // the message goes, and the stopped ones stay (PRD desk-queue D-09).
-        if self.desk.turn.is_some()
-            || (!self.desk.stored.queued.is_empty() && !self.desk.stored.queued_paused)
-        {
-            if self.desk.stored.queued.len() >= DESK_QUEUED_MAX {
-                return refused("desk_queued_full");
-            }
-            let id = self.desk.stored.conversation.next_id();
-            self.desk.stored.queued.push(DeskQueuedMessage {
-                id,
-                text: text.to_owned(),
-                at_ms: crate::links::now_ms(),
-                mentions: payload.mentions,
-                attachments: files,
-            });
-            self.desk.held = false;
-            return true;
-        }
-        self.desk.held = false;
-        self.desk_start_turn(
-            agent,
-            Some(text.to_owned()),
-            text.to_owned(),
-            payload.mentions,
-            files,
-        );
-        true
-    }
-
-    /// Sends the first queued message once nothing stands before it: no
-    /// turn under way or refusal to send, Desk on, its agent ready, and the
-    /// process neither stopped (`다시 시작` answers that) nor refused by the
-    /// agent (the operator's next send answers that). It is the one place
-    /// that decides it, read after every event and every report, so no
-    /// change of state is missed (`desk_event`, `desk_report`).
-    fn desk_send_queued(&mut self) -> bool {
-        if self.desk.stored.queued.is_empty()
-            || self.desk.stored.queued_paused
-            || !self.desk.stored.settings.enabled
-            || self.desk.turn.is_some()
-            || self.desk.refusal.is_some()
-            || self.desk.held
-            || self.desk.host.state == Some(DeskHostState::Stopped)
-        {
-            return false;
-        }
-        let Some(agent) = self
+        let waiting = self
             .desk
-            .stored
-            .selection
-            .agent
-            .filter(|agent| self.desk_agent_state(*agent) == DeskAgentState::Ready)
-        else {
-            return false;
+            .threads
+            .lines()
+            .filter(|line| line.line_since_ms.is_some() && line.last_reply.is_none())
+            .count();
+        if waiting >= threads::POSTS_WAITING_MAX {
+            return Err("desk_posts_full");
+        }
+        let at_ms = crate::links::now_ms();
+        let mut body = ThreadBody {
+            number: 0,
+            head: ThreadHead {
+                item: 0,
+                text: text.to_owned(),
+                mentions: mentions.clone(),
+                attachments: files.clone(),
+                at_ms,
+            },
+            conversation: Conversation::default(),
+            queued: Vec::new(),
+            settled_ask: 0,
         };
-        let message = self.desk.stored.queued.remove(0);
-        self.desk_start_turn(
-            agent,
-            Some(message.text.clone()),
-            message.text,
-            message.mentions,
-            message.attachments,
-        );
-        true
+        let id = body.conversation.next_id();
+        body.head.item = id;
+        let named = crate::desk::named_text(text, &mentions);
+        let line = ThreadLine {
+            model: selection.model,
+            effort: selection.effort,
+            ..ThreadLine::new(at_ms, Some(agent), &named, &files)
+        };
+        body.queued.push(DeskQueuedMessage {
+            id,
+            text: text.to_owned(),
+            at_ms,
+            mentions,
+            attachments: files,
+            once: false,
+            to_agent: None,
+        });
+        let thread = self.desk.threads.create(line, body);
+        self.desk_threads_sweep();
+        Ok(thread)
     }
 
-    fn desk_turn_tag(&self) -> Option<u64> {
-        self.desk.turn.as_ref().map(|turn| turn.tag)
+    /// A reply in thread `thread`: it goes now when nothing stands before
+    /// it, else it waits its turn with its files (letter-47148). A line
+    /// stopped with ■ holds nothing back while no reply is being written:
+    /// the message goes, and the stopped ones stay (PRD desk-queue D-09).
+    /// A reply to a thread held by its process or sign-in frees it.
+    fn desk_thread_reply(
+        &mut self,
+        thread: u64,
+        text: &str,
+        mentions: Vec<DeskMention>,
+        files: Vec<DeskAttachment>,
+        again: Option<u64>,
+        ask: Option<u64>,
+    ) -> Result<(), &'static str> {
+        let selected = self.desk.stored.selection.agent;
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return Err("thread_not_found");
+        };
+        if let Some(card) = ask
+            && line.ask.as_ref().map(|waiting| waiting.item) != Some(card)
+        {
+            return Err("desk_ask_not_waiting");
+        }
+        let files = match again {
+            Some(again) if files.is_empty() => body.conversation.attachments_of(again),
+            _ => files,
+        };
+        if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
+            return Err(code);
+        }
+        // Thread 1 moved from a `desk.json` that named no agent takes the
+        // box's on its first reply once the reply is admitted, and keeps it.
+        let agent = line.agent.or(selected).ok_or("no_agent")?;
+        if self.desk_agent_state(agent) != DeskAgentState::Ready {
+            return Err("agent_not_ready");
+        }
+        let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
+        // A reply pressed on the question card is its answer whatever its
+        // words; one from the box answers the waiting question only when it
+        // is words, so an agent's command still runs as one (B18).
+        let answers = ask.is_some() || kind == hide_desk::commands::Kind::Message;
+        let left_out = !answers && kind == hide_desk::commands::Kind::LeftOut;
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return Err("thread_not_found");
+        };
+        // A reply to a stopped line goes ahead of it, alone, and the rest
+        // stay stopped (PRD desk-queue B16).
+        let once = line.paused;
+        if !left_out && !body.reply_room(line) {
+            return Err("desk_queued_full");
+        }
+        line.agent = Some(agent);
+        // A reply answers a stop only the operator answers; the whole line
+        // then goes in its order.
+        if line.held() {
+            line.stopped = None;
+        }
+        // A command Hide Bot keeps from this agent never goes: the message
+        // stays in the conversation with the notice that says so.
+        if left_out {
+            let id = body.conversation.next_id();
+            body.conversation.push(DeskItem::User {
+                id,
+                text: text.to_owned(),
+                at_ms: crate::links::now_ms(),
+                mentions,
+                attachments: files,
+            });
+            self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
+            return Ok(());
+        }
+        // It waits in its thread's line; `desk_dispatch`, the one place a
+        // turn starts, sends it as soon as nothing stands before it.
+        let id = body.conversation.next_id();
+        let to_agent = if answers {
+            self.desk_answer_ask(thread, text, id)
+        } else {
+            None
+        };
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return Err("thread_not_found");
+        };
+        body.queued.push(DeskQueuedMessage {
+            id,
+            text: text.to_owned(),
+            at_ms: crate::links::now_ms(),
+            mentions,
+            attachments: files,
+            once,
+            to_agent,
+        });
+        self.desk.threads.changed(thread);
+        Ok(())
     }
 
-    /// The turn under way ends as `outcome` says: requests the agent made
-    /// in it end with it.
-    fn desk_close_turn(&mut self, outcome: TurnOutcome) {
-        self.close_approvals();
+    fn desk_turn_tag(&self, seat: usize) -> Option<u64> {
+        self.desk
+            .seats
+            .get(seat)
+            .and_then(|seat| seat.turn.as_ref())
+            .map(|turn| turn.tag)
+    }
+
+    /// The turn under way in `seat` ends as `outcome` says: requests the
+    /// agent made in it end with it.
+    fn desk_close_turn(&mut self, seat: usize, outcome: TurnOutcome) {
+        self.close_approvals(seat);
         if matches!(outcome, TurnOutcome::Done) {
-            self.desk_session_told();
+            self.desk_session_told(seat);
         }
         match outcome {
-            TurnOutcome::Done => self.finish_turn(DeskReplyState::Done),
+            TurnOutcome::Done => self.finish_turn(seat, DeskReplyState::Done),
             TurnOutcome::Cancelled | TurnOutcome::Ended => {
-                self.finish_turn(DeskReplyState::Stopped);
+                self.finish_turn(seat, DeskReplyState::Stopped);
             }
             TurnOutcome::Failed(reason) => {
-                self.finish_turn(DeskReplyState::Stopped);
-                let agent = self.selected_agent();
-                self.push_notice(DeskNotice::TurnFailed, agent, reason);
+                let turn = self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|seat| seat.turn.as_ref())
+                    .map(|turn| (turn.thread, turn.agent));
+                self.finish_turn(seat, DeskReplyState::Stopped);
+                if let Some((thread, agent)) = turn {
+                    self.push_notice(thread, DeskNotice::TurnFailed, Some(agent), reason);
+                    if let Some(line) = self.desk.threads.line_mut(thread) {
+                        line.stopped = Some(ThreadStopped::Failed);
+                    }
+                    self.desk.threads.changed(thread);
+                }
             }
         }
     }
 
-    /// The message of the turn under way, which the agent never took (its
-    /// sign-in), goes back first in line and out of the
-    /// conversation, words, chips and files together, so nothing is lost to
-    /// a refused start and nothing comes back to the composer; it may make the line one past its cap,
-    /// since the cap only refuses what the operator sends.
-    fn desk_requeue_untaken(&mut self) {
-        let Some(message) = self.desk.turn.as_ref().and_then(|turn| turn.message) else {
+    /// The message of the turn under way in `seat`, which the agent never
+    /// took (its sign-in), goes back first in its thread's line and out of
+    /// the conversation, words, chips and files together, so nothing is
+    /// lost to a refused start and nothing comes back to the composer; it
+    /// may make the line one past its cap, since the cap only refuses what
+    /// the operator sends.
+    fn desk_requeue_untaken(&mut self, seat: usize) {
+        let Some((thread, message, to_agent)) = self
+            .desk
+            .seats
+            .get(seat)
+            .and_then(|seat| seat.turn.as_ref())
+            .and_then(|turn| Some((turn.thread, turn.message?, turn.to_agent.clone())))
+        else {
             return;
         };
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return;
+        };
+        // A message that went ahead of its stopped line goes back marked so.
+        let once = line.paused;
         let Some(DeskItem::User {
             text,
             at_ms,
             mentions,
             attachments,
             ..
-        }) = self
-            .desk
-            .stored
+        }) = body
             .conversation
             .items
             .iter()
@@ -789,9 +1071,13 @@ impl Runtime {
         else {
             return;
         };
-        self.desk.stored.conversation.remove(message);
-        let id = self.desk.stored.conversation.next_id();
-        self.desk.stored.queued.insert(
+        body.conversation.remove(message);
+        let id = body.conversation.next_id();
+        // The first post follows its message back into the line.
+        if body.head.item == message {
+            body.head.item = id;
+        }
+        body.queued.insert(
             0,
             DeskQueuedMessage {
                 id,
@@ -799,101 +1085,129 @@ impl Runtime {
                 at_ms,
                 mentions,
                 attachments,
+                once,
+                to_agent,
             },
         );
     }
 
-    /// The files Desk still has to hand its agent: every waiting message's
-    /// and the turn under way's. hided's keep of Desk's folder never removes
-    /// them (`hided/src/attachments.rs`, `commit_named`).
+    /// The files Hide Bot still has to hand its agent: every thread's
+    /// waiting messages', the turns under way's and what `되돌리기` can
+    /// still bring back. hided's keep of Desk's folder never removes them
+    /// (`hided/src/attachments.rs`, `commit_named`).
     pub(crate) fn desk_files_in_use(&self) -> Vec<String> {
-        let turn = self.desk.turn.as_ref().and_then(|turn| turn.message);
-        let turn_files = self
+        let turns: Vec<(u64, u64)> = self
             .desk
-            .stored
-            .conversation
-            .items
+            .seats
             .iter()
-            .filter_map(|item| match item {
-                DeskItem::User {
-                    id, attachments, ..
-                } if Some(*id) == turn => Some(attachments),
-                _ => None,
-            });
+            .filter_map(|(_, seat)| seat.turn.as_ref())
+            .filter_map(|turn| Some((turn.thread, turn.message?)))
+            .collect();
+        let turn_files = turns.iter().filter_map(|(thread, message)| {
+            self.desk
+                .threads
+                .body(*thread)?
+                .conversation
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    DeskItem::User {
+                        id, attachments, ..
+                    } if id == message => Some(attachments),
+                    _ => None,
+                })
+        });
         // Once `되돌리기` is no longer offered, its files are let go.
         let now = crate::links::now_ms();
         let cleared = self
             .desk
             .cleared
-            .iter()
+            .values()
             .filter(|cleared| now < cleared.until)
             .flat_map(|cleared| cleared.messages.iter());
         self.desk
-            .stored
-            .queued
-            .iter()
+            .threads
+            .bodies()
+            .flat_map(|body| body.queued.iter())
             .chain(cleared)
             .map(|message| &message.attachments)
             .chain(turn_files)
             .flatten()
+            .chain(self.desk_kept_in_use())
             .map(|file| file.path.clone())
             .collect()
     }
 
-    /// `보내기` on a message of the stopped line: it goes alone, now, while
-    /// nothing else is being written and the agent is ready; the rest stay
-    /// stopped (PRD desk-queue B16).
-    fn desk_queued_send(&mut self, id: u64) -> bool {
-        if !self.desk.stored.queued_paused
-            || self.desk.turn.is_some()
-            || self.desk.refusal.is_some()
-            || self.desk.host.state == Some(DeskHostState::Stopped)
+    /// `보내기` on a message of a thread's stopped line: it goes alone, as
+    /// soon as `desk_dispatch` finds its thread a seat with nothing else
+    /// being written; the rest stay stopped (PRD desk-queue B16).
+    fn desk_queued_send(&mut self, thread: u64, id: u64) -> bool {
+        // Refused while the thread's own turn is under way (B16); a thread
+        // another holds the seat for waits for it (review S1).
+        if self
+            .desk
+            .seats
+            .of(thread)
+            .and_then(|seat| self.desk.seats.get(seat))
+            .is_some_and(|seat| seat.turn.is_some())
         {
             return false;
         }
-        let Some(agent) = self
-            .desk
-            .stored
-            .selection
-            .agent
-            .filter(|agent| self.desk_agent_state(*agent) == DeskAgentState::Ready)
-        else {
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return false;
         };
-        let Some(index) = self
-            .desk
-            .stored
+        if !line.paused {
+            return false;
+        }
+        let Some(message) = body
             .queued
-            .iter()
-            .position(|message| message.id == id)
+            .iter_mut()
+            .find(|message| message.id == id && !message.once)
         else {
             return false;
         };
-        let message = self.desk.stored.queued.remove(index);
-        self.desk.held = false;
-        self.desk_start_turn(
-            agent,
-            Some(message.text.clone()),
-            message.text,
-            message.mentions,
-            message.attachments,
-        );
+        message.once = true;
+        if line.held() {
+            line.stopped = None;
+        }
+        self.desk.threads.changed(thread);
         true
     }
 
-    /// `모두 지우기`: every waiting message leaves the line, and `되돌리기`
-    /// brings them back for `input_queue::UNDO_MS` (PRD desk-queue B17).
-    fn desk_queued_clear(&mut self) -> bool {
-        if self.desk.stored.queued.is_empty() {
+    /// `▶ 이어 보내기`: the thread's stopped line waits again (B15).
+    fn desk_queued_resume(&mut self, thread: u64) -> bool {
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return false;
+        };
+        let resumed = std::mem::take(&mut line.paused);
+        if resumed {
+            self.desk.threads.changed(thread);
+        }
+        resumed
+    }
+
+    /// `모두 지우기`: every waiting message leaves the thread's line, and
+    /// `되돌리기` brings them back for `input_queue::UNDO_MS` (PRD desk-queue
+    /// B17).
+    fn desk_queued_clear(&mut self, thread: u64) -> bool {
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return false;
+        };
+        if body.queued.is_empty() {
             return false;
         }
         let until = crate::links::now_ms() + crate::input_queue::UNDO_MS;
-        self.desk.cleared = Some(DeskCleared {
-            messages: std::mem::take(&mut self.desk.stored.queued),
-            until,
-            refused: None,
-        });
-        self.desk.stored.queued_paused = false;
+        let messages = std::mem::take(&mut body.queued);
+        line.paused = false;
+        self.desk.cleared.insert(
+            thread,
+            DeskCleared {
+                messages,
+                until,
+                refused: None,
+            },
+        );
+        self.desk.threads.changed(thread);
         true
     }
 
@@ -901,49 +1215,71 @@ impl Runtime {
     /// stopped. Refused while the line could not hold them, with nothing
     /// moved: they stay to be put back once there is room, and the screen
     /// says why (B17).
-    fn desk_queued_restore(&mut self) -> bool {
-        let Some(cleared) = self.desk.cleared.as_mut() else {
+    fn desk_queued_restore(&mut self, thread: u64) -> bool {
+        let Some(cleared) = self.desk.cleared.get_mut(&thread) else {
             return false;
         };
         if crate::links::now_ms() >= cleared.until {
-            self.desk.cleared = None;
+            self.desk.cleared.remove(&thread);
             return true;
         }
-        if cleared.messages.len() + self.desk.stored.queued.len() > DESK_QUEUED_MAX {
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return false;
+        };
+        if cleared.messages.len() + body.queued.len() > DESK_QUEUED_MAX {
             cleared.refused = Some(crate::input_queue::FULL);
             return true;
         }
-        let Some(cleared) = self.desk.cleared.take() else {
+        let Some(cleared) = self.desk.cleared.remove(&thread) else {
             return false;
         };
         let mut queued = cleared.messages;
-        queued.append(&mut self.desk.stored.queued);
-        self.desk.stored.queued = queued;
-        self.desk.stored.queued_paused = true;
+        queued.append(&mut body.queued);
+        body.queued = queued;
+        line.paused = true;
+        self.desk.threads.changed(thread);
         true
     }
 
     /// ✕ on a queued message: it leaves the line and never goes. Its files
     /// stay in Desk's folder as a refused send's do, whose cap lets the
     /// oldest go (`hided/src/attachments.rs`, `keep_newest`).
-    fn desk_queued_remove(&mut self, id: u64) -> bool {
-        let before = self.desk.stored.queued.len();
-        self.desk.stored.queued.retain(|message| message.id != id);
-        self.desk.stored.queued.len() != before
+    fn desk_queued_remove(&mut self, thread: u64, id: u64) -> bool {
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return false;
+        };
+        let before = body.queued.len();
+        body.queued.retain(|message| message.id != id);
+        let removed = body.queued.len() != before;
+        if removed {
+            self.desk.threads.changed(thread);
+        }
+        removed
     }
 
-    /// Starts a turn: `shown` and its files join the conversation as the
-    /// operator's message, when there is one, and the agent receives the
-    /// files' paths before `sent`, each in double quotes, one space apart: a
-    /// prompt, not a shell line, so a path reads as the system spells it.
+    /// Starts a turn of thread `thread` in seat `seat`: `message` and its
+    /// files join the conversation as the operator's message, when there is
+    /// one, and the agent receives the files' paths before what is sent
+    /// (`sent`, else the message's words), each in double quotes, one space
+    /// apart: a prompt, not a shell line, so a path reads as the system
+    /// spells it. A new turn ends the thread's question; its last reply's
+    /// summary stays.
     fn desk_start_turn(
         &mut self,
+        seat: usize,
+        thread: u64,
         agent: AdapterId,
-        shown: Option<String>,
-        sent: String,
-        mentions: Vec<DeskMention>,
-        attachments: Vec<DeskAttachment>,
+        message: Option<DeskQueuedMessage>,
+        sent: Option<String>,
+        letters: Vec<String>,
     ) {
+        let attachments = message
+            .as_ref()
+            .map(|message| message.attachments.clone())
+            .unwrap_or_default();
+        let sent = sent
+            .or_else(|| message.as_ref().map(|message| message.text.clone()))
+            .unwrap_or_default();
         let files: Vec<String> = attachments.iter().map(|file| file.path.clone()).collect();
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), &sent);
         // A command is the prompt's first words, so its files follow it.
@@ -958,115 +1294,167 @@ impl Runtime {
                 format!("{quoted}{sent}")
             }
         };
-        let node = (!files.is_empty()).then(|| self.own_node());
-        let carried = (!self.desk.host.open)
-            .then(|| self.desk.stored.conversation.carried())
-            .flatten();
-        let message = shown.map(|text| {
-            let id = self.desk.stored.conversation.next_id();
-            self.desk.stored.conversation.push(DeskItem::User {
+        let node = self.own_node();
+        let open = self
+            .desk
+            .seats
+            .get(seat)
+            .is_some_and(|seat| seat.host.open && seat.thread == Some(thread));
+        let recent = if open {
+            hide_desk::Recent::default()
+        } else {
+            self.desk_recent_threads(thread)
+        };
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return;
+        };
+        let carried = (!open).then(|| body.conversation.carried()).flatten();
+        let to_agent = message
+            .as_ref()
+            .and_then(|message| message.to_agent.clone());
+        let message = message.map(|message| {
+            let id = body.conversation.next_id();
+            // The first post follows its message into the conversation.
+            if message.id != 0 && body.head.item == message.id {
+                body.head.item = id;
+            }
+            body.conversation.push(DeskItem::User {
                 id,
-                text,
+                text: message.text,
                 at_ms: crate::links::now_ms(),
-                mentions,
+                mentions: message.mentions,
                 attachments,
             });
             id
         });
+        // The reply's summary stays on the row while the new turn runs; only
+        // its question ends (D-11, D-30).
+        if let Some(verdict) = &mut line.verdict {
+            verdict.question = false;
+        }
+        line.line_since_ms = None;
+        if line.stopped == Some(ThreadStopped::Failed) {
+            line.stopped = None;
+        }
+        let resume = line.session.clone();
+        let (model, effort) = (line.model.clone(), line.effort.clone());
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
-        self.desk.turn = Some(Turn {
+        let Some(held) = self.desk.seats.get_mut(seat) else {
+            return;
+        };
+        held.thread = Some(thread);
+        held.turn = Some(Turn {
             tag,
+            thread,
             agent,
             message,
+            to_agent,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: crate::links::now_ms(),
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
-            compaction: None,
             kind,
+            letters,
         });
-        let resume = self
-            .desk
-            .stored
-            .sessions
-            .iter()
-            .find(|(adapter, _)| *adapter == agent)
-            .map(|(_, session)| session.clone());
-        self.order(Order::Send(worker::Send {
-            tag,
-            adapter: agent,
-            text: sent,
-            carried,
-            resume,
-            model: self.desk.stored.selection.model.clone(),
-            effort: self.desk.stored.selection.effort.clone(),
-            kind,
-            placement: match self.desk.stored.settings.location {
-                DeskLocation::Desk => hide_desk::Placement::PerTask,
-                DeskLocation::Worktree => hide_desk::Placement::Worktree,
-                DeskLocation::Checkout => hide_desk::Placement::Checkout,
-            },
-            files,
-            node,
-        }));
-        self.desk.host.state = Some(if self.desk.host.open {
+        held.host.state = Some(if open {
             DeskHostState::Thinking
         } else {
             DeskHostState::Starting
         });
-        self.desk.host.detail = None;
+        held.host.detail = None;
+        self.order(Order::Seat(
+            seat,
+            SeatOrder::Send(seat::Send {
+                tag,
+                thread,
+                adapter: agent,
+                text: sent,
+                carried,
+                recent,
+                resume,
+                model,
+                effort,
+                kind,
+                placement: match self.desk.stored.settings.location {
+                    DeskLocation::Desk => hide_desk::Placement::PerTask,
+                    DeskLocation::Worktree => hide_desk::Placement::Worktree,
+                    DeskLocation::Checkout => hide_desk::Placement::Checkout,
+                },
+                files,
+                node,
+                ends: 0,
+            }),
+        ));
+        self.desk.threads.changed(thread);
         self.compose_desk_live();
     }
 
-    fn desk_stop(&mut self) -> bool {
-        if self.desk.turn.is_none() {
+    /// ■ on thread `thread`: its turn stops, its cards close as cancelled,
+    /// and the messages waiting behind it stop with it (PRD desk-queue
+    /// D-10).
+    fn desk_stop(&mut self, thread: u64) -> bool {
+        let Some(seat) = self.desk.seats.of(thread) else {
+            return false;
+        };
+        let Some(held) = self.desk.seats.get_mut(seat) else {
+            return false;
+        };
+        if held.turn.is_none() {
             return false;
         }
         // The operator stopped the turn: a plain refusal it ended on is
         // not told, since the agent is not to go on.
-        if self
-            .desk
+        if held
             .refusal
             .as_ref()
             .is_some_and(|refusal| refusal.text.is_none())
         {
-            self.desk.refusal = None;
+            held.refusal = None;
         }
         // The agent answers each request it is waiting on as cancelled.
         let cancelled = json!({"outcome": {"outcome": "cancelled"}});
-        for approval in std::mem::take(&mut self.desk.approvals) {
-            self.order(Order::Answer {
-                rpc_id: approval.rpc_id,
-                outcome: cancelled.clone(),
-            });
-            self.set_approval(approval.item, DeskApprovalState::Closed, None, None);
+        for approval in std::mem::take(&mut held.approvals) {
+            self.order(Order::Seat(
+                seat,
+                SeatOrder::Answer {
+                    rpc_id: approval.rpc_id,
+                    outcome: cancelled.clone(),
+                },
+            ));
+            self.set_approval(thread, approval.item, DeskApprovalState::Closed, None, None);
         }
-        self.order(Order::Cancel);
-        // The operator stopped Desk: the messages waiting behind the turn
-        // stop with it (PRD desk-queue D-10).
-        if !self.desk.stored.queued.is_empty() {
-            self.desk.stored.queued_paused = true;
+        self.order(Order::Seat(seat, SeatOrder::Cancel));
+        if let Some((line, body)) = self.desk.threads.parts_mut(thread)
+            && !body.queued.is_empty()
+        {
+            line.paused = true;
         }
+        self.desk.threads.changed(thread);
         true
     }
 
-    /// The operator's answer to a card (D-92): the agent's option they
-    /// pressed goes back to the agent as it is. A refusing one may carry
-    /// `거절…`'s line, which stops the turn so the line reaches Desk as the
-    /// next message.
-    fn desk_answer(&mut self, payload: ApprovalPayload) -> bool {
-        let Some(index) = self
-            .desk
+    /// The operator's answer to a card of thread `thread` (D-92): the
+    /// agent's option they pressed goes back to the agent as it is. A
+    /// refusing one may carry `거절…`'s line, which stops the turn so the
+    /// line reaches Hide Bot as the next message.
+    fn desk_answer(&mut self, thread: u64, payload: ApprovalPayload) -> bool {
+        let Some(seat) = self.desk.seats.of(thread) else {
+            return refused("approval_unknown");
+        };
+        let Some(held) = self.desk.seats.get_mut(seat) else {
+            return refused("approval_unknown");
+        };
+        let Some(index) = held
             .approvals
             .iter()
             .position(|approval| approval.item == payload.id)
         else {
             return refused("approval_unknown");
         };
-        let options = &self.desk.approvals[index].options;
+        let options = &held.approvals[index].options;
         let pressed = match payload.option.as_deref() {
             Some(id) => match options.iter().find(|option| option.id == id) {
                 Some(option) => Some(option.clone()),
@@ -1089,86 +1477,92 @@ impl Runtime {
         {
             return refused("approval_text");
         }
-        let approval = self.desk.approvals.remove(index);
-        self.order(Order::Answer {
-            rpc_id: approval.rpc_id,
-            outcome: outcome(payload.option.as_deref()),
-        });
+        let approval = held.approvals.remove(index);
+        if rejects {
+            // A line stops the turn so it reaches Hide Bot as the next
+            // message; a plain refusal leaves the turn to the agent, and is
+            // sent only if the agent ends its turn without a word after it.
+            // The last plain refusal is the one told, and a line is never
+            // replaced.
+            if text.is_some()
+                || held
+                    .refusal
+                    .as_ref()
+                    .is_none_or(|refusal| refusal.text.is_none())
+            {
+                let said = held.turn.as_ref().map_or(0, |turn| turn.answer.written());
+                held.refusal = Some(Refusal {
+                    command: approval.command,
+                    kind: approval.kind,
+                    text: text.clone(),
+                    said,
+                    due: false,
+                });
+            }
+        }
+        // The agent hears its answer before the turn stops, as `desk_stop`
+        // orders it (review round 2, O1).
+        self.order(Order::Seat(
+            seat,
+            SeatOrder::Answer {
+                rpc_id: approval.rpc_id,
+                outcome: outcome(payload.option.as_deref()),
+            },
+        ));
+        if rejects && text.is_some() {
+            self.order(Order::Seat(seat, SeatOrder::Cancel));
+        }
         let state = if rejects {
             DeskApprovalState::Rejected
         } else {
             DeskApprovalState::Allowed
         };
-        self.set_approval(payload.id, state, pressed, text.clone());
-        if rejects {
-            // A line stops the turn so it reaches Desk as the next message;
-            // a plain refusal leaves the turn to the agent, and is sent only
-            // if the agent ends its turn without a word after it. The last
-            // plain refusal is the one told, and a line is never replaced.
-            if text.is_some() {
-                self.order(Order::Cancel);
-            }
-            if text.is_some()
-                || self
-                    .desk
-                    .refusal
-                    .as_ref()
-                    .is_none_or(|refusal| refusal.text.is_none())
-            {
-                let said = self
-                    .desk
-                    .turn
-                    .as_ref()
-                    .map_or(0, |turn| turn.answer.written());
-                self.desk.refusal = Some(Refusal {
-                    command: approval.command,
-                    kind: approval.kind,
-                    text,
-                    said,
-                });
-            }
-        }
+        self.set_approval(thread, payload.id, state, pressed, text);
+        self.desk.threads.changed(thread);
         true
     }
 
-    fn desk_new_conversation(&mut self) -> bool {
-        self.end_desk_process();
-        let agent = self.desk.stored.selection.agent;
-        self.desk
-            .stored
-            .sessions
-            .retain(|(adapter, _)| Some(*adapter) != agent);
-        self.desk.stored.conversation.clear();
-        // A new conversation starts with nothing of the last one waiting.
-        self.desk.stored.queued.clear();
-        self.desk.stored.queued_paused = false;
-        self.desk.cleared = None;
-        if let Some(default) = self.desk.stored.settings.default_agent
-            && Some(default) != agent
-        {
-            self.desk.stored.selection = crate::model::DeskSelection {
-                agent: Some(default),
-                ..Default::default()
-            };
-        }
-        true
-    }
-
-    fn desk_restart(&mut self) -> bool {
-        self.end_desk_process();
-        self.forget_stopped();
+    /// `다시 시작` on thread `thread`: the agents are looked at again, the
+    /// process in its seat ends, its `멈췄어요` line leaves, and every thread
+    /// its process or its agent's sign-in held waits again (B35).
+    fn desk_restart(&mut self, thread: Option<u64>) -> bool {
         self.order(self.desk_check(true));
-        self.desk.held = false;
+        let Some(thread) = thread else {
+            return true;
+        };
+        if let Some(seat) = self.desk.seats.of(thread) {
+            self.end_desk_process(seat);
+        }
+        self.forget_stopped(thread);
+        let agent = self.desk.threads.line(thread).and_then(|line| line.agent);
+        let freed: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| {
+                line.number == thread
+                    || (line.stopped == Some(ThreadStopped::SignIn) && line.agent == agent)
+            })
+            .map(|line| line.number)
+            .collect();
+        for number in freed {
+            if let Some(line) = self.desk.threads.line_mut(number) {
+                line.stopped = None;
+            }
+            self.desk.threads.changed(number);
+        }
         true
     }
 
     /// `멈췄어요 · 다시 시작` is answered once the process is restarted or a
-    /// session opens again: the line and its button leave the conversation,
-    /// so no stale `다시 시작` stays live under the new process.
-    fn forget_stopped(&mut self) {
-        let stopped: Vec<u64> = self
-            .desk
-            .stored
+    /// session opens again: the line and its button leave the thread's
+    /// conversation, so no stale `다시 시작` stays live under the new
+    /// process.
+    fn forget_stopped(&mut self, thread: u64) {
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return;
+        };
+        let stopped: Vec<u64> = body
             .conversation
             .items
             .iter()
@@ -1184,88 +1578,149 @@ impl Runtime {
             .map(DeskItem::id)
             .collect();
         for id in stopped {
-            self.desk.stored.conversation.remove(id);
+            body.conversation.remove(id);
         }
     }
 
     /// An ordinary message's turn that ended done told the untold session
-    /// its guide, so the session is stored to load again.
-    fn desk_session_told(&mut self) {
-        let Some(agent) = self
-            .desk
+    /// its guide, so the session is kept on the thread's line to load again.
+    fn desk_session_told(&mut self, seat: usize) {
+        let Some(held) = self.desk.seats.get_mut(seat) else {
+            return;
+        };
+        let Some((thread, agent)) = held
             .turn
             .as_ref()
             .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
-            .map(|turn| turn.agent)
+            .map(|turn| (turn.thread, turn.agent))
         else {
             return;
         };
-        if !self.desk.host.open {
+        if !held.host.open {
             return;
         }
-        if let Some((untold, session)) = self.desk.untold.take_if(|(untold, _)| *untold == agent) {
-            self.desk
-                .stored
-                .sessions
-                .retain(|(stored, _)| *stored != untold);
-            self.desk.stored.sessions.push((untold, session));
-            self.save_desk();
+        if let Some((_, session)) = held.untold.take_if(|(untold, _)| *untold == agent)
+            && let Some(line) = self.desk.threads.line_mut(thread)
+        {
+            line.session = Some(session);
+            self.desk.threads.line_changed(thread);
         }
     }
 
-    /// Ends the Desk process from the room: the reply under way stops, and
-    /// each waiting card closes as a refusal.
-    fn end_desk_process(&mut self) {
-        self.order(Order::End);
-        self.close_approvals();
-        self.forget_refusal();
-        self.finish_turn(DeskReplyState::Stopped);
-        self.desk.host = Host {
-            state: Some(DeskHostState::Idle),
-            ..Host::default()
+    /// Ends the process in `seat` from the room: the reply under way stops,
+    /// each waiting card closes as a refusal, and the process's identity is
+    /// refused from now (D-06).
+    fn end_desk_process(&mut self, seat: usize) {
+        self.order(Order::Seat(seat, SeatOrder::End));
+        self.close_approvals(seat);
+        self.forget_refusal(seat);
+        self.finish_turn(seat, DeskReplyState::Stopped);
+        if let Some(held) = self.desk.seats.get_mut(seat) {
+            held.release();
+        }
+    }
+
+    fn close_approvals(&mut self, seat: usize) {
+        let Some(held) = self.desk.seats.get_mut(seat) else {
+            return;
         };
-    }
-
-    fn close_approvals(&mut self) {
-        for approval in std::mem::take(&mut self.desk.approvals) {
-            self.set_approval(approval.item, DeskApprovalState::Closed, None, None);
+        let Some(thread) = held.thread else {
+            return;
+        };
+        for approval in std::mem::take(&mut held.approvals) {
+            self.set_approval(thread, approval.item, DeskApprovalState::Closed, None, None);
         }
     }
 
-    /// The Desk process ended: a refusal no turn will read, plain or with a
-    /// line, is dropped (a line stays on the card that keeps it).
-    fn forget_refusal(&mut self) {
-        self.desk.refusal = None;
+    /// The process in `seat` ended: a refusal no turn will read, plain or
+    /// with a line, is dropped (a line stays on the card that keeps it).
+    fn forget_refusal(&mut self, seat: usize) {
+        if let Some(held) = self.desk.seats.get_mut(seat) {
+            held.refusal = None;
+        }
     }
 
+    /// The model or effort of thread `thread`, which runs its agent to its
+    /// end (D-10), sent to its process at once while it holds a seat and
+    /// with the next open otherwise; without a thread, the choice for the
+    /// next post, the only one that names an agent.
     fn desk_select(&mut self, payload: SelectPayload) -> bool {
+        let Some(thread) = payload.thread else {
+            return self.desk_select_next(payload);
+        };
+        if payload.agent.is_some() {
+            return refused("desk_thread_agent");
+        }
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
+        let Some(agent) = line.agent else {
+            return refused("no_agent");
+        };
+        let (before_model, before_effort) = (line.model.clone(), line.effort.clone());
+        let model = payload.model.or(before_model.clone());
+        let effort = payload.effort.or(before_effort.clone());
+        if model == before_model && effort == before_effort {
+            return false;
+        }
+        let seated = self.desk.seats.of(thread).filter(|seat| {
+            self.desk
+                .seats
+                .get(*seat)
+                .is_some_and(|held| held.host.open)
+        });
+        if let Some(seat) = seated {
+            let known = self.known_choices(agent);
+            for (config, value, before) in [
+                (
+                    known.as_ref().and_then(|known| known.model_config.clone()),
+                    &model,
+                    &before_model,
+                ),
+                (
+                    known.as_ref().and_then(|known| known.effort_config.clone()),
+                    &effort,
+                    &before_effort,
+                ),
+            ] {
+                if let (Some(config_id), Some(value)) = (config, value)
+                    && value != before.as_ref().unwrap_or(&String::new())
+                {
+                    self.order(Order::Seat(
+                        seat,
+                        SeatOrder::SetChoice {
+                            config_id,
+                            value: value.clone(),
+                        },
+                    ));
+                }
+            }
+        }
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return refused("thread_not_found");
+        };
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Model {
+            id,
+            model: model.clone(),
+            effort: effort.clone(),
+        });
+        line.model = model;
+        line.effort = effort;
+        self.desk.threads.changed(thread);
+        true
+    }
+
+    /// The agent, model and effort the next post takes; only an agent the
+    /// box offers is chosen, switched on in the catalog (D-79).
+    fn desk_select_next(&mut self, payload: SelectPayload) -> bool {
         let selection = self.desk.stored.selection.clone();
         if let Some(agent) = payload.agent
             && Some(agent) != selection.agent
         {
-            // Only an agent the bar offers is chosen: switched on in the
-            // catalog (D-79).
             if self.desk_agent_state(agent) == DeskAgentState::Off {
                 return refused("agent_not_offered");
             }
-            if self.desk.turn.is_some() {
-                self.order(Order::Cancel);
-            }
-            self.end_desk_process();
-            let carried = self.desk.stored.conversation.carried_extent();
-            let id = self.desk.stored.conversation.next_id();
-            self.desk.stored.conversation.push(DeskItem::Switch {
-                id,
-                from: selection.agent,
-                to: agent,
-                carried,
-            });
-            // The new agent's session starts with the conversation carried,
-            // and the one left, ended by the next send, is told nothing more.
-            self.desk
-                .stored
-                .sessions
-                .retain(|(adapter, _)| *adapter != agent);
             self.desk.stored.selection = crate::model::DeskSelection {
                 agent: Some(agent),
                 model: payload.model,
@@ -1278,37 +1733,30 @@ impl Runtime {
         if model == selection.model && effort == selection.effort {
             return false;
         }
-        let known = selection.agent.and_then(|agent| self.known_choices(agent));
-        for (config, value, before) in [
-            (
-                known.as_ref().and_then(|known| known.model_config.clone()),
-                &model,
-                &selection.model,
-            ),
-            (
-                known.as_ref().and_then(|known| known.effort_config.clone()),
-                &effort,
-                &selection.effort,
-            ),
-        ] {
-            if let (Some(config_id), Some(value)) = (config, value)
-                && value != before.as_ref().unwrap_or(&String::new())
-            {
-                self.order(Order::SetChoice {
-                    config_id,
-                    value: value.clone(),
-                });
-            }
-        }
-        let id = self.desk.stored.conversation.next_id();
-        self.desk.stored.conversation.push(DeskItem::Model {
-            id,
-            model: model.clone(),
-            effort: effort.clone(),
-        });
         self.desk.stored.selection.model = model;
         self.desk.stored.selection.effort = effort;
         true
+    }
+
+    /// Whether Desk is on (Settings › Labs); `None` where this machine runs
+    /// no Desk.
+    pub(super) fn desk_enabled(&self) -> Option<bool> {
+        self.desk
+            .worker
+            .is_some()
+            .then_some(self.desk.stored.settings.enabled)
+    }
+
+    /// Turns Desk on or off, as Settings › Labs does.
+    pub(super) fn set_desk_enabled(&mut self, enabled: bool) -> bool {
+        self.desk_event(DeskEvent::SettingsSet(SettingsPayload {
+            enabled: Some(enabled),
+            default_agent: None,
+            location: None,
+            cap: None,
+            threads_cap: None,
+            permission: None,
+        }))
     }
 
     fn desk_settings(&mut self, payload: SettingsPayload) -> bool {
@@ -1329,6 +1777,12 @@ impl Runtime {
             }
             settings.cap = cap;
         }
+        if let Some(threads_cap) = payload.threads_cap {
+            if !(1..=DESK_THREADS_CAP_MAX).contains(&threads_cap) {
+                return refused("threads_cap_range");
+            }
+            settings.threads_cap = threads_cap;
+        }
         // The next request is answered from it; a waiting card stays.
         if let Some(permission) = payload.permission {
             settings.permission = permission;
@@ -1343,6 +1797,11 @@ impl Runtime {
         }
         if enabled != before.enabled {
             self.compose_agent_commands();
+            // A thread's sessions are its work only while Hide Bot runs:
+            // off, their questions are the operator's (PRD Hide Bot 2 D-35).
+            if !self.hide_started.bot_work.is_empty() {
+                self.refresh_agent_lineage();
+            }
             if enabled {
                 // Every adapter is installed now, not when it is chosen
                 // (D-80), and the sign-ins are read (D-81).
@@ -1351,12 +1810,25 @@ impl Runtime {
                 self.desk_start_queued();
                 self.desk_views_switched(true);
             } else {
-                // Off ends the process and its turn; the sessions it started
-                // and the conversation stay.
-                if self.desk.turn.is_some() {
-                    self.order(Order::Cancel);
+                // Off ends every seat's process and its turn and closes its
+                // cards; the threads, their waiting messages, the seat line
+                // and the sessions they started stay, and on starts them
+                // again (D-19).
+                // An empty seat has no process: `Order::Off` below ends
+                // every runner the worker still holds.
+                let seats: Vec<(usize, bool)> = self
+                    .desk
+                    .seats
+                    .iter()
+                    .filter(|(_, held)| held.thread.is_some())
+                    .map(|(seat, held)| (seat, held.turn.is_some()))
+                    .collect();
+                for (seat, turn) in seats {
+                    if turn {
+                        self.order(Order::Seat(seat, SeatOrder::Cancel));
+                    }
+                    self.desk_seat_close(seat, seats::Close::LabsOff);
                 }
-                self.end_desk_process();
                 // Desk's desk lets its documents go and keeps its tabs (PRD
                 // desk-own-desk B33).
                 self.desk_views_switched(false);
@@ -1379,12 +1851,16 @@ impl Runtime {
 
     fn set_approval(
         &mut self,
+        thread: u64,
         item: u64,
         state: DeskApprovalState,
         pressed: Option<permission::Choice>,
         line: Option<String>,
     ) {
-        for entry in &mut self.desk.stored.conversation.items {
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return;
+        };
+        for entry in &mut body.conversation.items {
             if let DeskItem::Approval {
                 id,
                 state: current,
@@ -1407,50 +1883,93 @@ impl Runtime {
 
     fn push_notice(
         &mut self,
+        thread: u64,
         notice: DeskNotice,
         agent: Option<AdapterId>,
         detail: Option<String>,
     ) {
-        let id = self.desk.stored.conversation.next_id();
-        self.desk.stored.conversation.push(DeskItem::Notice {
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return;
+        };
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Notice {
             id,
             notice,
             agent,
             detail,
         });
-    }
-
-    /// The agent the room talks to now, which a notice about the process
-    /// names.
-    fn selected_agent(&self) -> Option<AdapterId> {
-        self.desk.stored.selection.agent
+        self.desk.threads.changed(thread);
     }
 
     /// Ends the turn: its reply joins the conversation, with the calls,
     /// thoughts and items it came with in order. A command that ends
-    /// as it should without a word, and without a compaction its adapter
-    /// tells, still answers: its empty reply is the line that it finished,
-    /// whichever agent ran it (letter-48464).
-    fn finish_turn(&mut self, state: DeskReplyState) {
-        let Some(turn) = self.desk.turn.take() else {
+    /// as it should without a word still answers: its empty reply is the
+    /// line that it finished, whichever agent ran it (letter-48464).
+    fn finish_turn(&mut self, seat: usize, state: DeskReplyState) {
+        let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
+        let Some(turn) = held.turn.take() else {
+            return;
+        };
+        held.quiet_since_ms = crate::links::now_ms();
+        let thread = turn.thread;
+        // The agent took the letters it was handed once its turn ended done
+        // (`parent.rs`); a turn that failed leaves them for the next.
+        if state == DeskReplyState::Done {
+            self.desk_letters_taken(thread, &turn.letters);
+        }
+        if self.desk.ended.len() == ENDED_TURNS {
+            self.desk.ended.pop_front();
+        }
+        self.desk.ended.push_back(Ended {
+            tag: turn.tag,
+            thread,
+            reply: None,
+            words: turn.lines.word_starts(),
+        });
         let finished_command = state == DeskReplyState::Done
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
         // A turn that only ran calls keeps them too, so a failed one shows what it did;
         // one that only came with items leaves them where they stand.
-        if turn.answer.written() > 0
-            || turn.compaction.is_some()
-            || finished_command
-            || turn.lines.worked()
-        {
-            let id = self.desk.stored.conversation.next_id();
+        if turn.answer.written() > 0 || finished_command || turn.lines.worked() {
+            let Some(body) = self.desk.threads.body_mut(thread) else {
+                return;
+            };
+            let id = body.conversation.next_id();
+            if let Some(ended) = self.desk.ended.back_mut() {
+                ended.reply = Some(id);
+            }
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
             let text = turn.answer.text().to_owned();
+            // A reply with words, finished as the agent meant it, is read
+            // for a question once the lock is let go.
+            if state == DeskReplyState::Done
+                && !turn.cut
+                && turn.kind != hide_desk::commands::Kind::Command
+                && !text.trim().is_empty()
+            {
+                let operator = turn
+                    .message
+                    .and_then(|message| {
+                        body.conversation.items.iter().find_map(|item| match item {
+                            DeskItem::User { id, text, .. } if *id == message => Some(text.clone()),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or_default();
+                self.desk.verdicts.retain(|ask| ask.thread != thread);
+                self.desk.verdicts.push(VerdictAsk {
+                    thread,
+                    reply: id,
+                    operator,
+                    text: text.clone(),
+                });
+            }
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
-            self.desk.stored.conversation.push(DeskItem::Reply {
+            body.conversation.push(DeskItem::Reply {
                 id,
                 agent: turn.agent,
                 text,
@@ -1468,24 +1987,131 @@ impl Runtime {
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
-                compaction: turn.compaction,
             });
+            self.desk.threads.changed(thread);
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
         }
         self.compose_desk_live();
     }
 
+    /// The replies to ask Hide AI about and the analyzer that asks, taken
+    /// so the asks are handed to it once the lock is let go; none while
+    /// Hide Bot is off or no analyzer runs.
+    pub(super) fn take_desk_verdicts(
+        &mut self,
+    ) -> Option<(
+        Arc<crate::labels::analyzer::LabelAnalyzer>,
+        hide_ai::OutputLanguage,
+        Vec<VerdictAsk>,
+    )> {
+        let asks = std::mem::take(&mut self.desk.verdicts);
+        if asks.is_empty() || !self.desk.stored.settings.enabled {
+            return None;
+        }
+        let analyzer = Arc::clone(&self.label_services.as_ref()?.analyzer);
+        Some((analyzer, self.output_language(), asks))
+    }
+
+    /// Hide AI's read of reply `reply` in thread `thread`: its line is the
+    /// reply's summary on the thread's row while the reply is the last
+    /// (D-30), and a question puts the thread asking until its next turn
+    /// (D-11) and on Needs You until the operator reads it (D-29). A read
+    /// that comes after a newer reply, or with Hide Bot off, is dropped; one
+    /// that comes while a turn runs or a reply of the operator's waits keeps
+    /// its line but asks nothing, since the operator already answered.
+    fn desk_verdict(
+        &mut self,
+        thread: u64,
+        reply: u64,
+        read: Option<crate::labels::DeskReplyRead>,
+    ) -> bool {
+        let Some(read) = read.filter(|_| self.desk.stored.settings.enabled) else {
+            return false;
+        };
+        let running = self
+            .desk
+            .seats
+            .iter()
+            .any(|(_, seat)| seat.turn.as_ref().is_some_and(|turn| turn.thread == thread));
+        let Some(held) = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .filter(|held| held.last_reply == Some(reply))
+        else {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.verdict_dropped",
+                "thread": thread,
+            }));
+            return false;
+        };
+        // A reply the operator already queued answers the question, so a
+        // late verdict never puts the thread back on Needs You (review
+        // round 2, O4).
+        let verdict = crate::desk::thread_store::ThreadVerdict {
+            reply,
+            line: read.line,
+            question: read.question && !running && held.queued == 0,
+        };
+        if held.verdict.as_ref() == Some(&verdict) {
+            return false;
+        }
+        held.verdict = Some(verdict);
+        self.desk.threads.line_changed(thread);
+        self.compose_desk_threads();
+        true
+    }
+
     /// What the worker learned, applied under the lock; then the one place
-    /// that decides whether the first queued message goes.
+    /// that decides what goes next.
     fn desk_report(&mut self, report: Report) -> bool {
         let changed = self.desk_apply_report(report);
-        if self.desk_send_queued() {
+        if self.desk_dispatch() {
             self.save_desk();
             self.compose_desk();
             return true;
         }
         changed
+    }
+
+    /// The thread a word about `agent` goes to: the one in a seat that runs
+    /// it, else the newest that runs it.
+    fn desk_agent_thread(&self, agent: AdapterId) -> Option<u64> {
+        let runs = |thread: u64| {
+            self.desk
+                .threads
+                .line(thread)
+                .is_some_and(|line| line.agent == Some(agent))
+                && self.desk.threads.body(thread).is_some()
+        };
+        self.desk
+            .seats
+            .iter()
+            .find_map(|(_, seat)| seat.thread.filter(|thread| runs(*thread)))
+            .or_else(|| {
+                self.desk
+                    .threads
+                    .lines()
+                    .rev()
+                    .map(|line| line.number)
+                    .find(|thread| runs(*thread))
+            })
+    }
+
+    /// The turn running in `seat` under tag `tag`.
+    fn desk_turn_mut(&mut self, seat: usize, tag: u64) -> Option<&mut Turn> {
+        self.desk
+            .seats
+            .get_mut(seat)?
+            .turn
+            .as_mut()
+            .filter(|turn| turn.tag == tag)
+    }
+
+    fn desk_seat_thread(&self, seat: usize) -> Option<u64> {
+        self.desk.seats.get(seat)?.thread
     }
 
     fn desk_apply_report(&mut self, report: Report) -> bool {
@@ -1495,15 +2121,20 @@ impl Runtime {
                 for (adapter, state, detail) in states {
                     let was = self.desk.agents.get(&adapter).map(|(state, _)| *state);
                     // An install that ended without the agent is said in
-                    // the conversation, where its start was.
+                    // the thread that runs it, where its start was.
                     if was == Some(DeskAgentState::Preparing)
                         && matches!(
                             state,
                             DeskAgentState::InstallFailed | DeskAgentState::NodeMissing
                         )
+                        && let Some(thread) = self.desk_agent_thread(adapter)
                     {
-                        self.push_notice(DeskNotice::InstallFailed, Some(adapter), detail.clone());
-                        self.save_desk();
+                        self.push_notice(
+                            thread,
+                            DeskNotice::InstallFailed,
+                            Some(adapter),
+                            detail.clone(),
+                        );
                     }
                     let entry = (state, detail);
                     if self.desk.agents.get(&adapter) != Some(&entry) {
@@ -1520,282 +2151,18 @@ impl Runtime {
                 self.desk
                     .agents
                     .insert(adapter, (DeskAgentState::Preparing, None));
-                // The installs Desk turned on starts show in the bar alone;
-                // a `다시 받기` the operator pressed is answered where it was
-                // pressed.
-                if asked {
-                    self.push_notice(DeskNotice::Preparing, Some(adapter), None);
-                    self.save_desk();
+                // The installs Hide Bot turned on starts show in the bar
+                // alone; a `다시 받기` the operator pressed is answered where
+                // it was pressed.
+                if asked && let Some(thread) = self.desk_agent_thread(adapter) {
+                    self.push_notice(thread, DeskNotice::Preparing, Some(adapter), None);
                 }
             }
-            Report::Starting => {
-                self.desk.host.state = Some(DeskHostState::Starting);
-            }
-            Report::Opened {
-                adapter,
-                session_id,
-                resume_failed,
-                choices,
-            } => {
-                self.desk.host = Host {
-                    state: Some(DeskHostState::Thinking),
-                    detail: None,
-                    open: true,
-                };
-                self.desk
-                    .agents
-                    .insert(adapter, (DeskAgentState::Ready, None));
-                let new = resume_failed
-                    || !self
-                        .desk
-                        .stored
-                        .sessions
-                        .iter()
-                        .any(|(stored, _)| *stored == adapter);
-                self.desk
-                    .stored
-                    .sessions
-                    .retain(|(stored, _)| *stored != adapter);
-                // A new session whose first message is a command is not told
-                // the guide yet; it is kept to load again once it is.
-                let command = self
-                    .desk
-                    .turn
-                    .as_ref()
-                    .is_some_and(|turn| turn.kind == hide_desk::commands::Kind::Command);
-                self.desk.untold = None;
-                if new && command {
-                    self.desk.untold = Some((adapter, session_id));
-                } else {
-                    self.desk.stored.sessions.push((adapter, session_id));
-                }
-                self.learn_choices(adapter, &choices);
-                // An open session has its list, empty until the agent sends
-                // one: the `/` menu no longer waits for it.
-                self.agent_commands.lists.entry(adapter).or_default();
-                self.forget_stopped();
-                self.desk.held = false;
-                self.desk.sign_in_refused.remove(&adapter);
-                if resume_failed {
-                    self.push_notice(DeskNotice::ResumeFailed, Some(adapter), None);
-                }
-                self.save_desk();
-            }
-            Report::OpenFailed {
-                adapter,
-                error,
-                turn,
-            } => {
-                // The agent never took the turn's message: it goes back first
-                // in line and the turn ends, and `held` keeps the line until
-                // the operator sends again or restarts. A turn started since,
-                // by `다시 시작` or a new conversation, is not this one.
-                self.desk.held = true;
-                if turn.is_some() && self.desk_turn_tag() == turn {
-                    self.desk_requeue_untaken();
-                    self.desk_close_turn(TurnOutcome::Cancelled);
-                }
-                if error == OpenError::Login {
-                    self.desk.sign_in_refused.insert(adapter);
-                }
-                // A sign-in the agent asked for leaves its state as it is: the
-                // bar's sign-in word is Settings' read of the agent (D-81).
-                let (state, notice, detail) = match error {
-                    OpenError::Login => (
-                        self.desk
-                            .agents
-                            .get(&adapter)
-                            .map_or(DeskAgentState::Ready, |(state, _)| *state),
-                        DeskNotice::LoginNeeded,
-                        Some(adapter.login_command().to_owned()),
-                    ),
-                    OpenError::Failed(detail) => {
-                        crate::diagnostic!(json!({
-                            "component": "desk",
-                            "kind": "desk.open_failed",
-                            "adapter": adapter.as_str(),
-                            "detail": detail,
-                        }));
-                        self.desk.host = Host {
-                            state: Some(DeskHostState::Stopped),
-                            detail: Some(detail.clone()),
-                            open: false,
-                        };
-                        self.push_notice(DeskNotice::HostStopped, Some(adapter), Some(detail));
-                        self.save_desk();
-                        self.compose_desk();
-                        return true;
-                    }
-                };
-                let kept = if notice == DeskNotice::LoginNeeded {
-                    self.desk
-                        .agents
-                        .get(&adapter)
-                        .and_then(|(_, kept)| kept.clone())
-                } else {
-                    detail.clone()
-                };
-                self.desk.agents.insert(adapter, (state, kept));
-                self.desk.host = Host {
-                    state: Some(DeskHostState::Idle),
-                    ..Host::default()
-                };
-                self.push_notice(notice, Some(adapter), detail);
-                self.save_desk();
-            }
-            Report::Text { tag, text } => {
-                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
-                    return false;
-                };
-                turn.first_text_at_ms
-                    .get_or_insert_with(crate::links::now_ms);
-                if turn.cut {
-                    return false;
-                }
-                let room = MAX_REPLY_BYTES.saturating_sub(turn.answer.written());
-                if text.len() > room {
-                    let mut end = room;
-                    while !text.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    turn.answer.push(&text[..end]);
-                    turn.cut = true;
-                } else {
-                    turn.answer.push(&text);
-                }
-                self.compose_desk_live();
-                return true;
-            }
-            Report::Step { tag, step } => {
-                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
-                    return false;
-                };
-                let now = step.map(Into::into);
-                if turn.now == now {
-                    return false;
-                }
-                turn.now = now;
-                self.compose_desk_live();
-                return true;
-            }
-            Report::Call { tag, call } => {
-                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
-                    return false;
-                };
-                if !turn.lines.call(turn.answer.settled(), call) {
-                    return false;
-                }
-                self.compose_desk_live();
-                return true;
-            }
-            Report::Thought { tag, text } => {
-                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
-                    return false;
-                };
-                if !turn.lines.thought(turn.answer.settled(), &text) {
-                    return false;
-                }
-                self.compose_desk_live();
-                return true;
-            }
-            Report::AttachmentsGone { tag } => {
-                // No agent received the message, and sending it again would
-                // meet the same gone file: it stays in the conversation, its
-                // words kept, with a line under it that it was not sent, and
-                // the next waiting message goes once the worker's next report
-                // ends the turn. The operator attaches the file again in a
-                // new message.
-                let Some(agent) = self
-                    .desk
-                    .turn
-                    .as_ref()
-                    .filter(|turn| turn.tag == tag)
-                    .map(|turn| turn.agent)
-                else {
-                    return false;
-                };
-                self.push_notice(DeskNotice::AttachmentsGone, Some(agent), None);
-                self.save_desk();
-            }
-            Report::TurnEnded { tag, outcome } => {
-                if self.desk.turn.as_ref().is_none_or(|turn| turn.tag != tag) {
-                    return false;
-                }
-                // Whether the agent ended its turn on a plain refusal
-                // without a word after it: OpenCode's turn ends cancelled
-                // there and Antigravity's as answered, while an agent that
-                // went on said so itself.
-                let silent = matches!(outcome, TurnOutcome::Done | TurnOutcome::Cancelled)
-                    && self.desk.turn.as_ref().is_some_and(|turn| {
-                        self.desk.refusal.as_ref().is_some_and(|refusal| {
-                            !turn.cut && turn.answer.written() == refusal.said
-                        })
-                    });
-                self.desk_close_turn(outcome);
-                if self.desk.host.open {
-                    self.desk.host.state = Some(DeskHostState::Ready);
-                }
-                // A message the operator queued speaks for them after a
-                // plain refusal, so Desk adds no words of its own before it.
-                if let Some(refusal) = self.desk.refusal.take()
-                    && (refusal.text.is_some() || (silent && self.desk.stored.queued.is_empty()))
-                    && let Some(agent) = self.selected_agent()
-                {
-                    let sent = hide_desk::refusal_message(
-                        refusal.kind,
-                        &refusal.command,
-                        refusal.text.as_deref(),
-                    );
-                    self.desk_start_turn(agent, refusal.text, sent, Vec::new(), Vec::new());
-                }
-                self.save_desk();
-            }
-            Report::Permission {
-                rpc_id,
-                options,
-                card,
-                hide_line,
-            } => {
-                let allow_once = permission::allow_once(&options).map(str::to_owned);
-                let answered = match self.desk.stored.settings.permission {
-                    DeskPermission::AllowAll => true,
-                    DeskPermission::Agent => hide_line,
-                };
-                if answered && let Some(allow_once) = allow_once {
-                    self.order(Order::Answer {
-                        rpc_id,
-                        outcome: outcome(Some(&allow_once)),
-                    });
-                    return false;
-                }
-                let id = self.desk.stored.conversation.next_id();
-                self.desk.stored.conversation.push(DeskItem::Approval {
-                    id,
-                    card: match card.kind {
-                        permission::CardKind::Command => DeskCardKind::Command,
-                        permission::CardKind::Edit => DeskCardKind::Edit,
-                        permission::CardKind::Read => DeskCardKind::Read,
-                        permission::CardKind::Other => DeskCardKind::Other,
-                    },
-                    command: card.command.clone(),
-                    folder: card.folder,
-                    reason: card.reason,
-                    options: options.clone(),
-                    state: DeskApprovalState::Waiting,
-                    chosen: None,
-                    answer: None,
-                    refusal: None,
-                });
-                self.desk_mark_item(id);
-                self.desk.approvals.push(Approval {
-                    item: id,
-                    rpc_id,
-                    options,
-                    command: card.command,
-                    kind: card.kind,
-                });
-                self.save_desk();
-            }
+            Report::Verdict {
+                thread,
+                reply,
+                read,
+            } => return self.desk_verdict(thread, reply, read),
             Report::Unread { adapter, why } => {
                 if self.desk.unread.get(&adapter) == Some(&why) {
                     return false;
@@ -1838,60 +2205,485 @@ impl Runtime {
                 self.compose_agent_commands();
                 return true;
             }
-            Report::Compacted { tag, compaction } => {
-                if let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) {
-                    turn.compaction = Some(match compaction {
-                        hide_desk::adapter::Compaction::Done => crate::model::DeskCompaction {
-                            done: true,
-                            reason: None,
-                        },
-                        hide_desk::adapter::Compaction::Failed(reason) => {
-                            crate::model::DeskCompaction {
-                                done: false,
-                                reason,
-                            }
-                        }
-                    });
-                }
-                return false;
-            }
             Report::Choices { adapter, choices } => {
                 if !self.learn_choices(adapter, &choices) {
                     return false;
                 }
                 self.save_desk();
             }
-            Report::Ended {
-                unexpected,
-                detail,
+            Report::Seat(seat, report) => return self.desk_apply_seat_report(seat, report),
+        }
+        self.compose_desk();
+        true
+    }
+
+    /// What the runner of `seat` learned of its process. A report of a turn
+    /// or a process the seat already let go (it was ended, the seat closed,
+    /// another thread or `다시 시작` took it, Hide Bot was turned off)
+    /// changes nothing of what the seat holds now, the identity of the
+    /// thread sitting there included (D-06).
+    fn desk_apply_seat_report(&mut self, seat: usize, report: SeatReport) -> bool {
+        let current = match report.answers() {
+            Some(seat::Answers::Turn(tag)) => self.desk_turn_tag(seat) == Some(tag),
+            Some(seat::Answers::Process(grant)) => {
+                self.desk.seats.get(seat).and_then(|held| held.grant) == Some(grant)
+            }
+            None => true,
+        };
+        if !current {
+            return false;
+        }
+        match report {
+            SeatReport::Starting { .. } => {
+                if let Some(held) = self.desk.seats.get_mut(seat) {
+                    held.host.state = Some(DeskHostState::Starting);
+                }
+            }
+            SeatReport::Opened {
+                tag: _,
+                adapter,
+                session_id,
+                resume_failed,
+                choices,
+                grant,
+            } => {
+                let Some(held) = self.desk.seats.get_mut(seat) else {
+                    return false;
+                };
+                held.host = Host {
+                    state: Some(DeskHostState::Thinking),
+                    detail: None,
+                    open: true,
+                };
+                // The process's identity acts from now (D-06).
+                held.grant = Some(grant);
+                held.rss_bytes = None;
+                // A new session whose first message is a command is not told
+                // the guide yet; it is kept to load again once it is.
+                let command = held
+                    .turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.kind == hide_desk::commands::Kind::Command);
+                held.untold = None;
+                let thread = held.thread;
+                self.desk
+                    .agents
+                    .insert(adapter, (DeskAgentState::Ready, None));
+                if let Some(thread) = thread
+                    && let Some(line) = self.desk.threads.line_mut(thread)
+                {
+                    let new = resume_failed || line.session.is_none();
+                    if new && command {
+                        line.session = None;
+                        if let Some(held) = self.desk.seats.get_mut(seat) {
+                            held.untold = Some((adapter, session_id));
+                        }
+                    } else {
+                        line.session = Some(session_id);
+                    }
+                    self.forget_stopped(thread);
+                    if resume_failed {
+                        self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
+                    }
+                    self.desk.threads.changed(thread);
+                }
+                self.learn_choices(adapter, &choices);
+                self.save_desk();
+                // An open session has its list, empty until the agent sends
+                // one: the `/` menu no longer waits for it.
+                self.agent_commands.lists.entry(adapter).or_default();
+                // A session that opens frees every thread this agent's
+                // sign-in or a process that would not open held.
+                self.desk.sign_in_refused.remove(&adapter);
+                let freed: Vec<u64> = self
+                    .desk
+                    .threads
+                    .lines()
+                    .filter(|line| line.held() && line.agent == Some(adapter))
+                    .map(|line| line.number)
+                    .collect();
+                for number in freed {
+                    if let Some(line) = self.desk.threads.line_mut(number) {
+                        line.stopped = None;
+                    }
+                    self.desk.threads.changed(number);
+                }
+                // The memory every seat holds is read again with a new
+                // process; this seat's runner measures itself (D-07).
+                self.desk_measure_seats(seat);
+            }
+            SeatReport::OpenFailed {
+                adapter,
+                error,
                 turn,
             } => {
-                // The turn that ends with the process ends as the report says.
+                // The agent never took the turn's message: it goes back first
+                // in its thread's line and the turn ends, and the thread is
+                // held until the operator sends to it again or restarts it.
+                let thread = self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|held| held.turn.as_ref())
+                    .filter(|running| running.tag == turn)
+                    .map(|running| running.thread);
+                self.desk_requeue_untaken(seat);
+                self.desk_close_turn(seat, TurnOutcome::Cancelled);
+                if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
+                    line.stopped = Some(if error == OpenError::Login {
+                        ThreadStopped::SignIn
+                    } else {
+                        ThreadStopped::Process
+                    });
+                }
+                if error == OpenError::Login {
+                    self.desk.sign_in_refused.insert(adapter);
+                }
+                // A sign-in the agent asked for leaves its state as it is: the
+                // bar's sign-in word is Settings' read of the agent (D-81).
+                let (state, notice, detail) = match error {
+                    OpenError::Login => (
+                        self.desk
+                            .agents
+                            .get(&adapter)
+                            .map_or(DeskAgentState::Ready, |(state, _)| *state),
+                        DeskNotice::LoginNeeded,
+                        Some(adapter.login_command().to_owned()),
+                    ),
+                    OpenError::Failed(detail) => {
+                        crate::diagnostic!(json!({
+                            "component": "desk",
+                            "kind": "desk.open_failed",
+                            "adapter": adapter.as_str(),
+                            "seat": seat,
+                            "thread": thread,
+                            "detail": detail,
+                        }));
+                        if let Some(held) = self.desk.seats.get_mut(seat) {
+                            held.host = Host {
+                                state: Some(DeskHostState::Stopped),
+                                detail: Some(detail.clone()),
+                                open: false,
+                            };
+                        }
+                        if let Some(thread) = thread {
+                            self.push_notice(
+                                thread,
+                                DeskNotice::HostStopped,
+                                Some(adapter),
+                                Some(detail),
+                            );
+                        }
+                        self.save_desk();
+                        self.compose_desk();
+                        return true;
+                    }
+                };
+                let kept = if notice == DeskNotice::LoginNeeded {
+                    self.desk
+                        .agents
+                        .get(&adapter)
+                        .and_then(|(_, kept)| kept.clone())
+                } else {
+                    detail.clone()
+                };
+                self.desk.agents.insert(adapter, (state, kept));
+                if let Some(held) = self.desk.seats.get_mut(seat) {
+                    held.host = Host {
+                        state: Some(DeskHostState::Idle),
+                        ..Host::default()
+                    };
+                }
+                if let Some(thread) = thread {
+                    self.push_notice(thread, notice, Some(adapter), detail);
+                }
+            }
+            SeatReport::Text { tag, text } => {
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                turn.first_text_at_ms
+                    .get_or_insert_with(crate::links::now_ms);
+                if turn.cut {
+                    return false;
+                }
+                turn.lines.words(
+                    crate::links::now_ms(),
+                    turn.answer.settled(),
+                    text.starts_with('\n'),
+                );
+                let room = MAX_REPLY_BYTES.saturating_sub(turn.answer.written());
+                if text.len() > room {
+                    let mut end = room;
+                    while !text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    turn.answer.push(&text[..end]);
+                    turn.cut = true;
+                } else {
+                    turn.answer.push(&text);
+                }
+                self.compose_desk_live();
+                return true;
+            }
+            SeatReport::Step { tag, step } => {
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                let now = step.map(Into::into);
+                if turn.now == now {
+                    return false;
+                }
+                turn.now = now;
+                self.compose_desk_live();
+                return true;
+            }
+            SeatReport::Call { tag, call } => {
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                if !turn.lines.call(turn.answer.settled(), call) {
+                    return false;
+                }
+                self.compose_desk_live();
+                return true;
+            }
+            SeatReport::Background { tag, line } => {
+                if let Some(turn) = self.desk_turn_mut(seat, tag) {
+                    if !turn.lines.background(line, turn.answer.settled()) {
+                        return false;
+                    }
+                    self.compose_desk_live();
+                    return true;
+                }
+                // A read that lands after the turn closed goes to the reply it left.
+                let Some((thread, reply, words)) = self
+                    .desk
+                    .ended
+                    .iter()
+                    .find(|ended| ended.tag == tag)
+                    .and_then(|ended| Some((ended.thread, ended.reply?, ended.words.clone())))
+                else {
+                    return false;
+                };
+                let Some(body) = self.desk.threads.body_mut(thread) else {
+                    return false;
+                };
+                if !body.conversation.background(reply, words, line) {
+                    return false;
+                }
+                self.desk.threads.changed(thread);
+            }
+            SeatReport::Thought { tag, text } => {
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                if !turn.lines.thought(turn.answer.settled(), &text) {
+                    return false;
+                }
+                self.compose_desk_live();
+                return true;
+            }
+            SeatReport::AttachmentsGone { tag } => {
+                // No agent received the message, and sending it again would
+                // meet the same gone file: it stays in the conversation, its
+                // words kept, with a line under it that it was not sent, and
+                // the next waiting message goes once the worker's next report
+                // ends the turn. The operator attaches the file again in a
+                // new message.
+                let Some((thread, agent)) = self
+                    .desk_turn_mut(seat, tag)
+                    .map(|turn| (turn.thread, turn.agent))
+                else {
+                    return false;
+                };
+                self.push_notice(thread, DeskNotice::AttachmentsGone, Some(agent), None);
+            }
+            SeatReport::TurnEnded { tag, outcome } => {
+                let Some(held) = self.desk.seats.get(seat) else {
+                    return false;
+                };
+                let Some(thread) = held
+                    .turn
+                    .as_ref()
+                    .filter(|turn| turn.tag == tag)
+                    .map(|turn| turn.thread)
+                else {
+                    return false;
+                };
+                // Whether the agent ended its turn on a plain refusal
+                // without a word after it, cancelled or answered as its ACP
+                // adapter tells it (Antigravity's ends answered), while an
+                // agent that went on said so itself.
+                let silent = matches!(outcome, TurnOutcome::Done | TurnOutcome::Cancelled)
+                    && held.turn.as_ref().is_some_and(|turn| {
+                        held.refusal.as_ref().is_some_and(|refusal| {
+                            !turn.cut && turn.answer.written() == refusal.said
+                        })
+                    });
+                self.desk_close_turn(seat, outcome);
+                let Some(held) = self.desk.seats.get_mut(seat) else {
+                    return false;
+                };
+                if held.host.open {
+                    held.host.state = Some(DeskHostState::Ready);
+                }
+                // A message the operator queued speaks for them after a
+                // plain refusal, so Hide Bot adds no words of its own before
+                // it.
+                let queued = self
+                    .desk
+                    .threads
+                    .body(thread)
+                    .is_some_and(|body| !body.queued.is_empty());
+                let Some(held) = self.desk.seats.get_mut(seat) else {
+                    return false;
+                };
+                // Told next by `desk_dispatch`, or dropped.
+                held.refusal = held
+                    .refusal
+                    .take()
+                    .filter(|refusal| refusal.text.is_some() || (silent && !queued))
+                    .map(|refusal| Refusal {
+                        due: true,
+                        ..refusal
+                    });
+                // The seat measured itself at the turn's end; every other
+                // seat is measured again with it (D-07).
+                self.desk_measure_seats(seat);
+            }
+            SeatReport::Measured {
+                grant: _,
+                rss_bytes,
+            } => {
+                let Some(held) = self.desk.seats.get_mut(seat) else {
+                    return false;
+                };
+                held.rss_bytes = Some(rss_bytes);
+                // The total as it stands after this measure, over the seats
+                // whose process was measured.
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.memory_total",
+                    "seat": seat,
+                    "bytes": self.desk.seats.rss_total(),
+                    "seats": self.desk.seats.measured(),
+                }));
+                // Past the total, `desk_dispatch` closes the quietest seat.
+                return false;
+            }
+            SeatReport::Permission {
+                grant: _,
+                rpc_id,
+                options,
+                card,
+                hide_line,
+            } => {
+                let allow_once = permission::allow_once(&options).map(str::to_owned);
+                let answered = match self.desk.stored.settings.permission {
+                    DeskPermission::AllowAll => true,
+                    DeskPermission::Agent => hide_line,
+                };
+                if answered && let Some(allow_once) = allow_once {
+                    self.order(Order::Seat(
+                        seat,
+                        SeatOrder::Answer {
+                            rpc_id,
+                            outcome: outcome(Some(&allow_once)),
+                        },
+                    ));
+                    return false;
+                }
+                let Some(thread) = self.desk_seat_thread(seat) else {
+                    return false;
+                };
+                let Some(body) = self.desk.threads.body_mut(thread) else {
+                    return false;
+                };
+                let kind = match card.kind {
+                    permission::CardKind::Command => DeskCardKind::Command,
+                    permission::CardKind::Edit => DeskCardKind::Edit,
+                    permission::CardKind::Read => DeskCardKind::Read,
+                    permission::CardKind::Other => DeskCardKind::Other,
+                };
+                let id = body.conversation.next_id();
+                body.conversation.push(DeskItem::Approval {
+                    id,
+                    card: kind,
+                    command: card.command.clone(),
+                    folder: card.folder,
+                    reason: card.reason,
+                    options: options.clone(),
+                    state: DeskApprovalState::Waiting,
+                    chosen: None,
+                    answer: None,
+                    refusal: None,
+                });
+                self.desk_mark_item(thread, id);
+                if let Some(held) = self.desk.seats.get_mut(seat) {
+                    held.approvals.push(Approval {
+                        item: id,
+                        since_ms: crate::links::now_ms(),
+                        card: kind,
+                        rpc_id,
+                        options,
+                        command: card.command,
+                        kind: card.kind,
+                    });
+                }
+                self.desk.threads.changed(thread);
+            }
+            SeatReport::Ended {
+                cause,
+                detail,
+                turn,
+                grant: _,
+            } => {
+                // A process the seat already let go was let go with its turn
+                // and cards (review round 2, S1), and its end reaches no
+                // further than the check above. The turn that ends with the process ends as the report says.
                 // A turn started since, as `다시 시작` starts the next queued
                 // message beside the old process's end, is not that
                 // process's: the worker sends it to the next one.
                 if let Some(TurnEnd { tag, outcome }) = turn
-                    && self.desk_turn_tag() == Some(tag)
+                    && self.desk_turn_tag(seat) == Some(tag)
                 {
-                    self.desk_close_turn(outcome);
+                    self.desk_close_turn(seat, outcome);
                 }
-                self.close_approvals();
-                self.forget_refusal();
-                if unexpected {
-                    self.desk.host = Host {
+                self.close_approvals(seat);
+                self.forget_refusal(seat);
+                let thread = self.desk_seat_thread(seat);
+                let Some(held) = self.desk.seats.get_mut(seat) else {
+                    return false;
+                };
+                held.untold = None;
+                held.grant = None;
+                held.rss_bytes = None;
+                if let Some(reason) = cause.unexpected() {
+                    held.host = Host {
                         state: Some(DeskHostState::Stopped),
                         detail: detail.clone(),
                         open: false,
                     };
-                    let agent = self.selected_agent();
-                    self.push_notice(DeskNotice::HostStopped, agent, detail);
-                    self.save_desk();
+                    // The thread in the seat stops until `다시 시작` (D-11).
+                    if let Some(thread) = thread {
+                        let agent = self.desk.threads.line(thread).and_then(|line| line.agent);
+                        if let Some(line) = self.desk.threads.line_mut(thread) {
+                            line.stopped = Some(ThreadStopped::Process);
+                        }
+                        self.push_notice(thread, DeskNotice::HostStopped, agent, detail);
+                        crate::diagnostic!(json!({
+                            "component": "desk",
+                            "kind": "desk.seat_closed",
+                            "seat": seat,
+                            "thread": thread,
+                            "reason": reason,
+                        }));
+                    }
                 } else {
-                    self.desk.host.open = false;
-                    if self.desk.turn.is_none()
-                        && self.desk.host.state != Some(DeskHostState::Stopped)
-                    {
-                        self.desk.host.state = Some(DeskHostState::Idle);
+                    held.host.open = false;
+                    if held.turn.is_none() && held.host.state != Some(DeskHostState::Stopped) {
+                        held.host.state = Some(DeskHostState::Idle);
                     }
                 }
             }
@@ -1954,12 +2746,6 @@ impl Runtime {
 
     /// The `desk` section, a new `Arc` whenever it is composed.
     fn compose_desk(&mut self) {
-        self.compose_desk_moved(None);
-    }
-
-    /// [`Self::compose_desk`] with the gone chips' pairs a refresh already
-    /// read, so its chips do not read them again.
-    fn compose_desk_moved(&mut self, moved: Option<&[(String, String)]>) {
         if self.desk.worker.is_none() {
             return;
         }
@@ -2003,44 +2789,13 @@ impl Runtime {
                 }
             })
             .collect();
-        let Conversation {
-            generation,
-            items,
-            dropped,
-            ..
-        } = &desk.stored.conversation;
         self.snapshot.desk = Some(Arc::new(DeskSnapshot {
-            selection: desk.stored.selection.clone(),
+            selection: self.desk.stored.selection.clone(),
             agents,
-            host: DeskHostSnapshot {
-                state: desk.host.state.unwrap_or(DeskHostState::Idle),
-                detail: desk.host.detail.clone(),
-            },
-            conversation: DeskConversationSnapshot {
-                generation: *generation,
-                items: {
-                    let mut items = items.clone();
-                    self.desk_fill_chips(&mut items, moved);
-                    items
-                },
-                dropped: *dropped,
-                queued: desk.stored.queued.clone(),
-                queued_max: DESK_QUEUED_MAX,
-                queued_full: desk.stored.queued.len() >= DESK_QUEUED_MAX,
-                queued_held: desk.held && !desk.stored.queued.is_empty(),
-                queued_paused: desk.stored.queued_paused && !desk.stored.queued.is_empty(),
-                queued_cleared: desk.cleared.as_ref().map(|cleared| {
-                    crate::model::InputQueueCleared {
-                        count: cleared.messages.len(),
-                        until_unix_ms: cleared.until,
-                        refused: cleared.refused,
-                    }
-                }),
-            },
-            approvals_waiting: desk.approvals.len(),
-            settings: desk.stored.settings,
-            lane: desk.stored.lane,
+            settings: self.desk.stored.settings,
+            lane: self.desk.stored.lane,
         }));
+        self.compose_desk_threads();
         // The section is composed once the worker stands.
         self.compose_agent_commands();
     }
@@ -2156,36 +2911,52 @@ impl Runtime {
             .collect()
     }
 
-    /// The conversation's item `id` came while a turn ran: its reply keeps
+    /// Thread `thread`'s item `id` came while its turn ran: its reply keeps
     /// where (`DeskTurnLine::Item`), so the screen draws it there among the
     /// turn's words and calls rather than above them.
-    pub(in crate::runtime) fn desk_mark_item(&mut self, id: u64) {
-        if let Some(turn) = self.desk.turn.as_mut() {
+    pub(in crate::runtime) fn desk_mark_item(&mut self, thread: u64, id: u64) {
+        let Some(seat) = self.desk.seats.of(thread) else {
+            return;
+        };
+        if let Some(turn) = self
+            .desk
+            .seats
+            .get_mut(seat)
+            .and_then(|seat| seat.turn.as_mut())
+            .filter(|turn| turn.thread == thread)
+        {
             turn.lines.item(turn.answer.settled(), id);
             self.compose_desk_live();
         }
     }
 
+    /// The `desk_live` section: one reply being written per running turn,
+    /// by its thread, never stored.
     fn compose_desk_live(&mut self) {
         if self.desk.worker.is_none() {
             return;
         }
-        let turn = self.desk.turn.as_ref();
-        self.snapshot.desk_live = Some(Arc::new(DeskLiveSnapshot {
-            text: turn.map(|turn| turn.answer.text().to_owned()),
-            started_at_ms: turn.map(|turn| turn.started_at_ms),
-            step: turn.and_then(|turn| turn.now),
-            lines: turn
-                .map(|turn| turn.lines.lines.clone())
-                .unwrap_or_default(),
-            lines_cut: turn.map_or(0, |turn| turn.lines.cut),
-            mentions: turn
-                .map(|turn| session_chips(&turn.answer))
-                .unwrap_or_default(),
-            missions: turn
-                .map(|turn| mission_mentions(&turn.answer))
-                .unwrap_or_default(),
-        }));
+        let threads = self
+            .desk
+            .seats
+            .iter()
+            .filter_map(|(_, seat)| seat.turn.as_ref())
+            .map(|turn| (turn.thread, live_turn(turn)))
+            .collect();
+        self.snapshot.desk_live = Some(Arc::new(DeskLiveSnapshot { threads }));
+    }
+}
+
+/// A running turn as the screen draws it while it is written.
+fn live_turn(turn: &Turn) -> DeskLiveTurn {
+    DeskLiveTurn {
+        text: turn.answer.text().to_owned(),
+        started_at_ms: turn.started_at_ms,
+        step: turn.now,
+        lines: turn.lines.lines.clone(),
+        lines_cut: turn.lines.cut,
+        mentions: session_chips(&turn.answer),
+        missions: mission_mentions(&turn.answer),
     }
 }
 
@@ -2215,6 +2986,16 @@ fn mission_mentions(answer: &hide_desk::Answer) -> Vec<crate::model::DeskMission
         .collect()
 }
 
+/// The grant of the process [`Runtime::open_test_desk`] opens in seat 0.
+#[cfg(test)]
+pub(in crate::runtime) const TEST_DESK_GRANT: u64 = 1;
+
+/// The caller id of the process [`Runtime::open_test_desk`] opens.
+#[cfg(test)]
+pub(in crate::runtime) fn test_desk_caller() -> String {
+    crate::workspace_control::desk_caller_id(TEST_DESK_GRANT)
+}
+
 #[cfg(test)]
 impl Runtime {
     /// Runs Desk with a worker nobody reads, for the runtime's other tests.
@@ -2235,23 +3016,107 @@ impl Runtime {
         self.desk.handle = Some(jobs::DeskHandle { runtime, notifier });
     }
 
-    /// Runs Desk with a session open, so its process's commands reach the
-    /// core, and `cap` places.
+    /// Runs Desk with a session open in seat 0 under
+    /// [`TEST_DESK_GRANT`], so the commands of its process
+    /// (`desk_caller_id(TEST_DESK_GRANT)`) reach the core, and `cap` places.
     pub(in crate::runtime) fn open_test_desk(&mut self, cap: u8) {
         self.start_test_desk();
-        self.desk.host.open = true;
+        let thread = self.test_thread();
+        let seat = self.desk.test_seat_mut();
+        seat.thread = Some(thread);
+        seat.host.open = true;
+        seat.grant = Some(TEST_DESK_GRANT);
         self.desk.stored.settings.cap = cap;
+    }
+
+    /// The newest thread, made empty on Claude when there is none.
+    pub(in crate::runtime) fn test_thread(&mut self) -> u64 {
+        match self.desk.threads.newest() {
+            Some(thread) => thread,
+            None => self.test_new_thread(),
+        }
+    }
+
+    /// A new empty thread on Claude, the newest.
+    pub(in crate::runtime) fn test_new_thread(&mut self) -> u64 {
+        self.desk.threads.create(
+            ThreadLine::new(0, Some(AdapterId::CLAUDE), "test", &[]),
+            ThreadBody {
+                number: 0,
+                head: ThreadHead {
+                    item: 0,
+                    text: "test".into(),
+                    mentions: Vec::new(),
+                    attachments: Vec::new(),
+                    at_ms: 0,
+                },
+                conversation: Conversation::default(),
+                queued: Vec::new(),
+                settled_ask: 0,
+            },
+        )
+    }
+
+    /// The newest thread's conversation, for a test that writes one.
+    pub(in crate::runtime) fn test_conversation(&mut self) -> &mut Conversation {
+        let thread = self.test_thread();
+        &mut self
+            .desk
+            .threads
+            .body_mut(thread)
+            .expect("a thread made here is loaded")
+            .conversation
     }
 
     /// Desk installed and on, its process not running a session.
     pub(in crate::runtime) fn close_test_desk(&mut self) {
-        self.desk.host.open = false;
+        if let Some(seat) = self.desk.seats.get_mut(0) {
+            seat.host.open = false;
+        }
+    }
+
+    /// The thread sitting in seat 0, the seat a test of one thread uses.
+    pub(in crate::runtime) fn test_seated_thread(&self) -> Option<u64> {
+        self.desk.test_seat().thread
+    }
+
+    /// What the runner of seat 0, the seat a test of one thread uses, learned.
+    pub(in crate::runtime::desk) fn test_seat_report(&mut self, report: SeatReport) -> bool {
+        self.desk_report(Report::Seat(0, report))
     }
 
     /// What Desk keeps across starts, for a test that writes it as an older
     /// build left it.
     pub(in crate::runtime) fn test_desk_stored(&mut self) -> &mut Stored {
         &mut self.desk.stored
+    }
+}
+
+#[cfg(test)]
+impl Desk {
+    /// Seat 0, the seat a test of one thread uses.
+    fn test_seat(&self) -> &seats::Seat {
+        self.seats.get(0).expect("seat 0")
+    }
+
+    fn test_seat_mut(&mut self) -> &mut seats::Seat {
+        self.seats.get_mut(0).expect("seat 0")
+    }
+
+    /// The newest thread's items, none before the first post.
+    fn test_items(&self) -> &[DeskItem] {
+        self.threads
+            .newest()
+            .and_then(|thread| self.threads.body(thread))
+            .map_or(&[], |body| &body.conversation.items)
+    }
+
+    /// The newest thread's waiting messages.
+    fn test_queued(&self) -> usize {
+        self.threads
+            .newest()
+            .and_then(|thread| self.threads.body(thread))
+            .map_or(0, |body| body.queued.len())
     }
 }
 
@@ -2368,37 +3233,97 @@ mod tests {
         runtime.desk_event(DeskEvent::decode(kind, payload).expect(kind))
     }
 
-    pub(super) fn sent(received: &Receiver<Order>) -> worker::Send {
+    /// A window's `send` call: a post without `thread`, a reply with it;
+    /// whether the core took it.
+    pub(super) fn send(
+        runtime: &mut Runtime,
+        thread: Option<u64>,
+        mut payload: serde_json::Value,
+    ) -> bool {
+        if let Some(thread) = thread {
+            payload["thread"] = json!(thread);
+        }
+        let call = serde_json::from_value(json!({"send": payload})).expect("a send");
+        runtime.desk_thread_call(call).is_ok()
+    }
+
+    /// The box of the one thread these tests talk in: the first message
+    /// posts it as thread 1 and each later one replies to it.
+    pub(super) fn say(runtime: &mut Runtime, payload: serde_json::Value) -> bool {
+        let thread = runtime.desk.threads.line(1).map(|_| 1);
+        send(runtime, thread, payload)
+    }
+
+    /// Thread 1's turn being written, as `desk_live` carries it.
+    pub(super) fn live(runtime: &Runtime) -> Option<&crate::model::DeskLiveTurn> {
+        runtime.snapshot.desk_live.as_ref()?.threads.get(&1)
+    }
+
+    /// Thread 1's page, as a window reads it.
+    pub(super) fn page(runtime: &Runtime) -> crate::model::DeskThreadPage {
+        let read = crate::model::DeskThreadRead {
+            thread: Some(1),
+            ..Default::default()
+        };
+        runtime
+            .desk_thread_page(&read, crate::model::DESK_THREAD_PAGE_BYTES)
+            .expect("thread 1")
+    }
+
+    pub(super) fn sent(received: &Receiver<Order>) -> seat::Send {
         loop {
             match received.try_recv().expect("no Send order") {
-                Order::Send(send) => return send,
+                Order::Seat(_, SeatOrder::Send(send)) => return send,
                 _ => continue,
             }
         }
     }
 
+    /// Thread 1's conversation, its first post too, with each chip as the
+    /// screen draws it now; empty before the first message.
     pub(super) fn items(runtime: &Runtime) -> Vec<DeskItem> {
-        runtime
-            .snapshot
+        let mut items = runtime
             .desk
-            .as_ref()
-            .unwrap()
-            .conversation
-            .items
-            .clone()
+            .threads
+            .body(1)
+            .map(|body| body.conversation.items.clone())
+            .unwrap_or_default();
+        runtime.desk_fill_chips(&mut items);
+        items
     }
 
-    pub(super) fn opened(runtime: &mut Runtime, adapter: AdapterId) {
-        runtime.desk_report(Report::Opened {
-            adapter,
-            session_id: format!("{}-session", adapter.as_str()),
-            resume_failed: false,
-            choices: Choices::default(),
-        });
+    /// The grants the processes a test opens take, one per open and never
+    /// one twice, as the worker's do.
+    static GRANTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
+
+    /// A session of `adapter` opened in seat 0; its process's grant.
+    pub(super) fn opened(runtime: &mut Runtime, adapter: AdapterId) -> u64 {
+        opened_in(runtime, 0, adapter)
+    }
+
+    /// A session of `adapter` opened in `seat` for the turn under way
+    /// there; its process's grant.
+    pub(super) fn opened_in(runtime: &mut Runtime, seat: usize, adapter: AdapterId) -> u64 {
+        let grant = GRANTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let tag = runtime
+            .desk_turn_tag(seat)
+            .expect("a turn opens the seat's process");
+        runtime.desk_report(Report::Seat(
+            seat,
+            SeatReport::Opened {
+                tag,
+                adapter,
+                session_id: format!("{}-session", adapter.as_str()),
+                resume_failed: false,
+                choices: Choices::default(),
+                grant,
+            },
+        ));
+        grant
     }
 
     /// claude-agent-acp 0.99.1's options for a Bash call, in its order.
-    fn claude_options() -> Vec<hide_desk::permission::Choice> {
+    pub(super) fn claude_options() -> Vec<hide_desk::permission::Choice> {
         serde_json::from_value(json!([
             {"id": "allow-once", "kind": "allow_once", "name": "Yes"},
             {"id": "allow-always", "kind": "allow_always",
@@ -2408,9 +3333,13 @@ mod tests {
         .unwrap()
     }
 
-    /// What Desk's worker reports when the agent asks to run `line` and
-    /// offers `options`.
-    fn permission_with(line: &str, options: Vec<hide_desk::permission::Choice>) -> Report {
+    /// What Desk's worker reports when the process that took `grant` asks
+    /// to run `line` and offers `options`.
+    pub(super) fn permission_with(
+        grant: u64,
+        line: &str,
+        options: Vec<hide_desk::permission::Choice>,
+    ) -> SeatReport {
         let action = hide_desk::permission::Action::Command {
             command: line.into(),
             folder: None,
@@ -2421,7 +3350,8 @@ mod tests {
             cwd: "/state/desk/work",
             home: Some("/home/u"),
         };
-        Report::Permission {
+        SeatReport::Permission {
+            grant,
             rpc_id: json!(7),
             options,
             card: hide_desk::permission::card(&action, &place),
@@ -2440,15 +3370,10 @@ mod tests {
         line: &str,
         options: Vec<hide_desk::permission::Choice>,
     ) -> Option<u64> {
-        let before = runtime.desk.stored.conversation.items.len();
-        runtime.desk_report(permission_with(line, options));
-        runtime
-            .desk
-            .stored
-            .conversation
-            .items
-            .get(before)
-            .map(DeskItem::id)
+        let before = runtime.desk.test_items().len();
+        let grant = runtime.desk.test_seat().grant.expect("the seat's process");
+        runtime.test_seat_report(permission_with(grant, line, options));
+        runtime.desk.test_items().get(before).map(DeskItem::id)
     }
 
     fn choose(runtime: &mut Runtime, permission: &str) {
@@ -2470,7 +3395,7 @@ mod tests {
         received
             .try_iter()
             .filter_map(|order| match order {
-                Order::Answer { outcome, .. } => Some(outcome),
+                Order::Seat(_, SeatOrder::Answer { outcome, .. }) => Some(outcome),
                 _ => None,
             })
             .collect()
@@ -2491,7 +3416,7 @@ mod tests {
     fn talking(root: &std::path::Path) -> (Runtime, Receiver<Order>, u64) {
         let (mut runtime, received) = runtime(root);
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "what runs now?"}));
+        say(&mut runtime, json!({"text": "what runs now?"}));
         let tag = sent(&received).tag;
         opened(&mut runtime, AdapterId::CLAUDE);
         (runtime, received, tag)
@@ -2538,6 +3463,298 @@ mod tests {
     /// D-92: `에이전트대로` makes each request a card of the agent's own
     /// options as it names them, but a line of `hide` commands, which Hide
     /// allows once itself; the choice holds from the next request.
+    /// Hide AI's read of a reply, as the analyzer hands it back.
+    fn read_as(line: &str, question: bool) -> Option<crate::labels::DeskReplyRead> {
+        Some(crate::labels::DeskReplyRead {
+            line: line.into(),
+            question,
+        })
+    }
+
+    /// The newest thread's row as the section has it now.
+    fn newest_row(runtime: &mut Runtime) -> crate::model::DeskThreadRow {
+        runtime.snapshot_delta_payload(0);
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        section.rows.last().unwrap().clone()
+    }
+
+    /// Thread and reply of a turn that answered `text` and ended.
+    fn answered(runtime: &mut Runtime, tag: u64, text: &str) -> (u64, u64) {
+        runtime.test_seat_report(SeatReport::Text {
+            tag,
+            text: text.into(),
+        });
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Done,
+        });
+        let thread = runtime.desk.threads.newest().unwrap();
+        let reply = runtime
+            .desk
+            .threads
+            .line(thread)
+            .unwrap()
+            .last_reply
+            .unwrap();
+        (thread, reply)
+    }
+
+    /// D-11, D-29, D-30, B53: a reply Hide AI reads as a question puts its
+    /// thread asking and on Needs You with its line as the row's summary;
+    /// reading it takes the line away but not the asking, the thread's next
+    /// turn ends the asking and keeps the summary, and the same read coming
+    /// again then changes nothing.
+    #[test]
+    fn a_reply_read_as_a_question_asks_until_its_next_turn_and_is_on_needs_you_until_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let (thread, reply) = answered(&mut runtime, tag, "A와 B 중 어느 쪽으로 할까요?");
+        let asks: Vec<_> = runtime
+            .desk
+            .verdicts
+            .iter()
+            .map(|ask| {
+                (
+                    ask.thread,
+                    ask.reply,
+                    ask.operator.as_str(),
+                    ask.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            asks,
+            [(
+                thread,
+                reply,
+                "what runs now?",
+                "A와 B 중 어느 쪽으로 할까요?"
+            )]
+        );
+        // No analyzer runs here: the asks are let go, not kept.
+        assert!(runtime.take_desk_verdicts().is_none());
+        assert!(runtime.desk.verdicts.is_empty());
+
+        let read = |runtime: &mut Runtime| {
+            let row = newest_row(runtime);
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            (
+                row.state,
+                (row.mark, row.mark_read),
+                row.summary,
+                section
+                    .asks
+                    .iter()
+                    .map(|ask| ask.id.clone())
+                    .collect::<Vec<_>>(),
+                runtime.snapshot.navigator.agent_scope.desk_asks.clone(),
+            )
+        };
+        let summary = Some("A와 B 중 고르기".to_owned());
+        assert!(runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: read_as("A와 B 중 고르기", true),
+        }));
+        assert_eq!(
+            read(&mut runtime),
+            (
+                crate::model::DeskThreadState::Asking,
+                (crate::agent_state::RowMark::Turn, false),
+                summary.clone(),
+                vec![format!("desk:{thread}:{reply}")],
+                vec![thread]
+            )
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": thread, "through": reply})
+        ));
+        assert_eq!(
+            read(&mut runtime),
+            (
+                crate::model::DeskThreadState::Asking,
+                (crate::agent_state::RowMark::Turn, true),
+                summary.clone(),
+                vec![],
+                vec![]
+            )
+        );
+
+        assert!(send(&mut runtime, Some(thread), json!({"text": "A로"})));
+        sent(&received);
+        assert_eq!(
+            read(&mut runtime),
+            (
+                crate::model::DeskThreadState::Thinking,
+                (crate::agent_state::RowMark::Going, false),
+                summary.clone(),
+                vec![],
+                vec![]
+            )
+        );
+        assert!(!runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: read_as("A와 B 중 고르기", true),
+        }));
+        assert_eq!(
+            read(&mut runtime),
+            (
+                crate::model::DeskThreadState::Thinking,
+                (crate::agent_state::RowMark::Going, false),
+                summary,
+                vec![],
+                vec![]
+            )
+        );
+    }
+
+    /// D-30: a reply that does not ask keeps Hide AI's line as its row's
+    /// summary and asks nothing; the read moves the row's `rev`, so every
+    /// window reads the thread again. A newer reply shows its own first line
+    /// until its read lands, and a read of the older reply then is dropped.
+    #[test]
+    fn every_reply_end_keeps_its_line_as_the_rows_summary_and_only_a_question_asks() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let (thread, reply) = answered(
+            &mut runtime,
+            tag,
+            "**테스트** 셋을 다 돌렸어요.\n모두 통과.",
+        );
+        let before = newest_row(&mut runtime);
+        assert_eq!(before.summary, None);
+        assert!(runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: read_as("테스트 3개 모두 통과", false),
+        }));
+        let row = newest_row(&mut runtime);
+        assert_eq!(row.summary.as_deref(), Some("테스트 3개 모두 통과"));
+        assert_eq!(row.state, crate::model::DeskThreadState::Done);
+        assert_ne!(row.rev, before.rev, "a read moves the row");
+        assert!(
+            runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .unwrap()
+                .asks
+                .is_empty()
+        );
+        assert!(runtime.snapshot.navigator.agent_scope.desk_asks.is_empty());
+
+        assert!(send(&mut runtime, Some(thread), json!({"text": "하나 더"})));
+        let next = sent(&received);
+        let (_, newer) = answered(&mut runtime, next.tag, "하나 더 돌렸어요");
+        let row = newest_row(&mut runtime);
+        assert_eq!(row.summary, None, "a newer reply shows its own first line");
+        assert_eq!(
+            row.preview,
+            Some(crate::model::DeskThreadPreview::Text {
+                text: "하나 더 돌렸어요".into()
+            })
+        );
+        assert!(!runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: read_as("테스트 3개 모두 통과", false),
+        }));
+        assert!(runtime.desk_report(Report::Verdict {
+            thread,
+            reply: newer,
+            read: read_as("하나 더 통과", false),
+        }));
+        assert_eq!(
+            newest_row(&mut runtime).summary.as_deref(),
+            Some("하나 더 통과")
+        );
+    }
+
+    /// D-30: with Hide AI off or failing the read brings nothing, so the row
+    /// keeps the reply's first line and asks nothing.
+    #[test]
+    fn a_failed_read_leaves_no_summary_and_the_first_line_shows() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, tag) = talking(root.path());
+        let (thread, reply) = answered(&mut runtime, tag, "어느 쪽으로 할까요?");
+        assert!(!runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            read: None,
+        }));
+        let row = newest_row(&mut runtime);
+        assert_eq!(row.summary, None);
+        assert_eq!(row.state, crate::model::DeskThreadState::Done);
+        assert_eq!(
+            row.preview,
+            Some(crate::model::DeskThreadPreview::Text {
+                text: "어느 쪽으로 할까요?".into()
+            })
+        );
+    }
+
+    /// D-29, B37, B54: a card that waits puts its thread on this machine's
+    /// Needs You, counted with the agents, until it is answered; switching
+    /// Hide Bot off takes it away.
+    #[test]
+    fn a_waiting_card_is_its_threads_needs_you_line_until_answered() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, _) = talking(root.path());
+        choose(&mut runtime, "agent");
+        let needs_you = |runtime: &mut Runtime| {
+            runtime.snapshot_delta_payload(0);
+            let scope = &runtime.snapshot.navigator.agent_scope;
+            (scope.desk_asks.clone(), scope.overview_needs_you)
+        };
+        let (none, before) = needs_you(&mut runtime);
+        assert_eq!(none, Vec::<u64>::new());
+
+        let waiting = request(&mut runtime, "touch notes.md").expect("a card");
+        let thread = runtime.desk.threads.newest().unwrap();
+        assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
+        let asks = &runtime.snapshot.desk_threads.as_deref().unwrap().asks;
+        assert!(matches!(
+            asks.as_slice(),
+            [crate::model::DeskThreadAsk {
+                ask: crate::model::DeskThreadAskKind::Approval {
+                    card: DeskCardKind::Command
+                },
+                ..
+            }]
+        ));
+        // Each card is its own ask, named by its item.
+        assert_eq!(asks[0].id, format!("desk:{thread}:{waiting}"));
+        // Read, a card stays until it is answered, as a session's approval does.
+        assert!(event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": thread, "through": waiting})
+        ));
+        assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
+        assert!(event(
+            &mut runtime,
+            "desk_approval",
+            json!({"id": waiting, "option": "allow-once"})
+        ));
+        assert_eq!(needs_you(&mut runtime), (vec![], before));
+
+        let second = request(&mut runtime, "touch more.md").expect("a second card");
+        assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
+        assert_eq!(
+            runtime.snapshot.desk_threads.as_deref().unwrap().asks[0].id,
+            format!("desk:{thread}:{second}")
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_settings_set",
+            json!({"enabled": false})
+        ));
+        assert_eq!(needs_you(&mut runtime), (vec![], before));
+    }
+
     #[test]
     fn as_the_agent_each_request_is_a_card_of_its_options_but_a_hide_line() {
         let root = tempfile::tempdir().unwrap();
@@ -2600,7 +3817,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, _) = talking(root.path());
         let id = ask(&mut runtime);
-        assert_eq!(runtime.snapshot.desk.as_ref().unwrap().approvals_waiting, 1);
+        assert_eq!(runtime.desk.test_seat().approvals.len(), 1);
         assert!(!event(
             &mut runtime,
             "desk_approval",
@@ -2730,9 +3947,19 @@ mod tests {
             json!({"id": id, "option": "reject-once", "text": "  끝날 때까지\n기다렸다가 지워줘 "})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(orders.iter().any(|order| matches!(order,
-            Order::Answer { outcome, .. } if *outcome == selected("reject-once"))));
-        assert!(orders.iter().any(|order| matches!(order, Order::Cancel)));
+        let answered = orders.iter().position(|order| {
+            matches!(order,
+            Order::Seat(_, SeatOrder::Answer { outcome, .. }) if *outcome == selected("reject-once"))
+        });
+        let cancelled = orders
+            .iter()
+            .position(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel)));
+        // The agent hears the refusal before the turn is cancelled (review
+        // round 2, O1).
+        assert!(
+            matches!((answered, cancelled), (Some(answer), Some(cancel)) if answer < cancel),
+            "{answered:?} {cancelled:?}"
+        );
         let line = "끝날 때까지 기다렸다가 지워줘";
         assert!(matches!(
             card(&runtime, id),
@@ -2740,7 +3967,7 @@ mod tests {
                 if refusal == line
         ));
 
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Cancelled,
         });
@@ -2771,25 +3998,29 @@ mod tests {
             json!({"id": id, "option": "reject-once", "text": "   "})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(!orders.iter().any(|order| matches!(order, Order::Cancel)));
+        assert!(
+            !orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel)))
+        );
         // The agent says the refusal itself, as Claude Code, Pi and omp do.
         said(
             &mut runtime,
             tag,
             " It was refused, so nothing was deleted.",
         );
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
         });
         assert!(
             !received
                 .try_iter()
-                .any(|order| matches!(order, Order::Send(_)))
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
     }
 
-    /// OpenCode ends its turn on a refusal that carries no words (its ACP
+    /// An agent can end its turn on a refusal that carries no words (an ACP
     /// reply has no place for them): Desk tells it, so it says so and goes
     /// on as an agent that went on itself would, with no message shown as
     /// the operator's.
@@ -2804,9 +4035,13 @@ mod tests {
             json!({"id": id, "option": "reject-once"})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(!orders.iter().any(|order| matches!(order, Order::Cancel)));
+        assert!(
+            !orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel)))
+        );
         let shown = items(&runtime).len();
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Cancelled,
         });
@@ -2830,14 +4065,14 @@ mod tests {
         ));
 
         // Its answer ends the turn Desk started, and nothing more goes.
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
         });
         assert!(
             !received
                 .try_iter()
-                .any(|order| matches!(order, Order::Send(_)))
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
     }
 
@@ -2854,7 +4089,7 @@ mod tests {
             "desk_approval",
             json!({"id": id, "option": "reject-once"})
         ));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
         });
@@ -2879,13 +4114,36 @@ mod tests {
             "desk_approval",
             json!({"id": id, "option": "reject-once"})
         ));
+        assert!(say(&mut runtime, json!({"text": "clean only dist"})));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(sent(&received).text, "clean only dist");
+    }
+
+    /// Review S1: a refusal with the operator's line is told to the agent
+    /// before a message they queued during the turn, which goes after it.
+    #[test]
+    fn a_refusal_s_line_is_told_before_a_message_queued_during_the_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let id = ask(&mut runtime);
+        assert!(say(&mut runtime, json!({"text": "clean only dist"})));
         assert!(event(
             &mut runtime,
-            "desk_send",
-            json!({"text": "clean only dist"})
+            "desk_approval",
+            json!({"id": id, "option": "reject-once", "text": "keep tmp"})
         ));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        let told = sent(&received);
+        assert!(told.text.ends_with("keep tmp"), "{}", told.text);
+        no_send(&received);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: told.tag,
             outcome: TurnOutcome::Done,
         });
         assert_eq!(sent(&received).text, "clean only dist");
@@ -2909,7 +4167,7 @@ mod tests {
             "desk_approval",
             json!({"id": second, "option": "reject-once"})
         ));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Cancelled,
         });
@@ -2932,23 +4190,80 @@ mod tests {
             json!({"id": id, "option": "reject-once"})
         ));
         said(&mut runtime, tag, "It was refused.");
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
         });
         assert!(
             !received
                 .try_iter()
-                .any(|order| matches!(order, Order::Send(_)))
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
     }
 
     /// The agent writes `text` into the turn's reply.
     fn said(runtime: &mut Runtime, tag: u64, text: &str) {
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag,
             text: text.into(),
         });
+    }
+
+    /// Claude Code wakes on its own when background work ends while Desk's
+    /// agent rests, and Desk shows nothing of it (seen in a real Desk turn,
+    /// mission-115 desk-bg-end); the next turn's read of the record brings
+    /// the end once that turn closed, and it lands at the end of the reply
+    /// the turn it was written in left; one for a turn Desk no longer
+    /// remembers lands nowhere.
+    #[test]
+    fn an_end_written_while_the_agent_rested_lands_in_the_reply_before_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, one) = talking(root.path());
+        said(&mut runtime, one, "started");
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: one,
+            outcome: TurnOutcome::Done,
+        });
+        say(&mut runtime, json!({"text": "did it end?"}));
+        let two = sent(&received).tag;
+        said(&mut runtime, two, "Yes.");
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: two,
+            outcome: TurnOutcome::Done,
+        });
+        let end = |task: &str| {
+            crate::desk::kept_background(&json!({"sessionUpdate": "tool_call",
+                "toolCallId": format!("bg:{task}"), "title": "", "status": "completed",
+                "_meta": {"hide": {"at_ms": crate::links::now_ms(),
+                    "background_end": {"result": "ended", "kind": "command"}}}}))
+            .unwrap()
+        };
+        runtime.test_seat_report(SeatReport::Background {
+            tag: one,
+            line: end("b1"),
+        });
+        runtime.test_seat_report(SeatReport::Background {
+            tag: two + 1,
+            line: end("b2"),
+        });
+        let replies: Vec<Vec<(usize, String)>> = items(&runtime)
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::Reply { lines, .. } => Some(
+                    lines
+                        .iter()
+                        .filter_map(|line| match line {
+                            crate::model::DeskTurnLine::Tool { at, call } => {
+                                Some((*at, call["toolCallId"].as_str()?.to_owned()))
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies, [vec![(7, "bg:b1".to_owned())], vec![]]);
     }
 
     #[test]
@@ -2962,14 +4277,14 @@ mod tests {
             json!({"id": id, "option": "reject-once"})
         ));
         assert!(event(&mut runtime, "desk_stop", json!({})));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Cancelled,
         });
         assert!(
             !received
                 .try_iter()
-                .any(|order| matches!(order, Order::Send(_)))
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
     }
 
@@ -2983,11 +4298,11 @@ mod tests {
         while received.try_recv().is_ok() {}
         for (kind, payload) in [
             ("desk_select", json!({"agent": "claude"})),
-            ("desk_send", json!({"text": "start something"})),
             ("desk_lane", json!({"view_width": 640})),
         ] {
             assert!(!event(&mut runtime, kind, payload), "{kind}");
         }
+        assert!(!say(&mut runtime, json!({"text": "start something"})));
         assert!(received.try_iter().next().is_none());
 
         assert!(event(
@@ -3009,15 +4324,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "what runs now?"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "what runs now?"})));
         sent(&received);
-        opened(&mut runtime, AdapterId::CLAUDE);
+        let grant = opened(&mut runtime, AdapterId::CLAUDE);
         let card = ask(&mut runtime);
-        assert!(runtime.desk_authority("test-node").is_ok());
+        assert!(runtime.desk_authority("test-node", grant).is_ok());
         let before = items(&runtime).len();
 
         assert!(event(
@@ -3026,10 +4337,14 @@ mod tests {
             json!({"enabled": false})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(orders.iter().any(|order| matches!(order, Order::Cancel)));
+        assert!(
+            orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Cancel)))
+        );
         assert!(orders.iter().any(|order| matches!(order, Order::Off)));
         assert_eq!(
-            runtime.desk_authority("test-node"),
+            runtime.desk_authority("test-node", grant),
             Err("desk_not_running".into())
         );
         let items = items(&runtime);
@@ -3053,71 +4368,65 @@ mod tests {
             "desk_select",
             json!({"agent": "claude"})
         ));
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "  what runs now?  "})
-        ));
+        assert!(say(&mut runtime, json!({"text": "  what runs now?  "})));
         let send = sent(&received);
         assert_eq!(send.adapter, AdapterId::CLAUDE);
         assert_eq!(send.text, "what runs now?");
         assert_eq!(send.resume, None);
 
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: "two ".into(),
         });
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: "sessions".into(),
         });
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
-        assert_eq!(live.text.as_deref(), Some("two sessions"));
-        assert!(live.started_at_ms.is_some());
-        assert_eq!(live.step, None);
+        let turn = live(&runtime).expect("a turn being written");
+        assert_eq!(turn.text, "two sessions");
+        assert!(turn.started_at_ms > 0);
+        assert_eq!(turn.step, None);
         // The step the worker tells shows until it tells another or none.
-        let step = |runtime: &Runtime| runtime.snapshot.desk_live.as_ref().unwrap().step;
+        let step = |runtime: &Runtime| live(runtime).and_then(|turn| turn.step);
         let files = Some(hide_desk::permission::Step::Files);
-        assert!(runtime.desk_report(Report::Step {
+        assert!(runtime.test_seat_report(SeatReport::Step {
             tag: send.tag,
             step: files,
         }));
         assert_eq!(step(&runtime), Some(crate::model::DeskStepKind::Files));
-        assert!(!runtime.desk_report(Report::Step {
+        assert!(!runtime.test_seat_report(SeatReport::Step {
             tag: send.tag,
             step: files,
         }));
-        assert!(!runtime.desk_report(Report::Step {
+        assert!(!runtime.test_seat_report(SeatReport::Step {
             tag: send.tag + 1,
             step: Some(hide_desk::permission::Step::Letter),
         }));
-        assert!(runtime.desk_report(Report::Step {
+        assert!(runtime.test_seat_report(SeatReport::Step {
             tag: send.tag,
             step: None,
         }));
         assert_eq!(step(&runtime), None);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: " in @mission(mission-63 결제 흐름 정리 (11-25".into(),
         });
         // A mission whose token is still open is words; the chunk that
         // closes it puts its chip in the reply being written.
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
-        assert!(live.missions.is_empty());
-        runtime.desk_report(Report::Text {
+        assert!(live(&runtime).unwrap().missions.is_empty());
+        runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: ")).".into(),
         });
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
         assert_eq!(
-            live.missions,
+            live(&runtime).unwrap().missions,
             [crate::model::DeskMissionMention {
                 id: "mission-63".into(),
                 title: "결제 흐름 정리 (11-25)".into(),
             }]
         );
-        runtime.desk_report(Report::Step {
+        runtime.test_seat_report(SeatReport::Step {
             tag: send.tag,
             step: Some(hide_desk::permission::Step::Letter),
         });
@@ -3131,16 +4440,15 @@ mod tests {
                 1,
             )
         };
-        assert!(runtime.desk_report(Report::Call {
+        assert!(runtime.test_seat_report(SeatReport::Call {
             tag: send.tag,
             call: call("in_progress"),
         }));
-        assert!(!runtime.desk_report(Report::Call {
+        assert!(!runtime.test_seat_report(SeatReport::Call {
             tag: send.tag + 1,
             call: call("completed"),
         }));
-        let live_lines =
-            |runtime: &Runtime| runtime.snapshot.desk_live.as_ref().unwrap().lines.clone();
+        let live_lines = |runtime: &Runtime| live(runtime).unwrap().lines.clone();
         let said = "two sessions in @mission(mission-63 결제 흐름 정리 (11-25)).".len();
         assert_eq!(
             *live_lines(&runtime),
@@ -3149,29 +4457,32 @@ mod tests {
                 call: call("in_progress")
             }]
         );
-        assert!(runtime.desk_report(Report::Call {
+        assert!(runtime.test_seat_report(SeatReport::Call {
             tag: send.tag,
             call: call("completed"),
         }));
-        assert!(!runtime.desk_report(Report::Call {
+        assert!(!runtime.test_seat_report(SeatReport::Call {
             tag: send.tag,
             call: call("completed"),
         }));
-        assert!(runtime.desk_report(Report::Thought {
+        assert!(runtime.test_seat_report(SeatReport::Thought {
             tag: send.tag,
             text: "check ".into(),
         }));
-        assert!(runtime.desk_report(Report::Thought {
+        assert!(runtime.test_seat_report(SeatReport::Thought {
             tag: send.tag,
             text: "it".into(),
         }));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
         });
 
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        assert_eq!(desk.host.state, DeskHostState::Ready);
+        assert_eq!(
+            runtime.desk.test_seat().host.state,
+            Some(DeskHostState::Ready)
+        );
+        let items = items(&runtime);
         let Some(DeskItem::Reply {
             text,
             state: DeskReplyState::Done,
@@ -3179,7 +4490,7 @@ mod tests {
             lines,
             missions,
             ..
-        }) = desk.conversation.items.last()
+        }) = items.last()
         else {
             panic!("no reply");
         };
@@ -3209,8 +4520,7 @@ mod tests {
                 },
             ]
         );
-        let live = runtime.snapshot.desk_live.as_ref().unwrap();
-        assert_eq!((live.text.as_deref(), live.step), (None, None));
+        assert!(live(&runtime).is_none(), "no turn is written once it ended");
     }
 
     /// An agent that quotes a session's name, `@session(h1:p2 "note")`,
@@ -3221,19 +4531,19 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "who wrote it?"}));
+        say(&mut runtime, json!({"text": "who wrote it?"}));
         let send = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: send.tag,
             text: "@session(h1:p2 \"note-claude\") wrote it.".into(),
         });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
         });
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        let Some(DeskItem::Reply { text, mentions, .. }) = desk.conversation.items.last() else {
+        let items = items(&runtime);
+        let Some(DeskItem::Reply { text, mentions, .. }) = items.last() else {
             panic!("no reply");
         };
         let names: Vec<_> = mentions
@@ -3252,20 +4562,13 @@ mod tests {
         // Switched off in Settings › Agents: Grok is left out.
         kit_on(
             &mut runtime,
-            &[
-                "claude-code",
-                "codex",
-                "opencode",
-                "pi",
-                "omp",
-                "antigravity",
-            ],
+            &["claude-code", "codex", "pi", "omp", "antigravity"],
         );
         runtime.ingest_background_ai(read(&[
             ("claude-code", "ready", true),
             ("codex", "ready", true),
             ("antigravity", "needs_login", true),
-            ("opencode", "ready", false),
+            ("omp", "ready", false),
         ]));
         let desk = runtime.snapshot.desk.as_ref().unwrap();
         let bar: Vec<(&str, &str, Option<bool>)> = desk
@@ -3278,10 +4581,9 @@ mod tests {
             [
                 ("claude", "Claude Code", Some(true)),
                 ("codex", "Codex", Some(true)),
-                // A read that could not check the sign-in claims none.
-                ("opencode", "OpenCode", None),
                 // Not read yet: nothing is claimed.
                 ("pi", "Pi", None),
+                // A read that could not check the sign-in claims none.
                 ("omp", "omp", None),
                 ("agy", "Antigravity", Some(false)),
             ]
@@ -3320,11 +4622,11 @@ mod tests {
                 ("pi", DeskAgentState::Off)
             ]
         );
-        assert!(!event(&mut runtime, "desk_send", json!({"text": "hi"})));
+        assert!(!say(&mut runtime, json!({"text": "hi"})));
         assert!(
             received
                 .try_iter()
-                .all(|order| !matches!(order, Order::Send(_)))
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
     }
 
@@ -3371,22 +4673,25 @@ mod tests {
     fn the_installs_desk_turned_on_starts_show_in_the_bar_and_not_in_the_conversation() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = runtime(root.path());
-        let before = runtime.desk.stored.conversation.items.len();
+        let before = runtime.desk.test_items().len();
         runtime.desk_report(Report::Installing {
             adapter: AdapterId::CODEX,
             asked: false,
         });
-        assert_eq!(runtime.desk.stored.conversation.items.len(), before);
+        assert_eq!(runtime.desk.test_items().len(), before);
         assert_eq!(
             runtime.desk.agents[&AdapterId::CODEX].0,
             DeskAgentState::Preparing
         );
+        // A `다시 받기` is answered in the thread that runs the agent.
+        event(&mut runtime, "desk_select", json!({"agent": "pi"}));
+        say(&mut runtime, json!({"text": "hello"}));
         runtime.desk_report(Report::Installing {
             adapter: AdapterId::PI,
             asked: true,
         });
         assert!(matches!(
-            runtime.desk.stored.conversation.items.last(),
+            runtime.desk.test_items().last(),
             Some(DeskItem::Notice {
                 notice: DeskNotice::Preparing,
                 ..
@@ -3399,18 +4704,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "what runs now"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "what runs now"})));
         let send = sent(&received);
-        runtime.desk_report(Report::OpenFailed {
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Login,
-            turn: Some(send.tag),
+            turn: send.tag,
         });
-        let conversation = &runtime.desk.stored.conversation.items;
+        let conversation = runtime.desk.test_items();
         assert!(
             !conversation
                 .iter()
@@ -3436,15 +4737,15 @@ mod tests {
     fn a_failed_turn_shows_the_agent_s_own_reason_when_it_gave_one() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
-        event(&mut runtime, "desk_select", json!({"agent": "opencode"}));
+        event(&mut runtime, "desk_select", json!({"agent": "pi"}));
         for (text, reason) in [
             ("first", Some("Model not found: bai/gone".to_owned())),
             ("second", None),
         ] {
-            assert!(event(&mut runtime, "desk_send", json!({"text": text})));
+            assert!(say(&mut runtime, json!({"text": text})));
             let send = sent(&received);
-            opened(&mut runtime, AdapterId::OPENCODE);
-            runtime.desk_report(Report::TurnEnded {
+            opened(&mut runtime, AdapterId::PI);
+            runtime.test_seat_report(SeatReport::TurnEnded {
                 tag: send.tag,
                 outcome: TurnOutcome::Failed(reason.clone()),
             });
@@ -3469,18 +4770,19 @@ mod tests {
     fn a_turn_refused_for_the_sign_in_points_at_the_agent_s_login_and_starts_afresh() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
-        event(&mut runtime, "desk_select", json!({"agent": "opencode"}));
-        assert!(event(&mut runtime, "desk_send", json!({"text": "hello"})));
+        event(&mut runtime, "desk_select", json!({"agent": "codex"}));
+        assert!(say(&mut runtime, json!({"text": "hello"})));
         let send = sent(&received);
-        opened(&mut runtime, AdapterId::OPENCODE);
+        opened(&mut runtime, AdapterId::CODEX);
         // What the worker reports for the refusal, in its order.
-        runtime.desk_report(Report::OpenFailed {
-            adapter: AdapterId::OPENCODE,
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CODEX,
             error: OpenError::Login,
-            turn: Some(send.tag),
+            turn: send.tag,
         });
-        runtime.desk_report(Report::Ended {
-            unexpected: false,
+        runtime.test_seat_report(SeatReport::Ended {
+            grant: runtime.desk.test_seat().grant.expect("an open process"),
+            cause: EndCause::Asked,
             detail: None,
             turn: None,
         });
@@ -3495,7 +4797,7 @@ mod tests {
         assert!(
             items.iter().any(|item| matches!(item,
                 DeskItem::Notice { notice: DeskNotice::LoginNeeded, detail: Some(command), .. }
-                    if command == "opencode auth login")),
+                    if command == "codex login")),
             "{items:?}"
         );
         assert!(
@@ -3508,9 +4810,11 @@ mod tests {
             )),
             "{items:?}"
         );
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        assert_eq!(desk.host.state, DeskHostState::Idle);
-        assert!(event(&mut runtime, "desk_send", json!({"text": "hello"})));
+        assert_eq!(
+            runtime.desk.test_seat().host.state,
+            Some(DeskHostState::Idle)
+        );
+        assert!(say(&mut runtime, json!({"text": "hello"})));
         assert_eq!(sent(&received).text, "hello");
     }
 
@@ -3531,9 +4835,8 @@ mod tests {
             {"name": "a $b.png", "bytes": 2048, "path": shot.display().to_string()},
             {"name": "install.log", "bytes": 84, "path": log.display().to_string()},
         ]);
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "  why does it drop?  ", "files": files})
         ));
         let send = sent(&received);
@@ -3567,13 +4870,12 @@ mod tests {
             [("a $b.png", 2048), ("install.log", 84)]
         );
 
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Cancelled,
         });
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "why does it drop?", "again": bubble.0})
         ));
         assert_eq!(
@@ -3584,12 +4886,7 @@ mod tests {
 
     /// The files of a message, as the line keeps them.
     fn queued_files(runtime: &Runtime) -> Vec<(String, Vec<String>)> {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
+        page(runtime)
             .queued
             .iter()
             .map(|message| {
@@ -3606,13 +4903,7 @@ mod tests {
     }
 
     fn held(runtime: &Runtime) -> bool {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
-            .queued_held
+        page(runtime).queued_held
     }
 
     /// A message whose file is gone was never asked of the agent, and asking
@@ -3625,16 +4916,15 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let gone = root.path().join("desk-attachments").join("shot.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "look", "files": [{"name": "shot.png", "bytes": 3, "path": gone.display().to_string()}]})
         ));
         let send = sent(&received);
-        assert!(event(&mut runtime, "desk_send", json!({"text": "next"})));
+        assert!(say(&mut runtime, json!({"text": "next"})));
         // The worker finds the file gone and asks no agent.
-        runtime.desk_report(Report::AttachmentsGone { tag: send.tag });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::AttachmentsGone { tag: send.tag });
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Cancelled,
         });
@@ -3671,17 +4961,15 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let first = root.path().join("desk-attachments").join("first.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "one", "files": [{"name": "first.png", "bytes": 5, "path": first.display().to_string()}]})
         ));
         let one = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         let log = root.path().join("desk-attachments").join("install.log");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "and this", "files": [{"name": "install.log", "bytes": 84, "path": log.display().to_string()}]})
         ));
         no_send(&received);
@@ -3696,7 +4984,7 @@ mod tests {
             [first.display().to_string(), log.display().to_string()]
         );
 
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: one.tag,
             outcome: TurnOutcome::Done,
         });
@@ -3720,16 +5008,15 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let shot = root.path().join("desk-attachments").join("shot.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "look", "files": [{"name": "shot.png", "bytes": 3, "path": shot.display().to_string()}]})
         ));
         let look = sent(&received);
-        runtime.desk_report(Report::OpenFailed {
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CLAUDE,
             error: OpenError::Login,
-            turn: Some(look.tag),
+            turn: look.tag,
         });
         assert!(
             !items(&runtime)
@@ -3737,18 +5024,16 @@ mod tests {
                 .any(|item| matches!(item, DeskItem::User { .. })),
             "the message left the conversation"
         );
-        assert_eq!(
-            queued_files(&runtime),
-            [("look".to_owned(), vec![shot.display().to_string()])]
-        );
+        // It is the thread's first post, so it waits as the page's head
+        // with its file, never in the line a window draws.
+        assert!(queued_files(&runtime).is_empty());
+        let head = page(&runtime).head;
+        assert_eq!(head.text, "look");
+        assert_eq!(head.attachments[0].path, shot.display().to_string());
         assert!(held(&runtime));
         no_send(&received);
 
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "signed in"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "signed in"})));
         let again = sent(&received);
         assert_eq!(again.text, format!("\"{}\" look", shot.display()));
         assert_eq!(again.files, [shot.display().to_string()]);
@@ -3764,23 +5049,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        assert!(!event(&mut runtime, "desk_send", json!({"text": "  "})));
+        assert!(!say(&mut runtime, json!({"text": "  "})));
         let shot = root.path().join("shot.png");
-        assert!(event(
+        assert!(say(
             &mut runtime,
-            "desk_send",
             json!({"text": "", "files": [{"name": "shot.png", "bytes": 1, "path": shot.display().to_string()}]})
         ));
         assert!(sent(&received).text.ends_with("shot.png\" "));
     }
 
     fn queued(runtime: &Runtime) -> Vec<(u64, String)> {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
+        page(runtime)
             .queued
             .iter()
             .map(|message| (message.id, message.text.clone()))
@@ -3788,20 +5067,14 @@ mod tests {
     }
 
     fn paused(runtime: &Runtime) -> bool {
-        runtime
-            .snapshot
-            .desk
-            .as_ref()
-            .unwrap()
-            .conversation
-            .queued_paused
+        page(runtime).queued_paused
     }
 
     fn no_send(received: &Receiver<Order>) {
         assert!(
             !received
                 .try_iter()
-                .any(|order| matches!(order, Order::Send(_))),
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
             "a message went"
         );
     }
@@ -3816,11 +5089,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        assert!(event(&mut runtime, "desk_send", json!({"text": "one"})));
+        assert!(say(&mut runtime, json!({"text": "one"})));
         let one = sent(&received);
         opened(&mut runtime, AdapterId::CODEX);
         for text in ["two", "three", "four"] {
-            assert!(event(&mut runtime, "desk_send", json!({"text": text})));
+            assert!(say(&mut runtime, json!({"text": text})));
         }
         no_send(&received);
         let waiting = queued(&runtime);
@@ -3845,7 +5118,7 @@ mod tests {
         // ■ stops the turn and pauses the line behind it (PRD desk-queue
         // D-10, B31): nothing goes when the stopped turn ends.
         assert!(event(&mut runtime, "desk_stop", json!({})));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: one.tag,
             outcome: TurnOutcome::Cancelled,
         });
@@ -3866,7 +5139,7 @@ mod tests {
             "desk_queued_send",
             json!({"id": waiting[0].0})
         ));
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: four.tag,
             outcome: TurnOutcome::Done,
         });
@@ -3889,17 +5162,9 @@ mod tests {
 
         // While "two" is being answered, the line fills to its cap.
         for index in 0..DESK_QUEUED_MAX {
-            assert!(event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("more {index}")})
-            ));
+            assert!(say(&mut runtime, json!({"text": format!("more {index}")})));
         }
-        assert!(!event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "one too many"})
-        ));
+        assert!(!say(&mut runtime, json!({"text": "one too many"})));
         assert_eq!(queued(&runtime).len(), DESK_QUEUED_MAX);
     }
 
@@ -3911,25 +5176,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received, _) = talking(root.path());
         for index in 0..DESK_QUEUED_MAX {
-            assert!(event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("old {index}")})
-            ));
+            assert!(say(&mut runtime, json!({"text": format!("old {index}")})));
         }
         assert!(event(&mut runtime, "desk_queued_clear", json!({})));
-        assert!(event(&mut runtime, "desk_send", json!({"text": "new"})));
+        assert!(say(&mut runtime, json!({"text": "new"})));
         assert!(event(&mut runtime, "desk_queued_restore", json!({})));
-        let cleared = |runtime: &Runtime| {
-            runtime
-                .snapshot
-                .desk
-                .as_ref()
-                .unwrap()
-                .conversation
-                .queued_cleared
-                .clone()
-        };
+        let cleared = |runtime: &Runtime| page(runtime).queued_cleared.clone();
         let refused = cleared(&runtime).unwrap();
         assert_eq!(
             (refused.count, refused.refused),
@@ -3948,7 +5200,7 @@ mod tests {
         assert!(cleared(&runtime).is_none());
     }
 
-    /// A queued message is kept with Desk's store, so after hided starts
+    /// A queued message is kept with its thread, so after hided starts
     /// again it goes once its agent is ready; one the agent refused to start
     /// for its sign-in goes back first and holds the line until the
     /// operator sends again.
@@ -3957,16 +5209,23 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        runtime.desk.stored.queued.push(DeskQueuedMessage {
-            id: 90,
-            text: "kept".into(),
-            at_ms: 0,
-            mentions: Vec::new(),
-            attachments: Vec::new(),
-        });
-        let stored: Stored =
-            serde_json::from_slice(&serde_json::to_vec(&runtime.desk.stored).unwrap()).unwrap();
-        assert_eq!(stored.queued, runtime.desk.stored.queued);
+        let thread = runtime.test_thread();
+        runtime
+            .desk
+            .threads
+            .body_mut(thread)
+            .unwrap()
+            .queued
+            .push(DeskQueuedMessage {
+                id: 90,
+                text: "kept".into(),
+                at_ms: 0,
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                once: false,
+                to_agent: None,
+            });
+        runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {
             runtime.desk_report(Report::Availability(vec![(AdapterId::CLAUDE, state, None)]));
         };
@@ -3976,18 +5235,14 @@ mod tests {
         let kept = sent(&received);
         assert_eq!(kept.text, "kept");
 
-        assert!(event(&mut runtime, "desk_send", json!({"text": "next"})));
-        runtime.desk_report(Report::OpenFailed {
+        assert!(say(&mut runtime, json!({"text": "next"})));
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CLAUDE,
             error: OpenError::Login,
-            turn: Some(kept.tag),
+            turn: kept.tag,
         });
         no_send(&received);
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "after sign-in"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "after sign-in"})));
         // The one the agent never took goes first, kept by the core.
         assert_eq!(sent(&received).text, "kept");
         assert_eq!(
@@ -4003,7 +5258,7 @@ mod tests {
         received
             .try_iter()
             .filter_map(|order| match order {
-                Order::Send(send) => Some(send.text),
+                Order::Seat(_, SeatOrder::Send(send)) => Some(send.text),
                 _ => None,
             })
             .collect()
@@ -4018,13 +5273,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         let one = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "two"}));
+        say(&mut runtime, json!({"text": "two"}));
         // The cap: the turn's end and the process's in one report.
-        runtime.desk_report(Report::Ended {
-            unexpected: true,
+        runtime.test_seat_report(SeatReport::Ended {
+            grant: runtime.desk.test_seat().grant.expect("an open process"),
+            cause: EndCause::CapCrossed,
             detail: Some("the agent left 60 processes".into()),
             turn: Some(TurnEnd {
                 tag: one.tag,
@@ -4038,17 +5294,18 @@ mod tests {
         let two = sent(&received);
         assert_eq!(two.text, "two");
         opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "three"}));
+        say(&mut runtime, json!({"text": "three"}));
         // A crash under the turn ends it as stopped and sends nothing.
-        runtime.desk_report(Report::Ended {
-            unexpected: true,
+        runtime.test_seat_report(SeatReport::Ended {
+            grant: runtime.desk.test_seat().grant.expect("an open process"),
+            cause: EndCause::Crashed,
             detail: Some("killed".into()),
             turn: Some(TurnEnd {
                 tag: two.tag,
                 outcome: TurnOutcome::Ended,
             }),
         });
-        assert!(runtime.desk.turn.is_none());
+        assert!(runtime.desk.test_seat().turn.is_none());
         assert_eq!(sends(&received), Vec::<String>::new());
     }
 
@@ -4060,15 +5317,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         let one = sent(&received);
-        opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "two"}));
+        let first = opened(&mut runtime, AdapterId::CLAUDE);
+        say(&mut runtime, json!({"text": "two"}));
         assert!(event(&mut runtime, "desk_restart", json!({})));
         let two = sent(&received);
         assert_eq!(two.text, "two");
-        runtime.desk_report(Report::Ended {
-            unexpected: false,
+        runtime.test_seat_report(SeatReport::Ended {
+            grant: first,
+            cause: EndCause::Asked,
             detail: None,
             turn: Some(TurnEnd {
                 tag: one.tag,
@@ -4076,15 +5334,15 @@ mod tests {
             }),
         });
         assert_eq!(
-            runtime.desk.turn.as_ref().map(|turn| turn.tag),
+            runtime.desk.test_seat().turn.as_ref().map(|turn| turn.tag),
             Some(two.tag)
         );
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: two.tag,
             text: "응답: 둘".into(),
         });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: two.tag,
             outcome: TurnOutcome::Done,
         });
@@ -4103,13 +5361,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "A"}));
+        say(&mut runtime, json!({"text": "A"}));
         let a = sent(&received);
-        event(&mut runtime, "desk_send", json!({"text": "B"}));
-        runtime.desk_report(Report::OpenFailed {
+        say(&mut runtime, json!({"text": "B"}));
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Login,
-            turn: Some(a.tag),
+            turn: a.tag,
         });
         let texts = |runtime: &Runtime| {
             queued(runtime)
@@ -4117,23 +5375,25 @@ mod tests {
                 .map(|(_, text)| text)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(texts(&runtime), ["A", "B"]);
+        // `A`, the first post, waits as the page's head, ahead of the line.
+        assert_eq!(page(&runtime).head.text, "A");
+        assert_eq!(texts(&runtime), ["B"]);
         assert!(
             !items(&runtime)
                 .iter()
                 .any(|item| matches!(item, DeskItem::User { .. }))
         );
         assert_eq!(sends(&received), Vec::<String>::new());
-        event(&mut runtime, "desk_send", json!({"text": "C"}));
+        say(&mut runtime, json!({"text": "C"}));
         let again = sent(&received);
         assert_eq!(again.text, "A");
-        // The process does not open again: back in line, ahead of B and C.
-        runtime.desk_report(Report::OpenFailed {
+        // The process does not open again: back as the head, ahead of B and C.
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Failed("the process did not start".into()),
-            turn: Some(again.tag),
+            turn: again.tag,
         });
-        assert_eq!(texts(&runtime), ["A", "B", "C"]);
+        assert_eq!(texts(&runtime), ["B", "C"]);
     }
 
     /// letter-47232: a login file can outlive its sign-in, so Hide AI's
@@ -4158,19 +5418,15 @@ mod tests {
         };
         assert_eq!(word(&runtime), Some(true));
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "hi"}));
+        say(&mut runtime, json!({"text": "hi"}));
         let first = sent(&received);
-        runtime.desk_report(Report::OpenFailed {
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Login,
-            turn: Some(first.tag),
+            turn: first.tag,
         });
         assert_eq!(word(&runtime), Some(false));
-        event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "after codex login"}),
-        );
+        say(&mut runtime, json!({"text": "after codex login"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CODEX);
         assert_eq!(word(&runtime), Some(true));
@@ -4184,18 +5440,21 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "A"}));
+        say(&mut runtime, json!({"text": "A"}));
         let a = sent(&received);
-        event(&mut runtime, "desk_send", json!({"text": "B"}));
+        say(&mut runtime, json!({"text": "B"}));
         assert!(event(&mut runtime, "desk_restart", json!({})));
         let b = sent(&received);
         assert_eq!(b.text, "B");
-        runtime.desk_report(Report::OpenFailed {
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Failed("the process did not start".into()),
-            turn: Some(a.tag),
+            turn: a.tag,
         });
-        assert_eq!(runtime.desk.turn.as_ref().map(|turn| turn.tag), Some(b.tag));
+        assert_eq!(
+            runtime.desk.test_seat().turn.as_ref().map(|turn| turn.tag),
+            Some(b.tag)
+        );
         assert!(queued(&runtime).is_empty());
         assert!(
             items(&runtime)
@@ -4212,29 +5471,26 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(&mut runtime, "desk_send", json!({"text": "A"}));
+        say(&mut runtime, json!({"text": "A"}));
         let a = sent(&received);
         for n in 0..DESK_QUEUED_MAX {
-            assert!(event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("q{n}")})
-            ));
+            assert!(say(&mut runtime, json!({"text": format!("q{n}")})));
         }
-        runtime.desk_report(Report::OpenFailed {
+        runtime.test_seat_report(SeatReport::OpenFailed {
             adapter: AdapterId::CODEX,
             error: OpenError::Login,
-            turn: Some(a.tag),
+            turn: a.tag,
         });
         let conversation = |runtime: &Runtime| {
-            let desk = runtime.snapshot.desk.as_ref().unwrap();
+            let page = page(runtime);
             (
-                desk.conversation.queued.len(),
-                desk.conversation.queued_full,
-                desk.conversation.queued_held,
+                page.queued.len(),
+                page.queued.len() >= page.queued_max,
+                page.queued_held,
             )
         };
-        assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX + 1, true, true));
+        // `A`, the first post, waits as the thread's head, never in its line.
+        assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX, true, true));
         no_send(&received);
 
         assert!(event(&mut runtime, "desk_restart", json!({})));
@@ -4242,7 +5498,7 @@ mod tests {
         assert_eq!(again.text, "A");
         assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX, true, false));
         opened(&mut runtime, AdapterId::CODEX);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: again.tag,
             outcome: TurnOutcome::Done,
         });
@@ -4257,10 +5513,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        event(&mut runtime, "desk_send", json!({"text": "two"}));
+        say(&mut runtime, json!({"text": "two"}));
         assert!(event(
             &mut runtime,
             "desk_settings_set",
@@ -4282,19 +5538,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         sent(&received);
         let conversation = |runtime: &Runtime| {
-            let desk = runtime.snapshot.desk.as_ref().unwrap();
-            (desk.conversation.queued_max, desk.conversation.queued_full)
+            let page = page(runtime);
+            (page.queued_max, page.queued.len() >= page.queued_max)
         };
         assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX, false));
         for index in 0..DESK_QUEUED_MAX {
-            event(
-                &mut runtime,
-                "desk_send",
-                json!({"text": format!("m{index}")}),
-            );
+            say(&mut runtime, json!({"text": format!("m{index}")}));
         }
         assert_eq!(conversation(&runtime), (DESK_QUEUED_MAX, true));
         let first = queued(&runtime)[0].0;
@@ -4326,17 +5578,18 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let stop = |runtime: &mut Runtime| {
-            let turn = runtime.desk.turn.as_ref().map(|turn| TurnEnd {
+            let turn = runtime.desk.test_seat().turn.as_ref().map(|turn| TurnEnd {
                 tag: turn.tag,
                 outcome: TurnOutcome::Ended,
             });
-            runtime.desk_report(Report::Ended {
-                unexpected: true,
+            runtime.test_seat_report(SeatReport::Ended {
+                grant: runtime.desk.test_seat().grant.expect("an open process"),
+                cause: EndCause::Crashed,
                 detail: Some("killed".into()),
                 turn,
             });
         };
-        event(&mut runtime, "desk_send", json!({"text": "알파첫째"}));
+        say(&mut runtime, json!({"text": "알파첫째"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         stop(&mut runtime);
@@ -4344,13 +5597,13 @@ mod tests {
         assert!(event(&mut runtime, "desk_restart", json!({})));
         assert_eq!(stopped_notices(&runtime), 0);
 
-        event(&mut runtime, "desk_send", json!({"text": "브라보둘째"}));
+        say(&mut runtime, json!({"text": "브라보둘째"}));
         sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         stop(&mut runtime);
         assert_eq!(stopped_notices(&runtime), 1);
         // The next message starts the process again with no restart.
-        event(&mut runtime, "desk_send", json!({"text": "찰리셋째"}));
+        say(&mut runtime, json!({"text": "찰리셋째"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("claude-session"));
         opened(&mut runtime, AdapterId::CLAUDE);
         assert_eq!(stopped_notices(&runtime), 0);
@@ -4361,14 +5614,18 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "edit it"}));
+        say(&mut runtime, json!({"text": "edit it"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         let card = ask(&mut runtime);
 
         assert!(event(&mut runtime, "desk_restart", json!({})));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(orders.iter().any(|order| matches!(order, Order::End)));
+        assert!(
+            orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::End)))
+        );
         assert!(
             orders
                 .iter()
@@ -4388,77 +5645,65 @@ mod tests {
             json!({"id": card, "option": "allow-once"})
         ));
         // The reply under way stopped with the process.
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: first.tag,
             outcome: TurnOutcome::Done,
         });
 
-        event(&mut runtime, "desk_send", json!({"text": "go on"}));
+        say(&mut runtime, json!({"text": "go on"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("claude-session"));
     }
 
+    /// D-10: a thread runs its agent to its end; another agent in the box
+    /// is the next post's, whose thread opens its own session.
     #[test]
-    fn a_switch_carries_the_conversation_to_the_new_agent_s_first_session() {
+    fn another_agent_in_the_box_takes_the_next_post_and_the_thread_keeps_its_own() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_send", json!({"text": "hello"}));
+        say(&mut runtime, json!({"text": "hello"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.desk_report(Report::Text {
+        runtime.test_seat_report(SeatReport::Text {
             tag: first.tag,
             text: "hi".into(),
         });
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: first.tag,
             outcome: TurnOutcome::Done,
         });
 
+        let before = items(&runtime).len();
         assert!(event(&mut runtime, "desk_select", json!({"agent": "pi"})));
-        assert!(matches!(
-            items(&runtime).last(),
-            Some(DeskItem::Switch {
-                to: AdapterId::PI,
-                carried: crate::model::DeskCarried::All,
-                ..
-            })
-        ));
-        event(&mut runtime, "desk_send", json!({"text": "continue"}));
+        assert_eq!(items(&runtime).len(), before, "no line of a switch");
+        assert!(send(&mut runtime, None, json!({"text": "continue"})));
         let send = sent(&received);
         assert_eq!(send.adapter, AdapterId::PI);
-        assert_eq!(
-            send.carried.as_deref(),
-            Some("Operator: hello\nClaude Code: hi")
-        );
+        assert_ne!(send.thread, first.thread, "a new thread, a new session");
+        assert_eq!(send.carried, None);
+        let first_line = runtime.desk.threads.line(first.thread).unwrap();
+        assert_eq!(first_line.agent, Some(AdapterId::CLAUDE));
     }
 
     #[test]
     fn a_message_past_its_cap_or_without_an_installed_agent_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
-        assert!(!event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "no agent yet"})
-        ));
+        assert!(!say(&mut runtime, json!({"text": "no agent yet"})));
         runtime.desk_report(Report::Availability(vec![(
             AdapterId::PI,
             DeskAgentState::CliMissing,
             Some("pi".into()),
         )]));
         event(&mut runtime, "desk_select", json!({"agent": "pi"}));
-        assert!(!event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "pi is not ready"})
-        ));
+        assert!(!say(&mut runtime, json!({"text": "pi is not ready"})));
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let long = "x".repeat(crate::desk::MAX_MESSAGE_BYTES + 1);
-        assert!(!event(&mut runtime, "desk_send", json!({"text": long})));
+        assert!(!say(&mut runtime, json!({"text": long})));
         assert!(
             received
                 .try_iter()
-                .all(|order| !matches!(order, Order::Send(_)))
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
     }
 
@@ -4625,7 +5870,7 @@ mod tests {
         assert_eq!(lane(&runtime), crate::model::DeskLane::default());
     }
 
-    fn listed(runtime: &mut Runtime, adapter: AdapterId, names: &[&str]) {
+    pub(super) fn listed(runtime: &mut Runtime, adapter: AdapterId, names: &[&str]) {
         let update = json!({"sessionUpdate": "available_commands_update", "availableCommands":
             names.iter().map(|name| json!({"name": name, "description": format!("{name} it")})).collect::<Vec<_>>()});
         runtime.desk_report(Report::Commands {
@@ -4675,6 +5920,8 @@ mod tests {
                 .cloned()
         };
         assert_eq!(commands(&runtime), None);
+        assert!(say(&mut runtime, json!({"text": "hi"})));
+        assert_eq!(commands(&runtime), None);
         opened(&mut runtime, AdapterId::CLAUDE);
         assert_eq!(commands(&runtime), Some(Vec::new()));
         listed(
@@ -4703,7 +5950,6 @@ mod tests {
             (Some(AdapterId::PI), vec!["/session".to_owned()])
         );
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        event(&mut runtime, "desk_new_conversation", json!({}));
         assert_eq!(slash(&runtime).1, ["/compact", "/context"]);
         // A new list replaces the old one whole.
         listed(&mut runtime, AdapterId::CLAUDE, &["review"]);
@@ -4728,6 +5974,7 @@ mod tests {
         };
         let (mut runtime, _received) = start(root.path());
         assert_eq!(slash(&runtime), (Some(AdapterId::CLAUDE), Vec::new()));
+        assert!(say(&mut runtime, json!({"text": "hi"})));
         opened(&mut runtime, AdapterId::PI);
         listed(&mut runtime, AdapterId::CLAUDE, &["compact", "context"]);
         // Dropping the runtime joins its save, as quitting does.
@@ -4889,16 +6136,11 @@ mod tests {
             (runtime, received)
         };
         let (mut runtime, _received) = start(root.path());
-        read_ahead(
-            &mut runtime,
-            AdapterId::OPENCODE,
-            &["init", "review"],
-            "opencode 2.0.29",
-        );
+        read_ahead(&mut runtime, AdapterId::PI, &["init", "review"], "pi 1.0.4");
         drop(runtime);
         let (mut runtime, received) = start(root.path());
         assert_eq!(
-            runtime.snapshot.desk_commands.as_ref().unwrap().lists[&AdapterId::OPENCODE].len(),
+            runtime.snapshot.desk_commands.as_ref().unwrap().lists[&AdapterId::PI].len(),
             2
         );
         while received.try_recv().is_ok() {}
@@ -4913,22 +6155,17 @@ mod tests {
             })
             .expect("a look");
         assert_eq!(
-            marks[&AdapterId::OPENCODE],
-            crate::agent_commands::ReadMark::of("opencode 2.0.29", 1_000)
+            marks[&AdapterId::PI],
+            crate::agent_commands::ReadMark::of("pi 1.0.4", 1_000)
         );
 
         // The same list read again under a new version keeps the new mark.
-        read_ahead(
-            &mut runtime,
-            AdapterId::OPENCODE,
-            &["init", "review"],
-            "opencode 2.0.30",
-        );
+        read_ahead(&mut runtime, AdapterId::PI, &["init", "review"], "pi 1.0.5");
         drop(runtime);
         let saved = crate::agent_commands::AgentCommandsStore::new(path).restore();
         assert_eq!(
-            saved.read[&AdapterId::OPENCODE],
-            crate::agent_commands::ReadMark::of("opencode 2.0.30", 1_000)
+            saved.read[&AdapterId::PI],
+            crate::agent_commands::ReadMark::of("pi 1.0.5", 1_000)
         );
     }
 
@@ -4941,9 +6178,9 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         let turn = |runtime: &mut Runtime, payload: Value| {
-            event(runtime, "desk_send", payload);
+            say(runtime, payload);
             let send = sent(&received);
-            runtime.desk_report(Report::TurnEnded {
+            runtime.test_seat_report(SeatReport::TurnEnded {
                 tag: send.tag,
                 outcome: TurnOutcome::Done,
             });
@@ -4982,11 +6219,21 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        assert!(event(&mut runtime, "desk_send", json!({"text": "/logout"})));
+        // A post of it makes nothing (B32): the box keeps it.
+        assert!(!say(&mut runtime, json!({"text": "/logout"})));
+        assert!(runtime.desk.threads.newest().is_none());
+        // A reply of it stays in the thread with the notice.
+        say(&mut runtime, json!({"text": "hello"}));
+        let hello = sent(&received);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: hello.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(say(&mut runtime, json!({"text": "/logout"})));
         assert!(
             received
                 .try_iter()
-                .all(|order| !matches!(order, Order::Send(_)))
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
         // The last two lines: the operator's message and the notice under it.
         let items = items(&runtime);
@@ -4997,9 +6244,9 @@ mod tests {
             ] if text == "/logout"),
             "{items:?}"
         );
-        // The same words to an agent that keeps the command go.
+        // The same words posted to an agent that keeps the command go.
         event(&mut runtime, "desk_select", json!({"agent": "pi"}));
-        event(&mut runtime, "desk_send", json!({"text": "/logout"}));
+        assert!(send(&mut runtime, None, json!({"text": "/logout"})));
         assert_eq!(sent(&received).text, "/logout");
     }
 
@@ -5011,14 +6258,15 @@ mod tests {
     #[test]
     fn a_session_opened_on_a_command_is_loaded_again_only_once_told() {
         let ended = |runtime: &mut Runtime| {
-            runtime.desk_report(Report::Ended {
-                unexpected: false,
+            runtime.test_seat_report(SeatReport::Ended {
+                grant: runtime.desk.test_seat().grant.expect("an open process"),
+                cause: EndCause::Asked,
                 detail: None,
                 turn: None,
             });
         };
         let finished = |runtime: &mut Runtime, tag: u64| {
-            runtime.desk_report(Report::TurnEnded {
+            runtime.test_seat_report(SeatReport::TurnEnded {
                 tag,
                 outcome: TurnOutcome::Done,
             });
@@ -5027,7 +6275,7 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["context"]);
-        event(&mut runtime, "desk_send", json!({"text": "/context"}));
+        say(&mut runtime, json!({"text": "/context"}));
         let first = sent(&received);
         assert_eq!(
             (first.kind, first.resume),
@@ -5038,7 +6286,7 @@ mod tests {
         // Desk off and on, 다시 시작, a switch and back, a restart: the
         // process ends before the guide went.
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "what is in it?"}));
+        say(&mut runtime, json!({"text": "what is in it?"}));
         let next = sent(&received);
         assert_eq!(next.resume, None);
         assert!(
@@ -5050,15 +6298,17 @@ mod tests {
         );
         // The new session hears the guide with that message, so it is the
         // one loaded after the next end.
-        runtime.desk_report(Report::Opened {
+        runtime.test_seat_report(SeatReport::Opened {
+            tag: next.tag,
             adapter: AdapterId::CLAUDE,
             session_id: "told-session".into(),
             resume_failed: false,
             choices: Choices::default(),
+            grant: 9_000,
         });
         finished(&mut runtime, next.tag);
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "and now?"}));
+        say(&mut runtime, json!({"text": "and now?"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("told-session"));
 
         // An ordinary message in the same process tells the session opened
@@ -5067,15 +6317,15 @@ mod tests {
         let (mut runtime, received) = self::runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["context"]);
-        event(&mut runtime, "desk_send", json!({"text": "/context"}));
+        say(&mut runtime, json!({"text": "/context"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         finished(&mut runtime, first.tag);
-        event(&mut runtime, "desk_send", json!({"text": "what is in it?"}));
+        say(&mut runtime, json!({"text": "what is in it?"}));
         let told = sent(&received);
         finished(&mut runtime, told.tag);
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "and now?"}));
+        say(&mut runtime, json!({"text": "and now?"}));
         assert_eq!(sent(&received).resume.as_deref(), Some("claude-session"));
 
         // An ordinary message whose turn failed may never have reached the
@@ -5084,18 +6334,18 @@ mod tests {
         let (mut runtime, received) = self::runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["context"]);
-        event(&mut runtime, "desk_send", json!({"text": "/context"}));
+        say(&mut runtime, json!({"text": "/context"}));
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         finished(&mut runtime, first.tag);
-        event(&mut runtime, "desk_send", json!({"text": "what is in it?"}));
+        say(&mut runtime, json!({"text": "what is in it?"}));
         let failed = sent(&received);
-        runtime.desk_report(Report::TurnEnded {
+        runtime.test_seat_report(SeatReport::TurnEnded {
             tag: failed.tag,
             outcome: TurnOutcome::Failed(None),
         });
         ended(&mut runtime);
-        event(&mut runtime, "desk_send", json!({"text": "and now?"}));
+        say(&mut runtime, json!({"text": "and now?"}));
         assert_eq!(sent(&received).resume, None);
     }
 
@@ -5109,17 +6359,17 @@ mod tests {
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
         listed(&mut runtime, AdapterId::CLAUDE, &["compact"]);
         let ends = |runtime: &mut Runtime, text: &str, outcome: TurnOutcome| {
-            event(runtime, "desk_send", json!({"text": text}));
+            say(runtime, json!({"text": text}));
             let tag = sent(&received).tag;
-            if !runtime.desk.host.open {
+            if !runtime.desk.test_seat().host.open {
                 opened(runtime, AdapterId::CLAUDE);
             }
-            runtime.desk_report(Report::TurnEnded { tag, outcome });
+            runtime.test_seat_report(SeatReport::TurnEnded { tag, outcome });
             items(runtime).pop()
         };
         let last = ends(&mut runtime, "/compact", TurnOutcome::Done);
         assert!(
-            matches!(&last, Some(DeskItem::Reply { text, compaction: None, state: DeskReplyState::Done, .. }) if text.is_empty()),
+            matches!(&last, Some(DeskItem::Reply { text, state: DeskReplyState::Done, .. }) if text.is_empty()),
             "{last:?}"
         );
         let last = ends(&mut runtime, "hello", TurnOutcome::Done);
@@ -5130,38 +6380,6 @@ mod tests {
         let last = ends(&mut runtime, "/compact", TurnOutcome::Cancelled);
         assert!(
             matches!(&last, Some(DeskItem::User { text, .. }) if text == "/compact"),
-            "{last:?}"
-        );
-    }
-
-    /// OpenCode tells `/compact`'s end only in its session's `_meta`: the
-    /// answer is that one line, not an empty reply.
-    #[test]
-    fn a_compaction_told_outside_the_reply_is_the_answer_s_line() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut runtime, received) = runtime(root.path());
-        event(&mut runtime, "desk_select", json!({"agent": "opencode"}));
-        event(&mut runtime, "desk_send", json!({"text": "/compact"}));
-        let tag = sent(&received).tag;
-        opened(&mut runtime, AdapterId::OPENCODE);
-        runtime.desk_report(Report::Compacted {
-            tag,
-            compaction: hide_desk::adapter::Compaction::Failed(Some(
-                "Nothing to compact yet".into(),
-            )),
-        });
-        runtime.desk_report(Report::TurnEnded {
-            tag,
-            outcome: TurnOutcome::Done,
-        });
-        let last = items(&runtime).pop();
-        assert!(
-            matches!(&last, Some(DeskItem::Reply { text, compaction: Some(compaction), .. })
-            if text.is_empty()
-                && *compaction == crate::model::DeskCompaction {
-                    done: false,
-                    reason: Some("Nothing to compact yet".into()),
-                }),
             "{last:?}"
         );
     }

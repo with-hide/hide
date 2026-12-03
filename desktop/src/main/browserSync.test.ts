@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, linkedFile, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, routedPageRequest, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
 
 const rect = { x: 0, y: 40, width: 800, height: 600 };
 const display = { id: "d1", area_id: "a1", url: "https://a.test/", load: 3, rect, visible: true };
@@ -304,6 +304,35 @@ describe("what a local HTML page may load", () => {
   });
 });
 
+// docs/BROWSER_DISPLAYS.md, Its checkout files: a device's file in this
+// window, or a file of another computer's screen, loads what a local page
+// does, its route standing for its folder.
+describe("what a routed file page may load", () => {
+  const route = { url: "http://127.0.0.1:5000/s3cret/report%2Ehtml", source_url: "file:///Users/me/repo/report.html" };
+  const decide = (url: string, type = "image") => routedPageRequest(route, url, type);
+
+  it("loads its route's files, scripts and styles, and the web's", () => {
+    expect(decide(route.url, "mainFrame")).toEqual({ cancel: false });
+    for (const type of ["image", "stylesheet", "script", "font", "media", "subFrame"]) expect(decide("http://127.0.0.1:5000/s3cret/style.css", type), type).toEqual({ cancel: false });
+    expect(decide("https://cdn.jsdelivr.net/gh/orioncactus/pretendard/pretendard.min.css", "stylesheet")).toEqual({ resolve: "cdn.jsdelivr.net" });
+    expect(decide("https://8.8.8.8/a.js", "script")).toEqual({ cancel: false });
+    expect(decide("https://api.example/data", "xhr")).toEqual({ resolve: "api.example" });
+    expect(decide("data:image/png;base64,AA==")).toEqual({ cancel: false });
+  });
+
+  it("refuses a script's read of its route, any file, and every machine or private network", () => {
+    for (const type of ["xhr", "webSocket", "ping", "other"]) expect(decide("http://127.0.0.1:5000/s3cret/data.json", type), type).toEqual({ cancel: true, boundary: "file" });
+    expect(decide("file:///Users/me/repo/.env", "script")).toEqual({ cancel: true, boundary: "file" });
+    for (const url of ["http://127.0.0.1:5173/api", "http://localhost:5000/s3cret/style.css", "https://127.0.0.1:5000/s3cret/style.css", "http://192.168.0.4/", "http://nas/"]) {
+      expect(decide(url, "image"), url).toEqual({ cancel: true, boundary: "network" });
+    }
+  });
+
+  it("leaves a navigation off its route to the link rules", () => {
+    expect(decide("https://example.com/", "mainFrame")).toEqual({ cancel: true, boundary: "network" });
+  });
+});
+
 describe("pages no slot shows (PRD lane-desk-pair-view B32)", () => {
   it("lays one out at the lane's width for a page, or the window's when narrower, at the window's height", () => {
     expect(offScreenBounds({ width: 1400, height: 820 })).toEqual({ x: 0, y: 0, width: 900, height: 820 });
@@ -372,6 +401,25 @@ describe("another computer's screen's pages", () => {
     expect(new URL(wireFileAddress("//server/share/repo", "r.html")!).host).toBe("");
     expect(sameFileAddress("file:////server/share/repo/r.html#a", "file:////server/share/repo/r.html?b")).toBe(true);
     expect(sameFileAddress("file:////server/share/repo/r.html", "file:///server/share/repo/r.html")).toBe(false);
+  });
+
+  // A page's link to an image or a document of its checkout opens the file
+  // view beside the page; another page, a folder and a file out of the
+  // checkout move the page as before, in every system's spelling.
+  it("open a file page's link to a non-page file of its checkout in the file view, and follow the rest", () => {
+    expect(linkedFile("/Users/me/repo", "file:///Users/me/repo/out/shot.png")).toBe("/Users/me/repo/out/shot.png");
+    expect(linkedFile("/Users/me/repo/", "file:///Users/me/repo/docs/report.pdf?v=2#page=3")).toBe("/Users/me/repo/docs/report.pdf");
+    expect(linkedFile("/srv/문서", `file:///srv/${encodeURIComponent("문서")}/${encodeURIComponent("그림 1.png")}`)).toBe("/srv/문서/그림 1.png");
+    expect(linkedFile("/Users/me/repo", "file:///Users/me/repo/README")).toBe("/Users/me/repo/README");
+    expect(linkedFile("C:/repo", "file:///C:/repo/out/shot.png")).toBe("C:/repo/out/shot.png");
+    expect(linkedFile("//server/share/repo", "file:////server/share/repo/shot.png")).toBe("//server/share/repo/shot.png");
+    expect(linkedFile("//server/share/repo", "file://server/share/repo/shot.png")).toBe("//server/share/repo/shot.png");
+    for (const address of [
+      "file:///Users/me/repo/next.html", "file:///Users/me/repo/b.HTM#top", "file:///Users/me/repo/c.xhtml",
+      "file:///Users/me/repo/out/", "file:///Users/me/repository/shot.png", "file:///Users/me/other/shot.png", "file:///Users/me/repo",
+      "file:///Users/me/repo/a%5C..%5Csecret.png", "https://a.example/shot.png", "not a url",
+    ]) expect(linkedFile("/Users/me/repo", address), address).toBeNull();
+    expect(linkedFile("", "file:///shot.png")).toBeNull();
   });
 
   // TF1: a file page of that computer loads only from its own loopback over

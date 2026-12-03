@@ -78,10 +78,11 @@ test("a Mac an earlier build put Gemini CLI on loses only Hide's Gemini pieces a
     await expect.poll(() => fs.existsSync(path.join(home, OLD_SHARED_SKILL)), { timeout: 60_000 }).toBe(false);
     await expect.poll(() => read(path.join(home, RECORD)), { timeout: 60_000 }).not.toContain("gemini");
 
-    // B1, B8, B31: seven active agents, with neither retired Gemini CLI nor Cursor in the list.
+    // B1, B8, B31: six active agents, with none of retired Gemini CLI, Cursor and OpenCode in the list.
     const list = await openAgents(page, daemon);
-    await expect(list.locator("[data-agent-row]")).toHaveCount(7, { timeout: 60_000 });
+    await expect(list.locator("[data-agent-row]")).toHaveCount(6, { timeout: 60_000 });
     await expect(list.locator('[data-agent-row*="cursor"]')).toHaveCount(0);
+    await expect(list.locator('[data-agent-row*="opencode"]')).toHaveCount(0);
     await expect(list.locator('[data-agent-row*="gemini"]')).toHaveCount(0);
     await expect(list).not.toContainText("Gemini");
     await expect(page.locator("body")).not.toContainText("from the screen");

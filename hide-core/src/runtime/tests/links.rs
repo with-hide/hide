@@ -1020,7 +1020,10 @@ fn native_archive_current_journey(kind: &'static str, flag: &str) {
         "intent-during-start-connect",
     ] {
         let home = tempfile::tempdir().unwrap();
-        let cwd = home.path().canonicalize().unwrap().display().to_string();
+        let cwd = hide_platform::fs::identity::canonical(home.path())
+            .unwrap()
+            .display()
+            .to_string();
         let native_folder =
             crate::fixture::native_session_folder(home.path(), kind, std::path::Path::new(&cwd));
         std::fs::create_dir_all(&native_folder).unwrap();
@@ -1349,7 +1352,10 @@ fn native_fork_current_journey(kind: &'static str) {
         "during-input-confirmation",
     ] {
         let home = tempfile::tempdir().unwrap();
-        let cwd = home.path().canonicalize().unwrap().display().to_string();
+        let cwd = hide_platform::fs::identity::canonical(home.path())
+            .unwrap()
+            .display()
+            .to_string();
         let folder =
             crate::fixture::native_session_folder(home.path(), kind, std::path::Path::new(&cwd));
         std::fs::create_dir_all(&folder).unwrap();
@@ -1726,7 +1732,7 @@ fn resuming_starts_the_providers_resume_and_refuses_what_cannot_resume() {
     }
 
     runtime.snapshot.task_operation = None;
-    assert!(runtime.dispatch_json(&event("opencode", "ses_native1")));
+    assert!(runtime.dispatch_json(&event("agy", "conv-native1")));
     assert_eq!(
         runtime
             .task_agent_launch
@@ -1734,16 +1740,16 @@ fn resuming_starts_the_providers_resume_and_refuses_what_cannot_resume() {
             .map(|launch| (launch.args.clone(), launch.resume_reference.clone())),
         Some((
             vec![
-                "-s".to_owned(),
-                "ses_native1".to_owned(),
-                "--auto".to_owned()
+                "--conversation".to_owned(),
+                "conv-native1".to_owned(),
+                "--dangerously-skip-permissions".to_owned()
             ],
             Some(crate::sidebar::SessionAgentSessionPayload {
                 kind: "id".into(),
-                value: "ses_native1".into(),
+                value: "conv-native1".into(),
             })
         )),
-        "OpenCode's proof reads the id the resume names"
+        "agy's proof reads the id the resume names"
     );
     // A session line names no account: the session's machine says which
     // holds it before the start takes that account's profile (B19).
@@ -1756,7 +1762,7 @@ fn resuming_starts_the_providers_resume_and_refuses_what_cannot_resume() {
             None,
             Some(crate::sidebar::SessionAgentSessionPayload {
                 kind: "id".into(),
-                value: "ses_native1".into(),
+                value: "conv-native1".into(),
             })
         ))
     );
@@ -1764,7 +1770,7 @@ fn resuming_starts_the_providers_resume_and_refuses_what_cannot_resume() {
     // Starts do not grant resume support before each complete reader
     // slice lands; an id that is not one token never reaches a command line.
     for (provider, session, kind) in [
-        ("opencode", "--fork", "agent_start.invalid_resume"),
+        ("agy", "--fork", "agent_start.invalid_resume"),
         ("pi", "native.jsonl", "agent_start.invalid_resume"),
         ("pi", "../native", "agent_start.invalid_resume"),
         ("pi", "--yolo", "agent_start.invalid_resume"),
@@ -1774,6 +1780,9 @@ fn resuming_starts_the_providers_resume_and_refuses_what_cannot_resume() {
         ("omp", "--yolo", "agent_start.invalid_resume"),
         ("grok", "native-one", "agent_start.invalid_resume"),
         ("cursor", "native-one", "agent_start.unknown_provider"),
+        // A session an earlier build's catalog listed for OpenCode, which
+        // 1.3.0 stopped supporting.
+        ("opencode", "ses_native1", "agent_start.unknown_provider"),
         ("unknown", "native-one", "agent_start.unknown_provider"),
         ("claude", "a b", "agent_start.invalid_resume"),
         ("claude", "--dangerous", "agent_start.invalid_resume"),

@@ -28,7 +28,7 @@ import { AgentMark } from "./AgentMark";
 import { agentProductName } from "./agentAdapters";
 import { closeScope, closeSheet, stopWorkCopy, subtreeTitle, type StopWork, type Subtree } from "./close";
 import { RowMark, SubtreeList } from "./components/subtree-list";
-import { DeskMark } from "./components/desk/desk-entry";
+import { HideBotFace } from "./AgentMark";
 import { STATE_PILL } from "./missionList";
 import { composingKey } from "./keys";
 
@@ -59,7 +59,7 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "automation":
       return detail.unseen > 0 ? `${t("automationScreen.title")} · ${t("automationScreen.rowHint", { count: detail.unseen })}` : t("automationScreen.title");
     case "desk":
-      return detail.asking > 0 ? t("desk.lane.threadsCount", { count: detail.asking }) : "";
+      return detail.unread ? t("desk.list.unread") : "";
     case "text":
       return detail.text;
   }
@@ -157,7 +157,7 @@ function KindMark({ item, title }: { item: CycleItem; title: string }) {
   if (item.kind === "main") return <HouseIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "automation") return <RepeatIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
-  if (item.kind === "desk") return <span className="text-muted-foreground"><DeskMark size="md" /></span>;
+  if (item.kind === "desk") return <HideBotFace />;
   return displayMark({ kind: item.kind, label: title });
 }
 
@@ -396,8 +396,9 @@ export function ConfirmTrash({ actions }: { actions: Actions }) {
 
 /**
  * The notices the operator can act on, in the window's corner: the refreshable
- * one offers `refresh_status`, and a view whose unsaved work this page cannot
- * save offers Don't save, the only close that drops it (S7 B5). An info notice
+ * one offers `refresh_status`, a view whose unsaved work this page cannot
+ * save offers Don't save, the only close that drops it (S7 B5), and a
+ * relationship focus that failed and can be asked again offers Retry. An info notice
  * leaves on its own; an important one stays until it is dismissed (design 13).
  */
 export function NoticeToasts({ actions }: { actions: Actions }) {
@@ -407,7 +408,8 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
   return notices.map((notice) => {
     const dontSave = notice.dontSave;
     const storeAsk = notice.storeAsk;
-    const offers = notice.refreshable || dontSave || storeAsk;
+    const retryFocus = notice.retryFocus;
+    const offers = notice.refreshable || dontSave || storeAsk || retryFocus;
     return (
       <Toast
         key={notice.id}
@@ -436,6 +438,19 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
                 {t("agents.human.confirm")}
               </Button>
             ) : null}
+            {retryFocus ? (
+              <Button
+                variant="text"
+                size="inline"
+                data-notice-retry-focus={retryFocus.targetPaneId}
+                onClick={() => {
+                  dismiss(notice.id);
+                  actions.followRelation(retryFocus.sourcePaneId, retryFocus.targetPaneId, retryFocus.label);
+                }}
+              >
+                {t("common.retry")}
+              </Button>
+            ) : null}
             {dontSave ? (
               <Button
                 variant="text"
@@ -460,14 +475,15 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
  * ⌘F over the focused pane, through the core's `pane_find`; the count comes back in the snapshot. An agent with its own
  * find gets this bar only when the core answers `bar`. A pane that shows its conversation finds in the conversation's
  * whole record instead (`session_thread_find`), searched on Enter, ↑ and Enter going to older words, ↓ to newer.
+ * `PaneView` draws it inside the pane that holds the keyboard, under its head, or under the turn row over its
+ * conversation.
  */
-export function FindBar({ actions }: { actions: Actions }) {
+export function FindBar({ actions, paneId }: { actions: Actions; paneId: string }) {
   const { t } = useInterfaceTranslation();
   const open = useUiStore((s) => s.overlay === "find");
   const close = useUiStore((s) => s.closeOverlay);
   const pushEscape = useUiStore((s) => s.pushEscape);
   const find = useShellStore((s) => s.find);
-  const paneId = useShellStore((s) => s.focusedPaneId);
   // The open thread when it is this pane's conversation, shown over its terminal.
   const thread = useShellStore((s) => (s.sessionThread?.pane_id === paneId && s.sessionThread.state !== "closed" ? s.sessionThread : null));
   // The same rule ⌘F opened the bar by (`openFind`): the pane shows its conversation, whether or not its record is read yet.
@@ -476,8 +492,15 @@ export function FindBar({ actions }: { actions: Actions }) {
   const pending = useUiStore((s) => s.agentFindRequest);
   const [term, setTerm] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  // Opening takes the keys. A bar drawn already open, because the keyboard moved to this pane or the pane turned
+  // between its terminal and its conversation, takes them only when they left with the bar's old place, never from
+  // the pane the operator clicked.
+  const wasOpen = useRef(open);
   useEffect(() => {
-    if (open) inputRef.current?.focus();
+    const opened = open && !wasOpen.current;
+    wasOpen.current = open;
+    const loose = document.activeElement === null || document.activeElement === document.body;
+    if (opened || (open && loose)) inputRef.current?.focus();
   }, [open]);
   // The core's answer to ⌘F on an agent with its own find, acted on once:
   // the agent's search takes the typing, or this bar opens. It acts only
@@ -519,12 +542,12 @@ export function FindBar({ actions }: { actions: Actions }) {
   const count = found ?? (find && find.pane_id === paneId && find.term === term ? `${find.index}/${find.total}${find.truncated ? "+" : ""}` : "");
   const reason = conversation ? null : find?.unavailable_reason && find.pane_id === paneId ? find.unavailable_reason : null;
   return (
-    <div data-find-bar="true" className="flex items-center gap-sm border-b border-border bg-card px-md py-xs text-caption">
+    <div data-find-bar={paneId} className="flex shrink-0 items-center gap-sm border-b border-border bg-card px-sm py-xs text-caption">
       <Input
         ref={inputRef}
         value={term}
         placeholder={t(conversation ? "shell.findInConversation" : "commands.find_in_pane")}
-        className="h-(--size-control-sm) flex-1"
+        className="h-(--size-control-sm) min-w-0 flex-1"
         data-find-conversation={conversation || undefined}
         onChange={(event) => setTerm(event.target.value)}
         onKeyDown={(event) => {
@@ -536,7 +559,7 @@ export function FindBar({ actions }: { actions: Actions }) {
           }
         }}
       />
-      <span className="text-muted-foreground" data-find-count={count}>{reason ?? count}</span>
+      <span className={`${reason ? "min-w-0 truncate" : "shrink-0 whitespace-nowrap"} text-muted-foreground`} data-find-count={count}>{reason ?? count}</span>
       <Hint label={t("shell.previousMatch")}>
         <Button variant="ghost" size="icon-sm" aria-label={t("shell.previousMatch")} onClick={() => submit(true)}>
           <ChevronUpIcon />

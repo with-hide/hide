@@ -2371,6 +2371,25 @@ impl Runtime {
                         &super::terminal_input::InputOrigin::Split(id.to_owned()),
                         created,
                     );
+                    // A split shows its new pane with the keyboard on it, as the
+                    // engine focuses it (`Engine::split_pane`). Hide owns the
+                    // keyboard, so it moves its own there now when it was in the
+                    // split's tab, and the engine's layout agrees on arrival.
+                    if matches!(
+                        operation.request,
+                        GeometryRequest::Pane(PaneControlAction::Split { .. })
+                    ) && self
+                        .snapshot
+                        .focused
+                        .pane_id
+                        .as_deref()
+                        .and_then(|pane| self.layout_holding_pane(pane))
+                        .is_some_and(|layout| layout.tab_id == operation.scope_id)
+                    {
+                        let previous = self.snapshot.focused.pane_id.clone();
+                        self.select_terminal_pane(Some(created.to_owned()));
+                        self.release_operator_focus_if_moved(&previous, created);
+                    }
                 }
                 if let Some(current) = self.pane_operations.get_mut(id) {
                     current.phase = "awaiting_topology".to_owned();

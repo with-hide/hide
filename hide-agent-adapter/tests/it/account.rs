@@ -77,7 +77,7 @@ struct Agent {
 // The order of AccountPath::ALL: hooks, hook_trust, plugins, skills,
 // folder_trust, sessions, login, state, usage, mcp. The MCP files are
 // each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
-const AGENTS: [Agent; 7] = [
+const AGENTS: [Agent; 6] = [
     Agent {
         kind: "claude-code",
         by: By::Folder,
@@ -136,40 +136,6 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::Account("archived_sessions"),
             At::Account("config.toml"),
-        ],
-    },
-    Agent {
-        kind: "opencode",
-        by: By::Folder,
-        vars: &[
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_STATE_HOME", "state"),
-        ],
-        forbid: &["OPENCODE_CONFIG_DIR", "OPENCODE_DB"],
-        default: [
-            At::None,
-            At::None,
-            At::Home(".config/opencode/plugins"),
-            At::Shared,
-            At::None,
-            At::Home(".local/share/opencode/opencode.db"),
-            At::None,
-            At::Home(".config/opencode"),
-            At::None,
-            At::Home(".config/opencode/opencode.json"),
-        ],
-        profile: [
-            At::None,
-            At::None,
-            At::Account("config/opencode/plugins"),
-            At::Shared,
-            At::None,
-            At::Account("data/opencode/opencode.db"),
-            At::None,
-            At::Account("config/opencode"),
-            At::None,
-            At::Account("config/opencode/opencode.json"),
         ],
     },
     Agent {
@@ -315,7 +281,6 @@ fn each_agent_names_the_shape_of_its_mcp_file() {
     for (kind, format) in [
         ("claude-code", Some(McpFormat::Claude)),
         ("codex", Some(McpFormat::Codex)),
-        ("opencode", Some(McpFormat::Opencode)),
         ("pi", Some(McpFormat::Pi)),
         ("omp", Some(McpFormat::Claude)),
         ("grok", Some(McpFormat::Grok)),

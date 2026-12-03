@@ -54,6 +54,22 @@ pub(in crate::runtime) enum OpenPayload {
         #[serde(default)]
         beside: bool,
     },
+    /// An HTML file of a registered checkout as its page, as a terminal's
+    /// click on it opens one: a page of Desk's at the file's `file:` address,
+    /// loading from that checkout on its machine. hided checks `path`
+    /// against the checkout as it checks a file's when `device_id` names this
+    /// machine, and hands a device's on, so the core refuses a `device_id`
+    /// that is not the checkout's machine. `request_id` names the open as an
+    /// output's does.
+    Page {
+        workspace_id: String,
+        checkout_id: String,
+        path: String,
+        #[serde(default)]
+        device_id: Option<String>,
+        #[serde(default)]
+        request_id: Option<String>,
+    },
     /// One of Hide's cards: a mission's map, a pull request.
     Card { card: DetailItem },
     /// A View a session opened (D-12): the same file or address opens as a
@@ -198,6 +214,23 @@ impl Runtime {
                 self.desk_open_file(&workspace_id, &checkout_id, &path, preview, beside);
                 true
             }
+            OpenPayload::Page {
+                workspace_id,
+                checkout_id,
+                path,
+                device_id,
+                request_id,
+            } => {
+                self.desk_open_file_page(
+                    &workspace_id,
+                    &checkout_id,
+                    device_id.as_deref(),
+                    &path,
+                    request_id,
+                );
+                // A refusal sets the error the window shows, a change too.
+                true
+            }
             OpenPayload::Card { card } => self.open_card_on(&self.desk_key(), &Place::Desk, card),
             OpenPayload::Output {
                 device_id,
@@ -206,6 +239,62 @@ impl Runtime {
                 request_id,
             } => self.desk_open_output((device_id, checkout), &id, request_id),
         }
+    }
+
+    /// The HTML file `path` of the checkout `workspace_id`/`checkout_id` as a
+    /// page of Desk's desk, in front: the page at the file's `file:` address
+    /// (`hide_platform::path::to_file_url`, the one spelling a terminal's
+    /// click on it opens), loading from that checkout on its machine. `named`
+    /// is the machine the event named, none or empty for this one: hided
+    /// checked the path only when it named this machine, so a name that is not
+    /// the checkout's machine, or a path that is not absolute, opens nothing.
+    /// Its receipt names the display, or why the checkout or the page was
+    /// refused.
+    fn desk_open_file_page(
+        &mut self,
+        workspace_id: &str,
+        checkout_id: &str,
+        named: Option<&str>,
+        path: &str,
+        request_id: Option<String>,
+    ) {
+        let Some((device_id, checkout)) = self.workspace_key(workspace_id, checkout_id) else {
+            self.set_error(
+                "file.invalid_context",
+                "The file's project or checkout is no longer available",
+                false,
+            );
+            self.desk_open_receipt(request_id, Err("desk_page_checkout_gone"));
+            return;
+        };
+        let named = named
+            .filter(|device| !device.is_empty())
+            .unwrap_or(self.node.as_str());
+        if named != device_id || !hide_platform::path::is_wire_absolute(path) {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk",
+                "kind": "desk_views.page_refused",
+                "reason": "file_outside_checkout",
+                "workspace_id": workspace_id,
+                "checkout_id": checkout_id,
+            }));
+            self.set_error(
+                "file.invalid_context",
+                "The file is not in that project's checkout",
+                false,
+            );
+            self.desk_open_receipt(request_id, Err("desk_page_outside_checkout"));
+            return;
+        }
+        let url = hide_platform::path::to_file_url(path, "");
+        let page = self.desk_open_page(
+            &url,
+            ViewOrigin {
+                device_id,
+                path: checkout,
+            },
+        );
+        self.desk_open_receipt(request_id, page);
     }
 
     /// A file of the checkout `workspace_id`/`checkout_id` in front of Desk's

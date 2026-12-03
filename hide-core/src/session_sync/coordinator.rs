@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::labels::worker::{LabelWorker, ObservedAgent};
-use crate::live;
 
 pub(crate) fn spawn(
     context: SessionSyncContext,
@@ -286,6 +285,7 @@ fn run_coordinator(
                                 SessionSyncTarget::Local { .. } => {
                                     guard.tick_agent_sleep(now_unix_ms)
                                         | guard.tick_automations(now_unix_ms)
+                                        | guard.tick_pane_viewing(now_unix_ms)
                                         // Every machine's waits are this
                                         // core's (PRD core-wait D-10).
                                         | guard.tick_waits(now_unix_ms)
@@ -922,16 +922,11 @@ fn publish_session(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    // The unsequenced stream can still contain a layout from an older focus.
-    // A focus that differs from Hide's is read back from the engine, but the
-    // update itself is not held for that answer: it is ingested now with
-    // the differing focus left alone, and the read runs on its own worker
-    // outside the lock.
     let host_scope = match &context.target {
         SessionSyncTarget::Local { socket_path } => socket_path.to_str(),
         SessionSyncTarget::Remote { .. } => None,
     };
-    let (changed, readback) = match runtime.lock() {
+    let changed = match runtime.lock() {
         Ok(mut guard) => {
             // An agent a restore did not resume is ended, with the engine
             // still naming it until an agent shows in its pane.
@@ -941,30 +936,13 @@ fn publish_session(
             guard.note_healing(&device, healing, crate::links::now_ms());
             // The ingest observes this payload for delivery and lays the
             // turns its observations wait on, with this pass's overlay.
-            let (changed, readback) =
-                guard.ingest_observed_session(payload, Some(precomputed), host_scope, overlay);
-            (changed, readback)
+            guard.ingest_observed_session(payload, Some(precomputed), host_scope, overlay)
         }
         Err(_) => return false,
     };
     drop(runtime);
     if changed {
         context.notifier.notify();
-    }
-    if let Some(identity) = readback
-        && let Err(message) = spawn_focus_readback(context, identity.clone())
-    {
-        crate::diagnostic!(json!({
-            "component": "pane_focus",
-            "kind": "pane.focus.stream_readback_not_started",
-            "pane_id": identity.target_id,
-            "message": message,
-        }));
-        if let Some(runtime) = context.runtime.upgrade()
-            && let Ok(mut guard) = runtime.lock()
-        {
-            guard.abandon_pane_focus_readback();
-        }
     }
     true
 }
@@ -991,53 +969,6 @@ fn paths_to_build_from(
         Some(cached) if answers(&cached) || !answers(&runtime) => cached,
         _ => runtime,
     }
-}
-
-/// The worker that reads the engine's focus for a stream move, outside the runtime
-/// lock. It owns the runtime's one readback slot from its start to its last
-/// answer, and the guard frees the slot on any other way out.
-fn spawn_focus_readback(
-    context: &SessionSyncContext,
-    first: crate::runtime::PendingPaneFocusControl,
-) -> Result<(), String> {
-    let engine = Arc::clone(&context.engine);
-    let runtime = context.runtime.clone();
-    let notifier = context.notifier.clone();
-    thread::Builder::new()
-        .name("hide-core-focus-readback".to_owned())
-        .spawn(move || {
-            struct Slot(Weak<Mutex<Runtime>>, bool);
-            impl Drop for Slot {
-                fn drop(&mut self) {
-                    if self.1
-                        && let Some(runtime) = self.0.upgrade()
-                        && let Ok(mut guard) = runtime.lock()
-                    {
-                        guard.abandon_pane_focus_readback();
-                    }
-                }
-            }
-            let mut slot = Slot(runtime.clone(), true);
-            let mut next = Some(first);
-            while let Some(identity) = next.take() {
-                let answer = live::confirm_pane_focus(engine.as_ref(), &identity.target_id);
-                let Some(runtime) = runtime.upgrade() else {
-                    return;
-                };
-                let (changed, following) = match runtime.lock() {
-                    Ok(mut guard) => guard.finish_pane_focus_readback(identity, answer),
-                    Err(_) => return,
-                };
-                drop(runtime);
-                if changed {
-                    notifier.notify();
-                }
-                slot.1 = following.is_some();
-                next = following;
-            }
-        })
-        .map(|_| ())
-        .map_err(|error| format!("focus readback worker could not be started: {error}"))
 }
 
 /// The label worker for this coordinator's engine, built on the
@@ -2013,7 +1944,8 @@ mod worktree_observer_tests {
         fn new() -> Self {
             let directory = tempfile::tempdir_in(workspace::temp_base_outside_any_repository())
                 .expect("isolated observer directory");
-            let root = directory.path().canonicalize().expect("fixture path");
+            let root =
+                hide_platform::fs::identity::canonical(directory.path()).expect("fixture path");
             let path = hide_platform::path::to_wire_lossy(&root);
             let options: CoreOptions = serde_json::from_value(json!({
                 "schema_version": crate::model::SCHEMA_VERSION,

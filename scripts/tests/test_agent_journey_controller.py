@@ -6,6 +6,7 @@ in the journey and has its own platform-boundary checks.
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,10 +15,31 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_journey.controller import Controller, ControllerUnavailable, command_answer
+from agent_journey.controller import COMMAND_SECONDS, SPAWN_EXCHANGE_SECONDS, Controller, ControllerUnavailable, command_answer
 from agent_live_check.processes import ProcessError
 
 DRIVER = Path(__file__).resolve().parents[1] / "agent_journey/controller_command.py"
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def seconds(path, name):
+    """A `Duration::from_secs(N)` constant of the Rust source, by its name."""
+    found = re.findall(rf"const {name}: (?:std::time::)?Duration =\s*(?:std::time::)?Duration::from_secs\((\d+)\);",
+                       (ROOT / path).read_text(encoding="utf-8"))
+    if len(found) != 1:
+        raise AssertionError(f"{path} names {name} {len(found)} times as a Duration in seconds")
+    return int(found[0])
+
+
+class CommandBudget(unittest.TestCase):
+    def test_the_controller_outlives_the_longest_wait_of_a_spawn_the_cli_makes(self):
+        # The daily run of 2026-12-01 cut four first starts at 42 s while the
+        # CLI still waited for their spawns, which it allows 85 s since 2026-11-07.
+        exchange = (seconds("hided/src/workspace_cli.rs", "TIMEOUT")
+                    + seconds("hide-core/src/coordination/mod.rs", "SPAWN_ANSWER_WAIT")
+                    + seconds("hide-core/src/coordination/mod.rs", "HOOK_PASS_WAIT"))
+        self.assertEqual(SPAWN_EXCHANGE_SECONDS, exchange)
+        self.assertGreater(COMMAND_SECONDS, exchange)
 
 
 class ControllerCommand(unittest.TestCase):

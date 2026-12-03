@@ -487,6 +487,10 @@ int main(int argc, char **argv) {
     if (i == 1 && strcmp(argv[i], "-p") == 0 && has_option(argc, argv, "--system-prompt")) return provider(argc, argv);
     if (strcmp(argv[i], "--input-format") == 0) return models();
   }
+  /* Hide AI asks Pi for its models (`pi --list-models`, hide-ai/src/pi.rs):
+     a question, not a session start, so the session the pane runs is left as
+     it is; a fresh launch would write the seed over it. */
+  if (argc == 2 && strcmp(argv[1], "--list-models") == 0) return 0;
   if (getenv("HIDE_E2E_JOURNEY")) return journey(argc, argv);
   if (native_session(argc, argv) != 0) return 1;
   if (agent_pane_runner(argc, argv) != 0) return 1;

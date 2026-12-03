@@ -68,6 +68,9 @@ let unanswered = 0;
 /** Stages to drop on the computer, sent ahead of any other upload frame once the window has room. */
 const cancels: string[] = [];
 let fileCounter = 0;
+/** Moves on when the bar is emptied for another conversation or computer: what was picked before then goes nowhere. */
+let generation = 0;
+export const uploadGeneration = () => generation;
 
 /** The connection's sender; set once by `connection.ts`. */
 export function bindUploads(send: (message: PhoneMessage) => boolean): void {
@@ -139,6 +142,8 @@ export function addFile(id: string, file: PreparedFile): void {
 
 /** A picked file that is not attached leaves the bar with the line that says why: too large before it was read, or unreadable. */
 export function leaveFile(id: string, notice: FileNotice): void {
+  // A slot gone with the computer it was picked for says nothing on the next one.
+  if (!files().some((candidate) => candidate.id === id)) return;
   patch({ files: files().filter((candidate) => candidate.id !== id), fileNotice: notice });
 }
 
@@ -169,6 +174,7 @@ export function retryFile(id: string): void {
 
 /** Every file leaves the bar, and the computer drops what it took: the detail closed, or the computer no longer takes files. */
 export function dropFiles(): void {
+  generation += 1;
   for (const id of held.keys()) cancel(stages.get(id));
   active = null;
   held.clear();
@@ -314,13 +320,22 @@ export function filesSent(key: AgentKey, ids: readonly string[]): void {
   patch(left.length > 0 ? { files: left } : { files: [], fileNotice: null });
 }
 
-/** Forgets what this module holds; for tests. */
-export function resetUploads(): void {
+/**
+ * Forgets every file and upload of the computer that was open, its cancels included, so nothing of it is sent to the next one; the
+ * store's own lines go with the store's reset.
+ */
+export function forgetUploads(): void {
+  generation += 1;
   active = null;
   unanswered = 0;
   cancels.length = 0;
   held.clear();
   stages.clear();
+}
+
+/** Forgets what this module holds; for tests. */
+export function resetUploads(): void {
+  forgetUploads();
   patch({ sent: [] });
   sender = () => false;
 }

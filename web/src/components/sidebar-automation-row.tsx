@@ -1,7 +1,5 @@
-import { RepeatIcon } from "lucide-react";
 import { useMemo } from "react";
 import type { Actions } from "../actions";
-import { useAgentLogosShown } from "../agentLogoMode";
 import { deviceScope } from "../agentScope";
 import { LookLine } from "../automationMarks";
 import { isOnce, pauseReasonText } from "../automationWords";
@@ -9,6 +7,7 @@ import { AgentRowMark } from "../AgentRowMark";
 import { frontDeviceId } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
+import { AutomationMark } from "./automation-mark";
 import { automationAsks, automationLooks, everyDeviceLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
@@ -85,11 +84,6 @@ export function AutomationLookAnswer({ look, className }: { look: AutomationLook
 }
 
 
-/** The automation mark, where an agent's logo stands on the rows beside it. */
-export function AutomationMark({ className }: { className?: string }) {
-  return <RepeatIcon aria-hidden="true" className={cn("shrink-0 text-muted-foreground", className)} />;
-}
-
 /** The name of the machine that runs it while another is in front, for its row's chip. */
 function useRowDevice(deviceId: string): string | null {
   const { t } = useInterfaceTranslation();
@@ -106,7 +100,6 @@ function useRowDevice(deviceId: string): string | null {
  */
 export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: AutomationAsk; inset: string; actions: Actions } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
-  const logos = useAgentLogosShown();
   const device = useRowDevice(ask.device_id);
   const reason = pauseReasonText(ask.reason, t);
   const name = [ask.automation.name, device, t("automationScreen.title"), reason].filter(Boolean).join(", ");
@@ -127,7 +120,7 @@ export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: Au
         markClassName="pointer-events-none"
         mark={<>
           <StatusMark mark="turn" />
-          {logos ? <AutomationMark className="size-(--size-agent-badge-compact)" /> : null}
+          <AutomationMark kind={isOnce(ask.automation) ? "once" : "repeat"} />
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.automation.name}</span>
@@ -145,12 +138,12 @@ export function SidebarAutomationRow({ ask, inset, actions, ...data }: { ask: Au
 
 /**
  * A once automation whose run ended, its own Needs You row (mission-104 S-4):
- * `<이름>` with the Needs You badge carrying a clock, `자동화 · 한 번 · ✓ 끝남
+ * `<이름>` with the turn mark and the clock in the logo's place, `자동화 · 한 번 · ✓ 끝남
  * · 4분` under it and the run's answer quoted; the row opens that run in the
  * automation screen, which puts it away. The 프로젝트 list's Needs You and the
  * 태스크 list's 내 차례 both draw it, after the automations stopped for a person.
  * With `rest` it is an automation's run looked at after it came to Needs You,
- * in the 태스크 list's 쉬는 중: the badge hollow as a read ask's, the clock or
+ * in the 태스크 list's 쉬는 중: the turn mark dimmed as a read ask's, the clock or
  * the repeat arrow as the automation runs, its line in a resting row's grey,
  * and its time since the run ended.
  */
@@ -177,8 +170,8 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, .
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
-          <StatusMark mark="turn" read={rest} automation={once ? "once" : "repeat"} />
-          <AgentRowMark kind={look.automation.agent.kind} />
+          <StatusMark mark="turn" read={rest} />
+          <AgentRowMark kind={look.automation.agent.kind} automation={once ? "once" : "repeat"} />
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{look.automation.name}</span>

@@ -7,6 +7,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { clientI18n } from "../i18n/translator";
 import type { SnapshotRest, StoreReport } from "../snapshot";
 import { useShellStore } from "../store";
+import { useUiStore } from "../ui";
 import { SkillsTab } from "./SkillsTab";
 
 // Settings › 스킬·MCP before and after a machine's first store report: three
@@ -19,10 +20,10 @@ afterEach(() => {
 
 const agents = [{ id: "claude-code", label: "Claude Code", availability: "available", enabled: true, chosen: false, skill: { state: "installed", why: null, location: null }, hook: null, doc_url: "https://example.test" }];
 
-async function render(store: StoreReport | undefined, send: (event: unknown) => void = () => {}, remote = false) {
+async function render(store: StoreReport | undefined, send: (event: unknown) => void = () => {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("en");
-  const rest = { status: { remote: [] }, navigator: { devices: [{ id: "mac", kind: remote ? "remote" : "local", state: "ready", kit: { agents, components: [], store } }] } } as unknown as SnapshotRest;
+  const rest = { status: { remote: [] }, navigator: { devices: [{ id: "mac", kind: "local", state: "ready", kit: { agents, components: [], store } }] } } as unknown as SnapshotRest;
   useShellStore.setState({ rest, connection: "live" });
   const container = document.createElement("div");
   document.body.append(container);
@@ -33,23 +34,16 @@ async function render(store: StoreReport | undefined, send: (event: unknown) => 
 
 const report = (items: StoreReport["items"]): StoreReport => ({ columns: { skill: [{ id: "claude", agents: ["claude-code"] }] }, items, unmanaged: [], trash: [], previews: [], diffs: [] }) as StoreReport;
 
-it.each(["refused", "done"] as const)("shows a device copy failure when the answer is %s, and lets the operator retry", async (state) => {
-  const events: unknown[] = [];
-  const { container, unmount } = await render(report([]), (event) => events.push(event), true);
+// A settings copy's follow-up row ("MCP github: key empty") opens this
+// machine's Skills & MCP page with that server's keys dialog, once.
+it("opens the keys of the MCP server a settings copy's follow-up names", async () => {
+  const server = { name: "github", reach: { kind: "local", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], env: ["GITHUB_TOKEN"] } };
+  const item = { id: "mcp:github", kind: "mcp", name: "github", source: { kind: "pasted" }, version: { kind: "folder" }, on: true, server, cells: [{ column: "claude", state: "failed", why: "GITHUB_TOKEN of github has no value" }] };
+  useUiStore.getState().requestFollowUp({ kind: "mcp", server: "github" });
+  const { unmount } = await render({ ...report([]), columns: { mcp: [{ id: "claude", agents: ["claude-code"] }] }, items: [item] } as unknown as StoreReport);
   try {
-    const button = () => container.querySelector<HTMLButtonElement>("[data-store-copy]")!;
-    await act(async () => button().click());
-    expect(button().disabled).toBe(true);
-    const request = events.map((event) => event as { kind: string; payload: { request_id: string } }).find((event) => event.kind === "kit_store_copy")!;
-    await act(async () => {
-      const rest = useShellStore.getState().rest!;
-      useShellStore.setState({ rest: { ...rest, status: { ...rest.status, store_answers: [{ request_id: request.payload.request_id, device_id: "mac", state, ...(state === "refused" ? { refused: { cause: "too_large" as const, reason: "copy limit" } } : {}), outcomes: state === "done" ? [{ change: { op: "check_updates" }, refused: { cause: "failed", reason: "the device could not receive it" } }] : [] }] } } });
-    });
-    expect(container.querySelector("[data-store-copy-failed]")?.getAttribute("aria-label")).toBe(state === "refused" ? "Too large to install" : "Could not be done");
-    expect(button().disabled).toBe(false);
-    await act(async () => button().click());
-    expect(container.querySelector("[data-store-copy-failed]")).toBeNull();
-    expect(button().disabled).toBe(true);
+    expect(document.querySelector('[data-store-dialog="keys"]')).not.toBeNull();
+    expect(useUiStore.getState().followUpRequested).toBeNull();
   } finally {
     await unmount();
   }

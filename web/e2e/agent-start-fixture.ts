@@ -5,7 +5,7 @@ import path from "node:path";
 import type { EngineServer } from "./engine-fixture";
 import { fixtureExecutable } from "./platform-fixture";
 
-export const resumeFlags: Record<string, string> = { codex: "resume", opencode: "-s", pi: "--session", agy: "--conversation" };
+export const resumeFlags: Record<string, string> = { codex: "resume", pi: "--session", agy: "--conversation" };
 
 /** The version omp's extension sends with each report, read from where the helper that checks it takes it. */
 function extensionVersion(): number {

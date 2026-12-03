@@ -1,4 +1,4 @@
-import { ArrowUpIcon, ChevronDownIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
@@ -101,12 +101,19 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   );
 }
 
-/** The files a message carried, over its bubble at the right (B41); a picture this window still draws is a press that opens the `index`th file. */
-export function SentAttachments({ files, onOpen }: { files: readonly SentAttachment[]; onOpen?: (index: number) => void }) {
-  if (files.length === 0) return null;
+/**
+ * The files a message carried, over its bubble at the right (B41); a picture this window still draws is a press that
+ * opens the `index`th file. `small` draws them at the tray's size from the left, under a Hide Bot post (PRD
+ * hide-bot-threads D-31), as wide as the column so three tiles and `+n` stand on one line, and `more` counts the files
+ * past those drawn as `+n`.
+ */
+export function SentAttachments({ files, small = false, more = 0, onOpen }: { files: readonly SentAttachment[]; small?: boolean; more?: number; onOpen?: (index: number) => void }) {
+  const { t } = useInterfaceTranslation();
+  if (files.length === 0 && more === 0) return null;
   return (
-    <ul className="flex max-w-(--size-pr-popover) flex-wrap justify-end gap-xs self-end" data-desk-sent-attachments={files.length}>
-      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} />)}
+    <ul className={cn("flex flex-wrap gap-xs", small ? "justify-start self-start" : "max-w-(--size-pr-popover) justify-end self-end")} data-desk-sent-attachments={files.length}>
+      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} />)}
+      {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>
   );
 }
@@ -123,7 +130,9 @@ export function SentAttachments({ files, onOpen }: { files: readonly SentAttachm
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
  * it is a plain text box.
  */
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
+
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -134,6 +143,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   placeholder: string;
   /** The files attached so far; without it the box takes none. */
   tray?: ComposerTray;
+  /** Files a cancelled post gave back, which Hide holds for the box (PRD hide-bot-threads B24): drawn before the tray's, each with its `✕`. */
+  kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
@@ -167,7 +178,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const { t } = useInterfaceTranslation();
   const picker = useRef<HTMLInputElement>(null);
   const files = tray?.files ?? [];
-  const empty = value.trim() === "" && files.length === 0;
+  const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     onKeyDown?.(event);
@@ -208,9 +219,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             onFocus={() => setInside(true)}
             onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
           >
-            {files.length > 0 ? (
+            {files.length + kept.length > 0 ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.
-              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length}>
+              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length + kept.length}>
+                {kept.map((file) => <AttachmentTile key={`kept:${file.path}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
                 {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
               </ul>
             ) : null}
@@ -304,7 +316,7 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
           </Button>
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent align="end" side="top" sideOffset={DESK_MENU_GAP} className={cn(DESK_MENU_DROPDOWN, "max-h-(--radix-dropdown-menu-content-available-height)", wide ? "w-(--size-picker-popover) max-w-(--radix-dropdown-menu-content-available-width)" : "min-w-(--size-tab-preferred)")}>{children}</DropdownMenuContent>
+      <DropdownMenuContent align="end" side="top" sideOffset={DESK_MENU_GAP} className={cn(DESK_MENU_DROPDOWN, wide ? "w-(--size-picker-popover) max-w-(--radix-dropdown-menu-content-available-width)" : "min-w-(--size-tab-preferred)")}>{children}</DropdownMenuContent>
     </DropdownMenu>
   );
 }
@@ -318,9 +330,11 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
  * only the agent menu shows; before its first session the model and effort
  * read as the agent's default. `open` opens one menu, for review.
  */
-export function DeskAgentBar({ agents, selection, open = null, onAgent, onModel, onEffort, onAgentSettings }: {
+export function DeskAgentBar({ agents, selection, open = null, fixed = false, onAgent, onModel, onEffort, onAgentSettings }: {
   agents: readonly DeskAgent[];
   selection: DeskSelection;
+  /** A Hide Bot thread's box (PRD hide-bot-threads D-10, B30): the thread keeps its agent, so only its model and effort change. */
+  fixed?: boolean;
   open?: "agent" | "model" | "effort" | null;
   onAgent: (agent: DeskAgentId) => void;
   onModel: (model: string) => void;
@@ -337,6 +351,7 @@ export function DeskAgentBar({ agents, selection, open = null, onAgent, onModel,
   return (
     <div className="flex min-w-0 items-center justify-end gap-xxs" data-desk-agent-bar="true">
       {chosenWord && chosenWord !== "signed_in" ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
+      {fixed && agent ? <BarValue name={t("desk.bar.agent")} hint={t("desk.panel.agentFixed")} data-desk-bar="agent" data-desk-bar-fixed="true"><AgentMark kind={agent.id} />{agent.label}</BarValue> : (
       <BarMenu name={t("desk.bar.agent")} value={agent ? <><AgentMark kind={agent.id} />{agent.label}</> : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} data-desk-bar="agent">
         <DropdownMenuLabel className={cn("flex items-center justify-between gap-sm", DESK_MENU_HEADING)}>
           <span>{t("desk.bar.agent")}</span>
@@ -363,6 +378,7 @@ export function DeskAgentBar({ agents, selection, open = null, onAgent, onModel,
           <DropdownMenuItem onSelect={onAgentSettings} className="text-caption text-subtle-foreground" data-desk-agent-settings="true">{t("desk.bar.agentSettings")}</DropdownMenuItem>
         </div>
       </BarMenu>
+      )}
       {agent ? (
         <>
           <BarMenu name={t("desk.bar.model")} value={choice(agent.models, selection.model)} open={open === "model" ? true : undefined} data-desk-bar="model">
@@ -394,10 +410,41 @@ function BarValue({ name, hint, children, ...data }: { name: string; hint: strin
 
 /**
  * One slot of a session's bar: the value the session runs with (null for the
- * CLI's own) and its name, the choices a change can make, and, for a slot the
- * agent changes only in a menu of its own, why it cannot change here.
+ * CLI's own) and its name, the choices a change can make, why a menu has no
+ * list while it has none (`missing`: still being read, the agent is signed
+ * out, or it could not be read), and, for a slot the agent changes only in a
+ * menu of its own, why it cannot change here.
  */
-export type SessionBarSlot = { value: string | null; label: string | null; choices: readonly DeskChoice[]; fixed: string | null };
+export type SessionBarSlot = { value: string | null; label: string | null; choices: readonly DeskChoice[]; missing: "loading" | "signed_out" | "unavailable" | null; fixed: string | null };
+
+/**
+ * What a slot's menu says in place of a list it does not have (the approved
+ * mockup's scenes 2 and 3): reading it, with a turning mark, or that it could
+ * not be read, with what still works: signing the agent in (`signIn`, its
+ * command), or the command that changes it in the terminal.
+ */
+function BarListState({ missing, agent, command, signIn }: { missing: NonNullable<SessionBarSlot["missing"]>; agent: string; command: string | null; signIn: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  if (missing === "loading") {
+    return (
+      <div role="status" className="flex items-center gap-sm px-sm py-sm text-body text-foreground" data-session-bar-list="loading">
+        <LoaderCircleIcon aria-hidden="true" className="size-(--size-icon-sm) animate-spin text-muted-foreground" />
+        {t("desk.bar.listLoading")}
+      </div>
+    );
+  }
+  const after = missing === "signed_out" ? t("desk.bar.listSignIn", { agent }) : command ? t("desk.bar.listTerminal", { command }) : null;
+  return (
+    <div className="flex items-start gap-sm px-sm py-sm" data-session-bar-list={missing}>
+      <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-warning" />
+      <div className="flex min-w-0 flex-col gap-xxs">
+        <span className="text-body text-foreground">{t("desk.bar.listUnavailable")}</span>
+        {after ? <span className="whitespace-normal break-keep text-caption text-muted-foreground">{after}</span> : null}
+        {missing === "signed_out" && signIn ? <div className="mt-xs">{signIn}</div> : null}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Under a session's input (mission-106): the bar Desk's composer has, with
@@ -408,12 +455,14 @@ export type SessionBarSlot = { value: string | null; label: string | null; choic
  * line a change types. A slot the agent changes only in its own menu shows
  * its value and says so on hover. `held` waits while a send is on its way.
  */
-export function SessionAgentBar({ agent, model, effort, switchHint, held = false, open = null, onModel, onEffort }: {
+export function SessionAgentBar({ agent, model, effort, switchHint, signIn = null, held = false, open = null, onModel, onEffort }: {
   agent: { kind: string; label: string };
   model: SessionBarSlot;
   effort: SessionBarSlot;
   /** The command a change types, named in each menu's hint. */
   switchHint: { model: string | null; effort: string | null };
+  /** The agent's sign-in command, which a menu whose list a sign-out kept from being read shows. */
+  signIn?: ReactNode;
   held?: boolean;
   /** Opens one menu, for review. */
   open?: "model" | "effort" | null;
@@ -427,10 +476,12 @@ export function SessionAgentBar({ agent, model, effort, switchHint, held = false
     if (one.fixed !== null) return <BarValue name={name} hint={one.fixed} data-session-bar={which} data-session-bar-fixed="true">{shown(one)}</BarValue>;
     const command = switchHint[which];
     return (
-      <BarMenu name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} disabled={held} data-session-bar={which}>
-        <DropdownMenuRadioGroup value={one.value ?? undefined} onValueChange={(value) => value !== one.value && pick(value)}>
-          {one.choices.map((choice) => <DropdownMenuRadioItem key={choice.id} value={choice.id} data-session-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup>
+      <BarMenu name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} wide={one.missing !== null} disabled={held} data-session-bar={which}>
+        {one.missing ? <BarListState missing={one.missing} agent={agent.label} command={command} signIn={signIn} /> : (
+          <DropdownMenuRadioGroup value={one.value ?? undefined} onValueChange={(value) => value !== one.value && pick(value)}>
+            {one.choices.map((choice) => <DropdownMenuRadioItem key={choice.id} value={choice.id} data-session-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>)}
+          </DropdownMenuRadioGroup>
+        )}
       </BarMenu>
     );
   };

@@ -19,9 +19,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// Most sessions one agent store gives a catalog read, and most rows of one
 /// project's answer.
 ///
-/// It counts sessions, what use adds: a session file, or a root session
-/// row of OpenCode's database, never the directory entries walked to find
-/// them. Nothing in a store is in use by the catalog, so past the cap a
+/// It counts sessions, what use adds: a session file, never the directory
+/// entries walked to find them. Nothing in a store is in use by the catalog, so past the cap a
 /// read keeps the newest, by modification time, and says so with one
 /// [`SessionStoreRefusal`] whose reason is [`SESSIONS_CUT`] for each agent it cut;
 /// a read is never refused whole at the cap.
@@ -62,8 +61,6 @@ pub enum SessionFilter {
     Pi,
     Omp,
     Cursor,
-    #[serde(rename = "opencode")]
-    OpenCode,
 }
 
 impl SessionFilter {
@@ -77,7 +74,6 @@ impl SessionFilter {
                     | (Self::Pi, Agent::Pi)
                     | (Self::Omp, Agent::Omp)
                     | (Self::Cursor, Agent::Cursor)
-                    | (Self::OpenCode, Agent::OpenCode)
             )
     }
 }
@@ -102,9 +98,8 @@ pub struct ProjectSession {
     pub event_count: usize,
     pub availability: SessionAvailability,
     /// The session file's stamp (`stamp::stamp_at`) when the listing read it,
-    /// for a reader that compares two listings; `None` for a session kept in
-    /// no file of its own (OpenCode), a file whose stamp could not be read,
-    /// and every row of a node that predates the field.
+    /// for a reader that compares two listings; `None` for a file whose stamp
+    /// could not be read, and every row of a node that predates the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<String>,
     /// The account the session was kept in (`crate::Accounts`), which a
@@ -239,32 +234,6 @@ impl SessionCatalog {
         }
 
         let mut sessions = Vec::new();
-        for (account, accounts) in self.accounts.each(Agent::OpenCode) {
-            match crate::opencode::catalog(&accounts, &self.device_id, project, self.limit) {
-                Ok((rows, cut)) => {
-                    sessions.extend(rows.into_iter().map(|row| ProjectSession {
-                        account: account.clone(),
-                        ..row
-                    }));
-                    if cut {
-                        refuse_once(
-                            &mut refusals,
-                            SessionStoreRefusal {
-                                agent: Agent::OpenCode,
-                                reason: SESSIONS_CUT.to_owned(),
-                            },
-                        );
-                    }
-                }
-                Err(reason) => refuse_once(
-                    &mut refusals,
-                    SessionStoreRefusal {
-                        agent: Agent::OpenCode,
-                        reason,
-                    },
-                ),
-            }
-        }
         // Every listed file is one this call saw, so a kept fact for any
         // other file is for a file that left the listing.
         let listed = files
@@ -334,7 +303,7 @@ impl SessionCatalog {
         if sessions.len() + refusals.len() > self.limit {
             let room = self
                 .limit
-                .saturating_sub(refusals.len() + FILE_AGENTS.len() + 1);
+                .saturating_sub(refusals.len() + FILE_AGENTS.len());
             for session in sessions.split_off(room) {
                 refuse_once(
                     &mut refusals,
@@ -356,7 +325,7 @@ impl SessionCatalog {
             Agent::Pi | Agent::Omp | Agent::Grok | Agent::Cursor => {
                 crate::native_file::roots(&self.accounts, agent)
             }
-            Agent::OpenCode | Agent::Antigravity => Vec::new(),
+            Agent::Antigravity => Vec::new(),
         }
     }
 
@@ -380,7 +349,7 @@ impl SessionCatalog {
                 Agent::Codex => collect_jsonl(&root, agent, 4, &mut files, &mut walk)?,
                 Agent::Pi | Agent::Omp => collect_jsonl(&root, agent, 1, &mut files, &mut walk)?,
                 Agent::Grok => collect_grok(&root, &mut files, &mut walk)?,
-                Agent::OpenCode | Agent::Antigravity => {}
+                Agent::Antigravity => {}
             }
         }
         if files.len() <= self.limit {
@@ -421,8 +390,7 @@ impl SessionCatalog {
     /// The folders agents worked in on this machine since `since_unix_ms`,
     /// each agent's folder once with when its newest session there last
     /// changed, read from the same walk as [`Self::project_sessions`] plus
-    /// the stores that keep no file per session (OpenCode's database,
-    /// Antigravity's index). Only a session file changed since then is
+    /// the store that keeps no file per session (Antigravity's index). Only a session file changed since then is
     /// opened. Each agent is read on its own, its newest sessions up to
     /// [`SESSION_DISCOVERY_LIMIT`]: one whose store cannot be listed, or
     /// whose session files cannot be read, is a refusal beside what the
@@ -498,42 +466,19 @@ impl SessionCatalog {
                 }
             }
         }
-        let opencode = if late() {
-            Err(LATE.to_owned())
-        } else {
-            let mut rows = Vec::new();
-            let mut failed = None;
-            for (_, accounts) in self.accounts.each(Agent::OpenCode) {
-                match crate::opencode::worked_directories(&accounts, since_unix_ms, self.limit) {
-                    Ok((found, cut)) => {
-                        rows.extend(found);
-                        if cut {
-                            refuse(Agent::OpenCode, SESSIONS_CUT.to_owned());
-                        }
-                    }
-                    Err(reason) => failed = failed.or(Some(reason)),
-                }
-            }
-            failed.map_or(Ok(rows), Err)
-        };
         let antigravity = if late() {
             Err(LATE.to_owned())
         } else {
             crate::antigravity::worked_folders(self.accounts.home(), since_unix_ms)
         };
-        for (agent, read) in [
-            (Agent::OpenCode, opencode),
-            (Agent::Antigravity, antigravity),
-        ] {
-            match read {
-                Ok(rows) => {
-                    for (cwd, at) in rows {
-                        let entry = newest.entry((agent, cwd)).or_insert(at);
-                        *entry = (*entry).max(at);
-                    }
+        match antigravity {
+            Ok(rows) => {
+                for (cwd, at) in rows {
+                    let entry = newest.entry((Agent::Antigravity, cwd)).or_insert(at);
+                    *entry = (*entry).max(at);
                 }
-                Err(reason) => refuse(agent, reason),
             }
+            Err(reason) => refuse(Agent::Antigravity, reason),
         }
         let mut folders = newest
             .into_iter()
@@ -749,7 +694,7 @@ fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError
                 .map(|head| head.cwd)
                 .map_err(|error| unreadable(&error))
         }
-        Agent::OpenCode | Agent::Cursor => Ok(None),
+        Agent::Cursor => Ok(None),
     }
 }
 
@@ -1176,9 +1121,10 @@ mod tests {
             ),
         )
         .unwrap();
-        let database = home.join(".local/share/opencode/opencode.db");
-        fs::create_dir_all(database.parent().unwrap()).unwrap();
-        fs::write(&database, "not a database").unwrap();
+        // agy's conversation index, which lists the folders its sessions ran in.
+        let index = home.join(".gemini/antigravity-cli/conversation_summaries.db");
+        fs::create_dir_all(index.parent().unwrap()).unwrap();
+        fs::write(&index, "not a database").unwrap();
         let now = SystemTime::now();
         let window = std::time::Duration::from_secs(30 * 24 * 60 * 60);
         fs::File::options()
@@ -1201,8 +1147,8 @@ mod tests {
         assert_eq!(
             read.refusals,
             vec![SessionStoreRefusal {
-                agent: Agent::OpenCode,
-                reason: "opencode_db_unreadable".to_owned(),
+                agent: Agent::Antigravity,
+                reason: "antigravity_db_unreadable".to_owned(),
             }]
         );
     }
@@ -1268,7 +1214,8 @@ mod tests {
         let late = catalog.worked_folders(0, Instant::now());
         assert!(late.folders.is_empty());
         assert!(late.refusals.iter().all(|refusal| refusal.reason == LATE));
-        assert_eq!(late.refusals.len(), FILE_AGENTS.len() + 2);
+        // Antigravity's index is searched beside the agents' files.
+        assert_eq!(late.refusals.len(), FILE_AGENTS.len() + 1);
     }
 
     /// A Claude session of `cwd` named `name`, written at `minute` past
@@ -1353,77 +1300,6 @@ mod tests {
         codex_session(&home, "three", &beta);
         catalog.worked_folders(0, far_deadline());
         assert_eq!(crate::file_cache::kept(&home), (2, 0));
-    }
-
-    #[test]
-    fn an_unreadable_opencode_database_is_refused_once_and_leaves_the_other_agents_sessions_listed()
-    {
-        let root = tempdir().unwrap();
-        let home = root.path().join("home");
-        let project_root = root.path().join("project");
-        let database = home.join(".local/share/opencode/opencode.db");
-        fs::create_dir_all(home.join(".claude/projects/p")).unwrap();
-        fs::create_dir_all(database.parent().unwrap()).unwrap();
-        fs::create_dir_all(&project_root).unwrap();
-        let project = hide_project::resolve(&project_root, "local").unwrap();
-        fs::write(
-            home.join(".claude/projects/p/claude-1.jsonl"),
-            format!("{{\"type\":\"user\",\"cwd\":{},\"timestamp\":\"2026-09-21T01:00:00Z\",\"origin\":{{\"kind\":\"human\"}},\"message\":{{\"role\":\"user\",\"content\":\"alpha request\"}}}}\n", serde_json::to_string(&project_root).unwrap()),
-        ).unwrap();
-        let catalog = SessionCatalog::new(&Accounts::new(&home), "local");
-        let read = |catalog: &SessionCatalog| {
-            let read = catalog.project_sessions(&project).unwrap();
-            let ids = read
-                .sessions
-                .iter()
-                .map(|session| session.id.clone())
-                .collect::<Vec<_>>();
-            (ids, read.refusals)
-        };
-
-        // No OpenCode database is no OpenCode sessions, and nothing refused.
-        assert_eq!(read(&catalog), (vec!["claude-1".to_owned()], Vec::new()));
-
-        let refused = |reason: &str| {
-            vec![SessionStoreRefusal {
-                agent: Agent::OpenCode,
-                reason: reason.to_owned(),
-            }]
-        };
-        fs::write(&database, "not a database").unwrap();
-        assert_eq!(
-            read(&catalog),
-            (
-                vec!["claude-1".to_owned()],
-                refused("opencode_db_unreadable")
-            )
-        );
-
-        #[cfg(unix)]
-        {
-            fs::remove_file(&database).unwrap();
-            let elsewhere = root.path().join("elsewhere.db");
-            fs::write(&elsewhere, "").unwrap();
-            std::os::unix::fs::symlink(&elsewhere, &database).unwrap();
-            assert_eq!(
-                read(&catalog),
-                (vec!["claude-1".to_owned()], refused("label_session_linked"))
-            );
-
-            // A folder Hide may not look into is no proof the database is gone.
-            use std::os::unix::fs::PermissionsExt;
-            let folder = database.parent().unwrap();
-            fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
-            let denied = read(&catalog);
-            fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
-            assert_eq!(
-                denied,
-                (
-                    vec!["claude-1".to_owned()],
-                    refused("opencode_db_unreadable")
-                )
-            );
-        }
     }
 
     #[test]
@@ -1554,9 +1430,9 @@ mod tests {
             .iter()
             .map(|session| session.id.as_str())
             .collect::<Vec<_>>();
-        // One row of the ten says the store was cut, and seven are kept for
+        // One row of the ten says the store was cut, and six are kept for
         // the agents a cut of the answer could name.
-        assert_eq!(ids, vec!["claude-11", "claude-10"]);
+        assert_eq!(ids, vec!["claude-11", "claude-10", "claude-09"]);
         assert_eq!(
             read.refusals,
             vec![SessionStoreRefusal {

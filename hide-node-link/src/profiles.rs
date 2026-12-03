@@ -71,6 +71,11 @@ pub struct ListedProfile {
     /// The names of its variables, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env_keys: Vec<String>,
+    /// The names of its variables that hold no value, in its order: a
+    /// variable a settings copy named and this machine has yet to fill
+    /// (mission-121). A node that predates it sends none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty_env_keys: Vec<String>,
     /// Its variables with their values, only when the call asked for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<Vec<(String, String)>>,
@@ -285,6 +290,7 @@ mod tests {
             account: Some(AccountRef::Folder("/accounts/claude-a".into())),
             program: None,
             env_keys: Vec::new(),
+            empty_env_keys: Vec::new(),
             env: None,
             version: 1,
             removing: false,

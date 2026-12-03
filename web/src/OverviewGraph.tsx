@@ -1,10 +1,11 @@
+import { isOnce } from "./automationWords";
 import { MarkerType, ReactFlow, ReactFlowProvider, useReactFlow, useNodesInitialized, type Edge, type Node, type NodeTypes, type EdgeTypes } from "@xyflow/react";
 import { EyeIcon, EyeOffIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon, LocateFixedIcon, RotateCcwIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { ToolLed } from "./components/tool-mark";
-import { AgentMark } from "./AgentMark";
+import { AgentMark, HideBotFace } from "./AgentMark";
 import { agentWithProfile, markWords, rowAccessibleName } from "./agentRow";
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { askWhat } from "./components/agent-tree";
@@ -12,8 +13,10 @@ import { RevisitStar, starred } from "./components/revisit-mark";
 import { KindIcon } from "./components/kind-mark";
 import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } from "./components/sidebar-mission-row";
 import { LookLine } from "./automationMarks";
-import { AutomationAskChoices, AutomationAskLine, AutomationLookAnswer, AutomationMark, useAutomationAsks, useAutomationLooks } from "./components/sidebar-automation-row";
-import type { AutomationAsk, AutomationLook } from "./ownAsks";
+import { AutomationAskChoices, AutomationAskLine, AutomationLookAnswer, useAutomationAsks, useAutomationLooks } from "./components/sidebar-automation-row";
+import { AutomationMark } from "./components/automation-mark";
+import { automationOwnAsks, deskAskLine, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks, type AutomationAsk, type AutomationLook, type DeskAsk, type OwnAsk } from "./ownAsks";
+import { useDeskAsks } from "./components/sidebar-desk-ask-row";
 import { missionAskWhat, type MissionAsk } from "./missions";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
@@ -510,7 +513,17 @@ function ProjectColumn({ deviceId, projectId, tool, model, query, setQuery, hidd
   const missions = useMissionAsks(deviceId, projectId, tool);
   const automations = useOverviewAutomationAsks(deviceId, projectId, tool);
   const looks = useOverviewAutomationLooks(deviceId, projectId, tool);
+  const desks = useOverviewDeskAsks(deviceId, projectId, tool);
+  // The asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
+  const lines = standOwnAsks(waiting, ownAsksOf(missions, automations, looks, desks), deviceId, () => deviceId, (row) => row.agent.state.request_since);
   const heading = t(tool ? "taskLens.tool.group.needs_you" : "overviewGraph.waiting");
+  const waitingLine = (row: (typeof waiting)[number]) => <div key={row.id} className="og-ask" data-graph-ask={row.agent.pane_id}>
+      <button type="button" className="og-ask-who" title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={rowAccessibleName(t, row.agent, row.device)} onClick={(event) => choose(row.id, event.currentTarget)}><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>
+      {/* A tool's agent leads its line with the tool's name, as its sidebar row does (PRD hide-external-control B31); never inside the tool's own cell. */}
+      <p><ToolLed tool={row.agent.tool}>{row.agent.human_turn ? <HumanTurnLine turn={row.agent.human_turn} copy={actions.copyText} /> : row.agent.state.ask ? askWhat(t, row.agent.state.ask.verb, row.agent.state.ask.what, row.agent.state.ask.subject) : <GraphLine agent={row.agent} />}</ToolLed></p>
+      <Button variant="secondary" size="sm" onClick={() => actions.openAgent(askingPane(row, model))}>{t("overviewGraph.answer")}</Button>
+      {row.agent.human_turn ? <HumanTurnDone turn={row.agent.human_turn} actions={actions} /> : null}
+    </div>;
   return <aside className="og-navigator" aria-label={t("overviewGraph.projects")} data-graph-projects="true">
     <Input aria-label={t("overviewGraph.find")} placeholder={t("overviewGraph.find")} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !composingKey(event)) { event.preventDefault(); takeFirst(event.currentTarget); } }} />
     {needle && !summaries.length && !found.length ? <p className="og-no-match">{t("overviewGraph.noMatch")}</p> : null}
@@ -528,22 +541,13 @@ function ProjectColumn({ deviceId, projectId, tool, model, query, setQuery, hidd
     })}</div>
     {found.length > 0 ? <section className="og-found" aria-label={t("overviewGraph.foundSessions")} data-graph-found="true">
       <h3>{t("overviewGraph.foundSessions")} <span>{found.length}</span></h3>
-      {found.slice(0, FOUND_LIMIT).map((row) => <button key={row.id} type="button" data-graph-found-session={row.agent.pane_id} title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={[rowAccessibleName(t, row.agent, row.device), row.project.label, row.checkout.branch ?? row.checkout.label].join(", ")} onClick={(event) => show(row.id, event.currentTarget)}><StatusMark mark={row.agent.mark} /><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>)}
+      {found.slice(0, FOUND_LIMIT).map((row) => <button key={row.id} type="button" data-graph-found-session={row.agent.pane_id} title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={[rowAccessibleName(t, row.agent, row.device), row.project.label, row.checkout.branch ?? row.checkout.label].join(", ")} onClick={(event) => show(row.id, event.currentTarget)}><StatusMark mark={row.agent.mark} human={row.agent.human_turn !== undefined} /><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>)}
       {found.length > FOUND_LIMIT ? <p className="og-no-match">{t("overviewGraph.moreFound", { count: found.length - FOUND_LIMIT })}</p> : null}
     </section> : null}
-    {waiting.length + missions.length + automations.length + looks.length > 0 ? <section className="og-waiting" aria-label={heading}>
-      <h3>{heading}{tool ? <> <span>{waiting.length + missions.length + automations.length + looks.length}</span></> : null}</h3>
+    {waiting.length + missions.length + automations.length + looks.length + desks.length > 0 ? <section className="og-waiting" aria-label={heading}>
+      <h3>{heading}{tool ? <> <span>{waiting.length + missions.length + automations.length + looks.length + desks.length}</span></> : null}</h3>
       <div className="og-ask-list">
-      {missions.map((ask) => <OverviewMissionAsk key={`mission:${ask.mission.id}`} ask={ask} actions={actions} />)}
-      {automations.map((ask) => <OverviewAutomationAsk key={`automation:${ask.automation.id}`} ask={ask} actions={actions} />)}
-      {looks.map((look) => <OverviewAutomationLook key={`automation_look:${look.automation.id}`} look={look} actions={actions} />)}
-      {waiting.map((row) => <div key={row.id} className="og-ask" data-graph-ask={row.agent.pane_id}>
-        <button type="button" className="og-ask-who" title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={rowAccessibleName(t, row.agent, row.device)} onClick={(event) => choose(row.id, event.currentTarget)}><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>
-        {/* A tool's agent leads its line with the tool's name, as its sidebar row does (PRD hide-external-control B31); never inside the tool's own cell. */}
-        <p><ToolLed tool={row.agent.tool}>{row.agent.human_turn ? <HumanTurnLine turn={row.agent.human_turn} copy={actions.copyText} /> : row.agent.state.ask ? askWhat(t, row.agent.state.ask.verb, row.agent.state.ask.what, row.agent.state.ask.subject) : <GraphLine agent={row.agent} />}</ToolLed></p>
-        <Button variant="secondary" size="sm" onClick={() => actions.openAgent(askingPane(row, model))}>{t("overviewGraph.answer")}</Button>
-        {row.agent.human_turn ? <HumanTurnDone turn={row.agent.human_turn} actions={actions} /> : null}
-      </div>)}
+      {lines.map((line) => "own" in line ? <OverviewOwnAsk key={ownAskKey(line.own)} own={line.own} actions={actions} /> : waitingLine(line.row))}
       </div>
     </section> : null}
   </aside>;
@@ -565,20 +569,50 @@ function OverviewMissionAsk({ ask, actions }: { ask: MissionAsk; actions: Action
 function OverviewAutomationAsk({ ask, actions }: { ask: AutomationAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return <div className="og-ask" data-graph-automation-ask={ask.automation.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark className="size-(--size-agent-badge-compact)" /><span>{ask.automation.name}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark kind={isOnce(ask.automation) ? "once" : "repeat"} /><span>{ask.automation.name}</span></Button>
     <p><AutomationAskLine ask={ask} /></p>
     <AutomationAskChoices ask={ask} actions={actions} />
   </div>;
 }
 
-/** A once automation whose run ended, as the Overview lists it (mission-104 S-4): the clock badge, its name, how the run ended and its answer; it opens the run. */
+/** A once automation whose run ended, as the Overview lists it (mission-104 S-4): the clock, its name, how the run ended and its answer; it opens the run. */
 function OverviewAutomationLook({ look, actions }: { look: AutomationLook; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return <div className="og-ask" data-graph-automation-look={look.automation.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: look.automation.name })} onClick={() => actions.openAutomation(look.automation.id, look.automation.look_run ?? null)}><StatusMark mark="turn" automation="once" /><span>{look.automation.name}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: look.automation.name })} onClick={() => actions.openAutomation(look.automation.id, look.automation.look_run ?? null)}><AutomationMark kind="once" /><span>{look.automation.name}</span></Button>
     <p className="flex min-w-0 flex-col"><LookLine run={look.run} /><AutomationLookAnswer look={look} /></p>
   </div>;
 }
+
+function ownAsksOf(missions: readonly MissionAsk[], automations: readonly AutomationAsk[], looks: readonly AutomationLook[], desks: readonly DeskAsk[]): OwnAsk[] {
+  return [...missionOwnAsks(missions), ...automationOwnAsks(automations, looks), ...deskOwnAsks(desks)];
+}
+
+/** One own ask's line in the Overview's waiting list. */
+function OverviewOwnAsk({ own, actions }: { own: OwnAsk; actions: Actions }) {
+  if (own.kind === "mission") return <OverviewMissionAsk ask={own.ask} actions={actions} />;
+  if (own.kind === "automation") return <OverviewAutomationAsk ask={own.ask} actions={actions} />;
+  if (own.kind === "desk") return <OverviewDeskAsk ask={own.ask} actions={actions} />;
+  return <OverviewAutomationLook look={own.ask} actions={actions} />;
+}
+
+/** A Hide Bot thread that asks the operator, as the Overview lists it (PRD hide-bot-threads D-29): the Hide face, its first post and what it asks; it opens the thread's replies. */
+function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const line = deskAskLine(ask, t);
+  return <div className="og-ask" data-graph-desk-ask={ask.thread}>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, t("desk.name"), line].join(", ")} onClick={() => actions.openDeskThread(ask.thread)}><HideBotFace className="size-(--size-agent-badge-compact)" /><span>{ask.title}</span></Button>
+    <p className="text-warning">{line}</p>
+  </div>;
+}
+
+/** The device's Hide Bot threads that ask, on a map of every project; a thread is no project's, and never a tool's. */
+function useOverviewDeskAsks(deviceId: string, projectId: string | null, tool: ToolCell | null): DeskAsk[] {
+  const asks = useDeskAsks(deviceId);
+  return projectId === null && tool === null ? asks : NO_DESK_ASKS;
+}
+
+const NO_DESK_ASKS: DeskAsk[] = [];
 
 /** The device's once automations whose run ended, where its automations stopped for a person are listed. */
 function useOverviewAutomationLooks(deviceId: string, projectId: string | null, tool: ToolCell | null): AutomationLook[] {
@@ -602,14 +636,13 @@ function OverviewMissionAsks({ deviceId, projectId, tool, actions }: { deviceId:
   const missions = useMissionAsks(deviceId, projectId, tool);
   const automations = useOverviewAutomationAsks(deviceId, projectId, tool);
   const looks = useOverviewAutomationLooks(deviceId, projectId, tool);
-  if (missions.length + automations.length + looks.length === 0) return null;
+  const desks = useOverviewDeskAsks(deviceId, projectId, tool);
+  if (missions.length + automations.length + looks.length + desks.length === 0) return null;
   const heading = t(tool ? "taskLens.tool.group.needs_you" : "overviewGraph.waiting");
   return <section className="og-waiting og-waiting-alone" aria-label={heading} data-graph-mission-asks="true">
-    <h3>{heading}{tool ? <> <span>{missions.length + automations.length + looks.length}</span></> : null}</h3>
+    <h3>{heading}{tool ? <> <span>{missions.length + automations.length + looks.length + desks.length}</span></> : null}</h3>
     <div className="og-ask-list">
-      {missions.map((ask) => <OverviewMissionAsk key={`mission:${ask.mission.id}`} ask={ask} actions={actions} />)}
-      {automations.map((ask) => <OverviewAutomationAsk key={`automation:${ask.automation.id}`} ask={ask} actions={actions} />)}
-      {looks.map((look) => <OverviewAutomationLook key={`automation_look:${look.automation.id}`} look={look} actions={actions} />)}
+      {standOwnAsks([], ownAsksOf(missions, automations, looks, desks), deviceId, () => deviceId, () => null).map((line) => "own" in line ? <OverviewOwnAsk key={ownAskKey(line.own)} own={line.own} actions={actions} /> : null)}
     </div>
   </section>;
 }
@@ -636,7 +669,7 @@ function SessionPreview({ row, model, actions, openRecord, close, choose }: { ro
     {!ask && hasGraphLine(row.agent) ? <div className="og-now"><b>{t("overviewGraph.now")}</b><GraphLine agent={row.agent} /></div> : null}
     {ask ? <div className="og-ask"><small>{t("overviewGraph.asks")}</small><p>{row.agent.human_turn ? <HumanTurnLine turn={row.agent.human_turn} copy={actions.copyText} /> : askWhat(t, ask.verb, ask.what, ask.subject)}</p>{row.agent.human_turn ? <HumanTurnDone turn={row.agent.human_turn} actions={actions} /> : null}</div> : null}
     <div className="og-details-actions"><Button variant="outline" size="sm" onClick={() => actions.openAgent(row.agent.pane_id)}>{t("overviewGraph.openSession")}</Button>{session ? <Button variant="secondary" size="sm" onClick={() => openRecord(session)}>{t("overviewGraph.openRecord")}</Button> : null}</div>
-    {team.length > 0 ? <section className="og-team-list" aria-label={t("overviewGraph.team", { count: team.length })}><h3>{t("overviewGraph.team", { count: team.length })}</h3>{team.map(({ row: member, depth }) => <button key={member.id} type="button" style={{ paddingInlineStart: `calc(var(--spacing-md) * ${depth - 1})` }} aria-label={rowAccessibleName(t, member.agent, member.device)} onClick={(event) => choose(member.id, event.currentTarget)}><StatusMark mark={member.agent.mark} /><span><AgentRecordTitle agent={member.agent} /></span><small>{markWords(t, member.agent)}</small></button>)}</section> : null}
+    {team.length > 0 ? <section className="og-team-list" aria-label={t("overviewGraph.team", { count: team.length })}><h3>{t("overviewGraph.team", { count: team.length })}</h3>{team.map(({ row: member, depth }) => <button key={member.id} type="button" style={{ paddingInlineStart: `calc(var(--spacing-md) * ${depth - 1})` }} aria-label={rowAccessibleName(t, member.agent, member.device)} onClick={(event) => choose(member.id, event.currentTarget)}><StatusMark mark={member.agent.mark} human={member.agent.human_turn !== undefined} /><span><AgentRecordTitle agent={member.agent} /></span><small>{markWords(t, member.agent)}</small></button>)}</section> : null}
     {talks.length > 0 ? <section className="og-talks" aria-label={t("overviewGraph.counterparts")}><h3>{t("overviewGraph.counterparts")}</h3>{talks.map((talk) => { const other = rows.get(talk.other)!; return <div key={talk.other} title={[other.agent.profile ? agentWithProfile(t, other.agent) : null, t("overviewGraph.letterCount", { count: talk.letters })].filter(Boolean).join("\n")}><AgentMark kind={other.agent.agent_kind} profile={other.agent.profile} /><span><AgentRecordTitle agent={other.agent} />{other.agent.profile ? <span className="sr-only">, {agentWithProfile(t, other.agent)}</span> : null}</span><small>{[talk.sent ? t("overviewGraph.sent", { count: talk.sent }) : null, talk.received ? t("overviewGraph.received", { count: talk.received }) : null].filter(Boolean).join(" · ")}</small></div>; })}</section> : null}
   </aside>;
 }
@@ -652,7 +685,7 @@ function SessionList({ rows, selected, choose }: { selected: string | null; rows
   return <div className="og-list" data-graph-session-list="true">
     <Input aria-label={t("overviewGraph.findSession")} placeholder={t("overviewGraph.findSession")} value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} />
     {filtered.length === 0 ? <p>{t("overviewGraph.filteredEmpty")}</p> : null}
-    {filtered.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((row) => <button key={row.id} type="button" title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={[rowAccessibleName(t, row.agent, row.device), starred(row.agent) ? t("taskLens.revisit.starred") : null, row.project.label, row.checkout.label].filter(Boolean).join(", ")} aria-pressed={selected === row.id} onClick={(event) => choose(row.id, event.currentTarget)}><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span className="og-list-name"><strong><AgentRecordTitle agent={row.agent} />{starred(row.agent) ? <RevisitStar className="ml-xxs" /> : null}</strong><small>{row.project.label} · {row.checkout.label}</small></span><StatusMark mark={row.agent.mark} /><span>{markWords(t, row.agent)}</span></button>)}
+    {filtered.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((row) => <button key={row.id} type="button" title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={[rowAccessibleName(t, row.agent, row.device), starred(row.agent) ? t("taskLens.revisit.starred") : null, row.project.label, row.checkout.label].filter(Boolean).join(", ")} aria-pressed={selected === row.id} onClick={(event) => choose(row.id, event.currentTarget)}><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span className="og-list-name"><strong><AgentRecordTitle agent={row.agent} />{starred(row.agent) ? <RevisitStar className="ml-xxs" /> : null}</strong><small>{row.project.label} · {row.checkout.label}</small></span><StatusMark mark={row.agent.mark} human={row.agent.human_turn !== undefined} /><span>{markWords(t, row.agent)}</span></button>)}
     {pages > 1 ? <div className="og-pagination"><Button variant="ghost" size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>{t("overviewGraph.previous")}</Button><span>{t("overviewGraph.page", { page: current + 1, pages })}</span><Button variant="ghost" size="sm" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>{t("overviewGraph.next")}</Button></div> : null}
   </div>;
 }

@@ -6,6 +6,7 @@ const words = {
   "startPanel.project": ["Project", "프로젝트", "プロジェクト", "项目"],
   "startPanel.branch": ["Branch", "브랜치", "ブランチ", "分支"],
   "startPanel.findProject": ["Find a project", "프로젝트 찾기", "プロジェクトを検索", "查找项目"],
+  "startPanel.addProject": ["Add project…", "프로젝트 추가…", "プロジェクトを追加…", "添加项目…"],
   "startPanel.findBranch": ["Find a branch", "브랜치 찾기", "ブランチを検索", "查找分支"],
   "startPanel.noMatch": ["Nothing matches", "맞는 항목이 없어요", "一致する項目がありません", "没有匹配项"],
   "startPanel.deviceOffline": ["{{device}} · not connected", "{{device}} · 연결 안 됨", "{{device}} · 未接続", "{{device}} · 未连接"],

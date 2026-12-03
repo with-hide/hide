@@ -31,7 +31,7 @@ use hide_session::turns::Waiting;
 use hide_session::{Agent, NAMING_RECORD_LIMIT_BYTES, ReadRefusal};
 use serde_json::{Value, json};
 
-use crate::adapters::{self, START, home, request};
+use crate::adapters::{self, home, request};
 
 /// The agents whose sessions are files of records.
 const FILE_AGENTS: [Agent; 6] = [
@@ -47,8 +47,8 @@ const FILE_AGENTS: [Agent; 6] = [
 struct Session {
     agent: Agent,
     home: tempfile::TempDir,
-    /// The file of records; `None` for OpenCode's database.
-    path: Option<PathBuf>,
+    /// The file of records.
+    path: PathBuf,
     request: LabelTranscriptRequest,
 }
 
@@ -60,33 +60,32 @@ impl Session {
                 let path = home
                     .path()
                     .join(".claude/projects/-work-app/a1b2c3d4-0000-4000-8000-000000000001.jsonl");
-                (home, Some(path), request(agent))
+                (home, path, request(agent))
             }
             Agent::Codex => {
                 let home = home(agent);
                 let path = home.path().join(
                     ".codex/sessions/2026/10/03/rollout-2026-10-03T01-00-00-0199a000-0000-7000-8000-000000000002.jsonl",
                 );
-                (home, Some(path), request(agent))
+                (home, path, request(agent))
             }
-            Agent::OpenCode => (home(agent), None, request(agent)),
             Agent::Grok => {
                 let native = adapters::grok::Native::new();
-                (native.home, Some(native.path), native.request)
+                (native.home, native.path, native.request)
             }
             Agent::Pi => {
                 let native = adapters::pi::Native::new();
-                (native.home, Some(native.path), native.request)
+                (native.home, native.path, native.request)
             }
             Agent::Omp => {
                 let native = adapters::omp::Native::new();
-                (native.home, Some(native.path), native.request)
+                (native.home, native.path, native.request)
             }
             Agent::Antigravity => {
                 let native = adapters::antigravity::Native::new();
                 let path =
                     hide_session::antigravity::transcript(native.home.path(), adapters::AGY_ID);
-                (native.home, Some(path), native.request)
+                (native.home, path, native.request)
             }
             Agent::Cursor => unreachable!("Cursor keeps a graph, not a file of records"),
         };
@@ -99,7 +98,7 @@ impl Session {
     }
 
     fn path(&self) -> &Path {
-        self.path.as_deref().expect("a file of records")
+        &self.path
     }
 
     /// Every read until nothing is left, from `request`, as the label
@@ -222,29 +221,6 @@ fn paste_screenshot(path: &Path, pick: impl Fn(&Value) -> bool, paste: impl FnOn
 /// Puts a pasted screenshot into the session's first message from the
 /// operator, as each agent records one.
 fn paste_into_first_message(session: &Session) {
-    if session.agent == Agent::OpenCode {
-        // OpenCode keeps a message's parts as database rows: the pasted image
-        // is a row of the first message over the row cap.
-        rusqlite::Connection::open(
-            session
-                .home
-                .path()
-                .join(".local/share/opencode/opencode.db"),
-        )
-        .unwrap()
-        .execute(
-            "INSERT INTO part VALUES ('prt_screenshot', 'msg_01', ?1, ?2, ?2, ?3)",
-            rusqlite::params![
-                session.request.reference_value,
-                START + 1,
-                json!({"type": "file", "mime": "image/png", "filename": "screenshot.png",
-                    "url": format!("data:image/png;base64,{}", screenshot())})
-                .to_string()
-            ],
-        )
-        .unwrap();
-        return;
-    }
     let path = session.path();
     match session.agent {
         Agent::Claude => {
@@ -315,7 +291,7 @@ fn paste_into_first_message(session: &Session) {
                     json!(format!("<USER_REQUEST>\n{}\n</USER_REQUEST>", screenshot()));
             },
         ),
-        Agent::OpenCode | Agent::Cursor => unreachable!(),
+        Agent::Cursor => unreachable!(),
     }
 }
 
@@ -335,7 +311,7 @@ fn capacity_reasons(skipped: &BTreeMap<String, usize>) -> BTreeMap<String, usize
 /// passed record under the same reason the cursor does.
 #[test]
 fn a_record_over_the_cap_is_passed_over_and_never_refuses_the_session() {
-    for agent in FILE_AGENTS.into_iter().chain([Agent::OpenCode]) {
+    for agent in FILE_AGENTS {
         let session = Session::of(agent);
         paste_into_first_message(&session);
         let reads = session.read_all();
@@ -358,27 +334,25 @@ fn a_record_over_the_cap_is_passed_over_and_never_refuses_the_session() {
                 "{agent:?} settles its turn"
             );
         }
-        if session.path.is_some() {
-            let whole = hide_session::parse_events(
-                agent,
-                &hide_session::read_bounded(session.path(), hide_session::SESSION_READ_LIMIT_BYTES)
-                    .unwrap(),
-            );
-            let whole = whole
-                .skipped_reasons
-                .iter()
-                .map(|(reason, count)| (reason.as_str().to_owned(), *count))
-                .collect();
-            assert_eq!(
-                capacity_reasons(&whole),
-                capacity_reasons(&reads.skipped),
-                "{agent:?}: a whole-text read settles the record as the cursor does"
-            );
-            assert!(
-                !capacity_reasons(&whole).is_empty(),
-                "{agent:?} counts the passed record"
-            );
-        }
+        let whole = hide_session::parse_events(
+            agent,
+            &hide_session::read_bounded(session.path(), hide_session::SESSION_READ_LIMIT_BYTES)
+                .unwrap(),
+        );
+        let whole = whole
+            .skipped_reasons
+            .iter()
+            .map(|(reason, count)| (reason.as_str().to_owned(), *count))
+            .collect();
+        assert_eq!(
+            capacity_reasons(&whole),
+            capacity_reasons(&reads.skipped),
+            "{agent:?}: a whole-text read settles the record as the cursor does"
+        );
+        assert!(
+            !capacity_reasons(&whole).is_empty(),
+            "{agent:?} counts the passed record"
+        );
     }
 }
 

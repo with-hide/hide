@@ -42,6 +42,7 @@ import { agentsCatalogs, agentsEnglish } from "./resources/agents";
 import { agentProfilesCatalogs, agentProfilesEnglish } from "./resources/agentProfiles";
 import { hideAiCatalogs, hideAiEnglish } from "./resources/hideAi";
 import { issueSettingsCatalogs, issueSettingsEnglish } from "./resources/issueSettings";
+import { settingsCopyCatalogs, settingsCopyEnglish } from "./resources/settingsCopy";
 import { historyCatalogs, historyEnglish } from "./resources/history";
 import { explorerCatalogs, explorerEnglish } from "./resources/explorer";
 import { panesCatalogs, panesEnglish } from "./resources/panes";
@@ -141,6 +142,7 @@ export const english = {
   ...workspaceEnglish,
   ...checkoutGitEnglish,
   ...issueSettingsEnglish,
+  ...settingsCopyEnglish,
   ...hideAiEnglish,
   ...agentsEnglish,
   ...agentProfilesEnglish,
@@ -228,6 +230,7 @@ export const catalogs = {
     ...workspaceCatalogs.ko,
     ...checkoutGitCatalogs.ko,
     ...issueSettingsCatalogs.ko,
+    ...settingsCopyCatalogs.ko,
     ...hideAiCatalogs.ko,
     ...agentsCatalogs.ko,
     ...agentProfilesCatalogs.ko,
@@ -310,6 +313,7 @@ export const catalogs = {
     ...workspaceCatalogs["zh-CN"],
     ...checkoutGitCatalogs["zh-CN"],
     ...issueSettingsCatalogs["zh-CN"],
+    ...settingsCopyCatalogs["zh-CN"],
     ...hideAiCatalogs["zh-CN"],
     ...agentsCatalogs["zh-CN"],
     ...agentProfilesCatalogs["zh-CN"],
@@ -392,6 +396,7 @@ export const catalogs = {
     ...workspaceCatalogs.ja,
     ...checkoutGitCatalogs.ja,
     ...issueSettingsCatalogs.ja,
+    ...settingsCopyCatalogs.ja,
     ...hideAiCatalogs.ja,
     ...agentsCatalogs.ja,
     ...agentProfilesCatalogs.ja,

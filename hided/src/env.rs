@@ -606,6 +606,10 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         }
         other => other,
     };
+    // A Claude Code background session carries the pane name of whichever
+    // client started its supervisor, not of a pane it runs in
+    // (`hide_agent_hooks::pane::detached`).
+    let pane_id = pane_id.filter(|_| !hide_agent_hooks::pane::detached(&mut read));
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {

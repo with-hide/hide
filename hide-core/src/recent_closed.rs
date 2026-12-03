@@ -738,22 +738,15 @@ mod tests {
                 .is_none()
             );
         }
-        assert_eq!(
+        // A tab closed while OpenCode ran in it, before 1.3.0 stopped
+        // supporting it, names a program Hide no longer starts.
+        assert!(
             resume_arguments(&ClosedAgent {
                 kind: "opencode".into(),
                 session_id: Some("ses_native".into()),
                 ..Default::default()
-            }),
-            Some(vec!["-s".to_owned(), "ses_native".to_owned()])
-        );
-        assert!(
-            resume_arguments(&ClosedAgent {
-                kind: "opencode".into(),
-                session_id: Some("--fork".into()),
-                ..Default::default()
             })
-            .is_none(),
-            "a flag-shaped id never reaches the command line"
+            .is_none()
         );
         assert_eq!(
             resume_arguments(&ClosedAgent {

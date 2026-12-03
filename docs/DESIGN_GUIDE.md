@@ -23,7 +23,7 @@ A file may only go down: a new raw control fails, and a file with fewer than its
 
 | You need | Use | Notes |
 | --- | --- | --- |
-| An action | `Button` | `variant`: `default` (the one primary action), `secondary`, `outline`, `ghost` (toolbar and row actions), `destructive`, `link`, `text`, `text-link`, `row-action`, `tint` (the accent's light fill with the accent as its words, for the primary action of a small surface that is not a screen or a dialog, such as a corner notice's `지금 업데이트`), `ask` (the warning amber fill, the primary action of a card on the ask surface such as Desk's approval card's `한 번 허용`); `size`: `default`, `sm`, `lg`, `icon`, `icon-sm`, `icon-xs`, `inline`. The lime fill (`default`) is for the one irreversible primary action of a screen or dialog (a submit, a confirm); an action inside a card, a list or a row is `secondary`, `text` or `row-action`, and lime otherwise marks only the focus ring and a selection. |
+| An action | `Button` | `variant`: `default` (the one primary action), `secondary`, `outline`, `ghost` (toolbar and row actions), `destructive`, `link`, `text`, `text-link`, `row-action`, `tint` (the accent's light fill with the accent as its words, for a pressed toggle such as a pane head's conversation toggle; a corner notice's action stays `secondary`, since its warning edge is its one color), `ask` (the warning amber fill, the primary action of a card on the ask surface such as Desk's approval card's `한 번 허용`); `size`: `default`, `sm`, `lg`, `icon`, `icon-sm`, `icon-xs`, `inline`. The lime fill (`default`) is for the one irreversible primary action of a screen or dialog (a submit, a confirm); an action inside a card, a list or a row is `secondary`, `text` or `row-action`, and lime otherwise marks only the focus ring and a selection. |
 | An action that reads as words in a row or a sentence (더 보기, 접기, 열기) | `Button variant="text" size="inline"`; `variant="text-link"` when it underlines on hover | `inline` keeps the surrounding text's size; set one with `className` (`text-caption`, `text-micro`) only to differ from it. |
 | An icon-only control | `Button size="icon"`, `"icon-sm"` or `"icon-xs"` (a dense row) inside `Hint` | The hint's label is the control's accessible name. |
 | An icon action inside a row that lights on hover | `Button variant="row-action" size="icon-xs"` | `ghost` would light in the row's own hover color and vanish. |
@@ -39,7 +39,7 @@ A file may only go down: a new raw control fails, and a file with fewer than its
 | A range | `Slider` | |
 | A menu from a button | `DropdownMenu` | Hide's action menus are `EntryDropdown`, `EntryContextMenu` and `EntryPointMenu` in `components/entry-menu.tsx`. A choice among a few uses `DropdownMenuRadioItem`, whose dot marks the chosen row. |
 | A menu on right-click | `ContextMenu` | |
-| A floating panel with controls | `Popover` | |
+| A floating panel with controls | `Popover` | It grows to at most 70% of the window and never past its edge, and scrolls what does not fit, as `DropdownMenu` and `ContextMenu` do (`menuHeight` and `popoverHeight` in `menu-styles.ts`), so a caller sets no height of its own; a popover that holds a `Command` adds `flex flex-col`, which keeps the field or head in place and scrolls the list. |
 | A modal task | `Dialog` | `DialogHeader`, `DialogBody`, `DialogFooter`. `DialogContent variant="viewer"` is a picture opened large over the window rather than a card. |
 | Confirming an irreversible effect | `AlertDialog` | Prefer an undo (design principle 6); confirm only what cannot be undone. |
 | Guarding a destructive choice that can be undone, in a row of choices | The same `Button`, pressed twice | The first press turns it into its confirm word (`제외 확인`) in the `destructive` variant in place, a press elsewhere puts it back, and only the second press sends; no layer opens (`AttentionChoices`, `components/mission-attention.tsx`). |
@@ -57,7 +57,7 @@ These already draw a thing Hide shows in several places; use them instead of dra
 
 | Thing | Composite |
 | --- | --- |
-| An agent's status | `StatusMark` (`status-mark.tsx`); a project's mark counts are `StatusBadge` |
+| An agent's status | `StatusMark` (`status-mark.tsx`); a project's mark counts are `StatusBadge`; an automation's mark, where a logo stands, is `AutomationMark` (`automation-mark.tsx`) |
 | A session as a row (태스크 줄) | `SessionRowBody` (`session-row.tsx`), the marks, title line and lines under it, which the sidebar's `SidebarAgentRow`, the session record's children (`size="record"`) and `SessionRow` all draw; `SessionRow` is the pressable list item of it |
 | A plan's steps | `PlanChecklist` (`plan-checklist.tsx`) |
 | A map page, a mission's or a plan's | `MapPage`, `MapSplit` (the map with the column beside it), and in that column `MapPanel` with `MapPanelHead` for the picked card (`map-page.tsx`); what a step's card, row and panel say comes from `plans.ts` (`stepStatusWord`, `stepLeft`) |

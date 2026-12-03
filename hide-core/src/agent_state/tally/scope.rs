@@ -157,6 +157,12 @@ pub struct Scope {
     /// pushed for them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub automation_looks: Vec<String>,
+    /// The Hide Bot threads that ask the operator, by number, each its own
+    /// Needs You line on the scope of the machine that runs Hide Bot (PRD
+    /// hide-bot-threads D-29, B53, B54), in `desk_threads.asks`' order and
+    /// counted as an automation's ask is; no phone reads it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub desk_asks: Vec<u64>,
     pub owners: BTreeMap<String, String>,
     pub badge_total: usize,
     pub rows: Vec<RowRef>,
@@ -816,6 +822,8 @@ pub(crate) struct Cache {
     /// stopped for a person, and the once ones whose run waits to be opened.
     automation_asks: BTreeMap<String, Vec<String>>,
     automation_looks: BTreeMap<String, Vec<String>>,
+    /// The Hide Bot threads that ask, on the machine that runs Hide Bot.
+    desk_asks: BTreeMap<String, Vec<u64>>,
     /// The bots in own mode, by connection id and name, in the access list's
     /// order: each has a cell (PRD hide-external-control D-47, mission-87);
     /// an all-mode bot's work is the operator's and has none.
@@ -1439,6 +1447,17 @@ impl Cache {
         true
     }
 
+    /// Takes the Hide Bot threads that ask, by the machine that runs Hide
+    /// Bot, laid as `note_automation_asks` lays automations; true when they
+    /// moved.
+    pub(crate) fn note_desk_asks(&mut self, asks: BTreeMap<String, Vec<u64>>) -> bool {
+        if self.desk_asks == asks {
+            return false;
+        }
+        self.desk_asks = asks;
+        true
+    }
+
     /// Takes the tools that have a cell and each one's missions that are
     /// their own ask, laid at the next refresh; true when either moved, so
     /// the caller refreshes.
@@ -1466,6 +1485,9 @@ impl Cache {
         for looks in self.automation_looks.values() {
             with_automation_looks(&mut overall, looks);
         }
+        for asks in self.desk_asks.values() {
+            with_desk_asks(&mut overall, asks);
+        }
         let mut changed = snapshot.navigator.agent_scope != overall;
         snapshot.navigator.agent_scope = overall;
         for device in &mut snapshot.navigator.devices {
@@ -1483,6 +1505,9 @@ impl Cache {
             }
             if let Some(looks) = self.automation_looks.get(&device.id) {
                 with_automation_looks(&mut next, looks);
+            }
+            if let Some(asks) = self.desk_asks.get(&device.id) {
+                with_desk_asks(&mut next, asks);
             }
             changed |= device.agent_scope != next;
             device.agent_scope = next;
@@ -1560,6 +1585,14 @@ fn with_automation_looks(scope: &mut Scope, looks: &[String]) {
     scope.overview_needs_you += looks.len();
     scope.groups.needs_you += looks.len();
     scope.automation_looks.extend(looks.iter().cloned());
+}
+
+/// Counts the Hide Bot threads that ask with the agents that are Needs
+/// You, as an automation's ask is counted.
+fn with_desk_asks(scope: &mut Scope, asks: &[u64]) {
+    scope.overview_needs_you += asks.len();
+    scope.groups.needs_you += asks.len();
+    scope.desk_asks.extend(asks.iter().copied());
 }
 
 /// A physical source occurrence. Pane identity alone cannot distinguish

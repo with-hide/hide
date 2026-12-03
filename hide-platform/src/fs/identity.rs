@@ -94,8 +94,8 @@ pub fn same_file(left: &Path, right: &Path) -> io::Result<bool> {
 /// `\\?\` prefix the system adds is removed whenever the path means the same
 /// without it, and on macOS the `/System/Volumes/Data` spelling of a folder
 /// under `/Users` or any other data folder is the one without that prefix.
-pub fn canonical(path: &Path) -> io::Result<PathBuf> {
-    sys::canonical(path)
+pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    sys::canonical(path.as_ref())
 }
 
 /// The part of `path` below `folder`, judged by identity rather than by
@@ -342,6 +342,10 @@ mod sys {
         Ok(FileId::new(device, u128::from(found.st_ino)))
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "this is `hide_platform::fs::identity::canonical`'s own system call, whose result it then spells the one way"
+    )]
     pub(super) fn canonical(path: &Path) -> io::Result<PathBuf> {
         let real = fs::canonicalize(path)?;
         Ok(firmlink_spelling(real))
@@ -513,6 +517,10 @@ mod sys {
         })
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "this is `hide_platform::fs::identity::canonical`'s own system call, whose result it then spells the one way"
+    )]
     pub(super) fn canonical(path: &Path) -> io::Result<PathBuf> {
         Ok(short(fs::canonicalize(path)?))
     }

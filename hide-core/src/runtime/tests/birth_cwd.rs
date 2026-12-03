@@ -135,7 +135,8 @@ fn a_created_worktrees_first_tab_joins_its_row_while_its_pane_reports_the_birth_
             &linked.to_string_lossy(),
         ],
     );
-    let linked = linked.canonicalize().expect("the linked worktree exists");
+    let linked =
+        hide_platform::fs::identity::canonical(&linked).expect("the linked worktree exists");
     let linked_path = linked.to_string_lossy().into_owned();
     let birth_cwd = directory
         .parent()

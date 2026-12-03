@@ -325,6 +325,12 @@ pub struct Hide<'a> {
     pub limited: bool,
 }
 
+/// Whether `agent` is one whose usage this build counts: a supported agent
+/// whose records it reads, which Cursor's are not.
+pub(crate) fn counted_agent(agent: &str) -> bool {
+    Agent::supported().any(|known| known != Agent::Cursor && known.as_str() == agent)
+}
+
 /// Only the own-node records enter the projection. Dates were assigned at
 /// ingestion; changing the current time zone never re-buckets those records.
 pub fn prepare(
@@ -355,7 +361,7 @@ pub fn prepare(
         shift(sunday(today)?, -52 * 7)?
     });
     for row in rows.iter().filter(|row| row.device == device) {
-        if !Agent::supported().any(|agent| agent != Agent::Cursor && agent.as_str() == row.agent) {
+        if !counted_agent(&row.agent) {
             return Err("usage_agent_invalid");
         }
         let date: Date = row.day.parse().map_err(|_| "usage_day_invalid")?;

@@ -369,10 +369,7 @@ impl Runtime {
         let Some(open) = self.session_thread.open.as_mut() else {
             return false;
         };
-        let older = !hit.forward
-            && !open.reading_older
-            && open.oldest() == Some(&hit.end)
-            && (open.detached || open.starts.len() < HISTORY_PAGES);
+        let older = !hit.forward && !open.reading_older && open.oldest() == Some(&hit.end);
         let newer = hit.forward
             && open.detached
             && !open.reading

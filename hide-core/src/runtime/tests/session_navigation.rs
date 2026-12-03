@@ -1,5 +1,4 @@
 use super::*;
-use crate::live::FocusReadback;
 
 #[test]
 fn eligible_agent_panes_open_on_the_terminal_and_keep_the_conversation_they_asked_for() {
@@ -2326,7 +2325,6 @@ fn view_authority_a_pane_click_moves_focus_and_a_stale_layout_does_not_undo_it()
         vec!["w1:p1", "w1:p2"],
         "the clicked row stays read through the stale arrival"
     );
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
 }
 
 /// A key typed into another pane moves the keyboard as a click does: the
@@ -2415,7 +2413,6 @@ fn a_key_that_moves_the_keyboard_tells_the_engine_and_a_stale_layout_does_not_un
         runtime.snapshot().terminal.pane_id.as_deref(),
         Some("w-order:b")
     );
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
 }
 
 /// A key into a pane of a tab not shown, which only a client and never a
@@ -2436,7 +2433,7 @@ fn a_key_into_a_pane_of_a_tab_not_shown_brings_no_tab_forward_and_tells_the_engi
 }
 
 #[test]
-fn pane_focus_burst_keeps_only_the_latest_successor_and_resumes_external_follow() {
+fn pane_focus_burst_keeps_only_the_latest_successor_and_keeps_its_pane_after() {
     let mut runtime = live_runtime();
     let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
@@ -2457,266 +2454,53 @@ fn pane_focus_burst_keeps_only_the_latest_successor_and_resumes_external_follow(
     finish_running_pane_focus(&mut runtime, Ok(()));
     assert!(runtime.pane_focus_in_flight.is_none());
     assert!(runtime.pending_pane_focus.is_none());
+    // A frame naming an older pane, the engine's own or from before the
+    // burst, moves nothing: Hide keeps its pane and tells the engine again.
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 1);
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p3"));
+    assert_eq!(
+        runtime.pane_focus_in_flight.as_ref().unwrap().target_id,
+        "w1:p3"
+    );
 }
 
 #[test]
-fn pane_focus_rejects_a_stale_stream_after_confirmation_and_follows_a_verified_external_move() {
+fn a_stale_stream_after_confirmation_keeps_the_pane_and_tells_the_engine_again() {
     let mut runtime = live_runtime();
     let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
     runtime.dispatch_json(&operator_focus_event("w1:p2"));
     finish_running_pane_focus(&mut runtime, Ok(()));
+    assert!(runtime.pane_focus_in_flight.is_none());
 
-    let stale = finished_tab_payload(&panes, "w1:p1");
-    let (_, identity) = runtime.ingest_session_awaiting_focus_readback(Ok(stale.clone()), None);
-    let identity = identity.unwrap();
-    // The update is ingested at once and the engine's differing focus waits.
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
-    let (_, next) = runtime.finish_pane_focus_readback(identity, FocusReadback::Elsewhere);
-    assert!(next.is_none());
+    runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
     assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
     assert_eq!(
         runtime.snapshot().terminal.pane_id.as_deref(),
         Some("w1:p2")
     );
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
+    assert_eq!(
+        runtime.pane_focus_in_flight.as_ref().unwrap().target_id,
+        "w1:p2",
+        "the engine is told Hide's pane again"
+    );
+    finish_running_pane_focus(&mut runtime, Ok(()));
+    runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p2")));
+    assert!(runtime.pane_focus_in_flight.is_none());
     assert!(runtime.pending_pane_focus.is_none());
-    assert!(runtime.pane_focus_readback.is_none());
-
-    // The same proposed move becomes external authority when the engine's fresh
-    // layout and active tab really agree, without any new operator request.
-    let (_, identity) = runtime.ingest_session_awaiting_focus_readback(Ok(stale), None);
-    runtime.finish_pane_focus_readback(identity.unwrap(), FocusReadback::Confirmed);
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
-    assert_eq!(
-        runtime.snapshot().terminal.pane_id.as_deref(),
-        Some("w1:p1")
-    );
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 1);
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
 }
 
-/// Every `pane.focus.stream_readback_failed` line an installed build wrote
-/// on 2026-10-14 had one shape: the engine answered a readback of the stream's
-/// older focus with the pane the operator had just focused. That is the
-/// readback refuting a stale layout, not a failure. Only a readback the engine
-/// could not answer while it was still the latest is one, logged with
-/// the engine's reason; one a newer focus overtook ends quietly.
 #[test]
-fn only_the_latest_readback_the_engine_could_not_answer_is_a_failure_line() {
-    let failures = |records: &[serde_json::Value]| {
-        records
-            .iter()
-            .filter(|record| record["kind"] == "pane.focus.stream_readback_failed")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
+fn a_pane_focus_in_flight_is_not_undone_by_a_stale_stream() {
     let mut runtime = live_runtime();
     let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
     runtime.dispatch_json(&operator_focus_event("w1:p2"));
-    finish_running_pane_focus(&mut runtime, Ok(()));
-    let stale = finished_tab_payload(&panes, "w1:p1");
-
-    // The engine already shows the operator's own pane.
-    let (_, identity) = runtime.ingest_session_awaiting_focus_readback(Ok(stale.clone()), None);
-    let ((_, next), records) = crate::diagnostics::capture(|| {
-        runtime.finish_pane_focus_readback(identity.unwrap(), FocusReadback::Elsewhere)
-    });
-    assert!(next.is_none());
-    assert_eq!(failures(&records), Vec::<serde_json::Value>::new());
-
-    // The operator focused another pane before the engine answered at all.
-    let (_, identity) = runtime.ingest_session_awaiting_focus_readback(Ok(stale.clone()), None);
-    runtime.dispatch_json(&operator_focus_event("w1:p3"));
-    finish_running_pane_focus(&mut runtime, Ok(()));
-    let ((_, next), records) = crate::diagnostics::capture(|| {
-        runtime.finish_pane_focus_readback(
-            identity.unwrap(),
-            FocusReadback::Unread("pane.layout failed: timed out".into()),
-        )
-    });
-    assert_eq!(failures(&records), Vec::<serde_json::Value>::new());
-    if let Some(next) = next {
-        runtime.finish_pane_focus_readback(next, FocusReadback::Elsewhere);
-    }
-
-    // The latest readback, unanswered.
-    let (_, identity) = runtime.ingest_session_awaiting_focus_readback(Ok(stale), None);
-    let (_, records) = crate::diagnostics::capture(|| {
-        runtime.finish_pane_focus_readback(
-            identity.unwrap(),
-            FocusReadback::Unread("pane.layout failed: Herdr is not running".into()),
-        )
-    });
-    let failures = failures(&records);
-    assert_eq!(failures.len(), 1, "{records:?}");
-    assert_eq!(failures[0]["pane_id"], "w1:p1");
-    assert_eq!(
-        failures[0]["message"],
-        "pane.layout failed: Herdr is not running"
-    );
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p3"));
-    assert!(runtime.pane_focus_readback.is_none());
-}
-
-#[test]
-fn pane_focus_readback_cannot_outlive_a_new_selection_or_connection() {
-    for reconnect in [false, true] {
-        let mut runtime = live_runtime();
-        let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
-        runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
-        runtime.dispatch_json(&operator_focus_event("w1:p2"));
-        finish_running_pane_focus(&mut runtime, Ok(()));
-        let stale = finished_tab_payload(&panes, "w1:p1");
-        let (_, identity) = runtime.ingest_session_awaiting_focus_readback(Ok(stale), None);
-        let identity = identity.unwrap();
-        let expected = if reconnect {
-            runtime.set_live(runtime.live.as_ref().unwrap().clone());
-            "w1:p2"
-        } else {
-            runtime.dispatch_json(&operator_focus_event("w1:p3"));
-            finish_running_pane_focus(&mut runtime, Ok(()));
-            "w1:p3"
-        };
-
-        // The old answer moves nothing. A read handed on instead is for the
-        // current selection and connection, and the engine's answer to that one
-        // is the one that counts.
-        let (_, next) =
-            runtime.finish_pane_focus_readback(identity.clone(), FocusReadback::Confirmed);
-        assert_eq!(
-            runtime.snapshot().focused.pane_id.as_deref(),
-            Some(expected)
-        );
-        assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
-        if let Some(next) = next {
-            assert_ne!(next, identity);
-            runtime.finish_pane_focus_readback(next, FocusReadback::Elsewhere);
-        }
-        assert!(runtime.pane_focus_readback.is_none());
-    }
-}
-
-/// Two tabs: `t1` holds three panes side by side, `t2` one.
-fn two_tab_focus_payload(t1_focused: &str) -> SessionSnapshotPayload {
-    let pane_rect = |pane_id: &str, x: u32, width: u32| serde_json::json!({"pane_id": pane_id, "rect": {"x": x, "y": 0, "width": width, "height": 24}});
-    crate::sidebar::owned_label_fixture(serde_json::json!({
-        "agents": [],
-        "tabs": [
-            {"workspace_id": "w1", "tab_id": "t1", "label": ""},
-            {"workspace_id": "w1", "tab_id": "t2", "label": ""}
-        ],
-        "layouts": [{
-            "workspace_id": "w1", "tab_id": "t1", "zoomed": false,
-            "area": {"x": 0, "y": 0, "width": 90, "height": 24},
-            "focused_pane_id": t1_focused,
-            "panes": [pane_rect("w1:p1", 0, 30), pane_rect("w1:p2", 30, 30), pane_rect("w1:p3", 60, 30)],
-            "splits": [
-                {"direction": "right", "ratio": 0.333_333_34,
-                 "rect": {"x": 0, "y": 0, "width": 90, "height": 24}},
-                {"direction": "right", "ratio": 0.5,
-                 "rect": {"x": 30, "y": 0, "width": 60, "height": 24}}
-            ]
-        }, {
-            "workspace_id": "w1", "tab_id": "t2", "zoomed": false,
-            "area": {"x": 0, "y": 0, "width": 90, "height": 24},
-            "focused_pane_id": "w1:p4",
-            "panes": [pane_rect("w1:p4", 0, 90)],
-            "splits": []
-        }]
-    }))
-    .expect("session payload")
-}
-
-#[test]
-fn a_pane_focus_readback_for_another_tab_cannot_pull_focus_back() {
-    let mut runtime = live_runtime();
-    runtime.ingest_session(Ok(two_tab_focus_payload("w1:p1")));
-    // The engine's stream moves tab t1's focus while Hide has p1 selected.
-    let (_, identity) =
-        runtime.ingest_session_awaiting_focus_readback(Ok(two_tab_focus_payload("w1:p2")), None);
-    let identity = identity.unwrap();
-    // The operator selects the pane of the other tab during the read.
-    runtime.dispatch_json(&operator_focus_event("w1:p4"));
-    finish_running_pane_focus(&mut runtime, Ok(()));
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p4"));
-
-    runtime.finish_pane_focus_readback(identity, FocusReadback::Confirmed);
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p4"));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
-}
-
-#[test]
-fn pane_focus_completion_during_session_read_does_not_authorize_an_unchecked_stream_move() {
-    let mut runtime = live_runtime();
-    let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
-    runtime.dispatch_json(&operator_focus_event("w1:p2"));
-    let stale = finished_tab_payload(&panes, "w1:p1");
-    let (_, readback) = runtime.ingest_session_awaiting_focus_readback(Ok(stale), None);
-    assert!(readback.is_none());
     finish_running_pane_focus(&mut runtime, Ok(()));
 
     assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
-}
-
-#[test]
-fn only_one_pane_focus_readback_is_outstanding_and_a_superseded_one_hands_on() {
-    let mut runtime = live_runtime();
-    let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
-    runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
-
-    let (_, first) = runtime
-        .ingest_session_awaiting_focus_readback(Ok(finished_tab_payload(&panes, "w1:p2")), None);
-    let first = first.unwrap();
-    assert_eq!(first.target_id, "w1:p2");
-    // The engine moved again while the first read is out: no second read starts.
-    let (_, second) = runtime
-        .ingest_session_awaiting_focus_readback(Ok(finished_tab_payload(&panes, "w1:p3")), None);
-    assert!(second.is_none());
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
-
-    // The answer is for a focus the layout no longer shows, so it covers
-    // nothing and the worker is handed the one the layout does show.
-    let (_, next) = runtime.finish_pane_focus_readback(first, FocusReadback::Confirmed);
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
-    let next = next.unwrap();
-    assert_eq!(next.target_id, "w1:p3");
-    runtime.finish_pane_focus_readback(next, FocusReadback::Confirmed);
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p3"));
-    assert!(runtime.pane_focus_readback.is_none());
-}
-
-#[test]
-fn a_move_that_arrives_during_an_unconfirmed_readback_is_read_again() {
-    let mut runtime = live_runtime();
-    let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
-    runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
-
-    // A late layout from an earlier burst shows p2 and starts a read.
-    let (_, stale) = runtime
-        .ingest_session_awaiting_focus_readback(Ok(finished_tab_payload(&panes, "w1:p2")), None);
-    let stale = stale.unwrap();
-    // The engine really moves to p2 while that read is out: the layout looks the
-    // same, and the one slot is taken.
-    let (_, moved) = runtime
-        .ingest_session_awaiting_focus_readback(Ok(finished_tab_payload(&panes, "w1:p2")), None);
-    assert!(moved.is_none());
-
-    // The read was answered before the move, so it does not confirm. The
-    // move came after the read began, so it is read again rather than lost.
-    let (_, next) = runtime.finish_pane_focus_readback(stale, FocusReadback::Elsewhere);
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
-    let next = next.expect("the move that arrived during the read is read again");
-    assert_eq!(next.target_id, "w1:p2");
-    runtime.finish_pane_focus_readback(next, FocusReadback::Confirmed);
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 1);
-    assert!(runtime.pane_focus_readback.is_none());
 }
 
 #[test]
@@ -2796,10 +2580,10 @@ fn unknown_pane_focus_ends_the_automatic_burst_without_claiming_success() {
         "pane.focus_unknown"
     );
 
-    // Ending the wait cannot cancel the old mutation. A later external move
-    // is followed, and an explicit new selection begins a new burst.
+    // Ending the wait cannot cancel the old mutation. A later engine move
+    // keeps the core's pane, and an explicit new selection begins a new burst.
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p2")));
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
     runtime.dispatch_json(&correlated_pane_focus_event("w1:p1", "retry"));
     assert_eq!(
         runtime.pane_focus_in_flight.as_ref().unwrap().target_id,
@@ -2875,14 +2659,14 @@ fn latest_pane_focus_is_not_released_by_a_layout_while_an_older_request_is_runni
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p2")));
 
     assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
 }
 
-/// AC1, AC8, R1. With nothing in flight, an engine layout naming another
-/// pane is a focus made outside Hide. Hide follows it and reports the
-/// panes and where the change came from.
+/// Hide owns the keyboard pane. With nothing in flight, an engine layout
+/// naming another pane of the same tab, the engine's own move or a frame
+/// from before Hide's last one, moves nothing on screen: Hide keeps its pane
+/// and tells the engine again, so the engine's focus is Hide's.
 #[test]
-fn view_authority_an_external_pane_focus_is_followed_and_reported() {
+fn view_authority_an_engine_pane_focus_hide_did_not_ask_for_is_corrected() {
     let mut runtime = live_runtime();
     let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
@@ -2890,8 +2674,11 @@ fn view_authority_an_external_pane_focus_is_followed_and_reported() {
 
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p2")));
 
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 1);
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
+    assert_eq!(
+        runtime.pane_focus_in_flight.as_ref().unwrap().target_id,
+        "w1:p1"
+    );
 }
 
 /// AC2, R1. A refused pane focus leaves the keyboard where the operator
@@ -3636,9 +3423,7 @@ fn an_exited_panes_root_directory_does_not_become_a_checkout() {
 fn a_returned_pane_id_selects_its_layout_when_other_panes_share_the_cwd() {
     let mut runtime = runtime();
     let directory = scratch_dir("hide-selected-checkout-");
-    let path = directory
-        .path()
-        .canonicalize()
+    let path = hide_platform::fs::identity::canonical(directory.path())
         .unwrap()
         .to_string_lossy()
         .into_owned();
@@ -4090,7 +3875,8 @@ fn a_start_with_nothing_saved_skips_a_checkout_whose_folder_is_gone() {
     // the folder that is there.
     for gone_first in [true, false] {
         let folder = scratch_dir("hide-start-gone-");
-        let root = folder.path().canonicalize().expect("a real fixture path");
+        let root =
+            hide_platform::fs::identity::canonical(folder.path()).expect("a real fixture path");
         let (kept, gone) = if gone_first {
             (root.join("kept"), root.join("gone"))
         } else {
@@ -4833,12 +4619,14 @@ fn tab_name_follows_core_focus_before_the_engine_and_on_refusal() {
     let mut external = payload.clone();
     external.focused_pane_id = Some("w-order:p2".into());
     external.layouts[0].focused_pane_id = "w-order:p2".into();
+    // The engine focusing another pane on its own moves neither the keyboard
+    // nor the name: the core owns the keyboard pane.
     runtime.ingest_session(Ok(external));
     assert_eq!(
         runtime.snapshot.focused.pane_id.as_deref(),
-        Some("w-order:p2")
+        Some("w-order:t1:p")
     );
-    assert_eq!(runtime.snapshot.tab.label.as_deref(), Some("cargo"));
+    assert_eq!(runtime.snapshot.tab.label.as_deref(), Some("zsh"));
     runtime.ingest_session(Ok(payload));
     assert_eq!(runtime.snapshot.tab.label.as_deref(), Some("zsh"));
     runtime.dispatch_json(&correlated_pane_focus_event("w-order:p2", "label-focus"));

@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_journey import cells
 from agent_journey.daemon import Daemon
 from agent_live_check.processes import ProcessError
-from agent_journey.local import (codex_login_refusal, grok_login_refusal, omp_login_refusal, opencode_login_refusal,
-                                 pi_login_refusal, trust_codex, trust_grok)
+from agent_journey.local import (codex_login_refusal, grok_login_refusal, omp_login_refusal, pi_login_refusal,
+                                 trust_codex, trust_grok)
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 HOUR = 3600
@@ -53,13 +53,12 @@ class Plan(unittest.TestCase):
         self.assertNotIn("cursor", cells.plan(contract(), ["codex"]))
 
     def test_every_agent_row_is_planned(self):
-        # The own engine's first-input fix closed the Pi and OpenCode rows.
+        # The own engine's first-input fix closed the Pi row.
         for fake in (False, True):
-            for agent in ("pi", "opencode"):
-                with self.subTest(fake=fake, agent=agent):
-                    table = cells.plan(contract(), [agent, "codex"], fake_model=fake)
-                    self.assertEqual(table[agent]["start"]["status"], cells.PENDING)
-                    self.assertEqual(table["codex"]["start"]["status"], cells.PENDING)
+            with self.subTest(fake=fake):
+                table = cells.plan(contract(), ["pi", "codex"], fake_model=fake)
+                self.assertEqual(table["pi"]["start"]["status"], cells.PENDING)
+                self.assertEqual(table["codex"]["start"]["status"], cells.PENDING)
 
     def test_a_legacy_cursor_row_is_excluded_in_every_cell_and_counts_nowhere(self):
         rows = contract()
@@ -72,7 +71,7 @@ class Plan(unittest.TestCase):
                                          setup_failed=False), 0)
 
     def test_no_cell_of_a_registered_agent_is_excluded(self):
-        selected = ["codex", "antigravity", "omp", "claude-code", "grok", "pi", "opencode"]
+        selected = ["codex", "antigravity", "omp", "claude-code", "grok", "pi"]
         for fake in (True, False):
             with self.subTest(fake=fake):
                 table = cells.plan(contract(), selected, fake_model=fake)
@@ -152,8 +151,6 @@ class Verdicts(unittest.TestCase):
         self.assertIn("outside its account", reason)
         self.assertEqual(cells.profile_verdict(passed, [folder + "-other/s.jsonl"], folder)[0], cells.FAIL)
         self.assertEqual(cells.profile_verdict(passed, [], folder)[0], cells.FAIL)
-        # OpenCode's session is a row of the account's database, read in that account alone.
-        self.assertEqual(cells.profile_verdict(passed, ["opencode/ses_1"], folder)[0], cells.PASS)
 
     def test_spawn_needs_registered_running_connected_and_a_native_session(self):
         self.assertEqual(cells.spawn_verdict(spawned())[0], cells.PASS)
@@ -254,8 +251,8 @@ class Verdicts(unittest.TestCase):
         rows = {row["id"]: row for row in contract()}
         self.assertEqual({key: (rows[key]["letter"], rows[key]["wake"]) for key in rows if key != "cursor"}, {
             "claude-code": ("bell", "pane"), "codex": ("bell", "pane"), "antigravity": ("bell", "pane"),
-            "grok": ("bell", "sleeping_session"), "opencode": ("next_prompt", "sleeping_session"),
-            "pi": ("next_prompt", "sleeping_session"), "omp": ("next_prompt", "sleeping_session")})
+            "grok": ("bell", "sleeping_session"), "pi": ("next_prompt", "sleeping_session"),
+            "omp": ("next_prompt", "sleeping_session")})
 
     def test_sleep_and_wake_and_resume(self):
         self.assertEqual(cells.sleep_verdict([None, "sleeping"], True)[0], cells.PASS)
@@ -328,40 +325,6 @@ class LocalRoute(unittest.TestCase):
             self.assertIn("run pi once yourself", refusal)
             auth.write_text(json.dumps({"openai": {"type": "oauth", "expires": "soon"}}))
             self.assertIn("unreadable", pi_login_refusal(auth, HOUR, now))
-
-    def test_an_opencode_2_login_is_read_from_its_database_copy(self):
-        # OpenCode 2.0.29 keeps its login in `opencode.db` and ignores an
-        # `auth.json` (measured on the mini, 2026-11-28).
-        import sqlite3
-        now = datetime.datetime(2026, 11, 28, tzinfo=datetime.timezone.utc).timestamp()
-        with tempfile.TemporaryDirectory() as temporary:
-            auth, database = Path(temporary) / "auth.json", Path(temporary) / "opencode.db"
-            self.assertIn("not logged in", opencode_login_refusal(auth, HOUR, now, database=database))
-
-            def credentials(*rows):
-                database.unlink(missing_ok=True)
-                with sqlite3.connect(database) as connection:
-                    connection.execute("CREATE TABLE credential (id TEXT, integration_id TEXT, value TEXT, "
-                                       "active INTEGER)")
-                    connection.executemany("INSERT INTO credential VALUES ('c', ?, ?, ?)", rows)
-                connection.close()
-
-            credentials()
-            self.assertIn("not logged in", opencode_login_refusal(auth, HOUR, now, database=database))
-            credentials(("anthropic", json.dumps({"type": "key", "key": "k"}), 1))
-            self.assertIsNone(opencode_login_refusal(auth, HOUR, now, database=database))
-            # An inactive login is not the one OpenCode would use.
-            credentials(("anthropic", json.dumps({"type": "key", "key": "k"}), 0))
-            self.assertIn("not logged in", opencode_login_refusal(auth, HOUR, now, database=database))
-            credentials(("openai", json.dumps({"type": "oauth", "expires": (now + 3 * HOUR) * 1000}), 1))
-            self.assertIsNone(opencode_login_refusal(auth, HOUR, now, database=database))
-            self.assertIn("login near refresh", opencode_login_refusal(auth, 4 * HOUR, now, database=database))
-            # The journey account's copy goes back to it, so no window applies.
-            self.assertIsNone(opencode_login_refusal(auth, None, now, database=database))
-            # An older OpenCode's auth.json still counts.
-            database.unlink()
-            auth.write_text(json.dumps({"anthropic": {"type": "api", "key": "k"}}))
-            self.assertIsNone(opencode_login_refusal(auth, HOUR, now, database=database))
 
     def test_an_omp_login_database_copy_is_judged_by_its_oauth_expiry(self):
         import sqlite3
@@ -507,6 +470,36 @@ class ComposerCheck(unittest.TestCase):
         self.assertEqual(cells.composer_check([missed, passed, other], "codex"), passed)
 
 
+class UnansweredTurn(unittest.TestCase):
+    """A turn the agent never answered, the one failure a provider's refusal
+    explains, is told from one answered in other words by where the agent
+    was asked, not by where the reader started."""
+
+    def events(self, *texts):
+        return [{"role": role, "text": text} for role, text in texts]
+
+    def test_a_prompt_after_a_conversation_copied_or_continued_with_no_answer_is_unanswered(self):
+        # A fork's session starts with the conversation it copied.
+        events = self.events(("user", "Reply with exactly JOURNEY-1"), ("assistant", "JOURNEY-1"),
+                             ("user", "Reply with exactly JOURNEY-2"))
+        reply = cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2")
+        turn = cells.turn_verdict([], events, "JOURNEY-2")
+        for verdict in (reply, turn):
+            self.assertEqual((verdict[0], cells.kind(verdict)), (cells.FAIL, cells.NO_ANSWER))
+
+    def test_an_answer_in_other_words_after_the_prompt_is_not_unanswered(self):
+        events = self.events(("user", "Reply with exactly JOURNEY-2"), ("assistant", "something else"))
+        for verdict in (cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2"),
+                        cells.turn_verdict([], events, "JOURNEY-2")):
+            self.assertEqual((verdict[0], cells.kind(verdict)), (cells.FAIL, None))
+
+    def test_a_letter_its_bell_line_names_counts_from_where_the_reader_started(self):
+        events = self.events(("assistant", "JOURNEY-1"), ("user", "🦉 a letter · hide inbox"))
+        self.assertEqual(cells.kind(cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2", 1)),
+                         cells.NO_ANSWER)
+        self.assertIsNone(cells.kind(cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2")))
+
+
 class BusyAndMenuLetters(unittest.TestCase):
     def read(self, *texts):
         return {"session": "s", "events": [{"role": role, "text": text} for role, text in texts]}
@@ -586,6 +579,20 @@ class BusyAndMenuLetters(unittest.TestCase):
                        dict(stops=[{"error": "observer_failed"}])):
             with self.subTest(defect=defect):
                 self.assertEqual(self.busy(**{**args, **defect})[0], cells.FAIL)
+
+    def test_a_letter_answered_by_nothing_past_the_held_answer_is_a_turn_never_answered(self):
+        # Grok 1.0.52 on 2026-12-02: the held turn answered, the hook handed
+        # the letter over, and the provider refused the turn that followed.
+        held = (("user", "Reply with exactly JOURNEY-00000001 (journey-hold)"), ("assistant", "JOURNEY-00000001"))
+        earlier = (("user", "brief"), ("assistant", "JOURNEY-0000000A"))
+        for texts in (earlier + held, earlier + held[:1]):
+            with self.subTest(texts=texts):
+                verdict = self.busy(texts=texts)
+                self.assertEqual(verdict[0], cells.FAIL)
+                self.assertEqual(cells.kind(verdict), cells.NO_ANSWER)
+        # Words past the held answer that do not carry the letter's token are an answer.
+        verdict = self.busy(texts=earlier + held + (("assistant", "done"),))
+        self.assertEqual((verdict[0], cells.kind(verdict)), (cells.FAIL, None))
 
     def test_another_session_or_human_echo_is_not_an_answer(self):
         self.assertEqual(self.busy(session="other")[0], cells.FAIL)

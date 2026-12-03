@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { botStarter } from "../bots";
-import { memo, useRef, type KeyboardEvent } from "react";
+import { memo, useCallback, useRef, useState, type KeyboardEvent } from "react";
 import { AgentRowMark } from "../AgentRowMark";
 import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -9,6 +9,8 @@ import { sleepWaitWords } from "../sleepWait";
 import { branchChip, forkLabel, lineParts, lineTone, markTone, markWords, rowAccessibleName, rowDimmed, rowSentence, sidebarLine, projectTreeLine } from "../agentRow";
 import { agentWithProfile, recordWords, withoutLook } from "../agentRow";
 import { AgentRecordTitle } from "./agent-record-title";
+import { SessionNameField } from "./session-name-field";
+import { sessionOfAgent } from "../sessionWork";
 import { RowLineText } from "./row-line-text";
 import { automationBadge, automationNames, automationRun, homeTurnLine, originLine } from "../hideAiOrigin";
 import { AgentForkMark } from "./fork-mark";
@@ -54,11 +56,13 @@ export const REVEALED_CONTROL =
 /**
  * An agent row's right-click menu (PRD sidebar-context-menus D-04): its items
  * are read when it opens, and the choice names the row it was opened on. One
- * object serves every row of a list, so the rows stay memoized.
+ * object serves every row of a list, so the rows stay memoized. `Rename…`
+ * turns the row's title into a field, which saves through `rename`.
  */
 export type AgentRowMenu = {
   items: (agent: AgentRow) => MenuEntry<AgentMenuItem["id"]>[];
   onSelect: (agent: AgentRow, id: AgentMenuItem["id"]) => void;
+  rename: Actions["renameSession"];
 };
 
 /**
@@ -159,6 +163,13 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
 }) {
   const { t } = useInterfaceTranslation();
   const main = useRef<HTMLButtonElement>(null);
+  // `Rename…` names the row's session in its title's place (docs/ui-behavior/sidebar.md).
+  const [renaming, setRenaming] = useState(false);
+  const session = sessionOfAgent(agent);
+  const endRename = useCallback(() => {
+    setRenaming(false);
+    main.current?.focus();
+  }, []);
   // Each row reads only the facts it draws, so a snapshot that moves nothing here renders nothing.
   const closing = useShellStore((s) => agentClosing(s.rest?.status?.async_operations, agent.pane_id));
   // The session open beside Desk reads as the selected row while Desk is in front, and its hint says where it is (PRD desk-2-ui B4).
@@ -176,7 +187,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   };
   const unreachable = remote !== null && !remote.reachable;
   // A raised row draws what its agent opened as a chip under its line, which then says the agent's own (operator decision
-  // 2026-11-23); a tree row keeps to one line and draws none, its eye saying there is something to look at.
+  // 2026-11-23); a tree row keeps to one line and draws none, its turn mark saying there is something to look at.
   const look = !tree && !unreachable && actions ? agent.look ?? null : null;
   const line = tree ? projectTreeLine(agent) : sidebarLine(agent, { lookChip: look !== null });
   const branch = branchShown ? branchChip(agent) : null;
@@ -255,7 +266,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
       label={t("common.entryActions", { name: agent.identity_label })}
       title={agent.identity_label}
       items={() => menu.items(agent)}
-      onSelect={(id) => menu.onSelect(agent, id)}
+      onSelect={(id) => (id === "rename_session" ? setRenaming(session !== null) : menu.onSelect(agent, id))}
       data-agent-menu={agent.pane_id}
     >
     <li
@@ -292,14 +303,18 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
         className={cn(tree && "py-xs")}
         markClassName="pointer-events-none"
         mark={<>
-          <StatusMark mark={unreachable ? null : agent.mark} human={agent.human_turn !== undefined} automation={automationBadge(agent)} className={markTone(agent)} data-agent-status-mark={unreachable ? "none" : agent.mark} data-agent-status={agent.status_code} />
-          {/* A Hide AI row is never in a tree; the Hide owl stands beside the status mark (PRD agent-mark-quiet D-04). The provider's logo follows the view mode or an ⌥ hold, with the owl as its badge (PRD agent-logo-view-mode D-04, D-09). An automation run's row wears the automation's repeat mark instead (operator decision 2026-11-21). */}
-          <AgentRowMark kind={agent.agent_kind} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} />
+          <StatusMark mark={unreachable ? null : agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} data-agent-status-mark={unreachable ? "none" : agent.mark} data-agent-status={agent.status_code} />
+          {/* A Hide AI row is never in a tree; the Hide owl stands beside the status mark (PRD agent-mark-quiet D-04). The provider's logo follows the view mode or an ⌥ hold, with the owl as its badge (PRD agent-logo-view-mode D-04, D-09). An automation run's row wears the automation's repeat arrow or clock there instead (operator decisions 2026-11-21, 2026-12-02). */}
+          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} />
         </>}
         head={<>
           {/* The row button's name already reads all of this out. */}
           {paired ? <PairMark className="pointer-events-none" data-pair-row={agent.pane_id} /> : null}
-          <AgentRecordTitle agent={agent} className={cn("pointer-events-none", titleTone)} />
+          {renaming && session ? (
+            <SessionNameField session={session} name={agent.identity_label} onRename={menu.rename} onDone={endRename} />
+          ) : (
+            <AgentRecordTitle agent={agent} className={cn("pointer-events-none", titleTone)} />
+          )}
           <AgentForkMark agent={agent} />
           {starred(agent) ? <RevisitStar /> : null}
           {closing ? (

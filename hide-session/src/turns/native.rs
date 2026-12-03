@@ -1,4 +1,4 @@
-//! Native question and plan records of Claude Code, Codex and OpenCode. Text is never inferred
+//! Native question and plan records of Claude Code and Codex. Text is never inferred
 //! from a label, title, or an ordinary assistant sentence.
 
 use serde_json::Value;
@@ -54,7 +54,7 @@ pub(crate) struct RecordQuestion<'a> {
 
 /// The questions a question call's input asks, in each shape an agent
 /// writes: `questions`, each with its text as `question` and its choices as
-/// `options` of `{label, description}` (Claude Code, Codex, OpenCode, omp)
+/// `options` of `{label, description}` (Claude Code, Codex, omp)
 /// or of plain strings (Antigravity's `ask_question`). `None` when the input
 /// asks none, or any question lacks its text or holds a choice of neither
 /// shape: such an input is not a question call.
@@ -85,9 +85,8 @@ pub(crate) fn record_questions(input: &Value) -> Option<Vec<RecordQuestion<'_>>>
                 id: question.get("id").and_then(Value::as_str),
                 text,
                 choices,
-                // Claude Code's `multiSelect`, OpenCode's `multiple`,
-                // Antigravity's `is_multi_select`.
-                several: ["multiSelect", "multiple", "is_multi_select"]
+                // Claude Code's `multiSelect`, Antigravity's `is_multi_select`.
+                several: ["multiSelect", "is_multi_select"]
                     .iter()
                     .any(|key| question.get(key).and_then(Value::as_bool) == Some(true)),
             })
@@ -270,8 +269,23 @@ fn replied_marks(body: &str) -> Mark {
 /// has none, so a turn without it is not guessed complete.
 const CLAUDE_TURN_END: &str = "turn_duration";
 
+/// Claude Code writes a record of type `continued-in`, naming the session the
+/// conversation goes on in (`continuedInSessionId`), when `/bg` or `←` moves
+/// the conversation to its background sessions: seen on 2.1.332 and 2.1.333
+/// (2026-12-02, two panes of one Mac and a reproduction on another). The
+/// session in the pane writes nothing after it while the background session
+/// works; that one runs under Claude Code's own supervisor, not in the pane.
+const CLAUDE_CONTINUED_IN: &str = "continued-in";
+
 pub(crate) fn claude(item: &Value) -> Mark {
     let role = item.get("type").and_then(Value::as_str);
+    if role == Some(CLAUDE_CONTINUED_IN) {
+        let named = item
+            .get("continuedInSessionId")
+            .and_then(Value::as_str)
+            .is_some_and(|session| !session.is_empty());
+        return Ok(named.then_some(TurnMark::ContinuedElsewhere));
+    }
     if role == Some("system") {
         let end = item.get("subtype").and_then(Value::as_str) == Some(CLAUDE_TURN_END)
             && item.get("isSidechain").and_then(Value::as_bool) == Some(false);
@@ -466,75 +480,4 @@ pub(crate) fn codex(item: &Value) -> Mark {
         _ => None,
     };
     Ok(mark)
-}
-
-/// OpenCode 1.18.30 keeps a `question` tool call as one part whose state
-/// moves from `pending`/`running` while it asks to `completed` (answered) or
-/// `error` (dismissed or aborted). Its input has Claude's question shape.
-pub(crate) fn opencode_part(part: &Value) -> Result<Option<ToolTurnMark>, SkipReason> {
-    if part.get("type").and_then(Value::as_str) != Some("tool")
-        || part.get("tool").and_then(Value::as_str) != Some("question")
-    {
-        return Ok(None);
-    }
-    let call = id(part.get("callID"))?.ok_or(SkipReason::UserTurnInvalid)?;
-    match part.pointer("/state/status").and_then(Value::as_str) {
-        // OpenCode is still streaming the call's input: nothing has been put
-        // to the operator yet, and the running state that follows asks it.
-        Some("pending") => Ok(None),
-        Some("running") => Ok(Some(ToolTurnMark::Asked {
-            call,
-            content: part.pointer("/state/input").and_then(question_content),
-        })),
-        Some("completed" | "error") => Ok(Some(ToolTurnMark::Answered { call })),
-        _ => Err(SkipReason::UserTurnInvalid),
-    }
-}
-
-/// OpenCode 2.x keeps a `question` tool call as one content item of its
-/// assistant message, named by `id` and `name`: `streaming` while its input is
-/// written, `running` while it asks, then `completed` or `error`.
-pub(crate) fn opencode_2_part(part: &Value) -> Result<Option<ToolTurnMark>, SkipReason> {
-    if part.get("type").and_then(Value::as_str) != Some("tool")
-        || part.get("name").and_then(Value::as_str) != Some("question")
-    {
-        return Ok(None);
-    }
-    let call = id(part.get("id"))?.ok_or(SkipReason::UserTurnInvalid)?;
-    match part.pointer("/state/status").and_then(Value::as_str) {
-        Some("streaming") => Ok(None),
-        Some("running") => Ok(Some(ToolTurnMark::Asked {
-            call,
-            content: part.pointer("/state/input").and_then(question_content),
-        })),
-        Some("completed" | "error") => Ok(Some(ToolTurnMark::Answered { call })),
-        _ => Err(SkipReason::UserTurnInvalid),
-    }
-}
-
-/// The question marks of one OpenCode 1.x message's parts, bounded like a
-/// native record's tool marks.
-pub(crate) fn opencode_marks(parts: &[Value]) -> Result<Vec<ToolTurnMark>, SkipReason> {
-    marks_of(parts, opencode_part)
-}
-
-/// The question marks of one OpenCode 2.x message's content items.
-pub(crate) fn opencode_2_marks(parts: &[Value]) -> Result<Vec<ToolTurnMark>, SkipReason> {
-    marks_of(parts, opencode_2_part)
-}
-
-fn marks_of(
-    parts: &[Value],
-    mark: fn(&Value) -> Result<Option<ToolTurnMark>, SkipReason>,
-) -> Result<Vec<ToolTurnMark>, SkipReason> {
-    let mut marks = Vec::new();
-    for part in parts {
-        if let Some(mark) = mark(part)? {
-            if marks.len() == TOOL_MARK_LIMIT {
-                return Err(SkipReason::UserTurnCapacity);
-            }
-            marks.push(mark);
-        }
-    }
-    Ok(marks)
 }

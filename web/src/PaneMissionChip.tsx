@@ -123,7 +123,7 @@ export function MissionHover({ paneId, mission, actions, children }: { paneId: s
         side="bottom"
         align="start"
         collisionPadding={8}
-        className="max-h-(--radix-popover-content-available-height) w-(--size-pr-popover) overflow-y-auto p-0 text-caption"
+        className="w-(--size-pr-popover) p-0 text-caption"
         data-pane-mission={mission.id}
         {...chip.content}
       >

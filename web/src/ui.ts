@@ -17,7 +17,7 @@ import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
 import { DESK_ROOM_CLOSED, leaveRoom, type DeskRoomWindow } from "./deskRoom";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
-import type { RemoteStatus } from "./snapshot";
+import type { DeskAttachment, RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
 import type { DeskMention } from "./desk";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
@@ -25,6 +25,9 @@ import type { Tool } from "./laneTools";
 import type { AutomationExample } from "./automationDraft";
 
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
+
+/** What a settings copy's follow-up opens on the server: a profile by its agent and name, or an MCP server by its name. */
+export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
 
@@ -75,8 +78,8 @@ export type PendingViewsClose = {
  * `null` until the first snapshot decides where the page starts (D-11).
  * `main` is one device's all-projects Overview, the screen its Home row opens
  * (PRD home-device-rail D-13): `deviceId` names the device, and without one it
- * is the device in front. `desk` is Desk's room (PRD Desk 1차 B1), which
- * the sidebar's `◆ Desk` row opens. `missions` is one device's mission
+ * is the device in front. `desk` is Hide Bot's room, the code's Desk (PRD
+ * hide-bot-threads), which the sidebar's Hide Bot row opens. `missions` is one device's mission
  * screen (PRD mission-screen D-01), which the sidebar's `미션` row and every
  * mission entry open; where it stands is `MissionPlace`.
  */
@@ -143,6 +146,16 @@ export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, fo
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
+
+/** At most this many Hide Bot threads keep a box's words or files while the operator is elsewhere, as their trays (`deskComposer.ts`). */
+export const DESK_BOXES_KEPT = 16;
+
+/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first; the center box (`0`) always stays. */
+function capDeskBoxes<T>(boxes: Record<number, T>): Record<number, T> {
+  const threads = Object.keys(boxes).map(Number).filter((box) => box !== 0).sort((a, b) => a - b);
+  for (const box of threads.slice(0, Math.max(0, threads.length - DESK_BOXES_KEPT))) delete boxes[box];
+  return boxes;
+}
 
 /**
  * The Overview's five tabs share the selected device and project, except
@@ -215,6 +228,12 @@ export type Notice = {
   dontSave?: { workspace: ViewWorkspace; displayId: string };
   /** The id of a skill or MCP ask this notice stands for; its press opens that ask's confirm (`openStoreAsk`). */
   storeAsk?: string;
+  /**
+   * A relationship focus that failed (`requestId`) and can be asked again; its
+   * Retry asks it as a new request, and the core landing that failed one after
+   * all takes the notice away (`relationAnswer.ts`).
+   */
+  retryFocus?: { requestId: string; sourcePaneId: string; targetPaneId: string; label: string };
   key?: string;
 };
 
@@ -345,12 +364,18 @@ type UiStore = {
   setSharing: (sharing: boolean) => void;
   deskDraft: DeskDraft;
   setDeskDraft: (draft: DeskDraft) => void;
+  /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
+  deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
+  setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
+  /** Files a Hide Bot box got back, by box (`0` the center box, else its thread): a cancelled post's or a send refused after hided took them, which the box sends again as `kept` paths (B24). */
+  deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
+  setDeskKept: (box: number, files: readonly DeskAttachment[]) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
   setSessionDraft: (pane: string, device: string | null, text: string) => boolean;
-  /** `pane`'s box sent its words as `request`; they wait beside the draft for the pane's answer (`sessionDraftSends.ts`). */
-  sendSessionDraft: (pane: string, device: string | null, request: string, words: string, preserveDraft?: boolean) => void;
+  /** `pane`'s box sent its words, and the tray files `files`, as `request`; they wait beside the draft for the pane's answer (`sessionDraftSends.ts`). */
+  sendSessionDraft: (pane: string, device: string | null, request: string, words: string, preserveDraft?: boolean, files?: readonly string[]) => void;
   /** The pane answered `request`: taken, its words go; refused, they come back to its box. */
   settleSessionSend: (request: string, taken: boolean) => void;
   /** Lets go of the drafts whose pane its machine says is gone (`sessionDraftsLeft`). */
@@ -471,6 +496,8 @@ type UiStore = {
   devicesRequest: DevicesRequest | null;
   /** The `hide skill` / `hide mcp` confirm 확인하기 opened, which Settings › 스킬·MCP shows until it is answered or gone. */
   storeAskRequested: string | null;
+  /** What a settings copy's follow-up asked to open for its empty keys (mission-121), which its page opens once it lists it: a profile in Settings › Agents, an MCP server in Settings › Skills & MCP. */
+  followUpRequested: FollowUpTarget | null;
   pendingClose: PendingClose | null;
   /** The working session whose Archive session waits for Stop work and archive (PRD session-archive B6). */
   pendingArchive: { paneId: string } | null;
@@ -553,6 +580,7 @@ type UiStore = {
   closeOverlay: (overlay?: Overlay) => void;
   openStoreAsk: (id: string) => void;
   clearStoreAsk: () => void;
+  requestFollowUp: (target: FollowUpTarget | null) => void;
   openSettings: (tab: SettingsTab) => void;
   openProjectSettings: (target: ProjectSettingsTarget, returnFocus?: HTMLElement | null, focus?: "name") => void;
   /** Opens Settings on Devices with the Add device dialog in front, asking computer or phone unless `kind` names a computer. */
@@ -624,13 +652,27 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setSharing: (sharing) => set({ sharing }),
   deskDraft: { text: "", mentions: [] },
   setDeskDraft: (deskDraft) => set({ deskDraft }),
+  deskThreadDrafts: {},
+  setDeskThreadDraft: (thread, draft) => set((state) => {
+    const next = { ...state.deskThreadDrafts };
+    if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
+    else next[thread] = draft;
+    return { deskThreadDrafts: capDeskBoxes(next) };
+  }),
+  deskKept: {},
+  setDeskKept: (box, files) => set((state) => {
+    const next = { ...state.deskKept };
+    if (files.length === 0) delete next[box];
+    else next[box] = files;
+    return { deskKept: capDeskBoxes(next) };
+  }),
   sessionDrafts: NO_SESSION_DRAFTS,
   setSessionDraft: (pane, device, text) => {
     if (!sessionDraftTakes(get().sessionDrafts, pane, text)) return false;
     set((state) => ({ sessionDrafts: keepSessionDraft(state.sessionDrafts, pane, device, text) }));
     return true;
   },
-  sendSessionDraft: (pane, device, request, words, preserveDraft) => set((state) => ({ sessionDrafts: sendSessionDraft(state.sessionDrafts, pane, device, request, words, preserveDraft) })),
+  sendSessionDraft: (pane, device, request, words, preserveDraft, files) => set((state) => ({ sessionDrafts: sendSessionDraft(state.sessionDrafts, pane, device, request, words, preserveDraft, files) })),
   settleSessionSend: (request, taken) => {
     const drafts = get().sessionDrafts;
     const next = settleSessionSend(drafts, request, taken);
@@ -697,6 +739,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   settingsTab: "general",
   devicesRequest: null,
   storeAskRequested: null,
+  followUpRequested: null,
   switchedDevices: [],
   devicesOpen: [],
   switchOutcomes: {},
@@ -792,6 +835,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   clearDevicesRequest: () => set({ devicesRequest: null }),
   openStoreAsk: (id) => set({ overlay: "settings", settingsTab: "skills", storeAskRequested: id }),
   clearStoreAsk: () => set({ storeAskRequested: null }),
+  requestFollowUp: (followUpRequested) => set({ followUpRequested }),
   markSwitched: (deviceId) => set((state) => (state.switchedDevices.includes(deviceId) ? state : { switchedDevices: [...state.switchedDevices, deviceId] })),
   clearSwitched: (deviceId) => set((state) => (state.switchedDevices.includes(deviceId) ? { switchedDevices: state.switchedDevices.filter((id) => id !== deviceId) } : state)),
   toggleDeviceOpen: (deviceId) => set((state) => ({ devicesOpen: state.devicesOpen.includes(deviceId) ? state.devicesOpen.filter((id) => id !== deviceId) : [...state.devicesOpen, deviceId] })),

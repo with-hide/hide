@@ -62,7 +62,7 @@ fn worktree_refresh_keeps_derived_checkout_purpose_with_its_agent() {
 #[test]
 fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
     let temporary = tempfile::tempdir().expect("fixture root");
-    let repository = temporary.path().canonicalize().unwrap();
+    let repository = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
     let registered = repository.join("registered");
     std::fs::create_dir(&registered).unwrap();
     let git = |arguments: &[&str]| {
@@ -3398,8 +3398,10 @@ fn checkout_path_matching_uses_component_boundaries() {
     std::fs::create_dir_all(checkout_path.join("src")).expect("checkout fixture");
     std::fs::create_dir_all(sibling_path.join("src")).expect("sibling fixture");
     // A checkout row's path is the node's comparison form.
-    let checkout_path = std::fs::canonicalize(&checkout_path).expect("the checkout's real path");
-    let sibling_path = std::fs::canonicalize(&sibling_path).expect("the sibling's real path");
+    let checkout_path =
+        hide_platform::fs::identity::canonical(&checkout_path).expect("the checkout's real path");
+    let sibling_path =
+        hide_platform::fs::identity::canonical(&sibling_path).expect("the sibling's real path");
     let checkout = checkout_path.to_string_lossy();
     let child = checkout_path
         .join("src/main.rs")
@@ -3467,7 +3469,8 @@ fn owner_fixture(name: &str, git: bool) -> String {
     let directory =
         workspace::temp_base_outside_any_repository().join(format!("hide-owner-{name}-{stamp}"));
     std::fs::create_dir_all(&directory).expect("fixture directory");
-    let directory = directory.canonicalize().expect("a real fixture path");
+    let directory =
+        hide_platform::fs::identity::canonical(&directory).expect("a real fixture path");
     if git {
         assert!(
             std::process::Command::new("git")
@@ -4433,7 +4436,7 @@ fn a_worktree_creation_naming_an_unknown_agent_is_refused() {
 #[test]
 fn primary_checkout_switch_survives_restart_and_catalog_refresh() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     let repo = root.join("repo");
     let linked = root.join("linked");
     std::fs::create_dir(&repo).unwrap();

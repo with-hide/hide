@@ -35,11 +35,12 @@ import { createCatalogObserver, type AgentKind, type ProviderKind } from "./agen
 import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./close";
 import { draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
-import { RELATION_ANSWER_TIMEOUT_MS, relationState } from "./lineage";
-import { frontDeviceId, localDeviceId, railShown } from "./devices";
+import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
+import { failRelation, RELATION_NOTICE } from "./relationAnswer";
+import { directDevice, frontDeviceId, localDeviceId, missionHome, railShown } from "./devices";
 import { machineName, windowDeviceId } from "./screenMachine";
 import { allAgents, boardProjects } from "./navigation";
-import { cardOfItem } from "./overviewTasks";
+import { cardOfItem, overviewDeviceOf } from "./overviewTasks";
 import { missionOfPane, takeOverPrompt, takeOverProvider } from "./missions";
 import { planOfPane } from "./plans";
 import { backlogIntent } from "./overviewBacklog";
@@ -68,7 +69,6 @@ import {
   type Checkout,
   type DeskAgentId,
   type DeskLocation,
-  type DeskMention,
   type DeskPermission,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -90,7 +90,8 @@ import {
   type GlanceTab,
   type QueueAction,
 } from "./snapshot";
-import { fileUrl, focusBrowserDisplay, isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
+import { fileUrl, focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
 import { externalBridge, externalLineKey, notePendingGrant, useExternalStore } from "./externalFiles";
@@ -100,8 +101,9 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer } from "./deskRoom";
-import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
+import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
+import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
+import { callDeskThreads } from "./deskThreadCall";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -467,14 +469,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const followRelation = (sourcePaneId: string, targetPaneId: string, label: string) => {
     // This computer's work on a paired machine opens in that machine's tile, as every open of it does (D-55).
     if (showOwnWorkThere(targetPaneId)) return;
-    const current = ui().relation;
-    if (current?.targetPaneId === targetPaneId && relationState(current, rest()?.status?.pane_focus_request, translate)?.phase === "pending") return;
+    if (ui().relation?.targetPaneId === targetPaneId) return;
     const requestId = remoteRequestId();
+    // A new ask makes an earlier one's failure in the corner moot.
+    ui().dismissNotices((notice) => notice.key === RELATION_NOTICE);
     ui().setRelation({ requestId, sourcePaneId, targetPaneId, label });
     setTimeout(() => {
       const asked = ui().relation;
-      if (asked?.requestId !== requestId || relationState(asked, rest()?.status?.pane_focus_request, translate)?.phase !== "pending") return;
-      ui().setRelation({ ...asked, timedOut: true });
+      if (asked?.requestId === requestId) failRelation(asked, translate("agents.relation.timeout", { name: label }), true);
     }, RELATION_ANSWER_TIMEOUT_MS);
     ui().setScreen({ kind: "workspace" });
     dispatch(openPaneEvent(targetPaneId, { requestId, report: true }).event);
@@ -680,7 +682,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const workspaceInFront = () => ui().screen?.kind === "workspace" && Boolean(frontCheckout(rest()) && workspaceViewOf(rest()));
 
   /**
-   * An agent's pane, wherever it lives. With `look`, the pane head's own eye
+   * An agent's pane, wherever it lives. With `look`, the pane head's own 볼 것 mark
    * (`LookButton`): its newest unseen View comes forward with the pane (PRD
    * unseen-agent-views B3), the core doing both in the pane's focus; a
    * device's pane is focused on its device, and its View, which this core
@@ -692,7 +694,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     // This computer's work that runs on a paired machine opens in that
     // machine's tile, where its screen reads and types into it (PRD
     // device-connect-iroh D-55); its Views stay in this computer's tile, so
-    // the head's eye opens here.
+    // the head's 볼 것 mark opens here.
     if (!look && showOwnWorkThere(paneId)) return;
     // A pane of this machine or of its devices shows on this machine's own
     // screen: from another computer's screen (an overlay such as the palette
@@ -775,7 +777,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /**
-   * A device's tile pressed while a tool's cell is in front: the cell in
+   * A device's tile pressed while a tool's cell is in front, or a screen the
+   * device has no part in: the cell in
    * front is read from what the center shows (`frontTool`), so the center
    * comes back to the device on something no tool keeps. The device's
    * Workspace as the core holds it, unless the pane it focuses is a tool's;
@@ -783,7 +786,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * else its Overview. True when the pane's own open brings the device
    * forward, so nothing more is sent.
    */
-  const showDeviceFromTool = (deviceId: string): boolean => {
+  const showDeviceWork = (deviceId: string): boolean => {
     const now = rest();
     ui().setOverview({ deviceId: null, projectId: null, panel: null });
     const focused = now ? focusedPaneOf(now) : null;
@@ -809,6 +812,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    */
   const leaveMissionsForSlot = () => {
     if (ui().screen?.kind === "missions" && frontCheckout(rest()) && workspaceViewOf(rest())) ui().setScreen({ kind: "workspace" });
+  };
+
+  /** Hide Bot, the mission screen and automations are the core's machine's: opened by a chord, ⌘K or a notice while a device reached over SSH or WSL alone is in front, they bring that machine's tile with them. */
+  const leaveDirectDevice = () => {
+    if (directDevice(rest()?.navigator?.devices, frontDeviceId(rest()))) dispatch({ schema_version: 2, kind: "focus_device", payload: { device_id: localDeviceId(rest()) } });
   };
 
   /** Closes the lane (B15): ⌘E, the path's menu and Escape in the lane; both columns keep their shape for ⌘E's reopen. */
@@ -984,6 +992,23 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     const requestId = `follow:${remoteRequestId()}`;
     ui().setViewFocusRequest({ workspace: workspaceKey(workspace), browserOpen: requestId });
     return requestId;
+  };
+
+  /**
+   * An HTML file of a checkout as a page View (docs/ARCHITECTURE.md, A
+   * clicked path is one event): one `browser_open` of its `file:` address,
+   * in `here`, a Workspace in front that is not the file's own, else in its
+   * own checkout (`own`), brought forward. The one place an HTML file opens
+   * as a page: a terminal's link, a file a session named and the
+   * Explorer's Open in browser all come here.
+   */
+  const openHtmlPage = (path: string, own: ViewWorkspace, here: ViewWorkspace | null, opener: { opener_pane?: string }) => {
+    const request_id = followBrowserOpen(here ?? own);
+    dispatch({
+      schema_version: 2,
+      kind: "browser_open",
+      payload: here ? { url: fileUrl(path), workspace: here, request_id, ...opener } : { url: fileUrl(path), workspace: own, reveal: true, request_id, ...opener },
+    });
   };
 
   /**
@@ -1938,11 +1963,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "kit_store", payload: { device_id: deviceId, request_id: requestId, changes } });
     },
 
-    /** [이 Mac에서 복사] for a device (B28): this Mac's store goes to that device's; the answer lands under `requestId`. */
-    copyStore(deviceId: string, requestId: string) {
-      dispatch({ schema_version: 2, kind: "kit_store_copy", payload: { device_id: deviceId, request_id: requestId } });
-    },
-
     /**
      * The operator's answer to an install or update an agent asked for (B32):
      * `confirm` false declines it; an MCP's key values typed on the confirm
@@ -2059,12 +2079,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // The window shows its own screen again, told once the device it chose is sent.
       showScreen(null, () => {
         const screen = ui().screen;
+        // A device reached over SSH or WSL alone has none of these screens, which are the core's machine's (`directDevice.ts`).
+        if ((screen?.kind === "desk" || screen?.kind === "missions" || screen?.kind === "automations") && directDevice(rest()?.navigator?.devices, deviceId)) {
+          ui().setMissions({ deviceId: null });
+          if (showDeviceWork(deviceId)) return;
         // The mission screen follows the rail to the device chosen (PRD mission-screen D-06), a tool's mission screen too (B40).
-        if (screen?.kind === "missions") {
+        } else if (screen?.kind === "missions") {
           ui().setMissions({ deviceId: null });
           if (screen.tool !== undefined) ui().setScreen({ kind: "missions" });
         } else if (frontTool(rest(), screen) !== null) {
-          if (showDeviceFromTool(deviceId)) return;
+          if (showDeviceWork(deviceId)) return;
         } else if (screen?.kind === "main" && screen.deviceId !== deviceId) {
           // The rail's choice replaces a device the Overview's own switch picked earlier (D-02, D-17).
           ui().setOverview({ deviceId: null, projectId: null, panel: null });
@@ -2160,16 +2184,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     followRelation,
-
-    /** Asks for the failed relationship focus again, as a new request. */
-    retryRelation() {
-      const relation = ui().relation;
-      if (relation) followRelation(relation.sourcePaneId, relation.targetPaneId, relation.label);
-    },
-
-    dismissRelation() {
-      ui().setRelation(null);
-    },
 
     dismissOpening() {
       ui().setOpening(null);
@@ -2413,6 +2427,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** The mission screen of the scope in front: a tool's cell's lists the tool's missions (PRD hide-external-control B40). */
     openMissions() {
       const tool = frontTool(rest(), ui().screen);
+      leaveDirectDevice();
       ui().setMissions(MISSION_ENTRY);
       ui().setScreen(tool ? { kind: "missions", tool: tool.connection } : { kind: "missions" });
     },
@@ -2423,6 +2438,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * the mission screen.
      */
     openAutomations() {
+      leaveDirectDevice();
       ui().setAutomations(AUTOMATION_ENTRY);
       ui().setScreen({ kind: "automations" });
     },
@@ -2435,6 +2451,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openAutomation(id: string, run: number | null = null) {
       const state = ui();
       if (state.overviewOpen) state.setOverviewOpen(false);
+      leaveDirectDevice();
       state.setAutomations({ selected: id, run, form: null });
       if (state.screen?.kind !== "automations") state.setScreen({ kind: "automations" });
     },
@@ -2460,6 +2477,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "automation_run_result_open", payload: { id, run, key } });
     },
     /** The detail shows the run's terminal (`on`), or no longer does: while it does, the core keeps that terminal open (B15). */
+    /** A pane's terminal this window shows outside its tab, the session's beside Desk, or no longer (`terminalViewing.ts`). */
+    paneViewing(paneId: string, on: boolean) {
+      dispatch({ schema_version: 2, kind: "pane_viewing", payload: { pane_id: paneId, on } });
+    },
+
     automationRunViewing(id: string, run: number, on: boolean, restore: string | null = null) {
       dispatch({ schema_version: 2, kind: "automation_run_viewing", payload: { id, run, on, ...(restore ? { restore } : {}) } });
     },
@@ -2529,9 +2551,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         state.setMissions({ selected: missionId, projectId: null });
         return state.setScreen({ kind: "missions", tool: mission.tool.connection });
       }
-      if (mission.device_id !== frontDeviceId(rest())) this.focusDevice(mission.device_id);
+      const home = missionHome(rest()?.navigator?.devices, mission.device_id);
+      if (home !== frontDeviceId(rest())) this.focusDevice(home);
       // A chip that leaves this mission out lets go, so the list beside it holds the mission (B10).
-      state.setMissions({ deviceId: mission.device_id, selected: missionId, projectId });
+      state.setMissions({ deviceId: home, selected: missionId, projectId });
       if (state.screen?.kind !== "missions") state.setScreen({ kind: "missions" });
     },
 
@@ -2627,6 +2650,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** The fields of Settings › Mission one edit changes (D-31, B48); the core keeps the rest and checks the result before it is kept. */
     setConductorSettings(patch: Partial<import("./snapshot").ConductorSettings>) {
       dispatch({ schema_version: 2, kind: "conductor_settings_set", payload: patch });
+    },
+
+    /** Settings of the computer this window shows: ask this window's computer for its settings to copy there (mission-121). The core knows whose view sent it. */
+    askSettingsCopy() {
+      dispatch({ schema_version: 2, kind: "settings_copy_ask", payload: {} });
+    },
+
+    /** Copy the chosen items of that offer onto the computer shown; a failed item's Retry sends it alone. */
+    applySettingsCopy(items: readonly import("./settingsCopy").SettingsCopyItem[]) {
+      dispatch({ schema_version: 2, kind: "settings_copy_apply", payload: { items: [...items] } });
     },
 
     /**
@@ -2903,6 +2936,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const state = ui();
       // The Overview closes over it, as it does over a pane `openAgent` brings forward.
       if (state.overviewOpen) state.setOverviewOpen(false);
+      leaveDirectDevice();
       state.setScreen({ kind: "desk" });
     },
 
@@ -2916,15 +2950,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       else this.focusPane(paneId);
     },
 
-    /** The shared chord opens Desk's adjacent terminal, or toggles the focused pane in place. */
+    /**
+     * The shared chord toggles a session's conversation and its terminal in place: the session panel beside Desk
+     * (its terminal drawn there, `deskRoom.terminal`), or the focused pane.
+     */
     deskTerminal() {
       const state = ui();
       if (state.screen?.kind === "desk") {
         const pane = state.deskRoom.session;
         if (!pane) return;
-        useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
-        state.setDeskReturn(pane);
-        return this.openAgent(pane);
+        if (!state.deskRoom.terminal) useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
+        state.setDeskRoom(toggleDeskTerminal);
+        return;
       }
       const owner = keyboardOwner();
       const pane = owner.kind === "pane" ? owner.paneId : useShellStore.getState().focusedPaneId;
@@ -2937,10 +2974,20 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * `answer` gives the keyboard to its input box. Desk's desk stays as it
      * was (PRD desk-own-desk D-03, B13, B36).
      */
-    openDeskSession(paneId: string, options: { answer?: boolean } = {}) {
+    openDeskSession(paneId: string, options: { answer?: boolean; thread?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom((room) => openDeskSession(room, paneId, options));
+    },
+
+    /**
+     * A Hide Bot thread opened at the right on its replies tab (PRD hide-bot-threads B9, B12, B19, B54), from any
+     * screen: a row of the center list, a head count, a chip, a Needs You row or its notice.
+     */
+    openDeskThread(thread: number) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      if (ui().screen?.kind !== "desk") this.openDesk();
+      ui().setDeskRoom((room) => openDeskThread(room, thread));
     },
 
     /**
@@ -2950,7 +2997,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * follows a file or a card there once the core shows it (`ViewAreas.tsx`).
      * A pull request no project lists opens its page outside Hide.
      */
-    deskOpen(open: DeskOpen, options: { preview?: boolean; beside?: boolean } = {}) {
+    deskOpen(open: DeskOpen, options: DeskOpenOptions = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const jobs = useShellStore.getState().deskJobs;
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
@@ -2972,12 +3019,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /**
      * A ⌘P pick on Desk (PRD desk-own-desk D-15, B38, B39): the file opens on
      * Desk's desk, as the area's preview tab as the app's ⌘P opens it, or in
-     * the area to the right (`beside`, ⌘↵). The Explorer column stays as it was.
+     * the area to the right (`beside`, ⌘↵), an HTML file as its source as
+     * there. The Explorer column stays as it was.
      */
     openDeskIndexEntry(hit: { device_id: string; root_path: string; path: string }, beside = false) {
       ui().closeOverlay();
       ui().setExplorerSelection(hit.path);
-      this.deskOpen({ kind: "file", device_id: hit.device_id, root: hit.root_path, path: hit.path }, beside ? { beside: true } : { preview: true });
+      this.deskOpen({ kind: "file", device_id: hit.device_id, root: hit.root_path, path: hit.path }, beside ? { beside: true, source: true } : { preview: true, source: true });
     },
 
     /** ⌘↵ on a session in Desk's ⌘K (PRD desk-2-ui D-24, B39): its tab, where ⌘J brings Desk back (B7). */
@@ -3037,13 +3085,26 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * A press on a sidebar row of an agent, in a project's tree or in the
-     * 태스크 tab: while Desk is in front it opens the session beside Desk, and
-     * a ⌘-click (Ctrl on Windows and Linux) goes to its tab as anywhere else
-     * (PRD desk-2-ui D-03, D-04, B3, B5). Every other way to an agent (⌥
-     * number, a notification, another computer) opens its tab.
+     * 태스크 tab: while Hide Bot is in front it opens the session at the
+     * right, as its thread's tab when a thread started it and plainly
+     * otherwise, and a ⌘-click (Ctrl on Windows and Linux) goes to its tab as
+     * anywhere else (PRD hide-bot-threads B15; desk-2-ui D-03, D-04, B3, B5).
+     * Every other way to an agent (⌥ number, a notification, another
+     * computer) opens its tab.
      */
     openSidebarRow(paneId: string, how?: { tab: boolean }) {
-      if (this.rowOpensBesideDesk(how)) return this.openDeskSession(paneId);
+      if (this.rowOpensBesideDesk(how)) {
+        // The cards name the thread of a recent session; past them the core answers which thread started it (`read {pane}`).
+        const thread = useShellStore.getState().deskJobs?.jobs.find((job) => job.pane_id === paneId)?.thread ?? undefined;
+        if (thread !== undefined) return this.openDeskSession(paneId, { thread });
+        // A press made while the core answered wins: the answer opens nothing once the room moved.
+        const pressed = useUiStore.getState().deskRoom;
+        void callDeskThreads({ read: { pane: paneId } }).then((answer) => {
+          if (useUiStore.getState().deskRoom !== pressed) return;
+          this.openDeskSession(paneId, { thread: answer.ok ? answer.value.row.number : undefined });
+        });
+        return;
+      }
       this.openListedAgent(paneId);
     },
 
@@ -3053,41 +3114,31 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * One message to Desk's agent with the sessions and projects it names
-     * (B7, B18), and the files its composer staged (`stageDeskFiles`), whose
-     * paths hided puts in; `again` is the operator's message `다시 시도`
-     * sends again, whose files the core sends with it.
-     */
-    deskSend(text: string, mentions: readonly DeskMention[], files: { request_id: string; stages: string[] } | null = null, again: number | null = null) {
-      dispatch({ schema_version: 2, kind: "desk_send", payload: { text, mentions: mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(files ?? {}), ...(again === null ? {} : { again }) } });
-    },
-
-    /**
      * One move on Desk's waiting messages (PRD desk-queue B14-B17, B30, B31): ✕ (`remove`) or `보내기` (`send`) on
      * message `id`, `▶ 이어 보내기` (`resume`), `모두 지우기` (`clear`) and `되돌리기` (`restore`).
      */
-    deskQueue(action: QueueAction, id?: number) {
-      dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? {} : { id } });
+    deskQueue(thread: number, action: QueueAction, id?: number) {
+      dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? { thread } : { thread, id } });
     },
 
-    /** `중지`: ends Desk's turn and nothing it started (B7). */
-    deskStop() {
-      dispatch({ schema_version: 2, kind: "desk_stop", payload: {} });
+    /** ■ in a thread's box: ends that thread's answer and nothing it started (B7, PRD hide-bot-threads B33). */
+    deskStop(thread: number) {
+      dispatch({ schema_version: 2, kind: "desk_stop", payload: { thread } });
+    },
+
+    /** A thread's replies tab shown up to item `through` in a window that holds the keyboard (PRD hide-bot-threads D-16, B10). */
+    deskThreadSeen(thread: number, through: number) {
+      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, through } });
     },
 
     /** One of the agent's own options on an approval card (D-92), by its id, or null for `거절…` on a card that offers no rejecting option; a refusal's line goes to Desk with it, a blank one is a plain refusal. */
-    deskApproval(id: number, option: string | null, text?: string) {
-      dispatch({ schema_version: 2, kind: "desk_approval", payload: text ? { id, option, text } : { id, option } });
-    },
-
-    /** `＋ 새 대화` (B10). */
-    deskNewConversation() {
-      dispatch({ schema_version: 2, kind: "desk_new_conversation", payload: {} });
+    deskApproval(thread: number, id: number, option: string | null, text?: string) {
+      dispatch({ schema_version: 2, kind: "desk_approval", payload: text ? { thread, id, option, text } : { thread, id, option } });
     },
 
     /** `다시 시작` after Desk's agent stopped (B13). */
-    deskRestart() {
-      dispatch({ schema_version: 2, kind: "desk_restart", payload: {} });
+    deskRestart(thread: number) {
+      dispatch({ schema_version: 2, kind: "desk_restart", payload: { thread } });
     },
 
     /** The `/` menu opened on `agent`, in Desk's box or a session's: Hide reads its list again in the background only when its program, skills or sign-in moved (`desk_commands_check`). */
@@ -3100,14 +3151,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_select", payload: { agent, model, effort } });
     },
 
+    /** A thread's model or effort, in its own box (PRD hide-bot-threads D-10, B30): its agent never changes. */
+    deskThreadSelect(thread: number, model: string | null, effort: string | null) {
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort } });
+    },
+
     /** `다시 받기` after an agent's adapter failed to install (B5). */
     deskInstall(agent: DeskAgentId) {
       dispatch({ schema_version: 2, kind: "desk_install", payload: { agent } });
     },
 
     /** Settings › Labs › Desk (B4, B19, B21): its own fields, never the permission under Desk's box. */
-    deskSettings({ enabled, default_agent, location, cap }: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number }) {
-      dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, default_agent, location, cap } });
+    deskSettings({ enabled, default_agent, location, cap, threads_cap }: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; threads_cap: number }) {
+      dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, default_agent, location, cap, threads_cap } });
     },
 
     /** `다 허용` or `에이전트대로` under Desk's box (D-92), the other settings untouched. */
@@ -3280,7 +3336,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * screen, laid out as focus mode already, which brings what the run
      * opened forward (operator decision 2026-11-21).
      */
-    openLook(paneId: string, look: LookAt) {
+    openLook(paneId: string, look: Pick<LookAt, "view_id" | "workspace_id" | "checkout_id">) {
       const state = useShellStore.getState();
       const agent = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(paneId);
       const run = automationOpening(state.automations, agent);
@@ -3292,6 +3348,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         if (view && checkout) ui().setViewFocusRequest({ workspace: workspaceKey({ device_id: view.device_id, path: checkout.path }), displayId: look.view_id, from: null });
       }
       askPairView({ pane_id: paneId, display_id: look.view_id, bring_forward: true }, "desk");
+    },
+
+    /**
+     * A page View still open in `workspace`, the checkout a session's
+     * conversation names it in, opened as its chip opens it (`openLook`):
+     * that conversation's page tile, pressed. A display id is minted per
+     * desk, so the page is looked for by its id in that checkout alone.
+     * False when it holds no such page, for the caller to open what the page
+     * showed.
+     */
+    openPageView(paneId: string, viewId: string, workspace: ViewWorkspace): boolean {
+      const open = rest()?.browser_views?.some((one) => one.view_id === viewId && one.device_id === workspace.device_id && one.path === workspace.path);
+      const place = open ? checkoutAtRoot(rest(), workspace.device_id, workspace.path) : null;
+      if (!place) return false;
+      this.openLook(paneId, { view_id: viewId, workspace_id: place.workspace, checkout_id: place.checkout.id });
+      return true;
     },
 
     openAgent,
@@ -3533,6 +3605,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     renameTab(tabId: string, label: string, requestId: string) {
       dispatch({ schema_version: 2, kind: "rename_tab", payload: { tab_id: tabId, label, request_id: requestId } });
+    },
+
+    /** Gives a session the one name every screen calls it by; an empty name takes it back to its automatic one (docs/adr/0021-agent-labels.md). */
+    renameSession(session: import("./snapshot").WorkSession, name: string, requestId: string) {
+      dispatch({ schema_version: 2, kind: "session_rename", payload: { request_id: requestId, session, name } });
     },
 
     reorderTab(stripId: string, toIndex: number) {
@@ -4025,6 +4102,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openUsageHistory() {
       // The Usage tab is the device Overview's; from a Workspace the Overview opens over it first.
       if (ui().screen?.kind !== "main" && !ui().overviewOpen) this.toggleOverview();
+      // Account usage is the core's machine's, so an Overview on a device reached over a login alone moves to it.
+      const screen = ui().screen;
+      const shown = overviewDeviceOf(rest(), ui().overview.deviceId, screen?.kind === "main" ? screen.deviceId : null);
+      if (directDevice(rest()?.navigator?.devices, shown)) ui().setOverview({ deviceId: localDeviceId(rest()), projectId: null, panel: null });
       ui().setMainView("usage");
     },
 
@@ -4462,7 +4543,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       return explorerOps(() => ({ root, ...deviceField(device, localDeviceId(rest())), desk: true }), () => device);
     },
 
-    /** A file named by a session, on the machine and checkout that own it. */
+    /** A file named by a session, on the machine and checkout that own it; an HTML file as its page. */
     openThreadFile(file: import("./answerPaths").FoundAnswerPath, paneId: string) {
       if (file.kind === "outside") {
         const bridge = hostBridge();
@@ -4471,6 +4552,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       }
       const here = checkoutAtRoot(rest(), file.device, file.root);
       if (!here) return diagnostic("thread file: checkout unavailable");
+      // An HTML file opens as the page a terminal's click on it opens.
+      if (isHtmlFile(file.path)) return openHtmlPage(file.path, { device_id: file.device, path: here.checkout.path }, null, { opener_pane: paneId });
       followOpen(file.path, "file", null, { device_id: file.device, path: here.checkout.path });
       dispatch({ schema_version: 2, kind: "file_open", payload: {
         path: file.path, workspace_id: here.checkout.workspace_id, checkout_id: here.checkout.id,
@@ -4512,6 +4595,38 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
           ...(besideDisplay ? { beside_display: besideDisplay } : {}),
           ...(openerPane ? { opener_pane: openerPane } : {}),
           ...(follows ? { request_id: followBrowserOpen(target) } : {}),
+        },
+      });
+    },
+
+    /**
+     * A file page's link to a file of its checkout at `root` that is not a
+     * page (docs/browser-displays/ownership-and-opening.md, Opening a page):
+     * the file view of `path` opens beside the page `pageId`, which stays.
+     * A page of Desk's desk names its checkout's machine by its origin.
+     */
+    openPageFile(workspace: ViewWorkspace, pageId: string, root: string, path: string) {
+      if (isDeskWorkspace(workspace)) {
+        const layout = deskViewOf(rest())?.layout;
+        const origin = layout ? locateDisplay(layout.root, pageId)?.display.origin : undefined;
+        if (!origin) return diagnostic("page file link: the Desk page has no checkout");
+        return this.deskOpen({ kind: "file", device_id: origin.device_id, root, path }, { beside: true });
+      }
+      const place = checkoutAtRoot(rest(), workspace.device_id, root);
+      if (!place) return diagnostic("page file link: its checkout is not registered");
+      // The page's Workspace is in front, where its link was clicked; the
+      // file may be another checkout's, as a page of it can be shown here.
+      dispatch({
+        schema_version: 2,
+        kind: "file_open",
+        payload: {
+          path,
+          workspace_id: place.workspace,
+          checkout_id: place.checkout.id,
+          preview: false,
+          beside: true,
+          view: { device_id: workspace.device_id, path: workspace.path },
+          ...deviceField(workspace.device_id, localDeviceId(rest())),
         },
       });
     },
@@ -4589,17 +4704,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         // projects or an Overview; a file opened there would land out of sight.
         const front = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
         const here = found.kind === "file" && front?.device_id === deviceId && front.path !== owner.checkout.path ? front : null;
-        if (found.kind === "file" && isHtmlFile(path) && mode === "auto") {
-          const request_id = followBrowserOpen(here ?? { device_id: deviceId, path: owner.checkout.path });
-          dispatch({
-            schema_version: 2,
-            kind: "browser_open",
-            payload: here
-              ? { url: fileUrl(path), workspace: here, request_id, ...opener }
-              : { url: fileUrl(path), workspace: { device_id: deviceId, path: owner.checkout.path }, reveal: true, request_id, ...opener },
-          });
-          return;
-        }
+        if (found.kind === "file" && isHtmlFile(path) && mode === "auto") return openHtmlPage(path, { device_id: deviceId, path: owner.checkout.path }, here, opener);
         if (found.kind === "file" && line !== null) requestLine([path, found.real], line, column);
         if (found.kind === "file") followOpen(path, "file", null, here ?? { device_id: deviceId, path: owner.checkout.path });
         // A node's own checkout is its machine's path: hided leaves it to that node's helper, not the core's roots.
@@ -4678,7 +4783,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openInBrowser(path: string) {
       const target = frontViewWorkspace();
       if (!target) return diagnostic("browser_open: no Workspace in front");
-      dispatch({ schema_version: 2, kind: "browser_open", payload: { url: fileUrl(path), workspace: { device_id: target.device_id, path: target.path }, request_id: followBrowserOpen(target) } });
+      const here = { device_id: target.device_id, path: target.path };
+      openHtmlPage(path, here, here, {});
     },
 
     /**

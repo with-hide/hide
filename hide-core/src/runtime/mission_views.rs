@@ -38,8 +38,7 @@ use super::Runtime;
 use super::workspace_view::WorkspaceKey;
 use crate::delivery::Actor;
 use crate::missions::{
-    Mission, MissionNode, NodeStatus, SHOW_LIMIT, VIEW_LINK_LIMIT, ViewLink, WakeEvent,
-    push_view_link,
+    Mission, Node, NodeStatus, SHOW_LIMIT, VIEW_LINK_LIMIT, ViewLink, WakeEvent, push_view_link,
 };
 use crate::view_layout::{Display, DisplayKind, KeptView};
 
@@ -156,9 +155,10 @@ fn owner_links<'a>(mission: &'a Mission, owner: &LinkOwner) -> Option<Vec<&'a Vi
             .filter(|question| question.key == *key)
             .map(|question| question.views.iter().collect()),
         LinkOwner::Node(key) => mission.node(key).map(|node| {
-            node.views
+            node.state
+                .views
                 .iter()
-                .filter(|link| link.attempt == node.attempts)
+                .filter(|link| link.attempt == node.state.attempts)
                 .collect()
         }),
     }
@@ -262,7 +262,7 @@ impl Runtime {
                 changed |= push_view_link(&mut mission.conductor_views, link.clone());
                 continue;
             }
-            let Some(node) = mission.nodes.iter().position(|node| {
+            let Some(node) = mission.nodes().position(|node| {
                 node.status == crate::missions::NodeStatus::Working
                     && node
                         .agent_id
@@ -426,7 +426,7 @@ impl Runtime {
     /// The documents a done `node` left, its `결과` (with-hide/hide#2637):
     /// the Views its worker and the agents under it opened in its current
     /// attempt, oldest first (`view_rows`); none for a node not done.
-    pub(super) fn node_views(&self, mission: &Mission, node: &MissionNode) -> Vec<LinkedView> {
+    pub(super) fn node_views(&self, mission: &Mission, node: Node<'_>) -> Vec<LinkedView> {
         if node.status != NodeStatus::Done {
             return Vec::new();
         }
@@ -811,7 +811,7 @@ impl Runtime {
                 .question
                 .as_ref()
                 .is_some_and(|question| !question.views.is_empty());
-        let nodes = mission.nodes.iter().any(|node| {
+        let nodes = mission.nodes().any(|node| {
             node.status == NodeStatus::Done
                 && node.views.iter().any(|link| link.attempt == node.attempts)
         });

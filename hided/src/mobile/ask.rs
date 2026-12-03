@@ -521,7 +521,7 @@ mod tests {
         assert!(screen.shows("  › 1. Yes, proceed (y)", None));
         assert!(!screen.shows("• Running cargo test\n\n› ", None));
 
-        for unread in ["pi", "opencode"] {
+        for unread in ["pi", "grok"] {
             let unread = waiting(unread);
             let shown = of(agent(&unread), Some(&Pending::One(&command))).unwrap();
             assert_eq!(

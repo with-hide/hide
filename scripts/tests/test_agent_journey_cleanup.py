@@ -14,14 +14,14 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_journey import ci, opencode_service
+from agent_journey import ci
 from agent_journey.contract import active_rows, load_contract
 from agent_journey.failure import FailureLogs
 from agent_journey.journey import Journey
 from agent_live_check.processes import COMMAND_SECONDS, TREE_WRITE_SECONDS, ProcessError
-from agent_journey.cli import budget_failures, hide_ai_requests, leftover_copies, measured_clone, provider_keys
+from agent_journey.cli import budget_failures, hide_ai_requests, leftover_copies, measured_clone
 from agent_journey.local import (ROUTES, agy_home, agy_login_refusal, claude_session_folders, disable_hide_ai,
-                                  opencode_key_names, opencode_model, trust_codex, update_check, wrapper)
+                                  trust_codex, update_check, wrapper)
 from agent_live_check.protection import private_directory
 from agent_journey.report import markdown
 
@@ -104,7 +104,7 @@ class LocalStarts(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.base = Path(folder.name).resolve()
 
-    def start(self, kind, keys=None, shell=None, extra=None):
+    def start(self, kind, shell=None, extra=None):
         """Starts the pane's `kind` as Hide's Wake does (`--resume <id>`), from
         a pane environment holding `shell`; returns the stand-in's arguments and
         environment."""
@@ -113,7 +113,7 @@ class LocalStarts(unittest.TestCase):
         stand_in.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {argv}\nenv > {env}\n')
         stand_in.chmod(0o700)
         target = wrapper(self.base / "bin", stand_in, self.base / "operator", self.base / "state", kind,
-                         home, None, "/usr/bin:/bin", extra, keys)
+                         home, None, "/usr/bin:/bin", extra)
         subprocess.run([str(target), "--resume", "session-1"], check=True,
                        env={"PATH": "/usr/bin:/bin", **(shell or {})})
         variables = dict(line.split("=", 1) for line in env.read_text().splitlines() if "=" in line)
@@ -154,15 +154,13 @@ class LocalStarts(unittest.TestCase):
         # The daily real-login run of 2026-11-30 measured the pinned Codex 0.163.0 through its own
         # "Update available" question: a start without a prompt (`resume`, `fork`) stops there once an
         # earlier start recorded a newer release, and only the keyless routes applied the declaration.
-        home, operator, left_on = self.base / "daemon-home", self.base / "operator", {}
+        home, left_on = self.base / "daemon-home", {}
         for row in active_rows(load_contract(Path(__file__).resolve().parents[2])):
             kind, update = row["agent_cli"], row["fake_home"]["auto_update"]
             with self.subTest(kind=kind):
-                # What the route makes before it: the agent's private folder, and OpenCode's own file.
+                # What the route makes before it: the agent's private folder.
                 if ROUTES[kind]["config"]:
                     private_directory(home / ROUTES[kind]["config"])
-                if kind == "opencode":
-                    opencode_model(operator, home / opencode_service.CONFIG)
                 variables, reason = update_check(kind, home, update)
                 if reason:
                     left_on[kind] = reason
@@ -208,36 +206,6 @@ class LocalStarts(unittest.TestCase):
         refusal = ROUTES["agy"]["login"](None, status, None)
         self.assertEqual(refusal, "not logged in: start agy yourself and sign in; the journey never logs in")
         self.assertEqual(asked, [["models"]])
-
-    def test_opencode_receives_only_the_variables_its_chosen_provider_names(self):
-        config = {"model": "bai/flash", "small_model": "bai/flash", "provider": {
-            "bai": {"options": {"apiKey": "{env:BAI_API_KEY}", "headers": {"X-Org": "{env:BAI_ORG}"}}},
-            "other": {"options": {"apiKey": "{env:OTHER_API_KEY}"}}}}
-        names = opencode_key_names(config)
-        self.assertEqual(names, {"bai": ["BAI_API_KEY", "BAI_ORG"]})
-        self.assertEqual(opencode_key_names({"provider": config["provider"]}), {})
-        shell = {"BAI_API_KEY": "bai-secret-value", "BAI_ORG": "org-1", "OTHER_API_KEY": "other-secret",
-                 "GEMINI_API_KEY": "gemini-secret"}
-        runtime = SimpleNamespace(probe=self.base / "probe", credential_roots=set())
-        keys, refusal = provider_keys(runtime, "opencode", names, shell)
-        self.assertIsNone(refusal)
-        # The files go with the probe, even when the cleanup is unconfirmed.
-        self.assertEqual(runtime.credential_roots, {self.base / "probe/keys/opencode"})
-        self.assertTrue(all(file.stat().st_mode & 0o777 == 0o600 for file in keys.values()))
-        # The pane's environment carries no key; the wrapper adds exactly the named ones.
-        _, target, _, variables = self.start("opencode", keys)
-        self.assertEqual((variables["BAI_API_KEY"], variables["BAI_ORG"]), ("bai-secret-value", "org-1"))
-        self.assertNotIn("OTHER_API_KEY", variables)
-        self.assertNotIn("GEMINI_API_KEY", variables)
-        self.assertNotIn("bai-secret-value", target.read_text())
-
-    def test_a_chosen_providers_variable_the_shell_lacks_leaves_opencode_unmeasured_with_its_name(self):
-        runtime = SimpleNamespace(probe=self.base / "probe", credential_roots=set())
-        keys, refusal = provider_keys(runtime, "opencode", {"bai": ["BAI_API_KEY"]}, {"BAI_API_KEY": ""})
-        self.assertEqual(keys, {})
-        self.assertEqual(refusal, "opencode's chosen provider bai reads BAI_API_KEY from the environment, which the "
-                                  "shell running the journey does not set; set it there and rerun")
-        self.assertFalse((self.base / "probe").exists())
 
     def test_hide_ai_is_off_in_the_candidates_private_home(self):
         disable_hide_ai(self.base / "home")
@@ -300,7 +268,7 @@ class FinishedAgent(unittest.TestCase):
         self.assertEqual(calls, ["w4:p3", "w4:p2", "w4:p4", "w5:p2"])
 
     def test_a_refused_spawns_pane_closes_with_the_journeys_other_panes(self):
-        # One left open held OpenCode's 293 MB until the guardian's 2 GiB
+        # One left open held its agent's 293 MB until the guardian's 2 GiB
         # cap ended the run's daemon (Windows, run 42586901056).
         from unittest import mock
         from agent_journey import journey as journey_module
@@ -312,7 +280,7 @@ class FinishedAgent(unittest.TestCase):
         runtime = SimpleNamespace(run=Path("/run"), probe=Path("/probe"), close_pane=close_pane,
                                   home=Path("/run/daemon-home"), state=Path("/run/state"),
                                   owner=SimpleNamespace(cancelled=threading.Event()))
-        journey = Journey(runtime, None, None, {}, {"id": "opencode", "agent_cli": "opencode", "model_flag": []},
+        journey = Journey(runtime, None, None, {}, {"id": "pi", "agent_cli": "pi", "model_flag": []},
                           Path("/repo"), {}, None, branch="b", created=[], sessions=Path("/h"), route={},
                           composer_judge=None, failure_logs=None)
         refused = {"ok": False, "error": {"code": "native_identity_unavailable", "message": "not reported yet"}}
@@ -340,16 +308,16 @@ class FailedCellScreen(unittest.TestCase):
                 return f"screen of {pane}\n"
             runtime = SimpleNamespace(run=Path(folder), home=Path(folder), state=Path(folder) / "state",
                                       owner=SimpleNamespace(cancelled=threading.Event()))
-            table = {"opencode": {name: {"status": "pending"} for name in ("fork", "resume")}}
-            journey = Journey(runtime, None, SimpleNamespace(read_pane=read_pane), table, {"id": "opencode", "agent_cli": "opencode", "model_flag": []},
+            table = {"pi": {name: {"status": "pending"} for name in ("fork", "resume")}}
+            journey = Journey(runtime, None, SimpleNamespace(read_pane=read_pane), table, {"id": "pi", "agent_cli": "pi", "model_flag": []},
                               Path("/repo"), {}, None, branch="b", created=[], sessions=Path("/h"), route={}, composer_judge=None, failure_logs=FailureLogs(None))
             journey.pane = "w3:p1"
             # A fork is measured in its own pane while the journey's stays the source's.
             journey.settle("fork", ("fail", "no answer"), pane="w3:p7")
             journey.settle("resume", ("fail", "no answer"))
             self.assertEqual(read, ["w3:p7", "w3:p1"])
-            self.assertEqual((Path(folder) / "opencode-fork-pane.txt").read_text(), "screen of w3:p7\n")
-            self.assertEqual(table["opencode"]["fork"]["evidence"], "opencode-fork-pane.txt")
+            self.assertEqual((Path(folder) / "pi-fork-pane.txt").read_text(), "screen of w3:p7\n")
+            self.assertEqual(table["pi"]["fork"]["evidence"], "pi-fork-pane.txt")
 
 
 class LeftoversAndReport(unittest.TestCase):

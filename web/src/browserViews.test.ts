@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addressShown, addressUrl, browserDisplays, defaultBrowserAddress, fileUrl, hostKey, isHtmlFile, parseWorkspaceKey, placements, retainedRow, stillFits, stillWanted, withoutClosed } from "./browserViews";
+import { addressShown, addressUrl, browserDisplays, defaultBrowserAddress, fileUrl, hostKey, outsideInInventory, outsidePageAddress, parseWorkspaceKey, placements, retainedRow, stillFits, stillWanted, withoutClosed } from "./browserViews";
+import { isHtmlFile } from "./address";
 import type { ViewLayoutSnapshot } from "./snapshot";
 import { workspaceKey } from "./viewLayout";
 
@@ -104,6 +105,29 @@ describe("placing pages", () => {
       ] } },
     } as unknown as ViewLayoutSnapshot;
     expect(browserDisplays(outside)).toEqual([{ id: "e1", area_id: "a1", url: "", load: 2, grant }]);
+  });
+
+  it("names an outside HTML file's page in another machine's screen by its route's address, as the core spells it, and never its grant", () => {
+    const outside = {
+      root: { area: { id: "a1", active: "e1", displays: [
+        { id: "e1", kind: "external", path: "", load: 2, external: { grant: "0".repeat(32), name: "room names.html", kind: "html" } },
+        { id: "e2", kind: "external", path: "", load: 1, external: { grant: "f".repeat(32), name: "shot.png", kind: "image" } },
+      ] } },
+    } as unknown as ViewLayoutSnapshot;
+    // hide-core's `an_outside_page_is_routed_by_its_grant_and_its_name_alone` holds the same spelling.
+    expect(outsidePageAddress("room names.html")).toBe("file:///room%20names.html");
+    expect(browserDisplays(outside, true)).toEqual([{ id: "e1", area_id: "a1", url: "file:///room%20names.html", load: 2 }]);
+  });
+
+  it("knows an outside file's page by the core's inventory, which names it with no address", () => {
+    const workspace = { device_id: "local", path: "/Users/example/project" };
+    const inventory = [
+      { ...workspace, view_id: "e1", area_id: "a1", url: null, load: 0 },
+      { ...workspace, view_id: "d1", area_id: "a1", url: "https://example.com/", load: 1 },
+    ];
+    expect(outsideInInventory(inventory, workspaceKey(workspace), "e1")).toBe(true);
+    expect(outsideInInventory(inventory, workspaceKey(workspace), "d1")).toBe(false);
+    expect(outsideInInventory(inventory, workspaceKey({ ...workspace, path: "/other" }), "e1")).toBe(false);
   });
 
   it("reads back the Workspace a host key names", () => {

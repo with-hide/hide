@@ -453,6 +453,7 @@ mod tests {
                     native_title: Some(title.into()),
                     manual_title: None,
                     state: "ended".into(),
+                    settled: true,
                 })
                 .unwrap();
         }

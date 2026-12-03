@@ -32,16 +32,16 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use hide_agent_adapter::{AccountPath, NodeEnv, Place, Profile};
 use hide_desk::AdapterId;
 use hide_desk::read_ahead::{self, Bounds, Unread};
 
-use super::worker::{Order, launch_for};
+use super::worker::{OpenSessions, Order, launch_for};
 use crate::agent_commands::{ReadMark, ReadMarks};
 use crate::desk::DeskPlaces;
 
@@ -205,12 +205,12 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    /// Starts the thread; `open` is the agent whose Desk session is open,
-    /// which the worker keeps.
+    /// Starts the thread; `open` is the agents whose seats have a session
+    /// open, which the seats' runners keep.
     pub(super) fn start(
         places: DeskPlaces,
         orders: Sender<Order>,
-        open: Arc<Mutex<Option<AdapterId>>>,
+        open: OpenSessions,
     ) -> std::io::Result<Self> {
         let (wanted, received) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -253,7 +253,7 @@ impl Drop for Reader {
 struct Thread {
     places: DeskPlaces,
     orders: Sender<Order>,
-    open: Arc<Mutex<Option<AdapterId>>>,
+    open: OpenSessions,
     stop: Arc<AtomicBool>,
     schedule: Schedule,
 }
@@ -281,11 +281,13 @@ impl Thread {
 
     /// Reads `agent`'s list when it is due, and tells the worker.
     fn read(&mut self, agent: AdapterId) {
-        let open = *self
+        let open = self
             .open
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if open == Some(agent) {
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|open| *open == agent);
+        if open {
             return;
         }
         let (launch, cli) = match launch_for(agent, &self.places, None) {

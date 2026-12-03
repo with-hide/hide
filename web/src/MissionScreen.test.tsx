@@ -36,9 +36,11 @@ const MISSIONS = [
   mission("mission-9", { device_id: "mini" }),
 ];
 
-type Setup = { missions?: { items: Mission[]; failed?: string } | null; place?: Partial<MissionPlace>; remote?: unknown[]; agents?: AgentRow[]; tools?: ToolCell[]; /** The tool the screen names, as the 미션 row in its cell opens it. */ tool?: string };
+const DEVICES: object[] = [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }];
 
-async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], agents = [], tools = [], tool }: Setup = {}) {
+type Setup = { devices?: object[]; missions?: { items: Mission[]; failed?: string } | null; place?: Partial<MissionPlace>; remote?: unknown[]; agents?: AgentRow[]; tools?: ToolCell[]; /** The tool the screen names, as the 미션 row in its cell opens it. */ tool?: string };
+
+async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], agents = [], tools = [], tool, devices = DEVICES }: Setup = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -49,7 +51,7 @@ async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], 
     rest: {
       ...(missions ? { missions } : {}),
       navigator: {
-        devices: [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }],
+        devices,
         focused_device_id: "mac",
         workspaces: [{ id: "w", label: "herdr-ide", device_id: "mac", checkouts: [] }, { id: "w2", label: "atorni-ax", device_id: "mac", checkouts: [] }],
         tools,
@@ -84,6 +86,14 @@ describe("the table (B2-B5)", () => {
     expect(q("[data-mission-screen-count]")?.dataset.missionScreenCount).toBe("3");
     expect(q("[data-mission-screen-device-name]")?.textContent).toBe("· This computer");
     expect(q('[data-mission-row-project="w2"]')?.textContent).toBe("atorni-ax");
+  });
+
+  it("lists a mission conducted on a device reached over SSH alone among this machine's, with the device's chip", async () => {
+    const { q, all, unmount } = await mount({ devices: [DEVICES[0]!, { ...DEVICES[1], ssh_alias: "mini" }] });
+    expect(all("[data-mission-row]").map((row) => row.dataset.missionRow)).toContain("mission-9");
+    expect(q('[data-mission-row="mission-9"] [data-device-chip]')?.dataset.deviceChip).toBe("mini");
+    expect(q('[data-mission-row="mission-1"] [data-device-chip]')).toBeNull();
+    await unmount();
   });
 
   it("leaves out a mission an external tool keeps, which its own cell lists with the tool named in the head and on no row (PRD hide-external-control B30, B40)", async () => {

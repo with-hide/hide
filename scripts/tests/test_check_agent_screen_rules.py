@@ -66,7 +66,7 @@ class ScreenRuleGate(unittest.TestCase):
             path.name: check.tomllib.loads(path.read_text(encoding="utf-8"))
             for path in (ROOT / check.AGENTS).glob("*.toml")
         }
-        self.assertEqual(len(head), 23)
+        self.assertEqual(len(head), 22)
         self.assertEqual(check.problems(head, head, set()), [])
 
 

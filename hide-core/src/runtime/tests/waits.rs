@@ -21,8 +21,8 @@ fn read_back(runtime: &mut Runtime, found: crate::runtime::mission_outside::Foun
     use crate::runtime::mission_outside::{Ask, Owner, Watch};
     let mut asks = Vec::new();
     if let Some(mission) = runtime.missions.book.get("mission-1") {
-        for node in &mission.nodes {
-            if let Some(target) = node.wait_target.clone() {
+        for node in mission.nodes() {
+            if let Some(target) = node.plan.wait_target.clone() {
                 asks.push(Ask {
                     owner: Owner::node("mission-1", &node.key),
                     watch: Watch::Outside {
@@ -99,9 +99,11 @@ fn other_mission(runtime: &mut Runtime, id: &str) {
     other.conductor.agent_id = Some("agent-other".into());
     other.nodes.truncate(1);
     other.nodes[0].key = "n".into();
-    other.nodes[0].kind = crate::missions::NodeKind::General;
-    other.nodes[0].wait_target = None;
-    other.nodes[0].wait_until_unix_ms = None;
+    other.blueprint.nodes.truncate(1);
+    other.blueprint.nodes[0].key = "n".into();
+    other.blueprint.nodes[0].kind = crate::missions::NodeKind::General;
+    other.blueprint.nodes[0].wait_target = None;
+    other.blueprint.nodes[0].wait_until_unix_ms = None;
     other.nodes[0].status = NodeStatus::Working;
     other.status = MissionStatus::Running;
     runtime.missions.book.missions.push(other);
@@ -220,7 +222,7 @@ fn a_node_target_is_met_when_the_node_is_done_and_failed_when_it_is_dropped() {
     assert_eq!(node_view(&runtime, "a").status, NodeStatus::Working);
 
     set_other(&mut runtime, "mission-7", |mission| {
-        mission.nodes[0].kind = crate::missions::NodeKind::Change;
+        mission.blueprint.nodes[0].kind = crate::missions::NodeKind::Change;
         mission.nodes[0].status = NodeStatus::Done;
     });
     assert_eq!(node_view(&runtime, "a").status, NodeStatus::Done);
@@ -241,6 +243,47 @@ fn a_node_target_is_met_when_the_node_is_done_and_failed_when_it_is_dropped() {
     assert_eq!(node_view(&runtime, "b").status, NodeStatus::Working);
     assert_eq!(node_view(&runtime, "b").wait_outcome, Some("node_dropped"));
     assert_eq!(reason(&runtime, "b"), Some(AttentionReason::NodeDropped));
+}
+
+/// D-02 (with-hide/hide#3337): an open waiting node waits on its target,
+/// never on its Conductor, which cannot move it; once its wait fails it
+/// waits on the raise that says why.
+#[test]
+fn an_open_waiting_node_waits_on_its_target_and_a_failed_one_on_its_raise() {
+    use crate::missions::{AttentionTo, WaitingOn};
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    created(&mut runtime);
+    other_mission(&mut runtime, "mission-7");
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "a", "title": "A", "kind": "wait", "wait": {"mission": "mission-7", "node": "n"}},
+        ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    assert_eq!(
+        node_view(&runtime, "a").waiting_on,
+        Some(WaitingOn::Target {
+            target: WaitTarget::Node {
+                mission: "mission-7".into(),
+                node: "n".into(),
+            },
+        })
+    );
+
+    set_other(&mut runtime, "mission-7", |mission| {
+        mission.nodes[0].status = NodeStatus::Dropped;
+    });
+    assert_eq!(
+        node_view(&runtime, "a").waiting_on,
+        Some(WaitingOn::Attention {
+            to: AttentionTo::Conductor,
+            reason: AttentionReason::NodeDropped,
+        })
+    );
 }
 
 /// B5 (D-05, D-06): a CI target waits while the newest commit's checks run,
@@ -380,10 +423,10 @@ fn a_plan_on_code_another_mission_is_changing_waits_for_its_pull_request() {
     created(&mut runtime);
     other_mission(&mut runtime, "mission-7");
     set_other(&mut runtime, "mission-7", |mission| {
-        let node = &mut mission.nodes[0];
-        node.kind = crate::missions::NodeKind::Change;
-        node.paths = vec!["web/src".into()];
-        node.prs = vec![1232];
+        let plan = &mut mission.blueprint.nodes[0];
+        plan.kind = crate::missions::NodeKind::Change;
+        plan.paths = vec!["web/src".into()];
+        mission.nodes[0].prs = vec![1232];
     });
     let fix = json!({"key": "fix", "title": "Fix it", "kind": "change", "delivery": "pr",
                      "criteria": ["it works"], "paths": ["web/src/App.tsx"]});
@@ -446,10 +489,10 @@ fn a_plan_that_waits_on_itself_a_loop_or_nothing_is_refused() {
     }
     // mission-7 waits on mission-1, so mission-1 may not wait on mission-7.
     set_other(&mut runtime, "mission-7", |mission| {
-        let node = &mut mission.nodes[0];
-        node.kind = crate::missions::NodeKind::Wait;
-        node.wait_target = Some(WaitTarget::Mission("mission-1".into()));
-        node.wait_until_unix_ms = Some(u64::MAX);
+        let plan = &mut mission.blueprint.nodes[0];
+        plan.kind = crate::missions::NodeKind::Wait;
+        plan.wait_target = Some(WaitTarget::Mission("mission-1".into()));
+        plan.wait_until_unix_ms = Some(u64::MAX);
     });
     let refused = command(
         &mut runtime,
@@ -482,14 +525,14 @@ fn an_old_books_outside_node_reads_as_a_waiting_node_with_seven_days() {
     let mut read = crate::missions::decode(&serde_json::to_vec(&saved).unwrap())
         .unwrap()
         .book;
-    let node = &read.missions[0].nodes[0];
+    let node = &read.missions[0].blueprint.nodes[0];
     assert_eq!(node.kind, crate::missions::NodeKind::Wait);
     assert_eq!(node.wait_target, Some(WaitTarget::Pr(1232)));
     assert_eq!(node.wait_until_unix_ms, None);
     let now = 1_000;
     assert!(crate::runtime::waits::settle_wait_deadlines(&mut read, now));
     assert_eq!(
-        read.missions[0].nodes[0].wait_until_unix_ms,
+        read.missions[0].blueprint.nodes[0].wait_until_unix_ms,
         Some(now + 7 * 24 * HOUR_MS)
     );
 }

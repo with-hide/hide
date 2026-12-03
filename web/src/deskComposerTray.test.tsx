@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { Blob as NodeBlob } from "node:buffer";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { dropTrayFiles, letGoTrays, sessionTrayKey, useComposerTray, type ComposerTray } from "./deskComposer";
+import "./sessionDraftSends";
+import { useShellStore } from "./store";
+
+// The kept trays: the one store every box that outlives its panel keeps its files in (`keptTrays`).
+let roots: Root[] = [];
+let created = 0;
+const originals = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+let saved: ReturnType<typeof useShellStore.getState>;
+
+beforeEach(() => {
+  saved = useShellStore.getState();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  created = 0;
+  URL.createObjectURL = vi.fn(() => `blob:preview-${(created += 1)}`);
+  URL.revokeObjectURL = vi.fn();
+});
+
+afterEach(async () => {
+  for (const root of roots) await act(async () => root.unmount());
+  roots = [];
+  letGoTrays(() => true);
+  useShellStore.setState(saved, true);
+  URL.createObjectURL = originals.create;
+  URL.revokeObjectURL = originals.revoke;
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+});
+
+function Box({ keep, device = null, hold }: { keep: string; device?: string | null; hold: (tray: ComposerTray) => void }) {
+  const tray = useComposerTray(keep, device);
+  hold(tray);
+  return <ul>{tray.files.map((file) => <li key={file.id} data-file={file.name} data-state={file.state} />)}</ul>;
+}
+
+/** A box on `keep`, standing until `unmount`. */
+async function stand(keep: string, device: string | null = null) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  let tray!: ComposerTray;
+  const draw = (next: string, nextDevice: string | null = device) => act(async () => root.render(<Box keep={next} device={nextDevice} hold={(held) => { tray = held; }} />));
+  await draw(keep);
+  return { container, draw, tray: () => tray, unmount: () => act(async () => root.unmount()) };
+}
+
+function picture(name: string): File {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const file = new File([bytes], name, { type: "image/png" });
+  file.stream = () => new NodeBlob([bytes]).stream() as ReadableStream<Uint8Array<ArrayBuffer>>;
+  return file;
+}
+
+async function attach(box: Awaited<ReturnType<typeof stand>>, name: string) {
+  await act(async () => box.tray().add([picture(name)]));
+  await vi.waitFor(() => expect(box.container.querySelector(`[data-file="${name}"][data-state="ready"]`)).not.toBeNull());
+}
+
+it("never lets a tray go for the cap while a box shows it, and lets the one left longest ago go, its thumbnail with it", async () => {
+  const shown = await stand("desk");
+  await attach(shown, "desk.png");
+  const oldest = await stand("thread:0");
+  await attach(oldest, "oldest.png");
+  await oldest.unmount();
+  const oldestPreview = vi.mocked(URL.createObjectURL).mock.results[1]!.value;
+  for (let thread = 1; thread <= 16; thread += 1) {
+    const box = await stand(`thread:${thread}`);
+    await attach(box, `${thread}.png`);
+    await box.unmount();
+  }
+  expect(shown.container.querySelector('[data-file="desk.png"]')).not.toBeNull();
+  expect(vi.mocked(URL.revokeObjectURL)).toHaveBeenCalledWith(oldestPreview);
+  expect((await stand("thread:0")).container.querySelector("[data-file]")).toBeNull();
+  expect((await stand("thread:16")).container.querySelector('[data-file="16.png"]')).not.toBeNull();
+});
+
+it("sends a kept tray's own bytes when a box moves to another key that holds files", async () => {
+  const other = await stand("session:b");
+  await attach(other, "b.png");
+  await other.unmount();
+  const box = await stand("session:a");
+  await attach(box, "a.png");
+  await box.draw("session:b");
+  expect(box.tray().outgoing()?.map((file) => [file.name, file.bytes.length])).toEqual([["b.png", 3]]);
+  // A file added now keeps the bytes of the one already there.
+  await attach(box, "c.png");
+  expect(box.tray().outgoing()?.map((file) => [file.name, file.bytes.length])).toEqual([["b.png", 3], ["c.png", 3]]);
+});
+
+it("lets a tray go with its thumbnail when a send took its files or its pane left, and names the device the pane is on", async () => {
+  const box = await stand("session:p", null);
+  await attach(box, "a.png");
+  await box.draw("session:p", "mini");
+  const seen: [string, string | null][] = [];
+  letGoTrays((key, device) => { seen.push([key, device]); return false; });
+  expect(seen).toEqual([["session:p", "mini"]]);
+  // A device the pane's machine is not resolved to for a moment never replaces the one it was.
+  await box.draw("session:p", null);
+  await attach(box, "b.png");
+  seen.length = 0;
+  letGoTrays((key, device) => { seen.push([key, device]); return false; });
+  expect(seen).toEqual([["session:p", "mini"]]);
+
+  const [first] = box.tray().files;
+  dropTrayFiles("session:p", [first!.id]);
+  expect(vi.mocked(URL.revokeObjectURL)).toHaveBeenCalledWith(first!.preview);
+  await vi.waitFor(() => expect(box.container.querySelectorAll("[data-file]")).toHaveLength(1));
+  const [second] = box.tray().files;
+  await act(async () => letGoTrays((key) => key === "session:p"));
+  expect(vi.mocked(URL.revokeObjectURL)).toHaveBeenCalledWith(second!.preview);
+  expect(box.container.querySelectorAll("[data-file]")).toHaveLength(0);
+});
+
+// A connected device's pane: its files stay while the device says nothing of its own and go once it is connected
+// without the pane, as the pane's words do (`sessionPaneLeft`).
+it("keeps a device pane's files while the device has no session and lets them go once it is connected without the pane", async () => {
+  const pane = "remote:mini:pane:w2:p7";
+  // The device's machine is not resolved while the box is drawn; the box stands on the pane's one key all the same.
+  const box = await stand(sessionTrayKey(pane), null);
+  await attach(box, "a.png");
+  await box.draw(sessionTrayKey(pane), "mini");
+  const remote = (state: string, agents: { pane_id: string }[] | null) => ({ connection: "live", agents: [], rest: { status: { remote: [{ target_id: "mini", state, session: agents ? { agents } : null }] } } }) as never;
+  await act(async () => useShellStore.setState(remote("not_connected", null)));
+  expect(box.container.querySelectorAll("[data-file]")).toHaveLength(1);
+  await act(async () => useShellStore.setState(remote("connected", [{ pane_id: pane }])));
+  expect(box.container.querySelectorAll("[data-file]")).toHaveLength(1);
+  await act(async () => useShellStore.setState(remote("connected", [])));
+  expect(box.container.querySelectorAll("[data-file]")).toHaveLength(0);
+});

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { preparePhone, confirmPhone, credentials, requireMain, SECRETS, ORIGIN, ASSOCIATION } from '../phone-release.mjs';
+import { preparePhone, confirmPhone, credentials, requireMain, SECRETS, ORIGIN, ASSOCIATIONS } from '../phone-release.mjs';
 
 const runs = resolve('agents/runs/phone-release-tests');
 const source = 'a'.repeat(40);
@@ -28,9 +28,9 @@ async function fixture(t, protocol = 2) {
   await mkdir(resolve(dist, `p/${protocol}/assets`), { recursive: true });
   await writeFile(resolve(dist, 'index.html'), page);
   await writeFile(resolve(dist, 'protocols.json'), JSON.stringify([protocol]));
-  // The file the real build copies from web/public/m, so a change to it that the release would refuse fails here first.
+  // The files the real build copies from web/public/m, so a change to one that the release would refuse fails here first.
   await mkdir(resolve(dist, '.well-known'));
-  await writeFile(resolve(dist, ASSOCIATION), await readFile('web/public/m/apple-app-site-association', 'utf8'));
+  for (const path of Object.keys(ASSOCIATIONS)) await writeFile(resolve(dist, path), await readFile(`web/public/m/${path.split('/')[1]}`, 'utf8'));
   await writeFile(resolve(dist, `p/${protocol}/index.html`), page);
   await writeFile(resolve(dist, `p/${protocol}/assets/new.js`), 'new bundle');
   const oldFiles = new Map([['p/1/index.html', oldPage], ['p/1/assets/old.js', 'old bundle'],
@@ -64,7 +64,7 @@ async function fixture(t, protocol = 2) {
     const type = data === state.live ? state.routes.find(route => route.headers?.['Content-Type'] && new RegExp(route.src).test(address.pathname))?.headers['Content-Type'] : undefined;
     return data.has(path) ? new Response(data.get(path), { headers: {
       ...(csp === undefined ? {} : { 'content-security-policy': state.badHeader ? "script-src *" : csp }),
-      ...(type === undefined ? {} : { 'content-type': state.badType ? 'application/octet-stream' : type }),
+      ...(type === undefined ? {} : { 'content-type': state.badType ? 'application/octet-stream' : state.charset ? `${type}; charset=utf-8` : type }),
     } }) : new Response('missing', { status: 404 });
   };
   const stage = resolve(root, 'new-parent/stage');
@@ -277,30 +277,40 @@ test('a look frame that could talk back or reach the app stops before deployment
   }
 });
 
-test('the association file is served as JSON, says exactly this app and the pairing page, and belongs to the hosted site only', async (t) => {
+test('each association file is served as JSON, says exactly this app and the pairing page, and belongs to the hosted site only', async (t) => {
   const f = await fixture(t);
   await f.prepare();
   await f.serve();
   const config = JSON.parse(await readFile(resolve(f.stage, '.vercel/output/config.json')));
-  assert.ok(config.routes.some(route => route.src === '^/\\.well-known/apple-app-site-association$' && route.headers['Content-Type'] === 'application/json'));
+  for (const path of ['.well-known/apple-app-site-association', '.well-known/assetlinks.json']) {
+    assert.deepEqual(config.routes.filter(route => route.headers && new RegExp(route.src).test(`/${path}`)).map(route => route.headers['Content-Type']), ['application/json']);
+  }
+  await confirmPhone(f.stage, f.fetcher);
+  // Vercel adds a charset to a `.json` name's type; the media type is what counts.
+  f.state.charset = true;
   await confirmPhone(f.stage, f.fetcher);
   f.state.badType = true;
   await assert.rejects(confirmPhone(f.stage, f.fetcher), /application\/json/);
 });
 
 test('a release refuses an association file for another app, a looser one, or none', async (t) => {
-  for (const change of [
-    body => { body.applinks.details[0].appIDs.push('ABCDE12345.other.app'); },
-    body => { delete body.applinks.details[0].components[0]['#']; },
-    body => { body.applinks.details[0].components[0]['/'] = '*'; },
+  for (const [path, change] of [
+    ['.well-known/apple-app-site-association', body => { body.applinks.details[0].appIDs.push('ABCDE12345.other.app'); }],
+    ['.well-known/apple-app-site-association', body => { delete body.applinks.details[0].components[0]['#']; }],
+    ['.well-known/apple-app-site-association', body => { body.applinks.details[0].components[0]['/'] = '*'; }],
+    ['.well-known/assetlinks.json', body => { body[0].target.package_name = 'other.app'; }],
+    ['.well-known/assetlinks.json', body => { body[0].target.sha256_cert_fingerprints.push('12:F9:F3:EF:BA:C0:09:AA:76:4B:DC:6E:F7:D0:DC:98:B5:69:B4:82:B8:5E:40:29:DA:C6:B8:80:24:7A:9B:0C'); }],
+    ['.well-known/assetlinks.json', body => { body[0].relation.push('delegate_permission/common.get_login_creds'); }],
   ]) {
     const f = await fixture(t);
-    const body = JSON.parse(await readFile(resolve(f.dist, ASSOCIATION), 'utf8'));
+    const body = JSON.parse(await readFile(resolve(f.dist, path), 'utf8'));
     change(body);
-    await writeFile(resolve(f.dist, ASSOCIATION), JSON.stringify(body));
-    await assert.rejects(f.prepare(), /apple-app-site-association/);
+    await writeFile(resolve(f.dist, path), JSON.stringify(body));
+    await assert.rejects(f.prepare(), new RegExp(path.replaceAll('.', '\\.')));
   }
-  const f = await fixture(t);
-  await rm(resolve(f.dist, '.well-known'), { recursive: true });
-  await assert.rejects(f.prepare());
+  for (const path of Object.keys(ASSOCIATIONS)) {
+    const f = await fixture(t);
+    await rm(resolve(f.dist, path));
+    await assert.rejects(f.prepare(), /ENOENT/);
+  }
 });

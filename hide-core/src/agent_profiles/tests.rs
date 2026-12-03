@@ -39,6 +39,7 @@ fn list(version: u64, env: Option<Vec<(&str, &str)>>) -> ProfileList {
             account: Some(AccountRef::Folder("/home/me/accounts/work".into())),
             program: Some("claude-gateway".into()),
             env_keys: vec!["A".into(), "B".into()],
+            empty_env_keys: Vec::new(),
             env: env.map(|env| {
                 env.into_iter()
                     .map(|(key, value)| (key.to_owned(), value.to_owned()))

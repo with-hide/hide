@@ -1,5 +1,5 @@
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { CellTone, HeadCell, StepTone } from "../missions";
 import type { MissionStatus } from "../snapshot";
 import { cn } from "../lib/utils";
@@ -85,20 +85,20 @@ export const CELL_LIMIT = 20;
  * keeps its width and its proportions. `edge` lays it along the bottom edge
  * of a chip that is `relative` and clips it, so it takes no width and stays
  * when a narrow pane hides the chip's words; `track` is the one-line mission
- * chip's fixed track, the same width in every chip of a table's rows. The words beside it carry the
- * numbers, so the bar itself is hidden from a screen reader.
+ * chip's fixed track, the same width in every chip of a table's rows. A `mark` stands between two cells,
+ * after the first `at` of them. The words beside it carry the numbers, so the bar itself is hidden from a
+ * screen reader.
  */
-export function ProgressCells<T extends string = CellTone>({ tones, fill, size, className }: { tones: readonly T[]; fill?: Record<T, string>; size: "chip" | "track" | "head" | "edge"; className?: string }) {
+export function ProgressCells<T extends string = CellTone>({ tones, fill, size, mark, className }: { tones: readonly T[]; fill?: Record<T, string>; size: "chip" | "track" | "head" | "edge"; mark?: { at: number; node: ReactNode } | null; className?: string }) {
   const fills = fill ?? (TONE_FILL as Record<string, string>);
-  const runs: { tone: T; count: number }[] = [];
-  if (tones.length > CELL_LIMIT) {
-    for (const tone of tones) {
-      const last = runs.at(-1);
-      if (last?.tone === tone) last.count += 1;
-      else runs.push({ tone, count: 1 });
-    }
-  }
-  const cells = tones.length > CELL_LIMIT ? runs : tones.map((tone) => ({ tone, count: 1 }));
+  const runs: { tone: T; count: number; start: number }[] = [];
+  tones.forEach((tone, start) => {
+    const last = runs.at(-1);
+    // A long list draws a run of one state as one stretch; a mark between two cells ends the run before it.
+    if (tones.length > CELL_LIMIT && last?.tone === tone && start !== mark?.at) last.count += 1;
+    else runs.push({ tone, count: 1, start });
+  });
+  const at = mark ? Math.min(Math.max(mark.at, 0), tones.length) : null;
   return (
     <span
       aria-hidden="true"
@@ -109,9 +109,13 @@ export function ProgressCells<T extends string = CellTone>({ tones, fill, size, 
         className,
       )}
     >
-      {cells.map((cell, index) => (
-        <span key={index} className={cn(size !== "edge" && "rounded-full", fills[cell.tone])} style={{ flexGrow: cell.count, flexBasis: 0 }} />
+      {runs.map((cell, index) => (
+        <Fragment key={index}>
+          {cell.start === at ? mark!.node : null}
+          <span className={cn(size !== "edge" && "rounded-full", fills[cell.tone])} style={{ flexGrow: cell.count, flexBasis: 0 }} />
+        </Fragment>
       ))}
+      {at === tones.length ? mark!.node : null}
     </span>
   );
 }

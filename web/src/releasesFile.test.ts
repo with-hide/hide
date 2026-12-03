@@ -46,6 +46,15 @@ describe("web/src/releases.json", () => {
     }
   });
 
+  it("gives links only to a feature that names no chapter and no Settings page", () => {
+    for (const row of feed.versions) {
+      for (const highlight of row.highlights) {
+        if (highlight.links.length === 0) continue;
+        expect([highlight.chapter, highlight.settings], `${row.version} names links beside a chapter or a Settings page`).toEqual([null, null]);
+      }
+    }
+  });
+
   it("marks every practice chapter a main feature opens with the version it came with", () => {
     for (const row of feed.versions) {
       for (const highlight of row.highlights) {
@@ -67,6 +76,10 @@ describe("web/src/releases.json", () => {
       for (const [at, change] of row.changes.entries()) {
         for (const language of INTERFACE_LANGUAGES) expect(change.text[language], `${row.version} change ${at} ${language}`).toBeDefined();
       }
+      if (row.summary) for (const language of INTERFACE_LANGUAGES) expect(row.summary[language], `${row.version} summary ${language}`).toBeDefined();
+      for (const [at, highlight] of row.highlights.entries()) {
+        for (const link of highlight.links) for (const language of INTERFACE_LANGUAGES) expect(link.label[language], `${row.version} highlight ${at} link ${language}`).toBeDefined();
+      }
     }
   });
 
@@ -76,6 +89,8 @@ describe("web/src/releases.json", () => {
       const lines = [
         ...row.highlights.flatMap((highlight) => Object.entries(highlight.text).flatMap(([language, words]) => [[language, words!.title], [language, words!.line]] as const)),
         ...row.changes.flatMap((change) => Object.entries(change.text).map(([language, line]) => [language, line!] as const)),
+        ...Object.entries(row.summary ?? {}).map(([language, line]) => [language, line!] as const),
+        ...row.highlights.flatMap((highlight) => highlight.links.flatMap((link) => Object.entries(link.label).map(([language, label]) => [language, label!] as const))),
       ];
       for (const [language, line] of lines) if (language !== "ko") expect(line, `${row.version} ${language}`).not.toMatch(hangul);
     }

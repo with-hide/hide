@@ -18,7 +18,7 @@ import { enterWorkspace, openTaskFolds, screenshot, showTasks } from "./wire";
 // kept (the 프로젝트 tree draws no chip); pressing the chip opens the View in
 // focus mode beside the agent's pane, with the keyboard on it, which sees it
 // (operator decisions 2026-11-23). The
-// pane header's eye brings the View forward too. An open in the pane the
+// pane header's 볼 것 mark brings the View forward too. An open in the pane the
 // operator is in is seen at once. Only this flow crosses the page, hided and
 // the core: the chip's event and the core's focus mode are unit and core
 // tests, while the keyboard landing on the View is the page's answer to the
@@ -66,7 +66,8 @@ test("an agent's open the operator has not looked at waits on its row until its 
 
     // The row goes to the agent only: the View stays to look at, on no desk. Read, the row leaves Needs You for its
     // project's tree, which draws no chip, and the pane's View list still marks the View (operator decision 2026-11-23).
-    await row.locator(`[data-agent-open="${pane}"]`).click();
+    // The press lands on the title's line: the row's middle is the chip's, which opens the View.
+    await row.locator(`[data-agent-open="${pane}"]`).click({ position: { x: 40, y: 10 } });
     await expect(page.locator(`[data-pane-view="${pane}"]`)).toHaveAttribute("data-focused", "true");
     await quietFor(page, 1_000, "the row's press opens no View");
     await expect(page.locator('[data-view-tab-bar] [role="tab"][aria-label*="login.md"]')).toHaveCount(0);
@@ -106,7 +107,7 @@ test("an agent's open the operator has not looked at waits on its row until its 
     const documents = page.locator('[data-lane-tool="documents"]');
     await expect(documents).toHaveAttribute("aria-pressed", "false");
 
-    // The pane header's eye brings the View to look at forward, without focus mode.
+    // The pane header's 볼 것 mark brings the View to look at forward, without focus mode.
     await page.locator(`[data-pane-view="${other}"] .xterm-screen`).click();
     await expect(page.locator(`[data-pane-view="${other}"]`)).toHaveAttribute("data-focused", "true");
     await hide(["file", "open", "plan.md"]);

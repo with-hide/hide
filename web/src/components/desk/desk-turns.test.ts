@@ -52,6 +52,19 @@ describe("deskRows", () => {
     expect(shape(deskRows(items, null, closed).rows)).toEqual(["item:user", "run:1", "letter:check it\nand the dark one", "item:approval", "run:1", "text:맡겼어요."]);
   });
 
+  it("draws where background work ended as its own line, joined to the call that started it in an earlier turn, and draws its start nowhere", () => {
+    // The lines the core keeps from the Desk agent's record (`crate::desk::kept_background`), in the reader's shape.
+    const started: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "toolu_1", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "make candidate" }, _meta: { hide: { at_ms: 1_000 } } } };
+    const mark: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call_update", toolCallId: "bg:b1", _meta: { hide: { at_ms: 1_100, background_start: { kind: "command", call: "toolu_1" } } } } };
+    const ended: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "bg:b1", title: "", kind: "execute", status: "failed", _meta: { hide: { at_ms: 16_000, background_end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } } } } };
+    const items = [reply(1, "돌려 둘게요.", [call(0, "a"), started, mark]), user(2), reply(3, "빌드가 실패했어요.", [ended])];
+    const { rows } = deskRows(items, null, closed);
+    expect(shape(rows)).toEqual(["run:2", "text:돌려 둘게요.", "item:user", "background", "text:빌드가 실패했어요."]);
+    const line = rows.flatMap((row) => (row.kind === "segment" ? row.segment.rows : [])).find((row) => row.kind === "background");
+    if (line?.kind !== "background") throw new Error("no background line");
+    expect({ command: line.line.command, durationMs: line.line.durationMs, end: line.line.end }).toEqual({ command: "make candidate", durationMs: 15_000, end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } });
+  });
+
   it("opens a run the operator unfolded under its gray line", () => {
     const items = [reply(1, "끝.", [call(0, "a"), call(0, "b")])];
     const first = deskRows(items, null, closed).rows[0];
@@ -61,7 +74,7 @@ describe("deskRows", () => {
   });
 
   it("puts the call running now under the owl while the turn works, out of its gray line", () => {
-    const live: DeskTurnSource = { key: "live", text: "찾았어요.", lines: [call(0, "a"), call(bytes("찾았어요."), "b", "in_progress")], cut: 0, thoughtMs: null, mentions: [], missions: [], live: true, stopped: false, compaction: null };
+    const live: DeskTurnSource = { key: "live", text: "찾았어요.", lines: [call(0, "a"), call(bytes("찾았어요."), "b", "in_progress")], cut: 0, thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
     expect(shape(deskRows([user(1)], live, { open: new Set(), working: true }).rows)).toEqual(["item:user", "run:1", "text:찾았어요.", "foot:live~b"]);
     // With nothing written or run yet, the owl stands alone.
     expect(shape(deskRows([user(1)], { ...live, text: "", lines: [] }, { open: new Set(), working: true }).rows)).toEqual(["item:user", "foot:"]);

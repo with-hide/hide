@@ -24,7 +24,8 @@ pub struct Group {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupRole {
-    /// The group Desk files the sessions it starts in (PRD desk-2-ui B20).
+    /// The group Hide Bot files the sessions it starts in (PRD desk-2-ui
+    /// B20), named "Hide Bot" (PRD hide-bot-threads D-01).
     Desk,
 }
 
@@ -32,14 +33,18 @@ impl GroupRole {
     /// The name the group is made with.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Desk => "Desk",
+            Self::Desk => "Hide Bot",
         }
     }
 }
 
 /// The name Desk's group was made with before it was a reserved group: a
-/// saved group of that name is read as Desk's (`repair_agent_groups`).
+/// saved group of that name is read as Hide Bot's (`repair_agent_groups`).
 const DESK_GROUP_BEFORE_ROLES: &str = "◆ Desk";
+/// The name Hide Bot's reserved group was made with while it was Desk: a
+/// reserved group still named so takes its name now (D-01); one the
+/// operator renamed keeps theirs.
+const DESK_GROUP_BEFORE_HIDE_BOT: &str = "Desk";
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Groups {
@@ -521,6 +526,15 @@ impl WorkspaceView {
             group.name = GroupRole::Desk.name().to_owned();
             notes.push("Desk's group became its reserved group".into());
         }
+        if let Some(group) = self
+            .agent_groups
+            .items
+            .iter_mut()
+            .find(|g| g.role == Some(GroupRole::Desk) && g.name == DESK_GROUP_BEFORE_HIDE_BOT)
+        {
+            group.name = GroupRole::Desk.name().to_owned();
+            notes.push("Desk's group became Hide Bot's".into());
+        }
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         let mut roles = BTreeSet::new();
@@ -619,7 +633,7 @@ mod tests {
             names(&view),
             [
                 (None, "Desk".into()),
-                (Some(GroupRole::Desk), "Desk".into())
+                (Some(GroupRole::Desk), "Hide Bot".into())
             ]
         );
         // A rename keeps it Desk's, and a second ask makes no other group.
@@ -656,13 +670,41 @@ mod tests {
         let desk = view.reserved_agent_group(GroupRole::Desk).unwrap();
         assert_eq!(
             (desk.id.as_str(), desk.name.as_str()),
-            (old.as_str(), "Desk")
+            (old.as_str(), "Hide Bot")
         );
         assert_eq!(
             view.ensure_reserved_agent_group(GroupRole::Desk).unwrap(),
             old
         );
         assert_eq!(view.agent_groups.items.len(), 1);
+    }
+
+    /// D-01: the reserved group a build named "Desk" is Hide Bot's by
+    /// name too; one the operator renamed keeps its name.
+    #[test]
+    fn a_saved_reserved_group_named_desk_takes_hide_bot_s_name_and_a_renamed_one_keeps_its_own() {
+        let mut view = WorkspaceView::new("local", "/desk-checkout");
+        let desk = view.ensure_reserved_agent_group(GroupRole::Desk).unwrap();
+        let mut saved = serde_json::to_value(&view.agent_groups).unwrap();
+        saved["items"][0]["name"] = serde_json::json!("Desk");
+        view.agent_groups = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(
+            view.repair_agent_groups(),
+            ["Desk's group became Hide Bot's"]
+        );
+        let group = view.reserved_agent_group(GroupRole::Desk).unwrap();
+        assert_eq!(
+            (group.id.as_str(), group.name.as_str()),
+            (desk.as_str(), "Hide Bot")
+        );
+
+        saved["items"][0]["name"] = serde_json::json!("내 Desk");
+        view.agent_groups = serde_json::from_value(saved).unwrap();
+        assert_eq!(view.repair_agent_groups(), Vec::<String>::new());
+        assert_eq!(
+            view.reserved_agent_group(GroupRole::Desk).unwrap().name,
+            "내 Desk"
+        );
     }
 
     #[test]

@@ -26,9 +26,9 @@ A piece that another open change is still building is marked as pending with the
    The fixture sizes the panes it makes, and a spec that types into a pane of its own before the page shows it sizes it first (`viewPane`), so a pane runs at a known grid before any page shows it.
    `hide pane read` and `hide pane send` answer only inside a pane, so a spec reads a pane through the page's probe.
    The own engine's pane holders outlive their daemon by design, so a daemon restart leaves them for the next daemon to adopt, and the fixture's end ends each one by the pid its record in that daemon's state folder names (`endPaneHolders` in `web/e2e/pane-holders.mjs`, the rule the web shell measurement runs too) and fails while any process of that folder still runs: leaked holders once used up every PTY of a machine.
-   The native writers in `session-readers.spec.ts` (Pi, omp, OpenCode and Grok) and the Pi flow in `session-thread.spec.ts` run on the core's own engine.
+   The native writers in `session-readers.spec.ts` (Pi, omp and Grok) and the Pi flow in `session-thread.spec.ts` run on the core's own engine.
    The stand-in reports its session from inside its pane through the agent's Hide integration.
-   These synthetic native-format records prove session reading and continuation, while `pi-omp-extension.spec.ts` and `opencode-plugin.spec.ts` exercise the integrations themselves.
+   These synthetic native-format records prove session reading and continuation, while `pi-omp-extension.spec.ts` exercises the integration itself.
    The web and desktop native-caller fixtures share `web/e2e/spawn-provider.ts`; the compiled stand-in writes its own bounded config through `--write-config`, also used by the Python journey, so none of those callers repeats its line format.
    A synthetic trigger sent as a `key` event is operator input and moves keyboard focus: `agent-pane.ts` and `runInPaneKeepingFocus` hold the command behind a file gate until `restoreFocusAfterInput` observes that input and restores the prior focus, before the command runs as the agent.
    The screen-state setters in `fixture-agents.ts` first read whether the requested state already holds, including a question supplied by a prepared transcript, and send no input when it does.
@@ -46,7 +46,7 @@ A piece that another open change is still building is marked as pending with the
    The disposable runner's registry PATH preparation above belongs to the CI job, not to a fixture running on a developer's account.
    The desktop SSH specs use `ssh-pane-fixture.ts`: a native pane is made through the connected device's node, and cleanup ends its private HOME's holder records.
    They retain their isolated-SSH environment skips; the native fixture is prepared, while connecting an SSH CI lane remains follow-up work.
-   `agent-start-platform.spec.ts` starts all seven native stand-ins through `hide agent spawn` and through a typed shell command and checks their visible state; its Windows npm cases run real `.ps1` and `.cmd` launchers over Node, distinguishing Pi and omp despite their shared `cli.js` filename.
+   `agent-start-platform.spec.ts` starts all six native stand-ins through `hide agent spawn` and through a typed shell command and checks their visible state; its Windows npm cases run real `.ps1` and `.cmd` launchers over Node, distinguishing Pi and omp despite their shared `cli.js` filename.
    Each start path is its own test on its own `startCaller()` stack, the family fixture's parent alone, so a slow runner spends one path's starts against the per-test budget rather than both paths' and a second fixture agent's (with-hide/hide-private#516, #522: holder starts of 0.5 to 2.4 s on a loaded Windows runner used up 30 s across four starts).
    Each package, launcher and start path has its own start journey with both packages installed, keeping the shared-filename check within the ordinary per-test time budget.
    The real-holder engine contract refuses `agent_pane_busy` while an ordinary program runs above the shell.
@@ -63,7 +63,7 @@ A piece that another open change is still building is marked as pending with the
      `expect(panes[0]).toHaveAttribute("data-focused", "true")` in `web/e2e/pane-focus-ordering.spec.ts` is the shape.
      A value the page shows is not the expectation for itself: a new tab is the one the engine created (`createdTabs` in `web/e2e/group-start-helper.ts`), which `waitForTerminal` waits for the page to select and draw, because the strip can still select the tab before it while the canvas already draws the new one.
    - A diagnostic `kind`, read from the snapshot frames the page receives (`observeDiagnostics` in the same file; `recordWire` in `web/e2e/s7.spec.ts`).
-     Wait for `pane.focus.followed`, not for "a moment after the click".
+     Wait for `pane.focus` (the core's record of a confirmed pane focus), not for "a moment after the click".
    - What the fixture can read from the real systems: the bytes in a pane's input log, an engine answer, a file the core wrote.
    - What the daemon published or logged, through `web/e2e/daemon-actions.ts`: `withControl(daemon, (control) => control.until(read, what, ms))` waits for a snapshot field and returns it (`tabsOf`, `corePaneFocus` and `agentIn` are the reads), and `untilLogged(daemon, match, count, what)` waits for the core's own structured log (`loggedCount` counts it) to hold `count` records with the fields of `match`.
      The log is the signal for a decision whose outcome is that nothing happens: the daemon logs `push.skipped` with its `reason` for a notice it does not push, so `pushSkippedByMode` in `web/e2e/mobile.spec.ts` takes `loggedCount` before the action, waits for one more record, and then asserts the push list, instead of sleeping three seconds and hoping a push would have arrived by then.

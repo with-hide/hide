@@ -382,6 +382,13 @@ efforts = ["low", "medium", "high", "xhigh", "max"]
 keys = ["esc"]
 
 # Claude Code's session records prove which background tasks still run and
-# when a new process began (PRD agent-blocked-state B18, D-26).
+# when a new process began (PRD agent-blocked-state B18, D-26), and say where
+# each ended: the `<task-notification>` it hands the agent.
 [session]
 wake_devices = true
+background_ends = true
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "claude /login"

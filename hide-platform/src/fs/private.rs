@@ -177,6 +177,10 @@ impl std::error::Error for DirectoryDurabilityError {
 pub fn establish_dir_durability(path: &Path) -> Result<PathBuf, DirectoryDurabilityError> {
     let before = |source| DirectoryDurabilityError::BeforeCreate { source };
     let leaf = trusted_dir(path).map_err(before)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the chain is walked in the system's own spelling, whose Windows root is `\\\\?\\C:\\`, which `hide_platform::fs::identity::canonical` removes"
+    )]
     let canonical = fs::canonicalize(path).map_err(before)?;
     // `/` on Unix; the volume and its root, `\\?\C:\`, on Windows.
     let root: PathBuf = canonical
@@ -432,7 +436,12 @@ mod bootstrap_tests {
             assert_eq!(super::super::identity::file_id(&anchor).unwrap(), identity);
             drop(fault);
             let established = establish_dir_durability(&anchor).unwrap();
-            assert_eq!(established, fs::canonicalize(&anchor).unwrap());
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "establish_dir_durability answers the system's own spelling, which is what it is compared to"
+            )]
+            let own_spelling = fs::canonicalize(&anchor).unwrap();
+            assert_eq!(established, own_spelling);
             let fault = bootstrap_faults::install(point, 0);
             assert!(matches!(
                 establish_dir_durability(&anchor),

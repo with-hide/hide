@@ -71,6 +71,7 @@ const TOPICS: &[&str] = &[
     "links",
     "session",
     "memory",
+    "thread",
 ];
 
 /// What a value must be for the command's parser to take it.
@@ -136,6 +137,8 @@ pub enum Input {
     Filled,
     /// A Project Memory card: its number, bare or as `m12`.
     Card,
+    /// A Hide Bot thread: its number above 0, bare or as `#12`.
+    Thread,
     /// A span of whole minutes, hours or days, `30m`, `2h` or `3d`.
     Period,
     /// One word, which may start with `-`: a path or a branch name taken as
@@ -176,6 +179,7 @@ impl Input {
             Any => "any",
             Filled => "filled",
             Card => "card",
+            Thread => "thread",
             Period => "period",
             Word => "word",
             Words => "words",
@@ -451,7 +455,7 @@ const fn spec(
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
     Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Span, Text,
-    Unsigned, Unsigned32, Word, Words,
+    Thread, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -1299,6 +1303,7 @@ pub const COMMANDS: &[Spec] = &[
             "brief_not_submitted",
             "spawn_incomplete",
             "mission_brief_missing",
+            "mission_spawn_parent_required",
             "mission_node_held",
             "mission_gate_before_start",
             "mission_machine_node_refused",
@@ -2041,6 +2046,7 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["pane_sent"],
         refusals: &[
             "pane_required",
+            "desk_pane_not_own",
             "nothing_to_send",
             "text_empty",
             "text_invalid",
@@ -2320,6 +2326,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_operator_merge_invalid",
             "mission_preset_invalid",
             "mission_gate_node_started",
+            "mission_gate_after_invalid",
             "mission_machine_node_refused",
             "mission_profile_unknown",
         ],
@@ -3290,6 +3297,71 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &[],
     },
+    // The session's one name, as the operator's Rename… gives it, on every
+    // screen that shows the session; `--clear` goes back to its automatic
+    // name (`hide_core::session_names`).
+    Spec {
+        words: &["session", "rename"],
+        arguments: &[
+            Arg {
+                name: "id",
+                value: Key,
+                required: true,
+                value_with: None,
+            },
+            Arg {
+                name: "name",
+                value: Text,
+                required: false,
+                value_with: None,
+            },
+        ],
+        repeats: None,
+        needs_one_of: &["name", "--clear"],
+        options: &[clearing("--clear", &["name"]), switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &["name_too_long", "name_invalid", "names_full"],
+    },
+    spec(
+        &["thread", "list"],
+        &[],
+        &[optional("--limit", Unsigned32), switch("--json")],
+        &[],
+    ),
+    spec(
+        &["thread", "read"],
+        &[Arg {
+            name: "thread",
+            value: Thread,
+            required: true,
+            value_with: None,
+        }],
+        &[optional("--before", Unsigned), switch("--json")],
+        &[],
+    ),
+    // A Hide Bot thread's agent asks the operator in its own thread: a card
+    // there and one bot line in Needs You until they answer (PRD Hide Bot 2
+    // B18); `--option` repeats like `mission decide`'s.
+    Spec {
+        words: &["thread", "ask"],
+        arguments: &[Arg {
+            name: "question",
+            value: Body,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            repeated("--option", Text, hide_core::DESK_ASK_OPTIONS_MAX),
+            optional("--pane", Text),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &["desk_ask_not_bot", "desk_pane_not_own", "desk_ask_unsaved"],
+    },
     spec(&["memory", "show"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "search"], WORDS, &[], &[]),
     spec(&["memory", "add"], TEXT, &[], &[]),
@@ -3352,6 +3424,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "between two Hides: take the asking machine's key over SSH",
     ),
     ("ack", "mark a letter read"),
+    (
+        "ask",
+        "put a question to the operator and wait for their answer",
+    ),
     ("add", "add a thing to the topic's list"),
     ("address", "set the address a device is reached at"),
     ("allow", "let a waiting device pair with this one"),
@@ -3431,7 +3507,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("purpose", "set what the checkout is for"),
     (
         "read",
-        "read a pane's screen, or a few of a session's raw events",
+        "read a pane's screen, a few of a session's raw events, or a Hide Bot thread",
     ),
     ("recheck", "have a card checked again"),
     ("record", "record a node's finish line"),
@@ -3806,6 +3882,7 @@ const ENVELOPE_TOPICS: &[&str] = &[
     "links",
     "session",
     "memory",
+    "thread",
 ];
 
 /// Where each topic's printed line carries the answer and, when the
@@ -3880,6 +3957,7 @@ fn body() -> Value {
             "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
             "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
             "card": "a Project Memory card: its number above 0, bare or as m12",
+            "thread": "a Hide Bot thread: its number above 0, bare or as #12",
             "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
             "word": "one word, taken as written even when it starts with -",
             "words": "free text: one or more words to the end of the line, joined by spaces, any of them starting with -- included",
@@ -4232,6 +4310,7 @@ mod tests {
             Any => return ("line one\nline two".to_owned(), None),
             Filled => ("line one\nline two", ""),
             Card => ("m12", "x12"),
+            Thread => ("#12", "x12"),
             Period => ("3d", "3w"),
             Word => return ("--a-word".to_owned(), None),
             Words => return ("--json and some words".to_owned(), None),
@@ -4350,6 +4429,7 @@ mod tests {
                 | CommandKind::ViewStatus { .. }
                 | CommandKind::Links(_)
                 | CommandKind::Session(_)
+                | CommandKind::Thread(_)
                 | CommandKind::Memory { .. })
         )
     }

@@ -74,7 +74,8 @@ export function agentSections(scope: AgentScope, agents: AgentRow[]): AgentSecti
 
 /** An agent row and, for a row on an SSH device, the device's name. */
 /** `chip`: the name of the device a row stands on, drawn on it where the list is another device's (`elsewhereNeedsYou`). */
-export type ListedAgent = { agent: AgentRow; device: string | null; chip?: string };
+/** `deviceId`: the device of another device's Needs You row (`elsewhereNeedsYou`); none for the front device's own. */
+export type ListedAgent = { agent: AgentRow; device: string | null; chip?: string; deviceId?: string };
 
 /**
  * Every current agent the snapshot carries (S6 B13, D-12): this machine's
@@ -114,7 +115,7 @@ export function elsewhereNeedsYou(rest: SnapshotRest | null, localAgents: AgentR
     if (!raised) continue;
     const listed = deviceListedAgents(rest?.status?.remote, devices, localAgents, device.id);
     const chip = machineName(devices, device.id, translate);
-    const drawn = (refs: AgentRef[]) => scopeOccurrences(refs, listed.map((row) => row.agent)).map((agent) => ({ ...listed.find((row) => row.agent === agent)!, agent: { ...agent, lineage_collapsed: true }, chip }));
+    const drawn = (refs: AgentRef[]) => scopeOccurrences(refs, listed.map((row) => row.agent)).map((agent) => ({ ...listed.find((row) => row.agent === agent)!, agent: { ...agent, lineage_collapsed: true }, chip, deviceId: device.id }));
     shown.push(...drawn(raised.shown));
     more.push(...drawn(raised.more));
   }

@@ -11,12 +11,12 @@ export const PLAY_LIMITS = { title: 30, short_description: 80, full_description:
 export const REVIEW_NOTES_LIMIT = 4000;
 
 /** The coding agents Hide works with, by the names their makers use: a description may name them only with the independence line. */
-export const AGENT_NAMES = ['claude code', 'claude', 'codex', 'opencode', 'grok', 'antigravity', 'chatgpt'];
+export const AGENT_NAMES = ['claude code', 'claude', 'codex', 'grok', 'antigravity', 'pi', 'omp', 'chatgpt'];
 
 /** Other companies' products: never in the name, the subtitle, the keywords or a screenshot's words (guidelines 2.3.7, 4.1(c), 5.2). */
 export const THIRD_PARTY_NAMES = [
   ...AGENT_NAMES.filter((name) => !name.includes(' ')), 'anthropic', 'gpt', 'openai', 'gemini', 'copilot', 'cursor',
-  'github', 'tailscale', 'windsurf', 'iphone', 'ipad', 'apple', 'ios',
+  'github', 'tailscale', 'windsurf', 'opencode', 'iphone', 'ipad', 'apple', 'ios',
   '클로드', '앤트로픽', '앤스로픽', '코덱스', '챗gpt', '오픈ai', '제미나이', '깃허브', '커서', '윈드서프',
 ];
 

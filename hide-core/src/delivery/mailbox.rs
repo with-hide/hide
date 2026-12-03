@@ -553,9 +553,12 @@ pub fn apply_in(
                 .find(|letter| letter.id == *id)
                 .ok_or("letter_unavailable")?;
             original.waiting_answer = false;
-            if original.state != State::Pending {
-                original.finished_at_unix_ms.get_or_insert(now);
-            }
+            // An answer is proof the letter was read: it is taken in, so a
+            // reader that had not confirmed it yet (a Hide Bot thread whose
+            // turn has not ended) is never handed it again.
+            let report = record_intake(original, now);
+            original.finished_at_unix_ms.get_or_insert(now);
+            end_report_watches(ledger, report);
             Ok(json!(reply))
         }
         Command::Ack { id } | Command::Cancel { id } => {
@@ -887,16 +890,16 @@ pub struct Intake {
 
 /// Whether the kind's installed prompt hook can hand letters to the agent.
 /// Any other agent reads them with `hide inbox` and acknowledges them, and a
-/// Claude Code hook that runs inside one (Grok, OpenCode) must not count as
-/// that agent having read anything.
+/// Claude Code hook that runs inside one (Grok) must not count as that agent
+/// having read anything.
 pub(crate) fn prompt_hook(kind: &str) -> bool {
     hide_agent_adapter::adapter(kind)
         .is_some_and(|row| row.prompt_hook.is_some_and(|hook| hook.context))
 }
 
 /// Whether the kind's prompt hook hands letters over on any prompt: it has one
-/// and is never belled (OpenCode, whose plugin confirms them only after
-/// OpenCode stored the prompt that carries them).
+/// and is never belled (Pi and omp, whose extension confirms them only after
+/// the agent stored the prompt that carries them).
 pub(crate) fn next_prompt_letters(kind: &str) -> bool {
     prompt_hook(kind) && !super::doorbell::bell_target(kind)
 }
@@ -1101,6 +1104,30 @@ fn pull_in(
         .filter(|letter| letter.recipient.same_identity(actor) && letter.awaiting_intake())
         .collect();
     Ok(render(pending, language, bundling))
+}
+
+/// The letters a Hide Bot thread's next turn reads (PRD Hide Bot 2 D-33,
+/// B16): every letter to the thread's identity awaiting intake that no
+/// turn already `taken`, in the envelope a hook hands a pane agent, bundled
+/// per sender; the turn that read them confirms `ids` once it ended done
+/// (`Command::Confirm`). A thread has no hook, so the kind's own prompt
+/// hook is not asked.
+pub(crate) fn thread_intake(
+    ledger: &Ledger,
+    thread: &Actor,
+    language: InterfaceLanguage,
+    taken: &std::collections::BTreeSet<String>,
+) -> Intake {
+    let pending: Vec<_> = ledger
+        .letters
+        .iter()
+        .filter(|letter| {
+            letter.recipient.same_identity(thread)
+                && letter.awaiting_intake()
+                && !taken.contains(&letter.id)
+        })
+        .collect();
+    render(pending, language, Bundling::PerSender)
 }
 
 /// How a handover gives a caller its letters: as one bundle per sender, or,
@@ -1702,6 +1729,67 @@ mod tests {
         assert_eq!(inbox["returned"][0]["id"], letter.id.as_str());
         assert_eq!(inbox["returned"][0]["state"], "no_recipient");
         assert_eq!(inbox["returned"][0]["recipient"]["pane_id"], "b");
+    }
+
+    /// A reply is proof its letter was read (PRD Hide Bot 2 B16, B33): the
+    /// letter it answers is taken in, for a pane agent whose hook had not
+    /// confirmed it yet and for a Hide Bot thread whose turn had not ended,
+    /// so neither is handed it again, after a restart too.
+    #[test]
+    fn a_reply_takes_in_the_letter_it_answers() {
+        let thread = Actor::desk_thread(1, "local");
+        for reader in [actor("b"), thread.clone()] {
+            let mut ledger = Ledger::default();
+            let asked = send(
+                &mut ledger,
+                &actor("a"),
+                &reader,
+                "ask",
+                "which branch?",
+                "request",
+                None,
+                1,
+            )
+            .unwrap();
+            let handed = |ledger: &Ledger| {
+                if reader == thread {
+                    thread_intake(
+                        ledger,
+                        &reader,
+                        InterfaceLanguage::English,
+                        &Default::default(),
+                    )
+                    .ids
+                } else {
+                    pull(ledger, &reader).unwrap().ids
+                }
+            };
+            assert_eq!(
+                handed(&ledger),
+                std::slice::from_ref(&asked.id),
+                "{}",
+                reader.name
+            );
+            apply(
+                &mut ledger,
+                &reader,
+                None,
+                &Command::Reply {
+                    id: asked.id.clone(),
+                    intent: "answer".into(),
+                    body: "main".into(),
+                    now: false,
+                },
+                2,
+            )
+            .unwrap();
+            assert!(handed(&ledger).is_empty(), "{}", reader.name);
+            let letter = ledger.letters.iter().find(|l| l.id == asked.id).unwrap();
+            assert_eq!(
+                (letter.state, letter.waiting_answer),
+                (State::Delivered, false)
+            );
+        }
     }
 
     #[test]
@@ -2691,7 +2779,7 @@ mod tests {
     #[test]
     fn a_tool_event_hands_a_working_agent_letters_only_when_its_adapter_takes_them() {
         let wait = super::super::doorbell::MID_TURN_WAIT_MS;
-        for kind in ["opencode", "pi", "omp", "grok", "antigravity"] {
+        for kind in ["pi", "omp", "grok", "antigravity"] {
             assert!(tool_letters(kind), "{kind}");
             let mut ledger = Ledger::default();
             let mut recipient = actor("recipient");
@@ -2751,7 +2839,7 @@ mod tests {
         // the worker answers it with the pane's own observation.
         let mut ledger = Ledger::default();
         let mut recipient = actor("recipient");
-        recipient.kind = "opencode".into();
+        recipient.kind = "pi".into();
         pending_for(&mut ledger, &recipient, 1);
         ledger.letters[0].immediate = true;
         let answer = apply(
@@ -2774,7 +2862,7 @@ mod tests {
     fn an_agent_no_bell_rings_for_gets_its_letters_on_any_prompt_and_confirms_them_later() {
         let mut ledger = Ledger::default();
         let mut recipient = actor("recipient");
-        recipient.kind = "opencode".into();
+        recipient.kind = "pi".into();
         let ids = pending_for(&mut ledger, &recipient, 2);
         for prompt in ["operator", LINE] {
             let intake = pull_for(&mut ledger, &recipient, prompt);
@@ -2782,7 +2870,7 @@ mod tests {
             assert!(intake.context.contains("body-0") && intake.context.contains("body-1"));
             assert!(!intake.context.contains("letters waiting"));
         }
-        // A pull is not a receipt: the plugin confirms after OpenCode stored
+        // A pull is not a receipt: the extension confirms after Pi stored
         // the prompt, and a prompt lost before that leaves them pending.
         assert!(
             ledger

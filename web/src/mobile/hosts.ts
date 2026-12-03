@@ -1,5 +1,6 @@
 import { serviceWorkerAllowed, appHost } from "./appHost";
 import { keychain } from "./appBridge";
+import { PHONE_PROTOCOL } from "./phoneVersion";
 
 /** Only paired-device identity and credentials persist, never a QR code or conversation. */
 export interface PairedHost {
@@ -15,6 +16,8 @@ export interface PairedHost {
    * it is out of reach still offers the gathered view; absent until a hello said it, and dropped by a bundle before it.
    */
   deviceConnect?: boolean;
+  /** Whether the computer's last hello said it sends automations (`automations`), so its tab stands while the page connects to it again; absent until a hello said it, and dropped by a bundle before it. */
+  automations?: boolean;
   /**
    * The computer's product device id, which its last hello named (`machine`), so the phone knows which of the machines another
    * computer opens it already has (PRD device-connect-iroh B56); absent until a hello said it, and dropped by a bundle before it.
@@ -56,6 +59,7 @@ function checked(hosts: unknown, secrets: boolean): PairedHost[] | Row[] {
         !Number.isSafeInteger(h.protocol) || h.protocol < 1 ||
         (h.lastSeen !== null && (!Number.isSafeInteger(h.lastSeen) || h.lastSeen < 0)) ||
         (h.deviceConnect !== undefined && typeof h.deviceConnect !== "boolean") ||
+        (h.automations !== undefined && typeof h.automations !== "boolean") ||
         (h.machine !== undefined && !validMachine(h.machine)) || rooms.has(h.room)) {
       throw new Error("host_storage_invalid");
     }
@@ -80,7 +84,7 @@ export function readHosts(storage: Pick<Storage, "getItem">): PairedHost[] {
 export function browserStore(storage: Storage): HostStore {
   const write = (hosts: PairedHost[]) => {
     // Serialize named fields only; even a caller passing a QR cannot persist its code.
-    const encoded = JSON.stringify(hosts.map(({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, machine }) => ({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, machine })));
+    const encoded = JSON.stringify(hosts.map(({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, automations, machine }) => ({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, automations, machine })));
     checked(JSON.parse(encoded), true);
     storage.setItem(HOSTS_KEY, encoded);
   };
@@ -114,7 +118,7 @@ export function browserStore(storage: Storage): HostStore {
 export function appStore(storage: Storage): HostStore {
   const rows = () => parse(storage, APP_HOSTS_KEY, false) as Row[];
   const write = (hosts: Row[]) => {
-    const encoded = JSON.stringify(hosts.map(({ room, name, protocol, lastSeen, deviceConnect, machine }) => ({ room, name, protocol, lastSeen, deviceConnect, machine })));
+    const encoded = JSON.stringify(hosts.map(({ room, name, protocol, lastSeen, deviceConnect, automations, machine }) => ({ room, name, protocol, lastSeen, deviceConnect, automations, machine })));
     checked(JSON.parse(encoded), false);
     storage.setItem(APP_HOSTS_KEY, encoded);
   };
@@ -130,7 +134,7 @@ export function appStore(storage: Storage): HostStore {
     const found: PairedHost[] = [];
     for (const row of listed) {
       const item = held.has(row.room) ? await keychain.read(row.room) : null;
-      if (item) found.push({ room: row.room, name: row.name, protocol: row.protocol, lastSeen: row.lastSeen, deviceConnect: row.deviceConnect, machine: row.machine, noiseKey: item.noiseKey, credential: item.credential });
+      if (item) found.push({ room: row.room, name: row.name, protocol: row.protocol, lastSeen: row.lastSeen, deviceConnect: row.deviceConnect, automations: row.automations, machine: row.machine, noiseKey: item.noiseKey, credential: item.credential });
     }
     if (found.length !== listed.length) write(found);
     for (const room of held) if (!found.some((host) => host.room === room)) await keychain.remove(room);
@@ -208,6 +212,25 @@ export function bundlePath(protocol: number, supported: readonly number[]): stri
   return Number.isSafeInteger(protocol) && protocol > 0 && supported.includes(protocol) ? `/p/${protocol}/` : null;
 }
 
+/**
+ * The address key a bundle hands the start page when the computer's join named another phone protocol (`connection.ts`): the join's
+ * own answer, so the start page opens that bundle, or its update screen, without asking the relay again or reading the stale saved one.
+ */
+export const JOINED_PROTOCOL_KEY = "protocol";
+
+/**
+ * The phone protocol the start page opens a saved computer at without asking the relay: the join's answer a bundle handed back in the
+ * address, else the protocol saved with the computer when it is this start page's own one. Only a bundle of this build hands a changed
+ * number back (an older one returns to `/?host=` alone, and no build before this one rewrote the saved number), and `/p/<own>/` is
+ * always this build, so a saved number of an older bundle still asks the relay: opened without asking, its bundle would send the start
+ * page back to the same stale number for ever. Null when only the relay can say.
+ */
+export function knownProtocol(host: Pick<PairedHost, "room" | "protocol">, query: URLSearchParams, supported: readonly number[]): number | null {
+  const joined = Number(query.get(JOINED_PROTOCOL_KEY));
+  if (query.get("host") === host.room && Number.isSafeInteger(joined) && joined > 0) return joined;
+  return host.protocol === PHONE_PROTOCOL && bundlePath(host.protocol, supported) ? host.protocol : null;
+}
+
 /** The start page as the list of saved computers: it never opens one by itself, so a way back to the list stays there. */
 export const HOST_LIST_LINK = "/?list=1";
 
@@ -233,6 +256,9 @@ export function hostToOpen(query: URLSearchParams, hosts: readonly PairedHost[])
   if (query.has("list") || query.has("add") || hosts.length !== 1) return null;
   return hosts[0]!.credential === null ? null : hosts[0]!;
 }
+
+/** What a start-page address asks of its computer besides naming it, which the start page hands on to the bundle. */
+export const ASKED_KEYS = ["open", "one", "automation", "mission"] as const;
 
 /** The start page that opens `host`: at `tag`'s agent when given, and on that computer's list alone with `one` (`gather.ts`). */
 export function hostLink(host: Pick<PairedHost, "room">, tag?: string, one = false): string {

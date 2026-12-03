@@ -6863,6 +6863,7 @@
                 "brief_not_submitted",
                 "spawn_incomplete",
                 "mission_brief_missing",
+                "mission_spawn_parent_required",
                 "mission_node_held",
                 "mission_gate_before_start",
                 "mission_device_node_refused",
@@ -8147,6 +8148,7 @@
             ],
             "refusals": [
                 "pane_required",
+                "desk_pane_not_own",
                 "nothing_to_send",
                 "text_empty",
                 "text_invalid",
@@ -9048,6 +9050,7 @@
                 "mission_operator_merge_invalid",
                 "mission_preset_invalid",
                 "mission_gate_node_started",
+                "mission_gate_after_invalid",
                 "mission_device_node_refused",
                 "mission_profile_unknown"
             ],
@@ -12281,6 +12284,150 @@
             "answers": [],
             "arguments": [
                 {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "name",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "session rename",
+            "needs_one_of": [
+                "name",
+                "--clear"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "name"
+                    ],
+                    "name": "--clear",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "name_too_long",
+                "name_invalid",
+                "names_full"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "thread list",
+            "options": [
+                {
+                    "name": "--limit",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "thread read",
+            "options": [
+                {
+                    "name": "--before",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "question",
+                    "value": {
+                        "type": "body"
+                    }
+                }
+            ],
+            "command": "thread ask",
+            "options": [
+                {
+                    "name": "--option",
+                    "repeats_at_most": 6,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--pane",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_ask_not_bot",
+                "desk_pane_not_own",
+                "desk_ask_unsaved"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
                     "name": "card",
                     "value": {
                         "type": "card"
@@ -12564,7 +12711,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:7bf985c9f88bc43c3e46c7980f7d6f274a34d738b6aadbd038b85dbcceb02aa1",
+    "digest": "sha256:5ee300548b987b58aa99a9b5f1a9242d1be666add03451ce80c5da253a379649",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -12672,6 +12819,11 @@
             "ok": "ok"
         },
         "task": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "thread": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"
@@ -12862,6 +13014,7 @@
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
         "span": "whole minutes or hours, such as 30m or 2h",
         "text": "non-empty, no control characters, does not start with --",
+        "thread": "a Hide Bot thread: its number above 0, bare or as #12",
         "unsigned": "a decimal integer from 0 to 18446744073709551615",
         "unsigned32": "a decimal integer from 0 to 4294967295",
         "word": "one word, taken as written even when it starts with -",

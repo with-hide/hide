@@ -41,7 +41,7 @@ const ROWS: LookRow[] = [
   { id: "v4", kind: "page", name: "랜딩 미리보기", unseen: false, at: Date.now() - 30_000, url: "http://localhost:5173/" },
 ];
 
-/** A phone connected to a fake hided, with one agent whose row shows the eye, its detail opened from that row, and its Views listed. */
+/** A phone connected to a fake hided, with one agent whose row shows the 볼 것 mark, its detail opened from that row, and its Views listed. */
 async function openLooks(rows: LookRow[] = ROWS) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -82,7 +82,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("opens on 볼 것 from the eye row, counts what is not seen, and splits the list into not seen and seen", async () => {
+it("opens on 볼 것 from the `look` row, counts what is not seen, and splits the list into not seen and seen", async () => {
   const { container, socket, unmount } = await openLooks();
   try {
     expect(socket.sent.find((message) => message.type === "open")).toMatchObject({ type: "open", device_id: "local", pane_id: "w1:p1" });
@@ -228,7 +228,9 @@ it("says a View is not open any more, and a failed read starts over under a new 
   try {
     await press('[data-phone-look="v1"]');
     await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state: "closed" });
-    expect(container.querySelector('[data-phone-look-state="closed"]')!.textContent).toContain("isn't open anymore");
+    expect(container.querySelector('[data-phone-look-state="closed"]')!.textContent).toBe("This result was closed on the computer");
+    // Closed is closed: reading it again cannot open it.
+    expect(container.querySelector("[data-phone-look-retry]")).toBeNull();
     // Nothing was shown, so nothing is seen.
     expect(socket.sent.some((message) => message.type === "look_seen")).toBe(false);
 
@@ -246,6 +248,57 @@ it("says a View is not open any more, and a failed read starts over under a new 
     expect(retried.view_id).toBe("v3");
     expect(retried.request_id).not.toBe(first);
     expect(container.querySelector('[data-phone-look-state="loading"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("over 볼 것 and a View, an agent that left the list is said to be no longer listed, quietly, its View still reads, and the terminal keeps its words", async () => {
+  const { container, serve, last, press, unmount } = await openLooks();
+  try {
+    // The agent ended: the list no longer holds it, while its Views stay open on the computer.
+    await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
+    const line = () => container.querySelector<HTMLElement>('[role="status"][data-phone-rows-state]');
+    expect(line()!.textContent).toBe("This agent is no longer in the list. Replies can't be sent.");
+    expect(line()!.dataset.phoneAgentUnlisted).toBe("true");
+    expect(line()!.className).toContain("text-muted-foreground");
+
+    await press('[data-phone-look="v1"]');
+    const request_id = last("look_open").request_id as string;
+    const text = "본문이에요.";
+    await serve({ type: "look_head", request_id, view_id: "v1", mode: "text", size: Buffer.byteLength(text), total: Buffer.byteLength(text), truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id, seq: 0, data: base64(text) });
+    await serve({ type: "look_end", request_id, view_id: "v1" });
+    expect(container.querySelector('[data-phone-look-state="text"]')!.textContent).toContain(text);
+    expect(line()!.textContent).toBe("This agent is no longer in the list. Replies can't be sent.");
+    expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(true);
+
+    // The terminal says what became of the terminal.
+    await press('[data-phone-back="looks"]');
+    // The tab's trigger takes the press on its mouse-down, as a finger's tap starts.
+    await act(async () => container.querySelector('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
+    expect(line()!.textContent).toBe("This pane is no longer open.");
+    expect(line()!.dataset.phoneAgentUnlisted).toBeUndefined();
+  } finally {
+    await unmount();
+  }
+});
+
+it("says a computer turned a read away with nothing to retry, and that updating it helps only an older one's gone agent", async () => {
+  const { container, serve, last, press, socket, unmount } = await openLooks();
+  try {
+    for (const [state, update] of [["gone", true], ["refused", false]] as const) {
+      await press('[data-phone-look="v1"]');
+      await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state });
+      const body = container.querySelector('[data-phone-look-state="refused"]')!;
+      expect(body.querySelector('[role="status"]')!.textContent).toBe("This computer won't open it on the phone");
+      expect(body.textContent!.includes("Update Hide on the computer to open it on the phone")).toBe(update);
+      expect(container.querySelector("[data-phone-look-retry]")).toBeNull();
+      await press('[data-phone-back="looks"]');
+    }
+    // Nothing of it was drawn, so it stays unseen.
+    expect(socket.sent.some((message) => message.type === "look_seen")).toBe(false);
   } finally {
     await unmount();
   }

@@ -6,8 +6,8 @@ import { TooltipProvider } from "./components/ui/tooltip";
 
 const MENU = {
   devices: [
-    { id: "local", label: "This Mac", remote: false, connected: true },
-    { id: "mini", label: "mini", remote: true, connected: true },
+    { id: "local", label: "This Mac", link: null, connected: true },
+    { id: "mini", label: "mini", link: "ssh" as const, connected: true },
   ],
   frontId: "local",
   tools: [],
@@ -62,13 +62,37 @@ describe("the sidebar's Overview and Missions rows", () => {
   });
 });
 
-describe("the sidebar's Add project row (B51)", () => {
-  const withAdd = (chord: string | null) =>
-    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: "⌘K", onSearch: () => undefined, addProject: { chord, onOpen: () => undefined } })));
+describe("the rows of a device reached over SSH or WSL alone", () => {
+  const why = ["Automations can't be used on a device connected over SSH", "Connect it as a server to use it on build-box"];
+  const row = (off: string[] | null) =>
+    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: null, onSearch: () => undefined, automations: { selected: false, count: 3, off, onOpen: () => undefined } })));
 
-  it("is one row with the word and its chord, drawn only where the host can pick a folder", () => {
-    expect(texts(withAdd("⇧⌘N"), "data-sidebar-new-workspace")).toEqual(["Add project⇧⌘N"]);
-    expect(header()).not.toContain("data-sidebar-new-workspace");
+  it("keeps its place, dimmed, named with its reason and with no count", () => {
+    expect(texts(row(why), "data-sidebar-automations")).toEqual(["Automations"]);
+    expect(tag(row(why), "data-sidebar-automations")).toContain('aria-disabled="true"');
+    expect(tag(row(why), "data-sidebar-automations")).toContain(`aria-label="Automations, ${why.join(", ").replaceAll("'", "&#x27;")}"`);
+    expect(tag(row(why), "data-sidebar-automations")).not.toMatch(/\sdisabled(?=[\s=>])/);
+    expect(texts(row(null), "data-sidebar-automations")).toEqual(["Automations3"]);
+    expect(tag(row(null), "data-sidebar-automations")).not.toContain("aria-disabled=");
+  });
+});
+
+describe("the sidebar's top line: New agent and Search, half each (operator decision 2026-12-02)", () => {
+  const line = (compact: boolean, start = true) =>
+    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: "⌘K", onSearch: () => undefined, compact, ...(start ? { start: { chord: "⌘N", onOpen: () => undefined } } : {}) })));
+
+  it("puts New agent with its chord before Search, and no Add project row", () => {
+    const html = line(false);
+    expect(texts(html, "data-sidebar-start-agent")).toEqual(["New agent⌘N"]);
+    expect(texts(html, "data-sidebar-search")).toEqual(["Search⌘K"]);
+    expect(html.indexOf("data-sidebar-start-agent")).toBeLessThan(html.indexOf("data-sidebar-search"));
+    expect(html).not.toContain("data-sidebar-new-workspace");
+  });
+
+  it("gives Search the whole line where no agent can be started", () => {
+    const html = line(true, false);
+    expect(html).not.toContain("data-sidebar-start-agent");
+    expect(texts(html, "data-sidebar-search")).toEqual(["Search⌘K"]);
   });
 });
 

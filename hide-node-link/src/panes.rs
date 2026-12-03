@@ -161,12 +161,6 @@ pub enum NodeEvent {
     /// [`HEARTBEAT`](crate::liveness::HEARTBEAT) as
     /// [`PING_LINE`](crate::liveness::PING_LINE) (`crate::liveness`).
     Ping,
-    /// Base64 bytes the node read from a stream's end (the
-    /// browser relay or a loopback server) on a stream the core opened with `link_open`.
-    LinkData { stream: u64, data: String },
-    /// A stream's end closed a stream the core opened, or the node did at
-    /// one of its caps; `reason` says which, never what the stream carried.
-    LinkClosed { stream: u64, reason: String },
     /// The node turned a caller away on its own, before the core was asked
     /// or at one of its caps, with the reason the caller read; the core
     /// records it with the node, since a device's stderr reaches no log.

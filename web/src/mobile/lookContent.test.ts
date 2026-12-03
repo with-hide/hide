@@ -89,8 +89,30 @@ describe("the states that are not content", () => {
     for (const state of ["other", "too_large", "closed", "device_unreachable", "not_found", "outside_roots", "grant_expired", "file_replaced", "no_window"] as const) expect(resultContent(state, undefined)).toEqual({ state });
     // A state a newer computer sends that this bundle does not know is a read that failed, as an older bundle shows the two above.
     expect(resultContent("a_later_reason" as LookResultState, undefined)).toEqual({ state: "failed" });
-    // A refusal, an agent that left and an unreadable checkout read as a read that failed, with 다시.
-    for (const state of ["failed", "gone", "refused", "unavailable"] as const) expect(resultContent(state, undefined)).toEqual({ state: "failed" });
+    // A refusal, and an older computer's answer for an agent that left its list, is refused: why, with nothing to retry; only the
+    // older computer's is one updating it can fix.
+    expect(resultContent("refused", undefined)).toEqual({ state: "refused", update: false });
+    expect(resultContent("gone", undefined)).toEqual({ state: "refused", update: true });
+    // A read that was cut off or that the computer could not answer now is the one failed read, with 다시.
+    for (const state of ["failed", "unavailable"] as const) expect(resultContent(state, undefined)).toEqual({ state: "failed" });
+  });
+});
+
+describe("a phone bundle and a Mac of another build", () => {
+  // The mapping the phone bundle before mission-123 shipped (web/src/mobile/lookContent.ts as released in 1.3.0): the states it
+  // names, and a failed read with 다시 for any other. Pinned here so a newer Mac's answers are held against what that bundle does.
+  const previousBundle = (state: string): string =>
+    ["page", "other", "too_large", "closed", "device_unreachable", "not_found", "outside_roots", "grant_expired", "file_replaced", "no_window"].includes(state) ? state : "failed";
+  // What this Mac's scope answers a read it cannot serve (hided/src/mobile/phone.rs `ScopeAnswer`, whose test pins the words).
+  const scopeAnswers = ["refused", "unavailable", "closed"] as const;
+
+  it("reads this Mac's answers in an older bundle as it read them before, so nothing new reaches it", () => {
+    expect(scopeAnswers.map(previousBundle)).toEqual(["failed", "failed", "closed"]);
+  });
+
+  it("reads this Mac's answers and an older Mac's gone agent in this bundle with a reason, and a retry only where one can help", () => {
+    expect(scopeAnswers.map((state) => resultContent(state, undefined))).toEqual([{ state: "refused", update: false }, { state: "failed" }, { state: "closed" }]);
+    expect(resultContent("gone", undefined)).toEqual({ state: "refused", update: true });
   });
 });
 

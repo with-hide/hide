@@ -59,13 +59,13 @@ async function mount(settings: ConductorSettings, rest: Record<string, unknown> 
   };
 }
 
-it("says Desk, missions and agents all read the list, titles it, and draws a row for each entry", async () => {
+it("says Hide Bot, missions and agents all read the list, titles it, and draws a row for each entry", async () => {
   const group = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", model: "opus", purpose: "General" }, { agent: "codex", purpose: "Review and verification only" }] });
   try {
     const root = group.container.querySelector("[data-conductor-candidates]")!;
     expect(root.getAttribute("data-conductor-candidates")).toBe("2");
     expect(root.querySelector("h3")?.textContent).toBe("Agents and models to hand work to");
-    expect(group.container.textContent).toContain("Desk, missions and agents refer to this list when they hand work to another agent.");
+    expect(group.container.textContent).toContain("Hide Bot, missions and agents refer to this list when they hand work to another agent.");
     expect(root.querySelectorAll("[data-conductor-candidate]")).toHaveLength(2);
   } finally { await group.unmount(); }
 });

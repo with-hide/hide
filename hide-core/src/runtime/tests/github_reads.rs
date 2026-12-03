@@ -934,7 +934,7 @@ fn shown(runtime: &Runtime) -> Option<u32> {
 #[test]
 fn a_restored_merged_pull_request_attaches_at_once_to_the_checkout_on_its_head() {
     let (repository, head) = repository_on("feature");
-    let root = std::fs::canonicalize(repository.path()).unwrap();
+    let root = hide_platform::fs::identity::canonical(repository.path()).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("github-snapshot.json");
     saved_merged(&file, &root, "feature", &head);
@@ -953,7 +953,7 @@ fn a_restored_merged_pull_request_attaches_at_once_to_the_checkout_on_its_head()
 #[test]
 fn a_restored_merged_pull_request_stays_off_a_checkout_on_another_commit() {
     let (repository, _head) = repository_on("feature");
-    let root = std::fs::canonicalize(repository.path()).unwrap();
+    let root = hide_platform::fs::identity::canonical(repository.path()).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("github-snapshot.json");
     saved_merged(&file, &root, "feature", &"f".repeat(40));
@@ -1423,7 +1423,9 @@ impl crate::node_access::NodeLink for Machine {
 #[test]
 fn a_repository_without_a_remote_asks_gh_nothing_until_a_remote_is_added() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap().join("app");
+    let root = hide_platform::fs::identity::canonical(dir.path())
+        .unwrap()
+        .join("app");
     std::fs::create_dir(&root).unwrap();
     let root = root.to_string_lossy().into_owned();
     super::device_worktrees::git(&root, &["init", "-q", "-b", "main"]);
@@ -1522,7 +1524,9 @@ fn a_repository_without_a_remote_asks_gh_nothing_until_a_remote_is_added() {
 #[test]
 fn a_checkouts_host_is_chosen_from_its_remote_address_with_no_sign_in_reaching_the_core() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap().join("app");
+    let root = hide_platform::fs::identity::canonical(dir.path())
+        .unwrap()
+        .join("app");
     std::fs::create_dir(&root).unwrap();
     let root = root.to_string_lossy().into_owned();
     super::device_worktrees::git(&root, &["init", "-q", "-b", "main"]);

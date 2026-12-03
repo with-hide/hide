@@ -17,7 +17,7 @@ export async function measure(page) {
     for (const row of root.querySelectorAll('[data-task-row], [data-task-child]')) {
       const edge = row.getBoundingClientRect();
       const name = row.dataset.taskRow ?? row.dataset.taskChild;
-      const parts = [...row.querySelectorAll('button, [data-mark], [data-hide-mark], span')].filter(part => shown(part, row) && (part.matches('button, [data-mark], [data-hide-mark]') || [...part.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())));
+      const parts = [...row.querySelectorAll('button, [data-mark], [data-hide-mark], [data-automation-mark], span')].filter(part => shown(part, row) && (part.matches('button, [data-mark], [data-hide-mark], [data-automation-mark]') || [...part.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())));
       for (const part of parts) {
         const box = part.getBoundingClientRect();
         if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) overflow.push(`${name}: ${part.textContent} passes its row`);

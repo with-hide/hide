@@ -317,3 +317,67 @@ impl TranscriptSource for NodeTranscripts {
         })
     }
 }
+
+/// Hide AI's read of one Hide Bot reply: the turn end's one line, which
+/// the thread's row shows as the reply's summary (D-30), and whether the
+/// reply ends on a question for the operator (D-11, D-29).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeskReplyRead {
+    pub(crate) line: String,
+    pub(crate) question: bool,
+}
+
+/// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
+/// D-30): the turn-end judgment of a root session, over the operator's
+/// message and the reply, keyed `desk/<thread>` so a newer ask of the
+/// thread replaces an older one; `done` gets the judgment's line and
+/// whether it ended on a question for every end, or none for a failure,
+/// Hide AI off included.
+pub(crate) fn desk_reply_job(
+    language: hide_ai::OutputLanguage,
+    thread: u64,
+    reply_item: u64,
+    operator: &str,
+    reply: &str,
+    done: impl FnOnce(Option<DeskReplyRead>) + Send + 'static,
+) -> analyzer::AnalysisJob {
+    use hide_session::label_transcript::{LabelEvent, LabelEventKind};
+    let event = |kind, text: &str| LabelEvent {
+        kind,
+        at_unix_ms: 0,
+        text: text.to_owned(),
+        offset: 0,
+        images: 0,
+        sender: None,
+    };
+    let events = [
+        event(LabelEventKind::Human, operator),
+        event(LabelEventKind::Assistant, reply),
+    ];
+    let context = format!(
+        "{}{}",
+        context_label::session_role(false),
+        analysis::analysis_context(
+            &events,
+            &|event| event.kind == LabelEventKind::Human,
+            &[],
+            0
+        )
+    );
+    analyzer::AnalysisJob {
+        phase: analysis::AnalysisPhase::TurnEnd,
+        request: context_label::request(
+            analysis::AnalysisPhase::TurnEnd,
+            language,
+            &format!("desk/{thread}"),
+            format!("desk-{thread}-{reply_item}"),
+            &context,
+        ),
+        done: Box::new(move |result| {
+            done(result.ok().map(|(_, analysis)| DeskReplyRead {
+                question: analysis.end == analysis::LabelEnd::Question,
+                line: analysis.line,
+            }))
+        }),
+    }
+}

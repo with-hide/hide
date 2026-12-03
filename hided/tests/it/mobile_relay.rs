@@ -16,7 +16,8 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest},
 };
 
-type Device = WebSocketStream<TcpStream>;
+/// hided's socket on the fixture relay.
+pub(crate) type Device = WebSocketStream<TcpStream>;
 type Shell = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const GUARD: Duration = Duration::from_secs(20);
 
@@ -106,7 +107,10 @@ async fn control(device: &mut Device, message: ServerMessage) {
         .await
         .unwrap();
 }
-async fn accept(listener: &TcpListener) -> Device {
+/// Admits hided's device socket on `listener` as a current relay does; a
+/// test outside this module that needs a pairing code on every system uses
+/// it too (`pairing::remote_view`).
+pub(crate) async fn accept(listener: &TcpListener) -> Device {
     accept_answering(
         listener,
         ServerMessage::Registered {
@@ -260,6 +264,10 @@ async fn relay_pairs_encrypts_reconnects_scopes_revokes_and_stops() {
     )
     .await;
     let paired = receive(&mut device, &mut first, "paired").await;
+    // Over the relay hided hears only the phone's own frames, and says how
+    // long it keeps a silent one, which a phone back from the background reads.
+    let hello = receive(&mut device, &mut first, "hello").await;
+    assert_eq!(hello["silent_limit_ms"], 45_000);
     receive(&mut device, &mut first, "agents").await;
     let listed = state(&mut shell, |s| {
         s["phones"].as_array().is_some_and(|p| p.len() == 1)

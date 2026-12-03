@@ -337,7 +337,7 @@ pub(crate) fn judge_book(book: &MissionBook, target: &WaitTarget) -> Option<Wait
                 return (status == MissionStatus::Cancelled)
                     .then_some(WaitOutcome::MissionCancelled);
             };
-            match mission.nodes.iter().find(|kept| kept.key == *node) {
+            match mission.nodes().find(|kept| kept.key == *node) {
                 None => Some(WaitOutcome::NodeDropped),
                 Some(kept) => match kept.status {
                     NodeStatus::Done => Some(WaitOutcome::NodeDone),
@@ -362,7 +362,7 @@ pub struct WaitProgress {
 /// The progress of mission `id`, when the book holds its nodes.
 pub(crate) fn progress(book: &MissionBook, id: &str) -> Option<WaitProgress> {
     let mission = book.get(id)?;
-    let count = |filter: &dyn Fn(&crate::missions::MissionNode) -> bool| {
+    let count = |filter: &dyn Fn(&crate::missions::NodeState) -> bool| {
         u32::try_from(mission.nodes.iter().filter(|node| filter(node)).count()).unwrap_or(u32::MAX)
     };
     Some(WaitProgress {
@@ -384,9 +384,9 @@ pub(crate) fn waits_on(
         let mut out: Vec<String> = book
             .get(id)
             .into_iter()
-            .flat_map(|mission| &mission.nodes)
+            .flat_map(|mission| mission.nodes())
             .filter(|node| !node.status.finished())
-            .filter_map(|node| node.wait_target.as_ref())
+            .filter_map(|node| node.plan.wait_target.as_ref())
             .filter_map(|target| target.mission().map(str::to_owned))
             .collect();
         out.extend(

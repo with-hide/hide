@@ -9,7 +9,10 @@ use agent_client_protocol_schema::v1::ToolKind;
 use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
-use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Thread};
+use super::build::{
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
+    Origin, Outcome, Part, Thread,
+};
 use super::{Lines, Session};
 
 pub(super) const LINES: Lines = Lines {
@@ -42,7 +45,9 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
         }
         Some("SYSTEM_MESSAGE") => {
             thread.end_turn();
-            thread.user(id, Origin::Injected, [Part::Text(content)]);
+            if !background_ends(content, thread) {
+                thread.user(id, Origin::Injected, [Part::Text(content)]);
+            }
         }
         Some("PLANNER_RESPONSE") => {
             thread.end_turn();
@@ -58,9 +63,88 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
                 thread.call_awaiting_result(tool_call(call_id, call));
             }
         }
-        Some("GENERIC") => thread.result_in_order(outcome(record, content)),
+        Some("GENERIC") => {
+            // The step is the result of the call agy moved there, which names
+            // the call and its kind once its turn pairs them: `run_command`,
+            // `invoke_subagent` and `schedule` all go there.
+            let mut outcome = outcome(record, content);
+            if let Some((task, description)) = background_start(content) {
+                let mut start = BackgroundStart::new(task);
+                start.description = Some(description.to_owned());
+                start.at_ms = thread.at_ms();
+                outcome.background = Some(start);
+            }
+            thread.result_in_order(outcome);
+        }
         _ => {}
     }
+}
+
+/// A call agy moved to the background: its result step names the task and
+/// what it runs (`Tool is running as a background task with task id: <id>`,
+/// `Task Description: <what>`).
+fn background_start(content: &str) -> Option<(&str, &str)> {
+    let field = |name: &str| {
+        content
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .map(str::trim)
+    };
+    Some((
+        field("Tool is running as a background task with task id: ")?,
+        field("Task Description: ")?,
+    ))
+}
+
+const TASK_OPEN: &str = "content=Task id \"";
+const LOG: &str = "\nLog: ";
+
+/// The message agy hands the agent when a background task ends,
+/// `content=Task id "<id>" finished with result:` or `… was canceled with
+/// result:`, then the task's text and its log's path: one end line each.
+/// Whether the message held any.
+fn background_ends(content: &str, thread: &mut Thread) -> bool {
+    let mut any = false;
+    for rest in content.split(TASK_OPEN).skip(1) {
+        any = true;
+        let Some((task, rest)) = rest.split_once('"') else {
+            thread.skip("agy_background_end_unknown");
+            continue;
+        };
+        let (stopped, text) = if let Some(text) = rest.strip_prefix(" finished with result:\n") {
+            (false, text)
+        } else if let Some(text) = rest.strip_prefix(" was canceled with result:\n") {
+            (true, text)
+        } else {
+            thread.skip("agy_background_end_unknown");
+            continue;
+        };
+        let text = text
+            .split_once(LOG)
+            .map_or(text, |(text, _)| text)
+            .split("</SYSTEM_MESSAGE>")
+            .next()
+            .unwrap_or_default();
+        // The text opens with how the command exited, before its output.
+        let exit_code = text
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("Command exited with code "))
+            .and_then(|code| code.trim_end_matches('.').parse::<i64>().ok());
+        let result = if stopped {
+            BackgroundResult::Stopped
+        } else if exit_code.is_some_and(|code| code != 0) {
+            BackgroundResult::Failed
+        } else {
+            BackgroundResult::Ended
+        };
+        // Only a command says how it exited; a canceled task does not say
+        // what it was, so the screen takes its kind from its start.
+        let mut end = BackgroundEnd::new(task, exit_code.map(|_| BackgroundKind::Command), result);
+        end.exit_code = exit_code;
+        thread.background_end(end);
+    }
+    any
 }
 
 /// agy wraps the operator's words in `<USER_REQUEST>` and appends its own
@@ -131,7 +215,7 @@ fn tool_call(id: String, call: &Value) -> Call {
 fn outcome(record: &Value, content: &str) -> Outcome<'static> {
     let body = content
         .lines()
-        .skip_while(|line| line.starts_with("Created At: ") || line.starts_with("Completed At: "))
+        .skip_while(|line| crate::antigravity::timing_line(line))
         .collect::<Vec<_>>()
         .join("\n");
     let exit = body
@@ -161,6 +245,7 @@ fn outcome(record: &Value, content: &str) -> Outcome<'static> {
         output: Some(output),
         images,
         diffs: Vec::new(),
+        background: None,
     }
 }
 

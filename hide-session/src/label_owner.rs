@@ -45,8 +45,8 @@ pub struct ConfirmedLabelSession {
     )]
     pub native_session_id: Option<String>,
     /// The session file the read was made of: Pi's resolved source, retained
-    /// as an expectation for later effect proofs, and the file this machine's
-    /// label reader watches for a stopped turn's record. It stays on the
+    /// as an expectation for later effect proofs, and the file its machine's
+    /// node watches for a stopped turn's record. It stays on the
     /// authenticated reader boundary, never in UI snapshots.
     #[serde(
         default,
@@ -58,10 +58,14 @@ pub struct ConfirmedLabelSession {
     pub bytes: u64,
 }
 
+/// A session file's path as the machine it is on spells it. The core that
+/// reads it may run on another system and only hands it back to that machine,
+/// so it is judged by its spelling, in either system's, and never by the
+/// reader's own rules.
 fn valid_source_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 4096
-        && Path::new(path).is_absolute()
+        && hide_platform::path::is_wire_absolute(&path.replace('\\', "/"))
         && !path.chars().any(char::is_control)
 }
 
@@ -342,12 +346,7 @@ mod tests {
                 Agent::Claude => {
                     serde_json::json!({"type":"user","sessionId":"native-a","message":{"role":"user","content":"content must not identify the owner"}})
                 }
-                Agent::Grok
-                | Agent::Pi
-                | Agent::Omp
-                | Agent::OpenCode
-                | Agent::Cursor
-                | Agent::Antigravity => {
+                Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
                     unreachable!("legacy metadata fixtures")
                 }
             };
@@ -382,6 +381,41 @@ mod tests {
             ("codex", "path", "bad\npath"),
         ] {
             assert!(label_reference_token(provider, kind, value).is_none());
+        }
+    }
+
+    /// The session file is named by the machine it is on and read by a core
+    /// on any other: 1.3.0 judged it by the reader's own system, so a Windows
+    /// core refused the whole answer of a Mac's session, title and all, and a
+    /// Mac core a Windows device's.
+    #[test]
+    fn a_session_file_path_of_any_system_is_read_on_every_system() {
+        let confirmed = |path: &str| {
+            serde_json::from_value::<ConfirmedLabelSession>(serde_json::json!({
+                "owner": "v1:a", "native_session_id": "native-a", "source_path": path,
+                "incarnation": "1:2", "bytes": 3,
+            }))
+        };
+        for path in [
+            "/Users/me/.claude/projects/-repo/native-a.jsonl",
+            r"C:\Users\me\.claude\projects\C--repo\native-a.jsonl",
+            "C:/Users/me/.claude/projects/C--repo/native-a.jsonl",
+            r"\\server\share\native-a.jsonl",
+        ] {
+            let read = confirmed(path).unwrap_or_else(|error| panic!("{path}: {error}"));
+            assert_eq!(read.source_path.as_deref(), Some(path));
+        }
+        for path in [
+            "",
+            "native-a.jsonl",
+            r"C:native-a.jsonl",
+            "/repo/native\na.jsonl",
+        ] {
+            let error = confirmed(path).expect_err(path).to_string();
+            assert!(
+                error.contains("label_session_path_invalid"),
+                "{path}: {error}"
+            );
         }
     }
 

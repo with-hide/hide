@@ -66,7 +66,7 @@ export function sidebarLine(agent: Pick<AgentRow, "state" | "status_code" | "mar
   if (own !== undefined) return own;
   if (agent.mark === "look" && agent.look) {
     if (!lookChip) return { text: agent.look.label, mode: "request", look: agent.look.count };
-    // The View rides its own chip, so the line is the agent's own (operator decision 2026-11-23); the eye outranks
+    // The View rides its own chip, so the line is the agent's own (operator decision 2026-11-23); the View's turn outranks
     // a request on it, an external tool's question, which is no line of the operator's (PRD hide-external-control B29).
     const line = rowLine(agent);
     return line && line.mode !== "quiet" && line.mode !== "request" ? line : null;
@@ -169,7 +169,7 @@ export type LineParts = { lead: string | null; text: string | null; tail: string
 /**
  * The sentence as a row draws it. A read row's news and a kept line lead with
  * their word (`일 남음 · …`, D-04), and so does a block (`막힘 · …`); a question,
- * an approval or a decision says only what is asked, since the row's `!` and
+ * an approval or a decision says only what is asked, since the row's turn mark and
  * the warning colour already say it is the operator's turn; a waiting in-progress
  * row leads with 대기 and says its sentence or, with none, the cause Hide
  * proved (B10, B29); the end of the checks a row waited on names the pull
@@ -314,7 +314,7 @@ export type BadgePart = { state: keyof MarkCounts; mark: RowMark; count: number 
 const BADGE_ORDER: (keyof MarkCounts)[] = ["turn", "going", "done", "unread"];
 
 /**
- * The badge's marks in the order whose move is next (B19): `!` N, ring N,
+ * The badge's marks in the order whose move is next (B19): turn N, working N,
  * green dot N, plain dot N, zero states left out. A quiet agent, at rest, is
  * counted in none.
  */
@@ -384,7 +384,7 @@ export function recordWords(t: TFunction<"translation">, agent: Pick<AgentRow, "
 
 /**
  * The sentence a row's hover and accessible name end with: a waiting ring's
- * whole line, so `대기 · …` tells it from a working ring without sight
+ * whole line, so `대기 · …` tells it from a working dot without sight
  * (B29), else the agent's own sentence.
  */
 export function rowSentence(t: TFunction<"translation">, agent: AgentRow): string | null {

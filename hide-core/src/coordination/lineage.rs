@@ -479,10 +479,16 @@ fn signature(patch: &Patch) -> String {
 /// What a registration's pane declares about the registration it is
 /// related to: a delegated child its parent, a fork the source it was forked
 /// from. A fork made before forks were the operator's roots has a parent and
-/// is a child like any other.
+/// is a child like any other. A Hide Bot thread's session declares none: a
+/// thread has no pane, so the session is a root of the row lineage
+/// (`ParentSeat`, PRD Hide Bot 2 D-33).
 pub(super) fn related<'a>(record: &AgentRecord, ledger: &'a Ledger) -> Option<&'a AgentRecord> {
     let id = record.parent.as_ref().or_else(|| fork_source(record))?;
-    ledger.agents.iter().find(|candidate| &candidate.id == id)
+    ledger
+        .agents
+        .iter()
+        .find(|candidate| &candidate.id == id)
+        .and_then(|related| super::ParentSeat::of(related).agent())
 }
 /// The source a parentless fork was forked from.
 fn fork_source(record: &AgentRecord) -> Option<&String> {
@@ -637,7 +643,8 @@ fn lineage_patches(ledger: &Ledger, device: &str, agents: &[ProjectedAgent]) -> 
             .parent
             .as_ref()
             .or_else(|| fork_source(record))
-            .and_then(|id| parents.get(id.as_str()).copied());
+            .and_then(|id| parents.get(id.as_str()).copied())
+            .and_then(|related| super::ParentSeat::of(related).agent());
         let tokens = desired(record, related, Some(current_session));
         if tokens.iter().any(|(key, value)| {
             if value.is_null() {

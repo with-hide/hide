@@ -518,6 +518,19 @@ fn record_transport_failure(failure: &CommandFailure, step: &str) {
     }));
 }
 
+/// What a reply the write refused tells the core of the terminal's input, for
+/// the strip above every conversation box (`docs/delivery.md`, Words left in
+/// the terminal's input): the words it held, an empty string where
+/// `그대로 보내기` found it empty, or nothing for any other refusal.
+fn unsent_held(unwritten: &hide_core::operator_input::Unwritten) -> Option<&str> {
+    use hide_core::operator_input::{LEFT_GONE, Unwritten};
+    match unwritten {
+        Unwritten::Holds(words) => Some(words),
+        Unwritten::Unready(LEFT_GONE) => Some(""),
+        _ => None,
+    }
+}
+
 impl Mobile {
     /// The core's own machine, whose agents the navigator lists.
     pub fn node(&self) -> &hide_core::node::NodeId {
@@ -2748,11 +2761,12 @@ impl Mobile {
 
     /// Tells the core the reply's write announced by [`Self::note_input`]
     /// typed nothing, so the next turn is not the operator's.
-    pub fn note_unsent(&self, pane_id: &str) {
+    pub fn note_unsent(&self, pane_id: &str, unwritten: &hide_core::operator_input::Unwritten) {
+        let held = unsent_held(unwritten);
         let event = json!({
             "schema_version": 2,
             "kind": "pane_input_unsent",
-            "payload": {"pane_id": pane_id},
+            "payload": {"pane_id": pane_id, "held": held},
         });
         if let Err(message) = self.config.core.dispatch(event.to_string().into_bytes()) {
             hide_core::diagnostic!(json!({
@@ -3420,6 +3434,24 @@ mod tests {
     /// stopped automation as `asks`, a once one whose run ended as `looks`, a
     /// mission as the missions frame's `asks`; a count elsewhere in the scope
     /// moves nothing (mission-104).
+    /// words-back: a reply refused for words left in the terminal's input
+    /// tells the core those words, one `그대로 보내기` found empty tells it
+    /// an empty string, and any other refusal tells it nothing of the input.
+    #[test]
+    fn a_refused_reply_tells_the_core_what_the_terminal_input_held() {
+        use hide_core::operator_input::{LEFT_GONE, Unwritten};
+        assert_eq!(
+            super::unsent_held(&Unwritten::Holds("로그인 버그 고쳐줘".to_owned())),
+            Some("로그인 버그 고쳐줘")
+        );
+        assert_eq!(super::unsent_held(&Unwritten::Unready(LEFT_GONE)), Some(""));
+        assert_eq!(
+            super::unsent_held(&Unwritten::Unready("pane_changed")),
+            None
+        );
+        assert_eq!(super::unsent_held(&Unwritten::Busy("agent_busy")), None);
+    }
+
     #[test]
     fn the_cores_needs_you_lines_reach_the_phones_frames_through_the_rest() {
         use hide_core::automations::{
@@ -3433,9 +3465,12 @@ mod tests {
         snapshot.navigator.agent_scope.automation_asks = vec!["stopped".into()];
         snapshot.navigator.agent_scope.automation_looks = vec!["once".into()];
         snapshot.navigator.agent_scope.mission_asks = vec!["m1".into()];
+        // Hide Bot's asks stay on the desktop (PRD hide-bot-threads D-29).
+        snapshot.navigator.agent_scope.desk_asks = vec![3];
         let first = hide_core::RestSections::capture(&snapshot, None, 1);
         let mut kept = Value::Null;
         assert!(projection::update_inputs(&mut kept, &first, 0).unwrap());
+        assert_eq!(kept["navigator"]["agent_scope"].get("desk_asks"), None);
         // The missions section as the core writes one waiting mission.
         kept["missions"] = json!({"items": [{
             "id": "m1", "title": "Ship", "device_id": "test-node", "status": "running",

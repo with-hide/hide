@@ -10,10 +10,11 @@
 // mark, and the done ones come after the rest. How a schedule and a next run
 // read is `automationWords.ts`, shared with the desktop.
 
-import { ClockIcon, Loader2Icon, RepeatIcon } from "lucide-react";
+import { ClockIcon, Loader2Icon } from "lucide-react";
 import { doneLast } from "../automationGroups";
 import { LookLine } from "../automationMarks";
-import { nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
+import { isOnce, nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
+import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
@@ -21,7 +22,7 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { pressAutomation, seeAutomationLook } from "./connection";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { noticeText, type PhoneAutomation } from "./protocol";
 import { TabBar } from "./TabBar";
@@ -41,12 +42,7 @@ export function AutomationsScreen() {
   return (
     <main className="flex min-h-full flex-col" data-phone-automations="true">
       <ScreenHead title={t("mobile.automations.title")} line={automations && automations.length > 0 ? t("mobile.automations.summary", { name: macName || t("mobile.mac"), count: automations.length }) : null} />
-      {dim ? (
-        <div role="status" className="flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : null}
+      <ConnectionLine dim={dim} waiting={automations === null && !unreadable} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {unreadable ? <p role="status" className="break-keep px-xl py-sm text-body text-warning wrap-anywhere" data-phone-automations-unreadable="true">{t("mobile.automations.unreadable")}</p> : null}
         {automations && automations.length === 0 ? (
@@ -86,7 +82,7 @@ function Row({ automation, connected }: { automation: PhoneAutomation; connected
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
         <span className={cn("flex min-w-0 flex-1", automation.paused && !asks && "opacity-(--opacity-dimmed)")}>
           <TwoLineRow
-            lead={automation.unseen > 0 ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-agent-working" data-phone-automation-unseen={automation.unseen} /> : null}
+            lead={automation.unseen > 0 ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-primary" data-phone-automation-unseen={automation.unseen} /> : null}
             head={<span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span>}
             line={<ScheduleLine automation={automation} />}
           />
@@ -163,12 +159,12 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
       {asking.map(({ automation, paused }) => (
         <li key={automation.id} className="relative" data-phone-automation-ask={automation.id}>
           <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => openAutomation(automation.id)} />
-          {/* One line of 내 차례 (Doop 01): the repeat mark, the name, then `자동화 <why> · 고치고` and [다시 켜기]. */}
+          {/* One line of 내 차례 (Doop 01): the turn mark, the automation mark and the name, then `자동화 <why> · 고치고` and [다시 켜기]. */}
           <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
             <span className="flex min-w-0 flex-1">
               <TwoLineRow
-                lead={<RepeatIcon aria-hidden="true" className="size-(--size-icon) text-warning" />}
-                head={<span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span>}
+                lead={<StatusMark mark="turn" />}
+                head={<><AutomationMark kind={isOnce(automation) ? "once" : "repeat"} className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
                 line={
                   <span className="min-w-0 break-keep wrap-anywhere">
                     {computer ? <DeviceTag label={computer} computer /> : null}
@@ -193,8 +189,8 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
             <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
               <span className="flex min-w-0 flex-1">
                 <TwoLineRow
-                  lead={<StatusMark mark="turn" automation="once" className="size-(--size-icon)" />}
-                  head={<span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span>}
+                  lead={<StatusMark mark="turn" />}
+                  head={<><AutomationMark kind="once" className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
                   line={
                     <span className="min-w-0 break-keep wrap-anywhere">
                       {computer ? <DeviceTag label={computer} computer /> : null}

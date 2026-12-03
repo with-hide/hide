@@ -487,7 +487,7 @@ mod tests {
             .prefix(&format!("hide-disk-{name}-"))
             .tempdir()
             .unwrap();
-        let root = std::fs::canonicalize(folder.path()).unwrap();
+        let root = hide_platform::fs::identity::canonical(folder.path()).unwrap();
         (folder, root)
     }
 

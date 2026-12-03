@@ -1,4 +1,4 @@
-//! `hide session list|show|read` (PRD agent-session-read): the core
+//! `hide session list|show|read|rename` (PRD agent-session-read): the core
 //! answers one JSON value (`hide_core::links::session_command`); this draws
 //! it as text for an agent to read, or prints it with `--json`. Both forms
 //! carry the same sessions, request numbers, source marks and omission
@@ -12,7 +12,7 @@ use hide_core::links::session_command::SessionCommand;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
-pub const USAGE: &str = "hide session list [--since <n>m|h|d] [--limit <n>] [--json]\nhide session show <id> [--json]\nhide session read <id> --request <n> | --from <n> [--events <n>] [--json]\nhide session fold-ask <id> --reason <text> [--json]";
+pub const USAGE: &str = "hide session list [--since <n>m|h|d] [--limit <n>] [--json]\nhide session show <id> [--json]\nhide session read <id> --request <n> | --from <n> [--events <n>] [--json]\nhide session rename <id> (<name> | --clear) [--json]\nhide session fold-ask <id> --reason <text> [--json]";
 
 /// The most a record's text takes; past it the oldest flows fold (D-12).
 pub const RECORD_TEXT_BYTES: usize = 64 * 1024;
@@ -26,11 +26,13 @@ pub struct Cli {
 pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, String> {
     let verb = args.next().map(String::as_str).ok_or(USAGE)?;
     let mut json = false;
+    let mut clear = false;
     let mut words = Vec::new();
     let mut options: Vec<(&str, &str)> = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
+            "--clear" if !clear && verb == "rename" => clear = true,
             name @ ("--since" | "--limit" | "--request" | "--from" | "--events") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
@@ -61,6 +63,15 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         },
         ("show", [id]) if allowed(&[]) => SessionCommand::Record {
             id: (*id).to_owned(),
+        },
+        // `--clear` goes back to the automatic name, as an empty name does.
+        ("rename", [id, name]) if allowed(&[]) && !clear => SessionCommand::Rename {
+            id: (*id).to_owned(),
+            name: (*name).to_owned(),
+        },
+        ("rename", [id]) if allowed(&[]) && clear => SessionCommand::Rename {
+            id: (*id).to_owned(),
+            name: String::new(),
         },
         ("read", [id]) if allowed(&["--request", "--from", "--events"]) => {
             let (request, from) = (number("--request")?, number("--from")?);
@@ -163,7 +174,18 @@ pub fn draw(value: &Value) -> String {
         Some("list") => draw_list(&one_line(value)),
         Some("record") => draw_record(&one_line(value)),
         Some("read") => draw_read(value),
+        Some("rename") => draw_rename(&one_line(value)),
         _ => format!("{value}\n"),
+    }
+}
+
+/// A rename's answer: the name the session shows now, or that it went back
+/// to its automatic name.
+fn draw_rename(value: &Value) -> String {
+    let id = value["id"].as_str().unwrap_or_default();
+    match value["name"].as_str() {
+        Some(name) => format!("{id}: renamed to {name}\n"),
+        None => format!("{id}: back to its automatic name\n"),
     }
 }
 

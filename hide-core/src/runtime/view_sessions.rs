@@ -9,6 +9,7 @@ use std::collections::{HashSet, VecDeque};
 
 use super::workspace_view::WorkspaceKey;
 use super::*;
+use crate::address::PaneAddress;
 use crate::model::{SessionDraftSnapshot, SessionDraftsSnapshot};
 use crate::view_feedback::SessionScope;
 use crate::view_layout::Display;
@@ -57,6 +58,49 @@ impl Runtime {
             terminal_id,
             session,
         })
+    }
+
+    /// The session `phone_looks` reads the Views of for `pane_id`, asked in
+    /// this order: the pane's own while the catalog lists it; else the one
+    /// the newest agent registration naming it recorded (its terminal and
+    /// session), for a pane that closed under a View still open, whose
+    /// terminal a move may have kept from another id; else the terminal the
+    /// own engine ran there (`engine::own::terminal_of_pane`), with no
+    /// session, for an agent that never registered, asleep or with its pane
+    /// closed by the engine. A pane nothing opened a View from lists none,
+    /// which is true because a phone names only panes and Views it was shown.
+    /// `None` for a pane the catalog lists with no terminal, and for an id
+    /// that names no pane of this core. The ledger not read yet is an error,
+    /// which a later ask can get past.
+    fn look_scope_of_pane(&self, pane_id: &str) -> Result<Option<SessionScope>, String> {
+        if self.pane_listed(pane_id) {
+            return Ok(self.session_scope_of_pane(pane_id));
+        }
+        let (device, pane) = match PaneAddress::parse(pane_id) {
+            Ok(PaneAddress::Node(pane)) => (self.node.as_str(), pane),
+            Ok(PaneAddress::Device { device, pane }) => (device, pane),
+            Ok(PaneAddress::Guest { .. }) | Err(_) => return Ok(None),
+        };
+        // Compared as the record spells it (`AgentRecord::pane_on`'s
+        // address), so a pass of an open detail builds no id per record.
+        let ledger = self.delivery_state()?;
+        let registered = ledger
+            .agents
+            .iter()
+            .rev()
+            .find(|record| record.machine == device && record.pane == pane)
+            .and_then(|record| {
+                Some(SessionScope {
+                    device_id: record.machine.clone(),
+                    terminal_id: record.terminal_id.clone()?,
+                    session: record.actor.session.clone(),
+                })
+            });
+        Ok(Some(registered.unwrap_or_else(|| SessionScope {
+            device_id: device.to_owned(),
+            terminal_id: crate::engine::own::terminal_of_pane(pane),
+            session: None,
+        })))
     }
 
     /// The sessions whose Views a close of `pane_ids` takes with it once it
@@ -427,21 +471,41 @@ impl Runtime {
     /// (PRD mobile-companion-ui D-07). Past `LOOK_VIEWS` only counted. This
     /// is the same set the pane's `N views` lists on the desktop (a session's
     /// Views by `Display::openers`), found for any pane, not only the front
-    /// Workspace's.
-    pub fn phone_looks(&self, pane_id: &str) -> crate::model::LookViews {
-        let Some(scope) = self.session_scope_of_pane(pane_id) else {
-            return crate::model::LookViews::default();
+    /// Workspace's, and for one that closed under a View still open
+    /// (`look_scope_of_pane`). `None` when the phone may read none of them:
+    /// no session is known for the pane, or a tool keeps its agent.
+    /// `pane_id` is spelled as the phone list spells it, which hided's
+    /// `agent_looks` holds to before it asks, so every check here compares
+    /// one id.
+    pub fn phone_looks(&self, pane_id: &str) -> Result<Option<crate::model::LookViews>, String> {
+        let Some(scope) = self.look_scope_of_pane(pane_id)? else {
+            return Ok(None);
         };
         // The phone has no tool's cell, where the Views an agent a tool
         // keeps opened are listed, so none of them reach it (PRD
-        // hide-external-control D-52).
+        // hide-external-control D-52). The phone reads a pane whose agent
+        // left the list too, so once the row is gone the tool's record of
+        // the work it started there decides, which outlives its agent
+        // (D-36), with the tool's connection as it stands now.
         let device = crate::address::pane_device(pane_id).unwrap_or(self.node.as_str());
-        if self
+        let tool_keeps = match self
             .machine_agents(device)
             .iter()
-            .any(|agent| agent.pane_id == pane_id && crate::agent_state::tool_keeps(agent))
+            .find(|agent| agent.pane_id == pane_id)
         {
-            return crate::model::LookViews::default();
+            Some(agent) => crate::agent_state::tool_keeps(agent),
+            // By pane and, when the scope knows one, session, as the
+            // row's own mark asks (`lay_tool_work`), so a later agent of
+            // a reused id is not taken for the tool's; with no session
+            // to tell them apart the pane's work stays the tool's.
+            None => self.hide_started.tool_work.iter().any(|work| {
+                work.pane_id == pane_id
+                    && (scope.session.is_none() || work.session == scope.session)
+                    && self.access_keeps_work(&work.connection)
+            }),
+        };
+        if tool_keeps {
+            return Ok(None);
         }
         let mut found: Vec<(WorkspaceKey, &Display)> = Vec::new();
         for (key, display) in self.every_view() {
@@ -497,7 +561,7 @@ impl Runtime {
                 at_unix_ms: at(display),
             })
             .collect();
-        crate::model::LookViews { views, omitted }
+        Ok(Some(crate::model::LookViews { views, omitted }))
     }
 }
 

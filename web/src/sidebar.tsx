@@ -13,7 +13,7 @@ import { RowButton, RowOverlayButton } from "./components/ui/row-button";
 import { FoldRow, PROJECT_COLUMN } from "./components/fold-row";
 import { EntryContextMenu, EntryDropdown } from "./components/entry-menu";
 import { SidebarHeader, type DeviceMenu } from "./components/sidebar-header";
-import { askingCount, deskOn, type DeskJob } from "./desk";
+import { deskOn } from "./desk";
 import { Hint } from "./components/ui/tooltip";
 import { CHECKOUT_KIND_ICON } from "./components/checkout-icon";
 import { PrMark } from "./components/pr-mark";
@@ -21,7 +21,8 @@ import { PR_LOOK, rowPulls } from "./prMark";
 import { CheckoutCardHint, pullRequestOpenExternal } from "./components/pr-card";
 import { isRemoteView, readViewer, subscribeViewer } from "./remoteView";
 import { DeviceRail } from "./components/device-rail";
-import { frontDeviceId, frontTitle, railShown, readsHere, sidebarBody } from "./devices";
+import { directWay, frontDeviceId, frontTitle, railShown, readsHere, sidebarBody, type FrontTitle } from "./devices";
+import { directWords } from "./directDevice";
 import { asksOperator, badgeWords, sumMarks } from "./agentRow";
 import { Badge } from "./components/ui/badge";
 import { cn } from "./lib/utils";
@@ -30,7 +31,8 @@ import { checkoutAgentRows, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
 import { SidebarMissionRow, useEveryDeviceMissionAsks } from "./components/sidebar-mission-row";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useEveryDeviceAutomationAsks, useEveryDeviceAutomationLooks } from "./components/sidebar-automation-row";
-import { automationOwnAsks, missionOwnAsks, ownAskKey } from "./ownAsks";
+import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks } from "./ownAsks";
+import { SidebarDeskAskRow, useEveryDeviceDeskAsks } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
@@ -114,14 +116,19 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const overviewSelected = useUiStore((s) => s.overviewOpen || s.screen?.kind === "main");
   const missionsSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "missions");
   const missionsChord = useShellStore((s) => commandLabel("open_missions", s.rest?.ui_state));
+  const startChord = useShellStore((s) => commandLabel("start_agent", s.rest?.ui_state));
   const automationsSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "automations");
-  // Desk's row stands only while Settings › Labs › Desk has it on (PRD desk-2-ui D-32, B44, B46).
+  // Hide Bot's row stands only while Settings › Labs › Hide Bot has it on (PRD hide-bot-threads B1, B10; desk-2-ui D-32).
   const deskShown = useShellStore((s) => deskOn(s.desk));
   const deskSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "desk");
-  const deskAsking = useShellStore((s) => askingCount(s.deskJobs?.jobs ?? NO_DESK_JOBS));
+  const deskUnread = useShellStore((s) => s.deskThreads?.unread ?? false);
   // The runs no one has looked at yet (B1); a tool's cell keeps the operator's numbers off its screen (B41).
   const operatorAutomationsCount = useShellStore((s) => s.automations?.unseen ?? 0);
   const automationsCount = tool ? 0 : operatorAutomationsCount;
+  // What a device reached over SSH or WSL alone has no part in is dimmed with its reason; a row whose screen is in front stays the way out of it.
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const frontId = useShellStore((s) => frontDeviceId(s.rest));
+  const direct = directWords(devices, frontId, t);
   const storedWidth = useShellStore((s) => s.rest?.ui_state?.sidebar_width ?? null);
   const columns = useSidebarColumns();
   // A drag draws the nav alone at the width under the pointer, over the
@@ -178,15 +185,16 @@ export function Sidebar({ actions }: { actions: Actions }) {
             overview={{ selected: overviewSelected, chord: overviewChord || null, onOpen: () => actions.openOverviewEntry() }}
             desk={deskShown ? {
               selected: deskSelected,
-              asking: deskAsking,
+              unread: deskUnread,
               // In front, the row says where leaving goes and the chord that also leaves.
               chord: deskSelected ? commandLabel("recent_area_tab") || null : null,
               leaveTo: deskSelected ? deskReturnWords(deskReturn(useShellStore.getState().rest)) : null,
+              off: deskSelected ? null : direct?.desk,
               onOpen: () => pressDeskRow(actions),
             } : undefined}
-            missions={{ selected: missionsSelected, chord: missionsChord || null, onOpen: () => actions.openMissions() }}
-            automations={{ selected: automationsSelected, count: automationsCount, onOpen: () => actions.openAutomations() }}
-            addProject={{ chord: commandLabel("new_workspace") || null, onOpen: () => actions.openAddProject() }}
+            missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
+            automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
+            start={tool ? undefined : { chord: startChord || null, onOpen: () => actions.openStartPanel() }}
             searchChord={commandLabel("search") || null}
             onSearch={() => actions.openSearch()}
           />
@@ -202,8 +210,10 @@ export function Sidebar({ actions }: { actions: Actions }) {
             </div>
             <HerdrImportLine actions={actions} />
             <PracticeInvite actions={actions} />
+            {/* Usage is this core's machine's accounts, so a device reached over a login alone draws none; with the rail shown that leaves nothing to draw. */}
+            {direct && rail ? null : (
             <div data-sidebar-footer="true" className="flex shrink-0 flex-wrap items-center gap-xs border-t border-border px-sm py-xs">
-              <Usage actions={actions} />
+              {direct ? null : <Usage actions={actions} />}
               {/* Usage holds the left edge; with the rail hidden the menus keep the right one, also on a wrapped line. */}
               {rail ? null : (
                 <div className="ml-auto flex items-center gap-xs">
@@ -211,6 +221,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
                 </div>
               )}
             </div>
+            )}
           </div>
         </div>
         <SidebarEdge
@@ -255,7 +266,7 @@ export function useSidebarColumns(): CSSProperties {
 }
 
 /** The device in front as the top row names it, and the menu its name opens while the rail is hidden. */
-export function useDeviceTitle(actions: Actions): { title: { name: string; note: string | null }; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
+export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
   const { t } = useInterfaceTranslation();
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const frontId = useShellStore((s) => s.rest?.navigator?.focused_device_id);
@@ -268,7 +279,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
   // Shown in another machine's window, this machine's own title is the name that window calls it by, which can arrive after the first paint.
   const viewer = useSyncExternalStore(subscribeViewer, readViewer, () => null);
   // A tool's cell in front is named by the tool, an external tool (PRD hide-external-control B40).
-  const title = useMemo(() => {
+  const title = useMemo((): FrontTitle => {
     if (remoteScreen !== null) return { name: shown ? computerName(devices, shown, t) : "", note: null };
     if (tool) return { name: tool.name, note: t("devices.rail.tool") };
     return frontTitle(devices, frontId, t);
@@ -282,7 +293,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
       devices: list.map((device) => ({
         id: device.id,
         label: machineName(devices, device.id, t),
-        remote: device.id !== own,
+        link: device.id === own ? null : (directWay(device) ?? "server"),
         connected: device.id === localId || remoteStatus?.find((row) => row.target_id === device.id)?.state === "connected",
       })),
       frontId: frontId ?? localId,
@@ -512,7 +523,9 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const missionAsks = useEveryDeviceMissionAsks(frontId);
   const automationAsks = useEveryDeviceAutomationAsks(frontId);
   const automationLooks = useEveryDeviceAutomationLooks(frontId);
-  const asks = useMemo(() => [...missionOwnAsks(missionAsks), ...automationOwnAsks(automationAsks, automationLooks)], [missionAsks, automationAsks, automationLooks]);
+  // A Hide Bot thread that asks is its own line too (PRD hide-bot-threads D-29, B54).
+  const deskAsked = useEveryDeviceDeskAsks(frontId);
+  const asks = useMemo(() => [...missionOwnAsks(missionAsks), ...automationOwnAsks(automationAsks, automationLooks), ...deskOwnAsks(deskAsked)], [missionAsks, automationAsks, automationLooks, deskAsked]);
   // It reads the devices and their connections alone, so it is read again only when those move.
   const elsewhere = useMemo(() => elsewhereNeedsYou(useShellStore.getState().rest, localAgents, frontId), [devices, remoteStatuses, localAgents, frontId]);
   // A tool's cell raises nothing: its Needs You and Done would be the operator's (PRD hide-external-control B41).
@@ -588,7 +601,8 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
         {raised.map((row, stack) => (
           <ProjectRowView key={rowKey(row)} row={row} stack={stack} context={context} />
         ))}
-        {raised.length > 0 && listRows.length > 0 ? <li role="separator" className="my-xs -mx-sm border-t border-border" /> : null}
+        {/* A device's projects stand under their own head, whose + is the sidebar's one Add project; a tool's cell adds none. */}
+        {tool ? (raised.length > 0 && listRows.length > 0 ? <li role="separator" className="my-xs -mx-sm border-t border-border" /> : null) : <ProjectsHead actions={actions} />}
         {listRows.map((row, index) => (
           <ProjectRowView key={rowKey(row)} row={row} first={index === 0 || listRows[index - 1]?.kind === "divider"} context={context} />
         ))}
@@ -607,6 +621,26 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
 }
 
 const NO_IDS: string[] = [];
+
+/**
+ * The head of a device's projects, under its 내 차례 and 완료: their name and
+ * the `+` that adds a project, in the shape of the bot column's head (operator
+ * decision 2026-12-02); its hint names Add project with the chord as bound.
+ */
+function ProjectsHead({ actions }: { actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const chord = useShellStore((s) => commandLabel("new_workspace", s.rest?.ui_state));
+  return (
+    <li className="flex h-(--size-sidebar-section-header) items-center gap-xs pl-sm text-micro font-medium text-subtle-foreground" data-section="projects">
+      <span className="min-w-0 flex-1 truncate">{t("taskLens.lens.projects")}</span>
+      <Hint label={t("commands.new_workspace")} shortcut={chord || null}>
+        <Button variant="row-action" size="icon-xs" aria-label={t("commands.new_workspace")} data-sidebar-new-workspace="true" onClick={() => actions.openAddProject()}>
+          <PlusIcon aria-hidden="true" />
+        </Button>
+      </Hint>
+    </li>
+  );
+}
 
 /** What every row of the Projects list reads besides its own project. */
 /** What an opened tree reads from its list: a checkout's tree and Home's alike. */
@@ -680,6 +714,9 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
   const peerGroup = !tool && (row.group === "needs_you" || row.group === "done") ? row.group : null;
   const peers = usePeerRows(peerGroup ?? "needs_you");
   const count = row.asks.length + row.agents.length + row.more.length + (peerGroup ? peers.length : 0);
+  // The own asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
+  const frontId = useShellStore((s) => frontDeviceId(s.rest));
+  const lines = useMemo(() => standOwnAsks(row.agents, row.asks, frontId, (listed) => listed.deviceId ?? frontId, (listed) => listed.agent.state.request_since), [row.agents, row.asks, frontId]);
   // Pressed while stuck at the top it goes back to its rows; otherwise it folds or unfolds them.
   const press = (event: MouseEvent<HTMLElement>) => {
     const head = event.currentTarget.parentElement!;
@@ -714,14 +751,15 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
       </div>
       {folded ? null : (
         <ul aria-labelledby={`raised-group-${row.group}`}>
-          {row.asks.map((own) => (own.kind === "mission"
-            ? <SidebarMissionRow key={ownAskKey(own)} ask={own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-            : own.kind === "automation"
-              ? <SidebarAutomationRow key={ownAskKey(own)} ask={own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-              : <SidebarAutomationLookRow key={ownAskKey(own)} look={own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-          ))}
-          {row.agents.map((listed) => (
-            <RaisedAgentRow key={`${listed.device ?? ""}:${listed.agent.id}`} listed={listed} context={context} />
+          {lines.map((line) => ("row" in line
+            ? <RaisedAgentRow key={`${line.row.device ?? ""}:${line.row.agent.id}`} listed={line.row} context={context} />
+            : line.own.kind === "mission"
+              ? <SidebarMissionRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+              : line.own.kind === "automation"
+                ? <SidebarAutomationRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+                : line.own.kind === "desk"
+                  ? <SidebarDeskAskRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+                  : <SidebarAutomationLookRow key={ownAskKey(line.own)} look={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
           ))}
           {row.more.length > 0 ? (
             <li>
@@ -1793,7 +1831,6 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
 }
 
 const NO_PANES: ReadonlySet<string> = new Set();
-const NO_DESK_JOBS: DeskJob[] = [];
 
 /** What a row's menu reads from the host when it opens: the OS file manager, and the new-tab chord the registry binds here. */
 function menuHost(): MenuHost {
@@ -1880,6 +1917,9 @@ function useAgentRowMenu(actions: Actions): AgentRowMenu {
         switch (item) {
           case "show_agent":
             return actions.openAgent(agent.pane_id);
+          // The row opens its own field (`SidebarAgentRow`).
+          case "rename_session":
+            return;
           case "copy_reference":
             return actions.copyText(agentReference(agent), "agent reference");
           case "copy_session_id":
@@ -1888,6 +1928,7 @@ function useAgentRowMenu(actions: Actions): AgentRowMenu {
             return actions.closeTabOfPane(agent.pane_id);
         }
       },
+      rename: actions.renameSession,
     }),
     [actions, t],
   );

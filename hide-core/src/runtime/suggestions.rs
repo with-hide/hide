@@ -577,16 +577,10 @@ impl Runtime {
         self.compose_suggestions()
     }
 
-    /// Whether the Hide AI agent can investigate (B19, D-39).
+    /// Whether the Hide AI agent can investigate (B19).
     fn suggestions_ai(&self) -> SuggestionsAi {
         match self.ai_settings.as_ref() {
-            Some(settings) if settings.enabled && settings.chosen => {
-                if settings.runs_on.provider == hide_ai::ProviderId::OPENCODE {
-                    SuggestionsAi::CannotInvestigate
-                } else {
-                    SuggestionsAi::Ready
-                }
-            }
+            Some(settings) if settings.enabled && settings.chosen => SuggestionsAi::Ready,
             _ => SuggestionsAi::NotReady,
         }
     }
@@ -1118,7 +1112,7 @@ struct InvestigationParts {
 }
 
 impl Runtime {
-    /// `None` while Hide AI cannot investigate (B19, D-39). A catalog
+    /// `None` while Hide AI cannot investigate (B19). A catalog
     /// Project on a device whose link is down is not a candidate.
     fn investigation_parts(&self) -> Option<InvestigationParts> {
         if self.suggestions_ai() != SuggestionsAi::Ready {

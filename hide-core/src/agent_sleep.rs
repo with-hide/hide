@@ -467,9 +467,11 @@ impl SleepRecord {
             .flatten();
         SessionAgentPayload {
             record: None,
+            hide_name: None,
             hook: Default::default(),
             hook_refused: None,
             hook_asked: None,
+            keyed_at_rest: false,
             telemetry_stale: false,
             terminal_failed: false,
             launch_pending: false,
@@ -1050,6 +1052,7 @@ mod tests {
             awaited_replies: Vec::new(),
             hide_ai: None,
             tool: None,
+            bot_thread: None,
             unlisted: false,
             request: None,
             unseen_views: Vec::new(),
@@ -1762,7 +1765,7 @@ mod tests {
                 reason: None
             })
         );
-        for kind in ["pi", "omp", "grok", "opencode"] {
+        for kind in ["pi", "omp", "grok"] {
             let mut closes = remote.clone();
             closes.agent_kind = kind.into();
             assert_eq!(

@@ -567,7 +567,7 @@ mod macos_trash {
                 if std::thread::panicking() {
                     // The test is already failing; report recovery without a
                     // second panic aborting the remaining fixture destructors.
-                    eprintln!("{recovery}");
+                    println!("{recovery}");
                 } else {
                     panic!("{recovery}");
                 }

@@ -216,7 +216,7 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
 /**
  * The Views linked to the decision, until it is answered or cleared (PRD
  * mission-human-gate B20): each a row with its kind's mark, its name, the
- * eye while the operator has not looked at it, a check once they have,
+ * turn mark while the operator has not looked at it, a check once they have,
  * `닫힘` once it closed, and who linked it. Pressing an open one brings it
  * forward; pressing a closed one opens it again from what its link kept.
  */

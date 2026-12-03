@@ -78,8 +78,10 @@ impl Runtime {
         acting: Option<&str>,
     ) -> Result<(serde_json::Value, bool), String> {
         let actor = self.registered_agent_for(device, caller, expected, id, acting, true)?;
-        let confirmed = crate::workspace_control::Caller::parse(caller)
-            == crate::workspace_control::Caller::Desk;
+        let confirmed = matches!(
+            crate::workspace_control::Caller::parse(caller),
+            crate::workspace_control::Caller::Desk { .. }
+        );
         self.archive_registered(id, &actor, confirmed)
             .map(|answer| (answer, true))
     }
@@ -1344,6 +1346,8 @@ impl Runtime {
         &mut self,
         sessions: Vec<crate::links::ledger::SessionIdentity>,
     ) -> bool {
+        // A pruned session's name went with its rows too.
+        self.drop_pruned_names(&sessions);
         // A pruned session's plan went with its rows (PRD hide-plan B23).
         let plans = self.drop_plans_of(
             &sessions
@@ -2166,12 +2170,11 @@ mod tests {
         .unwrap()
     }
 
-    fn worker(agent: &str) -> crate::missions::MissionNode {
-        serde_json::from_value(serde_json::json!({
+    fn worker(agent: &str) -> serde_json::Value {
+        serde_json::json!({
             "key": agent, "title": agent, "kind": "change", "status": "working",
             "agent_id": agent,
-        }))
-        .unwrap()
+        })
     }
 
     fn registration_of(agent: &str, session: &str) -> crate::coordination::AgentRecord {
@@ -2425,7 +2428,7 @@ mod tests {
         let mut open = crate::missions::tests::mission();
         open.status = MissionStatus::Running;
         open.conductor.session = Some(identity("conductor"));
-        open.nodes = vec![worker("agent-held"), worker("agent-ended")];
+        open.set_node_records(vec![worker("agent-held"), worker("agent-ended")]);
         open.nodes[0].criteria = serde_json::from_value(serde_json::json!([{
             "key": "review", "title": "Review", "kind": "review",
             "checkers": [{"agent_id": "agent-checker", "worker": {"agent": "claude"}}]
@@ -2435,7 +2438,7 @@ mod tests {
         closed.id = "mission-2".into();
         closed.status = MissionStatus::Done;
         closed.conductor.session = Some(identity("closed-conductor"));
-        closed.nodes = vec![worker("agent-of-done")];
+        closed.set_node_records(vec![worker("agent-of-done")]);
         let missions = MissionBook {
             missions: vec![open, closed],
             next: 3,

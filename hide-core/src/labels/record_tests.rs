@@ -726,3 +726,226 @@ fn unindexed_history_retries_and_survives_old_pane_removal_and_reopen() {
     assert_eq!(shown.metadata.summary, saved.summary);
     assert_eq!(harness.backend.calls(), 1);
 }
+
+/// Reads of a session file in pages: each read takes the next page's
+/// manual title and whether more pages follow, the way a read that starts
+/// over from the first records meets the agent's renames in order; `None` is
+/// a page that cannot be read now.
+struct Pages {
+    inner: NodeTranscripts,
+    pages: Mutex<VecDeque<Option<(&'static str, bool)>>>,
+}
+
+impl Pages {
+    fn new(harness: &Harness, pages: &[Option<(&'static str, bool)>]) -> Arc<Self> {
+        let node: Arc<dyn crate::node_access::NodeLink> =
+            Arc::new(hide_node::Local::new(Some(harness.home.path().into())));
+        Arc::new(Self {
+            inner: NodeTranscripts::new(Box::new(move || Ok(node.clone()))),
+            pages: Mutex::new(pages.iter().copied().collect()),
+        })
+    }
+}
+
+impl TranscriptSource for Pages {
+    fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {
+        let mut transcript = self.inner.read(request)?;
+        match self.pages.lock().unwrap().pop_front() {
+            Some(Some((title, more))) => {
+                transcript.custom_title = Some(title.into());
+                transcript.has_more = more;
+            }
+            Some(None) => return Err(ReadFailure::Unavailable("fixture".into())),
+            None => {}
+        }
+        Ok(transcript)
+    }
+    fn resolve(
+        &self,
+        _: &str,
+        _: hide_session::Agent,
+    ) -> Result<Option<(String, String)>, ReadFailure> {
+        Ok(None)
+    }
+}
+
+/// A core that starts again reads a session from its first records, where
+/// the agent's older rename comes before its latest one. That first page is
+/// no rename of the agent's: the name the operator gave the session in Hide
+/// over the latest one stays, in the ledger and on the row.
+#[test]
+fn a_read_from_the_start_past_an_older_agent_rename_keeps_the_hide_name() {
+    use crate::links::{
+        ledger::{LedgerAnswer, LedgerCall, LedgerUpdate},
+        store::LinkStore,
+    };
+    use crate::session_names::HideName;
+    let harness = Harness::new();
+    let path = harness.session(
+        "a",
+        "native-a",
+        &[("user", "결제 버그 봐줘"), ("assistant", "볼게요")],
+    );
+    let db = harness.state.path().join("links.sqlite3");
+    let named = HideName {
+        name: "결제 버그 고치기".into(),
+        over: crate::session_names::Settled::Read(Some("A".into())),
+    };
+    {
+        // What the core before the restart saved: the agent's settled title
+        // and the operator's name over it.
+        let (mut store, _) = LinkStore::open(&db).unwrap();
+        for update in [
+            LedgerUpdate::Title {
+                session: claude_session("native-a"),
+                native_title: None,
+                manual_title: Some("A".into()),
+                state: "idle".into(),
+                settled: true,
+            },
+            LedgerUpdate::Name {
+                session: claude_session("native-a"),
+                name: Some(named.clone()),
+            },
+        ] {
+            store.apply_ledger_update(&update).unwrap();
+        }
+    }
+    let (client, _links) = harness.links();
+    let source = Pages::new(&harness, &[Some(("A0", true)), Some(("A", false))]);
+    // A label store with no facts: the core read nothing of it yet.
+    let (mut worker, wake) = harness.spawn_with_ledger(
+        harness.store(),
+        LOCAL_TARGET,
+        "local.sock",
+        source.clone(),
+        Arc::new(Mutex::new(Some(client.clone()))),
+    );
+    let observed = agent(&path, "idle", 1);
+    observe(&mut worker, &observed);
+    settle(&mut worker, &wake);
+    assert!(
+        source.pages.lock().unwrap().is_empty(),
+        "both pages were read"
+    );
+    let LedgerAnswer::SessionNames(names) = client.call(LedgerCall::SessionNames).unwrap() else {
+        panic!("the ledger answered another call")
+    };
+    assert_eq!(names, [(claude_session("native-a"), named.clone())]);
+    let mut row = projection(&worker, &observed);
+    assert_eq!(
+        row.facts
+            .as_ref()
+            .and_then(|facts| facts.native_custom_title_settled.title()),
+        Some(Some("A"))
+    );
+    row.hide_name = Some(named);
+    assert_eq!(
+        crate::sidebar::project_agent(row).unwrap().identity_label,
+        "결제 버그 고치기"
+    );
+}
+
+/// The first page of a read that has not reached the end leaves the manual
+/// title the ledger holds, in the ledger and on the row.
+#[test]
+fn a_first_page_read_leaves_the_saved_manual_title() {
+    use crate::links::{
+        ledger::{LedgerAnswer, LedgerCall, LedgerUpdate},
+        store::LinkStore,
+    };
+    let harness = Harness::new();
+    let path = harness.session(
+        "a",
+        "native-a",
+        &[("user", "결제 버그 봐줘"), ("assistant", "볼게요")],
+    );
+    let db = harness.state.path().join("links.sqlite3");
+    LinkStore::open(&db)
+        .unwrap()
+        .0
+        .apply_ledger_update(&LedgerUpdate::Title {
+            session: claude_session("native-a"),
+            native_title: None,
+            manual_title: Some("A".into()),
+            state: "idle".into(),
+            settled: true,
+        })
+        .unwrap();
+    let (client, _links) = harness.links();
+    let source = Pages::new(&harness, &[Some(("A0", true)), None]);
+    let (mut worker, wake) = harness.spawn_with_ledger(
+        harness.store(),
+        LOCAL_TARGET,
+        "local.sock",
+        source.clone(),
+        Arc::new(Mutex::new(Some(client.clone()))),
+    );
+    let observed = agent(&path, "idle", 1);
+    observe(&mut worker, &observed);
+    settle(&mut worker, &wake);
+    assert!(
+        source.pages.lock().unwrap().is_empty(),
+        "both pages were asked"
+    );
+    assert_eq!(
+        projection(&worker, &observed)
+            .record
+            .unwrap()
+            .metadata
+            .manual_title
+            .as_deref(),
+        Some("A")
+    );
+    let LedgerAnswer::Metadata(Some(saved)) = client
+        .call(LedgerCall::Metadata(claude_session("native-a")))
+        .unwrap()
+    else {
+        panic!("the session's titles are missing")
+    };
+    assert_eq!(saved.manual_title.as_deref(), Some("A"));
+}
+
+/// A core that starts again has read no session to its end yet, so the row's
+/// title from its last run is no answer to what the agent's title is now.
+#[test]
+fn a_restarted_core_has_read_no_manual_title_until_a_read_ends() {
+    let harness = Harness::new();
+    let path = harness.session(
+        "a",
+        "native-a",
+        &[("user", "결제 버그 봐줘"), ("assistant", "볼게요")],
+    );
+    let observed = agent(&path, "idle", 1);
+    let title = |worker: &LabelWorker| {
+        projection(worker, &observed)
+            .facts
+            .expect("the row keeps its facts")
+            .native_custom_title_settled
+    };
+    {
+        let store = harness.store();
+        let (mut worker, wake) = harness.spawn_with_ledger(
+            store.clone(),
+            LOCAL_TARGET,
+            "local.sock",
+            Pages::new(&harness, &[Some(("A", false))]),
+            Arc::new(Mutex::new(None)),
+        );
+        observe(&mut worker, &observed);
+        settle(&mut worker, &wake);
+        assert_eq!(title(&worker).title(), Some(Some("A")));
+        store.flush();
+    }
+    let (mut worker, wake) = harness.spawn_with_ledger(
+        harness.store(),
+        LOCAL_TARGET,
+        "local.sock",
+        Pages::new(&harness, &[]),
+        Arc::new(Mutex::new(None)),
+    );
+    observe(&mut worker, &observed);
+    assert_eq!(title(&worker).title(), None);
+    settle(&mut worker, &wake);
+    assert_eq!(title(&worker).title(), Some(Some("A")));
+}

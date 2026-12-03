@@ -7,15 +7,12 @@ import { startFixture, type AgentFixture } from "./engine-fixture";
 import { agentIn, sendKeys, tabOfPane, withControl } from "./daemon-actions";
 import type { Rest } from "./hided-control.mjs";
 import { startHided, type Daemon } from "./hided-fixture";
-import crypto from "node:crypto";
 import {
-  GROK_ID, GROK_PLAN, GROK_TITLE, OMP_ID, OMP_TITLE, OMP_UPDATED_TITLE, OPENCODE_CHILD_TITLE, OPENCODE_ID, OPENCODE_TITLE, PI_ID,
-  PI_TITLE, type NativeFileReader, appendOmpQuestion, nativeSessionId, prepareEngineWriter, prepareOpenCodeWriter, reportOpenCodeState, setGrokPlanApproval, updateOmpTitle,
-  writeOpenCodeQuestion,
+  GROK_ID, GROK_PLAN, GROK_TITLE, OMP_ID, OMP_TITLE, OMP_UPDATED_TITLE, PI_ID,
+  PI_TITLE, type NativeFileReader, appendOmpQuestion, nativeSessionId, prepareEngineWriter, setGrokPlanApproval, updateOmpTitle,
 } from "./session-reader-fixture";
 import { enterWorkspace, openSleepingProject, screenshot } from "./wire";
 import { afterCleanup } from "./worker-owned";
-import { dumpOnFailure } from "./failure-dump";
 import type { AgentRow } from "../src/snapshot";
 
 type QuestionRow = AgentRow & { user_turn?: { kind: string; content: { text: string; choices: string[]; truncated: boolean } | null } };
@@ -166,82 +163,3 @@ test(`${kind} native title and durable sleep wake the exact conversation in a fr
   fixture.stop();
 });
 }
-
-test("OpenCode's root session titles its row, waits on its question and wakes by id in a fresh pane", async ({ page }) => {
-  let agents: QuestionRow[] = [];
-  page.on("websocket", (socket) => socket.on("framereceived", (frame) => {
-    if (typeof frame.payload !== "string") return;
-    const incoming = JSON.parse(frame.payload) as { type: string; payload?: { rest?: { navigator?: { agents?: QuestionRow[] } } } };
-    if (["snapshot", "delta"].includes(incoming.type) && incoming.payload?.rest?.navigator?.agents) agents = incoming.payload.rest.navigator.agents;
-  }));
-  const fixture = await startFixture({ agents: false });
-  let daemon: Daemon | null = null;
-  try {
-    daemon = await startHided(fixture, "opencode-reader", path.join(fixture.root, "home"));
-    const sourcePane = fixture.panes[0];
-    const database = prepareOpenCodeWriter(fixture);
-    const launches = () => fs.readFileSync(path.join(fixture.root, "opencode-launches.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
-    await withControl(daemon, async (control) => sendKeys(control, sourcePane, "opencode\r"));
-    await expect.poll(() => fs.existsSync(database)).toBe(true);
-    // The double reports its own session through Hide's plugin.
-    await withControl(daemon, (control) => control.until((rest) => (agentIn(rest, sourcePane)?.session_id === OPENCODE_ID ? true : undefined), `${sourcePane} on OpenCode's session`, 30_000));
-    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
-    await enterWorkspace(page);
-    await showNativeRow(page, sourcePane);
-    const row = page.locator(`nav[data-sidebar] [data-pane="${sourcePane}"]`);
-    // OpenCode records no manual source: goal first, native title with summaries off.
-    await expect(row).toContainText("Generated OpenCode goal", { timeout: 30_000 });
-    await disableAgentSummaries(page);
-    await expect(row).toContainText(OPENCODE_TITLE, { timeout: 30_000 });
-    await expect(page.locator("nav[data-sidebar]")).not.toContainText(OPENCODE_CHILD_TITLE);
-    await screenshot(page, "opencode-native-title");
-
-    // A question keeps OpenCode's answer unfinished; its answer completes it.
-    const question = () => agents.find((agent) => agent.pane_id === sourcePane)?.user_turn;
-    const nativeReadState = () => ({
-      row: agents.find((agent) => agent.pane_id === sourcePane),
-      files: [database, `${database}-wal`, `${database}-shm`].map(file => ({ file, size: fs.existsSync(file) ? fs.statSync(file).size : null })),
-      diagnostic: fs.readFileSync(path.join(daemon!.stateDir, "Logs", "core.jsonl"), "utf8").trim().split("\n").slice(-40),
-    });
-    await reportOpenCodeState(fixture, daemon, sourcePane, "working");
-    writeOpenCodeQuestion(database, "running");
-    await reportOpenCodeState(fixture, daemon, sourcePane, "idle");
-    await dumpOnFailure("OpenCode question native read", nativeReadState, () =>
-      expect.poll(question, { message: "the native question reached the row", timeout: 30_000 })
-        .toEqual({ kind: "question", content: { text: "어느 브랜치에 올릴까요?", choices: ["main", "release"], notes: ["기본", "배포"], pick_one: true, truncated: false } }));
-    await expect(page.locator(`[data-pane="${sourcePane}"] [data-agent-status="question"]`).first()).toBeVisible();
-    await screenshot(page, "opencode-native-question");
-    await reportOpenCodeState(fixture, daemon, sourcePane, "working");
-    writeOpenCodeQuestion(database, "completed");
-    await reportOpenCodeState(fixture, daemon, sourcePane, "idle");
-    await expect.poll(question, { message: "the answer cleared the question", timeout: 30_000 }).toBeUndefined();
-
-    // The answered turn is an unread completion, so the row is raised under Done as well.
-    await row.first().click();
-    await page.locator(`[data-pane-menu="${sourcePane}"]`).click();
-    await dumpOnFailure("OpenCode sleep native proof", nativeReadState, () =>
-      expect(page.locator('[data-menu-item="sleep_agent"]')).toBeEnabled({ timeout: 20_000 }));
-    await page.locator('[data-menu-item="sleep_agent"]').click();
-    await openSleepingProject(page);
-    const sleeping = page.locator("[data-sleeping-session]");
-    await expect(sleeping).toContainText(OPENCODE_TITLE, { timeout: 30_000 });
-    await paneGone(daemon, sourcePane);
-    // OpenCode's database and its write-ahead log: a write lands in either.
-    const digest = () => {
-      const hash = crypto.createHash("sha256").update(fs.readFileSync(database));
-      if (fs.existsSync(`${database}-wal`)) hash.update(fs.readFileSync(`${database}-wal`));
-      return hash.digest("hex");
-    };
-    const prior = digest();
-    await sleeping.getByRole("button", { name: "Wake agent" }).click();
-    await expect.poll(launches, { timeout: 30_000 }).toContainEqual(["-s", OPENCODE_ID, "--auto"]);
-    const fresh = await withControl(daemon, (control) => control.until((rest) => freshAgent(rest, "opencode", sourcePane), "a fresh opencode agent", 30_000));
-    await expect(sleeping).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.locator(`nav[data-sidebar] [data-pane="${fresh}"]`)).toContainText(OPENCODE_TITLE);
-    expect(digest()).toBe(prior);
-    await screenshot(page, "opencode-exact-wake");
-  } finally {
-    daemon?.stop();
-    fixture.stop();
-  }
-});

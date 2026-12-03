@@ -9,22 +9,50 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import type { ComposerTray } from "../../deskComposer";
-import { DeskMark } from "./desk-entry";
+import { HideBotFace } from "../../AgentMark";
+import { StatusMark } from "../status-mark";
 import { FileDropZone } from "./file-drop";
 
 /** One arrow key on a focused edge moves it this many pixels, as the lane's divider does. */
 const EDGE_STEP = 32;
 
 /**
- * The chat column's head: Desk's own mark and name, and 한눈에's unfold while it is folded, the `▯|` 한눈에 folds with. Leaving Desk is the
- * sidebar's Desk row and the recent-tab chord; a new conversation has no entry on screen until one is decided
- * (operator decision 2026-11-27).
+ * The room's head (PRD hide-bot-threads B4, B9; Doop BotHead): Hide Bot's face and name, the agent a new post goes to,
+ * and at the right the threads at work and the threads that ask, each a press that opens the next of them oldest
+ * first; a count of zero is not drawn. 한눈에's unfold stands at the end while it is folded and nothing is open at the
+ * right. Leaving is the sidebar's Hide Bot row and the recent-tab chord (operator decision 2026-11-27).
  */
-export function DeskChatHead({ onGlance = null }: { /** 한눈에 is folded with no session beside Desk: this unfolds it. */ onGlance?: (() => void) | null }) {
+export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, onActive, onAsking, onGlance = null }: {
+  /** The agent a new post goes to; null while none is chosen. */
+  agent?: string | null;
+  counts?: { asking: number; active: number };
+  onActive?: () => void;
+  onAsking?: () => void;
+  /** 한눈에 is folded with nothing at the right: this unfolds it. */
+  onGlance?: (() => void) | null;
+}) {
   const { t } = useInterfaceTranslation();
   return (
     <>
-      <span className="flex flex-1 items-center gap-xs font-semibold text-foreground"><DeskMark />{t("desk.name")}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-sm">
+        <HideBotFace className="size-(--size-agent-badge-compact)" />
+        <span className="shrink-0 text-title font-semibold text-foreground">{t("desk.name")}</span>
+        <span className="min-w-0 truncate text-body text-subtle-foreground" data-desk-head-agent={agent ?? "none"}>{t("desk.head.newPosts", { agent: agent ?? t("desk.head.noAgent") })}</span>
+      </span>
+      {counts.active > 0 ? (
+        <Hint label={t("desk.head.activeHint")}>
+          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-agent-working/10 px-sm text-caption text-agent-working hover:bg-agent-working/15" data-desk-head-active={counts.active} onClick={onActive}>
+            <StatusMark mark="going" />{t("desk.head.active", { count: counts.active })}
+          </Button>
+        </Hint>
+      ) : null}
+      {counts.asking > 0 ? (
+        <Hint label={t("desk.head.askingHint")}>
+          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-warning/10 px-sm text-caption text-warning hover:bg-warning/15" data-desk-head-asking={counts.asking} onClick={onAsking}>
+            <StatusMark mark="turn" />{t("desk.head.asking", { count: counts.asking })}
+          </Button>
+        </Hint>
+      ) : null}
       {onGlance ? (
         <Hint label={t("desk.glance.unfold")}>
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.unfold")} data-desk-glance-unfold="true" onClick={onGlance}><PanelRightIcon /></Button>

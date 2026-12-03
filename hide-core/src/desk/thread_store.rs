@@ -1,0 +1,1030 @@
+//! Hide Bot's threads on disk (ADR 0066, PRD hide-bot-threads D-17, D-18):
+//! `desk/threads/index.json` holds the next number, the mark of the move
+//! from `desk.json`'s one conversation, and one line per thread, which
+//! carries every fact a thread's state, counts and unread are read from;
+//! `desk/threads/<n>.json` holds a thread's body (its first post, its
+//! conversation and its waiting messages), read only while the thread has
+//! work or is asked for, and written off the lock by one save thread
+//! (`LatestFiles`): a body is a leaf and the index a root, so every body
+//! waiting is written before the index, and each removal after the index
+//! that dropped its line.
+//!
+//! The folder is beside `desk.json` and outside it, so an older Hide neither
+//! reads nor removes it: a downgrade hides the threads and an upgrade brings
+//! them back (B44). The first start of this build moves `desk.json`'s
+//! conversation and waiting messages into thread 1, keeping the file as it
+//! was once in `desk.json.pre-threads.bak` (owner-only) and marking the move
+//! in the index, so a second start, or a start after the process ended
+//! between two of the move's writes, moves nothing again (B43).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::{AdapterId, Conversation, NamedSession, Stored};
+use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
+use crate::model::{
+    DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskThreadOpener as ThreadOpener,
+    DeskThreadPreview as ThreadPreview,
+};
+
+const SCHEMA_VERSION: u32 = 1;
+/// The index's cap: a thousand lines of 64 spawned sessions each, with room;
+/// the writer never writes past it ([`encode`]).
+const INDEX_READ_CAP: u64 = 16 * 1024 * 1024;
+/// A body's cap: the conversation's text and lines caps and eight waiting
+/// messages, with room for their framing; the writer never writes past it.
+const BODY_READ_CAP: u64 = 8 * 1024 * 1024;
+/// The threads kept (D-18): past it the oldest with no work left go.
+pub(crate) const MAX_THREADS: usize = 1000;
+/// The sessions a thread's line remembers (D-28): past it the oldest ended
+/// one goes, and one still waiting or holding a place never does.
+pub(crate) const MAX_SPAWNED: usize = 64;
+/// The first post's words a line keeps for the list (D-16).
+pub(crate) const LINE_TEXT_BYTES: usize = 400;
+/// The first line of the last reply a line keeps as its preview (B7).
+pub(crate) const PREVIEW_CHARS: usize = 200;
+/// The first post's files a line keeps for its row (D-31): the row draws
+/// these and counts the rest from `files`.
+pub(crate) const ROW_ATTACHMENTS: usize = 3;
+
+fn file_count(files: &[DeskAttachment]) -> u32 {
+    u32::try_from(files.len()).unwrap_or(u32::MAX)
+}
+
+fn row_attachments(files: &[DeskAttachment]) -> Vec<DeskAttachment> {
+    files.iter().take(ROW_ATTACHMENTS).cloned().collect()
+}
+/// The title of the thread `desk.json`'s one conversation becomes (D-17).
+pub(crate) const EARLIER_TITLE: &str = "이전 대화";
+
+/// A session the thread started (D-28): its spawn's intent, kept on the
+/// line so a tab past the ledger's marks still opens, with the session's
+/// lasting facts once its pane was seen.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadSpawned {
+    pub intent: String,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<NamedSession>,
+}
+
+/// Hide AI's read of the thread's last reply (D-11, D-29, D-30): the reply
+/// it is about, its one line, which the row shows as the reply's summary,
+/// and whether the reply ends on a question for the operator. A question
+/// lasts until the thread's next turn starts; the line stays the reply's
+/// summary until a newer reply. A file written before the line was kept for
+/// every reply held only questions, so a verdict without `question` is one.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadVerdict {
+    pub reply: u64,
+    pub line: String,
+    #[serde(default = "asked")]
+    pub question: bool,
+}
+
+fn asked() -> bool {
+    true
+}
+
+/// Why a thread stopped, until `다시 시작` or its next turn (D-11).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ThreadStopped {
+    /// Its process died, or a cap ended it, under the thread.
+    Process,
+    /// The agent refused the thread's message for its sign-in.
+    SignIn,
+    /// Its turn failed and the operator has not tried again.
+    Failed,
+}
+
+/// One thread in the index: every fact its state, counts, unread and row are
+/// read from, so no rule needs its body.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadLine {
+    pub number: u64,
+    #[serde(default)]
+    pub opener: ThreadOpener,
+    pub at_ms: u64,
+    pub last_at_ms: u64,
+    /// The agent the thread runs to its end (D-10); none only for thread 1
+    /// moved from a `desk.json` that named none, until its first reply.
+    pub agent: Option<AdapterId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The thread's ACP session, told Hide Bot's guide, loaded again on its
+    /// next start (D-08).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The first post, cut at [`LINE_TEXT_BYTES`] on a character.
+    pub text: String,
+    #[serde(default)]
+    pub text_cut: bool,
+    #[serde(default)]
+    pub files: u32,
+    /// The first post's first [`ROW_ATTACHMENTS`] files, for its row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<DeskAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ThreadPreview>,
+    /// The operator's messages after the first and Hide Bot's replies.
+    #[serde(default)]
+    pub replies: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spawned: Vec<ThreadSpawned>,
+    /// Hide Bot's last reply, by its item id in the thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply: Option<u64>,
+    /// The item the operator read the replies through (D-16).
+    #[serde(default)]
+    pub seen: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<ThreadVerdict>,
+    /// Since when the thread waits for a seat (the seat line, D-09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_since_ms: Option<u64>,
+    /// How many of its messages wait.
+    #[serde(default)]
+    pub queued: u32,
+    /// How many of them go ahead of its stopped line, alone
+    /// (`DeskQueuedMessage::once`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub once: u32,
+    /// Its waiting messages are stopped with ■ (PRD desk-queue D-10).
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<ThreadStopped>,
+    /// Its agent's question to the operator still waiting (`hide thread
+    /// ask`, PRD Hide Bot 2 B18), the whole card, kept on the line so Needs
+    /// You reads it without the body and it lasts across restarts. It is the
+    /// one record that a question was asked: `hide thread ask` answers its
+    /// agent only once the index holding it is on disk, and the body's
+    /// [`ThreadBody::settled_ask`] says whether it was answered since, so a
+    /// body read settles the two ([`ThreadLine::settle_ask`]) however a stop
+    /// fell between their writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<ThreadAsk>,
+}
+
+/// A waiting question of the thread's agent, as its card holds it: the
+/// card's item, when it was asked, the question, the answers offered and
+/// the session it is about, so the card can be made again from the line
+/// alone.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadAsk {
+    pub item: u64,
+    pub at_ms: u64,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::model::DeskAskSession>,
+}
+
+/// A first line's length, in characters.
+const FIRST_LINE_CHARS: usize = 200;
+
+impl ThreadAsk {
+    /// The line's record of question card `card`; none for any other item.
+    pub(crate) fn of(card: &DeskItem) -> Option<Self> {
+        match card {
+            DeskItem::Ask {
+                id,
+                question,
+                choices,
+                session,
+                at_ms,
+                ..
+            } => Some(Self {
+                item: *id,
+                at_ms: *at_ms,
+                question: question.clone(),
+                choices: choices.clone(),
+                session: session.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Its question's first line, for Needs You and the agent's answer.
+    pub(crate) fn line(&self) -> String {
+        first_line(&self.question)
+    }
+
+    /// The pane of the session it is about.
+    pub(crate) fn pane(&self) -> Option<&str> {
+        self.session
+            .as_ref()
+            .map(|session| session.pane_id.as_str())
+    }
+
+    /// Its card, waiting.
+    fn card(&self) -> DeskItem {
+        DeskItem::Ask {
+            id: self.item,
+            question: self.question.clone(),
+            choices: self.choices.clone(),
+            session: self.session.clone(),
+            at_ms: self.at_ms,
+            answer: None,
+            replaced: false,
+        }
+    }
+}
+
+/// The first line of `text` with words, on one line, at most
+/// [`FIRST_LINE_CHARS`]: a question's for Needs You, a letter's for its
+/// conversation line.
+pub(crate) fn first_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(FIRST_LINE_CHARS)
+        .collect()
+}
+
+impl ThreadLine {
+    /// A thread's line as it is posted: its first post cut at
+    /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
+    /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
+    pub(crate) fn new(
+        at_ms: u64,
+        agent: Option<AdapterId>,
+        text: &str,
+        files: &[DeskAttachment],
+    ) -> Self {
+        let mut end = text.len().min(LINE_TEXT_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        Self {
+            number: 0,
+            opener: ThreadOpener::Operator,
+            at_ms,
+            last_at_ms: at_ms,
+            agent,
+            model: None,
+            effort: None,
+            session: None,
+            text: text[..end].to_owned(),
+            text_cut: end < text.len(),
+            files: file_count(files),
+            attachments: row_attachments(files),
+            preview: None,
+            replies: 0,
+            spawned: Vec::new(),
+            last_reply: None,
+            seen: 0,
+            verdict: None,
+            line_since_ms: None,
+            queued: 0,
+            once: 0,
+            paused: false,
+            stopped: None,
+            ask: None,
+        }
+    }
+
+    /// A session the thread started joins its line once (D-28); past
+    /// [`MAX_SPAWNED`] the oldest that `holds` says no longer holds a place
+    /// leaves, and none leaves while every one still does.
+    pub(crate) fn add_spawned(&mut self, intent: &str, at_ms: u64, holds: impl Fn(&str) -> bool) {
+        if self.spawned.iter().any(|spawned| spawned.intent == intent) {
+            return;
+        }
+        if self.spawned.len() >= MAX_SPAWNED
+            && let Some(at) = self
+                .spawned
+                .iter()
+                .position(|spawned| !holds(&spawned.intent))
+        {
+            let cut = self.spawned.remove(at);
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk",
+                "kind": "desk.spawned_cut",
+                "thread": self.number,
+                "intent": cut.intent,
+            }));
+        }
+        self.spawned.push(ThreadSpawned {
+            intent: intent.to_owned(),
+            at_ms,
+            session: None,
+        });
+    }
+
+    /// Whether a message of the thread can go to its agent once a seat is
+    /// its: nothing holds its line (a stop only the operator answers), and
+    /// either the line runs or a message goes ahead of it. Dispatch's
+    /// wanting list, the seat a thread keeps and the waiting state all read
+    /// this one rule.
+    pub(crate) fn can_go(&self) -> bool {
+        !self.held() && ((self.queued > 0 && !self.paused) || self.once > 0)
+    }
+
+    /// Whether its waiting messages are held until the operator acts: its
+    /// process stopped under it or its agent refused it for the sign-in
+    /// (`다시 시작`, a reply to it or a session that opens answers that).
+    pub(crate) fn held(&self) -> bool {
+        matches!(
+            self.stopped,
+            Some(ThreadStopped::Process | ThreadStopped::SignIn)
+        )
+    }
+
+    /// What the line alone says is still to do: a message to go to its
+    /// agent, a stop `다시 시작` answers, a wait for a seat, its agent's
+    /// question waiting for the operator. The runtime's `has_work` adds what
+    /// its seat and sessions hold; at a start, before any seat, this is the
+    /// whole rule.
+    pub(crate) fn has_own_work(&self) -> bool {
+        self.queued > 0
+            || self.stopped.is_some()
+            || self.line_since_ms.is_some()
+            || self.ask.is_some()
+    }
+
+    /// Reads what the row shows of the body: the replies, the last reply
+    /// and its preview, the waiting messages, the last time.
+    pub(crate) fn summarize(&mut self, body: &ThreadBody) {
+        self.files = file_count(&body.head.attachments);
+        self.attachments = row_attachments(&body.head.attachments);
+        let items = &body.conversation.items;
+        self.replies = items
+            .iter()
+            .filter(|item| match item {
+                DeskItem::User { id, .. } => *id != body.head.item,
+                DeskItem::Reply { .. } => true,
+                _ => false,
+            })
+            .count() as u32;
+        let last = items
+            .iter()
+            .rposition(|item| matches!(item, DeskItem::Reply { .. }));
+        self.last_reply = last.map(|at| items[at].id());
+        self.preview = last.and_then(|at| preview(&items[at], items));
+        self.queued = body.queued.len() as u32;
+        self.once = body.queued.iter().filter(|message| message.once).count() as u32;
+        if body.queued.is_empty() {
+            self.paused = false;
+        }
+        let newest = items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                DeskItem::User { at_ms, .. } | DeskItem::Reply { at_ms, .. } => Some(*at_ms),
+                _ => None,
+            })
+            .unwrap_or(self.at_ms);
+        self.last_at_ms = self.last_at_ms.max(newest);
+    }
+
+    /// Settles the line's question with `body` as it was read: the one
+    /// question that waits is the line's (an ask is answered only once the
+    /// index holding it is on disk), unless the body says it was answered
+    /// since ([`ThreadBody::settled_ask`], written before the index that
+    /// lets it go). Its card waits in the body, made again from the line
+    /// when the body lost it, or taken back from a newer card whose ask was
+    /// never answered; every other card that still waits is closed, since
+    /// its ask never reached the index. Whether either changed (review
+    /// round 2, S3).
+    pub(crate) fn settle_ask(&mut self, body: &mut ThreadBody) -> bool {
+        let mut changed = false;
+        if self
+            .ask
+            .as_ref()
+            .is_some_and(|ask| ask.item <= body.settled_ask)
+        {
+            self.ask = None;
+            changed = true;
+        }
+        let live = self.ask.as_ref().map(|ask| ask.item);
+        let mut found = false;
+        for item in &mut body.conversation.items {
+            let DeskItem::Ask {
+                id,
+                answer: None,
+                replaced,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            if Some(*id) == live {
+                found = true;
+                changed |= std::mem::replace(replaced, false);
+            } else if !*replaced {
+                *replaced = true;
+                changed = true;
+            }
+        }
+        if let Some(ask) = self.ask.as_ref().filter(|_| !found) {
+            body.conversation.keep(ask.card());
+            changed = true;
+        }
+        changed
+    }
+
+    pub(crate) fn unread(&self) -> bool {
+        self.last_reply.is_some_and(|reply| reply > self.seen)
+    }
+
+    /// Whether Hide AI read the last reply as a question still open: the
+    /// thread asks until its next turn starts (D-11).
+    pub(crate) fn asks(&self) -> bool {
+        self.verdict
+            .as_ref()
+            .is_some_and(|verdict| verdict.question)
+    }
+
+    /// Hide AI's one line about the reply the preview shows (D-30): only
+    /// while that reply is the last one and has words, so a newer reply
+    /// with no verdict yet shows its own first line.
+    pub(crate) fn summary(&self) -> Option<&str> {
+        let verdict = self.verdict.as_ref()?;
+        (Some(verdict.reply) == self.last_reply
+            && matches!(self.preview, Some(ThreadPreview::Text { .. }))
+            && !verdict.line.trim().is_empty())
+        .then_some(verdict.line.as_str())
+    }
+}
+
+/// The preview of `reply`: its words from the first line that has any, at
+/// most `PREVIEW_CHARS`, so a screen that drops Markdown marks still finds
+/// words past a line of marks alone (a code fence's opening line); else the
+/// first session it started or letter it handed, which its lines name among
+/// `items` (they came while it ran, so before it).
+fn preview(reply: &DeskItem, items: &[DeskItem]) -> Option<ThreadPreview> {
+    let DeskItem::Reply { text, lines, .. } = reply else {
+        return None;
+    };
+    let words = text.trim();
+    if !words.is_empty() {
+        return Some(ThreadPreview::Text {
+            text: words.chars().take(PREVIEW_CHARS).collect(),
+        });
+    }
+    let named: Vec<u64> = lines
+        .iter()
+        .filter_map(|line| match line {
+            crate::model::DeskTurnLine::Item { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    named
+        .iter()
+        .filter_map(|id| items.iter().find(|item| item.id() == *id))
+        .find_map(|item| match item {
+            DeskItem::Job { job_id, .. } => Some(ThreadPreview::Job {
+                job_id: job_id.clone(),
+            }),
+            DeskItem::Handed { name, line, .. } => Some(ThreadPreview::Handed {
+                name: name.clone(),
+                line: line.clone(),
+            }),
+            _ => None,
+        })
+}
+
+/// The first post (D-02): whole, as the operator sent it, with the id it
+/// has in the thread's own conversation (none for thread 1 moved from
+/// `desk.json`, whose post is its title alone).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadHead {
+    #[serde(default)]
+    pub item: u64,
+    pub text: String,
+    #[serde(default)]
+    pub mentions: Vec<DeskMention>,
+    #[serde(default)]
+    pub attachments: Vec<DeskAttachment>,
+    pub at_ms: u64,
+}
+
+/// One thread's file: its first post, its conversation and its waiting
+/// messages.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadBody {
+    pub number: u64,
+    pub head: ThreadHead,
+    #[serde(deserialize_with = "super::conversation_leniently")]
+    pub conversation: Conversation,
+    #[serde(default)]
+    pub queued: Vec<DeskQueuedMessage>,
+    /// The newest question card the operator answered: it only grows, and
+    /// is written with the answer before the index lets the question go, so
+    /// a question at or below it never waits again, whatever the cap cut
+    /// from the conversation ([`ThreadLine::settle_ask`]).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub settled_ask: u64,
+}
+
+/// The move of `desk.json`'s one conversation (D-17): what it held when it
+/// moved, so the same conversation found there again (the process ended
+/// between the index's write and `desk.json`'s) moves nothing twice.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadsMigrated {
+    pub generation: u64,
+    pub next_id: u64,
+    pub items: u64,
+    pub queued: Vec<u64>,
+    /// When its newest message or reply was written, so a conversation an
+    /// older Hide wrote after a downgrade, of the same size and ids, is not
+    /// taken for the one that moved (review round 2, O2).
+    #[serde(default)]
+    pub newest_item_ms: u64,
+}
+
+impl ThreadsMigrated {
+    fn of(stored: &Stored) -> Self {
+        Self {
+            generation: stored.conversation.generation,
+            next_id: stored.conversation.next_id,
+            items: stored.conversation.items.len() as u64,
+            queued: stored.queued.iter().map(|message| message.id).collect(),
+            newest_item_ms: stored
+                .conversation
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    DeskItem::User { at_ms, .. } | DeskItem::Reply { at_ms, .. } => Some(*at_ms),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0),
+        }
+    }
+}
+
+/// The index: the number the next thread takes, which only grows (D-17),
+/// the move's mark, and the lines, oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadIndex {
+    pub next_number: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrated: Option<ThreadsMigrated>,
+    #[serde(default)]
+    pub lines: Vec<ThreadLine>,
+}
+
+impl Default for ThreadIndex {
+    fn default() -> Self {
+        Self {
+            next_number: 1,
+            migrated: None,
+            lines: Vec::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct File<T> {
+    schema_version: u32,
+    #[serde(flatten)]
+    value: T,
+}
+
+/// What the save thread writes.
+pub(crate) enum ThreadFile {
+    Index(ThreadIndex),
+    Body(Box<ThreadBody>),
+}
+
+/// A file's bytes, never past the cap its read takes (review m9): one the
+/// read would refuse is not written, and the file before it stays.
+fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
+    let (bytes, cap) = match file {
+        ThreadFile::Index(index) => (
+            serde_json::to_vec(&File {
+                schema_version: SCHEMA_VERSION,
+                value: index,
+            }),
+            INDEX_READ_CAP,
+        ),
+        ThreadFile::Body(body) => (
+            serde_json::to_vec(&File {
+                schema_version: SCHEMA_VERSION,
+                value: body,
+            }),
+            BODY_READ_CAP,
+        ),
+    };
+    let bytes = bytes.map_err(|error| format!("could not be encoded: {error}"))?;
+    if bytes.len() as u64 > cap {
+        return Err(format!(
+            "is {} bytes, past the {cap} a read takes",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    let file: File<T> =
+        serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
+    if file.schema_version != SCHEMA_VERSION {
+        return Err(format!(
+            "has schema version {}, expected {SCHEMA_VERSION}",
+            file.schema_version
+        ));
+    }
+    Ok(file.value)
+}
+
+/// The thread folder's writer, kept by the runtime; every write runs on its
+/// save thread, never under the lock.
+pub(crate) struct ThreadStore {
+    dir: PathBuf,
+    files: LatestFiles<ThreadFile>,
+}
+
+impl ThreadStore {
+    pub(crate) fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode),
+        }
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Saves the index, with the wait for it, or a newer one, to reach the
+    /// disk.
+    pub(crate) fn save_index_written(&self, index: ThreadIndex) -> crate::latest_file::Written {
+        self.files.save_written(
+            hide_kit::layout::desk_threads_index(&self.dir),
+            ThreadFile::Index(index),
+            Tier::Root,
+        )
+    }
+
+    pub(crate) fn save_body(&self, body: ThreadBody) {
+        self.files.save(
+            hide_kit::layout::desk_thread_file(&self.dir, body.number),
+            ThreadFile::Body(Box::new(body)),
+            Tier::Leaf,
+        );
+    }
+
+    /// Removes a swept thread's file, after the index that dropped its line.
+    pub(crate) fn remove_body(&self, number: u64) {
+        self.files
+            .remove(hide_kit::layout::desk_thread_file(&self.dir, number));
+    }
+
+    /// Whether the thread's file may still be older than its body in
+    /// memory, which is then kept.
+    pub(crate) fn body_pending(&self, number: u64) -> bool {
+        self.files
+            .pending(&hide_kit::layout::desk_thread_file(&self.dir, number))
+    }
+}
+
+/// Reads thread `number`'s file from `dir`, off the lock.
+/// Thread `number`'s body, none when its file is not there.
+pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
+    let path = hide_kit::layout::desk_thread_file(dir, number);
+    let Some(bytes) = read_capped(&path, BODY_READ_CAP)? else {
+        return Ok(None);
+    };
+    let body: ThreadBody = decode(&bytes)?;
+    if body.number != number {
+        return Err(format!("holds thread {} instead", body.number));
+    }
+    Ok(Some(body))
+}
+
+impl ThreadBody {
+    /// Whether a reply to `line` finds room: on a paused line it goes ahead
+    /// of the line alone (`once`), and each kind of waiting reply has its
+    /// own cap ([`crate::model::DESK_QUEUED_MAX`]), so a full paused line
+    /// never refuses the one reply that would go (review S1).
+    pub(crate) fn reply_room(&self, line: &ThreadLine) -> bool {
+        self.queued
+            .iter()
+            .filter(|message| message.once == line.paused)
+            .count()
+            < crate::model::DESK_QUEUED_MAX
+    }
+
+    /// The body of a thread whose file is gone (the process ended between
+    /// the index's write and its body's, or the file was removed): its
+    /// first post as the line keeps it, the question the line holds
+    /// ([`ThreadLine::settle_ask`]), and nothing waiting, so the thread
+    /// reads and takes replies again rather than answering
+    /// `thread_not_found` with work it can never do.
+    pub(crate) fn lost(line: &mut ThreadLine) -> Self {
+        let lost = line.queued;
+        line.queued = 0;
+        line.paused = false;
+        line.once = 0;
+        line.line_since_ms = None;
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.thread_body_lost",
+            "thread": line.number,
+            "queued": lost,
+        }));
+        let mut body = Self {
+            number: line.number,
+            head: ThreadHead {
+                item: 0,
+                text: line.text.clone(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: line.at_ms,
+            },
+            conversation: Conversation::default(),
+            queued: Vec::new(),
+            settled_ask: 0,
+        };
+        line.settle_ask(&mut body);
+        body
+    }
+}
+
+/// What the folder held at the core's start.
+pub(crate) struct ThreadsRestored {
+    pub index: ThreadIndex,
+    /// The bodies of the threads whose line needs one.
+    pub bodies: BTreeMap<u64, ThreadBody>,
+    /// Why the index could not be read: the threads are left for the build
+    /// that can, and no post is taken.
+    pub unreadable: Option<String>,
+    /// The threads whose body or line the read changed: a body that was
+    /// gone and was made again empty ([`ThreadBody::lost`]), or a question
+    /// the read settled ([`ThreadLine::settle_ask`]). Their body and line
+    /// are saved once the store is in place.
+    pub rebuilt: Vec<u64>,
+}
+
+/// Reads the folder before the lock, moving `stored`'s conversation into a
+/// thread first when it holds one (D-17); `desk_file` is `desk.json`, which
+/// the move writes again without it, and `backup` where its first copy is
+/// kept.
+pub(crate) fn restore(
+    dir: &Path,
+    desk_file: &Path,
+    backup: &Path,
+    stored: &mut Stored,
+) -> ThreadsRestored {
+    let index_path = hide_kit::layout::desk_threads_index(dir);
+    let index = match read_capped(&index_path, INDEX_READ_CAP)
+        .and_then(|bytes| bytes.map(|bytes| decode::<ThreadIndex>(&bytes)).transpose())
+    {
+        Ok(index) => index,
+        Err(reason) => {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk",
+                "kind": "desk.threads_unreadable",
+                "message": reason,
+            }));
+            return ThreadsRestored {
+                index: ThreadIndex::default(),
+                bodies: BTreeMap::new(),
+                unreadable: Some(reason),
+                rebuilt: Vec::new(),
+            };
+        }
+    };
+    let found = index.is_some();
+    let mut index = index.unwrap_or_default();
+    if let Err(reason) = migrate(dir, desk_file, backup, stored, &mut index, found) {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.migration_failed",
+            "message": reason,
+        }));
+    }
+    sweep_orphans(dir, &index);
+    let mut bodies = BTreeMap::new();
+    let mut rebuilt = Vec::new();
+    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
+        match read_body(dir, line.number) {
+            Ok(Some(mut body)) => {
+                if line.settle_ask(&mut body) {
+                    rebuilt.push(line.number);
+                }
+                bodies.insert(line.number, body);
+            }
+            Ok(None) => {
+                bodies.insert(line.number, ThreadBody::lost(line));
+                rebuilt.push(line.number);
+            }
+            Err(reason) => crate::diagnostic!(serde_json::json!({
+                "component": "desk",
+                "kind": "desk.thread_unreadable",
+                "thread": line.number,
+                "message": reason,
+            })),
+        }
+    }
+    ThreadsRestored {
+        index,
+        bodies,
+        unreadable: None,
+        rebuilt,
+    }
+}
+
+/// Moves `stored`'s conversation and waiting messages into a new thread:
+/// thread 1 on the first start, one more thread when an older Hide wrote a
+/// conversation since (an index already there). The same conversation the
+/// mark names, left in `desk.json` by a process that ended between the
+/// index's write and its own, only has `desk.json` written again.
+fn migrate(
+    dir: &Path,
+    desk_file: &Path,
+    backup: &Path,
+    stored: &mut Stored,
+    index: &mut ThreadIndex,
+    found: bool,
+) -> Result<(), String> {
+    if stored.conversation.items.is_empty() && stored.queued.is_empty() {
+        return Ok(());
+    }
+    let mark = ThreadsMigrated::of(stored);
+    if index.migrated.as_ref() != Some(&mark) {
+        if let Some(bytes) = read_capped(desk_file, BODY_READ_CAP)? {
+            keep_first_copy(backup, &bytes)?;
+        }
+        if found {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk",
+                "kind": "desk.migrated_again",
+                "items": mark.items,
+                "queued": mark.queued.len(),
+            }));
+        }
+        let (line, body) = earlier_thread(index.next_number, stored);
+        hide_platform::fs::private::create_dir_all(dir)
+            .map_err(|error| format!("the thread folder could not be made: {error}"))?;
+        write(
+            &hide_kit::layout::desk_thread_file(dir, body.number),
+            &ThreadFile::Body(Box::new(body)),
+        )?;
+        index.next_number += 1;
+        index.lines.push(line);
+        index.migrated = Some(mark);
+        write(
+            &hide_kit::layout::desk_threads_index(dir),
+            &ThreadFile::Index(index.clone()),
+        )?;
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.thread_created",
+            "thread": index.next_number - 1,
+            "from": "desk_store",
+        }));
+    }
+    // `desk.json` keeps everything but what moved; its conversation is
+    // written whole and empty, since an older Hide reads no store whose
+    // conversation lacks a field.
+    stored.conversation = Conversation::default();
+    stored.queued.clear();
+    stored.queued_paused = false;
+    stored.sessions.clear();
+    let bytes = super::encode(stored)?;
+    hide_platform::fs::atomic::write_file(desk_file, &bytes, hide_platform::fs::Access::Private)
+        .map(|_| ())
+        .map_err(|error| format!("desk.json could not be written: {error}"))
+}
+
+/// The thread `stored`'s conversation becomes: titled [`EARLIER_TITLE`],
+/// every item and waiting message kept, its agent the one Desk chose, else
+/// the last that replied, else the default (D-17), and read already, so an
+/// upgrade lights no dot.
+fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
+    let items = &stored.conversation.items;
+    let replied = items.iter().rev().find_map(|item| match item {
+        DeskItem::Reply { agent, .. } => Some(*agent),
+        _ => None,
+    });
+    let agent = stored
+        .selection
+        .agent
+        .or(replied)
+        .or(stored.settings.default_agent);
+    let chosen = agent.is_some() && agent == stored.selection.agent;
+    let at_ms = items
+        .iter()
+        .find_map(|item| match item {
+            DeskItem::User { at_ms, .. } | DeskItem::Reply { at_ms, .. } => Some(*at_ms),
+            _ => None,
+        })
+        .or(stored.queued.first().map(|message| message.at_ms))
+        .unwrap_or_else(crate::links::now_ms);
+    let spawned = items
+        .iter()
+        .filter_map(|item| match item {
+            DeskItem::Job { job_id, .. } => Some(job_id.clone()),
+            _ => None,
+        })
+        .map(|intent| {
+            let at_ms = stored
+                .marks
+                .iter()
+                .find(|mark| mark.intent == intent)
+                .map_or(at_ms, |mark| mark.changed_at_ms);
+            ThreadSpawned {
+                intent,
+                at_ms,
+                session: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let body = ThreadBody {
+        number,
+        head: ThreadHead {
+            item: 0,
+            text: EARLIER_TITLE.to_owned(),
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            at_ms,
+        },
+        conversation: stored.conversation.clone(),
+        queued: stored.queued.clone(),
+        settled_ask: 0,
+    };
+    let mut line = ThreadLine {
+        number,
+        model: chosen.then(|| stored.selection.model.clone()).flatten(),
+        effort: chosen.then(|| stored.selection.effort.clone()).flatten(),
+        session: agent.and_then(|agent| {
+            stored
+                .sessions
+                .iter()
+                .find(|(stored, _)| *stored == agent)
+                .map(|(_, session)| session.clone())
+        }),
+        spawned: keep_spawned(spawned),
+        paused: stored.queued_paused,
+        ..ThreadLine::new(at_ms, agent, EARLIER_TITLE, &[])
+    };
+    line.summarize(&body);
+    line.seen = line.last_reply.unwrap_or(0);
+    (line, body)
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// The newest [`MAX_SPAWNED`] of a thread's sessions.
+fn keep_spawned(mut spawned: Vec<ThreadSpawned>) -> Vec<ThreadSpawned> {
+    let excess = spawned.len().saturating_sub(MAX_SPAWNED);
+    spawned.drain(..excess);
+    spawned
+}
+
+fn write(path: &Path, file: &ThreadFile) -> Result<(), String> {
+    let bytes = encode(file)?;
+    hide_platform::fs::atomic::write_file(path, &bytes, hide_platform::fs::Access::Private)
+        .map(|_| ())
+        .map_err(|error| format!("{} could not be written: {error}", path.display()))
+}
+
+/// Removes thread files no line names: a body written before an index that
+/// never landed, or one a sweep's removal did not reach.
+fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(number) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|number| number.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if index.lines.iter().any(|line| line.number == number) {
+            continue;
+        }
+        let removed = std::fs::remove_file(entry.path());
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.thread_orphan_removed",
+            "thread": number,
+            "removed": removed.is_ok(),
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests;

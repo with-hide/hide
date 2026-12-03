@@ -1,14 +1,15 @@
 // The phone's gathered view (PRD device-connect-iroh D-56, D-69, B55, B62):
-// 내 차례 and 읽을 것 of every computer this phone is paired with, in one
-// list, each row marked with its computer. Each computer's core decides its
-// own rows, order and folds; this joins them and says, per computer, why its
-// rows are not there yet. Pure, so every rule is tested without a socket.
+// every group of every computer this phone is paired with, in one list, each
+// row marked with its computer. Each computer's core decides its own rows,
+// order and folds; this joins them and says, per computer, why its rows are
+// not there yet. Pure, so every rule is tested without a socket.
 
+import { isOnce } from "../automationWords";
 import { missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
 import type { Presence } from "./presence";
 
-/** The groups the gathered view carries: what waits on the operator and what a notification announces. */
-export const GATHERED_GROUPS: readonly GroupId[] = ["needs_you", "done"];
+/** The groups the gathered view carries, in the same order as a single computer's list. */
+export const GATHERED_GROUPS: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
 
 /** A saved computer the gathered view lists: its room and the name this phone keeps for it. */
 export type GatheredHost = { room: string; name: string };
@@ -23,7 +24,7 @@ export type GatheredRow = { host: GatheredHost; here: boolean; row: GroupRow };
  * A gathered group: `count` is every computer's own count added (folded rows too), `rows` every computer's shown rows and `more`
  * every computer's folded rows, each newest first across computers, so no computer's own fold is decided twice.
  */
-export type GatheredGroup = { group: GroupId; count: number; rows: GatheredRow[]; more: GatheredRow[] };
+export type GatheredGroup = { group: GroupId; count: number; rows: GatheredRow[]; more: GatheredRow[]; moreAsleep: number };
 
 /** Why another computer's rows are not in the view: still connecting, not connected, or a phone protocol this bundle does not speak. */
 export type HostLine = "connecting" | "offline" | "update";
@@ -38,21 +39,23 @@ function newestFirst(rows: GatheredRow[]): GatheredRow[] {
   return rows.map((row, index) => ({ row, index })).sort((a, b) => movedAt(b.row.row) - movedAt(a.row.row) || a.index - b.index).map(({ row }) => row);
 }
 
-/** 내 차례 then 읽을 것, each joined across every source; a group no computer has is left out. */
+/** Every group in list order, each joined across every source; a group no computer has is left out. */
 export function gatherGroups(sources: readonly GatherSource[]): GatheredGroup[] {
   const gathered: GatheredGroup[] = [];
   for (const id of GATHERED_GROUPS) {
     let count = 0;
+    let moreAsleep = 0;
     const rows: GatheredRow[] = [];
     const more: GatheredRow[] = [];
     for (const source of sources) {
       const group = source.groups.find((candidate) => candidate.group === id);
       if (!group) continue;
       count += group.count;
+      moreAsleep += group.more_asleep ?? 0;
       for (const row of group.rows) rows.push({ host: source.host, here: source.here, row });
       for (const row of group.more ?? []) more.push({ host: source.host, here: source.here, row });
     }
-    if (count > 0) gathered.push({ group: id, count, rows: newestFirst(rows), more: newestFirst(more) });
+    if (count > 0) gathered.push({ group: id, count, rows: newestFirst(rows), more: newestFirst(more), moreAsleep });
   }
   return gathered;
 }
@@ -69,13 +72,13 @@ export function hostLine(presence: Presence | undefined): HostLine | null {
 }
 
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */
-export type GatheredAsk = { id: string; name: string; reason: NonNullable<PhoneAutomation["paused"]>["reason"] };
+export type GatheredAsk = { id: string; name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"] };
 
 /** The automations a computer's `asks` names that are paused, as its own list draws them (`AutomationAskRows`); the rest is not kept. */
 export function asksOf(automations: readonly PhoneAutomation[], asks: readonly string[]): GatheredAsk[] {
   return asks.flatMap((id) => {
     const automation = automations.find((candidate) => candidate.id === id);
-    return automation?.paused ? [{ id, name: automation.name, reason: automation.paused.reason }] : [];
+    return automation?.paused ? [{ id, name: automation.name, once: isOnce(automation), reason: automation.paused.reason }] : [];
   });
 }
 

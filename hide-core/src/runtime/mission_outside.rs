@@ -10,7 +10,7 @@
 //! branch with a few git commands on the project's node, and is met once its
 //! own work reached it (`outside_branch` says when). A met node is done and
 //! wakes the Conductor to start what waited; a failed one stays in progress
-//! with its raise, the reason on its card (`MissionNode::wait_outcome`); an
+//! with its raise, the reason on its card (`NodeState::wait_outcome`); an
 //! agent's wait ends with its notice (`runtime/waits.rs`). One Hide cannot
 //! read stays waiting, shown as unread, with the reason in the diagnostic
 //! log; a host whose rate limit is near its floor is not read by number
@@ -44,7 +44,7 @@ use hide_node_link::protocol::Call;
 use serde_json::json;
 
 use super::Runtime;
-use crate::missions::{Mission, MissionBook, MissionNode, NodeKind, NodeStatus, WakeEvent};
+use crate::missions::{Mission, MissionBook, Node, NodeKind, NodeState, NodeStatus, WakeEvent};
 use crate::model::GithubProjectSnapshot;
 use crate::node_access::NodeLink;
 use crate::waits::{WaitOutcome, WaitTarget};
@@ -269,7 +269,7 @@ pub(crate) enum Found {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Watch {
     /// A waiting node's pull request, CI or branch, with the branch head
-    /// Hide last read ahead of main (`MissionNode::branch_ahead`), asked
+    /// Hide last read ahead of main (`NodeState::branch_ahead`), asked
     /// after the mission's `reopens`-th reopen and in the node's `round`: an
     /// answer that comes back after either moved on proves nothing.
     Outside {
@@ -383,14 +383,19 @@ fn branch_line(found: &Found) -> Option<&'static str> {
 /// is dropped and it takes the mission's next round from `seq`, never one
 /// given before, so a read asked in an earlier round, or for a node removed
 /// and added again under its key, is dropped when it comes back.
-pub(super) fn begin_round(seq: &mut u64, before: Option<&MissionNode>, node: &mut MissionNode) {
-    if node.kind != NodeKind::Wait {
+pub(super) fn begin_round(
+    seq: &mut u64,
+    before: Option<Node<'_>>,
+    plan: &crate::workflow::NodePlan,
+    node: &mut NodeState,
+) {
+    if plan.kind != NodeKind::Wait {
         return;
     }
     let new_round = before.is_none_or(|old| {
-        old.kind != NodeKind::Wait
-            || old.wait_target != node.wait_target
-            || old.wait_until_unix_ms != node.wait_until_unix_ms
+        old.plan.kind != NodeKind::Wait
+            || old.plan.wait_target != plan.wait_target
+            || old.plan.wait_until_unix_ms != plan.wait_until_unix_ms
             || (settled(old.status) && !settled(node.status))
     });
     if new_round {
@@ -407,25 +412,29 @@ fn settled(status: NodeStatus) -> bool {
 /// Whether a waiting node is still judged: in progress or not started,
 /// with no deadline passed (an expired wait waits on its Conductor's
 /// replan, not on what it named).
-pub(super) fn judged(node: &MissionNode) -> bool {
-    node.kind == NodeKind::Wait
+pub(super) fn judged(node: Node<'_>) -> bool {
+    node.plan.kind == NodeKind::Wait
         && !settled(node.status)
         && node.wait_outcome != Some(WaitOutcome::Expired)
 }
 
 /// The direct changes a mission follows to main (`mission_landing::reads_branch`).
-fn landing(mission: &Mission) -> impl Iterator<Item = &MissionNode> {
+fn landing(mission: &Mission) -> impl Iterator<Item = Node<'_>> {
     mission
-        .nodes
-        .iter()
-        .filter(move |node| super::mission_landing::reads_branch(mission.status, node))
+        .nodes()
+        .filter(move |node| super::mission_landing::reads_branch(mission.status, *node))
 }
 
 /// Whether `mission` has a node this module follows.
 fn followed(mission: &Mission) -> bool {
     mission.status.open()
-        && (mission.nodes.iter().any(|node| {
-            judged(node) && node.wait_target.as_ref().is_some_and(WaitTarget::code_host)
+        && (mission.nodes().any(|node| {
+            judged(node)
+                && node
+                    .plan
+                    .wait_target
+                    .as_ref()
+                    .is_some_and(WaitTarget::code_host)
         }) || landing(mission).next().is_some())
 }
 
@@ -482,11 +491,11 @@ fn outside_asks(
         if !mission.status.open() || mission.device_id != device || mission.project != project {
             continue;
         }
-        for node in &mission.nodes {
+        for node in mission.nodes() {
             if !judged(node) {
                 continue;
             }
-            let Some(target) = node.wait_target.clone().filter(WaitTarget::code_host) else {
+            let Some(target) = node.plan.wait_target.clone().filter(WaitTarget::code_host) else {
                 continue;
             };
             place(Ask {
@@ -524,7 +533,7 @@ fn outside_asks(
                 owner: Owner::node(&mission.id, &node.key),
                 watch: Watch::Landing {
                     branch: node.branch.clone(),
-                    base: mission.destination.clone(),
+                    base: mission.blueprint.destination.clone(),
                     reopens: outside.reopens_of(&mission.id),
                     done: node.finished_at_unix_ms,
                 },
@@ -563,13 +572,14 @@ pub(super) fn settle_wait_node(
     outcome: Option<WaitOutcome>,
     now: u64,
 ) -> (Vec<crate::mission_events::MissionEvent>, bool) {
-    let node = &mission.nodes[at];
+    let node = mission.node_at(at);
     let key = node.key.clone();
     let pr = node
+        .plan
         .wait_target
         .as_ref()
         .and_then(WaitTarget::change_request);
-    let mut next = node.clone();
+    let mut next = node.state.clone();
     let mut wake = false;
     match &outcome {
         None => {
@@ -589,7 +599,7 @@ pub(super) fn settle_wait_node(
         Some(failed) => {
             next.status = NodeStatus::Working;
             next.wait_outcome = Some(failed.clone());
-            if let (Some(target), WaitOutcome::CiFailed { .. }) = (&next.wait_target, failed) {
+            if let (Some(target), WaitOutcome::CiFailed { .. }) = (&node.plan.wait_target, failed) {
                 // The failed checks are the Conductor's to read.
                 next.line = Some(failed.sentence(target));
             }
@@ -598,7 +608,7 @@ pub(super) fn settle_wait_node(
     if *node == next {
         return (Vec::new(), false);
     }
-    let mut events = super::mission_events::node_events(node, &next, now);
+    let mut events = super::mission_events::node_events(&node, &next, now);
     mission.nodes[at] = next;
     mission.updated_at_unix_ms = now;
     if wake {
@@ -813,6 +823,7 @@ impl Runtime {
     /// against.
     pub(super) fn judged_destination(&self, mission: &Mission) -> Option<String> {
         mission
+            .blueprint
             .destination
             .clone()
             .or_else(|| self.project_default_branch(&mission.device_id, &mission.project))
@@ -1052,12 +1063,11 @@ impl Runtime {
                     round,
                     ..
                 } => mission
-                    .nodes
-                    .iter()
+                    .nodes()
                     .position(|node| {
                         node.key == node_key
                             && judged(node)
-                            && node.wait_target.as_ref() == Some(target)
+                            && node.plan.wait_target.as_ref() == Some(target)
                             && node.outside_round == *round
                     })
                     .filter(|_| reopens == *asked),
@@ -1070,11 +1080,11 @@ impl Runtime {
                     .position(|node| {
                         node.key == node_key
                             && node.branch == *branch
-                            && mission.destination == *base
+                            && mission.blueprint.destination == *base
                             && node.finished_at_unix_ms == *done
                             && reopens == *asked
                     })
-                    .and_then(|_| mission.nodes.iter().position(|node| node.key == node_key)),
+                    .and_then(|_| mission.nodes().position(|node| node.key == node_key)),
                 Watch::Agent { .. } => None,
             };
             let Some(at) = current else {

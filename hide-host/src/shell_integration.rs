@@ -131,15 +131,12 @@ pub fn prepare(
             Ok(Some(launch)) => return Ok(launch),
             Ok(None) => {}
             Err(error) => {
-                eprintln!(
-                    "{}",
-                    serde_json::json!({
-                        "component": "shell_integration",
-                        "kind": "install.failed",
-                        "outcome": "plain_shell",
-                        "reason": format!("{:?}", error.kind()),
-                    })
-                );
+                hide_platform::diagnostic!(serde_json::json!({
+                    "component": "shell_integration",
+                    "kind": "install.failed",
+                    "outcome": "plain_shell",
+                    "reason": format!("{:?}", error.kind()),
+                }));
             }
         }
     }

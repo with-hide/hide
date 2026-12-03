@@ -1,3 +1,4 @@
+import { StatusMark } from "../status-mark";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PanelRightIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 import { glanceGroup, glanceSessions, type DeskJob, type GlanceGroup } from "../../desk";
@@ -73,7 +74,7 @@ export function GlancePanel({ glance, cards, tab = "sessions", folds = GLANCE_FO
           <TabsTrigger value="sessions" className="text-caption" data-desk-glance-tab-trigger="sessions">
             {t("desk.glance.sessionsTab")}
             {/* A session asking the operator marks the tab while the other one is open. */}
-            {tab !== "sessions" && sessions.some((job) => glanceGroup(job) === "turn") ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-warning" data-desk-glance-tab-turn="true" /> : null}
+            {tab !== "sessions" && sessions.some((job) => glanceGroup(job) === "turn") ? <StatusMark mark="turn" data-desk-glance-tab-turn="true" /> : null}
           </TabsTrigger>
           <TabsTrigger value="files" className="text-caption" data-desk-glance-tab-trigger="files">
             {t("desk.glance.filesTab", { count: totalFiles })}

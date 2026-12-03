@@ -18,6 +18,7 @@ fn profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
         account: Some(format!("/home/me/accounts/{name}")),
         program: None,
         env_keys: Vec::new(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,
@@ -1171,6 +1172,7 @@ fn a_project_default_being_removed_is_passed_over_by_the_start_and_the_screen_al
             ))),
             program: None,
             env_keys: Vec::new(),
+            empty_env_keys: Vec::new(),
             env: None,
             version: 1,
             removing,
@@ -1464,6 +1466,38 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         "models_unread"
     );
     assert_eq!(catalog["models_read_pending"], true);
+
+    // A read nobody observes asks no list, only whether the agents are
+    // signed in: the names stay the ones last read, for every reader of
+    // the snapshot's rows (a phone's mission card reads them there).
+    let mut unobserved = super::agents_settings_remote::ready_read(&["claude", "codex"]);
+    for row in &mut unobserved.providers {
+        row.models.clear();
+        row.models_unavailable_reason = Some(crate::ai::NOT_OBSERVED.to_owned());
+    }
+    runtime.ingest_background_ai(unobserved);
+    let default_profile = hide_agent_adapter::ProfileId::default_profile();
+    let work_profile = hide_agent_adapter::ProfileId("p-work".to_owned());
+    assert_eq!(
+        (
+            runtime.model_label(&node, "claude", &default_profile, "m-1"),
+            runtime.model_label(&node, "claude", &work_profile, "opus"),
+        ),
+        (Some("Model One".to_owned()), Some("glm-4.6".to_owned())),
+        "named as before the read nobody observed"
+    );
+    let rows = serde_json::to_value(&runtime.snapshot.status.background_ai.providers).unwrap();
+    let claude_row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["agent"] == "claude-code")
+        .unwrap();
+    assert_eq!(claude_row["model_labels"], json!({"m-1": "Model One"}));
+    assert_eq!(
+        claude_row["profile_models"][0]["model_labels"],
+        json!({"opus": "glm-4.6"})
+    );
 
     // `work` is edited: the list read before the edit is not its list, and
     // a read is asked for again.

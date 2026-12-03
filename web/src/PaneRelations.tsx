@@ -1,11 +1,10 @@
 import { usePaneMove } from "./PaneMoveControls";
 import { planOfPane } from "./plans";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { EntryPointMenu, type MenuEntry } from "./components/entry-menu";
-import { relationEntries, relationState } from "./lineage";
+import { relationEntries, relationPending } from "./lineage";
 import { agentReference, referenceText } from "./agentReference";
 import { type AgentActionRefusal, type PaneFloorRefusal, type PaneRow } from "./snapshot";
 import { agentActionReasonsEnglish } from "./i18n/resources/agentActionReasons";
@@ -14,7 +13,7 @@ import { copySelection, pasteClipboard, selectAllText } from "./terminals";
 import { useUiStore } from "./ui";
 import { translate, useInterfaceTranslation } from "./i18n/client";
 import { splitLabel } from "./areaLayout";
-import { isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
 import { revealHost } from "./host";
 import type { TerminalContextLink } from "./terminalLinkProvider";
 import type { RevealHost } from "./revealExternal";
@@ -27,9 +26,9 @@ import { commandLabel } from "./shortcutLabels";
 // child pane's header returns to its parent, a parent's badge lists every
 // direct child in a popover, and the pane menu lists parent and
 // siblings, each moved to only by its explicit Open. Every move
-// is one tracked focus; its pending and failed states show in the Agent area,
-// which stays on screen while the core moves the visible tab to the target,
-// and a failure never splits the parent or makes a pane.
+// is one tracked focus; the control that asked shows it in flight, a failure
+// is said in the window's corner with Retry (`relationAnswer.ts`), and a
+// failure never splits the parent or makes a pane.
 
 /**
  * A child pane's ancestors left of its title, root first (PRD
@@ -53,70 +52,23 @@ export function AncestorPath({ pane, actions, names = "wide" }: { pane: PaneRow;
 
 function AncestorStep({ pane, step, actions, names }: { pane: PaneRow; step: NonNullable<PaneRow["lineage_path"]>[number]; actions: Actions; names: "wide" | "always" }) {
   const { t } = useInterfaceTranslation();
-  const progress = useRelationProgress(pane.id, step.pane_id);
-  const pending = progress?.phase === "pending";
-  const failed = progress?.phase === "failed";
+  const pending = useRelationPending(pane.id, step.pane_id);
   const label = t("panes.relation.return", { name: step.label });
   return (
-    <Hint label={failed ? progress.message : label}>
+    <Hint label={label}>
       <button
         type="button"
-        className={`flex min-w-0 shrink items-center gap-xxs rounded-xs px-xxs outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 ${failed ? "text-destructive" : ""}`}
+        className="flex min-w-0 shrink items-center gap-xxs rounded-xs px-xxs outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
         aria-label={label}
         aria-busy={pending}
         data-pane-return={step.pane_id}
-        disabled={pending || (failed && !progress.retryable)}
+        disabled={pending}
         onClick={() => actions.followRelation(pane.id, step.pane_id, step.label)}
       >
-        <span className={`min-w-0 max-w-(--size-pane-child-chip-max) truncate ${names === "always" ? "inline" : "hidden pane-wide:inline"}`}>{failed && progress.retryable ? t("common.retry") : step.label}</span>
+        <span className={`min-w-0 max-w-(--size-pane-child-chip-max) truncate ${names === "always" ? "inline" : "hidden pane-wide:inline"}`}>{step.label}</span>
         <span aria-hidden="true" className="shrink-0 text-muted-foreground">{pending ? "…" : "›"}</span>
       </button>
     </Hint>
-  );
-}
-
-/**
- * The relationship focus the operator asked for, while it is in flight or
- * after it failed (B15). A visible source band owns this feedback; the Agent
- * area keeps it reachable when the core has moved that source out of view.
- */
-export function RelationStatus({ actions, visiblePaneIds }: { actions: Actions; visiblePaneIds: readonly string[] }) {
-  const { t } = useInterfaceTranslation();
-  const relation = useUiStore((s) => s.relation);
-  const outcome = useShellStore((s) => s.rest?.status?.pane_focus_request);
-  const band = useShellStore((s) => s.rest?.terminal?.headers?.[relation?.sourcePaneId ?? ""]?.band);
-  if (!relation) return null;
-  // A visible source band owns its move's feedback. Retain the existing
-  // fallback only when that band is no longer on screen or cannot show it.
-  if (visiblePaneIds.includes(relation.sourcePaneId) && band?.action?.pane_id === relation.targetPaneId) return null;
-  const state = relationState(relation, outcome, t);
-  if (!state) return null;
-  if (state.phase === "pending") {
-    return (
-      <div className="flex shrink-0 items-center gap-sm bg-card px-sm py-xxs text-caption text-muted-foreground" role="status" data-relation-status="pending">
-        <span className="min-w-0 flex-1 truncate">{t("panes.relation.opening", { name: relation.label })}</span>
-        <Button variant="ghost" size="sm" className="h-auto shrink-0 px-none text-muted-foreground hover:bg-transparent hover:text-foreground" data-relation-dismiss="true" onClick={() => actions.dismissRelation()}>
-          {t("workspace.dismiss")}
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div className="flex shrink-0 items-center gap-sm bg-card px-sm py-xxs text-caption" role="alert" data-relation-status="failed">
-      <Hint label={state.message} reveals>
-      <span className="min-w-0 flex-1 truncate text-destructive">
-        {state.message}
-      </span>
-      </Hint>
-      {state.retryable ? (
-        <Button variant="ghost" size="sm" className="h-auto shrink-0 px-none text-subtle-foreground hover:bg-transparent hover:text-foreground" data-relation-retry="true" onClick={() => actions.retryRelation()}>
-          {t("common.retry")}
-        </Button>
-      ) : null}
-      <Button variant="ghost" size="sm" className="h-auto shrink-0 px-none text-muted-foreground hover:bg-transparent hover:text-foreground" data-relation-dismiss="true" onClick={() => actions.dismissRelation()}>
-        {t("workspace.dismiss")}
-      </Button>
-    </div>
   );
 }
 
@@ -131,6 +83,7 @@ type PaneMenuId =
   | "fork_agent"
   | "fork_agent_side"
   | "copy_reference"
+  | "rename_session"
   | "mention"
   | "pair_view"
   | "close_pane"
@@ -138,6 +91,7 @@ type PaneMenuId =
   | "paste"
   | "select_all"
   | "find"
+  | "desk_terminal"
   | "split_right"
   | "split_down"
   | "toggle_zoom"
@@ -160,6 +114,13 @@ export type RevisitOffer = "hidden" | "star" | "done";
  * `plan`: the pane's session has a plan, so `작업 단계` opens its map (PRD hide-plan B11).
  */
 /**
+ * `Rename…` on an agent pane, which turns the head's title into a field
+ * (docs/ui-behavior/agent-panes.md): `ready` with the session known, `no_session`
+ * drawn disabled while the agent has reported none, `hidden` on a shell.
+ */
+export type RenameOffer = "hidden" | "ready" | "no_session";
+
+/**
  * What the pane's head moved into its menus (PRD lane-desk-pair-view B20,
  * B21): `mention`, the `@` list of an agent pane; `pair`, ◧, `off` to enter
  * pair view, on any pane (D-53), `on` on the pane in it to leave it.
@@ -181,7 +142,7 @@ function refusalText(reason: AgentActionRefusal | null | undefined, fallback: "p
   return reason && key in agentActionReasonsEnglish ? translate(key as keyof typeof agentActionReasonsEnglish) : translate(fallback);
 }
 
-export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer, terminal = false): MenuEntry<PaneMenuId>[] {
+export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer, terminal = false, rename: RenameOffer = "hidden"): MenuEntry<PaneMenuId>[] {
   const relationLabel = { parent: "panes.relation.parent", sibling: "panes.relation.sibling" } as const;
   // The head's `@` and ◧ lead the pane's own menu (B20, B21); a terminal's
   // menu draws ◧ with its layout items instead.
@@ -230,7 +191,8 @@ export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffe
   if (plan) agentActions.unshift({ id: "open_plan", icon: "plan", label: translate("panes.menu.plan"), unavailable: null });
   if (overview) agentActions.unshift({ id: "open_in_overview", icon: "overview", label: translate("panes.menu.openInOverview"), unavailable: null });
   if (agentActions.length > 0) items.push(...agentActions.map((item, index) => (index === 0 ? { ...item, separated: items.length > 0 } : item)));
-  items.push({ id: "copy_reference", icon: "copy", label: translate("panes.menu.copyReference"), unavailable: null, separated: items.length > 0 });
+  if (rename !== "hidden") items.push({ id: "rename_session", icon: "rename", label: translate("panes.agent.rename"), unavailable: rename === "ready" ? null : translate("workspace.unavailable.noSession"), separated: items.length > 0 });
+  items.push({ id: "copy_reference", icon: "copy", label: translate("panes.menu.copyReference"), unavailable: null, separated: items.length > 0 && rename === "hidden" });
   items.push({ id: "close_pane", menuLabel: translate("menus.closeTerminal"), icon: "close", label: translate("panes.close", { name: title }), unavailable: null, separated: true });
   return items;
 }
@@ -247,13 +209,21 @@ export type TerminalMenuContext = {
   /** The exact target right-clicked, retained even after the pointer leaves it. */
   link?: TerminalContextLink | null;
   reveal?: RevealHost;
+  /**
+   * The right-click landed on the pane's conversation rather than its terminal: no link, nothing that goes to the
+   * program (Paste, Select all), and 터미널로 보기 with its chord. `range` is the selection inside the conversation
+   * when the menu opened, which Copy hands back to the copy ⌘C runs.
+   */
+  conversation?: { terminalChord: string; range: Range | null };
 };
 
 /**
  * A right-click in the terminal: its link first, editing the text, then the tab's
- * layout around this pane, then everything the header menu offers.
+ * layout around this pane, then everything the header menu offers. Over the pane's
+ * conversation (`context.conversation`) the same menu keeps Copy and Find, offers
+ * the terminal in its place, and leaves out what goes to the terminal's program.
  */
-export function terminalMenuItems(pane: PaneRow, title: string, context: TerminalMenuContext, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer): MenuEntry<PaneMenuId>[] {
+export function terminalMenuItems(pane: PaneRow, title: string, context: TerminalMenuContext, archive: ArchiveOffer = { kind: "hidden" }, revisit: RevisitOffer = "hidden", overview = false, plan = false, head?: PaneHeadOffer, rename: RenameOffer = "hidden"): MenuEntry<PaneMenuId>[] {
   const { chords } = context;
   const items: MenuEntry<PaneMenuId>[] = [];
   const { target, found } = context.link ?? {};
@@ -273,11 +243,17 @@ export function terminalMenuItems(pane: PaneRow, title: string, context: Termina
     items.push({ id: "link_copy", icon: "copy", label: translate("workspace.menu.copyPath"), unavailable: null });
   }
   const editingStart = items.length;
+  const { conversation } = context;
   if (context.selection) items.push({ id: "copy", icon: "copy", label: translate("common.copy"), unavailable: null, shortcut: chords.copy });
+  if (!conversation) {
+    items.push(
+      { id: "paste", icon: "paste", label: translate("panes.menu.paste"), unavailable: null, shortcut: chords.paste },
+      { id: "select_all", icon: "select", label: translate("panes.menu.selectAll"), unavailable: null },
+    );
+  }
+  items.push({ id: "find", icon: "find", label: translate("panes.menu.find"), unavailable: null, shortcut: chords.find });
+  if (conversation) items.push({ id: "desk_terminal", icon: "terminal", label: translate("panes.conversation.showTerminal"), unavailable: null, shortcut: conversation.terminalChord || undefined });
   items.push(
-    { id: "paste", icon: "paste", label: translate("panes.menu.paste"), unavailable: null, shortcut: chords.paste },
-    { id: "select_all", icon: "select", label: translate("panes.menu.selectAll"), unavailable: null },
-    { id: "find", icon: "find", label: translate("panes.menu.find"), unavailable: null, shortcut: chords.find },
     { id: "split_right", icon: "split_right", label: splitLabel("right"), unavailable: null, separated: true, shortcut: chords.splitRight },
     { id: "split_down", icon: "split_down", label: splitLabel("down"), unavailable: null, shortcut: chords.splitDown },
     {
@@ -290,7 +266,7 @@ export function terminalMenuItems(pane: PaneRow, title: string, context: Termina
     ...(head ? [pairEntry(head.pair)] : []),
   );
   if (editingStart > 0) items[editingStart] = { ...items[editingStart]!, separated: true };
-  const paneItems = paneMenuItems(pane, title, archive, revisit, overview, plan, head, true).map((item, index) => (index === 0 ? { ...item, separated: true } : item));
+  const paneItems = paneMenuItems(pane, title, archive, revisit, overview, plan, head, true, rename).map((item, index) => (index === 0 ? { ...item, separated: true } : item));
   return [...items, ...paneItems];
 }
 
@@ -306,13 +282,27 @@ export function refuseNarrowSplits(items: MenuEntry<PaneMenuId>[], refusal: Pane
   return items.map((item) => (item.id === "split_right" || item.id === "fork_agent_side") && item.unavailable === null ? { ...item, unavailable: reason } : item);
 }
 
+/**
+ * Copy over a conversation's selection: the selection the right-click found is put back (the menu took the focus)
+ * and copied by the browser's own copy, so the copy listeners ⌘C reaches decide what lands on the clipboard
+ * (a message's own Markdown, or every message a selection runs across, `useBrowserSelection` in `thread-view.tsx`).
+ */
+function copyRange(range: Range) {
+  const selection = document.getSelection();
+  if (!selection) return;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  if (!document.execCommand("copy")) useShellStore.getState().noteDiagnostic("conversation menu: the browser refused the copy");
+}
+
 /** Where the menu opened, and what a terminal right-click knew then; its items are drawn from the pane as it is now. */
 type MenuOpen = { x: number; y: number; terminal: TerminalMenuContext | null };
 
 
-export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head?: PaneHeadOffer, onMention?: () => void) {
+export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head?: PaneHeadOffer, onMention?: () => void, onRename?: () => void) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState<MenuOpen | null>(null);
+  const afterClose = useRef<(() => void) | null>(null);
   const move = usePaneMove();
   const select = (id: PaneMenuId) => {
     if (move?.select(id)) return;
@@ -340,6 +330,8 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
         return actions.closePane(pane.id);
       case "mention":
         return onMention?.();
+      case "rename_session":
+        return onRename?.();
       case "pair_view":
         return actions.togglePairView(pane.id);
       case "sleep_agent":
@@ -358,17 +350,24 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
         return actions.forkPane(pane.id, "tab");
       case "fork_agent_side":
         return actions.forkPane(pane.id, "side");
-      case "copy":
+      case "copy": {
+        const range = open?.terminal?.conversation?.range;
+        if (range) return copyRange(range);
         void copySelection(pane.id, "pane menu");
         return;
+      }
       case "paste":
         void pasteClipboard(pane.id, "pane menu");
         return;
       case "select_all":
         return selectAllText(pane.id);
-      // The right-click focused this pane; each command still names it.
+      // The right-click focused this pane; each command still names it. The find bar takes the keyboard, so it opens
+      // once the menu has handed the keyboard back.
       case "find":
-        return actions.openFind(pane.id);
+        afterClose.current = () => actions.openFind(pane.id);
+        return;
+      case "desk_terminal":
+        return actions.togglePaneConversation(pane.id);
       case "split_right":
         return actions.split("right", pane.id);
       case "split_down":
@@ -386,13 +385,22 @@ export function usePaneMenu(pane: PaneRow, title: string, actions: Actions, head
   const revisit = useRevisitOffer(pane.id, open !== null);
   const overview = useShellStore((s) => open !== null && agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).has(pane.id));
   const plan = useShellStore((s) => open !== null && planOfPane(s.rest, pane.id) !== null);
+  const rename = useShellStore((s): RenameOffer => {
+    if (open === null || !onRename) return "hidden";
+    const agent = agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(pane.id);
+    return agent ? (agent.session_id ? "ready" : "no_session") : "hidden";
+  });
   const floor = useShellStore((s) => (open === null ? undefined : s.rest?.pane_floor?.split_right[pane.id]));
-  const items = refuseNarrowSplits(open === null ? [] : open.terminal ? terminalMenuItems(pane, title, open.terminal, archive, revisit, overview, plan, head) : paneMenuItems(pane, title, archive, revisit, overview, plan, head), floor);
+  const items = refuseNarrowSplits(open === null ? [] : open.terminal ? terminalMenuItems(pane, title, open.terminal, archive, revisit, overview, plan, head, rename) : paneMenuItems(pane, title, archive, revisit, overview, plan, head, false, rename), floor);
   if (move?.mutationBlocked(pane.id)) {
     for (const item of items) if (["close_pane", "split_right", "split_down", "toggle_zoom", "sleep_agent", "archive_session", "fork_agent", "fork_agent_side"].includes(item.id)) item.unavailable = t("menus.paneMove.busy");
   }
   if (open && move) items.splice(Math.max(0, items.length - 1), 0, ...move.menu(pane.id) as MenuEntry<PaneMenuId>[]);
-  const menu = <EntryPointMenu title={title} label={t("panes.menu.aria", { name: title })} items={items} onSelect={select} at={open} onClose={() => setOpen(null)} />;
+  const menu = <EntryPointMenu title={title} label={t("panes.menu.aria", { name: title })} items={items} onSelect={select} at={open} onClose={() => setOpen(null)} onClosed={() => {
+    const run = afterClose.current;
+    afterClose.current = null;
+    run?.();
+  }} />;
   return {
     menu,
     open: open !== null,
@@ -433,10 +441,7 @@ function useRevisitOffer(paneId: string, open: boolean): RevisitOffer {
   });
 }
 
-export function useRelationProgress(sourcePaneId: string, targetPaneId: string | null) {
-  const { t } = useInterfaceTranslation();
-  const relation = useUiStore((s) => s.relation);
-  const outcome = useShellStore((s) => s.rest?.status?.pane_focus_request);
-  if (!targetPaneId || relation?.sourcePaneId !== sourcePaneId || relation.targetPaneId !== targetPaneId) return null;
-  return relationState(relation, outcome, t);
+/** Whether the focus asked from `sourcePaneId` for `targetPaneId` is in flight. */
+export function useRelationPending(sourcePaneId: string, targetPaneId: string | null): boolean {
+  return useUiStore((s) => relationPending(s.relation, sourcePaneId, targetPaneId));
 }

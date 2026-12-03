@@ -42,7 +42,7 @@ const UPDATE = 10_000;
 const ON_POINT = 11_000;
 const ON = 11_600;
 
-const AGENTS = ["claude", "codex", "opencode", "antigravity", "cursor", "grok"];
+const AGENTS = ["claude", "codex", "pi", "antigravity", "cursor", "grok"];
 
 export function SkillsScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();

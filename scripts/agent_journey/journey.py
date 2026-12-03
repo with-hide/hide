@@ -33,6 +33,10 @@ LETTER_SECONDS = 240
 SLEEP_SECONDS = 90
 WAKE_SECONDS = 150
 ATTACH_SECONDS = 30
+# The lines of a Codex pane read for its offer of a cheaper model, which
+# takes the bottom 13 of an 80x24 pane, and how long Esc has to close it.
+LIMIT_OFFER_LINES = 30
+LIMIT_OFFER_SECONDS = 10
 TURN_POLL_SECONDS = 1
 # The moments a turn's trace keeps: each change of the row's activity, up to
 # this many, with the screen and the engine's reading at that change.
@@ -40,8 +44,15 @@ TURN_TRACE_CAP = 8
 # The grid the journey's one view of a pane draws at.
 VIEW_COLS, VIEW_ROWS = 120, 40
 # Refusals the product answers while the same spawn is still under way, each
-# saying to ask again with the same intent.
-RETRY = ("request_timeout", "spawn_busy", "native_identity_unavailable")
+# saying to ask again with the same intent, by code, and the one cause
+# (`error.spawn.cause`) a code is asked again for, or None for every cause.
+# A brief the agent was not ready for within the core's 30 s wait
+# (`brief_not_submitted`, cause `not_ready`) is typed by the same command
+# again: a fresh private home's Pi was still downloading its tools at that
+# wait (the journey account's run on 179253a3, 2026-12-01). Another cause of
+# it (a question its screen asks, an agent that ended) is the start's answer.
+RETRY = {"request_timeout": None, "spawn_busy": None, "native_identity_unavailable": None,
+         "brief_not_submitted": "not_ready"}
 # An agent whose letters ride its next prompt confirms one once its host
 # wrote the reply after it (Pi, omp), which can land after the turn reads idle.
 CONFIRM_SECONDS = 60
@@ -112,13 +123,30 @@ def token():
     return "JOURNEY-" + secrets.token_hex(4).upper()
 
 
+def refused_spawn(answer):
+    """The spawn a refusal names (`error.spawn`): its id, pane and cause; empty
+    when it names none."""
+    error = answer.get("error") if isinstance(answer, dict) else None
+    spawn = error.get("spawn") if isinstance(error, dict) else None
+    return spawn if isinstance(spawn, dict) else {}
+
+
 def refused_pane(answer):
     """The pane a refused spawn still names in its refusal, which is the one
     the hook that could not report ran in; None when it names none."""
-    error = answer.get("error") if isinstance(answer, dict) else None
-    spawn = error.get("spawn") if isinstance(error, dict) else None
-    pane = spawn.get("pane") if isinstance(spawn, dict) else None
+    pane = refused_spawn(answer).get("pane")
     return pane if isinstance(pane, str) and pane else None
+
+
+def retried(answer):
+    """Whether a spawn's answer is one RETRY asks again with the same intent."""
+    if isinstance(answer, dict) and answer.get("ok") is True:
+        return False
+    code = cells.refusal(answer)[0]
+    if code not in RETRY:
+        return False
+    cause = RETRY[code]
+    return cause is None or refused_spawn(answer).get("cause") == cause
 
 
 def prompt(value):
@@ -294,14 +322,17 @@ class Journey:
     def settle(self, name, verdict, evidence=None, pane=None):
         """`pane` the pane the cell measured when it is not the agent's own,
         as a fork's is. A cell whose turn the agent never answered, while its
-        provider still refused that conversation's request, is not measured,
-        and so is every cell of the agent still open: the provider answers
-        its next turns the same way, and a retry spends the requests again.
-        Any other failure stays one."""
+        provider refused that conversation's request, is not measured, and
+        so is every cell of the agent still open: the provider answers its
+        next turns the same way, and a retry spends the requests again. The
+        pane's screen is kept with it, as a failure's is. Any other failure
+        stays one."""
         status, reason = verdict
-        refused = self.provider_refusal() if cells.kind(verdict) == cells.NO_ANSWER else None
+        refused = self.provider_refusal(pane) if cells.kind(verdict) == cells.NO_ANSWER else None
         if refused:
             self.record["provider_limit"] = {"cell": name, "reason": refused, "failure": reason}
+            screen = self.kept(name, "pane.txt", lambda: self.capture(name, pane))
+            evidence = ", ".join(value for value in (evidence, screen) if value) or None
             cells.settle(self.table, self.id, name, cells.NOT_MEASURED, refused, evidence)
             cells.settle_agent(self.table, self.id, refused)
             return False
@@ -313,16 +344,26 @@ class Journey:
         cells.settle(self.table, self.id, name, status, reason, evidence)
         return status == cells.PASS
 
-    def provider_refusal(self):
+    def provider_refusal(self, pane=None):
         """Why the agent's provider refused its conversation's request in
-        the running step, read where the agent itself records it
-        (provider_limit.py), or None."""
-        if self.kind != "codex" or self.provider_mark is None or not self.session:
+        the running step, read where the agent itself records it (Codex's
+        log) or shows it (the screen of `pane`, the pane the cell measured,
+        else the agent's own), or None (provider_limit.py)."""
+        if self.kind == "codex" and self.provider_mark is not None and self.session:
+            try:
+                refused = provider_limit.codex_refusal(self.codex_home(), self.provider_mark, self.session)
+            except provider_limit.Unreadable as error:
+                self.record.setdefault("provider_limit_unread", []).append(str(error))
+            else:
+                if refused:
+                    return refused
+        pane = pane or self.pane
+        if not pane:
             return None
         try:
-            return provider_limit.codex_refusal(self.codex_home(), self.provider_mark, self.session)
-        except provider_limit.Unreadable as error:
-            self.record.setdefault("provider_limit_unread", []).append(str(error))
+            return provider_limit.screen_limit(self.controller.read_pane(pane, visible=True))
+        except ProcessError as error:
+            self.record.setdefault("provider_limit_unread", []).append(f"{pane}: {error}")
             return None
 
     def codex_home(self):
@@ -508,7 +549,7 @@ class Journey:
         while True:
             answer = self.controller.hide(args)
             attempts.append(answer)
-            if answer.get("ok") is True or cells.refusal(answer)[0] not in RETRY:
+            if not retried(answer):
                 break
             if time.monotonic() > end:
                 break
@@ -542,7 +583,7 @@ class Journey:
         if spawned[0] != cells.PASS:
             self.pane = self.pane or self.pane_of(answer)
         # A refused spawn's pane closes with the rest too: one left open held
-        # OpenCode's 293 MB until the guardian's 2 GiB cap ended the run's
+        # its agent's 293 MB until the guardian's 2 GiB cap ended the run's
         # daemon (Windows, run 42586901056).
         self.opened.append(self.pane)
         self.checkout = worktree.resolve()
@@ -823,6 +864,9 @@ class Journey:
                 "state", "bell_line", "hook_confirmed", "bell_attempts", "bell_turn", "tool_handovers")})
             if done(shown):
                 break
+            # A letter Hide holds while the agent asks is delivered once the
+            # operator answers; the journey answers only Codex's limit offer.
+            self.answer_limit_offer(self.engine_agent() or {})
             if self.runtime.owner.cancelled.wait(3):
                 raise Cancelled("run_cancelled")
         return shown
@@ -1036,12 +1080,19 @@ class Journey:
                     self.evidence("profile", record), pane=journey.pane)
 
     def take_keys(self, record):
+        """Opens the agent (`attach`), and the keys go once Herdr reads the
+        agent ready. Whether its terminal took them is left in `record`."""
+        if not self.attach(record):
+            return False
+        self.wait_ready()
+        return True
+
+    def attach(self, record):
         """Opens the agent as the operator does: opening it puts its tab on
         screen, which attaches its terminal; the screen gives the terminal
         its grid once it exists and waits for a size, as the shell's terminal
-        view does, and the keys go once it takes this screen's keys and
-        Herdr reads the agent ready. Whether it took them is left in
-        `record`."""
+        view does, until it takes this screen's keys. Whether it took them
+        is left in `record`."""
         self.daemon.dispatch("focus_pane", {"pane_id": self.pane, "origin": "operator", "focus_device": False})
         states = record["terminal"] = []
 
@@ -1059,7 +1110,6 @@ class Journey:
         except ProcessError as error:
             record["attach_wait"] = str(error)
             return False
-        self.wait_ready()
         return True
 
     def type_prompt(self, record, text):
@@ -1095,22 +1145,57 @@ class Journey:
 
     def wait_at_rest(self):
         """The engine reads the agent idle or done, the state Sleep needs."""
+        def at_rest():
+            agent = self.answer_limit_offer(self.engine_agent() or {})
+            return agent.get("agent_status") in ("idle", "done")
         try:
-            self.runtime.wait(lambda: (self.engine_agent() or {}).get("agent_status") in ("idle", "done"), 60)
+            self.runtime.wait(at_rest, 60)
         except ProcessError as error:
             raise ProcessError(f"agent_not_at_rest: engine reads {(self.engine_agent() or {}).get('agent_status')}"
                                ) from error
 
     def wait_ready(self):
         """The engine reads the woken agent ready for input."""
+        def ready():
+            agent = self.answer_limit_offer(self.engine_agent() or {})
+            return (agent and agent.get("interactive_ready", True) and agent.get("agent_status") in ("idle", "done")
+                    and not agent.get("launch_pending"))
         try:
-            self.runtime.wait(lambda: (agent := self.engine_agent()) and agent.get("interactive_ready", True)
-                              and agent.get("agent_status") in ("idle", "done") and not agent.get("launch_pending"), 60)
+            self.runtime.wait(ready, 60)
         except ProcessError as error:
             agent = self.engine_agent() or {}
             raise ProcessError(f"agent_not_ready_for_input: engine reads {agent.get('agent_status')}, "
                                f"interactive_ready {agent.get('interactive_ready')}, "
                                f"launch_pending {agent.get('launch_pending')}") from error
+
+    def answer_limit_offer(self, agent):
+        """Answers Codex's offer of a cheaper model, which it opens after a
+        turn while the account nears its limit, once per process
+        (provider_limit.codex_limit_offer), as the operator does: they open
+        the pane (`attach`), since a key reaches no terminal this screen has
+        not attached, and press one Esc, which keeps the model. It answers
+        only while Hide reads the agent asking (with-hide/hide#3346), so a
+        row that reads the offer at rest still fails the cell that types
+        into it, and waits for the offer to close: a second Esc on Codex's
+        empty composer opens its backtrack. Each answer is kept in the
+        record with its step. Returns `agent`, the row it was given, so a
+        wait reads it on."""
+        if self.kind != "codex" or agent.get("agent_status") != "blocked":
+            return agent
+        if not provider_limit.codex_limit_offer(self.controller.read_pane(self.pane, lines=LIMIT_OFFER_LINES)):
+            return agent
+        answer = {"step": self.running[0]["step"] if self.running else None, "pane": self.pane}
+        self.record.setdefault("limit_offer", []).append(answer)
+        if not self.attach(answer):
+            raise ProcessError("codex_limit_offer_unanswered: the pane's terminal never took this screen's keys "
+                               "(transport " + " -> ".join(map(str, answer["terminal"])) + ")")
+        self.daemon.dispatch("key", {"pane_id": self.pane, "bytes_base64": base64.b64encode(b"\x1b").decode()})
+        try:
+            self.runtime.wait(lambda: not provider_limit.codex_limit_offer(
+                self.controller.read_pane(self.pane, lines=LIMIT_OFFER_LINES)), LIMIT_OFFER_SECONDS)
+        except ProcessError as error:
+            raise ProcessError("codex_limit_offer_open: Esc left Codex's offer of a cheaper model open") from error
+        return agent
 
     def untrusted(self, repository):
         """A start in a repository the account never trusted, with no preparation."""
@@ -1120,10 +1205,7 @@ class Journey:
         worktree = self.runtime.probe / "worktrees-untrusted" / self.id
         # The prompt reaches the agent as Hide's own first input does: the
         # agent's prompt argument where its ladder starts with it, typed
-        # where Hide never launches one. OpenCode 2.4.2 started cold sends a
-        # `--prompt` before its configuration names the model, to its own
-        # hosted one (hand run 46094104848, Linux and macOS alike), the race
-        # its declaration types around.
+        # where Hide never launches one.
         typed = self.own_rungs and not self.launches()
         args, answer, attempts = self.spawn("journey-untrusted-" + self.id, repository, "journey-untrusted-" + self.id,
                                             worktree, prompt(value), brief=typed)
@@ -1170,7 +1252,7 @@ class Journey:
 
     def requests(self):
         """Model requests the run's sessions of this agent made."""
-        return model_requests(self.kind, self.paths, self.sessions)
+        return model_requests(self.kind, self.paths)
 
     def engine_view(self, worktree):
         """What the core holds for a refused spawn: its workspaces and whether

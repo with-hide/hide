@@ -1,5 +1,5 @@
-//! OpenCode's plugin (the 1.x file and OpenCode 2's two halves) and Pi's and
-//! omp's extension on Windows (`docs/agent-hooks.md`, Installing): the files
+//! Pi's and omp's extension on Windows (`docs/agent-hooks.md`, Installing):
+//! the files
 //! this build writes, loaded in Node by `tests/windows/scripts.mjs` as each
 //! host loads them, start the real helper by the path the file names, with
 //! no shell, from a folder whose name has a space, a quote, brackets and a
@@ -12,7 +12,7 @@
 //! recorded that in the home's delivery diagnostics, while the result went
 //! on unchanged. No daemon runs on the runner, so a
 //! letter reaching the result is proved by the Unix script tests
-//! (`opencode_plugin.rs`, `pi_extension.rs`), which `docs/INSTALL.md`
+//! (`pi_extension.rs`), which `docs/INSTALL.md`
 //! records.
 //!
 //! Node is required, not optional: a run without it proves nothing about the
@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hide_agent_hooks::plugin::PluginFile;
-use hide_agent_hooks::{HELPER_BINARY_NAME, opencode, pi_extension};
+use hide_agent_hooks::{HELPER_BINARY_NAME, pi_extension};
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -37,32 +37,21 @@ struct Answered {
     tool_result: String,
 }
 
-/// Writes the agent's files and names the one the host loads first. The
-/// route names the home's own state folder, as the kit writes it: a hook
-/// whose route named a folder nothing made would write nothing anywhere,
-/// and these tests read what the helper recorded in the home.
-fn write(agent: &str, files: &[&PluginFile], home: &Path, helper: &Path) -> PathBuf {
+/// Writes the agent's file and names it. The route names the home's own
+/// state folder, as the kit writes it: a hook whose route named a folder
+/// nothing made would write nothing anywhere, and these tests read what the
+/// helper recorded in the home.
+fn write(agent: &str, file: &PluginFile, home: &Path, helper: &Path) -> PathBuf {
     let state = crate::state_of(home);
     let target = crate::hook_target_at(helper, &state);
-    if let [file] = files {
-        // `.mjs`: Node reads the file as the ES module each host loads.
-        let script = home.join(format!("{agent}.mjs"));
-        std::fs::write(&script, file.text(target)).unwrap();
-        return script;
-    }
-    // OpenCode 2's folder, whose halves import each other by name, read as ES
-    // modules as OpenCode reads them.
-    let folder = home.join(agent);
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("package.json"), r#"{"type":"module"}"#).unwrap();
-    for file in files {
-        std::fs::write(folder.join(file.file_name), file.text(target)).unwrap();
-    }
-    folder.join(files[0].file_name)
+    // `.mjs`: Node reads the file as the ES module each host loads.
+    let script = home.join(format!("{agent}.mjs"));
+    std::fs::write(&script, file.text(target)).unwrap();
+    script
 }
 
-fn run(agent: &str, files: &[&PluginFile], home: &Path, helper: &Path) -> Answered {
-    let script = write(agent, files, home, helper);
+fn run(agent: &str, file: &PluginFile, home: &Path, helper: &Path) -> Answered {
+    let script = write(agent, file, home, helper);
     let output = Command::new("node")
         .arg(crate_dir().join("tests/windows/scripts.mjs"))
         .current_dir(home)
@@ -91,19 +80,14 @@ fn the_scripts_start_the_helper_by_its_path_and_carry_its_guidance() {
     std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_hide-agent-hooks"), &helper).unwrap();
 
-    for (agent, files) in [
-        ("opencode", &[&opencode::V1][..]),
-        ("opencode2", &[&opencode::SERVER, &opencode::TUI]),
-        ("pi", &[&pi_extension::PI]),
-        ("omp", &[&pi_extension::OMP]),
-    ] {
+    for (agent, file) in [("pi", &pi_extension::PI), ("omp", &pi_extension::OMP)] {
         let record = home
             .join(".hide")
             .join("agent-hooks")
             .join("delivery-diagnostics.json");
         // Each agent's run proves its own ask.
         let _ = std::fs::remove_file(&record);
-        let answered = run(agent, files, home, &helper);
+        let answered = run(agent, file, home, &helper);
         let added = &answered.prompts;
         assert!(
             added

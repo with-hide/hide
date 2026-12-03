@@ -42,18 +42,19 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, resetForHost, setListScope, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { appHost } from "./appHost";
-import { appPushRefused, syncAppPush } from "./appPush";
-import { browserPushResult, forgetPush, syncPush } from "./push";
+import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
+import { browserPushResult, forgetPush, forgetPushResult, syncPush } from "./push";
 import { RelaySocket, type PhoneSocket } from "./relaySocket";
-import { bindUploads, dropFiles, filesSent, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
-import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, validMachine, type PairedHost } from "./hosts";
+import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validMachine, type PairedHost } from "./hosts";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
 
 let relayHost: PairedHost | null = null;
@@ -135,7 +136,15 @@ function failPendingSleep(): void {
  * comes back to the foreground. One timer, re-armed for what is left of the
  * wait, so a frame costs one timestamp and no timer.
  */
-type Watch = { ws: PhoneSocket; ready: boolean; heardAt: number; askedAt: number | null; timer: number | null };
+type Watch = {
+  ws: PhoneSocket; ready: boolean; heardAt: number; askedAt: number | null; timer: number | null;
+  /** When this phone last sent hided anything on the socket. */
+  sentAt: number;
+  /** When it last sent something hided is known to have heard: a send that a frame from hided came after, which a dead link never brings. */
+  reachedAt: number;
+  /** How long hided keeps a connection it hears nothing from, as its hello says (`silent_limit_ms`); null from a computer that does not. */
+  silentLimit: number | null;
+};
 let watch: Watch | null = null;
 let pingCounter = 0;
 
@@ -150,7 +159,8 @@ function armWatch(w: Watch, ms: number): void {
 
 function startWatch(ws: PhoneSocket): void {
   stopWatch();
-  const w: Watch = { ws, ready: false, heardAt: Date.now(), askedAt: null, timer: null };
+  const now = Date.now();
+  const w: Watch = { ws, ready: false, heardAt: now, askedAt: null, timer: null, sentAt: now, reachedAt: now, silentLimit: null };
   watch = w;
   armWatch(w, OPEN_MS);
 }
@@ -165,6 +175,7 @@ function askHided(w: Watch): void {
   w.askedAt = Date.now();
   try {
     w.ws.send(JSON.stringify({ type: "ping", id: pingCounter } satisfies PhoneMessage));
+    w.sentAt = w.askedAt;
   } catch {
     lose(w.ws);
     return;
@@ -190,9 +201,35 @@ function checkWatch(w: Watch): void {
   }
   const limit = w.ready ? IDLE_MS : OPEN_MS;
   const quiet = now - w.heardAt;
-  if (quiet < limit) armWatch(w, limit - quiet);
+  // Over the relay hided hears only this phone's frames, so a phone that only listens (a busy list it never presses) sends one well
+  // inside hided's limit too; a computer without a limit (older, or a direct socket whose browser answers hided's ping) needs none.
+  const unsent = w.ready && w.silentLimit !== null ? sendEvery(w.silentLimit) - (now - w.sentAt) : Infinity;
+  const left = Math.min(limit - quiet, unsent);
+  if (left > 0) armWatch(w, left);
+  else if (dropped(w, now)) replace(w);
   else if (w.ready) askHided(w);
   else lose(w.ws);
+}
+
+/**
+ * Whether hided has let this socket go by its own rule: it ends a relay connection it heard nothing from for `silentLimit`, and the
+ * last thing this phone knows reached it is older than that. A send still unanswered does not count, so a ping into a dead link never
+ * makes the socket look heard. Without a limit (an older computer, a direct socket) only an unanswered ping tells.
+ */
+function dropped(w: Watch, now: number): boolean {
+  return w.ready && w.silentLimit !== null && now - w.reachedAt >= w.silentLimit;
+}
+
+/** How long a phone that only listens goes without sending: at most its own idle wait, and half of hided's limit, so one ask that
+ * is late or lost still leaves a second inside it. */
+function sendEvery(silentLimit: number): number {
+  return Math.min(IDLE_MS, silentLimit / 2);
+}
+
+/** Replaces a socket hided has dropped at once: asking it would only wait out the ping's answer and the retry's delay. */
+function replace(w: Watch): void {
+  lose(w.ws);
+  retryNow();
 }
 
 /** Gives up a socket hided no longer answers, without waiting for the browser to close it. */
@@ -207,11 +244,17 @@ function lose(ws: PhoneSocket): void {
   settleLoss(ws, false);
 }
 
-/** The phone came back (foreground, network): check at once instead of trusting the last state. */
+/**
+ * The phone came back (foreground, network): check at once instead of trusting the last state. A socket hided has dropped
+ * (`dropped`) is replaced now, since a page that was suspended cannot tell it from a live one by waiting; any other is asked, so a
+ * live slow socket stays.
+ */
 function wake(): void {
   if (stopped) return;
   if (!watch) {
     retryNow();
+  } else if (dropped(watch, Date.now())) {
+    replace(watch);
   } else if (watch.ready) {
     askHided(watch);
   } else {
@@ -226,7 +269,7 @@ function socketUrl(): string {
 
 export function send(message: PhoneMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
-  try { socket.send(JSON.stringify(message)); return true; }
+  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); return true; }
   catch { if (socket) lose(socket); return false; }
 }
 bindUploads(send);
@@ -259,10 +302,19 @@ function connect(): void {
   if (!demo && !pairCode && !credential) return;
   const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
   let refused = false;
-  const ws: PhoneSocket = demo ? new DemoSocket() : relayHost ? new RelaySocket(relayHost, () => {
-    stopped = true;
-    window.location.replace(`/?host=${encodeURIComponent(relayHost!.room)}`);
+  const host = relayHost;
+  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, (joined) => {
+    if (socket !== ws) return;
+    // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open. The join's answer goes
+    // with it, so the start page opens that bundle (or its update screen) at once instead of this one again from the stale saved one.
+    stop();
+    const query = new URLSearchParams(window.location.search);
+    query.delete("connect");
+    query.set("host", host.room);
+    query.set(JOINED_PROTOCOL_KEY, String(joined));
+    window.location.replace(`/?${query}`);
   }, (reason) => {
+    if (socket !== ws) return;
     // The relay's day is spent: an upload stops with its own line rather than starting again on every retry.
     if (reason === "daily_limit") uploadsLost(reason);
     if (["connection_limit", "room_limit", "rate_limit", "daily_limit", "frame_limit"].includes(reason)) patch({ relayError: "busy" });
@@ -270,9 +322,17 @@ function connect(): void {
   }) : new WebSocket(socketUrl());
   socket = ws;
   startWatch(ws);
-  ws.onopen = () => ws.send(JSON.stringify(first));
+  ws.onopen = () => {
+    ws.send(JSON.stringify(first));
+    // hided counts a connection's silence from its first frame, which its hello answers.
+    if (watch?.ws === ws) watch.sentAt = Date.now();
+  };
   ws.onmessage = (event) => {
-    if (watch) watch.heardAt = Date.now();
+    if (watch) {
+      watch.heardAt = Date.now();
+      // A frame from hided after a send means the link carried it.
+      watch.reachedAt = watch.sentAt;
+    }
     let frame: ServerFrame;
     try {
       frame = JSON.parse(String(event.data)) as ServerFrame;
@@ -294,11 +354,15 @@ function connect(): void {
     if (frame.type === "hello") {
       attempt = 0;
       if (relayHost) {
-        relayHost = { ...relayHost, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
+        // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
+        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
         patch({ relayError: usePhone.getState().relayError === "loadError" ? "loadError" : null });
         storeCredential(credential);
       }
-      if (watch) watch.ready = true;
+      if (watch) {
+        watch.ready = true;
+        watch.silentLimit = typeof frame.silent_limit_ms === "number" && frame.silent_limit_ms > 0 ? frame.silent_limit_ms : null;
+      }
       applyFrame(frame);
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.
       if (frame.attachments === true) uploadsConnected();
@@ -381,7 +445,9 @@ function connect(): void {
 
 /** The socket is gone, closed or given up: the screen says so and the retries go on (B23). */
 function settleLoss(ws: PhoneSocket, refused: boolean): void {
-  if (socket === ws) socket = null;
+  // A socket another one has replaced settles nothing of the new one.
+  if (socket !== ws) return;
+  socket = null;
   stopWatch();
   const state = usePhone.getState();
   failPendingSleep();
@@ -436,10 +502,10 @@ function reopenDetail(): void {
   if (!detail) return;
   // A new detail on hided starts the conversation over from its newest page.
   patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null } });
-  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true });
+  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true });
 }
 
-/** Opens an agent's detail; the eye row of the list opens it on 볼 것 (B11), any other row on the conversation. */
+/** Opens an agent's detail; a `look` row of the list opens it on 볼 것 (B11), any other row on the conversation. */
 export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void {
   const state = usePhone.getState();
   if (!state.groups) {
@@ -449,9 +515,9 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   const view: DetailView = "conversation";
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFiles();
-  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null }, inputError: null, pendingInput: null });
+  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null }, inputError: null, pendingInput: null });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
-  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true });
+  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true });
 }
 
 /**
@@ -537,7 +603,7 @@ function failLoadingLook(): void {
 }
 
 /**
- * What the phone drew about a View, however much of it: a loading, closed, failed or unreachable screen, or an outside file with no desktop app open to read it, is not that (B24, D-15).
+ * What the phone drew about a View, however much of it: a loading, closed, refused, failed or unreachable screen, or an outside file with no desktop app open to read it, is not that (B24, D-15).
  * A file gone, outside every checkout, or an outside file the desktop app can no longer read is, like one too large: its reason is all there is to see of it, here or on the desktop.
  * A page with no picture is seen only when nothing would draw it later: one with a reason (no desktop app, another computer's window, not drawn yet)
  * is still to be seen, as an outside file with no desktop app is, and the operator acts on the Mac first.
@@ -545,7 +611,7 @@ function failLoadingLook(): void {
  */
 const SEEN: Record<LookContent["state"], boolean> = {
   loading: false, text: true, image: true, changes: true, shot: true, html: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
-  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, failed: false,
+  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false,
 };
 
 function seen(content: LookContent): boolean {
@@ -785,6 +851,16 @@ export function sendInterrupt(): void {
   patch(sent ? { pendingInput: { requestId, kind: "interrupt" }, inputError: null } : { inputError: inputFailure("offline") });
 }
 
+/** `그대로 보내기` on the strip over the reply: one Enter where the terminal's input still holds the words it shows; the reply's own words stay. */
+export function sendLeftover(text: string): void {
+  const state = usePhone.getState();
+  const detail = state.detail;
+  if (!detail || state.pendingInput) return;
+  const requestId = newRequestId();
+  const sent = send({ type: "input", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, leftover: text });
+  patch(sent ? { pendingInput: { requestId, kind: "key" }, inputError: null } : { inputError: inputFailure("offline") });
+}
+
 /** A press on the open detail's waiting words (PRD desk-queue B32): ✕ or `보내기` on line `id`, or the whole line's moves. */
 export function sendQueue(action: QueueAction, id?: number): void {
   const state = usePhone.getState();
@@ -884,7 +960,10 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   const { pendingInput: pending } = usePhone.getState();
   // A result for a reply or key no longer waited on (its detail closed) is not this one's.
   if (!pending || pending.kind === "choice" || (requestId !== undefined && pending.requestId !== requestId)) return;
-  patch({ pendingInput: null, inputError: ok ? null : inputFailure(reason, usePhone.getState().answer) });
+  // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
+  // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
+  const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
+  patch({ pendingInput: null, inputError: ok || strip ? null : inputFailure(reason, usePhone.getState().answer) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
     if (ok && detail && lastReply) filesSent(detail.key, lastReply.files);
@@ -974,7 +1053,9 @@ function onStartResult(frame: Extract<ServerFrame, { type: "start_result" }>): v
   patch({ startSheet: CLOSED_SHEET, startedAgent: key });
   send({ type: "start_sheet", open: false });
   openStarted();
-  window.setTimeout(() => {
+  if (startedTimer !== null) window.clearTimeout(startedTimer);
+  startedTimer = window.setTimeout(() => {
+    startedTimer = null;
     if (!sameKey(usePhone.getState().startedAgent, key)) return;
     patch({ startedAgent: null });
     openDetail(key);
@@ -1267,41 +1348,147 @@ export function leaveDemo(connectReal = false): void {
 }
 
 async function startRelay(): Promise<void> {
+  // The page's own listeners first: a notification that names another computer while this load still reads is the newer ask, and
+  // wins, so whatever this load would have shown (a pairing, a saved computer, a failure) is dropped, and the page it opened lives on.
+  listenToPage();
+  const ask = ++asked;
   try {
-    try { relayPair = await takePairing(); }
-    catch { patch({ screen: "unpaired", relayError: "qrError" }); return; }
+    let pair: PairingQr | null;
+    try { pair = await takePairing(); }
+    catch { if (ask === asked) patch({ screen: "unpaired", relayError: "qrError" }); return; }
+    if (ask !== asked) return;
+    relayPair = pair;
     const query = new URLSearchParams(window.location.search);
-    const tag = query.get("open");
-    if (tag) {
-      const { open } = parseFragment(`#open=${encodeURIComponent(tag)}`);
-      if (open) patch({ pendingOpen: open });
-    }
-    // Another computer's automation that stopped for a person, pressed in the gathered view, opens on its page here.
-    const automation = query.get("automation");
-    if (automation) openAutomation(automation);
-    // Likewise another computer's mission that is its own 내 차례 item.
-    const mission = query.get("mission");
-    if (mission) openMission(mission);
-    if (relayPair) {
-      relayHost = { room: relayPair.room, noiseKey: relayPair.noise_key, name: relayPair.name,
+    openAsked(query);
+    if (pair) {
+      relayHost = { room: pair.room, noiseKey: pair.noise_key, name: pair.name,
         credential: null, protocol: PHONE_PROTOCOL, lastSeen: null };
-      patch({ screen: "pair", macName: relayPair.name });
+      patch({ screen: "pair", macName: pair.name, room: pair.room });
       if (query.get("connect") === "1") pairNow();
     } else {
-      relayHost = (await hostStore().list()).find((host) => host.room === query.get("host")) ?? null;
-      if (!relayHost) { window.location.replace("/"); return; }
-      credential = relayHost.credential;
-      // A revoked device opened from a link or a notification says so without dialing it.
-      if (!credential) { stopped = true; patch({ screen: "refused", refusal: "revoked" }); return; }
-      patch({ screen: "app", macName: relayHost.name, unreachable: !navigator.onLine });
-      connect();
+      const host = (await hostStore().list()).find((saved) => saved.room === query.get("host"));
+      if (ask !== asked) return;
+      if (!host) { window.location.replace("/"); return; }
+      enter(host);
     }
-    window.addEventListener("online", wake);
-    window.addEventListener("offline", () => { if (socket) lose(socket); });
-    document.addEventListener("visibilitychange", () => { if (!hidden()) wake(); });
-    window.addEventListener("pagehide", stop);
-    window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
-  } catch { patch({ screen: "unpaired", relayError: "storage" }); }
+  } catch { if (ask === asked) patch({ screen: "unpaired", relayError: "storage" }); }
+}
+
+/** What the hosted page follows for as long as it is open: the network, the foreground, leaving, and Back between computers. */
+function listenToPage(): void {
+  window.addEventListener("online", wake);
+  window.addEventListener("offline", () => { if (socket) lose(socket); });
+  document.addEventListener("visibilitychange", () => { if (!hidden()) wake(); });
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
+  // Back and forward between computers this page switched to in place follow the address as a load of it would.
+  window.addEventListener("popstate", () => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("host") === relayHost?.room) { asked += 1; return; }
+    void keptHost(query.get("host")).then((host) => {
+      if (host !== undefined) { if (host) switchTo(host, query); else window.location.reload(); }
+    });
+  });
+}
+
+/** What a start-page address asks to open once its computer is on screen: an agent (`open`), an automation or a mission. */
+function openAsked(query: URLSearchParams): void {
+  const tag = query.get("open");
+  if (tag) {
+    const { open } = parseFragment(`#open=${encodeURIComponent(tag)}`);
+    if (open) openNoticed(open);
+  }
+  // Another computer's automation that stopped for a person, pressed in the gathered view, opens on its page here.
+  const automation = query.get("automation");
+  if (automation) openAutomation(automation);
+  // Likewise another computer's mission that is its own 내 차례 item.
+  const mission = query.get("mission");
+  if (mission) openMission(mission);
+}
+
+/** Connects this page to a saved computer: the one path a page load and an in-place switch take. */
+function enter(host: PairedHost): void {
+  relayHost = host;
+  credential = host.credential;
+  // A revoked device opened from a link or a notification says so without dialing it.
+  if (!credential) { stopped = true; patch({ screen: "refused", refusal: "revoked" }); return; }
+  stopped = false;
+  attempt = 0;
+  patch({ screen: "app", macName: host.name, room: host.room, unreachable: !navigator.onLine });
+  connect();
+}
+
+/**
+ * Puts another saved computer on this page in place of the open one, as a load of its address would but without loading the page:
+ * this connection ends (a late frame of it reaches nothing), every request and read it carried is forgotten, the store starts over
+ * from nothing of the old computer, and the new one is entered. A computer of another phone protocol is found at its join, before
+ * anything is sent, and loads the start page then (`connect`).
+ */
+function switchTo(host: PairedHost, query: URLSearchParams): void {
+  stop();
+  // A pairing this page was making is the computer before's: its one-time code never reaches the next one.
+  relayPair = null;
+  pairCode = null;
+  forgetRequests();
+  dropTransfer();
+  forgetUploads();
+  forgetPushResult();
+  forgetAppPushResult();
+  resetForHost(listScopeOf(query));
+  openAsked(query);
+  enter(host);
+}
+
+/** The wait for an agent this phone just started to appear in the list. */
+let startedTimer: number | null = null;
+
+/** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
+function forgetRequests(): void {
+  lastReply = null;
+  lastMissionAnswer = null;
+  lastMaterial = null;
+  lastStart = null;
+  lastMerge = null;
+  lastAutomation = null;
+  lastDelegate = null;
+  if (reopenGiveUp) clearTimeout(reopenGiveUp);
+  reopenGiveUp = null;
+  if (startedTimer !== null) window.clearTimeout(startedTimer);
+  startedTimer = null;
+}
+
+/**
+ * Opens a start-page address (`hostLink`, `missionLink`, `automationLink`, `pushOpenAddress`). A computer this phone keeps opens on this
+ * page, in place; anything else (the sample, a computer it no longer keeps, a page opened from a QR) goes through the start page.
+ * The address stays the computer's, so a reload or a shared link opens the same one, and Back returns to the one before.
+ */
+export function openAddress(address: string): void {
+  const query = new URL(address, window.location.href).searchParams;
+  const room = query.get("host");
+  if (!hostedPhone() || demo || relayPair || !room) { window.location.assign(address); return; }
+  if (room === relayHost?.room) {
+    // The open computer: what the address asks of it, in front of any detail, or its list.
+    asked += 1;
+    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); patch({ tab: "agents" }); setListScope(listScopeOf(query)); }
+    openAsked(query);
+    return;
+  }
+  void keptHost(room).then((host) => {
+    if (host === undefined) return;
+    if (!host) { window.location.assign(address); return; }
+    window.history.pushState(null, "", `${window.location.pathname}?${query}`);
+    switchTo(host, query);
+  });
+}
+
+/** Every ask for a computer, counted: the saved list is read before one is entered, and an ask made meanwhile replaces it. */
+let asked = 0;
+
+/** The saved computer `room` names, null when this phone keeps none (or cannot read its list), undefined when a newer ask came first. */
+async function keptHost(room: string | null): Promise<PairedHost | null | undefined> {
+  const ask = ++asked;
+  const host = await hostStore().list().then((hosts) => hosts.find((saved) => saved.room === room) ?? null, () => null);
+  return ask === asked ? host : undefined;
 }
 
 /** End timers and sockets before a host switch; no pending command crosses hosts. */

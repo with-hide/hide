@@ -15,8 +15,10 @@
 // login on;
 // `view=update` is two Hides too far apart to connect (B22): the
 // computer this one asked to update, the one that asked this computer, and
-// this computer's own notice in the corner. It proves the rendered parts;
-// the pairing is the daemon's.
+// this computer's own notice in the corner; with `stage=<device id>`
+// (`linux-box`, `macbook`) the window shows that computer's screen place
+// instead of the list, which says the same and offers the notice's press.
+// It proves the rendered parts; the pairing is the daemon's.
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { ToastStack } from "../components/ui/toast";
@@ -24,6 +26,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
 import { PairingDialogs } from "../PairingDialogs";
 import { PeerUpdateNotice } from "../PeerUpdateNotice";
+import { RemoteStage } from "../RemoteStage";
 import type { PairingResult, PairingView, Peer, SwitchCondition } from "../pairing";
 import { DevicesTab } from "../settings/DevicesTab";
 import type { UpdateStatus } from "../host";
@@ -65,7 +68,7 @@ const PEERS: Peer[] = [
 const UPDATE_PEERS: Peer[] = [
   peer("k", "Linux box", { opens: "active", connected: false, path: null, update: "there" }),
   peer("l", "Windows PC", { opens: "active", connected: false, path: null, update: "there_asked" }),
-  peer("m", "MacBook", { opened_by: "active", connected: false, path: null, update: "here_asked" }),
+  peer("m", "MacBook", { opens: "active", opened_by: "active", connected: false, path: null, update: "here_asked" }),
 ];
 
 /** The MacBook runs two terminals here, so removing it offers to end them (B26). */
@@ -189,6 +192,7 @@ export function PairingScene({ params }: { params: URLSearchParams }) {
   const updating = view === "update";
   // `side=there`: the computer that waits for the other to update, whose notice asks it to.
   const updatePeers = params.get("side") === "there" ? UPDATE_PEERS.filter((row) => row.update !== "here_asked") : UPDATE_PEERS;
+  const stage = updating ? params.get("stage") : null;
   useLayoutEffect(() => {
     if (!firewall && !updating) return;
     const before = window.hideHost;
@@ -197,6 +201,8 @@ export function PairingScene({ params }: { params: URLSearchParams }) {
       firewall ? { firewallState: async () => "missing" as const, allowFirewall: async () => "declined" as const } : {},
       updating
         ? {
+            // No screen opens here: the screen place says why it cannot show.
+            remoteScreens: undefined,
             updates: {
               onStatus: (listener: (status: UpdateStatus) => void) => {
                 listener({ phase: { kind: "idle", checkedAt: null }, prerelease: false, installOnQuit: true, dismissed: null, required: false });
@@ -230,10 +236,10 @@ export function PairingScene({ params }: { params: URLSearchParams }) {
         },
       },
     } as never);
-    useUiStore.setState({ switchedDevices: frame?.landed ? [frame.landed] : [], devicesOpen: frame?.open ? [frame.open] : [], switchOutcomes: frame?.outcome && frame.open ? { [frame.open]: frame.outcome } : {} });
+    useUiStore.setState({ remoteScreen: stage, switchedDevices: frame?.landed ? [frame.landed] : [], devicesOpen: frame?.open ? [frame.open] : [], switchOutcomes: frame?.outcome && frame.open ? { [frame.open]: frame.outcome } : {} });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
-  }, [theme, lang, view, frame, ways, updating, updatePeers]);
+  }, [theme, lang, view, frame, ways, updating, updatePeers, stage]);
   // Frame 6 is the steps 방법 opens: pressed once the read has drawn it.
   useEffect(() => {
     if (view !== "ways" || frameId !== "6") return;
@@ -250,7 +256,8 @@ export function PairingScene({ params }: { params: URLSearchParams }) {
       <InterfaceLanguageBoundary />
       <TooltipProvider>
         <div className="min-h-screen w-full bg-background text-foreground" data-gallery-scene="pairing" data-scene-ready="true">
-          {view === "devices" || view === "other" || view === "ways" || updating ? <div className="max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-xl py-lg"><DevicesTab actions={actions} /></div> : null}
+          {stage ? <div className="flex h-screen w-full"><RemoteStage actions={actions} /></div> : null}
+          {!stage && (view === "devices" || view === "other" || view === "ways" || updating) ? <div className="max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-xl py-lg"><DevicesTab actions={actions} /></div> : null}
           <PairingDialogs actions={actions} />
           {updating ? <ToastStack><PeerUpdateNotice actions={actions} /></ToastStack> : null}
         </div>

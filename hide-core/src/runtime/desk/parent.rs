@@ -1,0 +1,2250 @@
+//! A Hide Bot thread as the parent of the sessions it starts (PRD Hide Bot 2
+//! D-22, D-33, D-34, D-41): which rows are its work, what of theirs it owes
+//! an answer (their letters, their asks), when that wakes it, what its next
+//! turn reads, and when the operator gets the thread's own Needs You line.
+//!
+//! The coordination ledger is the one parent: a session the thread started
+//! under itself names the thread's registration (`hide:thread:<n>`) as its
+//! parent, so its letters, its lineage and the spawn cap are the ledger's as
+//! for a pane parent (`coordination::ParentSeat`). A thread has no pane, so
+//! the row lineage draws its sessions as roots the bot keeps
+//! (`Ownership::Bot`): nothing on those rows calls the operator, and no
+//! grace raises them, since a root has no parent row to give a minute to.
+//! What they ask calls the thread instead, here: a letter to it awaiting
+//! intake, or a root of its work asking (its own question, approval or
+//! block, or a raise from a session it delegated, which asked its own pane
+//! parent first). Each wakes a thread at rest, waits behind a turn under way
+//! or the seat line, and is read with a post of the operator's that waits.
+//!
+//! What is owed is read from the ledger and the rows, never stored: the
+//! ledger keeps the letters across a restart (B33), and what a turn already
+//! read (`Told`) is memory only, so after a restart a thread reads its open
+//! asks once more. A letter is handed to one turn; it is the thread's
+//! intake once that turn ended done (the agent took it), and no later turn
+//! reads it while the ledger's confirmation is on its way or failed, which
+//! the thread's next done turn sends again. A turn that failed leaves its
+//! letters to the next turn. A reply to a letter records its intake in the
+//! ledger, so a restart never hands an answered letter again; one neither
+//! answered nor confirmed is read once more after a restart.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use serde_json::json;
+
+use super::super::Runtime;
+use super::threads::Facts;
+use crate::coordination::started::BotWork;
+use crate::delivery::Actor;
+use crate::delivery::mailbox::Command;
+use crate::desk::thread_store::ThreadLine;
+use crate::model::{DeskItem, SidebarAgentSnapshot};
+
+/// Letters a turn reads at most, past which the rest wait for the next
+/// turn: what one bundle confirms (`delivery::BUNDLE_LETTERS`).
+const LETTERS_PER_TURN: usize = crate::delivery::BUNDLE_LETTERS;
+
+/// What each thread owes its sessions, as the ledger and the rows read
+/// last, and what its turns already read.
+#[derive(Default)]
+pub(super) struct Parent {
+    /// Letters to each thread awaiting intake, oldest first.
+    letters: BTreeMap<u64, Vec<Owed>>,
+    /// Letters each thread took in and still owes an answer to (a
+    /// `request` or a `block` whose answer wait stands), oldest first.
+    unanswered: BTreeMap<u64, Vec<Owed>>,
+    /// What the roots of each thread's work ask now.
+    asks: BTreeMap<u64, Vec<SessionAsk>>,
+    /// What each thread's turns already read; memory only.
+    told: BTreeMap<u64, Told>,
+    /// Threads whose body is being read off the lock for their letters.
+    loading: BTreeSet<u64>,
+    /// Threads that left whose registration's end is on its way, one each;
+    /// the worker lets go of its number when it ends, done or failed.
+    ending: std::sync::Arc<std::sync::Mutex<BTreeSet<u64>>>,
+    /// The revisions of this machine's rows and of the devices' the asks
+    /// were last read at, from the snapshot's sections, so a snapshot that
+    /// moved neither reads them again for nothing (review round 2, O1).
+    pub(in crate::runtime) asks_read_for: Option<(u64, u64)>,
+    /// How many times the asks were read, for the test of that rule.
+    #[cfg(test)]
+    pub(in crate::runtime) asks_reads: u32,
+}
+
+/// One letter a thread is owed, as the ledger names it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Owed {
+    id: String,
+    kind: String,
+    at_ms: u64,
+    from: String,
+    /// Its sender waits for an answer (a `request` or a `block`).
+    waiting: bool,
+}
+
+impl Owed {
+    /// A progress letter never wakes a thread; it is read with the next
+    /// turn that starts for another reason (B16).
+    fn wakes(&self) -> bool {
+        self.kind != "progress"
+    }
+}
+
+/// One ask of a root of a thread's work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SessionAsk {
+    /// Names one ask: the pane where it stands and since when, so a new
+    /// question or block, or a new raise, is another key a turn reads once.
+    key: (String, u64),
+    agent_id: String,
+    pane_id: String,
+    name: String,
+    /// A sign-in or a permission step: the operator's alone (B17).
+    human: bool,
+    /// One line of what it asks, for the operator's line.
+    line: String,
+    since_ms: u64,
+}
+
+#[derive(Default)]
+struct Told {
+    /// Letters handed to a turn: they wake the thread no more.
+    letters: BTreeSet<String>,
+    /// Of those, the ones a turn that ended done took: no later turn reads
+    /// them while the ledger has not confirmed them yet.
+    taken: BTreeSet<String>,
+    asks: BTreeSet<(String, u64)>,
+}
+
+/// What a thread's next turn reads besides the operator's post: the words
+/// before the post, and what it is to confirm and remember once read.
+pub(super) struct Fold {
+    pub(super) text: String,
+    pub(super) letters: Vec<String>,
+    asks: Vec<(String, u64)>,
+}
+
+impl Runtime {
+    /// The registrations Hide Bot's threads keep now: none while Hide Bot
+    /// is off (D-35: its sessions' questions are the operator's then), none
+    /// of a thread that left, and none at or below a session that conducts
+    /// a mission, which is the operator's from then (D-39, B43).
+    pub(in crate::runtime) fn bot_work_kept(&self) -> Vec<&BotWork> {
+        let work = &self.hide_started.bot_work;
+        if work.is_empty() || !self.desk.stored.settings.enabled {
+            return Vec::new();
+        }
+        let conductors: Vec<&crate::missions::Conductor> = self
+            .missions
+            .book
+            .missions
+            .iter()
+            .map(|mission| &mission.conductor)
+            .collect();
+        let conducts = |work: &BotWork| {
+            conductors
+                .iter()
+                .any(|conductor| match conductor.agent_id.as_deref() {
+                    Some(id) => work.agent_id.as_deref() == Some(id),
+                    None => {
+                        conductor.actor.pane_id == work.pane_id
+                            && work.session.is_some()
+                            && work.session == conductor.actor.session
+                    }
+                })
+        };
+        let by_id: HashMap<&str, &BotWork> = work
+            .iter()
+            .filter_map(|work| Some((work.agent_id.as_deref()?, work)))
+            .collect();
+        work.iter()
+            // A thread that left (swept past the cap, or deleted) keeps no
+            // work: its sessions are the operator's again.
+            .filter(|work| self.desk.threads.line(work.thread).is_some())
+            .filter(|work| {
+                let mut at = Some(*work);
+                for _ in 0..by_id.len() {
+                    let Some(here) = at else {
+                        return true;
+                    };
+                    if conducts(here) {
+                        return false;
+                    }
+                    at = by_id.get(here.parent.as_str()).copied();
+                }
+                true
+            })
+            .collect()
+    }
+
+    /// Lays on each row the thread whose work it is (`bot_thread`), by its
+    /// pane and the session its registration holds, so an agent that took
+    /// the pane later is not the thread's; a start's pane is the thread's
+    /// while the start waits for its agent's session (`BotWork::agent_id`).
+    pub(in crate::runtime) fn lay_bot_work(&self, agents: &mut [SidebarAgentSnapshot]) {
+        let kept = self.bot_work_kept();
+        let node = self.node.as_str();
+        let starting: Vec<(String, u64)> = kept
+            .iter()
+            .filter(|work| work.agent_id.is_none())
+            .map(|work| (work.pane(node), work.thread))
+            .collect();
+        for agent in agents {
+            agent.bot_thread = kept
+                .iter()
+                .find(|work| {
+                    work.pane_id == agent.pane_id
+                        && work.session.is_some()
+                        && work.session == agent.lineage_session
+                })
+                .map(|work| work.thread)
+                .or_else(|| {
+                    starting
+                        .iter()
+                        .find(|(pane, _)| *pane == agent.pane_id)
+                        .map(|(_, thread)| *thread)
+                });
+        }
+    }
+
+    /// The registration of thread `thread`'s work whose pane is the one
+    /// `key` names, as a pane command reads it on `device`: the one rule
+    /// that lets the thread's agent type into a session's prompt (D-34),
+    /// its whole work and nothing else, never a mission's Conductor or its
+    /// workers, never a shell.
+    pub(in crate::runtime) fn desk_thread_work_in(
+        &self,
+        thread: u64,
+        device: &str,
+        key: &str,
+    ) -> Option<&BotWork> {
+        let node = self.node.as_str();
+        let pane = crate::address::named_pane_id(node, device, key);
+        self.bot_work_kept().into_iter().find(|work| {
+            work.thread == thread && crate::address::same_pane(node, node, &work.pane(node), &pane)
+        })
+    }
+
+    /// The prompt thread `thread`'s agent answers by typing at `key` (D-34,
+    /// B17): one of its work whose prompt is open now
+    /// ([`Runtime::desk_thread_prompt_row`]), as its row shows it, which each
+    /// write of the send must still find ([`Runtime::desk_thread_answer_still`]).
+    pub(in crate::runtime) fn desk_thread_send_target(
+        &self,
+        thread: u64,
+        device: &str,
+        key: &str,
+    ) -> Result<crate::pane_command::ThreadAnswer, &'static str> {
+        let work = self
+            .desk_thread_work_in(thread, device, key)
+            .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
+        let pane = work.pane(self.node.as_str());
+        let row = self.desk_thread_prompt_row(thread, &pane)?;
+        Ok(crate::pane_command::ThreadAnswer {
+            thread,
+            agent_id: work.agent_id.clone(),
+            pane,
+            session: row.session_id.clone(),
+            state_change: row.state_change_seq,
+            changed_at_ms: row.changed_at_unix_ms,
+            asked: row.asked.as_ref().map(|asked| asked.command.clone()),
+        })
+    }
+
+    /// Whether the prompt `answer` was admitted for still stands, asked
+    /// under the lock right before each write of the send, on this machine
+    /// or a guest's pane alike: the same session's row shows the same
+    /// prompt, so a prompt that closed, moved on, or gave its place to
+    /// another one is not answered (review round 2, S4).
+    pub(crate) fn desk_thread_answer_still(
+        &self,
+        answer: &crate::pane_command::ThreadAnswer,
+    ) -> Result<(), &'static str> {
+        let row = self.desk_thread_prompt_row(answer.thread, &answer.pane)?;
+        let same = row.session_id == answer.session
+            && row.state_change_seq == answer.state_change
+            && row.changed_at_unix_ms == answer.changed_at_ms
+            && row.asked.as_ref().map(|asked| asked.command.as_str()) == answer.asked.as_deref();
+        if same {
+            Ok(())
+        } else {
+            Err(crate::access::DESK_NO_PROMPT)
+        }
+    }
+
+    /// The row of `pane` (as the core names it) thread `thread`'s agent may
+    /// type into now (B17): on a machine that answers, still the thread's
+    /// (the registration's session, or its start before the first session),
+    /// so a pane whose session ended, now another agent's or a shell, is not;
+    /// showing a prompt of its own (an approval, a question, a block, a
+    /// starting session's trust prompt among them), so an input box at rest
+    /// is not; and no person's step its agent declared, which is the
+    /// operator's alone.
+    fn desk_thread_prompt_row(
+        &self,
+        thread: u64,
+        pane: &str,
+    ) -> Result<&SidebarAgentSnapshot, &'static str> {
+        let node = self.node.as_str();
+        let row = self
+            .reachable_agent_rows()
+            .find(|row| {
+                row.bot_thread == Some(thread)
+                    && crate::address::same_pane(node, node, &row.pane_id, pane)
+            })
+            .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
+        if row.human_turn.as_ref().is_some_and(|turn| turn.own) {
+            return Err(crate::access::DESK_OPERATOR_STEP);
+        }
+        if !own_prompt(row) {
+            return Err(crate::access::DESK_NO_PROMPT);
+        }
+        Ok(row)
+    }
+
+    /// A send the thread's agent typed into one of its sessions' panes
+    /// (D-34): one line of what it typed stays in the thread (B17).
+    pub(crate) fn desk_answered_line(
+        &mut self,
+        thread: u64,
+        agent_id: Option<&str>,
+        pane: &str,
+        sent: &str,
+    ) -> bool {
+        let name = self
+            .agent_rows()
+            .find(|row| row.pane_id == pane)
+            .map(|row| row.identity_label.clone())
+            .unwrap_or_else(|| pane.to_owned());
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return false;
+        };
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Answered {
+            id,
+            agent_id: agent_id.map(str::to_owned),
+            pane_id: pane.to_owned(),
+            name,
+            sent: crate::desk::cut_text(sent, crate::desk::MAX_ANSWERED_BYTES),
+            at_ms: crate::links::now_ms(),
+        });
+        self.desk_mark_item(thread, id);
+        self.desk.threads.changed(thread);
+        self.request_republish();
+        true
+    }
+
+    /// The letters to each thread awaiting intake and those it owes an
+    /// answer to, read again when the ledger is installed; true when what a
+    /// thread owes moved, so its state and the dispatch follow.
+    pub(in crate::runtime) fn desk_note_letters(
+        &mut self,
+        ledger: &crate::delivery::ledger::Ledger,
+    ) -> bool {
+        self.desk_end_left_threads(ledger);
+        let node = self.node.as_str();
+        let mut letters: BTreeMap<u64, Vec<Owed>> = BTreeMap::new();
+        let mut unanswered: BTreeMap<u64, Vec<Owed>> = BTreeMap::new();
+        for letter in &ledger.letters {
+            let Some(thread) = letter
+                .recipient
+                .desk_thread_number()
+                .filter(|_| letter.recipient.device_id == node)
+            else {
+                continue;
+            };
+            let owed = || Owed {
+                id: letter.id.clone(),
+                kind: letter.kind.clone(),
+                at_ms: letter.created_at_unix_ms,
+                from: letter.sender.pane_id.clone(),
+                waiting: letter.waiting_answer,
+            };
+            if letter.awaiting_intake() {
+                letters.entry(thread).or_default().push(owed());
+            } else if letter.waiting_answer {
+                unanswered.entry(thread).or_default().push(owed());
+            }
+        }
+        for list in letters.values_mut().chain(unanswered.values_mut()) {
+            list.sort_by_key(|owed| owed.at_ms);
+        }
+        let parent = &mut self.desk.parent;
+        let mut moved = moved_threads(&parent.letters, &letters);
+        moved.extend(moved_threads(&parent.unanswered, &unanswered));
+        if moved.is_empty() {
+            return false;
+        }
+        parent.letters = letters;
+        parent.unanswered = unanswered;
+        // What a letter that left the ledger was told is let go with it.
+        for (thread, told) in &mut parent.told {
+            let open = parent.letters.get(thread);
+            let open =
+                |id: &String| open.is_some_and(|open| open.iter().any(|owed| &owed.id == id));
+            told.letters.retain(open);
+            told.taken.retain(open);
+        }
+        self.desk_parent_moved(&moved);
+        true
+    }
+
+    /// Ends, off the lock, the live registration of each Hide Bot thread
+    /// of this machine that no line holds any more (swept past the cap, or
+    /// deleted), read from the ledger at each install: an end that failed
+    /// is tried again at the next, and the room drops the registration once
+    /// nothing names it (`coordination::room`), so the ledger keeps no live
+    /// registration per thread that ever ran. Only while every thread's
+    /// line is known, so a thread is never taken for gone before its index
+    /// is read.
+    fn desk_end_left_threads(&self, ledger: &crate::delivery::ledger::Ledger) {
+        for (number, prepared) in self.desk_left_thread_ends(ledger) {
+            let held = std::sync::Arc::clone(&self.desk.parent.ending);
+            let started = std::thread::Builder::new()
+                .name("hide-core-desk-thread-end".into())
+                .spawn(move || {
+                    if let Err(error) = prepared.run(std::time::Duration::from_secs(5)) {
+                        crate::diagnostic!(json!({
+                            "component": "desk",
+                            "kind": "desk.thread_end_failed",
+                            "thread": number,
+                            "error": error,
+                        }));
+                    }
+                    let_go(&held, number);
+                })
+                .is_ok();
+            if !started {
+                let_go(&self.desk.parent.ending, number);
+            }
+        }
+    }
+
+    /// The end of each left thread's registration not already being ended,
+    /// as that thread's own identity, which may end its own registration
+    /// and nothing else once no line holds it
+    /// ([`Runtime::desk_left_thread_ends_itself`]); each is marked ending
+    /// until its run lets it go.
+    fn desk_left_thread_ends(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+    ) -> Vec<(u64, crate::delivery::worker::Prepared)> {
+        let mut ends = Vec::new();
+        for (number, id) in self.desk_threads_left(ledger) {
+            if !self
+                .desk
+                .parent
+                .ending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(number)
+            {
+                continue;
+            }
+            let Ok((client, authority, actor)) =
+                self.hide_delivery(&format!("{}:{number}", crate::delivery::HIDE_THREAD_ROLE))
+            else {
+                let_go(&self.desk.parent.ending, number);
+                continue;
+            };
+            ends.push((
+                number,
+                crate::delivery::worker::Prepared::new(
+                    client,
+                    authority,
+                    actor,
+                    None,
+                    Command::Agents {
+                        command: crate::coordination::Command::End {
+                            id,
+                            actor: None,
+                            keep_pane: true,
+                        },
+                    },
+                ),
+            ));
+        }
+        ends
+    }
+
+    /// Whether `mutation` is a Hide Bot thread that left ending its own
+    /// registration (review O3): the one change its identity still makes
+    /// once no line holds it, so the room can drop the registration, while
+    /// its spawns, letters and every other change stay refused
+    /// (`code_owned_authority_current`).
+    pub(crate) fn desk_left_thread_ends_itself(
+        &self,
+        caller: &str,
+        actor: &Actor,
+        mutation: &crate::coordination::Mutation,
+        ledger: &crate::delivery::ledger::Ledger,
+    ) -> bool {
+        let Some(thread) = actor.desk_thread_number() else {
+            return false;
+        };
+        caller == actor.pane_id
+            && *actor == Actor::desk_thread(thread, self.node.as_str())
+            && self.desk_installed()
+            && self.desk.threads.known()
+            && !self.desk_thread_exists(thread)
+            && matches!(
+                mutation,
+                crate::coordination::Mutation::End { id, actor: None }
+                    if crate::coordination::resolve_actor(ledger, id)
+                        .is_some_and(|own| own.same_identity(actor))
+            )
+    }
+
+    /// The live registrations, by thread and id, of this machine's Hide Bot
+    /// threads that no line holds; none while a line may not be known.
+    fn desk_threads_left(&self, ledger: &crate::delivery::ledger::Ledger) -> Vec<(u64, String)> {
+        if !self.desk.threads.known() {
+            return Vec::new();
+        }
+        let node = self.node.as_str();
+        ledger
+            .agents
+            .iter()
+            .filter(|agent| !agent.ended && agent.actor.device_id == node)
+            .filter_map(|agent| Some((agent.actor.desk_thread_number()?, agent.id.clone())))
+            .filter(|(number, _)| self.desk.threads.line(*number).is_none())
+            .collect()
+    }
+
+    /// What the roots of each thread's work ask, read again when the rows
+    /// moved; true when it moved, so the threads' state and the dispatch
+    /// follow. A device that is not connected asks nothing until it is
+    /// again, when its rows move and are read again.
+    pub(in crate::runtime) fn desk_note_session_asks(&mut self) -> bool {
+        #[cfg(test)]
+        {
+            self.desk.parent.asks_reads += 1;
+        }
+        let mut asks: BTreeMap<u64, Vec<SessionAsk>> = BTreeMap::new();
+        for row in self.reachable_agent_rows() {
+            let Some(thread) = row.bot_thread.filter(|_| row.lineage_depth == 0) else {
+                continue;
+            };
+            let found = session_asks(row);
+            if !found.is_empty() {
+                asks.entry(thread).or_default().extend(found);
+            }
+        }
+        let parent = &mut self.desk.parent;
+        let moved = moved_threads(&parent.asks, &asks);
+        if moved.is_empty() {
+            return false;
+        }
+        parent.asks = asks;
+        for (thread, told) in &mut parent.told {
+            let open = parent.asks.get(thread);
+            told.asks
+                .retain(|key| open.is_some_and(|open| open.iter().any(|ask| &ask.key == key)));
+        }
+        self.desk_parent_moved(&moved);
+        true
+    }
+
+    /// What threads `moved` owe moved: their rows and the dispatch follow,
+    /// and a thread now owed whose body is not in memory has it read. What
+    /// a thread owes is memory only, so only their `rev` moves; the index
+    /// is not written for it.
+    fn desk_parent_moved(&mut self, moved: &BTreeSet<u64>) {
+        for number in moved {
+            self.desk.threads.moved(*number);
+        }
+        self.desk
+            .parent
+            .told
+            .retain(|_, told| !(told.letters.is_empty() && told.asks.is_empty()));
+        self.desk_load_owed_bodies();
+        if self.desk_dispatch() {
+            self.compose_desk_live();
+        }
+        self.compose_desk_threads();
+    }
+
+    /// Whether thread `line` has something of its sessions it has not read
+    /// yet that wakes it: a letter other than progress, or an ask of a root
+    /// of its work that is not a person's step.
+    pub(super) fn desk_owes(&self, line: &ThreadLine) -> bool {
+        let parent = &self.desk.parent;
+        let told = parent.told.get(&line.number);
+        let letter = parent.letters.get(&line.number).is_some_and(|letters| {
+            letters.iter().any(|owed| {
+                owed.wakes() && told.is_none_or(|told| !told.letters.contains(&owed.id))
+            })
+        });
+        // While the thread's own question about a session waits for the
+        // operator, that session's prompt is what it asked about: it wakes
+        // the thread no more, after a restart too, until the answer.
+        let asked = line.ask.as_ref().and_then(|ask| ask.pane());
+        letter
+            || parent.asks.get(&line.number).is_some_and(|asks| {
+                asks.iter().any(|ask| {
+                    !ask.human
+                        && asked != Some(ask.pane_id.as_str())
+                        && told.is_none_or(|told| !told.asks.contains(&ask.key))
+                })
+            })
+    }
+
+    /// Whether thread `line` can take a turn for its sessions: nothing the
+    /// operator alone lifts holds it (a stopped process, its agent's
+    /// sign-in, a stop they pressed), and its agent can run.
+    pub(super) fn desk_thread_can_move(&self, line: &ThreadLine) -> bool {
+        !line.held() && !line.paused && self.desk_thread_blocked(line).is_none()
+    }
+
+    /// The one rule `desk_dispatch`, a seat's keep and the waiting state
+    /// read: a thread goes when a message of the operator's can go
+    /// (`ThreadLine::can_go`), or when its sessions owe it a read and
+    /// nothing holds it.
+    pub(super) fn desk_goes(&self, line: &ThreadLine) -> bool {
+        line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line))
+    }
+
+    /// The threads whose sessions have a letter or an ask open.
+    pub(super) fn desk_owed_threads(&self) -> BTreeSet<u64> {
+        let parent = &self.desk.parent;
+        parent
+            .letters
+            .keys()
+            .chain(parent.unanswered.keys())
+            .chain(parent.asks.keys())
+            .copied()
+            .collect()
+    }
+
+    /// The thread's own Needs You line for its sessions (B17, B19, B45):
+    /// a person's step one of them waits on, at once; any of their asks or
+    /// unread letters while the thread cannot move; and, at rest, what its
+    /// turns read and left open: an ask still standing, a letter still
+    /// unanswered. None while a turn runs, the thread waits for a seat or
+    /// owes a read, since it will answer then.
+    pub(super) fn desk_session_call(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<(SessionCallOf, u64)> {
+        let parent = &self.desk.parent;
+        let number = line.number;
+        let asks = parent.asks.get(&number).map(Vec::as_slice).unwrap_or(&[]);
+        if let Some(ask) = asks.iter().find(|ask| ask.human) {
+            return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
+        }
+        let letters = parent
+            .letters
+            .get(&number)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if !self.desk_thread_can_move(line) {
+            if let Some(ask) = asks.first() {
+                return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
+            }
+            return letters
+                .iter()
+                .find(|owed| owed.wakes())
+                .map(|owed| (SessionCallOf::Letter(owed.from.clone()), owed.at_ms));
+        }
+        let rests =
+            !facts.turn && line.line_since_ms.is_none() && !line.can_go() && !self.desk_owes(line);
+        if !rests {
+            return None;
+        }
+        let told = parent.told.get(&number);
+        if let Some(ask) = asks
+            .iter()
+            .find(|ask| told.is_some_and(|told| told.asks.contains(&ask.key)))
+        {
+            return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
+        }
+        // A letter handed to a turn is unanswered whether or not the ledger
+        // took its confirmation yet, so a confirmation that failed never
+        // hides it from the operator.
+        let handed = letters.iter().filter(|owed| {
+            owed.waiting && told.is_some_and(|told| told.letters.contains(&owed.id))
+        });
+        parent
+            .unanswered
+            .get(&number)
+            .into_iter()
+            .flatten()
+            .chain(handed)
+            .min_by_key(|owed| owed.at_ms)
+            .map(|owed| (SessionCallOf::Letter(owed.from.clone()), owed.at_ms))
+    }
+
+    /// The line `call` gives the thread's Needs You row: who asks and what.
+    pub(super) fn desk_session_call_kind(
+        &self,
+        call: SessionCallOf,
+    ) -> crate::model::DeskThreadAskKind {
+        match call {
+            SessionCallOf::Ask(ask) => crate::model::DeskThreadAskKind::Session {
+                name: ask.name,
+                pane_id: ask.pane_id,
+                line: ask.line,
+            },
+            SessionCallOf::Letter(pane) => {
+                let row = self.agent_rows().find(|row| row.pane_id == pane);
+                crate::model::DeskThreadAskKind::Session {
+                    name: row
+                        .map(|row| row.identity_label.clone())
+                        .unwrap_or_else(|| pane.clone()),
+                    pane_id: pane,
+                    line: String::new(),
+                }
+            }
+        }
+    }
+
+    /// What thread `number`'s next turn reads of its sessions: its letters
+    /// awaiting intake, in the envelope a hook hands a pane agent, and the
+    /// prompt of each root of its work that asks, in the words a pane
+    /// parent's note has; each letter read for the first time joins the
+    /// conversation as its sender's line. None when it owes nothing.
+    pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
+        let parent = &self.desk.parent;
+        let letters_open = parent.letters.contains_key(&number);
+        let asks: Vec<SessionAsk> = parent
+            .asks
+            .get(&number)
+            .map(|asks| asks.iter().filter(|ask| !ask.human).cloned().collect())
+            .unwrap_or_default();
+        if !letters_open && asks.is_empty() {
+            return None;
+        }
+        let mut text = String::new();
+        let mut letters = Vec::new();
+        if letters_open && let Ok(ledger) = self.delivery_state() {
+            let thread = Actor::desk_thread(number, self.node.as_str());
+            let taken = parent
+                .told
+                .get(&number)
+                .map(|told| &told.taken)
+                .cloned()
+                .unwrap_or_default();
+            let mut intake = crate::delivery::mailbox::thread_intake(
+                &ledger,
+                &thread,
+                self.interface_language(),
+                &taken,
+            );
+            intake.ids.truncate(LETTERS_PER_TURN);
+            if !intake.ids.is_empty() {
+                text.push_str(
+                    "Letters from your sessions. Answer a question with \
+                     `hide letter reply <id> --intent <key> --body <text>`:\n",
+                );
+                text.push_str(intake.context.trim_start_matches('\n'));
+                self.desk_letter_lines(number, &ledger, &intake.ids);
+                letters = intake.ids;
+            }
+        }
+        for ask in &asks {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&super::super::blocked_children::prompt_note(
+                &ask.name,
+                &ask.pane_id,
+                super::super::blocked_children::NoteThen::Thread,
+            ));
+            text.push('\n');
+        }
+        if text.is_empty() {
+            return None;
+        }
+        Some(Fold {
+            text,
+            letters,
+            asks: asks.into_iter().map(|ask| ask.key).collect(),
+        })
+    }
+
+    /// Each letter `ids` names that the thread's conversation does not hold
+    /// yet joins it as its sender's line (B16).
+    fn desk_letter_lines(
+        &mut self,
+        number: u64,
+        ledger: &crate::delivery::ledger::Ledger,
+        ids: &[String],
+    ) {
+        let lines: Vec<DeskItem> = ids
+            .iter()
+            .filter_map(|id| ledger.letters.iter().find(|letter| &letter.id == id))
+            .map(|letter| {
+                let sender = ledger
+                    .agents
+                    .iter()
+                    .find(|agent| agent.actor.same_identity(&letter.sender));
+                DeskItem::Letter {
+                    id: 0,
+                    agent_id: sender.map(|agent| agent.id.clone()).unwrap_or_default(),
+                    pane_id: letter.sender.pane_id.clone(),
+                    name: sender
+                        .and_then(|agent| agent.name.clone())
+                        .unwrap_or_else(|| letter.sender.name.clone()),
+                    letter_kind: letter.kind.clone(),
+                    line: crate::desk::thread_store::first_line(&letter.body),
+                    body: crate::desk::cut_text(&letter.body, crate::desk::MAX_LETTER_BYTES),
+                    letter_id: letter.id.clone(),
+                    at_ms: letter.created_at_unix_ms,
+                    agent_kind: Some(letter.sender.kind.clone()),
+                    mark: None,
+                }
+            })
+            .collect();
+        let Some(body) = self.desk.threads.body_mut(number) else {
+            return;
+        };
+        for mut line in lines {
+            let DeskItem::Letter { letter_id, .. } = &line else {
+                continue;
+            };
+            let held = body.conversation.items.iter().any(|item| {
+                matches!(item, DeskItem::Letter { letter_id: held, .. } if held == letter_id)
+            });
+            if held {
+                continue;
+            }
+            let id = body.conversation.next_id();
+            if let DeskItem::Letter { id: slot, .. } = &mut line {
+                *slot = id;
+            }
+            body.conversation.push(line);
+        }
+    }
+
+    /// The turn that reads `fold` started: what it read is told, so it
+    /// wakes the thread no more while the turn runs or after it.
+    pub(super) fn desk_fold_told(&mut self, number: u64, fold: &Fold) {
+        let told = self.desk.parent.told.entry(number).or_default();
+        told.letters.extend(fold.letters.iter().cloned());
+        told.asks.extend(fold.asks.iter().cloned());
+    }
+
+    /// A turn of thread `number` that was handed `letters` ended done: the
+    /// agent took them, so no later turn reads them, and they are confirmed
+    /// as the thread's intake off the lock, with any an earlier done turn
+    /// took that the ledger still holds, at most one bundle, oldest first.
+    pub(in crate::runtime) fn desk_letters_taken(&mut self, number: u64, letters: &[String]) {
+        let parent = &mut self.desk.parent;
+        let Some(open) = parent.letters.get(&number) else {
+            return;
+        };
+        let told = parent.told.entry(number).or_default();
+        told.taken.extend(letters.iter().cloned());
+        let taken: Vec<String> = open
+            .iter()
+            .filter(|owed| told.taken.contains(&owed.id))
+            .take(LETTERS_PER_TURN)
+            .map(|owed| owed.id.clone())
+            .collect();
+        self.desk_confirm_letters(number, taken);
+    }
+
+    /// Confirms `letters` as thread `number`'s intake, off the lock; a
+    /// failure is logged and confirmed again by the thread's next turn.
+    fn desk_confirm_letters(&self, number: u64, letters: Vec<String>) {
+        if letters.is_empty() {
+            return;
+        }
+        let Ok((client, authority, actor)) =
+            self.hide_delivery(&format!("{}:{number}", crate::delivery::HIDE_THREAD_ROLE))
+        else {
+            return;
+        };
+        let prepared = crate::delivery::worker::Prepared::new(
+            client,
+            authority,
+            actor,
+            None,
+            Command::Confirm { ids: letters },
+        );
+        let started = std::thread::Builder::new()
+            .name("hide-core-desk-letters".into())
+            .spawn(move || {
+                if let Err(error) = prepared.run(std::time::Duration::from_secs(5)) {
+                    crate::diagnostic!(json!({
+                        "component": "desk",
+                        "kind": "desk.letters_unconfirmed",
+                        "thread": number,
+                        "error": error,
+                    }));
+                }
+            })
+            .is_ok();
+        if !started {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.letters_unconfirmed",
+                "thread": number,
+                "error": "thread_unavailable",
+            }));
+        }
+    }
+
+    /// Reads off the lock the body of each thread its sessions owe a read
+    /// whose body memory does not hold, so `desk_dispatch` can start it.
+    fn desk_load_owed_bodies(&mut self) {
+        let wanted: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| self.desk.threads.body(line.number).is_none())
+            .filter(|line| !self.desk.parent.loading.contains(&line.number))
+            .filter(|line| self.desk_owes(line) && self.desk_thread_can_move(line))
+            .map(|line| line.number)
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let (Some(handle), Some(dir)) = (self.desk.handle.clone(), self.desk.threads.dir()) else {
+            return;
+        };
+        for number in wanted {
+            let handle = handle.clone();
+            let dir = dir.clone();
+            let started = std::thread::Builder::new()
+                .name("hide-core-desk-body".into())
+                .spawn(move || {
+                    let body = crate::desk::thread_store::read_body(&dir, number);
+                    handle.apply(move |runtime| runtime.desk_owed_body_read(number, body));
+                })
+                .is_ok();
+            if started {
+                self.desk.parent.loading.insert(number);
+            }
+        }
+    }
+
+    /// A body read for the letters its thread is owed joins it, and the
+    /// dispatch runs again.
+    fn desk_owed_body_read(
+        &mut self,
+        number: u64,
+        body: Result<Option<crate::desk::thread_store::ThreadBody>, String>,
+    ) -> bool {
+        self.desk.parent.loading.remove(&number);
+        if self.desk.threads.body(number).is_some() {
+            return false;
+        }
+        let read = super::DeskBodyRead {
+            thread: number,
+            body,
+        };
+        if self.desk_thread_read_in(Some(read)).is_none() {
+            return false;
+        }
+        let changed = self.desk_dispatch();
+        if changed {
+            self.compose_desk_live();
+        }
+        self.compose_desk_threads();
+        true
+    }
+}
+
+/// Who the thread's own line for its sessions is about.
+#[derive(Clone, Debug)]
+pub(super) enum SessionCallOf {
+    Ask(SessionAsk),
+    /// A letter from the pane that sent it.
+    Letter(String),
+}
+
+/// Whether the row's own agent shows a prompt that waits for an answer:
+/// a question, an approval or a block of its own, not one raised to it.
+/// Thread `number`'s end is no longer under way, so the next install may
+/// try it again.
+fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
+    ending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&number);
+}
+
+fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
+    let (demand, _, _) = crate::agent_state::axes_of(row);
+    row.blocked
+        || matches!(
+            demand,
+            crate::agent_state::AgentDemand::Question | crate::agent_state::AgentDemand::Approval
+        )
+}
+
+/// The threads whose entry differs between `before` and `after`.
+fn moved_threads<T: PartialEq>(
+    before: &BTreeMap<u64, T>,
+    after: &BTreeMap<u64, T>,
+) -> BTreeSet<u64> {
+    before
+        .keys()
+        .chain(after.keys())
+        .copied()
+        .filter(|number| before.get(number) != after.get(number))
+        .collect()
+}
+
+/// What a root of a thread's work asks now, read off its row: its own
+/// person's step, question, approval or block, and each ask raised to it
+/// from a session it delegated, named by that session's pane and title
+/// (where the prompt stands), a person's step there the operator's.
+fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
+    let mut asks = Vec::new();
+    let human = row.human_turn.as_ref().filter(|turn| turn.own);
+    if human.is_some() || own_prompt(row) {
+        let since_ms = human
+            .and_then(|turn| turn.since_unix_ms)
+            .or(row.changed_at_unix_ms)
+            .unwrap_or_default();
+        let line = match human {
+            Some(turn) => turn.place.clone(),
+            None => row
+                .asked
+                .as_ref()
+                .map(|asked| asked.command.clone())
+                .or_else(|| row.message.clone())
+                .unwrap_or_default(),
+        };
+        asks.push(SessionAsk {
+            key: (row.pane_id.clone(), since_ms),
+            agent_id: row.id.clone(),
+            pane_id: row.pane_id.clone(),
+            name: row.identity_label.clone(),
+            human: human.is_some(),
+            line: line.chars().take(200).collect(),
+            since_ms,
+        });
+    }
+    for raised in &row.raised {
+        let since_ms = raised
+            .since_unix_ms
+            .or(row.changed_at_unix_ms)
+            .unwrap_or_default();
+        asks.push(SessionAsk {
+            key: (raised.raised_pane_id.clone(), since_ms),
+            agent_id: row.id.clone(),
+            pane_id: raised.raised_pane_id.clone(),
+            name: raised.origin_title.clone(),
+            // A prompt on another machine's core is the operator's too: the
+            // thread cannot type there, since that core passes on no
+            // code-owned identity (review round 2, S4).
+            human: raised.human_turn()
+                || crate::address::CoreAddress::parse(&raised.raised_pane_id).is_some(),
+            line: raised
+                .what
+                .as_deref()
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect(),
+            since_ms,
+        });
+    }
+    asks
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::sync::Arc;
+    use std::sync::mpsc::Receiver;
+
+    use serde_json::json;
+
+    use super::super::seat::{SeatOrder, SeatReport, TurnOutcome};
+    use super::super::tests::{event, opened, runtime, say, send, sent};
+    use super::super::worker::{Order, Report};
+    use super::*;
+    use crate::coordination::started::tests::{Child, pane_on, register, spawn, waiting_start};
+    use crate::delivery::ledger::Ledger;
+    use crate::desk::AdapterId;
+    use crate::desk::thread_store::ThreadStopped;
+    use crate::model::{DeskThreadAskKind, DeskThreadState};
+
+    const NODE: &str = "test-node";
+    pub(in crate::runtime::desk) const CHILD_PANE: &str = "w1:p2";
+
+    /// Thread 1 posted and answered, resting in seat 0; a ledger where it
+    /// started one session under itself (`child-fix` in `w1:p2`).
+    pub(in crate::runtime::desk) struct Bot {
+        pub(in crate::runtime::desk) runtime: Runtime,
+        received: Receiver<Order>,
+        ledger: Ledger,
+        thread: Actor,
+        child: Actor,
+        /// The grant thread 1's process in seat 0 acts under.
+        pub(in crate::runtime::desk) grant: u64,
+    }
+
+    impl Bot {
+        pub(in crate::runtime::desk) fn new(root: &std::path::Path) -> Self {
+            let (mut runtime, received) = runtime(root);
+            event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+            assert!(say(&mut runtime, json!({"text": "fix it"})));
+            let tag = sent(&received).tag;
+            let grant = opened(&mut runtime, AdapterId::CLAUDE);
+            ended(&mut runtime, 0, tag);
+            let mut ledger = Ledger::default();
+            let thread = Actor::desk_thread(1, NODE);
+            let origin = register(&mut ledger, &thread);
+            let child_at = Child {
+                machine: NODE,
+                pane: CHILD_PANE,
+                session: "session",
+            };
+            spawn(&mut ledger, &thread, &origin, true, None, "fix", child_at).unwrap();
+            let mut child = pane_on(NODE, CHILD_PANE, "session");
+            child.name = "child-fix".into();
+            let mut bot = Self {
+                runtime,
+                received,
+                ledger,
+                thread,
+                child,
+                grant,
+            };
+            bot.install();
+            bot
+        }
+
+        /// What `hide pane send <pane> --enter` from thread 1's process is
+        /// refused, if it is refused by who may type there.
+        /// The thread's agent's `hide pane send --enter` to `pane`, as the
+        /// core prepares it: the refusal's code, none when it may go. The
+        /// fixture runs no engine, so a send the thread's checks let go
+        /// stops at the engine, which is no refusal of theirs.
+        fn send_refusal(&self, pane: &str) -> Option<String> {
+            let command = crate::pane_command::PaneCommand::Send {
+                pane: pane.into(),
+                text: None,
+                keys: Vec::new(),
+                enter: true,
+                paste: false,
+            };
+            let node = self.runtime.node.as_str();
+            self.runtime
+                .prepare_pane_command(
+                    node,
+                    &crate::workspace_control::desk_caller_id(self.grant),
+                    &crate::desk::desk_context(node),
+                    command,
+                )
+                .err()
+                .filter(|code| code != "engine_unavailable")
+        }
+
+        fn send_refused(&self, pane: &str) -> bool {
+            self.send_refusal(pane).as_deref() == Some(crate::access::DESK_NOT_OWN_PANE)
+        }
+
+        /// The thread's work's rows at `panes`, each shown with a prompt of
+        /// its own.
+        fn asking_rows(&mut self, panes: &[&str]) {
+            self.runtime.snapshot.navigator.agents = panes
+                .iter()
+                .map(|pane| {
+                    let mut row = crate::sidebar::project_agents(
+                        serde_json::from_value(json!({"agents": [{
+                            "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                            "state_change_seq": 1,
+                        }]}))
+                        .unwrap(),
+                    )
+                    .agents
+                    .remove(0);
+                    row.bot_thread = Some(1);
+                    row.changed_at_unix_ms = Some(5);
+                    asking(&mut row);
+                    row
+                })
+                .collect();
+        }
+
+        /// The ledger as the core installs it.
+        fn install(&mut self) {
+            let ledger = Arc::new(self.ledger.clone());
+            self.runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+            self.runtime.delivery_ledger = Ok(Arc::clone(&ledger));
+            self.runtime.desk_note_letters(&ledger);
+        }
+
+        /// The session writes its parent a letter of `kind`; its id.
+        fn letter(&mut self, kind: &str, body: &str) -> String {
+            let sent = crate::delivery::mailbox::apply(
+                &mut self.ledger,
+                &self.child,
+                Some(&self.thread),
+                &Command::Send {
+                    target: crate::coordination::PARENT.into(),
+                    intent: format!("{kind}-{body}"),
+                    body: body.into(),
+                    kind: kind.into(),
+                    now: false,
+                    force: false,
+                },
+                10,
+            )
+            .expect("sent");
+            self.install();
+            sent["id"].as_str().unwrap().to_owned()
+        }
+
+        /// The session's row, the thread's root of work, doing `doing`.
+        fn row(&mut self, doing: impl FnOnce(&mut SidebarAgentSnapshot)) {
+            let mut row = crate::sidebar::project_agents(
+                serde_json::from_value(json!({"agents": [{
+                    "pane_id": CHILD_PANE, "agent": "claude", "agent_status": "idle",
+                    "state_change_seq": 1,
+                }]}))
+                .unwrap(),
+            )
+            .agents
+            .remove(0);
+            row.bot_thread = Some(1);
+            row.changed_at_unix_ms = Some(5);
+            doing(&mut row);
+            self.runtime.snapshot.navigator.agents = vec![row];
+            self.runtime.desk_note_session_asks();
+        }
+
+        /// The texts sent to seats since the last read, each with its tag.
+        pub(in crate::runtime::desk) fn sends(&self) -> Vec<(u64, String)> {
+            self.received
+                .try_iter()
+                .filter_map(|order| match order {
+                    Order::Seat(_, SeatOrder::Send(send)) => Some((send.tag, send.text)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        pub(in crate::runtime::desk) fn state(&self) -> DeskThreadState {
+            let line = self.runtime.desk.threads.line(1).expect("thread 1");
+            super::super::threads::desk_thread_state(line, &self.runtime.desk_thread_facts_of(1))
+        }
+
+        pub(in crate::runtime::desk) fn asks(&self) -> Vec<DeskThreadAskKind> {
+            self.runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .map(|section| section.asks.iter().map(|ask| ask.ask.clone()).collect())
+                .unwrap_or_default()
+        }
+
+        pub(in crate::runtime::desk) fn items(&self) -> Vec<DeskItem> {
+            self.runtime
+                .desk
+                .threads
+                .body(1)
+                .map(|body| body.conversation.items.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    pub(in crate::runtime::desk) fn ended(runtime: &mut Runtime, seat: usize, tag: u64) {
+        runtime.desk_report(Report::Seat(
+            seat,
+            SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Done,
+            },
+        ));
+    }
+
+    fn asking(row: &mut SidebarAgentSnapshot) {
+        row.set_activity("stopped");
+        row.demand = "approval".into();
+        row.blocked = true;
+    }
+
+    /// B16: a session's request wakes its thread at rest; the turn reads it
+    /// in the envelope a pane agent's hook gets, the thread shows the
+    /// sender's letter line, and the letter wakes it no more.
+    #[test]
+    fn a_request_from_its_session_wakes_a_resting_thread_with_the_senders_line() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(bot.sends().is_empty(), "nothing owed yet");
+
+        let id = bot.letter("request", "which branch?");
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the letter woke the thread: {sends:?}");
+        let (tag, text) = &sends[0];
+        assert!(
+            text.contains(&format!("Hide letter {id} from child-fix"))
+                && text.contains("which branch?"),
+            "{text}"
+        );
+        assert!(bot.items().iter().any(|item| matches!(
+            item,
+            DeskItem::Letter { letter_id, name, letter_kind, .. }
+                if *letter_id == id && name == "child-fix" && letter_kind == "request"
+        )));
+        assert_eq!(bot.state(), DeskThreadState::Thinking);
+
+        ended(&mut bot.runtime, 0, *tag);
+        bot.install();
+        assert!(bot.sends().is_empty(), "a letter read wakes no second turn");
+    }
+
+    /// B16: a progress letter wakes nothing; the next turn that starts for
+    /// another reason reads it.
+    #[test]
+    fn a_progress_letter_wakes_nothing_and_rides_the_next_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.letter("progress", "half done");
+        assert!(bot.sends().is_empty());
+        assert_eq!(bot.state(), DeskThreadState::Done);
+
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "how is it going?"})
+        ));
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1);
+        assert!(sends[0].1.contains("half done") && sends[0].1.ends_with("how is it going?"));
+    }
+
+    /// B16: a letter that comes while the thread works waits for the turn
+    /// to end, and one that comes with the operator's post waiting is read
+    /// in the same turn as the post.
+    #[test]
+    fn a_letter_waits_behind_a_running_turn_and_is_read_with_a_waiting_post() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "status?"})));
+        let (tag, _) = bot.sends().pop().expect("the reply went");
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "and then deploy"})
+        ));
+        bot.letter("block", "tests need a login");
+        assert!(
+            bot.sends().is_empty(),
+            "the running turn is not interrupted"
+        );
+
+        ended(&mut bot.runtime, 0, tag);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "one turn reads both: {sends:?}");
+        let text = &sends[0].1;
+        assert!(
+            text.contains("tests need a login") && text.ends_with("and then deploy"),
+            "{text}"
+        );
+    }
+
+    /// B19 (Conductor's addition 4): a letter that comes while its thread
+    /// waits for a seat is read when the thread starts.
+    #[test]
+    fn a_letter_while_the_thread_waits_for_a_seat_is_read_when_it_starts() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.runtime.desk.stored.settings.threads_cap = 1;
+        // Another thread takes the one seat and works.
+        assert!(send(&mut bot.runtime, None, json!({"text": "other work"})));
+        let (other, _) = bot.sends().pop().expect("thread 2 went");
+        bot.letter("request", "merge now?");
+        assert!(bot.sends().is_empty());
+        assert_eq!(bot.state(), DeskThreadState::Waiting);
+        assert!(
+            bot.asks().is_empty(),
+            "nothing reaches the operator while it waits"
+        );
+
+        ended(&mut bot.runtime, 0, other);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        assert!(sends[0].1.contains("merge now?"));
+    }
+
+    /// B17, B19: a session blocked at a prompt wakes its thread with the
+    /// note a pane parent gets; while the thread works the operator is not
+    /// called, and its line is the thread's state.
+    #[test]
+    fn a_blocked_session_wakes_its_thread_and_calls_no_one_while_it_works() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(asking);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        assert!(
+            sends[0].1.contains(&format!(
+                "is blocked at a prompt: read it with `hide pane read {CHILD_PANE}`"
+            )),
+            "{}",
+            sends[0].1
+        );
+        assert_eq!(bot.state(), DeskThreadState::Thinking);
+        assert!(bot.asks().is_empty());
+    }
+
+    /// B17, B18: a session the thread started that stops at a prompt before
+    /// its agent shows a session (Claude's folder trust comes first) is the
+    /// thread's from the moment its pane exists: its row is the thread's
+    /// work, never the operator's, the thread is told of the prompt, and its
+    /// agent may answer there.
+    #[test]
+    fn a_session_that_stops_before_its_first_session_is_the_threads_from_its_pane() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let origin = bot.ledger.agents[0].id.clone();
+        let thread = bot.thread.clone();
+        waiting_start(&mut bot.ledger, &thread, &origin, true, "w1:p3");
+        bot.install();
+        let mut rows = vec![
+            crate::sidebar::project_agents(
+                serde_json::from_value(json!({"agents": [{
+                    "pane_id": "w1:p3", "agent": "claude", "agent_status": "idle",
+                    "state_change_seq": 1,
+                }]}))
+                .unwrap(),
+            )
+            .agents
+            .remove(0),
+        ];
+        assert_eq!(rows[0].lineage_session, None, "no session shown yet");
+        asking(&mut rows[0]);
+        rows[0].changed_at_unix_ms = Some(5);
+        bot.runtime.lay_bot_work(&mut rows);
+        assert_eq!(rows[0].bot_thread, Some(1), "the thread's work");
+
+        bot.runtime.snapshot.navigator.agents = rows;
+        assert_eq!(bot.send_refusal("w1:p3"), None, "its agent answers there");
+        bot.runtime.desk_note_session_asks();
+        let sends = bot.sends();
+        assert!(
+            sends
+                .iter()
+                .any(|(_, text)| text.contains("read it with `hide pane read w1:p3`")),
+            "{sends:?}"
+        );
+    }
+
+    /// B45: a thread whose turn ended with its session's prompt still open
+    /// puts up its one line, which goes once the session no longer asks.
+    #[test]
+    fn a_thread_that_rests_with_its_sessions_prompt_open_calls_the_operator_until_it_closes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(asking);
+        let (tag, _) = bot.sends().pop().expect("woke");
+        ended(&mut bot.runtime, 0, tag);
+        assert!(bot.sends().is_empty(), "the same prompt wakes it no more");
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        assert!(
+            matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == CHILD_PANE),
+            "{:?}",
+            bot.asks()
+        );
+
+        bot.row(|row| row.set_activity("working"));
+        assert!(bot.asks().is_empty(), "answered");
+        assert_ne!(bot.state(), DeskThreadState::Asking);
+    }
+
+    /// B45: a request the thread read and left unanswered at rest is the
+    /// thread's line too, until it is answered.
+    #[test]
+    fn a_request_left_unanswered_at_rest_calls_the_operator() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = bot.letter("request", "which branch?");
+        let (tag, _) = bot.sends().pop().expect("woke");
+        ended(&mut bot.runtime, 0, tag);
+        // The core confirmed it as the thread's intake.
+        crate::delivery::mailbox::apply(
+            &mut bot.ledger,
+            &bot.thread,
+            None,
+            &Command::Confirm {
+                ids: vec![id.clone()],
+            },
+            20,
+        )
+        .unwrap();
+        bot.install();
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { .. }]
+        ));
+
+        crate::delivery::mailbox::apply(
+            &mut bot.ledger,
+            &bot.thread,
+            None,
+            &Command::Reply {
+                id,
+                intent: "answer".into(),
+                body: "main".into(),
+                now: false,
+            },
+            21,
+        )
+        .unwrap();
+        bot.install();
+        assert!(bot.asks().is_empty(), "answered");
+    }
+
+    /// B19: a thread that cannot move (its process stopped) and a session
+    /// that asks put up the thread's line at once, and nothing wakes it.
+    #[test]
+    fn a_stopped_thread_with_its_session_asking_calls_the_operator_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        if let Some(line) = bot.runtime.desk.threads.line_mut(1) {
+            line.stopped = Some(ThreadStopped::Process);
+        }
+        bot.row(asking);
+        assert!(bot.sends().is_empty());
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { .. }]
+        ));
+    }
+
+    /// B17: a sign-in its session waits on is the operator's: the thread's
+    /// line comes at once and the thread is not woken for it.
+    #[test]
+    fn a_sign_in_its_session_waits_on_is_the_operators_through_the_thread() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(|row| {
+            row.set_activity("working");
+            row.human_turn = Some(crate::model::HumanTurnLead {
+                id: "h1".into(),
+                kind: crate::coordination::human_turn::HumanKind::Auth,
+                place: "github.com/login".into(),
+                pane_id: CHILD_PANE.into(),
+                title: "child-fix".into(),
+                device_id: None,
+                since_unix_ms: Some(3),
+                own: true,
+            });
+        });
+        assert!(bot.sends().is_empty(), "the bot does not answer a sign-in");
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { line, .. }] if line == "github.com/login"
+        ));
+    }
+
+    /// B20, B43 (D-35, D-39): a session the thread started and the one it
+    /// delegated are the thread's work, laid on their rows, while Hide Bot
+    /// is on; once that session takes a mission, it and its workers are the
+    /// operator's again, listed and calling them directly as any Conductor
+    /// does.
+    #[test]
+    fn a_session_that_takes_a_mission_leaves_the_threads_work_with_its_workers() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child_id = bot.ledger.agents.last().unwrap().id.clone();
+        let child = bot.child.clone();
+        let deeper = Child {
+            machine: NODE,
+            pane: "w1:p3",
+            session: "session",
+        };
+        spawn(
+            &mut bot.ledger,
+            &child,
+            &child_id,
+            true,
+            None,
+            "deeper",
+            deeper,
+        )
+        .unwrap();
+        bot.install();
+        let laid = |runtime: &Runtime| {
+            let mut rows: Vec<SidebarAgentSnapshot> = [CHILD_PANE, "w1:p3"]
+                .into_iter()
+                .map(|pane| {
+                    let mut row = crate::sidebar::project_agents(
+                        serde_json::from_value(json!({"agents": [{
+                            "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                            "state_change_seq": 1,
+                        }]}))
+                        .unwrap(),
+                    )
+                    .agents
+                    .remove(0);
+                    row.lineage_session = crate::engine::tokens::session_digest("session");
+                    row
+                })
+                .collect();
+            runtime.lay_bot_work(&mut rows);
+            rows.iter().map(|row| row.bot_thread).collect::<Vec<_>>()
+        };
+        assert_eq!(laid(&bot.runtime), [Some(1), Some(1)], "the thread's work");
+        // D-35: with Hide Bot switched off, its sessions run on as the
+        // operator's, their questions coming to the operator.
+        bot.runtime.desk.stored.settings.enabled = false;
+        assert_eq!(laid(&bot.runtime), [None, None], "Hide Bot is off");
+        bot.runtime.desk.stored.settings.enabled = true;
+
+        let mut mission = crate::missions::tests::mission();
+        mission.conductor.agent_id = Some(child_id);
+        bot.runtime.missions.book.missions.push(mission);
+        assert_eq!(laid(&bot.runtime), [None, None], "the operator's mission");
+    }
+
+    /// B33: the ledger keeps the thread as its session's parent and the
+    /// letter it has not read across a start, and after it the thread, in
+    /// whatever seat and program it runs next, is woken to read it.
+    #[test]
+    fn a_letter_unread_before_a_start_wakes_the_thread_after_it() {
+        use super::super::thread_call::tests::{call, started};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "fix it"}})).unwrap();
+        let tag = sent(&received).tag;
+        opened(&mut runtime, AdapterId::CLAUDE);
+        ended(&mut runtime, 0, tag);
+        let mut ledger = Ledger::default();
+        let thread = Actor::desk_thread(1, NODE);
+        let origin = register(&mut ledger, &thread);
+        let at = Child {
+            machine: NODE,
+            pane: CHILD_PANE,
+            session: "session",
+        };
+        spawn(&mut ledger, &thread, &origin, true, None, "fix", at).unwrap();
+        let mut child = pane_on(NODE, CHILD_PANE, "session");
+        child.name = "child-fix".into();
+        crate::delivery::mailbox::apply(
+            &mut ledger,
+            &child,
+            Some(&thread),
+            &Command::Send {
+                target: crate::coordination::PARENT.into(),
+                intent: "ask-branch".into(),
+                body: "which branch?".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            },
+            10,
+        )
+        .expect("sent");
+        // The ledger as its file reads back on the next start.
+        let ledger: Ledger =
+            serde_json::from_value(serde_json::to_value(&ledger).unwrap()).unwrap();
+        drop((runtime, received));
+
+        let (mut runtime, received) = started(root.path());
+        let ledger = Arc::new(ledger);
+        runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+        runtime.delivery_ledger = Ok(Arc::clone(&ledger));
+        runtime.desk_note_letters(&ledger);
+        // The thread had no work left, so its body is read off the lock
+        // (`desk_load_owed_bodies`), here in place.
+        if runtime.desk.threads.body(1).is_none() {
+            let dir = runtime.desk.threads.dir().expect("the threads' folder");
+            let body = crate::desk::thread_store::read_body(&dir, 1);
+            runtime.desk_owed_body_read(1, body);
+        }
+        let send = sent(&received);
+        assert_eq!(send.thread, 1);
+        assert!(
+            send.text.contains("from child-fix") && send.text.contains("which branch?"),
+            "{}",
+            send.text
+        );
+    }
+
+    /// D-34 (Conductor's addition): the thread's agent types into the
+    /// prompts of its whole work, a session it started and one that session
+    /// delegated, and is refused with its reason everywhere else: the
+    /// operator's session, a Conductor it only handed a mission to and that
+    /// Conductor's worker, and a session of its own once it conducts a
+    /// mission (B43).
+    #[test]
+    fn the_thread_types_only_into_its_own_works_prompts() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let at = |pane| Child {
+            machine: NODE,
+            pane,
+            session: "session",
+        };
+        let child_id = bot.ledger.agents.last().unwrap().id.clone();
+        let child = bot.child.clone();
+        spawn(
+            &mut bot.ledger,
+            &child,
+            &child_id,
+            true,
+            None,
+            "deeper",
+            at("w1:p3"),
+        )
+        .unwrap();
+        let origin = bot.ledger.agents[0].id.clone();
+        let thread = bot.thread.clone();
+        spawn(
+            &mut bot.ledger,
+            &thread,
+            &origin,
+            false,
+            None,
+            "mission",
+            at("w1:p4"),
+        )
+        .unwrap();
+        let conductor_id = bot.ledger.agents.last().unwrap().id.clone();
+        let mut conductor = pane_on(NODE, "w1:p4", "session");
+        conductor.name = "child-mission".into();
+        spawn(
+            &mut bot.ledger,
+            &conductor,
+            &conductor_id,
+            true,
+            None,
+            "worker",
+            at("w1:p5"),
+        )
+        .unwrap();
+        bot.install();
+        bot.asking_rows(&[CHILD_PANE, "w1:p3"]);
+
+        assert_eq!(bot.send_refusal(CHILD_PANE), None, "its session");
+        assert_eq!(
+            bot.send_refusal("w1:p3"),
+            None,
+            "what its session delegated"
+        );
+        for other in ["w1:p4", "w1:p5", "w1:p9"] {
+            assert!(bot.send_refused(other), "{other}");
+        }
+
+        let mut mission = crate::missions::tests::mission();
+        mission.conductor.agent_id = Some(child_id);
+        bot.runtime.missions.book.missions.push(mission);
+        assert!(
+            bot.send_refused(CHILD_PANE),
+            "a session that conducts is the operator's"
+        );
+        assert!(bot.send_refused("w1:p3"));
+    }
+
+    /// Conductor's addition 1: a session its thread's session delegated
+    /// asks its own pane parent first, as any delegated child does, and
+    /// wakes the thread only once its ask is raised to the root of the
+    /// thread's work, after the chain under it stopped.
+    #[test]
+    fn a_delegated_sessions_ask_reaches_the_thread_only_once_raised_to_its_root() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let row = |pane: &str, depth: usize| {
+            let mut row = crate::sidebar::project_agents(
+                serde_json::from_value(json!({"agents": [{
+                    "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                    "state_change_seq": 1,
+                }]}))
+                .unwrap(),
+            )
+            .agents
+            .remove(0);
+            row.bot_thread = Some(1);
+            row.lineage_depth = depth;
+            row.changed_at_unix_ms = Some(5);
+            row
+        };
+        let mut session = row(CHILD_PANE, 0);
+        session.set_activity("working");
+        let mut below = row("w1:p3", 1);
+        asking(&mut below);
+        bot.runtime.snapshot.navigator.agents = vec![session.clone(), below.clone()];
+        bot.runtime.desk_note_session_asks();
+        assert!(
+            bot.sends().is_empty(),
+            "its parent session answers it first"
+        );
+        assert!(bot.asks().is_empty());
+
+        session.raised = vec![crate::agent_state::escalation::RaisedAsk {
+            verb: crate::agent_state::escalation::Verb::Approval,
+            what: None,
+            subject: None,
+            raised_pane_id: "w1:p3".into(),
+            origin_title: "child-deeper".into(),
+            pane_id: "w1:p3".into(),
+            title: "child-deeper".into(),
+            agent_kind: "claude".into(),
+            open_pane_id: "w1:p3".into(),
+            open_device_id: None,
+            since_unix_ms: Some(6),
+            unreceived_by: None,
+            path: Vec::new(),
+            checkout: None,
+            human_notice: false,
+        }];
+        bot.runtime.snapshot.navigator.agents = vec![session, below];
+        bot.runtime.desk_note_session_asks();
+        assert_eq!(
+            bot.sends().len(),
+            1,
+            "raised to the root, it is the thread's"
+        );
+    }
+
+    /// Review round 1, S1 (B16, B45): the letters a done turn took are read
+    /// by no later turn while the ledger's confirmation has not landed (it
+    /// never does here), and the request among them still calls the
+    /// operator once the thread rests.
+    #[test]
+    fn a_letter_a_done_turn_took_is_read_by_no_later_turn_and_calls_the_operator_at_rest() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.letter("request", "which branch?");
+        let (tag, text) = bot.sends().pop().expect("woke");
+        assert!(text.contains("which branch?"));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "and deploy"})
+        ));
+        ended(&mut bot.runtime, 0, tag);
+
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the waiting post went: {sends:?}");
+        assert!(!sends[0].1.contains("which branch?"), "{sends:?}");
+        ended(&mut bot.runtime, 0, sends[0].0);
+        assert!(bot.sends().is_empty(), "the letter wakes nothing again");
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == CHILD_PANE
+        ));
+    }
+
+    /// Review round 1, S1 (B19, B45): a turn that fails after it read a
+    /// request leaves it to the next turn; meanwhile the thread rests and
+    /// the request calls the operator, and the next turn reads it again.
+    #[test]
+    fn a_request_a_failed_turn_read_calls_the_operator_and_the_next_turn_reads_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.letter("request", "which branch?");
+        let (tag, _) = bot.sends().pop().expect("woke");
+        bot.runtime.desk_report(Report::Seat(
+            0,
+            SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Failed(None),
+            },
+        ));
+        assert!(bot.sends().is_empty(), "it wakes nothing again");
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == CHILD_PANE
+        ));
+
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
+        let sends = bot.sends();
+        assert!(
+            sends.len() == 1 && sends[0].1.contains("which branch?"),
+            "{sends:?}"
+        );
+    }
+
+    /// Review rounds 1 and 2, S4 (B17): the thread types into its session
+    /// only while the session shows a prompt of its own; an input box at
+    /// rest is not one, a sign-in the session declared is the operator's,
+    /// and a pane another thread's work runs in is not its own. Right before
+    /// each write, here and on a guest's pane, the session must still show
+    /// the same prompt, so one that moved on or gave its place to another
+    /// takes no further key.
+    #[test]
+    fn the_thread_types_only_into_a_prompt_its_session_shows_now() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(|row| row.set_activity("idle"));
+        assert_eq!(
+            bot.send_refusal(CHILD_PANE).as_deref(),
+            Some(crate::access::DESK_NO_PROMPT)
+        );
+        bot.row(|row| {
+            asking(row);
+            row.human_turn = Some(crate::model::HumanTurnLead {
+                id: "h1".into(),
+                kind: crate::coordination::human_turn::HumanKind::Auth,
+                place: "github.com/login".into(),
+                pane_id: CHILD_PANE.into(),
+                title: "child-fix".into(),
+                device_id: None,
+                since_unix_ms: Some(3),
+                own: true,
+            });
+        });
+        assert_eq!(
+            bot.send_refusal(CHILD_PANE).as_deref(),
+            Some(crate::access::DESK_OPERATOR_STEP)
+        );
+        bot.row(|row| {
+            asking(row);
+            row.bot_thread = Some(2);
+        });
+        assert!(bot.send_refused(CHILD_PANE), "not its thread's row");
+
+        bot.row(asking);
+        assert_eq!(bot.send_refusal(CHILD_PANE), None, "a prompt is open");
+
+        // Admitted while that prompt stood, each write meets what the
+        // session shows by then: another prompt in its place, or none, takes
+        // no key, on this machine and on a guest's pane alike.
+        let node = bot.runtime.node.as_str().to_owned();
+        let answer = bot
+            .runtime
+            .desk_thread_send_target(1, &node, CHILD_PANE)
+            .unwrap();
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(bot.runtime));
+        let weak = std::sync::Arc::downgrade(&shared);
+        let next_prompt = move |runtime: &std::sync::Weak<std::sync::Mutex<Runtime>>| {
+            let runtime = runtime.upgrade().unwrap();
+            let mut runtime = runtime.lock().unwrap();
+            let row = &mut runtime.snapshot.navigator.agents[0];
+            row.state_change_seq = row.state_change_seq.map(|seq| seq + 1);
+        };
+        let replaced_during_text = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let engine = {
+            let (weak, replaced) = (weak.clone(), replaced_during_text.clone());
+            crate::engine::fake::FakeEngine::start(move |method, _| {
+                if method == "send_text" && replaced.load(std::sync::atomic::Ordering::SeqCst) {
+                    next_prompt(&weak);
+                }
+                crate::engine::fake::reply(())
+            })
+        };
+        let local = || crate::pane_command::Prepared {
+            engine: Some(engine.engine()),
+            step: crate::pane_command::Step::Send {
+                pane: CHILD_PANE.into(),
+                raw: CHILD_PANE.into(),
+                text: Some("1".into()),
+                keys: Vec::new(),
+                enter: true,
+                paste: false,
+            },
+            noted: Some(CHILD_PANE.into()),
+            caller: String::new(),
+            gate: None,
+            agent_kind: None,
+            runtime: weak.clone(),
+            thread_answer: Some(answer.clone()),
+        };
+        let writes = || {
+            engine
+                .calls()
+                .iter()
+                .filter(|(method, _)| *method != "read_screen")
+                .count()
+        };
+
+        assert!(local().run().is_ok(), "the prompt it saw still stands");
+        assert_eq!(writes(), 2, "the text, then Enter");
+
+        replaced_during_text.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = local().run().unwrap_err();
+        let (code, sent) = crate::coordination::split_refusal(&refused);
+        assert_eq!(
+            code,
+            crate::access::DESK_NO_PROMPT,
+            "another prompt took its place while the text was written"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(sent.unwrap()).unwrap(),
+            json!({"text_sent": true, "keys_sent": [], "enter_sent": false}),
+            "the refusal says what landed"
+        );
+        assert_eq!(writes(), 3, "its Enter never went");
+
+        let guest = super::super::super::pane_command::tests::GuestRoutes {
+            tap_connected: true,
+            typed: std::sync::Mutex::default(),
+        };
+        let guest = std::sync::Arc::new(guest);
+        let routes: std::sync::Arc<dyn hide_node_link::terminal::TerminalRoutes> = guest.clone();
+        let on_guest = crate::pane_command::Prepared {
+            engine: None,
+            step: crate::pane_command::Step::GuestSend {
+                pane: "guest:macbook:pane:w1:p2".into(),
+                terminals: routes,
+                text: Some("1".into()),
+                enter: true,
+            },
+            noted: None,
+            caller: String::new(),
+            gate: None,
+            agent_kind: None,
+            runtime: weak.clone(),
+            thread_answer: Some(answer),
+        };
+        assert_eq!(
+            on_guest.run().err().as_deref(),
+            Some(crate::access::DESK_NO_PROMPT),
+            "the prompt moved on before the guest's permit came"
+        );
+        assert!(
+            guest.typed.lock().unwrap().is_empty(),
+            "no key reached the guest"
+        );
+    }
+
+    /// Review round 2, O1: what a thread's sessions ask is read again only
+    /// when the rows it reads moved, this machine's or a connected
+    /// device's; a snapshot that moved anything else reads none.
+    #[test]
+    fn the_sessions_asks_are_read_again_only_when_the_rows_moved() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(asking);
+        let first = bot.runtime.snapshot_delta_payload(0).revision;
+        let reads = bot.runtime.desk.parent.asks_reads;
+        let loading = &mut bot.runtime.snapshot.git_worktrees_loading;
+        *loading = !*loading;
+        let second = bot.runtime.snapshot_delta_payload(first).revision;
+        assert!(second > first, "the snapshot moved");
+        assert_eq!(bot.runtime.desk.parent.asks_reads, reads, "no row moved");
+
+        bot.runtime.snapshot.navigator.agents[0].demand = "question".into();
+        bot.runtime.snapshot_delta_payload(second);
+        assert_eq!(bot.runtime.desk.parent.asks_reads, reads + 1, "a row moved");
+    }
+
+    /// Review round 1, S6 (B38): a device that is not connected keeps its
+    /// last rows, which ask nothing of the thread until it is connected
+    /// again.
+    #[test]
+    fn a_disconnected_devices_session_asks_nothing_until_it_is_back() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let mut row = crate::sidebar::project_agents(
+            serde_json::from_value(json!({"agents": [{
+                "pane_id": "remote:mini:pane:w1:p2", "agent": "claude",
+                "agent_status": "idle", "state_change_seq": 1,
+            }]}))
+            .unwrap(),
+        )
+        .agents
+        .remove(0);
+        row.bot_thread = Some(1);
+        row.changed_at_unix_ms = Some(5);
+        asking(&mut row);
+        crate::runtime::delivery::tests::show_rows(&mut bot.runtime, Some("mini"), vec![row]);
+        bot.runtime.snapshot.status.remote[0].state = "disconnected".into();
+        bot.runtime.desk_note_session_asks();
+        assert!(bot.sends().is_empty(), "nothing wakes the thread");
+        assert!(bot.asks().is_empty(), "nothing calls the operator");
+
+        bot.runtime.snapshot.status.remote[0].state = "connected".into();
+        bot.runtime.desk_note_session_asks();
+        assert_eq!(bot.sends().len(), 1, "back, its prompt wakes the thread");
+    }
+
+    /// Review round 1, O1: a move in what one thread owes marks that thread
+    /// alone and writes no index (what is owed is memory only); a row
+    /// change that moves no ask marks none.
+    #[test]
+    fn what_a_thread_owes_moves_only_that_thread_and_writes_no_index() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let other = bot.runtime.test_new_thread();
+        let revs = |bot: &Bot| {
+            (
+                bot.runtime.desk.threads.rev(1),
+                bot.runtime.desk.threads.rev(other),
+            )
+        };
+        let writes = bot.runtime.desk.threads.index_writes();
+        bot.row(|row| row.set_activity("working"));
+        let before = revs(&bot);
+        bot.row(|row| row.set_activity("working"));
+        assert_eq!(revs(&bot), before, "no ask moved");
+
+        // A sign-in its session waits on: what thread 1 owes moves, and
+        // no turn starts for it.
+        bot.row(|row| {
+            row.set_activity("working");
+            row.human_turn = Some(crate::model::HumanTurnLead {
+                id: "h1".into(),
+                kind: crate::coordination::human_turn::HumanKind::Auth,
+                place: "github.com/login".into(),
+                pane_id: CHILD_PANE.into(),
+                title: "child-fix".into(),
+                device_id: None,
+                since_unix_ms: Some(3),
+                own: true,
+            });
+        });
+        assert!(bot.sends().is_empty());
+        let after = revs(&bot);
+        assert!(after.0 > before.0, "thread 1 moved");
+        assert_eq!(after.1, before.1, "the other thread did not");
+        assert_eq!(
+            bot.runtime.desk.threads.index_writes(),
+            writes,
+            "no index write for what is owed"
+        );
+    }
+
+    /// Claude review round 1, O1 (B17): an ask raised to the root from a
+    /// session it delegated names that session's pane, where the prompt
+    /// stands, and a person's step there is the operator's at once.
+    #[test]
+    fn a_raised_ask_names_its_own_pane_and_a_raised_sign_in_is_the_operators() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let raise = |subject| crate::agent_state::escalation::RaisedAsk {
+            verb: crate::agent_state::escalation::Verb::Approval,
+            what: Some("deploy?".into()),
+            subject,
+            raised_pane_id: "w1:p3".into(),
+            origin_title: "child-deeper".into(),
+            pane_id: "w1:p3".into(),
+            title: "child-deeper".into(),
+            agent_kind: "claude".into(),
+            open_pane_id: "w1:p3".into(),
+            open_device_id: None,
+            since_unix_ms: Some(6),
+            unreceived_by: None,
+            path: Vec::new(),
+            checkout: None,
+            human_notice: false,
+        };
+        bot.row(|row| {
+            row.set_activity("working");
+            row.raised = vec![raise(None)];
+        });
+        let sends = bot.sends();
+        assert!(
+            sends.len() == 1 && sends[0].1.contains("hide pane read w1:p3"),
+            "{sends:?}"
+        );
+        ended(&mut bot.runtime, 0, sends[0].0);
+
+        bot.row(|row| {
+            row.set_activity("working");
+            let mut signing = raise(Some(crate::model::AskSubject::HumanTurn {
+                id: "h2".into(),
+                kind: crate::coordination::human_turn::HumanKind::Auth,
+                place: "github.com/login".into(),
+                device: None,
+            }));
+            signing.since_unix_ms = Some(7);
+            row.raised = vec![signing];
+        });
+        assert!(bot.sends().is_empty(), "the bot does not answer a sign-in");
+        assert!(matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == "w1:p3"
+        ));
+    }
+
+    /// Claude review round 1, O2: a thread that left (swept or deleted)
+    /// keeps no work, so its session is the operator's again.
+    #[test]
+    fn a_thread_that_left_keeps_no_work() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let kept = |bot: &Bot| {
+            bot.runtime
+                .bot_work_kept()
+                .iter()
+                .map(|work| work.thread)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kept(&bot), [1]);
+        bot.runtime.desk.threads.remove(1);
+        assert!(kept(&bot).is_empty(), "its session is the operator's again");
+        assert!(bot.send_refused(CHILD_PANE));
+    }
+
+    /// Review rounds 1 and 2, O3: the registration of a thread that left
+    /// is ended through the delivery worker's own checks, as that thread's
+    /// identity, read from the ledger at each install; that identity ends
+    /// nothing else, and a thread with a line is never taken for gone.
+    #[test]
+    fn the_registration_of_a_thread_that_left_is_ended_from_the_ledger() {
+        use std::time::Duration;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
+        assert!(say(&mut runtime, json!({"text": "fix it"})));
+        assert!(send(&mut runtime, None, json!({"text": "and this"})));
+        assert!(runtime.desk_thread_exists(2));
+        let shared = Arc::new(std::sync::Mutex::new(runtime));
+        let (worker, client) = crate::delivery::worker::Worker::store(
+            Arc::downgrade(&shared),
+            crate::handle::ChangeNotifier::noop(),
+            root.path().join("delivery.json"),
+        )
+        .unwrap();
+        shared.lock().unwrap().install_delivery_client(client);
+        let identity = |thread: u64| {
+            shared
+                .lock()
+                .unwrap()
+                .hide_delivery(&format!("{}:{thread}", crate::delivery::HIDE_THREAD_ROLE))
+                .unwrap()
+        };
+        let registered = |thread: u64| {
+            let (client, authority, actor) = identity(thread);
+            crate::coordination::executor::register_code_owned(&client, &authority, &actor).unwrap()
+        };
+        let (one, two) = (registered(1), registered(2));
+        let ledger = || (*shared.lock().unwrap().delivery_state().unwrap()).clone();
+        let live = |id: &str| {
+            ledger()
+                .agents
+                .iter()
+                .any(|agent| agent.id == id && !agent.ended)
+        };
+        let ends = || {
+            let ledger = ledger();
+            shared.lock().unwrap().desk_left_thread_ends(&ledger)
+        };
+        assert!(ends().is_empty(), "every line holds its thread");
+
+        shared.lock().unwrap().desk.threads.remove(1);
+        let ending = ends();
+        assert_eq!(
+            ending.iter().map(|(number, _)| *number).collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(ends().is_empty(), "one end of a thread at a time");
+        for (number, prepared) in ending {
+            prepared.run(Duration::from_secs(5)).unwrap();
+            let_go(&shared.lock().unwrap().desk.parent.ending, number);
+        }
+        assert!(!live(&one), "the left thread's registration is ended");
+        assert!(live(&two), "thread 2 keeps its line and its registration");
+        assert!(ends().is_empty(), "nothing is left to end");
+
+        let (client, authority, actor) = identity(1);
+        let other = crate::delivery::worker::Prepared::new(
+            client,
+            authority,
+            actor,
+            None,
+            Command::Agents {
+                command: crate::coordination::Command::End {
+                    id: two.clone(),
+                    actor: None,
+                    keep_pane: true,
+                },
+            },
+        );
+        assert!(
+            other.run(Duration::from_secs(5)).is_err(),
+            "a left thread ends its own registration and nothing else"
+        );
+        assert!(live(&two));
+        drop(worker);
+    }
+}

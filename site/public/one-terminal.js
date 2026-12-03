@@ -10,18 +10,18 @@ const W = 1280, H = 686, SIDE = 320, G = 6, NS = "http://www.w3.org/2000/svg";
 const LOGO = {
   "Claude Code": "./assets/agents/claude-code.png",
   "Codex": "./assets/agents/codex.png",
-  "OpenCode": "./assets/agents/opencode.svg",
+  "omp": "./assets/agents/omp.svg",
   "Antigravity": "./assets/agents/antigravity.svg",
 };
 const img = (a, cls = "logo") => `<img class="${cls}" src="${LOGO[a]}" alt="">`;
 const KIDS = [
   ["Codex", "db migration", "writing 0042", "Allow this command?", "psql staging -c \"ALTER TABLE invoices DROP COLUMN legacy_id\" (y/n)", "needs your approval"],
   ["Claude Code", "flaky e2e", "rerun 3/5 passed", "Question", "Fails 2 of 5 on Linux only. Quarantine it, or keep digging?", "has a question"],
-  ["OpenCode", "install docs", "editing INSTALL.md", "Finished", "INSTALL.md updated for 1.2. Open a PR?", "finished · waiting for you"],
+  ["omp", "install docs", "editing INSTALL.md", "Finished", "INSTALL.md updated for 1.2. Open a PR?", "finished · waiting for you"],
   ["Antigravity", "invoices page", "rendering /invoices"],
   ["Codex", "windows ConPTY", "cargo build", "Allow this command?", "rm -rf target/x86_64-pc-windows-msvc (y/n)", "needs your approval"],
   ["Claude Code", "relay keys", "reading noise.rs"],
-  ["OpenCode", "changelog", "collecting PRs", "Question", "Group the 23 PRs by area or by date?", "has a question"],
+  ["omp", "changelog", "collecting PRs", "Question", "Group the 23 PRs by area or by date?", "has a question"],
   ["Codex", "linux .rpm", "packaging"],
   ["Antigravity", "onboarding copy", "drafting chapter 0", "Finished", "Chapter 0 drafted. Review the copy?", "finished · waiting for you"],
   ["Claude Code", "pane resize", "fixing grid jitter"],
@@ -33,12 +33,12 @@ const N = KIDS.length, ASK = 1;
 const OTHER_TASKS = [
   { a: "Codex", n: "billing webhooks", p: "acme-api", t: ["retrying 3 events", "verifying signatures", "running 41 tests", "writing the replay job"] },
   { a: "Antigravity", n: "landing films", p: "hide-site", t: ["rendering", "checking frame 214", "encoding webm", "comparing stills"] },
-  { a: "OpenCode", n: "push tokens", p: "mobile-app", t: ["reading APNs docs", "editing PushService.kt", "running the emulator", "writing token refresh"] },
+  { a: "omp", n: "push tokens", p: "mobile-app", t: ["reading APNs docs", "editing PushService.kt", "running the emulator", "writing token refresh"] },
 ];
 const PROJECTS = [
   ["acme-api", [["Codex", "billing webhooks", 0], ["Claude Code", "rate limits", "<i>done</i> · PR #418"], ["Antigravity", "error pages", "drafting 404 copy"]]],
   ["hide-site", [["Antigravity", "landing films", 1]]],
-  ["mobile-app", [["OpenCode", "push tokens", 2], ["Codex", "iOS crash", "<i>done</i> · fixed in 2.4.1"]]],
+  ["mobile-app", [["omp", "push tokens", 2], ["Codex", "iOS crash", "<i>done</i> · fixed in 2.4.1"]]],
 ];
 const NOISE = [["", "Reading src/runtime/mod.rs"], ["dim", "Thinking…"], ["", "git diff --stat"], ["ok", "✓ 38 passed"], ["", "Applying patch"], ["dim", "Searching 1,204 files"], ["", "rg legacy_id"]];
 const FORK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="4" cy="3" r="1.6"/><circle cx="4" cy="13" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M4 4.6v6.8M4 8h3.5a3 3 0 0 0 3-3"/></svg>`;

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, followFrom, followMoved, hideDesk, leaveRoom, namesView, newSessionBeside, openSession, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, toggleExpanded, toggleExplorer, type DeskRoomWindow, type NewSessionFollow } from "./deskRoom";
-import type { DeskItem, DeskJob, DeskMoved, DeskOutput } from "./snapshot";
+import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import type { DeskMoved, DeskOutput } from "./snapshot";
+import { hidePart } from "./threadView";
+
+/** A page line as the thread's reader makes it of a `hide browser open <target>` call whose answer named `viewId` (`hidePart`). */
+function typedPage(target: string, viewId: string | null = null): DeskOutput {
+  const drawn = hidePart({ kind: "view", view: "browser", target, view_id: viewId }, { session: (name) => ({ name, mark: null, agent_kind: null, pane_id: null }), plan: null, missions: undefined });
+  if (drawn?.kind !== "view" || !drawn.output) throw new Error(`no page line for ${target}`);
+  return drawn.output;
+}
 
 // Expected answers are PRD desk-2-ui D-05, D-15, B16-B26 and PRD
 // desk-own-desk D-02, D-03, D-05, D-14, D-16, B6, B9, B13, B16, B18,
@@ -58,6 +66,23 @@ describe("Desk's room", () => {
     expect(leaveRoom(room)).toEqual({ ...DESK_ROOM_CLOSED, session: "p1" });
     const bare = openSession(DESK_ROOM_CLOSED, "p1");
     expect(leaveRoom(bare)).toBe(bare);
+  });
+
+  // Operator decision 2026-12-01: `터미널 ⌘J` shows the session's terminal in the panel and goes back to the conversation,
+  // whose box then takes the keyboard; every other session, a 답하기, a close and leaving Desk start from the conversation.
+  it("shows the session's terminal in place of its conversation, and the conversation again for every other way in", () => {
+    const open = openSession(DESK_ROOM_CLOSED, "p1");
+    expect(toggleTerminal(DESK_ROOM_CLOSED)).toBe(DESK_ROOM_CLOSED);
+    const terminal = toggleTerminal(open);
+    expect(terminal).toEqual({ ...open, terminal: true });
+    expect(toggleTerminal(terminal)).toEqual({ ...open, answer: "p1" });
+    expect(openSession(terminal, "p1")).toBe(terminal);
+    expect(openSession(terminal, "p2").terminal).toBe(false);
+    expect(openSession(terminal, "p1", { answer: true })).toEqual({ ...open, answer: "p1" });
+    expect(closeSession(terminal).terminal).toBe(false);
+    expect(leaveRoom(terminal)).toEqual(open);
+    expect(endTerminal(terminal)).toEqual(open);
+    expect(followMoved(terminal, [{ pane_id: "p1", live_pane_id: "p9" }] as DeskMoved[]).terminal).toBe(false);
   });
 
   it("draws the desk only while it shows and holds a tab or the Explorer's column, so its last tab closing closes it (B6)", () => {
@@ -140,21 +165,23 @@ describe("the output a session's own line names (B27)", () => {
     const notesA = file("v3", "/work/repo/a/notes.md");
     const notesB = file("v4", "/work/repo/b/notes.md");
     const listed = [pageA, pageB, notesA, notesB];
-    // As a thread's view line carries it (`threadView.ts`): the call's argument as typed.
-    const typedPage = (target: string): DeskOutput => ({ ...output(target, "page"), label: target, device_id: null, checkout: null, path: null, url: target });
     const place = { device: "mac", checkout: "/work/repo", folder: "/work/repo/a" };
-    expect(outputNamed(listed, typedPage("index.html"), place, "mac", "v2")).toBe(pageB);
-    expect(outputNamed(listed, typedPage("github.com/with-hide/hide/pull/2529/files"), place, "mac", "v1")).toBe(pageA);
+    // A listed page that shows a file is that file, read where its View's checkout is (mission-123 conv-marks).
+    expect(outputNamed(listed, typedPage("index.html", "v2"), place, "mac", "v2")).toEqual({ ...pageB, path: "/work/repo/b/index.html", url: null });
+    expect(outputNamed(listed, typedPage("github.com/with-hide/hide/pull/2529/files", "v1"), place, "mac", "v1")).toEqual({ ...pageA, path: "/work/repo/a/index.html", url: null });
+    // A page at a web address stays its page.
+    const web = page("v5", "https://github.com/with-hide/hide/pull/2529");
+    expect(outputNamed([...listed, web], typedPage("https://github.com/with-hide/hide/pull/2529", "v5"), place, "mac", "v5")).toBe(web);
     expect(outputNamed(listed, typed("notes.md"), place, "mac", "v4")).toBe(notesB);
   });
 
-  it("leaves a page line whose call named no View, or a View the card no longer lists, as the words it typed", () => {
+  it("leaves a page line whose call named no View, or a View the card no longer lists, as what it typed: its file or its address", () => {
     const pageA = { ...output("v1", "page"), path: null, url: "file:///work/repo/a/index.html" };
-    const typedPage = (target: string): DeskOutput => ({ ...output(target, "page"), label: target, device_id: null, checkout: null, path: null, url: target });
     const place = { device: "mac", checkout: "/work/repo", folder: "/work/repo/a" };
+    // A page file typed by a relative path is that file under the session's folder, as a file line is, never the View.
     const refused = typedPage("index.html");
-    expect(outputNamed([pageA], refused, place, "mac", null)).toBe(refused);
-    const closed = typedPage("github.com/with-hide/hide/pull/2529/files");
+    expect(outputNamed([pageA], refused, place, "mac", null)).toEqual({ ...refused, path: "/work/repo/a/index.html" });
+    const closed = typedPage("github.com/with-hide/hide/pull/2529/files", "v9");
     expect(outputNamed([pageA], closed, place, "mac", "v9")).toBe(closed);
   });
 
@@ -162,14 +189,14 @@ describe("the output a session's own line names (B27)", () => {
     // The pane's folder is /work/repo; the agent ran `cd b` and then `hide file open notes.md` and `hide browser open index.html`, which were refused.
     const notesA = { ...output("v3", "doc"), path: "/work/repo/notes.md", device_id: "mac", checkout: "/work/repo" };
     const pageA = { ...output("v1", "page"), path: null, url: "file:///work/repo/index.html", device_id: "mac", checkout: "/work/repo" };
-    const typedPage = (target: string): DeskOutput => ({ ...output(target, "page"), label: target, device_id: null, checkout: null, path: null, url: target });
     const place = { device: "mac", checkout: "/work/repo", folder: "/work/repo" };
     expect(outputNamed([notesA, pageA], typed("notes.md"), place, "mac", null)).not.toBe(notesA);
     const page = typedPage("index.html");
-    expect(outputNamed([notesA, pageA], page, place, "mac", null)).toBe(page);
+    expect(outputNamed([notesA, pageA], page, place, "mac", null)).toEqual({ ...page, path: "/work/repo/index.html" });
     // Words that name one View alone still find it: an absolute path, an address with its scheme.
     expect(outputNamed([notesA, pageA], typed("/work/repo/notes.md"), place, "mac", null)).toBe(notesA);
-    expect(outputNamed([notesA, pageA], typedPage("file:///work/repo/index.html"), place, "mac", null)).toBe(pageA);
+    // A page typed by its file's absolute path, as the thread reads `file:///work/repo/index.html`, finds the View showing it.
+    expect(outputNamed([notesA, pageA], typed("/work/repo/index.html"), place, "mac", null)).toMatchObject({ id: "v1", path: "/work/repo/index.html", url: null, device_id: "mac" });
   });
 
   it("leaves a file of this machine's own session as typed", () => {
@@ -179,82 +206,28 @@ describe("the output a session's own line names (B27)", () => {
   });
 });
 
-// Expected answers are feedback 2's frame J (가-2, 나-1, 다) and the
-// mission brief: a session a Desk turn starts opens beside Desk when the
-// right side is empty, only the turn's first, and a handed letter opens nothing.
-describe("a session a Desk turn starts (frame J)", () => {
-  const card = (id: string, pane: string | null, state: DeskJob["state"] = "open"): DeskJob => ({
-    id, agent_id: null, pane_id: pane, title: id, agent_kind: "codex", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "w" },
-    state, activity: state === "open" ? "working" : null, queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
-    reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
-  });
-  const user = (id: number): DeskItem => ({ kind: "user", id, text: "fix it", at_ms: 0, mentions: [] });
-  const jobLine = (id: number, job: string): DeskItem => ({ kind: "job", id, job_id: job });
-  const handed = (id: number, pane: string): DeskItem => ({ kind: "handed", id, agent_id: "a", pane_id: pane, name: "running", project: null, letter_kind: "request", line: "do it", letter_id: null, read: false, agent_kind: "claude", mark: null });
-  /** Feeds the room each snapshot in turn, as the screen does, and returns every pane it opened. */
-  const run = (snapshots: { items: DeskItem[]; cards: DeskJob[]; generation?: number }[], room: DeskRoomWindow = DESK_ROOM_CLOSED, entered: DeskItem[] = []) => {
-    let follow: NewSessionFollow = followFrom(1, entered);
-    let now = room;
-    const opened: string[] = [];
-    for (const { items, cards, generation = 1 } of snapshots) {
-      const next = newSessionBeside(follow, generation, items, Object.fromEntries(cards.map((one) => [one.id, one])), now);
-      follow = next.follow;
-      if (next.open) {
-        opened.push(next.open);
-        now = openSession(now, next.open);
-      }
-    }
-    return opened;
-  };
-
-  it("opens the turn's new session beside an empty side once its pane exists", () => {
-    const items = [user(1), jobLine(2, "j1")];
-    expect(run([{ items, cards: [card("j1", null, "starting")] }, { items, cards: [card("j1", "p1")] }])).toEqual(["p1"]);
+// PRD hide-bot-threads D-15, B11, B13, B15: a thread stands at the right on its replies tab or one of its session tabs;
+// a session no thread holds opens with no tab row, closing the thread; closing either brings 한눈에 back.
+describe("a thread at the right", () => {
+  it("opens on its replies tab, and its session tab keeps the thread", () => {
+    const replies = openThread(DESK_ROOM_CLOSED, 12);
+    expect(replies).toMatchObject({ thread: 12, session: null });
+    expect(rightSide(replies, true)).toBe("thread");
+    const tab = openSession(replies, "p4", { thread: 12 });
+    expect(tab).toMatchObject({ thread: 12, session: "p4" });
+    expect(rightSide(tab, false)).toBe("thread");
+    expect(openThread(tab, 12)).toMatchObject({ thread: 12, session: null, terminal: false });
   });
 
-  it("leaves the session shown beside Desk where it is, and the new one a chip", () => {
-    expect(run([{ items: [user(1), jobLine(2, "j1")], cards: [card("j1", "p1")] }], openSession(DESK_ROOM_CLOSED, "p0"))).toEqual([]);
-    // Desk's desk at the window's edge is a side that shows something too.
-    expect(run([{ items: [user(1), jobLine(2, "j1")], cards: [card("j1", "p1")] }], showDesk(DESK_ROOM_CLOSED))).toEqual([]);
+  it("closes the thread when a session no thread holds opens", () => {
+    const plain = openSession(openThread(DESK_ROOM_CLOSED, 3), "p9");
+    expect(plain).toMatchObject({ thread: null, session: "p9" });
+    expect(rightSide(plain, false)).toBe("session");
   });
 
-  it("opens only the first of the sessions one turn starts, even when a later one gets its pane first", () => {
-    const items = [user(1), jobLine(2, "j1"), jobLine(3, "j2")];
-    expect(run([{ items, cards: [card("j1", null, "starting"), card("j2", "p2")] }, { items, cards: [card("j1", "p1"), card("j2", "p2")] }])).toEqual(["p1"]);
-  });
-
-  it("opens nothing for a letter handed to a session that already runs", () => {
-    expect(run([{ items: [user(1), handed(2, "p9")], cards: [] }])).toEqual([]);
-  });
-
-  it("opens nothing that was there when the room was entered, and the next turn's session again", () => {
-    const before = [user(1), jobLine(2, "j1")];
-    expect(run([{ items: before, cards: [card("j1", "p1")] }], DESK_ROOM_CLOSED, before)).toEqual([]);
-    const after = [...before, user(3), jobLine(4, "j2")];
-    expect(run([{ items: before, cards: [card("j1", "p1")] }, { items: after, cards: [card("j1", "p1"), card("j2", "p2")] }], DESK_ROOM_CLOSED, before)).toEqual(["p2"]);
-  });
-
-  it("does not open the turn's first session again after the operator closes it, nor its second", () => {
-    const items = [user(1), jobLine(2, "j1"), jobLine(3, "j2")];
-    let follow = followFrom(1, []);
-    const cards = Object.fromEntries([card("j1", "p1"), card("j2", "p2")].map((one) => [one.id, one]));
-    const first = newSessionBeside(follow, 1, items, cards, DESK_ROOM_CLOSED);
-    expect(first.open).toBe("p1");
-    follow = first.follow;
-    expect(newSessionBeside(follow, 1, items, cards, closeSession(openSession(DESK_ROOM_CLOSED, "p1"))).open).toBeNull();
-  });
-
-  it("passes over a start that failed: the turn's next session opens, and a start retried under the same job opens once it has its pane", () => {
-    const items = [user(1), jobLine(2, "j1"), jobLine(3, "j2")];
-    expect(run([{ items, cards: [card("j1", null, "failed"), card("j2", "p2")] }])).toEqual(["p2"]);
-    // The candidate's Pi: its first `hide agent spawn` was refused (`invalid_agent_name`) and the retry kept the job.
-    const retried = [user(1), jobLine(2, "j1")];
-    expect(run([{ items: retried, cards: [card("j1", null, "failed")] }, { items: retried, cards: [card("j1", null, "starting")] }, { items: retried, cards: [card("j1", "p1")] }])).toEqual(["p1"]);
-  });
-
-  it("reads every line of a new conversation as new", () => {
-    const old = [user(5), jobLine(6, "j1")];
-    expect(run([{ items: [user(1), jobLine(2, "j9")], cards: [card("j9", "p9")], generation: 2 }], DESK_ROOM_CLOSED, old)).toEqual(["p9"]);
+  it("brings 한눈에 back when the thread closes, from either tab", () => {
+    expect(rightSide(closeSession(openThread(DESK_ROOM_CLOSED, 3)), false)).toBe("glance");
+    expect(closeSession(openSession(openThread(DESK_ROOM_CLOSED, 3), "p4", { thread: 3 }))).toMatchObject({ thread: null, session: null });
   });
 });
 

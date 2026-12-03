@@ -812,32 +812,6 @@ fn execute_pane_focus(
     confirm_pane_focus_with_timeout(engine, pane_id, response_timeout)
 }
 
-/// The engine's answer to whether a pane holds its focus.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FocusReadback {
-    /// The pane is focused in the tab its workspace shows.
-    Confirmed,
-    /// The engine's focus is on another pane or tab, so the move the stream showed
-    /// is not the engine's focus now.
-    Elsewhere,
-    /// The engine could not be read; its reason.
-    Unread(String),
-}
-
-/// Read current focus without producing another focus effect. An external move
-/// needs this same confirmation before an older queued layout can replace Hide's selection.
-pub(crate) fn confirm_pane_focus(engine: &dyn Engine, pane_id: &str) -> FocusReadback {
-    match read_pane_focus(engine, pane_id, Duration::from_secs(5)) {
-        Ok((layout, active_tab_id))
-            if layout.focused_pane_id == pane_id && active_tab_id == layout.tab_id =>
-        {
-            FocusReadback::Confirmed
-        }
-        Ok(_) => FocusReadback::Elsewhere,
-        Err(error) => FocusReadback::Unread(error.message().to_owned()),
-    }
-}
-
 fn confirm_pane_focus_with_timeout(
     engine: &dyn Engine,
     pane_id: &str,
@@ -1739,27 +1713,6 @@ mod tests {
             assert_eq!(
                 engine.methods(),
                 ["focus_pane", "pane_layout", "workspace_active_tab"]
-            );
-            // Checking a proposed stream move shares the confirmation
-            // contract and must not produce another focus mutation.
-            let readback = confirm_pane_focus(engine.engine().as_ref(), "fixture:p2");
-            assert_eq!(
-                readback,
-                if confirmed {
-                    FocusReadback::Confirmed
-                } else {
-                    FocusReadback::Elsewhere
-                }
-            );
-            assert_eq!(
-                engine.methods(),
-                [
-                    "focus_pane",
-                    "pane_layout",
-                    "workspace_active_tab",
-                    "pane_layout",
-                    "workspace_active_tab"
-                ]
             );
         }
     }

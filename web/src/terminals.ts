@@ -45,7 +45,7 @@ import { followWraps, forgetWraps, paneRowWraps } from "./terminalWrap";
 import { followView, forgetView, terminalView, type View } from "./terminalView";
 import { forgetBellLines, queueBellLines, type BellColors } from "./terminalBellLines";
 import { osc8Handler, registerTerminalLinks, terminalLinkAtCell, terminalPathOwner, type LinkState, type TerminalContextLink, type TerminalLinkActions } from "./terminalLinkProvider";
-import { isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
 import { pointerModifiers, wheelRows } from "./wheel";
 import { useShellStore, type TerminalChunk } from "./store";
 import { outsideFilesShown } from "./externalFiles";

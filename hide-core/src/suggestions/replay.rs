@@ -358,7 +358,7 @@ fn a_month_of_this_machines_records_replays_into_counts() {
                 .filter(|fact| fact.at_unix_ms >= since),
         );
         let replayed = replay(facts, since, now);
-        eprintln!(
+        println!(
             "replayed {} in {:.1}s",
             root.display(),
             started.elapsed().as_secs_f64()

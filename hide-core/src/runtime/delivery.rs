@@ -83,7 +83,7 @@ pub(crate) struct Observation {
     pub hide_typed_at_unix_ms: u64,
     pub session: Option<hide_session::session_activity::SessionActivityRequest>,
     /// The session a thread of this pane reads, for every agent with a
-    /// thread reader, OpenCode's database included.
+    /// thread reader.
     pub thread: Option<super::session_thread::ThreadReference>,
     pub host_scope: Option<String>,
     pub turn: Turn,
@@ -575,6 +575,7 @@ impl Runtime {
         if let Some(overlay) = overlay {
             overlay.apply(payload);
         }
+        self.lay_session_names(device, payload);
         // The device's hooks report to the core, never to its engine, so their
         // facts are laid here the way the labels are (`agent_hooks::facts`).
         let tokens = self.lay_hook_facts(
@@ -1576,16 +1577,39 @@ impl Runtime {
             return None;
         }
         let episode = observation.input_generation;
-        let read = self
-            .composer_read(observation, observation.last_input_at_unix_ms)
-            .and_then(
-                |read| match self.composer_check(read.agent, &read.version) {
-                    Some(check) if check.passed => Ok(read),
-                    Some(_) => Err("version_unconfirmed"),
-                    None => Err("version_unchecked"),
-                },
-            );
+        let read = self.trusted_composer_read(observation, observation.last_input_at_unix_ms);
         Some((episode, read))
+    }
+
+    /// The composer read of `observation`'s pane where Hide trusts it: its
+    /// agent declares a composer, and its version, this machine's or the
+    /// device's, passed its check (a screen read empty when the composer was
+    /// known to be). The one answer every reader of a terminal's input asks:
+    /// letters before they release a draft, and a send before it types
+    /// (`Runtime::composer_trusted`).
+    fn trusted_composer_read(
+        &self,
+        observation: &Observation,
+        input_at_unix_ms: u64,
+    ) -> Result<crate::delivery::composer::Read, &'static str> {
+        let read = self.composer_read(observation, input_at_unix_ms)?;
+        match self.composer_check(read.agent, &read.version) {
+            Some(check) if check.passed => Ok(read),
+            Some(_) => Err("version_unconfirmed"),
+            None => Err("version_unchecked"),
+        }
+    }
+
+    /// Whether `pane`'s composer is read as its declaration says, by the
+    /// answer letters ask ([`Self::trusted_composer_read`]): the agent's
+    /// kind, or why it is not read.
+    pub(crate) fn composer_trusted(&self, pane: &str) -> Result<String, &'static str> {
+        let observation = self
+            .delivery_observations
+            .get(pane)
+            .ok_or("pane_unobserved")?;
+        self.trusted_composer_read(observation, observation.last_input_at_unix_ms)
+            .map(|_| observation.actor.kind.clone())
     }
 
     /// The doorbell read `actor`'s composer for the draft that the input at
@@ -1749,11 +1773,11 @@ impl Runtime {
         // Only Hide's pane attestation names the agent a command acts as; a
         // checkout-bound caller has no pane, and a hint cannot lend it one.
         // The Desk process acts as Hide's own `hide:desk` while it runs.
-        let (context, actor) = if Caller::parse(caller) == Caller::Desk {
+        let (context, actor) = if let Caller::Desk { grant } = Caller::parse(caller) {
             if hint.is_some() {
                 return Err("caller_identity_conflict".into());
             }
-            self.desk_authority(device)?
+            self.desk_authority(device, grant)?
         } else if let Caller::Access { connection, .. } = Caller::parse(caller) {
             // An external tool acts as its connection's own identity, as
             // Desk does (D-10): never a pane's, so no hint names it. Its
@@ -1859,6 +1883,14 @@ impl Runtime {
             Target::Agent(record) => record,
         };
         let actor = &record.actor;
+        // A Hide Bot thread has no pane: its letters are read by its next
+        // turn (`Runtime::desk_letters`), so it is a recipient with no
+        // terminal and no turn, as a sleeping agent is (D-33).
+        if let Some(thread) = actor.desk_thread_number() {
+            return self
+                .desk_thread_recipient_current(thread, actor)
+                .then(|| super::agent_sleep::letters::asleep_observation(actor.clone()));
+        }
         self.delivery_observations
             .values()
             .find(|observation| observation.actor.same_identity(actor))
@@ -2045,9 +2077,9 @@ impl Runtime {
         // A prompt hook's digest is the agent's own record of the prompt it
         // took, and confirms a brief a spawn typed into this pane. It is also
         // the agent's first turn, which ends a task start's waiting prompt's
-        // mark. Judged before the native identity: Codex, OpenCode 2 and agy
-        // report their session on that very turn, and the engine may not
-        // show it yet.
+        // mark. Judged before the native identity: Codex and agy report
+        // their session on that very turn, and the engine may not show it
+        // yet.
         if let Command::Pull {
             prompt_digest: Some(digest),
             point: hide_node_link::panes::PullPoint::Prompt,
@@ -2080,6 +2112,7 @@ impl Runtime {
                     profile,
                     intent,
                     brief,
+                    beside,
                     plan_node,
                     plan,
                     pick,
@@ -2138,6 +2171,13 @@ impl Runtime {
             *mission = self
                 .mission_spawn_admission(&actor, machine.as_deref(), intent, brief.is_some())?
                 .map(Box::new);
+            // A mission's worker or checker is its Conductor's child, so it
+            // folds under the Conductor; one with no parent would stand in
+            // the operator's list as work they started. Only a start beside
+            // the caller is the operator's own (`hide agent spawn --beside`).
+            if mission.is_some() && parent.is_none() && !*beside {
+                return Err("mission_spawn_parent_required".into());
+            }
             if mission
                 .as_ref()
                 .is_some_and(|admission| admission.node_worker)
@@ -2220,8 +2260,12 @@ impl Runtime {
             }
             _ => {}
         }
+        // The Hide Bot thread a seat's command acts for, read once: the
+        // spawn and the letter it hands are that thread's whatever the seat
+        // takes next (D-06, B29).
+        let desk_thread = self.desk_caller_thread(caller);
         // A spawn of Desk's past its places waits in Desk's queue (B21).
-        let queued = self.desk_spawn_admission(&actor, &command)?;
+        let queued = self.desk_spawn_admission(&actor, desk_thread, &command)?;
         // `parent` names the sender's own parent, which a child is never told
         // by id, so its report reaches whoever answers for it; it is read
         // before the retry check, so a retry compares the same recipient. A
@@ -2356,7 +2400,7 @@ impl Runtime {
         let after = if queued.is_some() {
             self.desk_queued_after()
         } else if !repeated {
-            self.desk_after(&actor, &command, target.as_ref())
+            self.desk_after(&actor, desk_thread, &command, target.as_ref())
         } else {
             None
         };
@@ -2722,7 +2766,10 @@ impl Runtime {
         let previous = self.delivery_ledger.as_ref().ok().map(Arc::clone);
         self.note_reports(previous.as_deref(), &ledger);
         self.note_core_outbox(&ledger);
-        self.delivery_ledger = Ok(ledger);
+        self.delivery_ledger = Ok(Arc::clone(&ledger));
+        // A Hide Bot thread's letters wake it, read with the ledger it is
+        // to read them from (PRD Hide Bot 2 D-33).
+        let desk_letters = self.desk_note_letters(&ledger);
         if succeeded {
             self.follow_successors();
         }
@@ -2749,6 +2796,7 @@ impl Runtime {
             | graph_changed
             | reopened
             | feedback
+            | desk_letters
             | continued
             | lineage
             | plans
@@ -2779,6 +2827,17 @@ impl Runtime {
             return crate::engine::tokens::session_digest(caller) == actor.session
                 && self.core_actor_current(actor);
         }
+        // A seat's process acts as the thread sitting in it while its seat
+        // holds it, so a command checked again after its seat closed or
+        // moved on is refused (D-06); the core's own start of a spawn Hide
+        // Bot's queue held acts as that thread's identity (or, for a spawn
+        // from before threads were parents, `hide:desk`) itself.
+        if let Caller::Desk { grant } = Caller::parse(caller) {
+            return self.desk_grant_live(grant)
+                && self.desk_grant_thread(grant).is_some_and(|thread| {
+                    *actor == Actor::desk_thread(thread, self.node.as_str())
+                });
+        }
         caller == actor.pane_id
             && (*actor == Actor::hide(crate::delivery::HIDE_MEMORY_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::automations::AUTOMATION_ROLE, self.node.as_str())
@@ -2792,6 +2851,10 @@ impl Runtime {
                 || *actor == Actor::hide(super::heal_letters::HEAL_ROLE, self.node.as_str())
                 || (*actor == Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str())
                     && self.desk_installed())
+                || (actor.desk_thread_number().is_some_and(|thread| {
+                    *actor == Actor::desk_thread(thread, self.node.as_str())
+                        && self.desk_thread_exists(thread)
+                }) && self.desk_installed())
                 || *actor == Actor::operator(self.node.as_str()))
     }
 
@@ -4278,11 +4341,6 @@ pub(crate) mod tests {
             "a supported question reader must finish before the bell rings"
         );
         assert_eq!(
-            observe(&mut guard, "opencode", 2, "recipient-native", None),
-            (Turn::Unread, false),
-            "OpenCode's question reader finishes before a bell too"
-        );
-        assert_eq!(
             observe(&mut guard, "grok", 2, "recipient-native", None),
             (Turn::Unread, false),
             "Grok's question and plan reader finishes before a bell too"
@@ -5143,7 +5201,7 @@ pub(crate) mod tests {
         let own = crate::engine::tokens::session_digest("hook-session");
         let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
             {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
-            {"id":"recipient","pane_id":"recipient","agent":"opencode","agent_status":"working","state_change_seq":2,"lineage_session":own},
+            {"id":"recipient","pane_id":"recipient","agent":"pi","agent_status":"working","state_change_seq":2,"lineage_session":own},
         ]})).unwrap();
         guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
         let recipient = guard.delivery_observations["recipient"].actor.clone();
@@ -6781,7 +6839,7 @@ pub(crate) mod tests {
     }
 
     /// The hook diagnosis of a machine whose Claude Code is `version`.
-    fn claude_at(version: &str) -> hide_agent_hooks::Diagnosis {
+    pub(crate) fn claude_at(version: &str) -> hide_agent_hooks::Diagnosis {
         use hide_agent_hooks::{
             AgentRuntime, Diagnosis, HOOK_ENTRY_VERSION, HookStatus, MemoryCompatibility,
             RuntimeDiagnosis,
@@ -6802,6 +6860,14 @@ pub(crate) mod tests {
             last_report_failure: None,
             records_error: None,
         }
+    }
+
+    /// This machine's Claude Code at `version`, whose composer check passed:
+    /// Hide reads its panes' terminal input (`Runtime::composer_trusted`).
+    pub(crate) fn trust_claude(runtime: &mut Runtime, version: &str) {
+        runtime.hook_diagnosis = Some(claude_at(version));
+        let agent = hide_agent_adapter::adapter("claude").unwrap().id;
+        runtime.record_composer_check(agent, version, None, unix_milliseconds());
     }
 
     /// A Claude Code pane on `device` whose composer may hold a draft: a key
@@ -6832,7 +6898,8 @@ pub(crate) mod tests {
     /// (`ingest_device_hook_diagnosis`): never this machine's, and never
     /// another device's. Without a version the draft such a pane may hold is
     /// never read, so a letter for it waits out its 60 minutes
-    /// (docs/delivery.md, Catching an agent's screen change).
+    /// (docs/delivery.md, Catching an agent's screen change), for a letter
+    /// and for a send's read of the terminal's input alike.
     #[test]
     fn a_device_pane_is_read_by_the_version_its_own_machine_reported() {
         let root = tempfile::tempdir().unwrap();
@@ -6859,15 +6926,29 @@ pub(crate) mod tests {
         // The device's own: known, then checked on a screen that read empty.
         assert!(runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.319")));
         assert_eq!(due(&runtime), Some(Err("version_unchecked")));
+        // A send to the device's pane reads its terminal input first only
+        // from here on, by the same answer (words-back).
+        assert_eq!(
+            runtime.composer_trusted(&actor.pane_id),
+            Err("version_unchecked")
+        );
         let agent = hide_agent_adapter::adapter("claude").unwrap().id;
         runtime.record_composer_check(agent, "2.1.319", None, now);
         assert_eq!(due(&runtime), Some(Ok("2.1.319".to_owned())));
+        assert_eq!(
+            runtime.composer_trusted(&actor.pane_id),
+            Ok("claude".to_owned())
+        );
 
         // The same answer read again is no change, and an update is a new
         // version to check.
         assert!(!runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.319")));
         assert!(runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.320")));
         assert_eq!(due(&runtime), Some(Err("version_unchecked")));
+        assert_eq!(
+            runtime.composer_trusted(&actor.pane_id),
+            Err("version_unchecked")
+        );
     }
 
     /// What a device reported is kept only for a registered device and goes

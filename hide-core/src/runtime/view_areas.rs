@@ -3935,7 +3935,7 @@ impl Runtime {
     /// The home of the machine `device` names, as wire spellings: this
     /// machine's as named and as its filesystem names it, a connected
     /// device's as its helper reported it; none while it is not known.
-    fn machine_homes(&self, device: &str) -> Vec<String> {
+    pub(super) fn machine_homes(&self, device: &str) -> Vec<String> {
         if device != self.node.as_str() {
             return self.device_homes.get(device).cloned().into_iter().collect();
         }

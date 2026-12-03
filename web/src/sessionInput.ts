@@ -53,30 +53,56 @@ export function agentSwitch(kind: string | null) {
 }
 
 /**
+ * The listed model `model` names: itself, or the listed model whose name the
+ * agent shows is `model`, since agy's settings, which say the model its
+ * sessions run, name it as agy shows it (`Gemini 4 Neon (Medium)`).
+ */
+function listedModel(catalog: ModelCatalog | null, model: string | null): string | null {
+  if (model === null || catalog?.state !== "ready" || catalog.models.includes(model)) return model;
+  return catalog.models.find((id) => catalog.labels?.[id] === model) ?? model;
+}
+
+/**
+ * Why the model menu has no list to offer (`SessionBarSlot.missing`): the
+ * agent's list is still being read, it could not be read because the agent
+ * is signed out (`signedOut`, Hide AI's one read of its sign-in), or it could
+ * not be read for another reason, which the log keeps.
+ */
+function listMissing(catalog: ModelCatalog | null, signedOut: boolean): SessionBarSlot["missing"] {
+  if (catalog?.state === "ready") return null;
+  if (catalog?.state === "loading") return "loading";
+  return signedOut ? "signed_out" : "unavailable";
+}
+
+/**
  * The model and effort slots of a session's bar: the value the session runs
  * with, the choices a change can make (the agent's own model list, as the
- * start surfaces read it, and the efforts its line takes), and, for a slot
- * the agent changes only in a menu of its own, why it cannot change here.
+ * start surfaces read it, and the efforts its line takes), why the model menu
+ * has no list while there is none, and, for a slot the agent changes only in
+ * a menu of its own, why it cannot change here.
  */
-export function sessionBarSlots(kind: string, choice: SessionThreadSection["choice"], catalog: ModelCatalog | null, t: TFunction<"translation">): { model: SessionBarSlot; effort: SessionBarSlot } {
+export function sessionBarSlots(kind: string, choice: SessionThreadSection["choice"], catalog: ModelCatalog | null, signedOut: boolean, t: TFunction<"translation">): { model: SessionBarSlot; effort: SessionBarSlot } {
   const agent = agentAdapter(kind)?.picker_label ?? kind;
   const can = agentSwitch(kind);
-  const model = choice.model ?? null;
+  const model = listedModel(catalog, choice.model ?? null);
   const effort = choice.effort ?? null;
+  const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const listed = catalog?.state === "ready" ? catalog.models : [];
-  const models: DeskChoice[] = [...listed, ...(model && !listed.includes(model) ? [model] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
+  const models: DeskChoice[] = missing ? [] : [...listed, ...(model && !listed.includes(model) ? [model] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
   const efforts = can?.efforts ?? [];
   return {
     model: {
       value: model,
       label: model ? modelLabel(catalog, model) : null,
       choices: models,
+      missing,
       fixed: can?.model ? null : t("desk.bar.modelFixed", { agent }),
     },
     effort: {
       value: effort,
       label: effort,
       choices: efforts.map((id) => ({ id, label: id })),
+      missing: null,
       fixed: efforts.length === 0 ? t("desk.bar.effortFixed", { agent }) : can?.effort?.includes("{model}") && model === null ? t("desk.bar.effortNeedsModel", { agent }) : null,
     },
   };

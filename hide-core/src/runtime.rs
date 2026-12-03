@@ -8,7 +8,7 @@ pub(crate) mod access;
 mod account_reports;
 mod agent_areas;
 mod agent_asks;
-mod agent_catalog;
+pub(crate) mod agent_catalog;
 pub(crate) mod agent_choice;
 mod agent_close;
 mod agent_commands;
@@ -23,6 +23,7 @@ mod agent_permission;
 pub(crate) mod agent_show;
 mod agent_sleep;
 mod agents;
+mod appearance;
 mod attachments;
 mod backlog;
 mod base_push;
@@ -35,6 +36,7 @@ mod clone;
 mod closed_registrations;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
+pub(crate) use desk::DeskBodyRead;
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
 pub(crate) use session_thread::{
@@ -73,6 +75,7 @@ mod issues;
 mod kit;
 mod kit_store;
 mod ledger_walk;
+pub(crate) mod leftover;
 pub(crate) mod links;
 pub(crate) mod look;
 mod machine_profiles;
@@ -106,6 +109,7 @@ pub(crate) mod pane_move;
 mod pane_move_preview;
 mod pane_prediction;
 mod pane_reopen;
+mod pane_viewing;
 mod peer_devices;
 pub(crate) mod plans;
 pub(crate) mod project_memory;
@@ -123,8 +127,10 @@ mod request_view;
 mod session;
 pub(crate) mod session_archive;
 mod session_command;
+mod session_names;
 mod session_state;
 mod session_thread;
+mod settings_copy;
 mod snapshot_delta;
 mod ssh_hosts;
 pub(crate) mod start_hook;
@@ -1268,6 +1274,9 @@ pub struct Runtime {
     /// (`missions.rs`, PRD software-factory-conductor D-22).
     missions: missions::MissionRuntime,
     plans: plans::PlanRuntime,
+    /// The names people gave sessions in Hide, for the rows drawn
+    /// (`runtime/session_names.rs`).
+    session_names: crate::session_names::SessionNames,
     /// The agent versions whose composer was checked against its
     /// declaration (`composer_checks.rs`), and the store that keeps them.
     composer_checks: Vec<crate::composer_checks::Check>,
@@ -1642,6 +1651,8 @@ pub struct Runtime {
     /// Whether the diagnostic log last said the order is paused by the limit.
     usage_pause_announced: bool,
     recent_visible_tabs: Vec<String>,
+    /// Panes a window shows outside their tab (`pane_viewing.rs`).
+    pane_viewing: pane_viewing::PaneViewing,
     pending_tab_rename: Option<rename::PendingRename>,
     /// Panes Hide has asked the engine to close. The pane's PTY closes first, so the
     /// attach ends before the engine's session drops the pane and the pane
@@ -1773,6 +1784,9 @@ pub struct Runtime {
     /// The operator's words held for each pane's agent until it rests, and
     /// their file (`runtime/input_queue.rs`, PRD desk-queue).
     input_queue: input_queue::InputQueueWork,
+    /// Words each pane's terminal input was last read to hold, which the
+    /// strip above its conversation box shows (`runtime/leftover.rs`).
+    leftovers: leftover::Leftovers,
     backlog_work: backlog::BacklogWork,
     issue_detail_work: issues::IssueDetailWork,
     /// The minute the PRs tool's list was last judged against the clock
@@ -1851,15 +1865,6 @@ pub struct Runtime {
     /// confirmed.
     pending_pane_focus: Option<PendingViewFocus>,
     pane_focus_in_flight: Option<PendingPaneFocusControl>,
-    /// The one read of the engine's own focus that decides whether an external
-    /// move in the session stream is followed. It runs off the lock while
-    /// the session itself is already ingested, so a slow engine delays only
-    /// the focus, never the topology that arrived with it.
-    pane_focus_readback: Option<PendingPaneFocusControl>,
-    /// A session update called for a readback while the one slot was taken.
-    /// The outstanding answer may have been read before that update, so an
-    /// unconfirmed answer is asked again rather than losing the move.
-    pane_focus_readback_again: bool,
     next_pane_focus_serial: u64,
     /// The one ordered lane the local tab and pane focus controls travel on.
     control_lane: ControlLane,
@@ -2535,6 +2540,7 @@ impl Runtime {
             composer_store: None,
             missions: missions::MissionRuntime::default(),
             plans: plans::PlanRuntime::default(),
+            session_names: Default::default(),
             composer_checks: Vec::new(),
             composer_checks_store: None,
             delivery_overflow: HashSet::new(),
@@ -2666,6 +2672,7 @@ impl Runtime {
             device_connect_analytics: device_analytics::Attempts::default(),
             usage_pause_announced: false,
             recent_visible_tabs: Vec::new(),
+            pane_viewing: pane_viewing::PaneViewing::default(),
             pending_tab_rename: None,
             panes_closing: HashSet::new(),
             tree_closes: Vec::new(),
@@ -2718,6 +2725,7 @@ impl Runtime {
             session_thread: session_thread::ThreadWork::default(),
             thread_cards: desk::thread_cards::ThreadCards::default(),
             input_queue: input_queue::InputQueueWork::default(),
+            leftovers: leftover::Leftovers::default(),
             backlog_work: backlog::BacklogWork::default(),
             issue_detail_work: issues::IssueDetailWork::default(),
             work_clock_minute: 0,
@@ -2760,8 +2768,6 @@ impl Runtime {
             engine_tab_focus_seen: None,
             pending_pane_focus: None,
             pane_focus_in_flight: None,
-            pane_focus_readback: None,
-            pane_focus_readback_again: false,
             control_lane: ControlLane::default(),
             last_view_intent_serial: 0,
             next_pane_focus_serial: 0,

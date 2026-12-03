@@ -60,6 +60,9 @@ struct ProvenLabel {
     /// How the session's last turn ended, with the engine state it was read
     /// under.
     turn_ended: Option<(u64, hide_session::turns::TurnEnded)>,
+    /// The engine state of the read that found the conversation went on in
+    /// another session of the agent.
+    continued_elsewhere: Option<u64>,
     answered_calls: Option<(u64, Vec<String>)>,
     /// The expiries of the background tasks the session read proves alive,
     /// with the engine state it was read under.
@@ -106,6 +109,7 @@ impl LabelOverlay {
                     turn: record.turn_read(),
                     user_turn: record.user_turn(),
                     turn_ended: record.turn_ended(),
+                    continued_elsewhere: record.continued_elsewhere(),
                     answered_calls: record.answered_calls(),
                     wake: record.wake_read(),
                     turn_end_owed: record.turn_end_owed,
@@ -291,6 +295,7 @@ impl LabelOverlay {
                 == Some(hide_session::Agent::Pi)
             {
                 facts.native_title = facts.native_custom_title.take().or(facts.native_title);
+                facts.native_custom_title_settled = crate::session_names::Settled::Read(None);
             }
             (facts.native_session_id, facts.native_reference) = label.native(
                 agent.agent.as_deref().unwrap_or_default(),
@@ -330,6 +335,12 @@ impl LabelOverlay {
             facts.record = std::mem::take(&mut facts.record).end_unread(
                 agent.state_change_seq.is_some() && label.turn_end_owed == agent.state_change_seq,
             );
+            // The conversation went on in another session, outside the pane:
+            // nothing this session's records said of its turn, its waits or
+            // its work left is the pane's any more.
+            if let Some(seq) = label.continued_elsewhere {
+                facts.record = Record::continued_elsewhere(seq);
+            }
             if let Some(summary) = &label.summary {
                 let working = crate::agent_state::agent_turn::label_end_past(agent);
                 let asking = summary.end == Some(LabelEnd::Question);
@@ -383,6 +394,7 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
         native_session_id: None,
         native_title: facts.title.clone(),
         native_custom_title: facts.custom_title.clone(),
+        native_custom_title_settled: facts.custom_title_read.clone(),
         operator_request: facts.operator_request.clone(),
         other_request: facts.other_request.clone(),
         last_reply_at_unix_ms: facts.last_reply_at_unix_ms,
@@ -410,8 +422,8 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
 impl ProvenLabel {
     /// The native session this label proves for `kind`, and the reference a
     /// lifecycle proof of it takes: the one its reader names, a file reader's
-    /// proven path or the id the engine reported (OpenCode's session, agy's
-    /// conversation, which agy's reader finds its transcript by).
+    /// proven path or the id the engine reported (agy's conversation, which
+    /// agy's reader finds its transcript by).
     fn native(
         &self,
         kind: &str,

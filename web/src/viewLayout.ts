@@ -6,7 +6,7 @@
 // menu offers, and what a narrow window shows. They take values and return
 // values, so every rule is testable without a page; nothing here dispatches.
 
-import { useExternalStore } from "./externalFiles";
+import { outsidePageRouted, useExternalStore } from "./externalFiles";
 import type { TFunction } from "i18next";
 import { sameDetailItem, type DetailItem, type ViewDisplaySnapshot, type ViewLayoutSnapshot, type ViewNode } from "./snapshot";
 import { revealExternalEntry, type RevealHost } from "./revealExternal";
@@ -260,6 +260,7 @@ export function displayName(display: Pick<ViewDisplaySnapshot, "label" | "pasted
 
 export function displayIdentity(display: ViewDisplaySnapshot, t: TFunction<"translation">): string {
   if (display.kind === "external") {
+    if (outsidePageRouted(display.external?.kind)) return display.label;
     const held = display.external ? useExternalStore.getState().described[display.external.grant] : null;
     return held ? t("documents.external.identity", { path: held.path }) : `${display.label} · ${t("documents.external.elsewhereTab")}`;
   }

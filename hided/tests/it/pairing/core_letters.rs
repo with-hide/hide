@@ -113,7 +113,7 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
     let root = crate::fixtures::fixture_root("hc");
     // A core lists a checkout by its real path, and `/tmp` is a link on
     // macOS.
-    let base = root.path().canonicalize().unwrap();
+    let base = hide_platform::fs::identity::canonical(root.path()).unwrap();
     let at = |name: &str| base.join(name);
     let built = Path::new(env!("CARGO_BIN_EXE_hided")).parent().unwrap();
     // Each account as the remote mailbox fixture makes one: its own home,

@@ -78,6 +78,9 @@ impl RowMark {
         // on any agent's row, and calls no one (PRD hide-external-control
         // B28, B29, D-38).
         let tool = ownership == Ownership::Tool;
+        // A Hide Bot thread's session calls no one from its row, whatever
+        // it asks: its thread answers it first (PRD Hide Bot 2 D-22).
+        let kept = tool || ownership == Ownership::Bot;
         if tool && agent.human_turn.is_some() {
             return Self::Turn;
         }
@@ -99,7 +102,7 @@ impl RowMark {
         // The group already holds every call on the operator: an own unread
         // demand, a blocked prompt, a raise from below, an escalated child
         // and a home's turn.
-        if !tool && (agent.group == "needs_you" || agent.escalation.is_some()) {
+        if !kept && (agent.group == "needs_you" || agent.escalation.is_some()) {
             return Self::Turn;
         }
         // A demand the operator has read stays theirs until it is answered;
@@ -107,7 +110,10 @@ impl RowMark {
         // is the tool's (PRD hide-external-control B28), so it waits on that
         // answer, in progress rather than at rest.
         if demand != AgentDemand::None {
-            return if matches!(ownership, Ownership::Delegated | Ownership::Tool) {
+            return if matches!(
+                ownership,
+                Ownership::Delegated | Ownership::Tool | Ownership::Bot
+            ) {
                 Self::Waiting
             } else {
                 Self::Turn

@@ -79,7 +79,7 @@ mod unix {
             .prefix("ss")
             .tempdir_in("/tmp")
             .unwrap();
-        let base = std::fs::canonicalize(root.path()).unwrap();
+        let base = hide_platform::fs::identity::canonical(root.path()).unwrap();
         let home = base.join("h");
         std::fs::create_dir_all(&home).unwrap();
         let sshd = Sshd::start(
@@ -535,7 +535,7 @@ mod unix {
             .prefix("sc")
             .tempdir_in("/tmp")
             .unwrap();
-        let base = std::fs::canonicalize(root.path()).unwrap();
+        let base = hide_platform::fs::identity::canonical(root.path()).unwrap();
         let local = base.join("l");
         std::fs::create_dir_all(local.join(".ssh")).unwrap();
         std::fs::write(local.join(".ssh/config"), "").unwrap();

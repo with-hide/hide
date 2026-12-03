@@ -77,6 +77,37 @@ pub(crate) struct ToolWork {
     pub(crate) ended: bool,
 }
 
+/// One session a Hide Bot thread's work holds (PRD Hide Bot 2 D-26, D-33):
+/// a session the thread started under itself, whose parent seat is the
+/// thread (`ParentSeat::Thread`), or one started under such a session with
+/// `--parent`, however deep. A session the thread only handed off (a
+/// Conductor, D-39) has no parent and is never here. Ended ones are left
+/// out: an ended registration keeps no row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BotWork {
+    pub(crate) thread: u64,
+    /// Its registration, none while its start waits for the agent to show a
+    /// session (`identity_wait`): the pane is the start's from the moment it
+    /// exists, so a prompt the agent stops at before its first session (a
+    /// folder's trust) is the thread's, never the operator's row.
+    pub(crate) agent_id: Option<String>,
+    /// Its responsibility parent, the thread's registration for a root of
+    /// the work, so a reader walks a branch without the ledger.
+    pub(crate) parent: String,
+    /// The pane as its machine's engine names it to the core: a
+    /// registration's own, or the waiting start's (`BotWork::pane`).
+    pub(crate) pane_id: String,
+    pub(crate) session: Option<String>,
+    pub(crate) machine: String,
+}
+
+impl BotWork {
+    /// The pane in the core's own ids, as a row names it.
+    pub(crate) fn pane(&self, node: &str) -> String {
+        crate::address::named_pane_id(node, &self.machine, &self.pane_id)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HideStarted {
     pub(crate) agents: Vec<StartedAgent>,
@@ -89,32 +120,35 @@ pub(crate) struct HideStarted {
     /// Every registration of the tools' work, their starts' descendants
     /// included (`ToolWork`), which decides whose a row and a mission are.
     pub(crate) tool_work: Vec<ToolWork>,
+    /// Every live registration of the Hide Bot threads' work (`BotWork`),
+    /// which decides which rows a thread keeps out of the operator's lists
+    /// and answers first.
+    pub(crate) bot_work: Vec<BotWork>,
 }
 
 /// The agents and checkouts Hide started, in ledger order. Compared by value
 /// with the previous answer, so a ledger change that moves neither (a letter,
 /// a watch) publishes nothing.
 pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
-    let mut started = HideStarted::default();
+    let mut started = HideStarted {
+        bot_work: bot_work(ledger),
+        ..HideStarted::default()
+    };
     // Hide's own identities are a few records, found once; the ledger's
     // spawns are then filtered by a parent in that short list, so a publish
     // with no Hide AI start costs one pass over the agents and one over the spawns.
     // Desk's sessions are the operator's own work, which Desk starts on the
-    // operator's word, not Hide AI's (PRD Desk 1차); an external tool's are
+    // operator's word, not Hide AI's (PRD Desk 1차), whether by its shared
+    // identity or a thread's (PRD Hide Bot 2 D-33); an external tool's are
     // that tool's (PRD hide-external-control D-09), kept apart; what an
     // agent of another core started is this machine's operator's (PRD
     // device-connect-iroh D-59, D-72).
-    let desk = format!(
-        "{}{}",
-        crate::delivery::HIDE_PREFIX,
-        crate::delivery::HIDE_DESK_ROLE
-    );
     let origins: Vec<(&str, Option<(&str, &str)>)> = ledger
         .agents
         .iter()
         .filter(|agent| {
             agent.actor.hide_owned()
-                && agent.actor.pane_id != desk
+                && !agent.actor.desk_owned()
                 && agent.actor.core_address().is_none()
         })
         .map(|agent| {
@@ -207,27 +241,11 @@ pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
 /// registration whose responsibility parent (`AgentRecord::parent`, set only
 /// by a delegation) is already one. A child registers after its parent, so
 /// one pass finds them all; a pass repeats only while it still adds one.
-fn tool_work<'a>(
-    ledger: &'a Ledger,
-    mut owner: HashMap<&'a str, (&'a str, &'a str)>,
-) -> Vec<ToolWork> {
+fn tool_work<'a>(ledger: &'a Ledger, owner: HashMap<&'a str, (&'a str, &'a str)>) -> Vec<ToolWork> {
     if owner.is_empty() {
         return Vec::new();
     }
-    loop {
-        let before = owner.len();
-        for agent in &ledger.agents {
-            if owner.contains_key(agent.id.as_str()) {
-                continue;
-            }
-            if let Some(&tool) = agent.parent.as_deref().and_then(|parent| owner.get(parent)) {
-                owner.insert(agent.id.as_str(), tool);
-            }
-        }
-        if owner.len() == before {
-            break;
-        }
-    }
+    let owner = below(ledger, owner);
     ledger
         .agents
         .iter()
@@ -243,6 +261,91 @@ fn tool_work<'a>(
             })
         })
         .collect()
+}
+
+/// `owner` spread to every registration whose responsibility parent
+/// (`AgentRecord::parent`, set only by a delegation) already holds an
+/// owner, however deep. A child registers after its parent, so one pass
+/// finds them all; a pass repeats only while it still adds one.
+fn below<'a, T: Copy>(ledger: &'a Ledger, mut owner: HashMap<&'a str, T>) -> HashMap<&'a str, T> {
+    loop {
+        let before = owner.len();
+        for agent in &ledger.agents {
+            if owner.contains_key(agent.id.as_str()) {
+                continue;
+            }
+            if let Some(&held) = agent.parent.as_deref().and_then(|parent| owner.get(parent)) {
+                owner.insert(agent.id.as_str(), held);
+            }
+        }
+        if owner.len() == before {
+            return owner;
+        }
+    }
+}
+
+/// Every live session the Hide Bot threads' work holds: the sessions whose
+/// parent seat is a thread, what they delegated (D-26, D-33), and the starts
+/// of either whose agent has not shown its session yet.
+fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
+    let threads: HashMap<&str, u64> = ledger
+        .agents
+        .iter()
+        .filter_map(|agent| match super::ParentSeat::of(agent) {
+            super::ParentSeat::Thread(thread) => Some((agent.id.as_str(), thread)),
+            super::ParentSeat::Agent(_) => None,
+        })
+        .collect();
+    if threads.is_empty() {
+        return Vec::new();
+    }
+    let roots: HashMap<&str, u64> = ledger
+        .agents
+        .iter()
+        .filter_map(|agent| {
+            let thread = *threads.get(agent.parent.as_deref()?)?;
+            Some((agent.id.as_str(), thread))
+        })
+        .collect();
+    let owner = below(ledger, roots);
+    let registered = ledger
+        .agents
+        .iter()
+        .filter(|agent| !agent.ended)
+        .filter_map(|agent| {
+            Some(BotWork {
+                thread: *owner.get(agent.id.as_str())?,
+                agent_id: Some(agent.id.clone()),
+                parent: agent.parent.clone()?,
+                pane_id: agent.actor.pane_id.clone(),
+                session: agent.actor.session.clone(),
+                machine: agent.machine.clone(),
+            })
+        });
+    // A start still owed its registration (`SpawnRecord::going`) under the
+    // thread or its work; a handoff (a Conductor's) has no parent.
+    let starting = ledger.identity_waits.iter().filter_map(|wait| {
+        let super::identity_wait::Owed::Spawn { spawn } = &wait.owed else {
+            return None;
+        };
+        let spawn = ledger.spawns.iter().find(|record| {
+            &record.id == spawn
+                && record.mode == SpawnMode::Delegation
+                && record.child.is_none()
+                && !record.completed
+        })?;
+        let parent = spawn.parent.as_str();
+        let thread = *threads.get(parent).or_else(|| owner.get(parent))?;
+        Some(BotWork {
+            thread,
+            agent_id: None,
+            parent: spawn.parent.clone(),
+            pane_id: wait.pane.clone(),
+            session: None,
+            machine: wait.machine.clone(),
+        })
+    });
+    registered.chain(starting).collect()
 }
 
 #[cfg(test)]
@@ -431,6 +534,202 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(hide_started(&ledger), HideStarted::default());
+    }
+
+    /// PRD Hide Bot 2 D-33, B33: a session a thread started is the thread's
+    /// child, with the thread's registration for its parent, and neither it
+    /// nor a Conductor the thread handed off is Hide AI's work.
+    #[test]
+    fn a_session_a_desk_thread_started_is_its_child_and_not_hide_ai_work() {
+        let mut ledger = Ledger::default();
+        let thread = Actor::desk_thread(7, NODE);
+        let origin = register(&mut ledger, &thread);
+        spawn(
+            &mut ledger,
+            &thread,
+            &origin,
+            true,
+            None,
+            "bot/fix",
+            here("w1:p1"),
+        )
+        .unwrap();
+        spawn(
+            &mut ledger,
+            &thread,
+            &origin,
+            false,
+            None,
+            "bot/mission",
+            here("w2:p1"),
+        )
+        .unwrap();
+        let started = hide_started(&ledger);
+        assert_eq!(
+            HideStarted {
+                bot_work: Vec::new(),
+                ..started.clone()
+            },
+            HideStarted::default(),
+            "neither is Hide AI's or a tool's work"
+        );
+        let child = |name: &str| {
+            ledger
+                .agents
+                .iter()
+                .find(|record| record.name.as_deref() == Some(name))
+                .unwrap()
+                .id
+                .clone()
+        };
+        assert_eq!(
+            started
+                .bot_work
+                .iter()
+                .map(|work| (work.thread, work.agent_id.clone(), work.parent.clone()))
+                .collect::<Vec<_>>(),
+            vec![(7, Some(child("child-bot/fix")), origin.clone())],
+            "only the session under the thread is the thread's work, not the Conductor"
+        );
+        let parent = |name: &str| {
+            ledger
+                .agents
+                .iter()
+                .find(|record| record.name.as_deref() == Some(name))
+                .map(|record| (record.parent.clone(), record.origin.clone()))
+        };
+        assert_eq!(
+            parent("child-bot/fix"),
+            Some((Some(origin.clone()), None)),
+            "an ordinary session answers to the thread"
+        );
+        assert_eq!(
+            parent("child-bot/mission"),
+            Some((None, Some(origin))),
+            "a Conductor is a root the thread only started"
+        );
+    }
+
+    /// A start under the thread or its work whose agent has not shown its
+    /// session (`identity_wait`): reserved, its pane made, its wait owed.
+    pub(crate) fn waiting_start(
+        ledger: &mut Ledger,
+        caller: &Actor,
+        parent: &str,
+        delegated: bool,
+        pane: &str,
+    ) {
+        let name = format!("child-{pane}");
+        let reserved = apply(
+            ledger,
+            caller,
+            &Mutation::Reserve {
+                parent: parent.to_owned(),
+                command: crate::coordination::Command::Spawn {
+                    pick: None,
+                    mission: None,
+                    plan_node: None,
+                    plan: None,
+                    parent: delegated.then(|| parent.to_owned()),
+                    machine: None,
+                    name: name.clone(),
+                    intent: format!("intent-{pane}"),
+                    kind: "claude".into(),
+                    repo: Some("/repo".into()),
+                    branch: Some(pane.into()),
+                    path: None,
+                    args: Vec::new(),
+                    launch: Default::default(),
+                    brief: None,
+                    task: None,
+                    beside: false,
+                    profile: None,
+                },
+            },
+            1,
+        )
+        .unwrap();
+        let id = reserved["id"].as_str().unwrap().to_owned();
+        apply(
+            ledger,
+            caller,
+            &Mutation::Advance {
+                seed_tab: None,
+                id: id.clone(),
+                path: Some(format!("/repo.worktrees/{pane}")),
+                made: true,
+                pane: Some(pane.into()),
+                terminal: None,
+                shell: None,
+                child: None,
+            },
+            1,
+        )
+        .unwrap();
+        apply(
+            ledger,
+            caller,
+            &Mutation::AwaitIdentity {
+                wait: crate::coordination::identity_wait::IdentityWait {
+                    id: String::new(),
+                    machine: caller.device_id.clone(),
+                    pane: pane.into(),
+                    name,
+                    kind: "claude".into(),
+                    owed: crate::coordination::identity_wait::Owed::Spawn { spawn: id },
+                },
+            },
+            1,
+        )
+        .unwrap();
+    }
+
+    /// PRD Hide Bot 2 B17, B18: a session the thread started is its work
+    /// from the moment its pane exists, before its agent shows a session
+    /// (Claude's folder-trust screen comes first), so the prompt it stops
+    /// at is the thread's; a Conductor's start, a handoff, never is.
+    #[test]
+    fn a_threads_start_is_its_work_before_the_agent_shows_a_session() {
+        let mut ledger = Ledger::default();
+        let thread = Actor::desk_thread(7, NODE);
+        let origin = register(&mut ledger, &thread);
+        waiting_start(&mut ledger, &thread, &origin, true, "w1:p1");
+        waiting_start(&mut ledger, &thread, &origin, false, "w1:p2");
+        let work = hide_started(&ledger).bot_work;
+        assert_eq!(
+            work.iter()
+                .map(|work| (work.thread, work.agent_id.clone(), work.pane(NODE)))
+                .collect::<Vec<_>>(),
+            [(7, None, "w1:p1".to_owned())],
+            "the delegated start is the thread's, the Conductor's is not"
+        );
+
+        // Once its agent registers, the registration is the work, once.
+        let mut actor = pane_on(NODE, "w1:p1", "s1");
+        actor.name = "child-w1:p1".into();
+        let mut child = record(&actor);
+        child.parent = Some(origin.clone());
+        child.project = Some("/repo.worktrees/w1:p1".into());
+        let spawn = ledger
+            .spawns
+            .iter()
+            .find(|record| record.pane.as_deref() == Some("w1:p1"))
+            .unwrap()
+            .id
+            .clone();
+        apply(
+            &mut ledger,
+            &thread,
+            &Mutation::BindChild {
+                id: spawn,
+                record: child,
+            },
+            1,
+        )
+        .unwrap();
+        let work = hide_started(&ledger).bot_work;
+        assert_eq!(work.len(), 1, "{work:?}");
+        assert!(work[0].agent_id.is_some() && work[0].session.is_some());
     }
 
     #[test]

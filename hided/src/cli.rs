@@ -154,6 +154,9 @@ pub enum CommandKind {
     /// `hide session list|record|read`: the Project's sessions, narrowed in
     /// three steps (PRD agent-session-read D-01).
     Session(crate::session_cli::Cli),
+    /// `hide thread list|read`: Hide Bot's threads, read as `Session` is
+    /// (PRD hide-bot-threads D-05).
+    Thread(crate::thread_cli::Cli),
     /// `hide memory show|search|add|forget|undo|placed|building|unbuilt|outdated|skipped|stale|release`
     /// (PRD project-memory-v2 D-03, D-11; PRD memory-stale-cards).
     /// `hide memory …`; `json` asks for the answer as the one JSON line
@@ -214,7 +217,7 @@ const SCREEN_NOTE: &str = "These commands act on the operator's screen: they nee
 const LINKS_NOTE: &str = "These commands need only a pane or shell inside a registered checkout and a running Hide, and read the project it is in unless --all-projects is given.";
 
 /// What `hide session --help` says past its lines.
-const SESSION_NOTE: &str = "These commands need a pane or shell inside a registered checkout and a running Hide, and read the sessions of the project it is in and of the connected devices' checkouts of its repository, as each checkout's origin names it (Desk, and a bot outside every checkout, read every project): list to scan one line per session, show to read one as its session record shows it, read for a few raw events around one request.";
+const SESSION_NOTE: &str = "These commands need a pane or shell inside a registered checkout and a running Hide, and read the sessions of the project it is in and of the connected devices' checkouts of its repository, as each checkout's origin names it (Desk, and a bot outside every checkout, read every project): list to scan one line per session, show to read one as its session record shows it, read for a few raw events around one request, rename to give one the name every screen calls it by (--clear goes back to its automatic name).";
 
 /// What `hide memory --help` says past its line.
 const MEMORY_NOTE: &str = "These commands read, add to and forget from the Project Memory of the project the pane or shell is in, which Hide keeps for the projects of its own device and of every linked device with a Memory reader.\nrelease ends a hold that an agent's stale report put on a card.\nrecheck has a card checked again, out of every hook until the check ends; an agent may ask only for a card its conversation was given. Run in a Hide shell pane with no agent, it also lets that card's text be reported stale once more.";
@@ -408,7 +411,10 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "session",
-        shown: Shown::Row("Project", "this project's past sessions: list, show, read"),
+        shown: Shown::Row(
+            "Project",
+            "this project's past sessions: list, show, read, rename",
+        ),
         usage: || format!("{}\n{SESSION_NOTE}", usage(crate::session_cli::USAGE)),
     },
     Topic {
@@ -485,6 +491,11 @@ pub(crate) const TOPICS: &[Topic] = &[
         word: "mcp",
         shown: Shown::Row("Tools", "the MCP servers Hide gives every agent"),
         usage: || usage(crate::store_cli::MCP_USAGE),
+    },
+    Topic {
+        word: "thread",
+        shown: Shown::Row("Hide", "Hide Bot's threads: list, read"),
+        usage: || usage(crate::thread_cli::USAGE),
     },
     Topic {
         word: "status",
@@ -966,6 +977,12 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(CommandKind::Session)
                 .map_err(|reason| wrong(reason, crate::session_cli::USAGE))
         }
+        Some("thread") => {
+            admitted(&args[1..], crate::thread_cli::USAGE)?;
+            crate::thread_cli::parse(iter)
+                .map(CommandKind::Thread)
+                .map_err(|reason| wrong(reason, crate::thread_cli::USAGE))
+        }
         Some("memory") => {
             admitted(&args[1..], MEMORY_USAGE)?;
             parse_memory(iter).map_err(|reason| wrong(reason, MEMORY_USAGE))
@@ -1398,6 +1415,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::WorkspaceAction { .. }
                     | CommandKind::Links(_)
                     | CommandKind::Session(_)
+                    | CommandKind::Thread(_)
                     | CommandKind::Memory { .. }
             ) =>
         {
@@ -1514,6 +1532,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         }
         CommandKind::Links(query) => links(&env, &query),
         CommandKind::Session(cli) => crate::session_cli::run(&env, &cli),
+        CommandKind::Thread(cli) => crate::thread_cli::run(&env, &cli),
         CommandKind::Memory { command, json } => memory(&env, &command, json),
     }
 }
@@ -3027,8 +3046,8 @@ fn local_folder(raw: &str) -> Result<std::path::PathBuf, String> {
 fn runs_from_helper_kit(env: &Env) -> bool {
     let root = hide_kit::layout::helper_root(&env.home);
     let (Ok(exe), Ok(root)) = (
-        std::env::current_exe().and_then(|exe| exe.canonicalize()),
-        root.canonicalize(),
+        std::env::current_exe().and_then(|exe| hide_platform::fs::identity::canonical(&exe)),
+        hide_platform::fs::identity::canonical(&root),
     ) else {
         return false;
     };
@@ -3356,7 +3375,7 @@ fn status_text(state: &DaemonState, health: &serde_json::Value, idle_secs: u64) 
 /// no runtime to prepare.
 fn runtime_prepare(home: &Path) -> Result<(), String> {
     let package = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| hide_platform::fs::identity::canonical(&path))
         .ok()
         .as_deref()
         .and_then(hide_kit::bundled_kit_dir);
@@ -3562,7 +3581,7 @@ fn dev(mut env: Env) -> Result<(), String> {
 /// starting the next.
 fn daemon_binary() -> Result<std::path::PathBuf, String> {
     let exe = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| hide_platform::fs::identity::canonical(&path))
         .map_err(|error| error.to_string())?;
     exe.parent()
         .map(|dir| dir.join(format!("hided{}", std::env::consts::EXE_SUFFIX)))

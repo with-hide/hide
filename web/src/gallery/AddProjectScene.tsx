@@ -59,7 +59,7 @@ const IMPORTABLE: ImportableProject[] = [
     path: `${HOME}/projects/clients/northwind-traders/customer-portal-redesign`,
     label: "~/projects/clients/northwind-traders/customer-portal-redesign",
     name: "customer-portal-redesign",
-    sources: ["opencode", "antigravity", "herdr"],
+    sources: ["pi", "antigravity", "herdr"],
     active_at_unix_ms: ago(80),
   },
   { path: `${HOME}/projects/billing`, label: "~/projects/billing", name: "billing", sources: ["claude"], active_at_unix_ms: ago(120) },

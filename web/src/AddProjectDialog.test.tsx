@@ -534,7 +534,7 @@ const added = async (events: Sent[], id: number, path: string) => {
 const found = [
   { path: "/home/me/app", name: "app", sources: ["claude", "codex"] },
   { path: "/home/me/site", name: "site", sources: ["paseo", "herdr"] },
-  { path: "/home/me/old", name: "old", sources: ["opencode"] },
+  { path: "/home/me/old", name: "old", sources: ["pi"] },
 ];
 
 it("shows the projects a machine's node found once it answers, without the ones added there, each with its sources and a chip per source (PRD device-add-project B20, B21, B29)", async () => {

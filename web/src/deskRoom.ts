@@ -8,12 +8,17 @@
 // for the return (`leaveRoom`). The core keeps the two panels' widths
 // (`desk.lane`).
 
-import { ENDED_JOB_STATES, livePane } from "./desk";
-import type { DeskItem, DeskJob, DeskMoved, DeskOutput } from "./snapshot";
-import { absolutePathRoot, normalize, underFolder } from "./terminalLinks";
+import { livePane } from "./desk";
+import type { DeskMoved, DeskOutput } from "./snapshot";
+import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 export type DeskRoomWindow = {
-  /** The pane whose session is open beside Desk, null while the right side is closed (B1, B2). */
+  /**
+   * The Hide Bot thread open at the right (PRD hide-bot-threads D-15, B11-B14): its replies tab while `session` is
+   * null, else the session tab of `session`, one the thread started. Null while no thread is open.
+   */
+  thread: number | null;
+  /** The pane whose session is open beside Hide Bot, null while the right side is closed (B1, B2); inside a thread, its session tab. */
   session: string | null;
   /** Desk's desk is shown (B9); with no tab and no Explorer column there is nothing to draw (`deskShown`). */
   desk: boolean;
@@ -28,9 +33,15 @@ export type DeskRoomWindow = {
    * session opened or resumed later takes nothing from it.
    */
   answer: string | null;
+  /**
+   * The session panel shows the session's own terminal in place of its conversation (`터미널 ⌘J`): the pane's one
+   * terminal, drawn here while Desk is in front and parked again when it is not. Every open of another session, a
+   * `답하기` press, a close and leaving Desk start from the conversation again (operator decision 2026-12-01).
+   */
+  terminal: boolean;
 };
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { session: null, desk: false, expanded: false, explorer: false, answer: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { thread: null, session: null, desk: false, expanded: false, explorer: false, answer: null, terminal: false };
 
 /** Where the desk stands: attached to the session panel's left edge, or at the window's right edge with no session open (B16). */
 export type DeskPanelPlace = "beside_session" | "window_edge";
@@ -45,14 +56,38 @@ export function deskShown(room: DeskRoomWindow, tabs: number): boolean {
 }
 
 /**
- * A session opened beside Desk (B2, B3, B13, B36): Desk's desk is no
+ * A session opened beside Hide Bot (B2, B3, B13, B36): Hide Bot's desk is no
  * session's, so it stays as it was (PRD desk-own-desk D-03, D-14); another
- * session's checkout is not the Explorer's, so that column closes.
+ * session's checkout is not the Explorer's, so that column closes. With
+ * `thread` it opens as that thread's session tab (PRD hide-bot-threads B13,
+ * B15); without, as a session no thread holds, and an open thread closes.
  */
-export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean } = {}): DeskRoomWindow {
+export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean; thread?: number } = {}): DeskRoomWindow {
   const answer = options.answer ? pane : null;
-  if (room.session === pane) return room.answer === answer ? room : { ...room, answer };
-  return { ...room, session: pane, explorer: false, answer };
+  const thread = options.thread ?? null;
+  // A `답하기` press asks for the box, which only the conversation has.
+  if (room.session === pane && room.thread === thread) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
+  return { ...room, thread, session: pane, explorer: false, answer, terminal: false };
+}
+
+/** A thread opened at the right on its replies tab (B11, B12, B14, B54): a session open there gives way, as another session's would. */
+export function openThread(room: DeskRoomWindow, thread: number): DeskRoomWindow {
+  if (room.thread === thread && room.session === null) return room;
+  return { ...room, thread, session: null, explorer: false, answer: null, terminal: false };
+}
+
+/**
+ * `터미널 ⌘J` in the session panel: its terminal in place of its conversation, or the conversation again, whose box
+ * then takes the keyboard (`answer`). With no session open it does nothing.
+ */
+export function toggleTerminal(room: DeskRoomWindow): DeskRoomWindow {
+  if (room.session === null) return room;
+  return room.terminal ? { ...room, terminal: false, answer: room.session } : { ...room, terminal: true, answer: null };
+}
+
+/** The session's terminal can no longer stand in the panel (it sleeps, or its pane is gone): the conversation does. */
+export function endTerminal(room: DeskRoomWindow): DeskRoomWindow {
+  return room.terminal ? { ...room, terminal: false } : room;
 }
 
 /**
@@ -68,9 +103,10 @@ export function takeAnswer(room: DeskRoomWindow, pane: string): DeskRoomWindow {
  * unless the operator folded it (`desk.lane.glance_folded`, `▯|`), else nothing
  * and Desk's chat takes the room's width.
  */
-export type RightSide = "session" | "glance" | null;
+export type RightSide = "thread" | "session" | "glance" | null;
 
 export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
+  if (room.thread !== null) return "thread";
   if (room.session !== null) return "session";
   return folded ? null : "glance";
 }
@@ -111,49 +147,6 @@ export function toggleExplorer(room: DeskRoomWindow, tabs: number): DeskRoomWind
 }
 
 /**
- * Where the room follows the sessions Desk's turns start (feedback 2, frame
- * J): the conversation it follows, the newest line it held when the room was
- * entered (nothing before it opens by itself, B26), and the turn whose first
- * new session was already settled, opened or left as a chip.
- */
-export type NewSessionFollow = { generation: number; after: number; settled: number | null };
-
-/** The follow a room starts with: every line already there is old. */
-export function followFrom(generation: number, items: readonly DeskItem[]): NewSessionFollow {
-  return { generation, after: items.at(-1)?.id ?? -1, settled: null };
-}
-
-/**
- * The open-beside rule of a session a Desk turn starts (frame J, 가-2, 나-1,
- * 다). A session Desk started is its turn's `job` line, the core's record of
- * the start, never a name read from the answer; a letter handed to a session
- * that already runs is a `handed` line and opens nothing. The turn's first
- * new session, once its pane exists, opens beside Desk when the right side
- * is empty, no session and no desk shown; when something shows it stays
- * and the session is only its chip. Either way the turn is settled, so its
- * other sessions, and the first one again after a close, stay chips.
- */
-export function newSessionBeside(follow: NewSessionFollow, generation: number, items: readonly DeskItem[], cards: Readonly<Record<string, DeskJob>>, room: DeskRoomWindow): { follow: NewSessionFollow; open: string | null } {
-  // A new conversation starts empty: every line in it is new.
-  const now = follow.generation === generation ? follow : { generation, after: -1, settled: null };
-  const turn = items.reduce((last, item) => (item.kind === "user" ? item.id : last), -1);
-  if (now.settled === turn) return { follow: now, open: null };
-  for (const item of items) {
-    if (item.kind !== "job" || item.id <= now.after || item.id <= turn) continue;
-    const card = cards[item.job_id];
-    // A job the core has not listed yet, or one still waiting for its pane, holds the turn's first place.
-    if (!card) return { follow: now, open: null };
-    // A start that failed is no session: the next one is the turn's first, and a start retried under the same job is looked at again.
-    // An ended job has no pane to open now: the turn's first session is the next job, unless this one starts again.
-    if (ENDED_JOB_STATES.has(card.state)) continue;
-    if (!card.pane_id) return { follow: now, open: null };
-    const empty = room.session === null && !room.desk;
-    return { follow: { ...now, settled: turn }, open: empty ? card.pane_id : null };
-  }
-  return { follow: now, open: null };
-}
-
-/**
  * The room once a gone session runs again in another pane (`desk_jobs.moved`,
  * one `이어서 하기` resumed): the session open beside Desk is that pane, so the
  * panel's files, terminal and input reach the live session.
@@ -162,23 +155,25 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
   const session = room.session === null ? null : livePane(moved, room.session);
   // A press names a live pane: one whose pane is gone ends there, and the pane the session resumes in takes nothing from it.
   const answer = room.answer !== null && livePane(moved, room.answer) !== room.answer ? null : room.answer;
-  return session === room.session && answer === room.answer ? room : { ...room, session, answer };
+  return session === room.session && answer === room.answer ? room : { ...room, session, answer, terminal: session === room.session && room.terminal };
 }
 
-/** `‹ 한눈에` or Escape (B6): 한눈에 stands there again; Desk's desk stays as it was (B13). */
+/** `‹ 한눈에`, a thread's `✕` or Escape (B6, B11): 한눈에 stands there again; Hide Bot's desk stays as it was (B13). */
 export function closeSession(room: DeskRoomWindow): DeskRoomWindow {
-  if (!room.session) return room;
-  return { ...room, session: null, explorer: false, answer: null };
+  if (!room.session && room.thread === null) return room;
+  return { ...room, thread: null, session: null, explorer: false, answer: null, terminal: false };
 }
 
 /**
  * The room left for another screen: the session beside Desk stays for the
  * operator's return, as Desk's desk keeps its tabs, and the desk, which
  * floats over the room, is folded (operator decision 2026-11-27); a
- * `답하기` press its box has not taken yet is let go with the room.
+ * `답하기` press its box has not taken yet is let go with the room, and the
+ * session's terminal goes back to its tab, so the return shows the
+ * conversation.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.desk || room.expanded || room.explorer || room.answer !== null ? { ...room, desk: false, expanded: false, explorer: false, answer: null } : room;
+  return room.desk || room.expanded || room.explorer || room.answer !== null || room.terminal ? { ...room, desk: false, expanded: false, explorer: false, answer: null, terminal: false } : room;
 }
 
 /**
@@ -217,14 +212,24 @@ const SCHEMED = /^[a-z][a-z0-9+.-]*:\/\//iu;
 export function outputNamed(listed: readonly DeskOutput[], output: DeskOutput, place: { device: string; checkout: string; folder: string } | null, node: string, viewId: string | null = null): DeskOutput {
   const made = viewId !== null
     ? listed.find((one) => one.id === viewId)
-    : listed.find((one) => one.id === output.id || (output.url !== null && SCHEMED.test(output.url) && one.url === output.url) || (output.path !== null && namesView(one, output.path)));
-  if (made) return made;
+    : listed.find((one) => one.id === output.id || (output.url !== null && SCHEMED.test(output.url) && one.url === output.url) || (output.path !== null && namesView(pageAsFile(one), output.path)));
+  if (made) return pageAsFile(made);
   if (!place || output.path === null || output.device_id !== null) return output;
   const path = absolutePathRoot(place.folder) ? underFolder(place.folder, output.path) : output.path;
   if (place.device !== node) return { ...output, path, device_id: place.device, checkout: place.checkout };
   return path === output.path ? output : { ...output, path };
 }
 
+
+/**
+ * A listed page that shows a file (its address is `file:`) as that file, so a session's line draws it as a document
+ * and reads it where the View's checkout is, as a page typed by its path is (`viewOutput` in `threadView.ts`); its id,
+ * label and place stay the View's.
+ */
+function pageAsFile(made: DeskOutput): DeskOutput {
+  const file = made.kind === "page" && made.url !== null ? fileAddressPath(made.url) : null;
+  return file === null ? made : { ...made, path: file, url: null };
+}
 
 /**
  * The panels' first widths before the operator drags one, and their floors

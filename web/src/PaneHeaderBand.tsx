@@ -14,9 +14,9 @@ import { cn } from "./lib/utils";
 import { type PaneBand, type PaneHeader, type PaneRow, type SnapshotRest, type AgentRow } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { relationState } from "./lineage";
+import { relationPending } from "./lineage";
 import { notConnectedText, useUnreachable } from "./deviceReach";
-import { useRelationProgress } from "./PaneRelations";
+import { useRelationPending } from "./PaneRelations";
 import { markTone, markWords, recordWords, waitWord } from "./agentRow";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { paneChildren, type PaneChildren } from "./paneChildren";
@@ -57,19 +57,17 @@ export function PaneForkMark({ pane, actions }: { pane: PaneRow; actions: Action
 /** The mark of a fork whose source still runs its conversation: it opens the source. */
 function ForkSourceButton({ paneId, source, actions }: { paneId: string; source: { paneId: string; name: string }; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const progress = useRelationProgress(paneId, source.paneId);
+  const pending = useRelationPending(paneId, source.paneId);
   const label = t("panes.fork.forkedFrom", { name: source.name });
-  const pending = progress?.phase === "pending";
-  const failed = progress?.phase === "failed";
   return (
-    <Hint label={failed ? progress.message : label}>
+    <Hint label={label}>
       <button
         type="button"
-        className={cn("flex shrink-0 items-center rounded-xs text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50", failed && "text-destructive")}
+        className="flex shrink-0 items-center rounded-xs text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
         aria-label={label}
         aria-busy={pending}
         data-pane-fork={source.paneId}
-        disabled={pending || (failed && !progress.retryable)}
+        disabled={pending}
         onClick={() => actions.followRelation(paneId, source.paneId, source.name)}
       >
         <GitForkIcon className="size-(--size-icon-sm)" aria-hidden="true" />
@@ -99,7 +97,6 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
 }) {
   const { t } = useInterfaceTranslation();
   const relation = useUiStore((state) => state.relation);
-  const outcome = useShellStore((state) => state.rest?.status?.pane_focus_request);
   const agents = usePaneAgents();
   const { children, devices } = usePaneChildren(paneId, agents);
   const self = agentsByPane(agents).get(paneId);
@@ -147,12 +144,11 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
     : <OpenAsksButton paneId={paneId} count={restAsks.length} label={ownQuestion(band) ? t("agentSessions.moreAsks", { count: restAsks.length }) : t("openAsks.count", { count: restAsks.length })} actions={actions} tail={tail} />);
   // A sentence the tail follows keeps its own width, so the tail stands right after it and not at the row's end.
   const sentence = restAsks.length > 0 || background ? "min-w-0 truncate" : "min-w-0 flex-1 truncate";
-  const tracked = band?.action && relation?.sourcePaneId === paneId && relation.targetPaneId === band.action.pane_id ? relation : null;
-  const progress = relationState(tracked, outcome, t);
-  const navigation = progress?.phase === "failed" ? progress.message : progress?.phase === "pending" ? t("panes.relation.opening", { name: tracked!.label }) : null;
+  const pending = relationPending(relation, paneId, band?.action?.pane_id);
+  const navigation = pending ? t("panes.relation.opening", { name: band!.action!.label }) : null;
   const tree = below ? <PaneTreeButton paneId={paneId} parent={below} children={children} agents={agents} actions={actions} connection={childConnection} /> : null;
   const answer = <>
-    {band ? <AskBand paneId={paneId} band={band} navigation={navigation} unreachable={unreachable} failed={progress?.phase === "failed"} actions={actions} hasTree={tree !== null} tail={asks(true)} /> : <>
+    {band ? <AskBand paneId={paneId} band={band} navigation={navigation} unreachable={unreachable} actions={actions} hasTree={tree !== null} tail={asks(true)} /> : <>
       {finished ? <span className="shrink-0 font-medium text-success" data-pane-finished={paneId}>{t("paneTurn.finished")}</span> : null}
       {waiting ? <span className={sentence} data-pane-children-wait={waitingOnChildren ? paneId : undefined} data-pane-subagents-wait={waitingOnChildren ? undefined : paneId}>{waiting}</span> : null}
       {ownProgress ? <Hint label={ownProgress}><span className={cn(sentence, missionLine?.decision && "text-mission-hold")} data-pane-own-progress={paneId} data-pane-mission-line={missionLine ? (missionLine.decision ? "decision" : "running") : undefined}>{ownProgress}</span></Hint> : null}
@@ -163,7 +159,7 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
       {childConnection ? <span className={cn("min-w-0 truncate", ownProgress ? "max-w-1/4 shrink" : "flex-1")} title={childConnection} data-pane-child-connection={paneId}>{childConnection}</span> : null}
       {asks(true)}
     </>}
-    {band?.action ? <button type="button" data-pane-band-open={paneId} disabled={unreachable !== null || progress?.phase === "pending" || (progress?.phase === "failed" && !progress.retryable)} aria-busy={progress?.phase === "pending"} className="shrink-0 rounded-xs border border-border bg-background px-xs py-xxs text-micro text-foreground outline-none hover:brightness-95 focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50" onClick={() => actions.followRelation(paneId, band.action!.pane_id, band.action!.label)}>{progress?.phase === "failed" && progress.retryable ? t("common.retry") : t("common.open")}</button> : null}
+    {band?.action ? <button type="button" data-pane-band-open={paneId} disabled={unreachable !== null || pending} aria-busy={pending} className="shrink-0 rounded-xs border border-border bg-background px-xs py-xxs text-micro text-foreground outline-none hover:brightness-95 focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50" onClick={() => actions.followRelation(paneId, band.action!.pane_id, band.action!.label)}>{t("common.open")}</button> : null}
     {humanTurn ? <HumanTurnDone turn={humanTurn} actions={actions} variant="outline" reason={unreachable === null} className="shrink-0" /> : null}
   </>;
   const kind = band?.kind ?? (finished ? "finished" : ownProgress ? "progress" : waiting || background ? "waiting" : request ? "request" : below ? "children" : "open_asks");
@@ -372,7 +368,7 @@ function unfinished(band: PaneBand): boolean {
  * answered. The older more-asks trigger remains only when it is the
  * available tree access.
  */
-function AskBand({ paneId, band, navigation, unreachable, failed, actions, hasTree, tail }: { paneId: string; band: PaneBand; navigation: string | null; unreachable: string | null; failed: boolean; actions: Actions; hasTree: boolean; /** The questions still waiting, drawn right after the ask's words so the wait keeps the row's end. */ tail: ReactNode }) {
+function AskBand({ paneId, band, navigation, unreachable, actions, hasTree, tail }: { paneId: string; band: PaneBand; navigation: string | null; unreachable: string | null; actions: Actions; hasTree: boolean; /** The questions still waiting, drawn right after the ask's words so the wait keeps the row's end. */ tail: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const agents = usePaneAgents();
   const self = agentsByPane(agents).get(paneId);
@@ -405,7 +401,7 @@ function AskBand({ paneId, band, navigation, unreachable, failed, actions, hasTr
     <span className={cn("group/turn flex min-w-0 flex-[3] items-center gap-xs", read && "opacity-(--opacity-read-status)")} data-pane-band-read={read ? "true" : undefined}>
       {raised || band.kind === "approval" || band.kind === "answer" ? null : <span className={cn("shrink-0 font-semibold", unfinished(band) ? "text-foreground" : "text-warning")} data-verb={band.kind}>{bandVerbWords(t, band.kind)}</span>}
       {raised && originTitle ? <Hint label={who!}><span className="flex min-w-0 max-w-1/3 shrink items-center gap-xxs font-semibold" data-pane-band-who={raised.raised_pane_id}><span className="min-w-0 truncate">{originTitle}</span><span className="shrink-0 text-muted-foreground">({t(originDepth > 2 ? "panes.children.descendant" : "panes.children.direct")})</span></span></Hint> : null}
-      <Hint label={navigation ?? what ?? ""}><span className={cn("min-w-0 truncate", !tail && "flex-1", failed && "text-destructive", humanTurn && !navigation && "cursor-text select-text")} role={failed ? "alert" : navigation ? "status" : undefined} data-human-turn-place={humanTurn && !navigation ? humanTurn.id : undefined} data-pane-band-navigation={navigation ? failed ? "failed" : "pending" : undefined}>{navigation ?? what}</span></Hint>
+      <Hint label={navigation ?? what ?? ""}><span className={cn("min-w-0 truncate", !tail && "flex-1", humanTurn && !navigation && "cursor-text select-text")} role={navigation ? "status" : undefined} data-human-turn-place={humanTurn && !navigation ? humanTurn.id : undefined} data-pane-band-navigation={navigation ? "pending" : undefined}>{navigation ?? what}</span></Hint>
       {humanTurn && !navigation ? <HumanTurnCopy turn={humanTurn} copy={actions.copyText} /> : null}
       {tail}
     </span>
@@ -456,7 +452,7 @@ export function PaneRecordButton({ paneId, title, product, actions, children, pl
   // Only this machine's id, so the head redraws on its own pane's changes rather than on every snapshot.
   const session = agent ? sessionOfAgent(agent) : null;
   if (!session) return <>{plain}</>;
-  // The mark's words ride the button's name, which the mark sits inside (status-marks B36); the 볼 것 eye sits outside and names itself.
+  // The mark's words ride the button's name, which the mark sits inside (status-marks B36); the 볼 것 mark sits outside and names itself.
   const words = agent ? [agent.mark === "look" && agent.look ? null : markWords(t, agent), recordWords(t, agent), agent.record_summary].filter(Boolean).join(" · ") : null;
   return (
     // The button names the agent as the plain head does, then what a press

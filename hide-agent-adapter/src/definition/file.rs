@@ -76,6 +76,36 @@ struct File {
     /// files' alone.
     #[serde(default)]
     pub session: Option<Session>,
+    /// How the operator signs the agent in ([`SignIn`]); the built-in files'
+    /// alone.
+    #[serde(default)]
+    pub sign_in: Option<SignIn>,
+}
+
+/// How the operator signs the agent in (`[sign_in]`): the line run in a
+/// terminal, the agent's own sign-in as it ships, which Desk shows when an
+/// agent needs one and a settings copy lists for an agent signed out.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    pub run: String,
+}
+
+/// The longest `[sign_in] run` line.
+pub const MAX_SIGN_IN_CHARS: usize = 128;
+
+fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
+    let run = &sign_in.run;
+    if run.trim().is_empty()
+        || run.trim() != run
+        || run.chars().count() > MAX_SIGN_IN_CHARS
+        || run.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "{name}: sign_in.run is 1 to {MAX_SIGN_IN_CHARS} printable characters with no space around them"
+        ));
+    }
+    Ok(())
 }
 
 /// What the agent's session file proves beyond its turns (`[session]`).
@@ -85,9 +115,16 @@ pub struct Session {
     /// The session records prove which background tasks still run and when
     /// a new process began, so a turn that rests with one running waits on
     /// it (PRD agent-blocked-state B18, D-26). Claude Code's do; Codex writes
-    /// no record when a command ends.
+    /// a command only when it ends, so its records never prove one runs.
     #[serde(default)]
     pub wake_devices: bool,
+    /// The session records say where background work the agent started
+    /// ended (a command, a subagent, a monitor), so its conversation draws
+    /// one line there (`hide_session::thread`, `_meta.hide.background_end`).
+    /// An agent whose records prove its devices proves their ends too, so
+    /// `wake_devices` needs this.
+    #[serde(default)]
+    pub background_ends: bool,
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),
@@ -229,19 +266,11 @@ pub struct Desk {
     /// list, and a message that starts with any entry's words is never sent.
     #[serde(default)]
     pub left_out: Vec<String>,
-    /// Where the agent's ACP adapter tells a compaction's end outside the
-    /// reply: a JSON pointer into a `session_info_update`, to an object
-    /// whose `status` is `completed` or `failed` (with `error.message`).
-    /// None for an adapter that tells it in its reply.
-    #[serde(default)]
-    pub compaction_meta: Option<String>,
 }
 
 /// The most entries a `[desk] left_out` holds, and the most bytes in one.
 pub const MAX_LEFT_OUT: usize = 32;
 pub const MAX_LEFT_OUT_BYTES: usize = 64;
-/// A longer `compaction_meta` pointer is refused with its file.
-pub const MAX_COMPACTION_META_BYTES: usize = 128;
 
 fn check_desk(name: &str, desk: &Desk) -> Result<(), String> {
     if desk.left_out.len() > MAX_LEFT_OUT {
@@ -262,15 +291,6 @@ fn check_desk(name: &str, desk: &Desk) -> Result<(), String> {
     }) {
         return Err(format!(
             "{name}: desk.left_out {bad:?} is not a command name, and at most one argument, without the slash"
-        ));
-    }
-    if let Some(pointer) = &desk.compaction_meta
-        && (!pointer.starts_with('/')
-            || pointer.len() > MAX_COMPACTION_META_BYTES
-            || pointer.chars().any(|c| c.is_whitespace() || c.is_control()))
-    {
-        return Err(format!(
-            "{name}: desk.compaction_meta {pointer:?} is not a JSON pointer of at most {MAX_COMPACTION_META_BYTES} bytes"
         ));
     }
     Ok(())
@@ -526,7 +546,6 @@ pub enum Hooks {
     Claude,
     Codex,
     Grok,
-    Opencode,
     Pi,
     Omp,
     Agy,
@@ -537,11 +556,11 @@ pub enum Hooks {
 impl Hooks {
     /// Whether the dialect's hook reports a turn that waits on the operator
     /// (docs/agent-hooks.md, The turn the hook reports): Claude Code's and
-    /// Codex's `PermissionRequest`, OpenCode's `permission.asked`. Any other
+    /// Codex's `PermissionRequest`. Any other
     /// hook's working turn says nothing of a wait, so the screen's blocked
     /// prompt says it.
     pub const fn reports_waits(self) -> bool {
-        matches!(self, Self::Claude | Self::Codex | Self::Opencode)
+        matches!(self, Self::Claude | Self::Codex)
     }
 }
 
@@ -561,8 +580,6 @@ pub enum McpFormat {
     Codex,
     /// `[mcp_servers]` in TOML, a remote server's `type` naming its transport.
     Grok,
-    /// `mcp` in JSON, a local server's command as one list.
-    Opencode,
     /// `mcpServers` in JSON with no `type`, Streamable HTTP its only remote
     /// transport.
     Pi,
@@ -611,7 +628,7 @@ pub struct Start {
     /// ready for its first input: a start is typed into only once the screen
     /// has matched it (`docs/ARCHITECTURE.md`, Agents on the core's own
     /// engine). For an agent that reads keys and draws its input before it
-    /// takes a line, as OpenCode 2 does before its model loads.
+    /// takes a line.
     #[serde(default)]
     pub ready: Option<String>,
 }
@@ -661,6 +678,7 @@ pub struct Fields {
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
+    pub sign_in: Option<String>,
 }
 
 /// Parse one file and check every field it carries: the one reading of a
@@ -716,6 +734,20 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     }
     if origin == Origin::User && file.session.is_some() {
         return Err(format!("{name}: session is for the built-in agents' files"));
+    }
+    if origin == Origin::User && file.sign_in.is_some() {
+        return Err(format!("{name}: sign_in is for the built-in agents' files"));
+    }
+    if let Some(sign_in) = &file.sign_in {
+        check_sign_in(name, sign_in)?;
+    }
+    if file
+        .session
+        .is_some_and(|session| session.wake_devices && !session.background_ends)
+    {
+        return Err(format!(
+            "{name}: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        ));
     }
     if let Some(display) = &file.name
         && (display.trim().is_empty()
@@ -784,6 +816,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         switch: file.switch,
         interrupt: file.interrupt,
         session: file.session,
+        sign_in: file.sign_in.map(|sign_in| sign_in.run),
     })
 }
 
@@ -987,7 +1020,7 @@ pub enum AccountPath {
     Skills,
     /// The file the agent keeps its trust of folders in.
     FolderTrust,
-    /// Where the agent keeps its sessions: a folder, or OpenCode's database.
+    /// Where the agent keeps its sessions.
     Sessions,
     /// The file that holds the account's sign-in.
     Login,
@@ -1577,6 +1610,32 @@ mod tests {
         assert_eq!(answer.marker.as_deref(), Some("❯"));
     }
 
+    /// An agent whose records prove the devices its wait is on proves their
+    /// ends too, so a built-in file that says `wake_devices` without
+    /// `background_ends` is refused at the build.
+    #[test]
+    fn a_session_that_proves_devices_without_their_ends_is_refused_by_the_read_the_build_runs() {
+        let file = |session: &str| {
+            format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[session]\n{session}"
+            )
+        };
+        assert_eq!(
+            read("x.toml", &file("wake_devices = true\n"), Origin::Builtin).unwrap_err(),
+            "x.toml: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        );
+        for fine in [
+            "wake_devices = true\nbackground_ends = true\n",
+            "background_ends = true\n",
+            "",
+        ] {
+            assert!(
+                read("x.toml", &file(fine), Origin::Builtin).is_ok(),
+                "{fine}"
+            );
+        }
+    }
+
     /// `[desk] left_out` names commands as typed after `/`, at most a name
     /// and one argument, and only a built-in file may set it.
     #[test]
@@ -1595,21 +1654,7 @@ mod tests {
         .desk
         .unwrap();
         assert_eq!(desk.left_out, ["logout", "session delete"]);
-        let meta = read(
-            "x.toml",
-            &file("compaction_meta = \"/_meta/x~1compaction\"\n"),
-            Origin::Builtin,
-        )
-        .unwrap()
-        .desk
-        .unwrap();
-        assert_eq!(
-            meta.compaction_meta.as_deref(),
-            Some("/_meta/x~1compaction")
-        );
         for refused in [
-            "compaction_meta = \"_meta\"\n",
-            "compaction_meta = \"/a b\"\n",
             "left_out = [\"/logout\"]\n",
             "left_out = [\"\"]\n",
             "left_out = [\"a b c\"]\n",

@@ -674,8 +674,8 @@ impl Runtime {
         use crate::workspace_control::Caller;
         match caller {
             Caller::Access { connection, .. } => self.access_authority(device, connection, need),
-            Caller::Desk => {
-                let (_, actor) = self.desk_authority(device)?;
+            Caller::Desk { grant } => {
+                let (_, actor) = self.desk_authority(device, grant)?;
                 crate::access::admit(Mode::All, need)?;
                 Ok((actor, Mode::All))
             }

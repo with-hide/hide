@@ -182,13 +182,6 @@ impl Launch {
         holds::Finish::new(self.hold.clone())
     }
 
-    /// What the profile's machine answered for it, `None` for the built-in
-    /// default: what a program the start runs before the agent's own (an
-    /// OpenCode fork's) runs with too.
-    pub(crate) fn start(&self) -> Option<&ProfileStart> {
-        self.profile.as_ref().map(|(_, start)| start)
-    }
-
     /// What the started agent's record keeps, `None` for the built-in
     /// default.
     pub(crate) fn record(&self) -> Option<LaunchProfile> {
@@ -506,9 +499,6 @@ pub(crate) fn exec_start(
     ExecProfile::Ready(ready)
 }
 
-/// Two accounts' stores on the session's machine hold the session a resume
-/// names, so no one account can resume it.
-pub(crate) const SESSION_ACCOUNT_AMBIGUOUS: &str = "session_account_ambiguous";
 /// The session's machine did not say which of its accounts holds the
 /// session a resume names.
 pub(crate) const SESSION_ACCOUNT_UNANSWERED: &str = "session_account_unanswered";
@@ -567,33 +557,23 @@ pub(crate) fn session_account(
                 "agent": kind,
                 "reason": error.to_string(),
             }));
-            Err(
-                if reason == Some(hide_session::session_account::AMBIGUOUS) {
-                    refused(
-                        SESSION_ACCOUNT_AMBIGUOUS,
-                        format!(
-                            "{} was not resumed: two of its accounts on this machine hold the session",
-                            label(kind)
-                        ),
-                    )
-                } else if reason == Some(hide_session::session_account::UNPROVEN) {
-                    refused(
-                        SESSION_ACCOUNT_UNPROVEN,
-                        format!(
-                            "{} was not resumed: it keeps more than one account on this machine, and the session names no file",
-                            label(kind)
-                        ),
-                    )
-                } else {
-                    refused(
-                        SESSION_ACCOUNT_UNANSWERED,
-                        format!(
-                            "{} was not resumed: its machine did not say which account holds the session",
-                            label(kind)
-                        ),
-                    )
-                },
-            )
+            Err(if reason == Some(hide_session::session_account::UNPROVEN) {
+                refused(
+                    SESSION_ACCOUNT_UNPROVEN,
+                    format!(
+                        "{} was not resumed: it keeps more than one account on this machine, and the session names no file",
+                        label(kind)
+                    ),
+                )
+            } else {
+                refused(
+                    SESSION_ACCOUNT_UNANSWERED,
+                    format!(
+                        "{} was not resumed: its machine did not say which account holds the session",
+                        label(kind)
+                    ),
+                )
+            })
         }
     }
 }

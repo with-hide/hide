@@ -22,6 +22,7 @@ pub mod opener;
 pub mod pane_proof;
 pub mod runtime;
 pub mod ssh;
+pub mod streams;
 pub mod terminal;
 
 /// Plain calls this node works on at once. A call its caller stopped
@@ -413,7 +414,7 @@ mod tests {
     fn closing_one_node_leaves_another_nodes_watch_running() {
         use hide_node_link::worktrees::GitWatchReport;
         let repository = tempfile::tempdir().unwrap();
-        let common = repository.path().canonicalize().unwrap();
+        let common = hide_platform::fs::identity::canonical(repository.path()).unwrap();
         std::fs::create_dir_all(common.join("refs/heads")).unwrap();
         let closed = Local::of_process();
         let running = Local::of_process();

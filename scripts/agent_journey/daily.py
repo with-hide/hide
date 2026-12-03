@@ -42,12 +42,12 @@ import time
 from agent_live_check.processes import Limits, OwnedProcesses, ProcessError
 from agent_live_check.protection import private_directory, write_private
 
-from . import account
+from . import account, provider_limit
 from .cells import EXCLUDED_AGENTS, FAIL, NOT_MEASURED, PASS
 from .local import agy_login_refusal
+from .runner_python import LABEL
 
 CHECKOUT = Path(__file__).resolve().parents[2]
-LABEL = "dev.withhide.agent-journey"
 # The one place the morning check and a release read (docs/VERIFICATION.md,
 # The daily real-login journey, for its fields).
 RECORD = "record.json"
@@ -73,7 +73,7 @@ CAPS = {"target": 30 * 1024 ** 3, "cargo-home": 4 * 1024 ** 3, "build-cache": 2 
 # The agents' own stores in the account's home, which their prompts and the
 # journey's sessions grow: past STORES_CAP before or after a run, fail and
 # ask the operator to clear space. Never remove anything from these stores.
-STORES = (".claude", ".codex", ".local/share/opencode", ".pi", ".omp", ".grok", ".gemini")
+STORES = (".claude", ".codex", ".pi", ".omp", ".grok", ".gemini")
 STORES_CAP = 8 * 1024 ** 3
 LOCK_WAIT_SECONDS = 3 * 3600
 BUILD_SECONDS = 90 * 60
@@ -98,8 +98,6 @@ ONE_SHOT = {
     # The four that can answer without keeping a session do.
     "claude": ["-p", "--no-session-persistence", CHECK_PROMPT],
     "codex": ["exec", "--ephemeral", "--skip-git-repo-check", CHECK_PROMPT],
-    # A private server, which ends with the prompt, not the background one.
-    "opencode": ["run", "--standalone", CHECK_PROMPT],
     "pi": ["-p", "--no-session", CHECK_PROMPT],
     "omp": ["-p", "--no-session", CHECK_PROMPT],
     "grok": ["-p", CHECK_PROMPT],
@@ -115,9 +113,10 @@ SIGN_IN_READ = {"agy": (["models"], agy_login_refusal)}
 # What an agent that could not answer outside Hide said, by kind, read on
 # the machine only: the record keeps the kind, never the words. The first
 # that matches wins, so a usage limit that says "upgrade" reads as a limit.
+# A usage limit is read in the same words the journey reads on an agent's
+# screen inside Hide (provider_limit.USAGE_LIMIT).
 AGENT_STATES = [
-    ("usage limit", re.compile(r"usage limit|rate.?limit|\b429\b|quota|too many requests|limit reached|"
-                               r"out of credits|insufficient (?:credit|balance|funds)", re.I)),
+    ("usage limit", provider_limit.USAGE_LIMIT),
     # Only a refusal of the sign-in itself: an unknown failure that names a
     # login on the way is an agent error, not a sign-in for a person to make.
     ("login needed", re.compile(r"not (?:logged|signed) in|logged out|(?:log|sign) ?in (?:again|required)|"
@@ -371,6 +370,10 @@ def summarize(report):
         failed = sorted(name for name, cell in cells.items() if cell["status"] == FAIL)
         version = re.search(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?", row.get("version") or "")
         entry = {"id": key, "cli": version.group(0) if version else None, "cells": counts, "failed": failed}
+        if row.get("provider_limit"):
+            # The cell at which the agent's provider refused it, which left
+            # it and the agent's later cells not measured: its name only.
+            entry["limit"] = row["provider_limit"]["cell"]
         if row.get("excluded"):
             entry["result"] = "excluded"
         elif failed:

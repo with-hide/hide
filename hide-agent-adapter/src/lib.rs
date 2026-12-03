@@ -33,7 +33,6 @@ pub enum AgentId {
     ClaudeCode,
     Codex,
     Grok,
-    OpenCode,
     Pi,
     Omp,
     Antigravity,
@@ -98,13 +97,12 @@ impl AgentId {
 /// The input and output protocol of an agent's own hook: how its payload
 /// names the shell call and session, and how a refusal is written. Claude
 /// Code's and Codex's six-event hook, a script file of Hide's in the agent's
-/// own folder (OpenCode's plugin, Pi's and omp's extension), which calls the
+/// own folder (Pi's and omp's extension), which calls the
 /// same helper, and Grok's own hook file. Cursor's dialect remains for legacy cleanup.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum HookDialect {
     ClaudeCode,
     Codex,
-    OpenCode,
     Grok,
     Cursor,
     Pi,
@@ -113,10 +111,9 @@ pub enum HookDialect {
 }
 
 impl HookDialect {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::ClaudeCode,
         Self::Codex,
-        Self::OpenCode,
         Self::Grok,
         Self::Pi,
         Self::Omp,
@@ -127,7 +124,6 @@ impl HookDialect {
         match self {
             Self::ClaudeCode => AgentId::ClaudeCode.adapter(),
             Self::Codex => AgentId::Codex.adapter(),
-            Self::OpenCode => AgentId::OpenCode.adapter(),
             Self::Grok => AgentId::Grok.adapter(),
             Self::Cursor => AgentId::Cursor.adapter(),
             Self::Pi => AgentId::Pi.adapter(),
@@ -162,7 +158,6 @@ impl GuidanceDialect {
 /// A script file Hide owns in the agent's own plugin or extension folder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginDialect {
-    OpenCode,
     /// Pi's and omp's extension: one source, two files.
     Pi,
     Omp,
@@ -235,7 +230,6 @@ pub enum SessionFormat {
     Pi,
     Omp,
     Cursor,
-    OpenCode,
     Antigravity,
 }
 
@@ -248,7 +242,6 @@ impl SessionFormat {
             Self::Pi => AgentId::Pi.adapter(),
             Self::Omp => AgentId::Omp.adapter(),
             Self::Cursor => AgentId::Cursor.adapter(),
-            Self::OpenCode => AgentId::OpenCode.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
         }
     }
@@ -256,13 +249,7 @@ impl SessionFormat {
     pub const fn reports_turns(self) -> bool {
         matches!(
             self,
-            Self::Claude
-                | Self::Codex
-                | Self::Grok
-                | Self::Pi
-                | Self::Omp
-                | Self::OpenCode
-                | Self::Antigravity
+            Self::Claude | Self::Codex | Self::Grok | Self::Pi | Self::Omp | Self::Antigravity
         )
     }
     /// Whether the agent's screen keeps reading `working` while it waits for
@@ -281,6 +268,13 @@ impl SessionFormat {
     pub fn reports_wake_devices(self) -> bool {
         definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.wake_devices)
     }
+    /// Whether the session records say where the agent's background work
+    /// ended, which its conversation draws as one line: the agent definition
+    /// file's `[session] background_ends`. An agent whose file does not say
+    /// so draws none, whatever its records hold.
+    pub fn reports_background_ends(self) -> bool {
+        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.background_ends)
+    }
     /// Whether Hide's integration reports the agent's session as its session
     /// file's path rather than the id its resume names: Pi 1.0.4 and omp
     /// 18.7.0 hand the extension `sessionManager.getSessionFile()`
@@ -289,16 +283,6 @@ impl SessionFormat {
     pub const fn reports_session_path(self) -> bool {
         matches!(self, Self::Pi | Self::Omp)
     }
-    /// Whether the integration reports the session only once the agent has
-    /// loaded it, and keys typed before then are lost: OpenCode 2.0.29's
-    /// plugin reports from its session event, and a prompt typed into a
-    /// woken OpenCode taken at once for the id it resumed never reached it,
-    /// while one typed after its report did (journeys 41879399661 and
-    /// 41850644522). A wake of such an agent is known by that report.
-    pub const fn reports_session_once_loaded(self) -> bool {
-        matches!(self, Self::OpenCode)
-    }
-
     pub const fn has_session_file(self) -> bool {
         matches!(
             self,
@@ -330,26 +314,24 @@ impl SessionFormat {
 
     /// The native reader proves the session's owner and checkout before a
     /// lifecycle effect (wake, fork, resume) uses its id, and a
-    /// reported id alone grants none of them: every native-file reader, and
-    /// OpenCode's database reader.
+    /// reported id alone grants none of them: every native-file reader.
     pub const fn requires_native_proof(self) -> bool {
-        self.requires_native_file_proof() || matches!(self, Self::OpenCode)
+        self.requires_native_file_proof()
     }
 
-    /// The reported reference a native proof takes: OpenCode names a session
-    /// by its id in OpenCode's database, and agy's hooks report
+    /// The reported reference a native proof takes: agy's hooks report
     /// the conversation id, whose transcript the reader finds by it; a file
     /// reader names the file's path.
     pub const fn proof_reference_kind(self) -> &'static str {
         match self {
-            Self::OpenCode | Self::Antigravity => "id",
+            Self::Antigravity => "id",
             Self::Claude | Self::Codex | Self::Grok | Self::Pi | Self::Omp | Self::Cursor => "path",
         }
     }
 
     /// The native reader answers a session's modification time and size.
     pub const fn reports_activity(self) -> bool {
-        self.has_session_file() || matches!(self, Self::OpenCode)
+        self.has_session_file()
     }
 }
 
@@ -358,7 +340,6 @@ pub enum LaunchDialect {
     Claude,
     Codex,
     Grok,
-    OpenCode,
     Pi,
     Omp,
     Cursor,
@@ -371,7 +352,6 @@ impl LaunchDialect {
             Self::Claude => AgentId::ClaudeCode.adapter(),
             Self::Codex => AgentId::Codex.adapter(),
             Self::Grok => AgentId::Grok.adapter(),
-            Self::OpenCode => AgentId::OpenCode.adapter(),
             Self::Pi => AgentId::Pi.adapter(),
             Self::Omp => AgentId::Omp.adapter(),
             Self::Cursor => AgentId::Cursor.adapter(),
@@ -388,8 +368,7 @@ impl LaunchDialect {
     /// by `agy models`, which Hide AI's agy backend reads and passes too), and
     /// the `--model` that the help of Grok 1.0.52, Pi 1.0.4, omp 18.7.0 and
     /// Cursor CLI 2026.10.14 lists (read 2026-10-18; their efforts are not
-    /// declared yet). OpenCode 2.0.29's lists no model option, so it takes
-    /// neither. The effort menus are also the ones Hide AI offers
+    /// declared yet). The effort menus are also the ones Hide AI offers
     /// (`AgentAdapter::efforts`): Claude Code's print mode takes the same
     /// `--effort` (claude 2.1.294 `--help`), and Codex app-server's
     /// `turn/start` the same `ReasoningEffort` (codex-cli 0.160.1,
@@ -401,7 +380,7 @@ impl LaunchDialect {
     /// on that machine. Every dialect declares it, an empty one as
     /// `NotAsked`, so a new dialect cannot leave it out; each flag was read
     /// from the CLI's `--help` on 2026-11-01 (Claude Code 2.1.316, Codex
-    /// 0.166.0, Cursor CLI 2026.10.14, agy 1.4.12, OpenCode 2.0.29, Grok
+    /// 0.166.0, Cursor CLI 2026.10.14, agy 1.4.12, Grok
     /// 1.0.70, omp 18.7.0), and the `agent CLIs` lane reads it again from the
     /// pinned version's help on every system. Claude Code 2.1.316 stops a
     /// start with that flag at a one-time "Bypass Permissions mode" warning
@@ -413,7 +392,7 @@ impl LaunchDialect {
     /// again, since the engine types the program's bare name, so each
     /// full-access option is one its CLI accepts twice (measured 2026-11-01 in
     /// an empty HOME with the option given twice): Claude Code 2.1.316, agy
-    /// 1.4.12, OpenCode 2.0.29 and omp 18.7.0 start.
+    /// 1.4.12 and omp 18.7.0 start.
     /// Codex 0.166.0 refuses `--dangerously-bypass-approvals-and-sandbox`
     /// twice ("cannot be used multiple times"), and `-a never -s
     /// danger-full-access` twice or beside that flag, so it takes the two
@@ -485,12 +464,6 @@ impl LaunchDialect {
                 efforts: &[],
                 full_access: FullAccess::Options(&[&["--force"]]),
             },
-            Self::OpenCode => LaunchOptions {
-                model: &[],
-                effort: &[],
-                efforts: &[],
-                full_access: FullAccess::Options(&[&["--auto"]]),
-            },
         }
     }
 
@@ -498,15 +471,11 @@ impl LaunchDialect {
     /// replaced by the prompt, which the native CLI holds through its own
     /// start screens. The prompt is always one word, after a word that ends
     /// the options or joined to its option, so a prompt that starts with `-`
-    /// is never read as an option. OpenCode's positional argument is a
-    /// project, and OpenCode 2.0.29 reads `--prompt -x` as a missing value
-    /// (it prints its help and exits 0, measured 2026-11-02), so it takes
-    /// `--prompt=<prompt>`; agy takes the prompt of an interactive session
-    /// only through `-i` (`--prompt-interactive`), a bare argument being
-    /// refused.
+    /// is never read as an option. agy takes the prompt of an interactive
+    /// session only through `-i` (`--prompt-interactive`), a bare argument
+    /// being refused.
     pub const fn prompt_form(self) -> &'static [&'static str] {
         match self {
-            Self::OpenCode => &["--prompt={}"],
             Self::Antigravity => &["-i", "{}"],
             _ => &["--", "{}"],
         }
@@ -525,7 +494,6 @@ impl LaunchDialect {
     /// of its names (agy's `-i` is `--prompt-interactive`), alone or joined.
     pub fn carries_prompt(self, args: &[String]) -> bool {
         let options: &[&str] = match self {
-            Self::OpenCode => &["--prompt"],
             Self::Antigravity => &["-i", "--prompt-interactive"],
             _ => &[],
         };
@@ -558,7 +526,7 @@ impl LaunchDialect {
     pub const fn quit_key(self) -> Option<&'static str> {
         match self {
             Self::Claude | Self::Codex | Self::Antigravity => Some("ctrl+c"),
-            Self::Grok | Self::OpenCode | Self::Pi | Self::Omp | Self::Cursor => None,
+            Self::Grok | Self::Pi | Self::Omp | Self::Cursor => None,
         }
     }
 
@@ -576,7 +544,7 @@ impl LaunchDialect {
             Self::Claude => Some("Press Ctrl-C again to exit"),
             Self::Codex => Some("again to quit"),
             Self::Antigravity => Some("press ctrl+c again to exit"),
-            Self::Grok | Self::OpenCode | Self::Pi | Self::Omp | Self::Cursor => None,
+            Self::Grok | Self::Pi | Self::Omp | Self::Cursor => None,
         }
     }
 
@@ -609,7 +577,6 @@ impl LaunchDialect {
             Self::Claude => defs::CLAUDE_CODE.resume_session,
             Self::Codex => defs::CODEX.resume_session,
             Self::Grok => defs::GROK.resume_session,
-            Self::OpenCode => defs::OPENCODE.resume_session,
             Self::Pi => defs::PI.resume_session,
             Self::Omp => defs::OMP.resume_session,
             Self::Antigravity => defs::ANTIGRAVITY.resume_session,
@@ -768,16 +735,14 @@ pub enum SkillLocation {
     Antigravity,
 }
 
-/// The agent as a Hide AI provider (`hide-ai`, registry).
+/// The agent as a Hide AI provider (`hide-ai`, registry). Every provider's
+/// call is proven read-only (`docs/AI_PROVIDERS.md`, D-15): an agent without
+/// that proof is not a provider.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AiProvider {
     /// The provider id Hide AI's settings persist, kept apart from the
     /// adapter id because files an earlier Hide wrote carry it (`claude`).
     pub id: &'static str,
-    /// Whether Hide AI may send the agent a request: only once a call to it
-    /// is proven read-only (`docs/AI_PROVIDERS.md`, D-15). An agent without
-    /// that proof is still listed, and refuses every request with why.
-    pub requests: Capability<()>,
 }
 
 /// What an agent's transcript draws around the line the doorbell types.
@@ -897,9 +862,8 @@ pub enum AgentApi {
     /// start screens and submits after them: Codex 0.166.0 through "Hooks
     /// need review", Claude Code 2.1.316 through its folder trust question
     /// (measured 2026-11-01), Grok 1.0.70 through its folder trust question
-    /// and omp 18.7.0 through its first-run setup and update notice, and
-    /// OpenCode 2.0.29, which shows no start screen (measured 2026-11-02);
-    /// Claude Code 2.1.332 and Codex 0.172.0 still hold it through their
+    /// and omp 18.7.0 through its first-run setup and update notice
+    /// (measured 2026-11-02); Claude Code 2.1.332 and Codex 0.172.0 still hold it through their
     /// folder trust question (measured 2026-11-29). A CLI that runs it
     /// behind a start screen holds nothing, and its first input is typed
     /// once that screen is answered: agy 1.5.19 runs `-i` behind its folder

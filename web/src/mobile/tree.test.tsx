@@ -207,7 +207,7 @@ describe("a group's fold", () => {
 describe("the device sheet", () => {
   function Sheet({ machines }: { machines: PhoneDevice[] }) {
     const { t } = useInterfaceTranslation();
-    return <HostList t={t} machines={machines} activeRoom={"a".repeat(43)} active={{ online: true, lastSeen: null, needs: 3, working: 9 }} />;
+    return <HostList t={t} choose={() => undefined} machines={machines} activeRoom={"a".repeat(43)} active={{ online: true, lastSeen: null, needs: 3, working: 9 }} />;
   }
 
   it("draws the devices the Mac reaches on a rail under its row, compact and dimmed while not connected, with one short line", async () => {

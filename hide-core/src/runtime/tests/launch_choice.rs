@@ -886,6 +886,7 @@ fn a_session_line_resumes_with_the_profile_of_the_account_that_holds_it() {
         account: Some(account.to_owned()),
         program: None,
         env_keys: Vec::new(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,
@@ -911,6 +912,9 @@ fn a_session_line_resumes_with_the_profile_of_the_account_that_holds_it() {
             profile("shared", "claude-code", "/accounts/shared"),
             profile("shared-default", "claude-code", "/accounts/shared"),
             profile("codex-work", "codex", "/accounts/work"),
+            profile("pi-work", "pi", "/accounts/pi-work"),
+            // One a build before 1.3.0 listed for OpenCode, which it stopped
+            // supporting: it stays in the list and is no other agent's.
             profile("opencode-work", "opencode", "/accounts/opencode-work"),
             going,
         ],
@@ -934,12 +938,13 @@ fn a_session_line_resumes_with_the_profile_of_the_account_that_holds_it() {
         Ok(Some("shared-default".to_owned()))
     );
     assert_eq!(
-        resumed("opencode", &folder("/accounts/opencode-work")),
-        Ok(Some("opencode-work".to_owned()))
+        resumed("pi", &folder("/accounts/pi-work")),
+        Ok(Some("pi-work".to_owned()))
     );
     for gone in [
         "/accounts/removed",
         "/accounts/going",
+        "/accounts/pi-work",
         "/accounts/opencode-work",
     ] {
         assert_eq!(

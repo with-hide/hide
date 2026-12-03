@@ -15,6 +15,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { hostBridge, type ExternalBridge, type ExternalGrant, type ExternalKind } from "./host";
+import { isRemoteView } from "./remoteView";
 import { windowDeviceId } from "./screenMachine";
 import { localDeviceId, type SnapshotRest } from "./snapshot";
 import type { BrowserOpenReceipt } from "./viewLayout";
@@ -30,6 +31,15 @@ export function externalBridge(): ExternalBridge | null {
  */
 export function outsideFilesShown(rest: SnapshotRest | null): boolean {
   return externalBridge() !== null && rest !== null && windowDeviceId(rest.navigator?.devices) === localDeviceId(rest);
+}
+
+/**
+ * Whether this page shows an outside file it holds no grant of: another
+ * machine's screen loads an HTML file's page from a route of the machine
+ * whose window granted it (docs/BROWSER_DISPLAYS.md, Its outside files).
+ */
+export function outsidePageRouted(kind: ExternalKind | undefined): boolean {
+  return kind === "html" && isRemoteView();
 }
 
 /** How long an open the core has not answered keeps its grant named. */

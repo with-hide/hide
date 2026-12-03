@@ -18,11 +18,11 @@ The headings after the table keep every section name and anchor this file had, s
 | [The global instruction and where a hook keeps its records](agent-hooks/hook-records.md) | `hide-agent-hooks/src/delivery.rs`, `hide-agent-hooks/src/owed.rs`, `hide-agent-hooks/src/memory.rs`, `hided/src/hook_request.rs`, `scripts/agent_journey/hook_records.py` |
 | [The opener guard, project guardrails and the plan record](agent-hooks/guards.md) | `hide-agent-hooks/src/guardrails.rs`, `hide-agent-hooks/src/guardrails/`, `hide-agent-hooks/src/plan_record.rs`, `hide-session/src/call_shell.rs`, `hide-agent-hooks/tests/it/opener_guard.rs` |
 | [Folder trust and MCP servers](agent-hooks/folder-trust-and-mcp.md) | `hide-agent-hooks/src/folder_trust.rs`, `hide-agent-hooks/src/folder_trust/`, `hide-core/src/agent_start.rs`, `hide-kit/src/store.rs`, `hide-kit/src/store/mcp.rs` |
-| [OpenCode and Pi: Hide's plugin and extension](agent-hooks/opencode-pi.md) | `hide-agent-hooks/src/opencode.rs`, `hide-agent-hooks/src/plugin.rs`, `hide-agent-hooks/src/opencode/plugin.js`, `hide-agent-hooks/src/pi_extension.rs`, `hide-agent-hooks/src/pi_extension/extension.js` |
+| [Pi and omp: Hide's extension](agent-hooks/pi-omp.md) | `hide-agent-hooks/src/plugin.rs`, `hide-agent-hooks/src/pi_extension.rs`, `hide-agent-hooks/src/pi_extension/extension.js` |
 | [Other agents: skill and guidance hook, adding an agent](agent-hooks/other-agents.md) | `hide-agent-adapter/src/declarations.rs`, `hide-agent-adapter/tests/it/contract.rs`, `hide-kit/src/agents.rs`, `contracts/agent-adapters.json`, `scripts/install-agent-clis.py` |
 | [Grok, Antigravity and Codex: their own hooks](agent-hooks/native-agent-hooks.md) | `hide-agent-hooks/src/antigravity.rs`, `hide-agent-hooks/src/codex_trust.rs`, `hide-agent-hooks/tests/it/grok_cursor_hooks.rs`, `hide-agent-hooks/tests/it/agy_hooks.rs`, `hide-agent-hooks/tests/it/codex_trust.rs` |
 | [Which agents are supported, installed and updated](agent-hooks/agent-support.md) | `hide-kit/src/agent_update.rs`, `hide-agent-adapter/src/declarations.rs`, `hide-platform/tests/it/programs.rs`, `hide-ai/src/program.rs`, `hide-core/src/runtime/tests/agent_features.rs`, `contracts/agent-journey.json` |
-| [Testing the hooks](agent-hooks/testing.md) | `hide-agent-hooks/src/plugin/tests.rs`, `web/e2e/opencode-plugin.spec.ts`, `web/e2e/pi-omp-extension.spec.ts`, `scripts/agent_journey/routes.py`, `scripts/agent_journey/hook_records.py` |
+| [Testing the hooks](agent-hooks/testing.md) | `hide-agent-hooks/src/plugin/tests.rs`, `web/e2e/pi-omp-extension.spec.ts`, `scripts/agent_journey/routes.py`, `scripts/agent_journey/hook_records.py` |
 
 ## What is written, and where
 
@@ -108,17 +108,9 @@ Moved to [The opener guard, project guardrails and the plan record](agent-hooks/
 
 Moved to [The opener guard, project guardrails and the plan record](agent-hooks/guards.md#the-panes-plan-record).
 
-## OpenCode: Hide's plugin
-
-Moved to [OpenCode and Pi: Hide's plugin and extension](agent-hooks/opencode-pi.md#opencode-hides-plugin).
-
-### OpenCode 2
-
-Moved to [OpenCode and Pi: Hide's plugin and extension](agent-hooks/opencode-pi.md#opencode-2).
-
 ## Pi and omp: Hide's extension
 
-Moved to [OpenCode and Pi: Hide's plugin and extension](agent-hooks/opencode-pi.md#pi-and-omp-hides-extension).
+Moved to [Pi and omp: Hide's extension](agent-hooks/pi-omp.md#pi-and-omp-hides-extension).
 
 ## Other agents: skill and guidance hook
 

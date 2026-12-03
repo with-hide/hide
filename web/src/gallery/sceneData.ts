@@ -310,7 +310,7 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
       pulls: { pulls: [
         listedPull(811, "읽기 전용 준비", "failed", "P8 읽기 전용 준비"),
         listedPull(838, "Pi·omp 재우기", "pending", "P7 Pi·omp 재우기"),
-        listedPull(842, "OpenCode 세션 리더", "mergeable", "P6 OpenCode 세션 리더"),
+        listedPull(842, "Grok 세션 리더", "mergeable", "P6 Grok 세션 리더"),
         listedPull(140, "사이드바 트리 행", "mergeable"),
         listedPull(830, "큰 도구 결과 읽기", "merged", "P5 큰 도구 결과 읽기"),
         listedPull(826, "세션 기록 정리", "merged", "P4 세션 기록 정리"),
@@ -407,7 +407,7 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
     agent({ pane_id: "a1g2", identity_label: "문서 정리", agent_kind: "codex", group: "seen", mark: "quiet", status_code: "done", activity: "stopped", elapsed: "40m", delegated: true, lineage_parent_pane_id: "a1c3", lineage_depth: 2 }),
     agent({ pane_id: "a1c4", identity_label: "P7 Pi·omp 재우기", group: "working", mark: "going", status_code: "question", demand: "question", elapsed: "1h", delegated: true, lineage_parent_pane_id: "a1", lineage_depth: 1, ...ownPull(838, "Pi·omp 재우기", "pending") }),
     agent({ pane_id: "a1c5", identity_label: "미전달 편지 승격 해제", group: "seen", mark: "quiet", status_code: "idle", elapsed: "5h", delegated: true, lineage_parent_pane_id: "a1", lineage_depth: 1 }),
-    agent({ pane_id: "a1c6", identity_label: "P6 OpenCode 세션 리더", group: "seen", mark: "quiet", status_code: "done", activity: "stopped", elapsed: "7m", delegated: true, lineage_parent_pane_id: "a1", lineage_depth: 1, ...ownPull(842, "OpenCode 세션 리더", "mergeable") }),
+    agent({ pane_id: "a1c6", identity_label: "P6 Grok 세션 리더", group: "seen", mark: "quiet", status_code: "done", activity: "stopped", elapsed: "7m", delegated: true, lineage_parent_pane_id: "a1", lineage_depth: 1, ...ownPull(842, "Grok 세션 리더", "mergeable") }),
     agent({ pane_id: "a1c7", identity_label: "P5 큰 도구 결과 읽기", group: "seen", mark: "quiet", status_code: "idle", elapsed: "1h", delegated: true, lineage_parent_pane_id: "a1", lineage_depth: 1, ...ownPull(830, "큰 도구 결과 읽기", "merged") }),
     agent({ pane_id: "a1c8", identity_label: "문서 링크 점검", group: "seen", mark: "quiet", status_code: "idle", elapsed: "3h", delegated: true, lineage_parent_pane_id: "a1", lineage_depth: 1 }),
   );

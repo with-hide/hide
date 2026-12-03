@@ -35,6 +35,7 @@ fn listed_profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
         account: Some(format!("~/.{name}")),
         program: None,
         env_keys: Vec::new(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,
@@ -514,8 +515,9 @@ fn an_executors_start_larger_than_one_answer_is_refused() {
 /// A session line's resume runs in the account the session's machine says
 /// holds it; a machine on the older protocol keeps no profile, so its
 /// sessions are the default account's, while a machine that keeps profiles
-/// and does not answer, or holds the session in two accounts, starts
-/// nothing (PRD agent-profiles B19).
+/// and does not answer starts nothing (PRD agent-profiles B19), and an agent
+/// whose sessions Hide no longer reads (OpenCode, a session line an earlier
+/// build recorded) is refused without asking any machine.
 #[test]
 fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
     let reference = crate::sidebar::SessionAgentSessionPayload {
@@ -524,12 +526,15 @@ fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
     };
     let work = AccountKey::Folder("/accounts/work".into());
     let node = Node::answering(Ok(serde_json::to_value(&work).unwrap()));
-    assert_eq!(session_account(&node, "opencode", &reference), Ok(work));
+    assert_eq!(
+        session_account(&node, "codex", &reference),
+        Ok(work.clone())
+    );
     assert_eq!(
         *node.calls.lock().unwrap(),
         [Call::SessionAccount {
             request: hide_session::session_account::SessionAccountRequest {
-                agent: hide_session::Agent::OpenCode,
+                agent: hide_session::Agent::Codex,
                 reference_kind: "id".into(),
                 reference_value: "ses_1".into(),
             },
@@ -555,22 +560,23 @@ fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
     ] {
         let current = Node::answering(Err(code));
         assert_eq!(
-            session_account(&current, "opencode", &reference)
+            session_account(&current, "codex", &reference)
                 .unwrap_err()
                 .code,
             SESSION_ACCOUNT_UNANSWERED,
             "{code:?}"
         );
     }
-    let ambiguous = Node {
-        reason: hide_session::session_account::AMBIGUOUS,
-        ..Node::answering(Err(ErrorCode::Io))
-    };
+    let retired = Node::answering(Ok(serde_json::to_value(&work).unwrap()));
     assert_eq!(
-        session_account(&ambiguous, "opencode", &reference)
+        session_account(&retired, "opencode", &reference)
             .unwrap_err()
             .code,
-        SESSION_ACCOUNT_AMBIGUOUS
+        SESSION_ACCOUNT_UNANSWERED
+    );
+    assert!(
+        retired.calls.lock().unwrap().is_empty(),
+        "no machine is asked"
     );
     // A Claude Code id with no file on a machine that keeps another account
     // for it is refused there, and the refusal is never the default account.

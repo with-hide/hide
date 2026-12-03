@@ -28,6 +28,13 @@ export const SCENE_CSS = `
 @media (prefers-reduced-motion: reduce) { .wns-rise, .wns-pop, .wns-fade, .wns-press, .wns-grow, .wns-draw { animation: none; } .wns-glide { transition: none; } }
 `;
 
+/**
+ * The What's new picture's shape (760 by 620 at `--size-whats-new-stage-w`):
+ * a scene that fills it draws every moment whole at the app's real size; a
+ * scene drawn 2:1 stands centred in it on the picture's ground.
+ */
+export const STAGE_SHAPE = "aspect-[38/31]";
+
 export type SceneProps = {
   /** The moment of the loop to draw, in ms from its start. */
   at: number;

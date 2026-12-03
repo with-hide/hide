@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { deviceMissions, groupMissions, listedMissions, missionEntry, missionPillKey, missionProjects, rowLine, rowLineText, turnCount } from "./missionList";
 import { workerEscalation } from "./missions";
-import type { AgentRow, Mission, MissionNode } from "./snapshot";
+import { missionHome } from "./devices";
+import type { AgentRow, Device, Mission, MissionNode } from "./snapshot";
 
 // The mission screen's table (PRD mission-screen D-06, B1, B3-B5, B10, B11;
 // PRD mission-tool B5, B7): which missions a device lists, its project chips,
@@ -16,22 +17,37 @@ function mission(id: string, extra: Partial<Mission> = {}): Mission {
 }
 
 const noRows = () => null;
+/** Every device lists its own missions. */
+const own = (deviceId: string) => deviceId;
 const group = (m: Mission, rows: (node: MissionNode) => AgentRow | null = noRows) => missionEntry(m, (n) => workerEscalation(rows(n))).group;
 
 describe("the missions a device lists (D-06, B3)", () => {
   it("takes every project's missions of the device and none of another device's", () => {
     const missions = [mission("a"), mission("b", { workspace_id: "w2", project: "/other" }), mission("c", { device_id: "mini" })];
-    expect(deviceMissions(missions, "mac").map((m) => m.id)).toEqual(["a", "b"]);
-    expect(deviceMissions(missions, "mini").map((m) => m.id)).toEqual(["c"]);
-    expect(deviceMissions(missions, "gone")).toEqual([]);
+    expect(deviceMissions(missions, "mac", own).map((m) => m.id)).toEqual(["a", "b"]);
+    expect(deviceMissions(missions, "mini", own).map((m) => m.id)).toEqual(["c"]);
+    expect(deviceMissions(missions, "gone", own)).toEqual([]);
+  });
+
+  it("takes the missions of a device reached over SSH alone, which has no mission screen of its own", () => {
+    const missions = [mission("a"), mission("away", { device_id: "build-box" }), mission("server", { device_id: "mini" })];
+    const devices = [
+      { id: "mac", kind: "local" },
+      { id: "build-box", kind: "remote", ssh_alias: "build-box" },
+      { id: "mini", kind: "remote", ssh_alias: "mini", peer_key: "k" },
+    ] as unknown as Device[];
+    const home = (id: string) => missionHome(devices, id);
+    expect(deviceMissions(missions, "mac", home).map((m) => m.id)).toEqual(["a", "away"]);
+    expect(deviceMissions(missions, "build-box", home)).toEqual([]);
+    expect(deviceMissions(missions, "mini", home).map((m) => m.id)).toEqual(["server"]);
   });
 
   it("leaves out a mission an external tool keeps, which the tool's cell lists on every device (PRD hide-external-control B30, B40)", () => {
     const tool = { connection: "c0ffee00c0ffee00", name: "nightly", owns: true };
     const missions = [mission("mine"), mission("kept", { tool }), mission("let-go", { tool: { ...tool, owns: false } }), mission("kept-away", { device_id: "mini", tool })];
-    expect(deviceMissions(missions, "mac").map((m) => m.id)).toEqual(["mine", "let-go"]);
-    expect(deviceMissions(missions, "mac", tool.connection).map((m) => m.id)).toEqual(["kept", "kept-away"]);
-    expect(deviceMissions(missions, "mac", "another")).toEqual([]);
+    expect(deviceMissions(missions, "mac", own).map((m) => m.id)).toEqual(["mine", "let-go"]);
+    expect(deviceMissions(missions, "mac", own, tool.connection).map((m) => m.id)).toEqual(["kept", "kept-away"]);
+    expect(deviceMissions(missions, "mac", own, "another")).toEqual([]);
   });
 
   it("offers each project once as a chip, by its catalog name or else its folder's", () => {

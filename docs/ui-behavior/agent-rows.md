@@ -143,7 +143,7 @@ Web owners: `web/src/components/view-menu.tsx`, `web/src/drawnDisplay.ts` and `w
 ### Subagents
 
 An agent's own subagents, the ones it runs inside its session, are drawn where its children are, on the work map, and every list says when an agent rests on them, so a pane running six of them never looks like one working alone and a resting agent whose subagents still run never looks idle (operator decisions 2026-11-14, reversing issue #810, and 2026-11-15).
-A subagent has no pane and no row of its own, so it is not a delegated child: nothing about it opens anything, and its mark, a small working-blue dot (`SubagentMark`, `--size-subagent-dot`, the dot the work map circles a session with), stays smaller and lighter than a child's status mark and is never the dashed ring of an agent that rests and waits.
+A subagent has no pane and no row of its own, so it is not a delegated child: nothing about it opens anything, and its mark, a small working-blue dot (`SubagentMark`, `--size-subagent-dot`, the dot the work map circles a session with), stays smaller and lighter than a child's status mark and never moves, so it is not read as the working dot of a child beside it (operator decision 2026-12-02).
 
 - The pane's children chip, at the left of its second row, or on its head while the turn row is off: one chip for everything working under the agent, the children part as before (the tree, the first child's mark and the count), then after `·` the subagent mark and how many subagents run, `≡ ● 2 · • 3 ⌄`; a pane with subagents and no children shows the chip with the subagent part alone, `≡ • 3 ⌄`.
   Its hint and name add `서브에이전트 N개 작업 중` to the children's counts, and only a child's ask colours its border, since a subagent asks the operator nothing (`PaneTreeButton`, `web/src/PaneHeaderBand.tsx`).
@@ -160,7 +160,7 @@ A subagent has no pane and no row of its own, so it is not a delegated child: no
 - Nothing is drawn for none, nor for a count Hide cannot read: an agent that declares none, a hook that is not in or switched off, a session older than the hook (the reasons the core keeps in `PaneChildren.instrumented`), each exactly as none.
   The done count is drawn nowhere.
 
-A resting agent whose subagents still run waits on them, as one waits on its children ([status-model.md](../status-model.md#a-quiet-row-that-waits)): the still dashed ring, in Working, its line `서브에이전트 N개 기다림 · …`, and with children working too, `자식 1개 · 서브에이전트 2개 기다림`.
+A resting agent whose subagents still run waits on them, as one waits on its children ([status-model.md](../status-model.md#a-quiet-row-that-waits)): the waiting ring in the working colour, in Working, its line `서브에이전트 N개 기다림 · …`, and with children working too, `자식 1개 · 서브에이전트 2개 기다림`.
 Every wait line counts what it waits on, `자식 N개 기다림`, `서브에이전트 N개 기다림`, `백그라운드 N개 기다림`, `답장 N개 기다림`, and running checks keep `CI 기다림 · PR #N`.
 A turn the label read as finished is not hidden by the subagents it left, while the operator has not read it: the unread dot, the line ending `· 서브 N개 남음`, its hover `서브에이전트 N개 남음`; once read, the row waits on them again, and when the last one ends the row ends as background work does, with one Done notice.
 
@@ -169,7 +169,7 @@ Hide's hook keeps a `working` and a `done` count per pane and session and report
 docs/agent-hooks.md owns the hook.
 `working` is how many subagents run now, and `done` is how many this session has finished; a new session in the pane starts both again from zero, so `done` is a running tally of the session.
 Each count is separately knowable, and a count the core cannot read is `None`, never zero, in the core's facts; the screens above draw it exactly as none.
-Claude Code, Codex, Grok, OpenCode, omp and Antigravity report a count, and Pi (it runs no subagents) and Cursor declare none; the declaration is `subagent_counts` in `hide-agent-adapter/src/declarations.rs`, and no agent reports a blocked subagent.
+Claude Code, Codex, Grok, omp and Antigravity report a count, and Pi (it runs no subagents) and Cursor declare none; the declaration is `subagent_counts` in `hide-agent-adapter/src/declarations.rs`, and no agent reports a blocked subagent.
 Codex's count follows its subagents past the main turn's end, as Claude Code's does: a subagent still running when the main agent's turn ends stays working until its own end, one the main agent stops itself leaves without being counted done, and a quit and resume of the session counts none of the subagents the quit cut off (docs/agent-hooks.md, Which subagents run).
 With the count, the hook lists the running subagents its agent names by id, oldest first and at most 16 (`HookSubagent`, `report::SUBAGENTS_REPORTED`): the agent's own words for each one's kind and task, made one short line (64 and 120 characters), and when the hook first heard it run; the core keeps them with the count (`agent_hooks::facts`) and lays them on the row as `SidebarAgentSnapshot.subagent_rows`, never more than it counts.
 Each agent says what it says, and a line shows only that (docs/agent-hooks.md, What the hook keeps of each subagent):
@@ -179,7 +179,6 @@ Each agent says what it says, and a line shows only that (docs/agent-hooks.md, W
 | Claude Code | `agent_type` (`Explore`, `general-purpose`) | the `description` of the main agent's `Agent` call that started it |
 | Codex | none: every one is `default` | the name the main agent gave the task (`docs fidelity`) |
 | Grok | its events name no subagent by id, so none is listed, only counted | |
-| OpenCode | the child session's agent (`explore`) | the child session's title |
 | omp | the agent definition the spawn named, unless the general `task` | none |
 | Antigravity | none | the message its parent opened it with |
 Settings > Agents lists no subagent count either: the kit's feature table has no `subagents` entry.
@@ -228,11 +227,12 @@ Web owner: `web/src/close.ts` (which sheet, which panes and descendants, and the
 
 ## Pane header lineage and ownership
 
-Web owner: `web/src/PaneRelations.tsx`, `web/src/lineage.ts`, and the [Agent panes and the Agents explorer](agent-panes.md#agent-panes-and-the-agents-explorer) subsection of Web Workspace above; the [agent workflow contract](../../design/agent-workflow-review.md) is the authoritative lineage/ownership document.
+Web owner: `web/src/PaneRelations.tsx`, `web/src/lineage.ts`, `web/src/relationAnswer.ts`, and the [Agent panes and the Agents explorer](agent-panes.md#agent-panes-and-the-agents-explorer) subsection of Web Workspace above; the [agent workflow contract](../../design/agent-workflow-review.md) is the authoritative lineage/ownership document.
 
 The header identity, the second row, the body's notices and shared badge follow [Agent panes and the Agents explorer](agent-panes.md#agent-panes-and-the-agents-explorer).
-A relationship Open or ancestor step publishes one request-scoped pending state; repeats are ignored until it settles and Retry starts a new request.
-Target retirement, refusal, timeout or remote failure preserves pane geometry and topology and retains the scoped reason, retryability and Dismiss outcome.
+A relationship Open, ancestor step, fork mark or child popover row publishes one request-scoped pending state on the control that asked; repeats are ignored until the core's receipt names that request, which is taken the moment it arrives because the next focus from any page replaces that one receipt.
+A focus that landed leaves nothing, and the child popover it was asked from closes.
+Target retirement, refusal, timeout or remote failure preserves pane geometry and topology and is said once as an info corner notice with the core's scoped reason, which leaves on its own and, when the core says it can be retried, offers Retry, asking again as a new request; a new ask takes the notice away, as does the core landing a move it was said to have not answered in time, and nothing above the panes or on the control says the failure.
 The shell never infers success from an old layout, sends a rollback focus or attributes an unrelated global error to the control.
 A root has no Return control; a child on another device carries that device's real name in the popover.
 Ordinary delegated rows stay subdued, while a child raised by the core receives operator attention under [status-model.md](../status-model.md#task-identity).
@@ -264,6 +264,6 @@ An Overview agent row reuses the same agent identity and state presentation as t
 The accent header tint and 2px perimeter mark only the pane that owns input; moving input into another surface removes both while the pane remains selected.
 Keys typed right after New tab or a split go to the new pane once the engine names it and its shell reads keys itself, in the order typed, so its line editor takes them: they are not echoed on a line above the first prompt, and a Backspace over a character typed in several bytes (a Hangul syllable) erases the whole character; a shell that does not read keys within 2 seconds of the first key, or a pane the engine makes later than that, gets them as they were typed. Outside a fork holder, keys typed while a pane's terminal is still opening reach it once it opens; nothing typed is dropped unless more than 64 KiB waits, which discards what waited and shows a dismissible notice asking the operator to type again, the pane can take a key only more than 3 seconds after it was typed, which discards that key because it is no longer what the operator means to run, or the keys have no pane to go to: the creation is refused or makes no pane, the new pane opens in the background, or the pane closes, is released or its terminal fails before it opens (`docs/ARCHITECTURE.md` names every reason).
 Keyboard focus follows the core's answer, not the drawing, so a second ⌘D pressed before the engine confirms the first splits the original pane again.
-Keys typed after a click go to the pane clicked last, whatever order snapshots arrive in: the header may briefly follow an older snapshot, but keyboard focus does not leave the last-clicked pane until the core has answered that click, and a focus move the core makes afterwards (the engine's own move, or a refused click) is followed.
+Keys typed after a click go to the pane clicked last, whatever order snapshots arrive in: the header may briefly follow an older snapshot, but keyboard focus does not leave the last-clicked pane until the core has answered that click, and a focus move the core makes afterwards (a refused click, a split's new pane, the keyboard leaving a closing pane) is followed; the engine's own pane focus never moves it.
 Opening a pane from a sidebar row, a 태스크 row, a list, a link or a View's opener mark takes the keyboard to its terminal even when that pane is already the focused one, so the control pressed never keeps the keys and the accent perimeter shows which terminal has them.
 Unread weight is never reused to mean parent, child, delegated, or selected.

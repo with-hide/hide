@@ -716,9 +716,7 @@ pub(crate) mod tests {
 
     pub(crate) fn remote_snapshot() -> hide_core::Snapshot {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory
-            .path()
-            .canonicalize()
+        let path = hide_platform::fs::identity::canonical(directory.path())
             .unwrap()
             .to_string_lossy()
             .into_owned();

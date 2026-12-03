@@ -58,7 +58,7 @@ export function HideAiSettings({ project, actions }: { project: ProjectSuggestio
           </Button>
         </PopoverTrigger>
       </Hint>
-      <PopoverContent align="end" className="flex max-h-(--radix-popover-content-available-height) flex-col gap-md overflow-auto p-md" aria-label={t("hideAiTool.settings")} data-hide-ai-settings={id}>
+      <PopoverContent align="end" className="flex flex-col gap-md p-md" aria-label={t("hideAiTool.settings")} data-hide-ai-settings={id}>
         <h4 className="flex min-w-0 items-center gap-xs text-body font-semibold">
           <BrainIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
           <span className="shrink-0">{t("hideAiTool.title")}</span>
@@ -94,8 +94,7 @@ export function HideAiSettings({ project, actions }: { project: ProjectSuggestio
 /**
  * What 제안 and Memory share (D-27, D-53, B19): the agent Settings › Hide AI
  * asks now, a press opens that page, its order holding at a usage limit, and
- * what is sent to it; OpenCode cannot promise to only read, so investigating
- * does not run on it.
+ * what is sent to it.
  */
 function Provider({ project, actions, onLeave }: { project: ProjectSuggestions; actions: Actions; onLeave: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -112,7 +111,6 @@ function Provider({ project, actions, onLeave }: { project: ProjectSuggestions; 
           <ChevronRightIcon aria-hidden="true" />
         </Button>
       </div>
-      {project.ai === "cannot_investigate" ? <span className="text-caption text-warning" data-hide-ai-cannot-investigate="true">{t("suggestions.settings.cannotInvestigate")}</span> : null}
       {project.ai === "not_ready" ? <span className="text-caption text-muted-foreground">{t("suggestions.settings.aiNotReady")}</span> : null}
       <span className="break-keep text-micro text-muted-foreground" data-hide-ai-provider-order="true">{t("suggestions.settings.aiOrder")}</span>
       <span className="break-keep text-micro text-muted-foreground" data-hide-ai-sent="true">{t("hideAiTool.sent")}</span>

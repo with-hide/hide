@@ -2,13 +2,14 @@
 // What's new and Update history). The window opens once, on the first launch
 // of a stable version whose release names main features, over the dimmed
 // shell: a large drawing of the chosen feature (its own scene,
-// `whats-new-scenes/`, else a practice card's move, `PracticePreview`), the features with a 체험하기 into the practice window
+// `whats-new-scenes/`, else a practice card's move, `PracticePreview`), the features with their links out of the app
+// (the phone apps' stores) where a feature has them, else a 체험하기 into the practice window
 // where a chapter teaches one, else a 설정에서 보기 into the Settings page that holds it, the changes and fixes folded behind 더 보기,
 // the history link and OK. The history lists every version the app knows up
 // to the one in use, newest first. What decides and what is kept is
 // `releases.ts` and the desktop host; this file draws it.
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShellStore } from "../store";
 import { useInterfaceTranslation } from "../i18n/client";
 import { formatDateTime } from "../i18n/format";
@@ -18,8 +19,8 @@ import { CHAPTERS } from "../practice/chapters";
 import type { PracticePreviewKind } from "../practice/chapter";
 import { PracticePreview, PREVIEW_CSS } from "../practice/PracticePreview";
 import { SCENES, type SceneName } from "./whats-new-scenes";
-import { useSceneTime } from "./whats-new-scenes/scene";
-import { historyVersions, inLanguage, RELEASE_DRAWINGS, unseen, type ReleaseDrawing, whatsNewOffer, type Change, type Offer, type OfferHighlight, type RecordUpdate, type ReleaseEntry, type WhatsNewRecord } from "../releases";
+import { STAGE_SHAPE, useSceneTime } from "./whats-new-scenes/scene";
+import { historyVersions, inLanguage, RELEASE_DRAWINGS, unseen, type ReleaseDrawing, whatsNewOffer, type Change, type Offer, type OfferHighlight, type RecordUpdate, type ReleaseEntry, type ReleaseLink, type WhatsNewRecord } from "../releases";
 import { releaseNotesUrl } from "../updates";
 import { chooseUpdateHistoryVersion, closeUpdateHistory, openUpdateHistory, saveWhatsNew, useUpdateHistory, useWhatsNewState } from "../whatsNew";
 import type { Actions } from "../actions";
@@ -95,11 +96,78 @@ function ChangeList({ changes, language }: { changes: readonly Change[]; languag
   );
 }
 
+/** A version's summary line (`releases.ts`, `summary`): one line of words above its changes and fixes, with its version when the window shows several. */
+function Summary({ text, version, ...data }: { text: string; version: string | null } & Record<`data-${string}`, string>) {
+  return (
+    <p className="break-keep py-xxs text-caption font-medium text-foreground" {...data}>
+      {text}
+      {version ? <span className="ml-xs font-mono text-micro font-normal text-muted-foreground">{version}</span> : null}
+    </p>
+  );
+}
+
+/** Where a feature's words start in its row (its padding, its number, the gap), so its action under them lines up. */
+const WORDS_INSET = "pl-[calc(var(--spacing-sm)*2+var(--size-icon))]";
+const WORDS_INSET_MARGIN = "ml-[calc(var(--spacing-sm)*2+var(--size-icon))]";
+
+/** A feature's links out of the app (`links`), each a button the system browser opens; the window stays open. */
+function Links({ links, language, onLink, className, ...data }: { links: readonly ReleaseLink[]; language: InterfaceLanguage; onLink: (url: string) => void; className?: string } & Record<`data-${string}`, string>) {
+  return (
+    <span className={cn("flex shrink-0 flex-wrap gap-xs", className)} {...data}>
+      {links.map((row) => (
+        <Button key={row.url} variant="secondary" size="sm" onClick={() => onLink(row.url)} data-whats-new-link={row.url}>
+          {inLanguage(row.label, language)}
+        </Button>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * The picture's frame: the stage's shape (760 by 620, `STAGE_SHAPE`), a scene
+ * that fills it drawn at the app's real size and one drawn 2:1 centred on the
+ * picture's ground. In the window it takes its full width where the screen
+ * has room and shrinks with a smaller screen, and in a history card it takes
+ * the card's width; either way the drawing is scaled with the frame, so every
+ * moment shows whole.
+ */
+export function StageFrame({ name, fit, children }: { name: string; fit: "window" | "card"; children: ReactNode }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const node = frame.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const full = node.querySelector<HTMLElement>("[data-whats-new-stage-full]");
+    const measure = () => {
+      if (!full || full.offsetWidth === 0) return;
+      const next = Math.min(1, node.clientWidth / full.offsetWidth);
+      setScale((was) => (Math.abs(was - next) < 0.005 ? was : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={frame}
+      className={cn("relative shrink-0 overflow-hidden rounded-md border border-border bg-muted", STAGE_SHAPE, fit === "card" && "w-full")}
+      // The window's picture: its full width, less where the screen is narrow or too short for it.
+      style={fit === "window" ? { width: "min(var(--size-whats-new-stage-w), 62vw, calc((100dvh - var(--size-whats-new-chrome-h)) * 38 / 31))" } : undefined}
+      data-whats-new-stage={name}
+    >
+      <div className="absolute top-0 left-0 flex w-(--size-whats-new-stage-w) items-center" style={{ zoom: scale }} data-whats-new-stage-full>
+        <div className={cn("flex w-full items-center", STAGE_SHAPE)}><div className="w-full">{children}</div></div>
+      </div>
+    </div>
+  );
+}
+
 function Stage({ drawing, playing }: { drawing: string; playing: boolean }) {
   return isDrawing(drawing) ? (
-    <div className="shrink-0 overflow-hidden rounded-md border border-border" data-whats-new-stage={drawing}>
+    <StageFrame name={drawing} fit="window">
       <Drawing drawing={drawing} playing={playing} />
-    </div>
+    </StageFrame>
   ) : null;
 }
 
@@ -108,13 +176,14 @@ function Stage({ drawing, playing }: { drawing: string; playing: boolean }) {
  * gallery draws it this way). `auto` moves the drawing to the next feature
  * every loop until a feature is pressed.
  */
-export function WhatsNewDialogBody({ offer, language, auto = true, open: openMore = false, onTry, onSettings, onHistory, onClose }: {
+export function WhatsNewDialogBody({ offer, language, auto = true, open: openMore = false, onTry, onSettings, onLink, onHistory, onClose }: {
   offer: Offer;
   language: InterfaceLanguage;
   auto?: boolean;
   open?: boolean;
   onTry: (chapter: string) => void;
   onSettings: (tab: SettingsTab) => void;
+  onLink: (url: string) => void;
   onHistory: () => void;
   onClose: () => void;
 }) {
@@ -137,7 +206,7 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
   const several = offer.from !== null;
   return (
     <DialogContent
-      className="w-(--size-onboarding-dialog-w)"
+      className="w-(--size-whats-new-dialog-w)"
       showCloseButton
       aria-labelledby={titleId}
       onOpenAutoFocus={(event) => { event.preventDefault(); ok.current?.focus(); }}
@@ -148,18 +217,22 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
         <span className="font-mono text-caption text-muted-foreground" data-whats-new-range>{several ? `${offer.from} → ${offer.to}` : offer.to}</span>
       </div>
       <DialogDescription className="sr-only">{offer.highlights.map((row) => inLanguage(row.text, language).title).join(", ")}</DialogDescription>
-      <div className="flex min-h-0 flex-1 flex-col gap-sm overflow-auto px-lg pt-md">
+      {/* The picture on the left; the features, the summary line and the count in a column beside it, which scrolls alone. */}
+      <div className="flex min-h-0 flex-1 items-start gap-lg overflow-hidden px-lg pt-md">
         <style>{PREVIEW_CSS}</style>
         <Stage key={`${chosen}-${current.drawing}`} drawing={current.drawing} playing />
+        {/* The column is as tall as the picture: its own content never makes the window taller. */}
+        <div className="relative min-w-0 flex-1 self-stretch" data-whats-new-column>
+        <div className="absolute inset-0 flex flex-col gap-sm overflow-auto">
         <ol className="flex flex-col gap-xxs" data-whats-new-features>
           {offer.highlights.map((row, at) => {
             const words = inLanguage(row.text, language);
             const tryable = chapterKnown(row.chapter);
             const page = settingsPage(row);
             return (
-              <li key={`${row.version}-${at}`} className={cn("flex items-center gap-sm rounded-md pr-sm", at === chosen && "bg-accent")}>
+              <li key={`${row.version}-${at}`} className={cn("flex flex-col rounded-md", at === chosen && "bg-accent")}>
                 <RowButton
-                  className="grid min-w-0 flex-1 grid-cols-[auto_1fr] items-start gap-sm rounded-md px-sm py-xs"
+                  className="grid min-w-0 grid-cols-[auto_1fr] items-start gap-sm rounded-md px-sm py-xs"
                   aria-current={at === chosen ? "true" : undefined}
                   onClick={() => { setAdvancing(false); setChosen(at); }}
                   data-whats-new-feature={at}
@@ -173,12 +246,15 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
                     <span className="break-keep text-caption text-muted-foreground">{words.line}</span>
                   </span>
                 </RowButton>
-                {tryable ? (
-                  <Button variant="practice" size="sm" className="shrink-0" onClick={() => onTry(row.chapter!)} data-whats-new-try={row.chapter}>
+                {/* Its action stands under its words, set in to them. */}
+                {row.links.length ? (
+                  <Links links={row.links} language={language} onLink={onLink} className={cn("pb-xs", WORDS_INSET)} data-whats-new-links={String(row.links.length)} />
+                ) : tryable ? (
+                  <Button variant="practice" size="sm" className={cn("mb-xs self-start", WORDS_INSET_MARGIN)} onClick={() => onTry(row.chapter!)} data-whats-new-try={row.chapter}>
                     {t("whatsNew.try")}
                   </Button>
                 ) : page ? (
-                  <Button variant="secondary" size="sm" className="shrink-0" onClick={() => onSettings(page)} data-whats-new-settings={page}>
+                  <Button variant="secondary" size="sm" className={cn("mb-xs self-start", WORDS_INSET_MARGIN)} onClick={() => onSettings(page)} data-whats-new-settings={page}>
                     {t("whatsNew.settings")}
                   </Button>
                 ) : null}
@@ -186,17 +262,24 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
             );
           })}
         </ol>
-        {offer.changes.length ? (
+        {offer.changes.length || offer.summaries.length ? (
           <div className="border-t border-border pt-xs" data-whats-new-more={more}>
-            <div className="flex items-center gap-sm py-xxs text-caption text-subtle-foreground">
-              <span>{count(offer.changes)}</span>
-              <Button variant="text" size="inline" className="ml-auto text-caption" aria-expanded={more} onClick={() => setMore((was) => !was)} data-whats-new-more-toggle>
-                {t(more ? "whatsNew.less" : "whatsNew.more")}
-              </Button>
-            </div>
+            {offer.summaries.map((row) => (
+              <Summary key={row.version} text={inLanguage(row.text, language)} version={several ? row.version : null} data-whats-new-summary={row.version} />
+            ))}
+            {offer.changes.length ? (
+              <div className="flex items-center gap-sm py-xxs text-caption text-subtle-foreground">
+                <span>{count(offer.changes)}</span>
+                <Button variant="text" size="inline" className="ml-auto text-caption" aria-expanded={more} onClick={() => setMore((was) => !was)} data-whats-new-more-toggle>
+                  {t(more ? "whatsNew.less" : "whatsNew.more")}
+                </Button>
+              </div>
+            ) : null}
             {more ? <div className="pb-sm"><ChangeList changes={offer.changes} language={language} /></div> : null}
           </div>
         ) : null}
+        </div>
+        </div>
       </div>
       <DialogFooter className="justify-between pt-md">
         <Button variant="text-link" size="inline" className="text-caption" onClick={onHistory} data-whats-new-history>{t("whatsNew.history")}</Button>
@@ -296,11 +379,13 @@ export function UpdateHistoryBody({ rows, appVersion, chosen, language, onChoose
                 const page = settingsPage(row);
                 return (
                   <li key={index} className="flex flex-col overflow-hidden rounded-lg border border-border" data-update-history-feature={index}>
-                    <Drawing drawing={row.drawing} playing />
+                    {isDrawing(row.drawing) ? <StageFrame name={row.drawing} fit="card"><Drawing drawing={row.drawing} playing /></StageFrame> : null}
                     <div className="flex flex-1 flex-col gap-xxs p-sm">
                       <span className="text-body font-medium text-foreground">{words.title}</span>
                       <span className="flex-1 break-keep text-caption text-muted-foreground">{words.line}</span>
-                      {chapterKnown(row.chapter) ? (
+                      {row.links.length ? (
+                        <Links links={row.links} language={language} onLink={onLink} className="mt-xs" data-update-history-links={String(row.links.length)} />
+                      ) : chapterKnown(row.chapter) ? (
                         <Button variant="practice" size="sm" className="mt-xs self-start" onClick={() => onTry(row.chapter!)} data-update-history-try={row.chapter}>{t("whatsNew.try")}</Button>
                       ) : page ? (
                         <Button variant="secondary" size="sm" className="mt-xs self-start" onClick={() => onSettings(page)} data-update-history-settings={page}>{t("whatsNew.settings")}</Button>
@@ -311,10 +396,11 @@ export function UpdateHistoryBody({ rows, appVersion, chosen, language, onChoose
               })}
             </ul>
           ) : null}
-          {entry.changes.length ? (
+          {entry.changes.length || entry.summary ? (
             <div className="flex flex-col gap-sm">
               <h4 className="text-caption text-muted-foreground">{t("whatsNew.listHead")}</h4>
-              <ChangeList changes={entry.changes} language={language} />
+              {entry.summary ? <Summary text={inLanguage(entry.summary, language)} version={null} data-update-history-summary={entry.version} /> : null}
+              {entry.changes.length ? <ChangeList changes={entry.changes} language={language} /> : null}
             </div>
           ) : null}
           <Button variant="text-link" size="inline" className="self-start text-caption" onClick={() => onLink(releaseNotesUrl(entry.version))} data-update-history-github>{t("whatsNew.github")}</Button>
@@ -385,6 +471,7 @@ export function WhatsNewHost({ actions }: { actions: Actions }) {
             language={language}
             onTry={tryChapter}
             onSettings={showSettings}
+            onLink={(url) => actions.openLink(url, true)}
             onHistory={() => { close(); openUpdateHistory(); }}
             onClose={close}
           />

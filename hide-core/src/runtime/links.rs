@@ -220,6 +220,7 @@ pub(crate) fn spawn_worker(
     guard.resend_archive_retention();
     guard.restore_pending_backlog();
     guard.restore_plans();
+    guard.restore_session_names();
     Ok(worker)
 }
 
@@ -239,7 +240,32 @@ pub(super) fn session_agent(kind: &str) -> Option<&'static str> {
     hide_session::Agent::from_kind(kind).map(|agent| agent.as_str())
 }
 
+/// The session a row of `kind` on `device` runs, as the ledger names it; none
+/// for an agent whose records Hide does not read.
+pub(super) fn session_of(device: &str, kind: &str, session_id: &str) -> Option<SessionIdentity> {
+    Some(SessionIdentity {
+        device_id: device.to_owned(),
+        agent: session_agent(kind)?.to_owned(),
+        session_id: session_id.to_owned(),
+    })
+}
+
 impl Runtime {
+    /// The session `row` runs, as the ledger names it: its machine (read from
+    /// its pane id by the one address owner, as a row's is stamped), its agent
+    /// and its session id; none for a row that reported no session or an
+    /// agent whose records Hide does not read.
+    pub(super) fn row_session(
+        &self,
+        row: &crate::model::SidebarAgentSnapshot,
+    ) -> Option<SessionIdentity> {
+        session_of(
+            crate::address::split_pane(self.node.as_str(), &row.pane_id).0,
+            &row.agent_kind,
+            row.session_id.as_deref()?,
+        )
+    }
+
     pub(super) fn open_session_record(&mut self, payload: RecordOpenPayload) -> bool {
         self.links_work.record_generation += 1;
         let mut record = SessionRecordSnapshot {

@@ -227,12 +227,8 @@ pub(crate) struct AgentLaunch {
     pub(crate) launch: crate::launch::Launch,
     pub(crate) args: Vec<String>,
     pub(crate) codex_daemon: crate::codex_launch::CodexDaemon,
-    /// The start wakes a sleeping session: an agent whose integration
-    /// reports its session only once it has loaded it
-    /// (`hide_agent_adapter::SessionFormat::reports_session_once_loaded`)
-    /// is then known by that report, not by the id its resume names, so
-    /// nothing is typed to it before it takes keys. A spawn that resumes is
-    /// known by its resume at once, as its caller asked.
+    /// The start wakes a sleeping session: its line is typed as the sleep
+    /// of the pane's agent types its input.
     pub(crate) wakes: bool,
     /// The file the start runs in place of the definition's program name,
     /// as the pane's node read it (`StartForm::Direct`); `None` starts the
@@ -349,7 +345,6 @@ mod tests {
         ("maki", &[]),
         ("muse", &["folder_trust"]),
         ("omp", &[]),
-        ("opencode", &[]),
         ("pi", &["folder_trust"]),
         ("qodercli", &[]),
         ("qwen", &["folder_trust"]),

@@ -618,8 +618,8 @@ fn confined_file(root: &std::path::Path, relative: &str) -> Option<std::path::Pa
     } else {
         root.join(relative)
     };
-    let root = root.canonicalize().ok()?;
-    let file = candidate.canonicalize().ok()?;
+    let root = hide_platform::fs::identity::canonical(root).ok()?;
+    let file = hide_platform::fs::identity::canonical(&candidate).ok()?;
     file.starts_with(&root).then_some(file)
 }
 
@@ -998,43 +998,21 @@ pub(crate) async fn remote_client_loop(
     screen_loop(socket, state, connection, handshake, None, Some(seat)).await;
 }
 
-/// The `mobile` frame for a screen. A screen another machine shows of this
-/// one gets no pairing code: a phone pairs only from this machine's own
-/// window or terminal, and only removing a phone is open to that screen (PRD
-/// device-connect-iroh D-53, D-70).
-fn mobile_frame(payload: &Value, own_screen: bool) -> Value {
-    let mut payload = payload.clone();
-    if !own_screen && let Some(fields) = payload.as_object_mut() {
-        fields.insert("qr".to_owned(), Value::Null);
-        fields.insert("code_expires_at_ms".to_owned(), Value::Null);
-    }
-    json!({"type": "mobile", "payload": payload})
+/// The one `viewer` frame a view another machine shows of this one gets as
+/// it opens: the key of the machine whose view it is, by which its Settings
+/// find that machine's copy of its settings (`status.settings_copy`) and
+/// whether it may copy (`navigator.peers`). This machine's own windows are
+/// no machine's view and get none.
+fn viewer_frame(seat_key: Option<String>) -> Option<Value> {
+    seat_key.map(|key| json!({"type": "viewer", "payload": {"key": key}}))
 }
 
-/// Whether a `mobile_*` event from a screen goes on to Mobile. A screen
-/// another machine shows of this one may send only the kinds the class table
-/// opens to any window (`event_class`, the one list: removing a phone,
-/// retrying the relay, setting when phones are notified, watching the tab);
-/// everything else is refused here, at the connection (PRD
-/// device-connect-iroh D-53, D-70): making or ending a code, and Mobile's
-/// switch and method, which decide whether a phone can pair and end the code
-/// a person at this machine is pairing with. Its watching of Settings >
-/// Mobile is not counted, since the last watcher leaving ends that code too
-/// (`Mobile::release`). A kind the table does not open is refused, so a new
-/// control is this machine's own until it is let in.
-fn mobile_event_reaches(kind: &str, own_screen: bool) -> Result<bool, String> {
-    if own_screen {
-        return Ok(true);
-    }
-    if kind == "mobile_observe" {
-        return Ok(false);
-    }
-    match event_class::class_of(kind) {
-        Some(event_class::Class::Window) => Ok(true),
-        _ => Err(format!(
-            "{kind} is for this machine's own screen: a screen of another machine removes phones but never pairs one"
-        )),
-    }
+/// The `mobile` frame, whole, for every screen: any window of this machine,
+/// a linked node's relayed screen and a paired machine's view may pair a
+/// phone, so each sees the live code (D-70, D-76). The frame is never
+/// logged: its QR lets a phone in.
+fn mobile_frame(payload: &Value) -> Value {
+    json!({"type": "mobile", "payload": payload})
 }
 
 /// One screen's session after its handshake: the snapshot stream, the
@@ -1153,7 +1131,7 @@ async fn screen_loop(
     // `remote_views`), and a tool's are no choice.
     let look_screen = client.look_screen(seat.as_ref().map(|seat| seat.viewer.key.to_hex()));
     if renderer {
-        let frame = mobile_frame(&mobile_frames.borrow_and_update(), own_screen);
+        let frame = mobile_frame(&mobile_frames.borrow_and_update());
         if socket
             .send(Message::Text(frame.to_string().into()))
             .await
@@ -1162,6 +1140,15 @@ async fn screen_loop(
             client_gone(&state, connection, renderer, desktop);
             return;
         }
+    }
+    if let Some(frame) = viewer_frame(seat.as_ref().map(|seat| seat.viewer.key.to_hex()))
+        && socket
+            .send(Message::Text(frame.to_string().into()))
+            .await
+            .is_err()
+    {
+        client_gone(&state, connection, renderer, desktop);
+        return;
     }
     // Settings > Devices reads the pairings under way from one `pairing`
     // frame. It carries a link that lets a machine in and the words two
@@ -1374,7 +1361,7 @@ async fn screen_loop(
                 if changed.is_err() {
                     break;
                 }
-                let frame = mobile_frame(&mobile_frames.borrow_and_update(), own_screen);
+                let frame = mobile_frame(&mobile_frames.borrow_and_update());
                 if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
                     break;
                 }
@@ -1574,6 +1561,9 @@ async fn screen_loop(
                             Ok(ClientAction::Automation(event)) => {
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
+                            Ok(ClientAction::DeskThread(event)) => {
+                                crate::desk_thread_call::spawn(&state.core, &state.attachments, event, device_frames_tx.clone());
+                            }
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());
                             }
@@ -1713,6 +1703,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "agent_pane_required" => {
             "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
         }
+        "native_identity_required" => hide_core::delivery::NATIVE_IDENTITY_NEXT_ACTION,
         "machine_unknown" => {
             "Use the device id from hide checkout show or hide agent list with --device, then retry"
         }
@@ -1781,6 +1772,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_intent_taken" => {
+            "Another Hide Bot thread already started a session with this intent; spawn again with an intent of your own"
+        }
         "desk_spawn_args" => {
             "Desk passes no words to an agent's own CLI after `--`; choose the model and effort with --model and --effort and run the spawn again without `--`, or ask the operator to start that session themselves"
         }
@@ -1829,6 +1823,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "mission_cap_reached" => {
             "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id> (a start that has not registered by its spawn id), then run the same command again with the same intent"
+        }
+        "mission_spawn_parent_required" => {
+            "A mission's worker or checker is your own child: spawn again with --parent here and the same intent"
         }
         "mission_brief_missing" => {
             "A mission node's worker starts on its brief: spawn again with --brief-file <path> (or --brief <text>) holding what the node is to do"
@@ -2095,6 +2092,9 @@ enum ScopedRequest {
     /// `hide session list|record|read`: a read of the Project's sessions,
     /// which needs no shell.
     Session(hide_core::links::session_command::SessionCommand),
+    /// `hide thread list|read`: a read of Hide Bot's threads, the core's
+    /// own store, allowed and refused as `Session` is (D-05).
+    Thread(hide_core::DeskThreadCommand),
     /// `hide memory`: Project Memory's own store, which needs no shell.
     Memory(hide_core::memory_command::MemoryCommand),
     /// The `Memory` hook request: a hook's Project Memory, which needs no
@@ -2163,6 +2163,7 @@ impl ScopedRequest {
             Self::Delivery(..)
                 | Self::Links(..)
                 | Self::Session(..)
+                | Self::Thread(..)
                 | Self::Memory(..)
                 | Self::MemoryHook(..)
                 | Self::Mission(..)
@@ -2212,6 +2213,7 @@ impl ScopedRequest {
             | Self::BrowserRelay(..)
             | Self::Links(..)
             | Self::Session(..)
+            | Self::Thread(..)
             | Self::WorktreeRemove(..)
             | Self::AccessList
             | Self::Store(..)
@@ -2232,15 +2234,23 @@ fn admit_command(
     cap: &crate::pane_auth::Capability,
     command: &ScopedRequest,
 ) -> Result<(), (String, &'static str)> {
-    match cap.reach() {
-        Some(mode) => hide_core::access::admit(mode, command.access_need()).map_err(|reason| {
-            (
-                reason.to_owned(),
-                crate::pane_auth::refusal_next_action(reason),
-            )
-        }),
-        None => Ok(()),
-    }
+    let need = command.access_need();
+    // A seat's thread is the parent of the sessions it starts, so a spawn
+    // under a parent is the one need Desk's mode adds to the whole Hide's.
+    let admitted = if cap.is_desk() {
+        hide_core::access::admit_seat(need)
+    } else {
+        match cap.reach() {
+            Some(mode) => hide_core::access::admit(mode, need),
+            None => Ok(()),
+        }
+    };
+    admitted.map_err(|reason| {
+        (
+            reason.to_owned(),
+            crate::pane_auth::refusal_next_action(reason),
+        )
+    })
 }
 
 /// A pane capability can submit only Workspace commands. It never receives a
@@ -2320,6 +2330,11 @@ async fn scoped_client_loop(
                         >(value["command"].clone())
                         .ok()
                         .map(ScopedRequest::Session),
+                        Some("thread") => serde_json::from_value::<hide_core::DeskThreadCommand>(
+                            value["command"].clone(),
+                        )
+                        .ok()
+                        .map(ScopedRequest::Thread),
                         Some("delivery") => {
                             hide_core::delivery::Command::from_wire(value["command"].clone())
                                 .ok()
@@ -2496,7 +2511,7 @@ async fn scoped_client_loop(
                             admit_command(&cap, &command)?;
                             // Desk's file open waits in the core for a window
                             // showing Desk, so it needs none now.
-                            let desk = cap.pane_id == hide_core::workspace_control::DESK_CALLER;
+                            let desk = cap.is_desk();
                             let seen = screens.now();
                             if command.needs_renderer() && !desk && !seen.screen() {
                                 return Err(("renderer_unavailable".to_owned(), NO_SCREEN));
@@ -2570,6 +2585,13 @@ async fn scoped_client_loop(
                                         "Retry; the reason is in Hide's diagnostic log",
                                     ))?;
                                     hide_core::links::session_command::run(&scope, &command, core.as_ref())?
+                                }
+                                ScopedRequest::Thread(command) => {
+                                    core.desk_thread_command(&cap.context.device_id, &cap.pane_id, command)
+                                    .map_err(|code| {
+                                        let next = crate::thread_cli::next_action(&code);
+                                        (code, next)
+                                    })?
                                 }
                                 ScopedRequest::Memory(command) => {
                                     core.prepare_memory(&cap.context.device_id, &cap.pane_id, &cap.context, command)
@@ -3020,6 +3042,9 @@ enum ClientAction {
     /// A window's call on the automations that waits for the core's answer
     /// (`automation_screen`).
     Automation(Value),
+    /// A window's call on Hide Bot's threads that waits for the core's
+    /// answer (`desk_thread_call`).
+    DeskThread(Value),
     /// Settings › Bots' call whose answer carries a made bot's code
     /// (`access_screen`), from this machine's own window only.
     Access(Value),
@@ -3118,6 +3143,7 @@ fn handle_client_text(
             return Ok(ClientAction::NodeAsk(event));
         }
         Some(crate::automation_screen::KIND) => return Ok(ClientAction::Automation(event)),
+        Some(crate::desk_thread_call::KIND) => return Ok(ClientAction::DeskThread(event)),
         // A made bot's code lets a program in, so, like a pairing link, it
         // reaches this machine's own window alone: a linked node's screen
         // is a window too, but another machine's.
@@ -3156,9 +3182,6 @@ fn handle_client_text(
         }
         Some("thread_input" | "session_thread_switch" | "session_thread_interrupt") => {
             return Ok(ClientAction::ThreadInput(event));
-        }
-        Some("desk_send") => {
-            return Ok(ClientAction::Replies(handle_desk_send(state, &event)));
         }
         Some("path_import") => {
             return Ok(ClientAction::Replies(handle_path_import(state, &event)));
@@ -3364,9 +3387,7 @@ fn handle_client_text(
             return Ok(ClientAction::Pairing(event));
         }
         Some(kind) if kind.starts_with("mobile_") => {
-            if mobile_event_reaches(kind, own_screen)? {
-                state.mobile.handle_event(connection, &event)?;
-            }
+            state.mobile.handle_event(connection, &event)?;
             return Ok(ClientAction::Replies(Vec::new()));
         }
         // A window that shows the core's session thread holds it; the
@@ -4361,6 +4382,9 @@ fn handle_thread_input(
             "text": text,
             "paths": paths,
             "bytes": bytes,
+            // `그대로 보내기`: the words the strip shows, submitted where the
+            // terminal holds them (`ThreadInputPayload::leftover`).
+            "leftover": event.pointer("/payload/leftover") == Some(&Value::Bool(true)),
     });
     if let Err(error) =
         state
@@ -4371,75 +4395,6 @@ fn handle_thread_input(
         return refuse("forward_failed");
     }
     Vec::new()
-}
-
-/// A message to Desk's agent (PRD desk-2-ui B41): the files its composer
-/// staged are committed here, where they were staged, and the core is told
-/// their names, sizes and paths with the words. hided is the only maker of
-/// `files`, so the payload is rebuilt from the fields a window may send and
-/// a window can never name a path. A refusal before the core is answered as
-/// an attachment's is, by the message's request id.
-fn handle_desk_send(state: &AppState, event: &Value) -> Vec<Message> {
-    let request_id = payload_str(event, "request_id");
-    let refuse = |reason: &str| {
-        vec![Message::Text(
-            attachment_refused(&request_id, reason).to_string().into(),
-        )]
-    };
-    let stages: Vec<String> = event
-        .pointer("/payload/stages")
-        .and_then(Value::as_array)
-        .map(|stages| {
-            stages
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let files = if stages.is_empty() {
-        Vec::new()
-    } else {
-        if !attachments::valid_request_id(&request_id) {
-            return refuse("invalid_request_id");
-        }
-        // The files Desk still has to send stay whatever its folder's cap says.
-        let in_use = match state.core.desk_files_in_use() {
-            Ok(in_use) => in_use,
-            Err(error) => {
-                log_snapshot_failure("desk_files_in_use", &error);
-                return refuse("forward_failed");
-            }
-        };
-        match state.attachments.commit_named(&stages, &in_use) {
-            Ok(files) => files,
-            Err(reason) => return refuse(reason),
-        }
-    };
-    let send = desk_send_for_core(event, &files);
-    if let Err(error) = state
-        .core
-        .dispatch(serde_json::to_vec(&send).unwrap_or_default())
-    {
-        log_snapshot_failure("desk_send", &error);
-        return refuse("forward_failed");
-    }
-    Vec::new()
-}
-
-/// The core's `desk_send` for a window's: the words, mentions and `again`
-/// it sent, and `files` from hided's own commit only, so a path a window
-/// wrote into the event never reaches Desk's agent.
-fn desk_send_for_core(event: &Value, files: &[attachments::CommittedFile]) -> Value {
-    let mut payload = json!({
-        "text": event.pointer("/payload/text").cloned().unwrap_or(Value::Null),
-        "mentions": event.pointer("/payload/mentions").cloned().unwrap_or_else(|| json!([])),
-        "files": files,
-    });
-    if let Some(again) = event.pointer("/payload/again").and_then(Value::as_u64) {
-        payload["again"] = Value::from(again);
-    }
-    json!({"schema_version": 2, "kind": "desk_send", "payload": payload})
 }
 
 /// Opens one staged upload the client will send bytes for. The caps are
@@ -5545,9 +5500,12 @@ fn apply_boundary(boundary: &Boundary, event: &mut Value) -> Option<Value> {
         "clone_repository" => clone_admit(boundary, event, &kind),
         "file_list" => explorer_listing(boundary, event, &kind),
         "file_open" | "reveal_path" => explorer_open(boundary, event, &kind),
-        // A file Desk's desk opens is checked as an open is.
+        // A file Desk's desk opens, as itself or as its page, is checked as an open is.
         "desk_view_open"
-            if event.pointer("/payload/kind").and_then(Value::as_str) == Some("file") =>
+            if matches!(
+                event.pointer("/payload/kind").and_then(Value::as_str),
+                Some("file" | "page")
+            ) =>
         {
             explorer_open(boundary, event, &kind)
         }
@@ -6720,6 +6678,25 @@ pub fn allowed_origins(port: u16, vite: Option<&str>) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_view_of_another_machine_learns_its_machines_key_and_the_contract_names_the_frame() {
+        use serde_json::{Value, json};
+        let key = "ab".repeat(32);
+        let frame = super::viewer_frame(Some(key.clone())).unwrap();
+        assert_eq!(frame, json!({"type": "viewer", "payload": {"key": key}}));
+        // This machine's own windows are no machine's view.
+        assert_eq!(super::viewer_frame(None), None);
+        let schema: Value =
+            serde_json::from_str(include_str!("../../contracts/hided-ws.schema.json")).unwrap();
+        let frames = &schema["$defs"]["serverFrame"]["properties"]["type"]["enum"];
+        assert!(frames.as_array().unwrap().contains(&json!("viewer")));
+        let payload = &schema["$defs"]["viewerFrame"];
+        assert_eq!(payload["required"], json!(["key"]));
+        let keys: Vec<&String> = payload["properties"].as_object().unwrap().keys().collect();
+        let sent: Vec<&String> = frame["payload"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, sent);
+    }
+
     /// A pane's query result with one page loaded and one pending.
     fn page_query() -> hide_core::workspace_control::QueryResult {
         use hide_core::workspace_control::{BrowserPage, Context, QueryResult, View};
@@ -6801,8 +6778,10 @@ mod tests {
 
     /// Desk is judged at the command boundary as a bot of the whole Hide is:
     /// it reads, and what is the operator's alone or means an agent in a pane
-    /// is refused with the table's codes. A capability that is no bot's or
-    /// Desk's has no mode and is judged by the core.
+    /// is refused with the table's codes. A spawn under a parent passes, since
+    /// a seat's thread is the parent of the sessions it starts (Hide Bot 2
+    /// D-33), where a bot of the whole Hide is refused it. A capability that
+    /// is no bot's or Desk's has no mode and is judged by the core.
     #[test]
     fn desk_is_judged_at_the_command_boundary_as_a_bot_of_the_whole_hide() {
         use super::{ScopedRequest, admit_command};
@@ -6811,6 +6790,7 @@ mod tests {
             crate::pane_auth::Registry::new(directory.path(), Default::default()).unwrap();
         let path = registry
             .issue_desk(
+                1,
                 "0123456789abcdef0123456789abcdef",
                 1,
                 hide_core::desk::desk_context("local"),
@@ -6852,6 +6832,36 @@ mod tests {
         assert_eq!(
             admit_command(&desk, &memory).unwrap_err().0,
             "access_needs_agent"
+        );
+        let under = ScopedRequest::Delivery(
+            Box::new(hide_core::delivery::Command::Agents {
+                command: hide_core::coordination::Command::Spawn {
+                    mission: None,
+                    plan_node: None,
+                    plan: None,
+                    pick: None,
+                    brief: None,
+                    parent: Some(hide_core::coordination::HERE.into()),
+                    machine: None,
+                    name: "fix".into(),
+                    intent: "fix".into(),
+                    kind: "claude".into(),
+                    repo: Some("/srv/repo".into()),
+                    branch: Some("topic".into()),
+                    path: None,
+                    args: Vec::new(),
+                    launch: Default::default(),
+                    task: None,
+                    beside: false,
+                    profile: None,
+                },
+            }),
+            None,
+        );
+        assert_eq!(admit_command(&desk, &under), Ok(()));
+        assert_eq!(
+            hide_core::access::admit(hide_core::access::Mode::All, under.access_need()),
+            Err(hide_core::access::SPAWN_PARENT)
         );
     }
 
@@ -7054,33 +7064,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// A Desk message's files reach the core only from hided's own commit:
-    /// a path a window wrote into `files` is dropped, and the words,
-    /// mentions and `다시 시도`'s message go on as sent (PRD desk-2-ui B41).
-    #[test]
-    fn a_desk_send_carries_only_the_files_hided_committed() {
-        let event = json!({"kind": "desk_send", "payload": {
-            "text": "look", "mentions": [{"kind": "session", "id": "p1", "name": "a"}],
-            "files": [{"name": "passwd", "bytes": 1, "path": "/etc/passwd"}], "again": 4,
-        }});
-        assert_eq!(
-            desk_send_for_core(&event, &[]),
-            json!({"schema_version": 2, "kind": "desk_send", "payload": {
-                "text": "look", "mentions": [{"kind": "session", "id": "p1", "name": "a"}],
-                "files": [], "again": 4,
-            }})
-        );
-        let staged = attachments::CommittedFile {
-            name: "shot.png".to_owned(),
-            bytes: 3,
-            path: "/state/attachments/r-0-shot.png".to_owned(),
-        };
-        assert_eq!(
-            desk_send_for_core(&event, &[staged])["payload"]["files"],
-            json!([{"name": "shot.png", "bytes": 3, "path": "/state/attachments/r-0-shot.png"}])
-        );
-    }
 
     /// A window's close of a guest's pane is answered in the shape it was
     /// asked in: the call a page makes now hears its result frame, and a
@@ -7424,6 +7407,21 @@ mod tests {
         assert_eq!(
             delivery_next_action("caller_identity_conflict"),
             "Check the current agent pane and retry the same intent"
+        );
+    }
+
+    /// with-hide/hide#3394: an agent whose hook never reported its session
+    /// fails every command the same way, so its refusal says to start the
+    /// agent again, never to retry, and a mission command says the same.
+    #[test]
+    fn an_agent_with_no_session_is_told_to_start_again_not_to_retry() {
+        let next = delivery_next_action("native_identity_required");
+        assert!(next.contains("start it again in its pane"), "{next}");
+        assert!(next.contains("Settings > Agents"), "{next}");
+        assert_ne!(next, delivery_next_action("caller_identity_conflict"));
+        assert_eq!(
+            hide_core::missions::next_action("native_identity_required"),
+            next
         );
     }
 
@@ -7818,6 +7816,41 @@ mod tests {
     }
 
     #[test]
+    fn a_page_desk_opens_reaches_the_core_only_for_a_file_under_its_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let checkout = home.path().join("check out");
+        std::fs::create_dir(&checkout).unwrap();
+        std::fs::write(checkout.join("목업.html"), "<title>ok</title>").unwrap();
+        std::fs::write(home.path().join("secret.html"), "no").unwrap();
+        let boundary = Boundary::new(home.path()).unwrap();
+        boundary.set_roots(vec![crate::boundary::Root {
+            workspace_id: "w1".to_owned(),
+            checkout_id: "c1".to_owned(),
+            path: checkout.clone(),
+        }]);
+        let page = |path: &std::path::Path| {
+            json!({"schema_version": 2, "kind": "desk_view_open", "payload": {
+                "kind": "page", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
+            }})
+        };
+        let mut inside = page(&checkout.join("목업.html"));
+        assert_eq!(apply_boundary(&boundary, &mut inside), None);
+        // It reaches the core as the checkout spells the path.
+        assert_eq!(
+            inside["payload"]["path"],
+            checkout.join("목업.html").display().to_string()
+        );
+        let mut outside = page(&home.path().join("secret.html"));
+        let answer = apply_boundary(&boundary, &mut outside).expect("refused");
+        assert_eq!(answer["type"], "path_refused", "{answer}");
+        assert_eq!(
+            answer["payload"]["reason"],
+            Refusal::OutsideCheckout.code(),
+            "{answer}"
+        );
+    }
+
+    #[test]
     fn only_this_nodes_id_or_none_reads_through_this_machines_boundary() {
         let home = tempfile::tempdir().unwrap();
         let boundary = Boundary::new(home.path()).unwrap();
@@ -7864,7 +7897,7 @@ mod tests {
                 path: checkout.clone(),
             },
         ]);
-        let native = checkout.join("manual.html").canonicalize().unwrap();
+        let native = hide_platform::fs::identity::canonical(checkout.join("manual.html")).unwrap();
         let native_url = hide_platform::path::to_file_url(&native.display().to_string(), "#loaded");
         let checked_url = hide_platform::path::to_file_url(
             &checkout.join("manual.html").display().to_string(),
@@ -7930,7 +7963,7 @@ mod tests {
         let projects = home.path().join("projects");
         std::fs::create_dir_all(projects.join("taken")).unwrap();
         let boundary = Boundary::new(home.path()).unwrap();
-        let real = projects.canonicalize().unwrap();
+        let real = hide_platform::fs::identity::canonical(&projects).unwrap();
 
         let mut event = json!({"schema_version": 2, "kind": "clone_repository", "payload": {
             "url": "https://example.com/org/fresh.git", "parent": "~/projects/", "name": "fresh"
@@ -8115,10 +8148,7 @@ mod tests {
         assert_eq!(apply_boundary(&boundary, &mut event), None);
         assert_eq!(
             event["payload"]["path"],
-            outside
-                .path()
-                .join("app")
-                .canonicalize()
+            hide_platform::fs::identity::canonical(outside.path().join("app"))
                 .unwrap()
                 .display()
                 .to_string()
@@ -8146,45 +8176,6 @@ mod tests {
                 &hide_platform::fs::identity::canonical(&app).unwrap()
             )
         );
-    }
-
-    /// A screen another machine shows of this one lists the phones and can
-    /// remove one, and never receives a live pairing code (PRD
-    /// device-connect-iroh D-53, D-70).
-    #[test]
-    fn a_screen_of_another_machine_gets_no_pairing_code() {
-        let payload = json!({"qr": "https://app.withhide.dev/#pair=x", "code_expires_at_ms": 9, "phones": [{"id": "a"}]});
-        let own = mobile_frame(&payload, true);
-        assert_eq!(own["payload"], payload);
-        let other = mobile_frame(&payload, false);
-        assert_eq!(other["payload"]["qr"], Value::Null);
-        assert_eq!(other["payload"]["code_expires_at_ms"], Value::Null);
-        assert_eq!(other["payload"]["phones"], payload["phones"]);
-    }
-
-    /// The same screen cannot make or end a code by asking, nor by turning
-    /// Mobile off or changing its method, which end it too: the connection
-    /// refuses them, removing a phone still goes through, and its watching of
-    /// Settings › Devices never ends the code a person at this machine shows
-    /// (PRD device-connect-iroh D-53, D-70).
-    #[test]
-    fn a_screen_of_another_machine_cannot_make_or_end_a_pairing_code() {
-        for kind in [
-            "mobile_show_code",
-            "mobile_hide_code",
-            "mobile_enable",
-            "mobile_method",
-            "mobile_rename",
-            "mobile_unknown",
-        ] {
-            assert!(mobile_event_reaches(kind, false).is_err(), "{kind}");
-            assert_eq!(mobile_event_reaches(kind, true), Ok(true), "{kind}");
-        }
-        assert_eq!(mobile_event_reaches("mobile_observe", false), Ok(false));
-        assert_eq!(mobile_event_reaches("mobile_observe", true), Ok(true));
-        for kind in ["mobile_revoke", "mobile_retry", "mobile_push_mode"] {
-            assert_eq!(mobile_event_reaches(kind, false), Ok(true), "{kind}");
-        }
     }
 
     /// Add a project's folder list words a node's refusal by the code the

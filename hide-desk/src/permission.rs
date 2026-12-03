@@ -398,7 +398,8 @@ fn tool_action(call: &Value, announced: Option<&Value>) -> Option<Action> {
 /// What one of Desk's tool calls did, as its turn's folded line counts it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Step {
-    /// A `hide` command that reads what runs: sessions, letters, plans.
+    /// A `hide` command that reads what runs: sessions, letters, plans,
+    /// Hide Bot's threads.
     Sessions,
     /// A file read or search.
     Files,
@@ -442,7 +443,8 @@ fn hide_step(line: &str) -> Step {
             | ["watch", "list", ..]
             | ["task", "show", ..]
             | ["mission", "show" | "list", ..]
-            | ["view", "list" | "show", ..] => Step::Sessions,
+            | ["view", "list" | "show", ..]
+            | ["thread", "list" | "read", ..] => Step::Sessions,
             _ => Step::Other,
         };
         // A line of several commands counts as its most telling one.

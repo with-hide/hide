@@ -119,7 +119,7 @@ export function IssuePicker({ number, project, open, onOpenChange, children }: {
       </Hint>
       <PopoverContent
         align="end"
-        className="w-(--size-pr-popover) p-none"
+        className="flex flex-col p-none"
         data-pr-link-picker={number}
         onOpenAutoFocus={() => {
           chosen.current = false;

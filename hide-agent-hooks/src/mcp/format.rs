@@ -23,19 +23,12 @@ pub(super) struct Shape {
     /// where Hide writes its own.
     pub(super) container: &'static [&'static str],
     /// Other tables of servers the agent reads too, whose entries count for
-    /// a name being taken and for taking a server in (OpenCode 2's
-    /// `mcp.servers`); Hide writes none there.
+    /// a name being taken and for taking a server in; Hide writes none there.
     pub(super) also: &'static [&'static [&'static str]],
-    /// Names a server in `container` cannot have, because the agent reads a
-    /// table of that name as one of `also`.
-    pub(super) reserved: &'static [&'static str],
     pub(super) transports: &'static [Transport],
     /// The key naming a server's transport and its value for each, when the
     /// shape names it.
     kind: Option<Kinds>,
-    /// A local server's command and arguments as one list under `command`
-    /// (OpenCode's), rather than `command` and `args`.
-    command_list: bool,
     env: &'static str,
     url: &'static str,
     headers: &'static str,
@@ -63,7 +56,6 @@ pub(super) fn shape(format: McpFormat) -> &'static Shape {
             syntax: Syntax::Json,
             container: &["mcpServers"],
             also: &[],
-            reserved: &[],
             transports: ALL,
             kind: Some(Kinds {
                 key: "type",
@@ -71,7 +63,6 @@ pub(super) fn shape(format: McpFormat) -> &'static Shape {
                 http: Some("http"),
                 sse: "sse",
             }),
-            command_list: false,
             env: "env",
             url: "url",
             headers: "headers",
@@ -82,10 +73,8 @@ pub(super) fn shape(format: McpFormat) -> &'static Shape {
             syntax: Syntax::Toml,
             container: &["mcp_servers"],
             also: &[],
-            reserved: &[],
             transports: STDIO_HTTP,
             kind: None,
-            command_list: false,
             env: "env",
             url: "url",
             headers: "http_headers",
@@ -96,7 +85,6 @@ pub(super) fn shape(format: McpFormat) -> &'static Shape {
             syntax: Syntax::Toml,
             container: &["mcp_servers"],
             also: &[],
-            reserved: &[],
             transports: ALL,
             kind: Some(Kinds {
                 key: "type",
@@ -104,28 +92,7 @@ pub(super) fn shape(format: McpFormat) -> &'static Shape {
                 http: None,
                 sse: "sse",
             }),
-            command_list: false,
             env: "env",
-            url: "url",
-            headers: "headers",
-        },
-        // OpenCode's first shape, `mcp.<name>`, which every version from
-        // 1.0 reads, OpenCode 2 beside its own `mcp.servers.<name>`; neither
-        // takes SSE (OpenCode 2 has no SSE client).
-        McpFormat::Opencode => &Shape {
-            syntax: Syntax::Json,
-            container: &["mcp"],
-            also: &[&["mcp", "servers"]],
-            reserved: &["servers"],
-            transports: STDIO_HTTP,
-            kind: Some(Kinds {
-                key: "type",
-                local: Some("local"),
-                http: Some("remote"),
-                sse: "remote",
-            }),
-            command_list: true,
-            env: "environment",
             url: "url",
             headers: "headers",
         },
@@ -135,10 +102,8 @@ pub(super) fn shape(format: McpFormat) -> &'static Shape {
             syntax: Syntax::Json,
             container: &["mcpServers"],
             also: &[],
-            reserved: &[],
             transports: STDIO_HTTP,
             kind: None,
-            command_list: false,
             env: "env",
             url: "url",
             headers: "headers",
@@ -148,10 +113,8 @@ pub(super) fn shape(format: McpFormat) -> &'static Shape {
             syntax: Syntax::Json,
             container: &["mcpServers"],
             also: &[],
-            reserved: &[],
             transports: STDIO_HTTP,
             kind: None,
-            command_list: false,
             env: "env",
             url: "serverUrl",
             headers: "headers",
@@ -201,15 +164,9 @@ fn fields(
     match &server.reach {
         Reach::Local { command, args, env } => {
             fields.extend(kind(|kinds| kinds.local));
-            if shape.command_list {
-                let mut words = vec![command.clone()];
-                words.extend(args.iter().cloned());
-                fields.push(("command", Field::List(words)));
-            } else {
-                fields.push(("command", Field::Text(command.clone())));
-                if !args.is_empty() {
-                    fields.push(("args", Field::List(args.clone())));
-                }
+            fields.push(("command", Field::Text(command.clone())));
+            if !args.is_empty() {
+                fields.push(("args", Field::List(args.clone())));
             }
             if !env.is_empty() {
                 fields.push((shape.env, Field::Map(values(env)?)));
@@ -310,22 +267,12 @@ fn server_of(
             headers: names(map(shape.headers)?),
         }
     } else {
-        let (command, args) = if shape.command_list {
-            match get("command")? {
-                Field::List(mut words) if !words.is_empty() => {
-                    let command = words.remove(0);
-                    (command, words)
-                }
-                _ => return None,
-            }
-        } else {
-            let args = match get("args") {
-                None => Vec::new(),
-                Some(Field::List(args)) => args,
-                Some(_) => return None,
-            };
-            (text("command")?, args)
+        let args = match get("args") {
+            None => Vec::new(),
+            Some(Field::List(args)) => args,
+            Some(_) => return None,
         };
+        let command = text("command")?;
         Reach::Local {
             command,
             args,
@@ -345,7 +292,7 @@ fn server_of(
 fn reads(shape: &Shape, key: &str) -> bool {
     shape.kind.as_ref().is_some_and(|kinds| kinds.key == key)
         || key == "command"
-        || (!shape.command_list && key == "args")
+        || key == "args"
         || [shape.env, shape.url, shape.headers].contains(&key)
 }
 

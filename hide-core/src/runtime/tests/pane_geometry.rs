@@ -875,6 +875,48 @@ fn split_confirmed_by_the_first_publish(ratio: f32) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// One keyboard owner: a split gives its new pane the keyboard at the split's
+/// answer, as the engine focuses it, so the keyboard is there whether the
+/// engine's layout naming it arrives after the answer or a frame from before
+/// the split arrives first.
+#[test]
+fn a_split_gives_its_new_pane_the_keyboard_at_its_answer() {
+    let fake = fake_engine();
+    let (mut runtime, _) = runtime_on(&fake, session(None, false));
+    measured(&mut runtime, LEFT, 1280.0);
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some(LEFT));
+    dispatch(
+        &mut runtime,
+        "create_pane",
+        serde_json::json!({"tab_id": TAB, "cwd": CHECKOUT, "command": null, "direction": "right"}),
+    );
+    answer(
+        &mut runtime,
+        PaneControlAction::Split {
+            pane_id: LEFT.to_owned(),
+            direction: PaneSplitDirection::Right,
+            cwd: Some(CHECKOUT.to_owned()),
+        },
+        Ok(PaneControlOutcome::Acknowledged {
+            created_pane_id: Some(CREATED.to_owned()),
+        }),
+    );
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some(CREATED));
+
+    runtime.ingest_session(Ok(session(None, false)));
+    assert_eq!(
+        runtime.snapshot().focused.pane_id.as_deref(),
+        Some(CREATED),
+        "a frame from before the split takes nothing back"
+    );
+    runtime.ingest_session(Ok(split_by_engine(0.5)));
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some(CREATED));
+    assert_eq!(
+        runtime.snapshot().terminal.pane_id.as_deref(),
+        Some(CREATED)
+    );
+}
+
 /// hide-private#484: an engine whose layout already holds the split when the
 /// publish after its answer reads it confirms what the prediction draws, so
 /// nothing is reported, where the comparison with the screen from before the

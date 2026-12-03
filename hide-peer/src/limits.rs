@@ -100,6 +100,8 @@ pub const fn max_streams_of(kind: StreamKind) -> usize {
         // Behind it, its page and asset requests (six at once) and its file
         // bytes' socket, the second view's beside it.
         StreamKind::ScreenBulk => 8,
+        // A store a machine asked for, one at a time.
+        StreamKind::Store => 1,
     }
 }
 

@@ -175,6 +175,16 @@ enum Command {
         call: hide_core::access::Call,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    DeskThreadCall {
+        call: hide_core::DeskThreadCall,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
+    DeskThread {
+        device: String,
+        caller: String,
+        command: hide_core::DeskThreadCommand,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -251,6 +261,10 @@ enum Command {
     DeskFilesInUse {
         reply: Sender<Vec<String>>,
     },
+    DeskHoldFiles {
+        files: Vec<hide_core::DeskAttachment>,
+        reply: Sender<()>,
+    },
     InputFilesInUse {
         reply: Sender<Vec<String>>,
     },
@@ -261,6 +275,14 @@ enum Command {
     InputQueue {
         pane_id: String,
         reply: Sender<Option<serde_json::Value>>,
+    },
+    Leftover {
+        pane_id: String,
+        reply: Sender<Option<serde_json::Value>>,
+    },
+    ComposerKind {
+        pane_id: String,
+        reply: Sender<String>,
     },
     QueueInput {
         pane_id: String,
@@ -291,7 +313,7 @@ enum Command {
     /// The Views a pane's agent has open, for a phone's 볼 것 tab.
     AgentLooks {
         pane_id: String,
-        reply: Sender<hide_core::LookViews>,
+        reply: Sender<Result<Option<hide_core::LookViews>, String>>,
     },
     /// The account a pane's agent runs in, for a phone's conversation.
     PaneAccount {
@@ -355,6 +377,11 @@ enum Command {
     LinksScope {
         context: Context,
         reply: Sender<Option<hide_core::links::query::Scope>>,
+    },
+    DeskGrantLive {
+        device_id: String,
+        grant: u64,
+        reply: Sender<bool>,
     },
     /// `hide session`: the runtime's part, each asked once under its lock.
     Session(SessionAsk),
@@ -569,6 +596,22 @@ impl CoreHandle {
     ) -> Result<hide_core::core_calls::Call, String> {
         let key = key.to_owned();
         self.on_owner(move |core| core.prepare_core_call(&key, &from, asked))?
+    }
+
+    /// This machine's settings for machine `key` to copy
+    /// (`Core::core_settings`).
+    pub fn core_settings(&self, key: &str) -> Result<serde_json::Value, String> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_settings(&key))?
+    }
+
+    /// This machine's store for machine `key` to take in, as the JSON that
+    /// crosses (`Core::core_store`): asked on the core's thread, waited for
+    /// at most `within` on the caller's.
+    pub fn core_store(&self, key: &str, within: std::time::Duration) -> Result<Vec<u8>, String> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_store(&key))??
+            .run(within)
     }
 
     /// A letter a guest's node kept while this core was away, as the
@@ -1005,6 +1048,42 @@ impl CoreHandle {
     /// The automation screen's call, sent from `screen`: a focus it moves,
     /// such as giving the run's pane back, is chosen there, so one made in
     /// another machine's view counts only while that view shows.
+    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`).
+    pub fn desk_thread_call(
+        &self,
+        call: hide_core::DeskThreadCall,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskThreadCall { call, reply })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
+    /// `hide thread list|read|ask`, answered on the core's owner thread; an
+    /// ask is judged by the caller that runs it.
+    pub fn desk_thread_command(
+        &self,
+        device: &str,
+        caller: &str,
+        command: hide_core::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskThread {
+                device: device.to_owned(),
+                caller: caller.to_owned(),
+                command,
+                reply,
+            })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
     pub fn automation_from(
         &self,
         call: hide_core::automations::Call,
@@ -1363,6 +1442,18 @@ impl CoreHandle {
             .map_err(|_| "core owner thread dropped desk-files reply".to_owned())
     }
 
+    /// Holds the files of a send the core refused after they were
+    /// committed; see `Core::desk_hold_files`. Answered once held, so the
+    /// window's next call finds them.
+    pub fn desk_hold_files(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::DeskHoldFiles { files, reply })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped desk-hold reply".to_owned())
+    }
+
     /// The files the operator's waiting words name; see
     /// `Core::input_files_in_use`.
     pub fn input_files_in_use(&self) -> Result<Vec<String>, String> {
@@ -1398,6 +1489,33 @@ impl CoreHandle {
             .map_err(|_| "core owner thread is gone".to_owned())?;
         rx.recv()
             .map_err(|_| "core owner thread dropped input-queue reply".to_owned())
+    }
+
+    /// The words `pane_id`'s terminal input holds; see `Core::leftover`.
+    pub fn leftover(&self, pane_id: &str) -> Result<Option<serde_json::Value>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::Leftover {
+                pane_id: pane_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped leftover reply".to_owned())
+    }
+
+    /// The agent kind whose terminal input a write to `pane_id` reads
+    /// first; see `Core::composer_kind`.
+    pub fn composer_kind(&self, pane_id: &str) -> Result<String, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::ComposerKind {
+                pane_id: pane_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped composer-kind reply".to_owned())
     }
 
     /// Holds words in `pane_id`'s line; see `Core::queue_input`.
@@ -1462,7 +1580,7 @@ impl CoreHandle {
     }
 
     /// The Views the agent in `pane_id` has open; see `Core::agent_looks`.
-    pub fn agent_looks(&self, pane_id: &str) -> Result<hide_core::LookViews, String> {
+    pub fn agent_looks(&self, pane_id: &str) -> Result<Option<hide_core::LookViews>, String> {
         let (reply, rx) = mpsc::channel();
         self.commands
             .send(Command::AgentLooks {
@@ -1471,7 +1589,7 @@ impl CoreHandle {
             })
             .map_err(|_| "core owner thread is gone".to_owned())?;
         rx.recv()
-            .map_err(|_| "core owner thread dropped the looks reply".to_owned())
+            .map_err(|_| "core owner thread dropped the looks reply".to_owned())?
     }
 
     /// The account the agent in this machine's pane `pane_id` runs in;
@@ -1771,6 +1889,24 @@ impl CoreHandle {
             })
             .ok()?;
         rx.recv().ok().flatten()
+    }
+
+    /// Whether a Desk seat's process on `device_id` still holds `grant`;
+    /// false when the core is gone.
+    pub fn desk_grant_live(&self, device_id: &str, grant: u64) -> bool {
+        let (reply, rx) = mpsc::channel();
+        if self
+            .commands
+            .send(Command::DeskGrantLive {
+                device_id: device_id.to_owned(),
+                grant,
+                reply,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        rx.recv().unwrap_or(false)
     }
 
     pub fn workspace_query(
@@ -2075,9 +2211,6 @@ fn owner_loop(
         ));
         return;
     };
-    // After the core opened its Logs file: the SSH transport's records land
-    // there too.
-    hide_node::diagnostics::install(hide_core::diagnostics::emit);
     core.on_change(move || {
         let _ = notify.send(());
     });
@@ -2215,6 +2348,22 @@ fn owner_loop(
             Command::Access { call, reply } => {
                 let _ = reply.send(core.access(call));
             }
+            Command::DeskThreadCall { call, reply } => {
+                let _ = reply.send(core.desk_thread_call(call));
+            }
+            Command::DeskThread {
+                device,
+                caller,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(match command {
+                    hide_core::DeskThreadCommand::Ask { .. } => {
+                        core.desk_thread_ask(&device, &caller, &command)
+                    }
+                    _ => core.desk_thread_command(&command),
+                });
+            }
             Command::Automation {
                 call,
                 screen,
@@ -2344,6 +2493,10 @@ fn owner_loop(
             Command::DeskFilesInUse { reply } => {
                 let _ = reply.send(core.desk_files_in_use());
             }
+            Command::DeskHoldFiles { files, reply } => {
+                core.desk_hold_files(files);
+                let _ = reply.send(());
+            }
             Command::InputFilesInUse { reply } => {
                 let _ = reply.send(core.input_files_in_use());
             }
@@ -2352,6 +2505,12 @@ fn owner_loop(
             }
             Command::InputQueue { pane_id, reply } => {
                 let _ = reply.send(core.input_queue(&pane_id));
+            }
+            Command::Leftover { pane_id, reply } => {
+                let _ = reply.send(core.leftover(&pane_id));
+            }
+            Command::ComposerKind { pane_id, reply } => {
+                let _ = reply.send(core.composer_kind(&pane_id));
             }
             Command::QueueInput {
                 pane_id,
@@ -2455,6 +2614,13 @@ fn owner_loop(
             Command::LinksScope { context, reply } => {
                 let _ = reply.send(core.links_scope(&context));
             }
+            Command::DeskGrantLive {
+                device_id,
+                grant,
+                reply,
+            } => {
+                let _ = reply.send(core.desk_grant_live(&device_id, grant));
+            }
             Command::Session(ask) => match ask {
                 SessionAsk::Scope { context, reply } => {
                     let _ = reply.send(core.session_scope(&context));
@@ -2467,6 +2633,14 @@ fn owner_loop(
                 }
                 SessionAsk::Pulls { record, reply } => {
                     let _ = reply.send(Box::new(core.session_record_pulls(*record)));
+                }
+                SessionAsk::Rename {
+                    session,
+                    name,
+                    stored_manual,
+                    reply,
+                } => {
+                    let _ = reply.send(core.rename_session(&session, &name, stored_manual));
                 }
             },
             Command::MemoryScope {
@@ -2582,6 +2756,12 @@ pub enum SessionAsk {
         record: Box<hide_core::links::ledger::SessionRecord>,
         reply: Sender<Box<hide_core::links::ledger::SessionRecord>>,
     },
+    Rename {
+        session: hide_core::links::ledger::SessionIdentity,
+        name: String,
+        stored_manual: Option<String>,
+        reply: Sender<Result<Option<hide_core::session_names::HideName>, &'static str>>,
+    },
 }
 
 /// A `hide session` command's runtime part, asked of the core's owner
@@ -2621,6 +2801,24 @@ impl hide_core::links::session_command::SessionHost for CoreHandle {
             }))
             .ok()?;
         rx.recv().ok().map(|record| *record)
+    }
+
+    fn rename(
+        &self,
+        session: hide_core::links::ledger::SessionIdentity,
+        name: String,
+        stored_manual: Option<String>,
+    ) -> Result<Option<hide_core::session_names::HideName>, &'static str> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::Session(SessionAsk::Rename {
+                session,
+                name,
+                stored_manual,
+                reply,
+            }))
+            .map_err(|_| "core_unavailable")?;
+        rx.recv().map_err(|_| "core_unavailable")?
     }
 }
 

@@ -7,10 +7,11 @@ import type { RemoteStatus } from "./snapshot";
 /**
  * The words written in each pane's input, the one written in last at the end, with the device the pane is on
  * (null for this machine's), so a pane is let go only when its own machine says it is gone, and the words of a send
- * the pane has not answered yet (`sending`), kept here rather than in the panel so they outlive it.
+ * the pane has not answered yet (`sending`) and the ids of the tray files that send carried (`useComposerTray`, taken
+ * with the words), kept here rather than in the panel so they outlive it.
  */
 export type SessionDrafts = readonly SessionDraft[];
-export type SessionDraft = { pane: string; device: string | null; text: string; sending?: { request: string; words: string }; uncertain?: true };
+export type SessionDraft = { pane: string; device: string | null; text: string; sending?: { request: string; words: string; files: readonly string[] }; uncertain?: true };
 
 /** At most this many panes keep their words; a new one past it lets the one written in longest ago go. */
 export const SESSION_DRAFTS_KEPT = 32;
@@ -48,9 +49,9 @@ export function keepSessionDraft(drafts: SessionDrafts, pane: string, device: st
   return put(drafts, { ...drafts.find((draft) => draft.pane === pane), pane, device, text });
 }
 
-/** `pane`'s input sent `words` as `request`: the box empties, and the words wait here for the pane's answer. */
-export function sendSessionDraft(drafts: SessionDrafts, pane: string, device: string | null, request: string, words: string, preserveDraft = false): SessionDrafts {
-  return put(drafts, { pane, device, text: preserveDraft ? sessionDraft(drafts, pane) : "", sending: { request, words } });
+/** `pane`'s input sent `words` and the tray files `files` as `request`: the box empties, and the words wait here for the pane's answer. */
+export function sendSessionDraft(drafts: SessionDrafts, pane: string, device: string | null, request: string, words: string, preserveDraft = false, files: readonly string[] = []): SessionDrafts {
+  return put(drafts, { pane, device, text: preserveDraft ? sessionDraft(drafts, pane) : "", sending: { request, words, files } });
 }
 
 /**
@@ -93,11 +94,14 @@ function put(drafts: SessionDrafts, draft: SessionDraft): SessionDrafts {
  * its panes' words, since it cannot say whether the pane is gone.
  */
 export function sessionDraftsLeft(drafts: SessionDrafts, local: readonly { pane_id: string }[], remote: readonly RemoteStatus[] | undefined): SessionDrafts {
-  const kept = drafts.filter((draft) => {
-    if (draft.device === null) return local.some((row) => row.pane_id === draft.pane);
-    const status = remote?.find((one) => one.target_id === draft.device);
-    if (status?.state !== "connected" || !status.session) return true;
-    return status.session.agents.some((row) => row.pane_id === draft.pane);
-  });
+  const kept = drafts.filter((draft) => !sessionPaneLeft(draft, local, remote));
   return kept.length === drafts.length ? drafts : kept;
+}
+
+/** Whether `owner`'s pane is gone by the rule above; the files a pane's box holds go by the same rule as its words. */
+export function sessionPaneLeft(owner: { pane: string; device: string | null }, local: readonly { pane_id: string }[], remote: readonly RemoteStatus[] | undefined): boolean {
+  if (owner.device === null) return !local.some((row) => row.pane_id === owner.pane);
+  const status = remote?.find((one) => one.target_id === owner.device);
+  if (status?.state !== "connected" || !status.session) return false;
+  return !status.session.agents.some((row) => row.pane_id === owner.pane);
 }

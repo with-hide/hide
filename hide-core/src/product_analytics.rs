@@ -65,6 +65,13 @@ pub enum Event {
         way: BotWay,
         mode: crate::access::Mode,
     },
+    /// Another machine's settings were copied onto this one (mission-121):
+    /// how many chosen items were copied and how many failed, and nothing
+    /// of what they were.
+    SettingsCopied {
+        copied: u8,
+        failed: u8,
+    },
 }
 
 /// How a bot came in: made in Settings › Bots and joined with its code, or
@@ -453,6 +460,7 @@ impl Event {
             Self::AutomationRunEnded { .. } => "hide_automation_run_ended",
             Self::FeatureUsed { .. } => "hide_feature_used",
             Self::BotConnected { .. } => "hide_bot_connected",
+            Self::SettingsCopied { .. } => "hide_settings_copied",
         }
     }
 
@@ -624,8 +632,19 @@ impl Event {
                     },
                 ),
             ],
+            Self::SettingsCopied { copied, failed } => {
+                vec![("copied", count(copied)), ("failed", count(failed))]
+            }
         }
     }
+}
+
+/// A count of a copy's items, at most `settings_copy::Item::ALL`'s nine.
+fn count(n: u8) -> &'static str {
+    ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        .get(usize::from(n))
+        .copied()
+        .unwrap_or("9+")
 }
 
 fn device_failure_name(failure: DeviceFailure) -> &'static str {
@@ -701,7 +720,6 @@ fn agent_name(agent: hide_session::Agent) -> &'static str {
         hide_session::Agent::Pi => "pi",
         hide_session::Agent::Omp => "omp",
         hide_session::Agent::Cursor => "cursor",
-        hide_session::Agent::OpenCode => "opencode",
         hide_session::Agent::Antigravity => "antigravity",
     }
 }

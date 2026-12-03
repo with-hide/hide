@@ -14,8 +14,8 @@ The answer names only the agents installed on this Mac, which the step offered a
 It is sent once this Mac's pass of the run has listed its agents, so a device that reports first, before that pass, waits for it rather than reading every agent as one this Mac lacks.
 The same step reopened from Help > Set up Hide, once the question is answered, sends only the agents whose switch it changed, as Settings > Agents does, so it never rewrites an agent the operator left alone.
 
-Claude Code and Codex are the agents the kit has always had a hook for; OpenCode has Hide's plugin, Pi and omp Hide's extension, and agy (the Antigravity CLI) Hide's block in its `hooks.json`.
-Hide supports seven agents: Claude Code, Codex, Grok, OpenCode, Pi, omp and Antigravity, in that order.
+Claude Code and Codex are the agents the kit has always had a hook for; Pi and omp have Hide's extension, and agy (the Antigravity CLI) Hide's block in its `hooks.json`.
+Hide supports six agents: Claude Code, Codex, Grok, Pi, omp and Antigravity, in that order.
 Every agent is one row of `hide-agent-adapter/src/declarations.rs` (`ADAPTERS`), and one switch per agent per machine turns its pieces on and off, in Settings, Agents and in each device's row.
 `hide-kit/src/agents.rs` projects those declarations into installation pieces; it does not maintain a second support table.
 A row carries the agent's program names (`executables`), the folder it reads skills from, whether Hide writes a hook for it, the kind name Herdr's integration gave it, and the official page the row's answers come from (`doc_url`).
@@ -26,7 +26,7 @@ A test fails a row with no `https` `doc_url`, and a row with no program, so a cl
 The support list began as the agents Herdr shipped an integration for (`herdr integration install <target>`), and a Herdr integration alone never granted Hide support (Gemini CLI left for that reason and is retired below).
 Lineage, the mailbox identity, labels and sleep all read the session id the agent's own Hide piece reports ([Which session is the pane's](hook-report.md#which-session-is-the-panes)), and an agent without one could only have its state judged from its screen, a second kind of row that behaves unlike every other; so every supported agent reports one.
 `AgentAdapter::herdr` is required, not optional: its `name` is the kind the product knows the agent by, and its `target` the `herdr integration install` name an earlier build used.
-Among the supported agents, one gets the multi-agent collaboration tier (letters, the opener guard, Memory and the subagent count) when its official documentation or SDK types give a hook or plugin that can both put text into the prompt and refuse a tool call; today that is Claude Code and Codex, through their native hooks, OpenCode, through Hide's plugin, Pi and omp, through Hide's extension (Pi without a subagent count, since Pi runs none), and Antigravity, through Hide's `hide` block ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)), with no bell yet.
+Among the supported agents, one gets the multi-agent collaboration tier (letters, the opener guard, Memory and the subagent count) when its official documentation or SDK types give a hook or plugin that can both put text into the prompt and refuse a tool call; today that is Claude Code and Codex, through their native hooks, Pi and omp, through Hide's extension (Pi without a subagent count, since Pi runs none), and Antigravity, through Hide's `hide` block ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)), with no bell yet.
 Grok keeps the Basic tier: its hook carries the opener guard and subagent count, takes letters through its tool and turn-end events and is a bell target at rest.
 It carries no new operator prompt's letters or Memory.
 A new agent follows [Adding an agent](#adding-an-agent), which starts from these facts; the web shell reads the generated `contracts/agent-adapters.json` rather than maintaining its own order, names or links.
@@ -46,7 +46,6 @@ As measured on 2026-10-30:
 | --- | --- |
 | Claude Code | `@agentclientprotocol/claude-agent-acp` (registry `claude-acp`), a separate package |
 | Codex | `@agentclientprotocol/codex-acp` (registry `codex-acp`), a separate package |
-| OpenCode | built in, `opencode acp` (registry `opencode`, `opencode-v2`) |
 | Pi | `pi-acp` (registry `pi-acp`), a separate package |
 | omp | built in, `omp acp`; not in the registry |
 | Grok | built in, `grok agent stdio` (registry `grok-build`); the top-level `grok --help` does not name ACP |
@@ -128,7 +127,6 @@ Two pieces of Hide's own are written per agent into the agent's own files; the s
   A folder that holds one of Hide's stubs and lacks another is stale and gets the missing one.
   The row's skill state: unreadable, then missing, then outdated, then edited by the operator, then another tool's file, then current.
   Grok and omp read `~/.claude/skills` as well as `~/.agents/skills`; with Hide's `hide` stub in both, each listed it once in its model's request (Grok 1.0.62, omp 18.7.0, 2026-10-22), as did Claude Code 2.1.307, Codex 0.163.0, Pi 1.0.4 and agy from their one folder, each in an isolated HOME.
-  OpenCode 2.0.29 also listed it once, but it read the account's own skill folders whatever `HOME` and `OPENCODE_TEST_HOME` said, so whether it lists a stub found in both folders twice is unmeasured.
   Its folder is `~/.agents/skills` for the agents that read it, `~/.claude/skills` for Claude Code (which documents that it does not read the shared folder), and `~/.gemini/config/skills` for agy, whose model is given neither of the others: agy 1.4.0 lists skills in its documented `~/.gemini/antigravity-cli/skills` under `/skills` but does not give them to the model, while those in `~/.gemini/config/skills` reach it (measured on 2026-10-16), so Hide writes there and never in `~/.gemini/antigravity-cli/skills`, where the operator's own links stay; agy's desktop app shares `~/.gemini/config`, so it sees the skill too.
   A shared folder is written while any agent that reads it is on and installed, and it is removed only when none is.
   A file is Hide's only when its marker line, `<!-- hide-skill@<version>: ... -->`, is the first line after the front matter; a file that merely mentions `hide-skill@` is never replaced or removed, and the agent's row says a skill that Hide did not write is already there.
@@ -136,13 +134,13 @@ Two pieces of Hide's own are written per agent into the agent's own files; the s
   A stub of an older marker version is Hide's own and is replaced by the next pass.
   An agent's own folder (`~/.claude`, `~/.gemini/config`) is never created for the stub: the hook code reads that folder as the agent's settings being there, so a pass that made it would write a hook on the next pass that it did not write on this one, and a second apply would not be a no-op; the row says the agent has not created its folder yet, and the stub goes in on the pass after it has.
   The read that finds the folder made, for an agent that is on, queues that pass without a press (`Runtime::install_updated_agents`, logged as `kit.agent_folder_created`), as an updated agent's read does ([Updating an agent that is too old](agent-support.md#updating-an-agent-that-is-too-old)), and its hook goes in with the stub.
-- The agent hook, for the agents below marked as done; for OpenCode this piece is Hide's plugin, and for Pi and omp Hide's extension, which carry the guidance with the rest ([OpenCode: Hide's plugin](opencode-pi.md#opencode-hides-plugin), [Pi and omp: Hide's extension](opencode-pi.md#pi-and-omp-hides-extension)).
+- The agent hook, for the agents below marked as done; for Pi and omp this piece is Hide's extension, which carries the guidance with the rest ([Pi and omp: Hide's extension](pi-omp.md#pi-and-omp-hides-extension)).
   It is one entry per event the agent's documentation names, in the agent's own format, whose command is `hide-agent-hooks hook --runtime <agent id> --event <event>`.
   `hide-agent-hooks` writes it (`src/guidance.rs`) and nothing else does, under the per-agent marker (`hide-guidance` with the active agent's version) that proves an entry is Hide's and separates a current one from an older one.
   These entries capture the installing daemon's state route; an earlier owned entry is replaced by the next pass.
   Antigravity retains the encoded Windows command introduced in version 7 across its Go-to-cmd boundary.
   Where the session start adds context (Antigravity), its output is the same start context every agent gets (the global instruction, the Memory index, the start text, the live Workspace note when the daemon answers, and the open sessions), in the field the agent documents.
-  It prints no Memory index, because a Memory receipt is read back only from a session Hide reads it from: Claude Code's, Codex's, Pi's and omp's files and OpenCode's database.
+  It prints no Memory index, because a Memory receipt is read back only from a session Hide reads it from: Claude Code's, Codex's, Pi's and omp's files.
   A second delivery of the same session prints the same guidance: the output is a pure function of the daemon's answer, and a test runs the hook twice and compares.
   The other events carry the opener guard, and Grok's subagent count ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)).
 
@@ -158,7 +156,7 @@ The compatibility exclusion remains after retirement: `hide-agent-hooks hook --r
 Cursor's page on third-party hooks does not say whether those get the variable, so this exclusion rests on the documented one; a session where it is missing cannot be identified as foreign through that variable.
 Grok runs `~/.claude/settings.json` and `~/.cursor/hooks.json` beside its own hook files, so inside Grok (`GROK_HOOK_EVENT`, which Grok sets for every hook it runs and for nothing else; `GROK_SESSION_ID` can also reach a Claude Code started from a Grok shell, which keeps counting) Hide's Claude Code hook and Hide's Cursor entries end without a word or a count, and Hide's Grok file is the one that counts and refuses (PRD grok-cursor-hooks D-05).
 Grok's session start is passive, so the guidance Claude Code's hook printed there never reached the model and nothing is lost.
-OpenCode can run the hooks in `~/.claude/settings.json` too, through an operator's bridge plugin; it has Hide's own plugin, so Claude Code's hook ends silently as a whole there, as it does in Cursor, and nothing is counted or delivered twice (PRD opencode-plugin D-10).
+OpenCode, which Hide no longer supports, can run the hooks in `~/.claude/settings.json` too, through an operator's bridge plugin; its session is a plain terminal's to Hide, so Claude Code's hook ends silently as a whole there, as it does in Cursor, and never counts it or delivers to it as Claude Code's (PRD opencode-plugin D-10).
 What Claude Code's hook never does inside another agent's session is take or confirm letters: a letter is addressed to the pane's own session and is confirmed once that session has seen it, so a hook that runs inside another agent's session would take the letter and confirm it to nobody who reads it (PRD settings-cleanup D-25).
 `hide_agent_hooks::runtime::ForeignOrigin` finds such a session by what its agent sets for the processes it starts: `CURSOR_VERSION` for Cursor, `OPENCODE` or `OPENCODE_PID` for OpenCode, and `GROK_HOOK_EVENT` or `GROK_SESSION_ID` for Grok (for letters; only `GROK_HOOK_EVENT` silences the hook).
 `hide-agent-hooks/tests/it/letter_origin.rs` runs the built helper beside a stand-in `hide` that answers `inbox` with one letter and records its calls, once outside and once inside each of them.
@@ -167,7 +165,7 @@ On Windows active command hooks run through PowerShell, so Hide writes that form
 ### The operator's skills from the store
 
 The skills the operator adds in Settings go from the store (`~/.hide/store`, [ARCHITECTURE.md: The store of skills and MCP items](../ARCHITECTURE.md#the-store-of-skills-and-mcp-items)) into the same folders as Hide's stubs, one folder per skill with its `SKILL.md` and every other file of it, and into the same folder of each profile account.
-They are switched per folder, not per agent: the `claude` switch is `~/.claude/skills` and each Claude profile's folder, the shared switch is `~/.agents/skills`, which Codex, Grok, OpenCode, Pi and omp read, and the `antigravity` switch is `~/.gemini/config/skills`; Grok and omp also read `~/.claude/skills`, so a skill on in both folders reaches them from both, which they each list once ([What the kit puts down](#what-the-kit-puts-down)).
+They are switched per folder, not per agent: the `claude` switch is `~/.claude/skills` and each Claude profile's folder, the shared switch is `~/.agents/skills`, which Codex, Grok, Pi and omp read, and the `antigravity` switch is `~/.gemini/config/skills`; Grok and omp also read `~/.claude/skills`, so a skill on in both folders reaches them from both, which they each list once ([What the kit puts down](#what-the-kit-puts-down)).
 When one folder is a link to another, such as `~/.agents/skills` to `~/.claude/skills`, the two are one place, which holds a skill while either switch is on.
 A store copy carries no marker line: it is Hide's because the store's record names it with the digest of its files, so a copy the operator edited, or one they cloned a repository into, is theirs from then on and Hide leaves it, and a folder of the same name the operator put there is never replaced or removed until they take it over.
 A take-over keeps the operator's folder where it is when Hide's copy is the same, and moves it whole into the undo list otherwise; a machine leaving Hide puts a moved one back and leaves a copy of a taken-over skill where it was, written back from the store when a switch had taken it out.

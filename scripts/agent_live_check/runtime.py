@@ -112,8 +112,7 @@ def clean_env(*, private=False) -> dict[str, str]:
             if not key.startswith(("HERDR_", "HIDE_", "HCOORD_", "ANTHROPIC_", "CLAUDE_"))
             and not key.endswith("_API_KEY") and key not in PROVIDER_KEYS
             and key not in ("CODEX_HOME", "PI_CODING_AGENT_DIR",
-                            "PI_CODING_AGENT_SESSION_DIR", "OPENCODE_CONFIG",
-                            "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "PI_CONFIG_DIR",
+                            "PI_CODING_AGENT_SESSION_DIR", "PI_CONFIG_DIR",
                             "GROK_HOME", "GROK_CONFIG_DIR", "CURSOR_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
                             "XDG_STATE_HOME", "XDG_CACHE_HOME", "ZDOTDIR", "BASH_ENV", "ENV")}
 

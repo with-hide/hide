@@ -454,6 +454,9 @@ test("@platform a migrated session with an unknown original repository can retai
           ALTER TABLE ledger_titles DROP COLUMN label_at;
           ALTER TABLE ledger_titles DROP COLUMN analysed_start;
           ALTER TABLE ledger_titles DROP COLUMN analysed_end;
+          ALTER TABLE ledger_titles DROP COLUMN hide_name;
+          ALTER TABLE ledger_titles DROP COLUMN hide_over;
+          ALTER TABLE ledger_titles DROP COLUMN hide_over_read;
           PRAGMA user_version=2;
         `);
         expect(db.prepare("PRAGMA table_info(ledger_titles)").all().map(column => column.name))

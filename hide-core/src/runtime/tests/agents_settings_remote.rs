@@ -656,15 +656,7 @@ fn the_snapshot_carries_the_choice_the_providers_and_their_models() {
             .iter()
             .map(|provider| provider.id.as_str())
             .collect::<Vec<_>>(),
-        vec![
-            "claude",
-            "codex",
-            "grok",
-            "opencode",
-            "pi",
-            "omp",
-            "antigravity"
-        ],
+        vec!["claude", "codex", "grok", "pi", "omp", "antigravity"],
         "every registered provider is a row, in the registry order"
     );
     assert!(
@@ -768,11 +760,11 @@ fn an_agent_that_cannot_be_chosen_is_refused_as_runs_on_and_as_a_fallback() {
 
     for (payload, expected) in [
         (
-            serde_json::json!({"provider": "opencode"}),
+            serde_json::json!({"provider": "pi"}),
             "ai_settings.provider_not_selectable",
         ),
         (
-            serde_json::json!({"fallback_add": "opencode"}),
+            serde_json::json!({"fallback_add": "pi"}),
             "ai_settings.provider_not_selectable",
         ),
         (
@@ -1047,11 +1039,11 @@ fn use_hide_ai_off_stops_every_model_use_and_keeps_the_choice() {
 fn the_first_signed_in_agent_that_is_switched_on_is_chosen_by_itself() {
     let mut runtime = runtime();
     runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
-    switch_on(&mut runtime, &["codex", "opencode"]);
+    switch_on(&mut runtime, &["codex", "pi"]);
     let asked = runtime.ai_request();
     assert_eq!(
         asked.selecting.iter().copied().collect::<Vec<_>>(),
-        vec![hide_ai::ProviderId::CODEX, hide_ai::ProviderId::OPENCODE],
+        vec![hide_ai::ProviderId::CODEX, hide_ai::ProviderId::PI],
         "only agents that are on are asked, while nobody has chosen"
     );
 
@@ -1061,7 +1053,7 @@ fn the_first_signed_in_agent_that_is_switched_on_is_chosen_by_itself() {
     assert!(runtime.take_ai_settings_save().is_none());
 
     // Login is noticed later with no setting touched (B47).
-    assert!(runtime.ingest_background_ai(ready_read(&["codex", "opencode"])));
+    assert!(runtime.ingest_background_ai(ready_read(&["codex", "pi"])));
     assert_eq!(
         runtime.snapshot.status.background_ai.provider.as_deref(),
         Some("codex"),
@@ -1999,28 +1991,29 @@ fn read_record_keeps_up_with_the_pane_the_operator_is_watching() {
     );
 }
 
-/// AC2, R2. Once the engine moves focus off the pane the operator chose, that
-/// pane stops counting as watched, so its next change comes back unread.
+/// AC2, R2. An engine focus Hide did not ask for moves no keyboard: the pane
+/// the operator chose keeps it and stays watched, so its agent's next change
+/// is read as it happens (Hide owns the keyboard pane).
 #[test]
-fn read_record_stops_following_a_pane_the_engine_moved_focus_away_from() {
+fn read_record_keeps_the_watched_pane_when_the_engine_focuses_another() {
     let mut runtime = live_runtime();
     let panes = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6020)];
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
     assert!(runtime.dispatch_json(&operator_focus_event("w1:p3")));
-    // The requested focus lands, then a spawned pane takes it away.
+    // The requested focus lands, then the engine's frame names another pane.
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p3")));
     super::session_navigation::finish_running_pane_focus(&mut runtime, Ok(()));
     assert!(runtime.pending_pane_focus.is_none());
     assert!(runtime.pane_focus_in_flight.is_none());
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p1")));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 1);
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p3"));
 
     let moved = [("w1:p1", 6018_u64), ("w1:p2", 6019), ("w1:p3", 6031)];
     runtime.ingest_session(Ok(finished_tab_payload(&moved, "w1:p1")));
     assert_eq!(
         unread_panes(&runtime),
-        vec!["w1:p1", "w1:p2", "w1:p3"],
-        "a pane nobody is watching comes back unread when it changes"
+        vec!["w1:p1", "w1:p2"],
+        "the watched pane stays read as its agent moves"
     );
 }
 

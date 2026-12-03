@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { hostChord, isCycleCommand, keySystemOf, matchHost, releaseModifier, systemRegistry, type Command, type CommandId } from "../../../web/src/shortcuts";
 import { BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
-import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, linkedFile, loadable, localNetworkReach, localPageRequest, type LocalPageVerdict, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routedPageRequest, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
 import { isLoopbackHost } from "../../../web/src/loopbackHost";
 import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
@@ -1403,8 +1403,10 @@ export class BrowserViews {
         callback({ cancel: true });
         return;
       }
-      if (page?.route && !routed(page.route) && isFileAddress(page.route.source_url)) {
-        this.localPageRequest(pageSession, page, details, callback);
+      if (page?.route && isFileAddress(page.route.source_url)) {
+        const verdict = routed(page.route) ? routedPageRequest(page.route, details.url, details.resourceType)
+          : localPageRequest(details.url, details.resourceType, (file) => this.insideCheckout(page, file), page.cdpFileHeld === true);
+        this.filePageRequest(pageSession, page, verdict, details, callback);
         return;
       }
       const outcome = !page
@@ -1422,8 +1424,9 @@ export class BrowserViews {
    * to that computer: none before the proxy is set or once its source is
    * gone, none in a file page's session that no page of it owns, no file of
    * this computer, nothing but its own route from a page that loads from
-   * one (a file page of that computer: its own route's origin alone; a
-   * device's page: its route, which its own site's address is sent to),
+   * one (a file page of that computer: its route, and the public addresses
+   * a local page reaches; a device's page: its route, which its own site's
+   * address is sent to),
    * nothing on that computer's loopback from a page its
    * route did not call its own, and nothing on a local network from a
    * public document (`localNetworkReach`). Each refusal is logged once per
@@ -1435,18 +1438,21 @@ export class BrowserViews {
     let host: string | null = null;
     try { host = new URL(details.url).hostname; } catch { /* refused below */ }
     const route = page?.route && routed(page.route) ? page.route : null;
-    const onRoute = route ? remoteRequest(route, details.url) : null;
+    // A file page loads what one of this window's would (`routedPageRequest`);
+    // a public name is that computer's to resolve, since it dials it.
+    const file = route && isFileAddress(route.source_url) ? routedPageRequest(route, details.url, details.resourceType) : null;
+    const onRoute = route && !file ? remoteRequest(route, details.url) : null;
     // A file page's or a device's session answers only its pages' own
     // routes: a request no page of it owns (a worker's, an unknown
     // contents') has none.
     const devicePage = partition.startsWith(REMOTE_DEVICE_PARTITION);
     const filePage = partition.startsWith(REMOTE_FILE_PARTITION);
-    // A device web page preserves its address through its proxy; a file
-    // page's route remains restricted to its own origin.
+    // A device web page preserves its address through its proxy.
     const reason = !source?.remote?.ready() || (page && (page.source !== source || !page.route)) ? "not_ready"
       : devicePage && ![...this.pages.values()].some((held) => held.partition === partition && held.route?.proxy_port !== undefined) ? "no_page"
       : filePage && !route ? "no_page"
       : isFileAddress(details.url) || host === null ? "file"
+      : file ? ("cancel" in file && file.cancel ? (file.boundary === "network" && !mainFrame ? "local_network" : "off_route") : null)
       : onRoute ? (onRoute.cancel || onRoute.redirectURL ? "off_route" : null)
       : page?.own === false && page.route?.proxy_port === undefined && isLoopbackHost(host) ? "not_own"
       : !localNetworkReach(details.url, mainFrame ? null : this.topOf(details.webContentsId), mainFrame) ? "local_network"
@@ -1468,14 +1474,15 @@ export class BrowserViews {
   }
 
   /**
-   * A local HTML page's request, held to what a browser allows a local page
-   * (`localPageRequest`). A public name is resolved before it is allowed, and
-   * one that answers with a private address is refused; the answer is kept
-   * for the generation, so a name that changes its answer later is not seen.
+   * A file page's request in this window, held to what a browser allows a
+   * local page (`localPageRequest`, or `routedPageRequest` for a device's
+   * file). A public name is resolved here, where the page dials it, before it
+   * is allowed, and one that answers with a private address is refused; the
+   * answer is kept for the generation, so a name that changes its answer
+   * later is not seen.
    */
-  private localPageRequest(pageSession: Session, page: Page, details: Electron.OnBeforeRequestListenerDetails, callback: (response: { cancel: boolean }) => void): void {
+  private filePageRequest(pageSession: Session, page: Page, verdict: LocalPageVerdict, details: Electron.OnBeforeRequestListenerDetails, callback: (response: { cancel: boolean }) => void): void {
     const refuse = (category: "local_file" | "local_network") => { this.fileRefused(page, category, details.resourceType); callback({ cancel: true }); };
-    const verdict = localPageRequest(details.url, details.resourceType, (file) => this.insideCheckout(page, file), page.cdpFileHeld === true);
     if ("cancel" in verdict) {
       if (verdict.cancel) refuse(verdict.boundary === "file" ? "local_file" : "local_network"); else callback({ cancel: false });
       return;
@@ -1498,7 +1505,7 @@ export class BrowserViews {
   private insideCheckout(page: Page, file: string): boolean {
     if (page.grant) return this.externals.inside(page.grant, file);
     if (page.checkoutRoot === undefined) {
-      const root = page.route?.root ?? page.workspace.split("\u0000")[1];
+      const root = this.pageRoot(page);
       try { page.checkoutRoot = root ? fs.realpathSync.native(root) : null; } catch { page.checkoutRoot = null; }
     }
     if (!page.checkoutRoot) return false;
@@ -1804,6 +1811,10 @@ export class BrowserViews {
         this.log.event("browser.navigation_refused", { reason: "remote_file_boundary" });
         return;
       }
+      if (link === "follow" && this.openLinkedFile(page, contents, url)) {
+        event.preventDefault();
+        return;
+      }
       if (link === "beside") {
         event.preventDefault();
         this.emit(page.source, { kind: "open", workspace: page.workspace, id: page.id, url });
@@ -1849,6 +1860,7 @@ export class BrowserViews {
       this.log.event("browser.window_open_refused", { reason: "remote_file_boundary" });
       return { action: "deny" };
     }
+    if (link === "follow" && this.openLinkedFile(page, contents, url)) return { action: "deny" };
     // A local file page's web address, a sized popup's too, is a display
     // beside it: the file partition holds no web page.
     if (link === "beside") {
@@ -2103,8 +2115,7 @@ export class BrowserViews {
       const source = new URL(route.source_url);
       if (address.origin !== local.origin) return file ? kept : raw;
       if (source.protocol === "file:") {
-        const workspace = page.workspace.split("\u0000");
-        const root = route.root ?? (workspace.length === 2 ? workspace[1] : undefined);
+        const root = this.pageRoot(page);
         const prefix = `/${local.pathname.split("/")[1]}/`;
         if (!root || !address.pathname.startsWith(prefix)) return kept;
         return wireFileAddress(root, decodeURIComponent(address.pathname.slice(prefix.length)), address.search, address.hash) ?? kept;
@@ -2113,6 +2124,30 @@ export class BrowserViews {
       address.protocol = source.protocol;
       return address.href;
     } catch { return raw; }
+  }
+
+  /** The root of the checkout whose file a page shows (`ResolvedPage.root`), else its Workspace's. */
+  private pageRoot(page: Page): string | undefined {
+    if (page.route?.root !== undefined) return page.route.root;
+    const workspace = page.workspace.split("\u0000");
+    return workspace.length === 2 ? workspace[1] : undefined;
+  }
+
+  /**
+   * A file page's link to a file of its checkout that is not a page (an
+   * image, a PDF, a document; `linkedFile`) opens that file in the file view
+   * beside the page, which stays where it is, whether the link moves the
+   * page or asks for a new tab. Only from a page on screen, where the
+   * operator clicked it: a hidden page an agent drives follows the link as
+   * before, since a View it opened would land where no one looks. Returns
+   * whether it did.
+   */
+  private openLinkedFile(page: Page, contents: WebContents, url: string): boolean {
+    const root = this.pageRoot(page);
+    const path = root === undefined || !this.shown(page, contents) ? null : linkedFile(root, this.sourceAddress(page, url));
+    if (root === undefined || path === null) return false;
+    this.emit(page.source, { kind: "open-file", workspace: page.workspace, id: page.id, root, path });
+    return true;
   }
 
   /** Tells the shell that placed a source's pages: this window's, or a remote screen's page. */

@@ -49,6 +49,15 @@ describe("a right-click in a terminal", () => {
     expect(items.some((item) => item.id === "link_source")).toBe(false);
   });
 
+  it("over the pane's conversation keeps Copy over a selection and Find, offers the terminal, and sends nothing to the program", () => {
+    const conversation = { terminalChord: "⌘J", range: null };
+    const selected = terminalMenuItems(pane, "reviewer", context({ selection: true, conversation }), undefined, undefined, false, false, { mention: true, pair: "off" });
+    expect(selected.map((item) => item.id)).toEqual(["copy", "find", "desk_terminal", "split_right", "split_down", "toggle_zoom", "pair_view", "mention", "copy_reference", "close_pane"]);
+    expect(selected.find((item) => item.id === "desk_terminal")).toMatchObject({ label: "View terminal", shortcut: "⌘J", unavailable: null });
+    const none = terminalMenuItems(pane, "reviewer", context({ conversation }));
+    expect(none.map((item) => item.id)).toEqual(["find", "desk_terminal", "split_right", "split_down", "toggle_zoom", "copy_reference", "close_pane"]);
+  });
+
   it("zooms a pane that has siblings, unzooms a zoomed one, and says why a lone pane cannot zoom", () => {
     const zoom = (over: Partial<TerminalMenuContext>) => terminalMenuItems(pane, "reviewer", context(over)).find((item) => item.id === "toggle_zoom");
     expect(zoom({ paneCount: 2 })).toMatchObject({ label: "Zoom pane", unavailable: null });
@@ -165,5 +174,20 @@ describe("what the pane head moved into its menus (PRD lane-desk-pair-view B19, 
     const items = terminalMenuItems(row, "reviewer", context({}), undefined, undefined, false, false, { mention: true, pair: "off" });
     expect(items.map((item) => item.id)).toEqual(["paste", "select_all", "find", "split_right", "split_down", "toggle_zoom", "pair_view", "mention", "copy_reference", "close_pane"]);
     expect(items.filter((item) => item.separated).map((item) => item.id)).toEqual(["split_right", "mention", "copy_reference", "close_pane"]);
+  });
+});
+
+describe("Rename… on an agent pane (docs/ui-behavior/agent-panes.md)", () => {
+  const row = { id: "w1:p1", children: null, lineage_path: [] } as unknown as PaneRow;
+
+  it("stands with the reference, disabled until the agent reports its session, and a shell has none", () => {
+    const items = paneMenuItems(row, "reviewer", undefined, undefined, true, false, undefined, false, "ready");
+    expect(items.map((item) => item.id)).toEqual(["open_in_overview", "rename_session", "copy_reference", "close_pane"]);
+    expect(items[1]).toMatchObject({ label: "Rename…", unavailable: null, separated: true });
+    expect(items[2]?.separated).toBe(false);
+    expect(paneMenuItems(row, "reviewer", undefined, undefined, true, false, undefined, false, "no_session")[1]?.unavailable).toMatch(/no session id/);
+    expect(paneMenuItems(row, "zsh").some((item) => item.id === "rename_session")).toBe(false);
+    const terminal = terminalMenuItems(row, "reviewer", context({}), undefined, undefined, true, false, undefined, "ready");
+    expect(terminal.map((item) => item.id).slice(-3)).toEqual(["rename_session", "copy_reference", "close_pane"]);
   });
 });

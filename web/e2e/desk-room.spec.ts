@@ -86,7 +86,9 @@ async function startDesk(page: Page, name: string, open = true, agents = true): 
 }
 
 const room = (page: Page) => page.locator("[data-desk-room]");
-const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane}"]`);
+// An agent that needs a look is drawn in the sidebar's raised section and again in its project's tree (`projectRows`), so a
+// row is the tree's, which stays whatever the agent needs; the raised copy comes and goes as the core says it does.
+const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane}"]:not([data-raised-group] *)`);
 
 /** Opens `name` from the session's Explorer on Desk's desk, with the session beside Desk, and gives its editor. */
 async function openDeskFile(page: Page, desk: Desk, name: string) {
@@ -181,7 +183,7 @@ test("the session's 뷰 N list holds 볼 것 above 본 것, newest first, previe
   }
 });
 
-test("⌘J goes from Desk's session to its Agent tab, then toggles that pane's conversation (pane-conversation-toggle B10) @platform", async ({ page }) => {
+test("⌘J shows Desk's session's own terminal in place of its conversation, which keeps Escape and brings the conversation back, and its tab's ⌘J toggles the pane's conversation (operator decision 2026-12-01; pane-conversation-toggle B10) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-terminal");
   try {
@@ -189,10 +191,39 @@ test("⌘J goes from Desk's session to its Agent tab, then toggles that pane's c
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
     await expect(panel).toBeVisible();
 
+    // A file attached in the box stays through the terminal and back, as the words do (operator report 2026-12-02).
+    await panel.locator("[data-desk-composer-input]").click();
+    await page.keyboard.insertText("kept words");
+    await panel.locator("[data-desk-composer-picker]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("png") });
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveCount(1);
+
+    // The pane's one terminal stands in the panel, Desk staying in front, and takes the keys typed there.
     await page.keyboard.press(chord("desk_terminal"));
+    const terminal = page.locator(`[data-desk-session-terminal-view="${desk.pane}"]`);
+    await expect(terminal.locator(".xterm-screen")).toBeVisible();
+    await expect(page.locator("[data-workspace-screen]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-session-terminal]")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.type("desk terminal keys");
+    await expect(terminal.locator(".xterm-rows")).toContainText("desk terminal keys");
+    await screenshot(page, "desk-session-terminal");
+    // Escape is the agent's there, so the panel stays.
+    await page.keyboard.press("Escape");
+    await expect(terminal.locator(".xterm-screen")).toBeVisible();
+
+    // ⌘J again: the conversation is back and its box has the keyboard.
+    await page.keyboard.press(chord("desk_terminal"));
+    await expect(panel).toBeVisible();
+    await expect(terminal).toHaveCount(0);
+    await expect(panel.locator("[data-desk-composer-input]")).toBeFocused();
+    await screenshot(page, "desk-session-conversation");
+    await expect(panel.locator("[data-desk-composer-input]")).toHaveValue("kept words");
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveCount(1);
+    await expect(panel.locator('[data-desk-attachment="ready"]')).toHaveAttribute("data-desk-attachment-kind", "image");
+
+    // ↗ is the way to the session's own tab, where the same chord toggles the pane's conversation in place.
+    await page.locator("[data-desk-session-own-tab]").click();
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
     await expect(page.locator(`[data-pane-view="${desk.pane}"]`)).toHaveAttribute("data-focused", "true");
-    await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toBeVisible();
 
     await page.keyboard.press(chord("desk_terminal"));
     await expect(page.locator(`[data-pane-conversation="${desk.pane}"]`)).toBeVisible();
@@ -238,6 +269,12 @@ test("the session's Explorer opens a file on Desk's desk as its checkout's own d
       await retry.click();
       await expect(page.locator("[data-desk-tab-panel] [data-editor-body] .cm-content")).toContainText("unlocked");
     }
+
+    // An HTML row opens as its page on Desk's desk, as the Workspace's Explorer opens it (mission-123 conv-marks).
+    fs.writeFileSync(path.join(path.dirname(file), "mockup.html"), "<title>목업</title>");
+    await page.locator('[data-desk-tab-panel] [data-explorer-row$="/mockup.html"]').dblclick();
+    await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toHaveAttribute("data-tab-kind", "browser");
+    await withControl(desk.daemon, (control) => control.until((rest) => rest.browser_views?.some((view) => view.path === "hide:desk" && view.url?.endsWith("/mockup.html")) || undefined, "the file's page on Desk's desk"));
   } finally {
     desk.daemon.stop();
     desk.engine.stop();

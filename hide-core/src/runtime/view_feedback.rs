@@ -349,7 +349,7 @@ impl Runtime {
         }
         let opener = match Caller::parse(caller_id) {
             Caller::Pane(pane) => self.opener_of_pane(pane),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk => None,
+            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => None,
         };
         // An agent's open is for the operator to look at (PRD
         // unseen-agent-views D-06); nobody's is the operator's own, and a
@@ -1763,6 +1763,7 @@ impl Runtime {
                         url: display.url.clone(),
                         comments: display.comments,
                         unseen,
+                        opened_unix_ms: None,
                     });
                 }
             }
@@ -1773,6 +1774,10 @@ impl Runtime {
             .iter()
             .map(|(_, _, stamp)| *stamp)
             .zip(opened)
+            .map(|(stamp, mut row)| {
+                row.opened_unix_ms = (stamp > 0).then_some(stamp);
+                (stamp, row)
+            })
             .collect();
         rows.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
         let opened: Vec<OpenedViewSnapshot> = rows.into_iter().map(|(_, row)| row).collect();

@@ -760,7 +760,7 @@ fn a_reconcile_past_its_budget_leaves_the_rest_to_the_next() {
     let started = Instant::now();
     let mut found = folder.panes.reconcile(folder.owner(), RECONCILE_BUDGET);
     let took = started.elapsed();
-    eprintln!("reconcile of {PANES} lost panes with hangup-ignoring trees took {took:?}");
+    println!("reconcile of {PANES} lost panes with hangup-ignoring trees took {took:?}");
     // A round takes up what its budget allows and leaves the rest to the next
     // one, and a pane whose record could not be rewritten within the five
     // seconds' wait for the records' lock is left unsettled for the next round

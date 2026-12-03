@@ -5,7 +5,7 @@ import { toPage } from "../../desktop/src/main/wirePath";
 import { agentIn, areaShowing, closePane, startAgentInCheckout, tabOfPane, withControl } from "./daemon-actions";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { dumpOnFailure } from "./failure-dump";
-import { setAgentSession } from "./fixture-agents";
+import { setAgentSession, startAgentIn } from "./fixture-agents";
 import type { HidedControl } from "./hided-control.mjs";
 import { startHided } from "./hided-fixture";
 import { chooseTheme, enterWorkspace, rest, screenshot, sendEvent } from "./wire";
@@ -172,13 +172,16 @@ test("2-1-2 tab segments align every tab's guide with its rows, and no tab with 
 });
 
 test("a named tab with no agent keeps its line and hint inside the sidebar at 240 and 292 in both themes", async ({ page }) => {
-  const engine = await startFixture();
+  // Named while it holds shells, the tab keeps the name as its own; its
+  // agents start after (docs/ui-behavior/areas.md).
+  const engine = await startFixture({ agents: false });
   const daemon = await startHided(engine, "sidebar-tab-narrow");
   const name = "아주 긴 한국어 탭 이름과 작업 묶음의 경계 확인 · Sidebar tab segments and long names";
   try {
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await renameTab(page, engine.tab, name);
+    for (const pane of engine.panes) await startAgentIn(engine, daemon, pane);
     // Closing its agents leaves a shell in the named tab, the one tab that still says its name here.
     for (const pane of engine.panes) await withControl(daemon, (control) => closePane(control, pane));
     await expect(tabButton(page, engine.tab)).toHaveAccessibleName(name);

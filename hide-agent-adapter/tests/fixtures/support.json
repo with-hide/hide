@@ -105,41 +105,6 @@
     }
   },
   {
-    "id": "opencode",
-    "context": {
-      "guidance": "plugin:opencode",
-      "memory": "plugin:opencode",
-      "titles": "opencode"
-    },
-    "hook": {
-      "sample": "hide-agent-hooks/tests/fixtures/hook-bytes/opencode-plugin.js"
-    },
-    "session": {
-      "sample": "hide-session/tests/fixtures/adapters/opencode-1.18.30/opencode.sql"
-    },
-    "features": [
-      "skill",
-      "guidance",
-      "letters",
-      "memory",
-      "sleep",
-      "fork",
-      "start",
-      "titles"
-    ],
-    "usage": {
-      "five_hour": "excluded",
-      "weekly": "excluded",
-      "scoped": "excluded",
-      "monthly": "excluded",
-      "tokens": "open_code_parts",
-      "cost": "recorded",
-      "models": "usage_record",
-      "session": "usage_record",
-      "project": "usage_record"
-    }
-  },
-  {
     "id": "pi",
     "context": {
       "guidance": "plugin:pi",

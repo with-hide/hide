@@ -745,13 +745,16 @@ pub fn agent_group_for(
             AgentGroup::Seen
         };
     }
-    if ownership == Ownership::Tool {
+    if matches!(ownership, Ownership::Tool | Ownership::Bot) {
         // The tool reads its agent's state and answers it itself (PRD
         // hide-external-control D-09, B28), so the agent's own question,
         // approval or block calls no one here, and neither does a View it
         // opened: the eye is drawn in the tool's cell and no list of the
         // operator's counts it (D-38); only a person's turn, laid over the
-        // group as on every root, reaches the operator (B29).
+        // group as on every root, reaches the operator (B29). A Hide Bot
+        // thread is its session's parent seat and answers it the same way
+        // (PRD Hide Bot 2 D-22, D-33), and not even a person's turn calls
+        // from the row: the thread's own line does (B17).
         return AgentGroup::Seen;
     }
     if let Ownership::HideAi {
@@ -1046,7 +1049,10 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     // A person's turn holds the operator's row in Needs You until it is
     // settled, read or not, working or not (PRD ask-human D-07, B11); a
     // delegated child's rises to its root instead.
-    let human = agent.human_turn.is_some() && ownership_of(agent) != Ownership::Delegated;
+    // A Hide Bot thread's session's goes to the thread's own line (PRD
+    // Hide Bot 2 B17).
+    let human = agent.human_turn.is_some()
+        && !matches!(ownership_of(agent), Ownership::Delegated | Ownership::Bot);
     let (demand, activity, unread) = axes_of(agent);
     // A question laid on the row leads it and counts what it laid behind
     // it; an unread row led by anything else counts the open questions the
@@ -1194,13 +1200,16 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
 /// the tool's to see; only a person's turn, which no tool can take, reaches
 /// the operator through it (PRD hide-external-control B29).
 fn raise_calls(agent: &SidebarAgentSnapshot) -> bool {
-    if ownership_of(agent) == Ownership::Tool {
-        agent
+    match ownership_of(agent) {
+        Ownership::Tool => agent
             .raised
             .iter()
-            .any(super::escalation::RaisedAsk::human_turn)
-    } else {
-        !agent.raised.is_empty()
+            .any(super::escalation::RaisedAsk::human_turn),
+        // What rises to a Hide Bot thread's session is the thread's to
+        // answer, a person's turn through the thread's own line (PRD Hide
+        // Bot 2 B17, B19).
+        Ownership::Bot => false,
+        _ => !agent.raised.is_empty(),
     }
 }
 

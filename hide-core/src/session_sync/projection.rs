@@ -190,9 +190,11 @@ impl ProjectionState {
                     .map(str::to_owned);
                 SessionAgentPayload {
                     record: None,
+                    hide_name: None,
                     hook: Default::default(),
                     hook_refused: None,
                     hook_asked: None,
+                    keyed_at_rest: false,
                     telemetry_stale: false,
                     // Laid on from the pane by `project_agents`.
                     terminal_failed: false,

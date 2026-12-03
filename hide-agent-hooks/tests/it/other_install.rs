@@ -63,7 +63,9 @@ impl std::fmt::Display for Cost {
 impl Account {
     pub(crate) fn with_a_guests_entries() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap().join("home");
+        let home = hide_platform::fs::identity::canonical(dir.path())
+            .unwrap()
+            .join("home");
         let state = hide_agent_hooks::state_folder::default_state_dir(&home);
         let root = state.join("g").join("0123456789abcdef").join("i");
         let helper = root.join("current").join(HELPER_BINARY_NAME);

@@ -19,8 +19,8 @@ use super::missions::AnswerHold;
 use crate::delivery::Actor;
 use crate::mission_events::{AnswerSource, EventKind, History, MissionEvent};
 use crate::missions::{
-    Answer, AnswerFailure, Mission, MissionEnd, MissionNode, MissionStatus, Question, WakeEvent,
-    answer_text,
+    Answer, AnswerFailure, Mission, MissionEnd, MissionStatus, Node, NodeState, Question,
+    WakeEvent, answer_text,
 };
 use crate::model::DetailItem;
 
@@ -75,8 +75,8 @@ pub(crate) fn plan_events(
     now: u64,
 ) -> Vec<MissionEvent> {
     let mut out = node_plan_events(before, after, now);
-    if let Some(strength) = after.strength
-        && after.strength != before.strength
+    if let Some(strength) = after.blueprint.strength
+        && after.blueprint.strength != before.blueprint.strength
     {
         let mut event = MissionEvent::new(now, EventKind::Strength).line(why);
         event.strength = Some(strength);
@@ -94,30 +94,31 @@ fn node_plan_events(before: &Mission, after: &Mission, now: u64) -> Vec<MissionE
         event.count = u32::try_from(after.nodes.len()).ok();
         return vec![event];
     }
-    let same = |a: &MissionNode, b: &MissionNode| {
-        a.title == b.title
-            && a.kind == b.kind
-            && a.depends_on == b.depends_on
-            && a.delivery == b.delivery
-            && a.worker == b.worker
+    let same = |a: Node<'_>, b: Node<'_>| {
+        a.plan.title == b.plan.title
+            && a.plan.kind == b.plan.kind
+            && a.plan.depends_on == b.plan.depends_on
+            && a.plan.delivery == b.plan.delivery
+            && a.plan.worker == b.plan.worker
             && a.criteria == b.criteria
     };
     let changed = after
-        .nodes
-        .iter()
-        .filter(|node| before.node(&node.key).is_none_or(|old| !same(old, node)))
+        .nodes()
+        .filter(|node| before.node(&node.key).is_none_or(|old| !same(old, *node)))
         .count()
         + before
-            .nodes
-            .iter()
+            .nodes()
             .filter(|node| after.node(&node.key).is_none())
             .count();
     if changed == 0 {
         return Vec::new();
     }
-    let reason = after.nodes.iter().find_map(|node| {
-        node.change.as_deref().filter(|change| {
-            before.node(&node.key).and_then(|old| old.change.as_deref()) != Some(change)
+    let reason = after.nodes().find_map(|node| {
+        node.plan.change.as_deref().filter(|change| {
+            before
+                .node(&node.key)
+                .and_then(|old| old.plan.change.as_deref())
+                != Some(change)
         })
     });
     let mut event = MissionEvent::new(now, EventKind::Replanned).line(reason);
@@ -128,11 +129,7 @@ fn node_plan_events(before: &Mission, after: &Mission, now: u64) -> Vec<MissionE
 /// The events one node change makes (B31): its new status, a further
 /// attempt, a pull request it names for the first time, and its commit on
 /// main. The same change again makes none.
-pub(crate) fn node_events(
-    before: &MissionNode,
-    after: &MissionNode,
-    now: u64,
-) -> Vec<MissionEvent> {
+pub(crate) fn node_events(before: &NodeState, after: &NodeState, now: u64) -> Vec<MissionEvent> {
     let mut out = Vec::new();
     if after.attempts > before.attempts && after.attempts >= 2 {
         let mut event = MissionEvent::new(now, EventKind::Retried).node(&after.key);
@@ -1048,7 +1045,7 @@ pub(crate) fn settle_answered(mission: &mut Mission, now: u64) {
 }
 
 /// A node's pull request merged, as GitHub answered (B31).
-pub(crate) fn merged_event(node: &MissionNode, number: u32, now: u64) -> MissionEvent {
+pub(crate) fn merged_event(node: Node<'_>, number: u32, now: u64) -> MissionEvent {
     let mut event = MissionEvent::new(now, EventKind::PrMerged).node(&node.key);
     event.pr = Some(number);
     event

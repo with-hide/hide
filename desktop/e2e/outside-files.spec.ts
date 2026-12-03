@@ -334,7 +334,8 @@ test("an agent's outside file is its open: it waits in Needs You, view list name
 
   // Pressing the row goes to the agent only: its pane takes the keyboard, and the image stays to look at, on no desk.
   // Read, the row leaves Needs You for its project's tree, which draws no chip (operator decision 2026-11-23).
-  await row.locator(`[data-agent-open="${pane}"]`).click();
+  // The press lands on the title's line: the row's middle is the chip's, which opens the View.
+  await row.locator(`[data-agent-open="${pane}"]`).click({ position: { x: 40, y: 10 } });
   await expect(page.locator(`[data-pane-view="${pane}"]`)).toHaveAttribute("data-focused", "true");
   await quietFor(page, 1_000, "the row's press opens no View");
   await expect(outsideTab(page, "agent-shot.png")).toHaveCount(0);

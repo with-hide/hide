@@ -86,14 +86,13 @@
 .og-session-target > * { flex-shrink: 0; }
 .og-session-target:hover .og-orb, .og-session[data-selected="true"] .og-orb { background: var(--accent); }
 .og-session-target:focus-visible, .og-list > button:focus-visible, .og-project-list button:focus-visible, .og-ask-who:focus-visible, .og-team-list button:focus-visible { outline: var(--size-hairline) solid var(--ring); outline-offset: var(--spacing-xxs); }
-/* The orb's ring says the state: working, my turn, a result to read, quiet. */
+/* The orb's ring says the state in its colour alone: working, my turn, a result to read, quiet; whether a working session works or waits is the badge's mark, a dot or a ring as everywhere else. */
 .og-orb { display: flex; align-items: center; justify-content: center; position: relative; flex-shrink: 0; width: var(--og-orb-size); height: var(--og-orb-size); margin-bottom: var(--spacing-xxs); border: var(--graph-edge-flow-width) solid var(--border); border-radius: 50%; background: var(--raised); box-shadow: var(--elevation-raised); }
 .og-orb .og-provider { width: 60%; height: 60%; }
 /* A profile agent's logo wears its badge in a wrapper (`AgentMark`): the wrapper takes the logo's place and the logo fills it. */
 .og-orb [data-agent-mark-badged] { width: 60%; height: 60%; }
 .og-orb [data-agent-mark-badged] > .og-provider { width: 100%; height: 100%; }
 .og-session[data-mark="going"] .og-orb, .og-session[data-mark="waiting"] .og-orb { border-color: var(--agent-working); }
-.og-session[data-mark="waiting"] .og-orb { border-style: dashed; }
 .og-session[data-mark="turn"] .og-orb, .og-session[data-mark="look"] .og-orb, .og-session[data-folded-turn="true"] .og-orb { border-color: var(--warning); box-shadow: 0 0 0 var(--size-hairline) var(--warning), var(--elevation-raised); }
 .og-session[data-mark="done"] .og-orb { border-color: var(--success); }
 .og-session[data-mark="unread"] .og-orb { border-color: var(--foreground); }

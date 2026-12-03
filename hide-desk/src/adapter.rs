@@ -8,8 +8,8 @@
 //! - its vendor's adapter, an npm package pinned with every dependency's
 //!   integrity in `contracts/desk-adapters/<id>/` and run by the account's
 //!   Node (Claude Code, Codex, Pi), installed when Desk is turned on;
-//! - its own CLI's ACP mode (`opencode acp`, `omp --mode acp`, `agy acp`,
-//!   `grok agent stdio`), which needs nothing installed.
+//! - its own CLI's ACP mode (`omp --mode acp`, `agy acp`, `grok agent
+//!   stdio`), which needs nothing installed.
 //!
 //! Each starts as it does in the operator's terminal (D-92): in its own
 //! default mode, with the operator's own settings, sign-in, instructions and
@@ -25,8 +25,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 /// One of the catalog's agents Desk speaks ACP with, named on the wire and in
-/// Desk's store by its agent name (`claude`, `codex`, `pi`, `opencode`,
-/// `omp`, `agy`, `grok`).
+/// Desk's store by its agent name (`claude`, `codex`, `pi`, `omp`, `agy`,
+/// `grok`).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct AdapterId(AgentId);
 
@@ -53,7 +53,6 @@ impl AdapterId {
     pub const CLAUDE: Self = Self(AgentId::ClaudeCode);
     pub const CODEX: Self = Self(AgentId::Codex);
     pub const PI: Self = Self(AgentId::Pi);
-    pub const OPENCODE: Self = Self(AgentId::OpenCode);
     pub const OMP: Self = Self(AgentId::Omp);
     pub const ANTIGRAVITY: Self = Self(AgentId::Antigravity);
     pub const GROK: Self = Self(AgentId::Grok);
@@ -119,27 +118,13 @@ impl AdapterId {
     }
 
     /// What the operator runs in a terminal to sign in (B6): the agent's own
-    /// sign-in, which Desk uses as it is (D-81).
+    /// sign-in, which Desk uses as it is (D-81), as its definition file
+    /// names it (`[sign_in] run`). Every Desk agent's file names one, which
+    /// this crate's tests check.
     pub fn login_command(self) -> &'static str {
-        match self.0 {
-            AgentId::ClaudeCode => "claude /login",
-            AgentId::Codex => "codex login",
-            AgentId::Pi => "pi /login",
-            AgentId::OpenCode => "opencode auth login",
-            AgentId::Omp => "omp login",
-            AgentId::Antigravity => "agy",
-            AgentId::Grok => "grok login",
-            AgentId::Cursor => "cursor-agent login",
-        }
-    }
-
-    /// Where the adapter tells a compaction's end, when it tells it outside
-    /// the reply ([`CompactionMark`]), as its definition file names it
-    /// (`[desk] compaction_meta`).
-    pub fn compaction_mark(self) -> Option<CompactionMark> {
         hide_agent_adapter::definition::builtin(self.catalog().id)
-            .and_then(|definition| definition.desk.compaction_meta.as_deref())
-            .map(|pointer| CompactionMark { pointer })
+            .and_then(|definition| definition.sign_in.as_deref())
+            .expect("every Desk agent's definition names its sign-in")
     }
 
     /// The commands Desk keeps out of the agent's own list, as its definition
@@ -161,45 +146,6 @@ impl AdapterId {
                 pointer: "/_meta/codex/threadStatus/type",
                 value: "systemError",
             }),
-            _ => None,
-        }
-    }
-}
-
-/// Where an adapter tells a compaction's end only in a `session_info_update`
-/// field rather than in reply text, so a `/compact` turn would read empty:
-/// OpenCode 2.0.29 sets `_meta["opencode/compaction"]` to `{status, error}`,
-/// `status` `completed` or `failed` with the reason in `error.message`
-/// (ACP v2's `compaction_update` is the standard form, which Desk, on v1,
-/// is not sent).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CompactionMark {
-    pub pointer: &'static str,
-}
-
-/// How a compaction ended, as its adapter told it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Compaction {
-    Done,
-    /// With the agent's own reason, when it gave one.
-    Failed(Option<String>),
-}
-
-impl CompactionMark {
-    /// The compaction's end the update tells, if it tells one.
-    pub fn read(self, update: &Value) -> Option<Compaction> {
-        let field = update.pointer(self.pointer)?;
-        match field.get("status").and_then(Value::as_str)? {
-            "completed" => Some(Compaction::Done),
-            "failed" => Some(Compaction::Failed(
-                field
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .and_then(|reason| reason.lines().next())
-                    .map(str::trim)
-                    .filter(|reason| !reason.is_empty())
-                    .map(|reason| reason.chars().take(200).collect()),
-            )),
             _ => None,
         }
     }
@@ -243,7 +189,6 @@ fn route(key: AgentId) -> Option<Route> {
             manifest: include_str!("../../contracts/desk-adapters/pi/package.json"),
             lock: include_str!("../../contracts/desk-adapters/pi/package-lock.json"),
         }),
-        AgentId::OpenCode => Route::Native(&["acp"]),
         AgentId::Omp => Route::Native(&["--mode", "acp"]),
         AgentId::Antigravity => Route::Native(&["acp"]),
         AgentId::Grok => Route::Native(&["agent", "--no-leader", "stdio"]),
@@ -281,7 +226,7 @@ pub struct Paths<'a> {
     /// The environment a new terminal of the account starts with
     /// (`hide_platform::programs::account_environment`), which an agent the
     /// operator starts in a pane has: a provider key its own configuration
-    /// reads (OpenCode's `{env:…}`, `ANTHROPIC_API_KEY`), its settings
+    /// reads (`ANTHROPIC_API_KEY`), its settings
     /// folder (`CODEX_HOME`). A pane's identity and Hide's own variables in
     /// it are left out ([`crate::host::from_account`]), and Desk's own
     /// variables win over it.
@@ -380,11 +325,9 @@ mod tests {
     #[test]
     fn desk_speaks_with_every_agent_the_catalog_can_start_by_its_engine_kind() {
         let names: Vec<&str> = AdapterId::all().map(AdapterId::as_str).collect();
-        assert_eq!(
-            names,
-            ["claude", "codex", "grok", "opencode", "pi", "omp", "agy"]
-        );
+        assert_eq!(names, ["claude", "codex", "grok", "pi", "omp", "agy"]);
         for adapter in AdapterId::all() {
+            assert!(!adapter.login_command().is_empty());
             assert_eq!(AdapterId::parse(adapter.as_str()), Some(adapter));
             assert_eq!(
                 serde_json::to_value(adapter).unwrap(),
@@ -396,7 +339,10 @@ mod tests {
             serde_json::from_value::<AdapterId>(json!("claude")).unwrap(),
             AdapterId::CLAUDE
         );
-        assert!(serde_json::from_value::<AdapterId>(json!("cursor")).is_err());
+        // One Hide no longer starts does not.
+        for retired in ["cursor", "opencode"] {
+            assert!(serde_json::from_value::<AdapterId>(json!(retired)).is_err());
+        }
     }
 
     #[test]
@@ -442,32 +388,6 @@ mod tests {
             .iter()
             .find(|(name, _)| name == key)
             .map(|(_, value)| value.clone())
-    }
-
-    #[test]
-    fn opencode_s_compaction_end_reads_from_its_meta_field() {
-        let mark = AdapterId::OPENCODE.compaction_mark().unwrap();
-        // An adapter whose definition names no field tells it in its reply.
-        assert_eq!(AdapterId::CLAUDE.compaction_mark(), None);
-        // The updates OpenCode 2.0.29 sent for `/compact` (mission-101 slash-research probe).
-        let update = |status: Value| json!({"sessionUpdate": "session_info_update", "_meta": {"opencode/compaction": status}});
-        assert_eq!(
-            mark.read(&update(json!({"status": "started", "reason": "manual"}))),
-            None
-        );
-        assert_eq!(
-            mark.read(&update(json!({"status": "failed", "reason": "manual",
-                "error": {"type": "compaction.unavailable", "message": "Nothing to compact yet"}}))),
-            Some(Compaction::Failed(Some("Nothing to compact yet".into())))
-        );
-        assert_eq!(
-            mark.read(&update(json!({"status": "completed"}))),
-            Some(Compaction::Done)
-        );
-        assert_eq!(
-            mark.read(&json!({"sessionUpdate": "session_info_update", "title": "x"})),
-            None
-        );
     }
 
     #[test]
@@ -517,7 +437,6 @@ mod tests {
             (OsString::from("HIDE_PANE_ID"), OsString::from("p1")),
         ];
         for (adapter, cli, args) in [
-            (AdapterId::OPENCODE, "/opt/bin/opencode", &["acp"][..]),
             (AdapterId::OMP, "/opt/bin/omp", &["--mode", "acp"][..]),
             (AdapterId::ANTIGRAVITY, "/opt/bin/agy", &["acp"][..]),
             (

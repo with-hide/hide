@@ -19,6 +19,29 @@ use crate::{
     SkipReason,
 };
 
+/// The most of agy's settings file read for its chosen model.
+const SETTINGS_LIMIT_BYTES: u64 = 1024 * 1024;
+
+/// The model agy's settings file says the account runs, by the name agy
+/// shows for it (`"model": "Gemini 4 Neon (Medium)"`); `/model` in any of
+/// its conversations writes it there, and the conversations' own records
+/// name no model. `None` when the file or the key is missing.
+pub(crate) fn chosen_model(settings: &Path) -> Result<Option<String>> {
+    let file = match crate::source::open(settings) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(anyhow!("antigravity_settings_unreadable")),
+    };
+    let bytes = crate::source::window::read_up_to(&file, SETTINGS_LIMIT_BYTES)
+        .map_err(|_| anyhow!("antigravity_settings_unreadable"))?;
+    if bytes.len() as u64 > SETTINGS_LIMIT_BYTES {
+        return Err(anyhow!("antigravity_settings_capacity"));
+    }
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| anyhow!("antigravity_settings_unreadable"))?;
+    Ok(value["model"].as_str().map(str::to_owned))
+}
+
 /// A conversation's transcript, below its folder.
 const TRANSCRIPT: [&str; 3] = [".system_generated", "logs", "transcript_full.jsonl"];
 const DATABASE: &str = "conversation_summaries.db";
@@ -78,9 +101,39 @@ pub fn valid_id(id: &str) -> bool {
 
 /// The transcript of conversation `id`, built from the id alone.
 pub fn transcript(home: &Path, id: &str) -> PathBuf {
-    TRANSCRIPT
-        .iter()
-        .fold(directory(home, id), |path, name| path.join(name))
+    transcript_in(directory(home, id))
+}
+
+fn transcript_in(folder: PathBuf) -> PathBuf {
+    TRANSCRIPT.iter().fold(folder, |path, name| path.join(name))
+}
+
+/// The session file a listing of agy's conversations folder takes for
+/// `entry`, one of that folder's own entries: a conversation folder, named
+/// by its id, gives its transcript, and never the tool output and artifacts
+/// beside it; any other entry gives none, and so does a folder on the way
+/// that is a link, which leads out of agy's folder, since a listing follows
+/// no link for any format. The caller checks the transcript itself, as it
+/// checks every file it lists. Every listing that walks agy's folder
+/// (links, usage) takes its files here.
+pub(crate) fn listed(entry: &Path) -> Option<PathBuf> {
+    let id = entry.file_name()?.to_str()?;
+    if !valid_id(id) {
+        return None;
+    }
+    let real_folder = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    let (file, folders) = TRANSCRIPT.split_last()?;
+    let mut path = entry.to_path_buf();
+    if !real_folder(&path) {
+        return None;
+    }
+    for folder in folders {
+        path.push(folder);
+        if !real_folder(&path) {
+            return None;
+        }
+    }
+    Some(path.join(file))
 }
 
 /// The conversation id a transcript path names.
@@ -115,7 +168,7 @@ pub(crate) fn checked_path(
     path: &Path,
 ) -> std::result::Result<PathBuf, crate::RootRefusal> {
     let checked = crate::native_file::checked_path_under(home, sessions(), path)?;
-    let root = hide_platform::fs::identity::canonical(&home.join(sessions()))
+    let root = hide_platform::fs::identity::canonical(home.join(sessions()))
         .map_err(|_| crate::RootRefusal::Outside)?;
     let relative = checked
         .strip_prefix(root)
@@ -538,12 +591,36 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
         Some("SYSTEM_MESSAGE" | "EPHEMERAL_MESSAGE") => {
             event("user", EventKind::Injected, content.trim())
         }
-        // A tool's result names no tool; only the addresses it printed count.
-        Some("GENERIC") if !content.is_empty() => {
-            LineResult::Sightings(crate::sightings_in(&[content], at))
-        }
+        // A tool's result names no tool; only the addresses it printed count,
+        // at the time the tool ended.
+        Some("GENERIC") if !content.is_empty() => LineResult::Sightings(crate::sightings_in(
+            &[content],
+            completed_at(content).unwrap_or(at),
+        )),
         _ => LineResult::Ignore,
     }
+}
+
+/// When a result step's tool ended, from the timing header agy writes at
+/// the top of the step (`Completed At: 2026-12-01T16:53:15+09:00`). The
+/// step's own `created_at` is when the tool started (agy 1.4 and later), so
+/// a `gh pr create` that ran 53 s printed its address 53 s after it; read
+/// at its start, the print fell outside the time a pull request is judged
+/// made by.
+fn completed_at(content: &str) -> Option<u64> {
+    content
+        .lines()
+        .take_while(|line| timing_line(line))
+        .find_map(|line| line.strip_prefix(COMPLETED))
+        .and_then(|value| crate::parse_rfc3339_unix_ms(value.trim()))
+}
+
+const COMPLETED: &str = "Completed At: ";
+
+/// A line of the timing header agy writes at the top of a result step,
+/// before the tool's own text.
+pub(crate) fn timing_line(line: &str) -> bool {
+    line.starts_with("Created At: ") || line.starts_with(COMPLETED)
 }
 
 /// A prompt the operator typed: a `USER_INPUT` step a hook did not inject

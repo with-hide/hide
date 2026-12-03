@@ -1,9 +1,8 @@
 //! Registrations Hide owes an agent it started whose session the engine has not
-//! shown yet. Codex runs its session hook at its first turn and OpenCode 2
-//! makes no session before its first prompt, so a fork, or a spawn given no
-//! prompt, can rest without one for as long as the operator leaves it. The
-//! registration is kept as a wait in the ledger instead of failing after a
-//! fixed time.
+//! shown yet. Codex runs its session hook at its first turn, so a fork, or a
+//! spawn given no prompt, can rest without one for as long as the operator
+//! leaves it. The registration is kept as a wait in the ledger instead of
+//! failing after a fixed time.
 //!
 //! The lineage writer reads each agent list the engine answers against the waits
 //! on its server ([`plan`], on the session-sync thread, with no I/O) and its
