@@ -2474,6 +2474,109 @@ fn a_runs_pane_is_the_runs_row_before_its_agent_registers() {
     assert_eq!(needs_you(&mut runtime), (Vec::new(), 0));
 }
 
+/// Operator decision 2026-12-03 (mission-126): a View a repeating
+/// automation's run opened is its result, published to the operator's lists
+/// as any agent's View is: in Working with its chip while the run works, in
+/// 읽을 것 once it stopped, and never in 내 차례; read, the run is Hide's
+/// again and leaves the lists.
+#[test]
+fn a_repeating_runs_view_is_listed_while_it_works_and_to_read_once_it_stops() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.tick(1);
+    harness.show(&pane, working);
+    harness.focus_in_own_folder(&pane);
+    // The row as the lists and the phone read it: its group, whether its
+    // wire row says `unlisted` (the phone drops such a row), and the scope's
+    // count of that group with the navigator's one 내 차례 count.
+    let published = |harness: &Harness| {
+        let mut runtime = harness.runtime.lock().unwrap();
+        runtime.refresh_agent_lineage();
+        let (needs_you, _) = lines(&mut runtime);
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == pane)
+            .unwrap();
+        let wire = serde_json::to_value(row).unwrap();
+        let groups = &runtime.snapshot.navigator.agent_scope.groups;
+        (
+            row.group.clone(),
+            wire.get("unlisted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            (groups.working, groups.done),
+            needs_you,
+        )
+    };
+    let (group, unlisted, (working_before, done_before), needs_before) = published(&harness);
+    assert_eq!(
+        (group.as_str(), unlisted),
+        ("seen", true),
+        "a run is Hide's"
+    );
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        runtime.snapshot.navigator.focused_checkout_id = None;
+        let own = runtime.snapshot.navigator.workspaces.last_mut().unwrap();
+        own.checkouts[0].tabs[0].panes[0].terminal_id = Some(format!("terminal-{pane}"));
+        super::unseen_views::open(&mut runtime, &pane, "report.html");
+    }
+    assert_eq!(
+        published(&harness),
+        (
+            "working".to_owned(),
+            false,
+            (working_before + 1, done_before),
+            needs_before
+        ),
+        "working, the run's View stands with the working rows"
+    );
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter_mut()
+            .find(|row| row.pane_id == pane)
+            .unwrap();
+        row.set_activity("stopped");
+    }
+    assert_eq!(
+        published(&harness),
+        (
+            "done".to_owned(),
+            false,
+            (working_before, done_before + 1),
+            needs_before
+        ),
+        "stopped, it is to read and never the operator's turn"
+    );
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter_mut()
+            .find(|row| row.pane_id == pane)
+            .unwrap();
+        row.unread = false;
+        row.views_unread = false;
+    }
+    let (group, unlisted, _, needs) = published(&harness);
+    assert_eq!(
+        (group.as_str(), unlisted, needs),
+        ("seen", true, needs_before),
+        "read, the run is Hide's again"
+    );
+}
+
 /// Verify round 2 (N1): a finished run's terminal in the tab the core has
 /// in front is on screen only while a window draws it; with no window
 /// attached it closes, so the core can go idle.

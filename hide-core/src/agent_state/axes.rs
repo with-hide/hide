@@ -806,12 +806,20 @@ pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
 /// 태스크 list, the checkout counts, the phone): a row Hide AI's home or an
 /// external tool keeps is listed only while it is in Needs You, the one
 /// place its owner calls the operator out (PRD hide-ai-work-home D-13, PRD
-/// hide-external-control B26, B29). The group is the row's as derived, a
-/// raise and a person's turn included, so the lists agree with the raised
-/// Needs You and the phone, which read the same group. This is the one
-/// decision, so no list filters on its own; `unlisted` publishes it.
+/// hide-external-control B26, B29), and a home's row whose View is its
+/// result ([`Ownership::HideAi`]'s `look_reads`, a repeating automation's
+/// run) also while that View waits to be read, in Working or Unread as its
+/// group says (operator decision 2026-12-03). The group is the row's as
+/// derived, a raise and a person's turn included, so the lists agree with
+/// the raised Needs You and the phone, which read the same group. This is
+/// the one decision, so no list filters on its own; `unlisted` publishes it.
 pub fn listed_for_operator(agent: &SidebarAgentSnapshot) -> bool {
-    !kept_elsewhere(agent) || agent.group == AgentGroup::NeedsYou.name()
+    match ownership_of(agent) {
+        Ownership::HideAi {
+            look_reads: true, ..
+        } if look_unread(agent) => true,
+        _ => !kept_elsewhere(agent) || agent.group == AgentGroup::NeedsYou.name(),
+    }
 }
 
 /// The demand axis of a projected row, for callers outside this module.

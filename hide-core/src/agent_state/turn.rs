@@ -769,12 +769,16 @@ pub fn agent_group_for(
         // called out only for what the operator has to do: the agent's own
         // question or block, read like any row's, or the home's turn. For a
         // home that shows no result of its own, a View the agent opened is
-        // the result, to read once the work stopped (operator decision
-        // 2026-12-03).
+        // the result, as any agent's is: in Working while the work runs and
+        // to read once it stopped (operator decision 2026-12-03).
         return if operator_turn || blocked || (demand != AgentDemand::None && unread) {
             AgentGroup::NeedsYou
-        } else if look_reads && look && !running {
-            AgentGroup::Done
+        } else if look_reads && look {
+            if running {
+                AgentGroup::Working
+            } else {
+                AgentGroup::Done
+            }
         } else {
             AgentGroup::Seen
         };
@@ -1853,10 +1857,10 @@ mod row_tests {
     }
 
     /// PRD automations B15: a View an automation run's agent opened is the
-    /// run's result, to read once the run stopped, since the automation's
-    /// home shows no result of its own; it is never the operator's turn
-    /// (operator decision 2026-12-03). Another Hide AI home's row stays
-    /// Seen for it, and so does a run still working.
+    /// run's result, in Working while the run works and to read once it
+    /// stopped, as any agent's View is, since the automation's home shows no
+    /// result of its own; it is never the operator's turn (operator decision
+    /// 2026-12-03). Another Hide AI home's row stays Seen for it.
     #[test]
     fn a_view_an_automation_run_opened_is_to_read_and_another_homes_is_not() {
         let group = |look_reads, activity| {
@@ -1875,7 +1879,7 @@ mod row_tests {
             )
         };
         assert_eq!(group(true, AgentActivity::Stopped), AgentGroup::Done);
-        assert_eq!(group(true, AgentActivity::Working), AgentGroup::Seen);
+        assert_eq!(group(true, AgentActivity::Working), AgentGroup::Working);
         assert_eq!(group(false, AgentActivity::Stopped), AgentGroup::Seen);
         assert!(
             crate::coordination::TaskKind::Automation
