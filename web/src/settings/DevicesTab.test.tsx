@@ -65,8 +65,11 @@ const sent = (events: Parameters<DispatchFn>[0][], kind: string) => events.filte
 it("says nothing about a healthy kit on a device row, and names the device by its name and system (B54; operator review 2026-11-23)", async () => {
   const { row, q, unmount } = await mount(state([remote("mini")]));
   const mini = row("mini")!;
-  expect(q('[data-device-subtitle="mini"]')?.textContent).toBe("macOS");
-  expect(q('[data-device-state="mini:ready"]')?.textContent).toBe("●connected");
+  // The same row as every device: its system under the name, its state at the right (Doop ①).
+  expect(mini.querySelector("[data-device-line]")?.textContent).toBe("macOS");
+  expect(mini.querySelector('[data-device-line="warn"]')).toBeNull();
+  expect(mini.getAttribute("data-device-state")).toBe("mini:ready");
+  expect(mini.querySelector("[data-device-status]")?.textContent).toBe("●connected");
   expect(mini.querySelector("[data-machine-kit], [data-kit-part], [data-kit-problem], [data-kit-reinstall], [data-device-host]")).toBeNull();
   // The old rows named the hide command, the hook files and the helper: none of it is on the row.
   expect(mini.textContent).not.toMatch(/hide command|Claude Code hook|Codex hook|installs to|bound to/);
@@ -150,7 +153,7 @@ it("shows a reinstall under way, and the first install, as one pending line", as
 it("shows helper failures on a connected device and consent before Herdr can connect (B54, bootstrap B1-B2)", async () => {
   const stopped = remote("mini", { host: { ...host, state: "unavailable", message: "The helper did not answer." } });
   const unavailable = await mount(state([stopped]));
-  expect(unavailable.q('[data-device-reason="mini"]')?.textContent).toContain("helper unavailable");
+  expect(unavailable.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toContain("helper unavailable");
   // The helper's own words are Connection details'.
   expect(unavailable.row("mini")?.textContent).not.toContain("The helper did not answer.");
   await act(async () => { unavailable.q('[data-device-host-retry="mini"]')?.click(); });
@@ -158,13 +161,13 @@ it("shows helper failures on a connected device and consent before Herdr can con
   await unavailable.unmount();
 
   const notAllowed = await mount(state([remote("studio", { host: { ...host, consent: "none", state: "not_allowed", helper_root: null } })]));
-  expect(notAllowed.q('[data-device-reason="studio"]')?.textContent).toContain("helper not allowed");
+  expect(notAllowed.q('[data-device-row="studio"] [data-device-line="warn"]')?.textContent).toContain("helper not allowed");
   expect(notAllowed.q('[data-device-host-allow-inline="studio"]')).not.toBeNull();
   await notAllowed.unmount();
 
   // A failed helper can prevent the device session from connecting.
   const down = await mount(state([remote("mini", { state: "unavailable", host: { ...host, state: "unavailable" } })]));
-  expect(down.q('[data-device-reason="mini"]')?.textContent).toContain("helper unavailable");
+  expect(down.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toContain("helper unavailable");
   expect(down.q('[data-device-host-retry="mini"]')).not.toBeNull();
   await down.unmount();
 
@@ -175,7 +178,7 @@ it("shows helper failures on a connected device and consent before Herdr can con
       host: { ...host, consent: "none", state: "not_allowed", helper_root: null },
     })]));
     try {
-      expect(blocked.q('[data-device-reason="studio"]')?.textContent).toContain("helper not allowed");
+      expect(blocked.q('[data-device-row="studio"] [data-device-line="warn"]')?.textContent).toContain("helper not allowed");
       await act(async () => { blocked.q('[data-device-host-allow-inline="studio"]')?.click(); });
       expect(document.body.querySelector('[data-device-host-allow-confirm="studio"]')).not.toBeNull();
       await act(async () => { (document.body.querySelector('[data-device-host-allow-go]') as HTMLButtonElement).click(); });
@@ -194,8 +197,10 @@ it("says an Intel Mac reached over ssh could not connect, once and in plain word
   })]));
   try {
     // One state, one plain reason.
-    expect(view.q('[data-device-state="mini:unavailable"]')?.textContent).toBe("!not connected");
-    expect(view.q('[data-device-reason="mini"]')?.textContent).toBe("Hide does not run on this device's system.");
+    expect(view.row("mini")?.getAttribute("data-device-state")).toBe("mini:unavailable");
+    expect(view.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("Hide does not run on this device's system.");
+    // The warning is the state: nothing else is said at the right.
+    expect(view.q('[data-device-row="mini"] [data-device-status]')).toBeNull();
     // The helper is the link: its unsupported line would say the same reason again.
     expect(view.q('[data-device-host]')).toBeNull();
     expect(view.row("mini")?.textContent).not.toContain(message);
@@ -216,7 +221,7 @@ it.each([
     host: { ...host, consent: "granted", state: "unavailable", message },
   })]));
   try {
-    expect(view.q('[data-device-reason="mini"]')?.textContent).toBe("helper unavailable");
+    expect(view.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("helper unavailable");
     expect(view.row("mini")?.textContent).not.toContain(message);
     // What the helper said stays one press away, in Connection details.
     await openMenu(view.q, "mini");
@@ -246,48 +251,41 @@ it("shows a paired machine once, as its pairing's row, and an SSH device beside 
   await unmount();
 });
 
-// Operator review 2026-11-23: this computer with its share, then every other machine in one group, then the phones; one Add window adds a Hide by its link or a machine over SSH.
-it("lists this computer, then every other machine in one group, and adds either kind from one window", async () => {
+// Mission-127, Doop ① ③: every computer in one group, this one first, then the phones; Add device asks which of three kinds.
+it("lists this computer first among every computer in one group, then the phones, and Add device asks phone, SSH server or computer with Hide", async () => {
   const { q, events, unmount } = await mount(state([remote("mini")]));
   const sections = [...document.querySelectorAll("[data-device-section]")].map((section) => section.getAttribute("data-device-section"));
-  expect(sections).toEqual(["this", "other", "phones"]);
-  const own = q('[data-device-section="this"] [data-device-row="local"]')!;
-  // This computer's row is its name and system, with Share; nothing about the daemon or what is selected.
-  // jsdom is no Mac: the row names this machine as its system does.
+  expect(sections).toEqual(["computers", "phones"]);
+  const rows = [...q('[data-device-section="computers"]')!.querySelectorAll("[data-device-row]")].map((row) => row.getAttribute("data-device-row"));
+  expect(rows).toEqual(["local", "mini"]);
+  const own = q('[data-device-row="local"]')!;
+  // This computer's row is its name, with its system and that it is this one; nothing about the daemon, and no share.
   expect(own.querySelector("[data-device-name]")?.textContent).toBe("This computer");
-  expect(own.querySelector("[data-device-state]")).toBeNull();
+  expect(own.querySelector("[data-device-line]")?.textContent).toMatch(/This computer$/);
+  expect(own.querySelector("[data-device-status]")).toBeNull();
   expect(own.textContent).not.toMatch(/local, no SSH alias|this daemon's machine|selected/);
-  expect(own.querySelector("[data-pair-share-make]")?.textContent).toBe("Share");
-  expect(q('[data-device-section="other"] [data-device-row="mini"]')).not.toBeNull();
-  expect(q("[data-devices-guide]")).toBeNull();
+  expect(own.querySelector("[data-pair-share-make]")).toBeNull();
   // The line on top says what connecting gives, and Try it opens the practice's connection chapter.
-  expect(q("[data-devices-intro]")?.textContent).toContain("use it just like This computer");
+  expect(q("[data-devices-intro]")?.textContent).toContain("Try it");
   await act(async () => { q("[data-device-add-open]")?.click(); });
-  const dialog = () => document.body.querySelector("[data-add-device-dialog]");
-  // It asks computer or phone first; a computer opens on a Hide's link, and the other choice is the SSH list.
-  await act(async () => { dialog()?.querySelector<HTMLElement>('[data-add-choice="computer"]')?.click(); });
-  expect(dialog()?.querySelector("[data-add-by-link]")).not.toBeNull();
-  expect(dialog()?.querySelector('[data-ssh-hosts-state]')).toBeNull();
-  await act(async () => { dialog()?.querySelector<HTMLElement>('[data-add-kind-choice="ssh"]')?.click(); });
-  expect(dialog()?.querySelector("[data-add-by-link]")).toBeNull();
-  expect(dialog()?.querySelector("[data-ssh-hosts-state]")).not.toBeNull();
+  const choices = [...document.body.querySelectorAll("[data-add-choice]")].map((choice) => choice.getAttribute("data-add-choice"));
+  expect(choices).toEqual(["phone", "ssh", "hide"]);
+  await act(async () => { document.body.querySelector<HTMLElement>('[data-add-choice="ssh"]')?.click(); });
+  expect(document.body.querySelector('[data-add-device-dialog="ssh"] [data-ssh-hosts-state]')).not.toBeNull();
+  expect(document.body.querySelector("[data-add-choose]")).toBeNull();
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await act(async () => { q("[data-device-add-open]")?.click(); });
+  await act(async () => { document.body.querySelector<HTMLElement>('[data-add-choice="hide"]')?.click(); });
+  expect(document.body.querySelector("[data-add-computer] [data-add-by-link]")).not.toBeNull();
   expect(events.length).toBeGreaterThan(0);
   await unmount();
 });
 
-it("guides a first device in three steps while no other machine is connected", async () => {
+it("draws a computer with no other device as its own row alone, with no guide (Doop ①)", async () => {
   const { q, unmount } = await mount(state([]));
-  const guide = q("[data-devices-guide]")!;
-  expect([...guide.querySelectorAll("li")].map((step) => step.textContent)).toEqual([
-    "Press + Add device",
-    "Open the link on that computer, or pick it over SSH and Hide installs itself there",
-    "Then it works just like This computer: open a terminal on that computer and run agents",
-  ]);
+  expect(q("[data-devices-guide]")).toBeNull();
+  expect([...q('[data-device-section="computers"]')!.querySelectorAll("[data-device-row]")].map((row) => row.getAttribute("data-device-row"))).toEqual(["local"]);
   await unmount();
-  const other = await mount({ ...state([]), pairing: null } as never);
-  expect(other.q("[data-devices-guide]")).toBeNull();
-  expect(other.q("[data-devices-empty]")?.textContent).toBe("No other device yet.");
-  await other.unmount();
 });
 
 it("renames an SSH device from its ⋯, which the core keeps (c2)", async () => {
@@ -314,8 +312,7 @@ it("opens the row of a device Add device lists as added, which reads its machine
   } as never);
   await act(async () => { q("[data-device-add-open]")?.click(); });
   const dialog = () => document.body.querySelector("[data-add-device-dialog]");
-  await act(async () => { dialog()?.querySelector<HTMLElement>('[data-add-choice="computer"]')?.click(); });
-  await act(async () => { dialog()?.querySelector<HTMLElement>('[data-add-kind-choice="ssh"]')?.click(); });
+  await act(async () => { dialog()?.querySelector<HTMLElement>('[data-add-choice="ssh"]')?.click(); });
   expect(sent(events, "pairing_look_switch")).toHaveLength(0);
   await act(async () => { dialog()?.querySelector<HTMLElement>('[data-ssh-host-server="mini"]')?.click(); });
   expect(dialog()).toBeNull();
@@ -452,7 +449,7 @@ it("draws a changed server key with its terminal check and a connection that cou
   const unavailable = { ...host, state: "unavailable" as const, message: "Host key verification failed." };
   const changed = await mount(state([remote("mini", { state: "unavailable", problem: "host_key_changed", message: "Host key verification failed.", host: unavailable })]));
   try {
-    expect(changed.q('[data-device-reason="mini"]')?.textContent).toBe("Server key changed");
+    expect(changed.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("Server key changed");
     expect(changed.q('[data-device-problem-command="mini"]')?.textContent).toBe("ssh mini");
     // The terminal check is its one action: a retry before it would be refused again.
     expect(changed.q('[data-device-retry="mini"]')).toBeNull();
@@ -465,7 +462,7 @@ it("draws a changed server key with its terminal check and a connection that cou
   const policy = "tailscale: tailnet policy does not permit you to SSH to this node";
   const lost = await mount(state([remote("mini", { state: "unavailable", problem: "cannot_connect", message: policy, host: { ...unavailable, message: policy } })]));
   try {
-    expect(lost.q('[data-device-reason="mini"]')?.textContent).toBe("Couldn't connect");
+    expect(lost.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("Couldn't connect");
     // ssh's last line is Connection details'.
     expect(lost.row("mini")?.textContent).not.toContain(policy);
     expect(lost.q('[data-device-retry="mini"]')?.textContent).toBe("Retry");
@@ -474,7 +471,7 @@ it("draws a changed server key with its terminal check and a connection that cou
   }
   const missing = await mount(state([remote("mini", { state: "unavailable", problem: "ssh_missing", message: "/usr/bin/ssh was not found on this computer", host: unavailable })]));
   try {
-    expect(missing.q('[data-device-reason="mini"]')?.textContent).toBe("This computer has no ssh. Install the OpenSSH client.");
+    expect(missing.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("This computer has no ssh. Install the OpenSSH client.");
     expect(missing.row("mini")?.textContent).not.toContain("was not found");
   } finally {
     await missing.unmount();
@@ -485,7 +482,7 @@ it("draws a Hide an update replaced as opening Hide again, with no Retry from it
   const unavailable = { ...host, state: "unavailable" as const, message: "Hide was updated since it started." };
   const view = await mount(state([remote("mini", { state: "unavailable", problem: "hide_updated", message: "Hide was updated since it started.", host: unavailable })]));
   try {
-    expect(view.q('[data-device-reason="mini"]')?.textContent).toBe("Hide was updated after it started. Quit Hide and open it again to connect.");
+    expect(view.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("Hide was updated after it started. Quit Hide and open it again to connect.");
     // Only Hide opened again can connect: a retry from this one starts the same old program.
     expect(view.q('[data-device-retry="mini"]')).toBeNull();
     expect(view.q('[data-device-host]')).toBeNull();
@@ -497,7 +494,7 @@ it("draws a Hide an update replaced as opening Hide again, with no Retry from it
 it("reads a refused sign-in with the same Sign in as a needed one", async () => {
   const view = await mount(state([remote("mini", { state: "unavailable", problem: "sign_in_refused", message: "Permission denied (publickey,password).", host: { ...host, state: "unavailable", message: "Permission denied (publickey,password)." } })]));
   try {
-    expect(view.q('[data-device-reason="mini"]')?.textContent).toBe("Sign-in refused");
+    expect(view.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("Sign-in refused");
     expect(view.q('[data-device-retry="mini"]')?.textContent).toBe("Sign in");
     expect(view.row("mini")?.textContent).not.toContain("Permission denied");
   } finally {
@@ -510,7 +507,7 @@ it("stops a reconnect nobody could be asked for at Sign in, which starts an atte
   next.rest.status.remote = [{ target_id: "mini", state: "unavailable", message: null }];
   const view = await mount(next);
   try {
-    expect(view.q('[data-device-reason="mini"]')?.textContent).toBe("Sign-in needed");
+    expect(view.q('[data-device-row="mini"] [data-device-line="warn"]')?.textContent).toBe("Sign-in needed");
     const signIn = view.q('[data-device-retry="mini"]')!;
     expect(signIn.textContent).toBe("Sign in");
     await act(async () => { signIn.click(); });
@@ -523,8 +520,10 @@ it("stops a reconnect nobody could be asked for at Sign in, which starts an atte
 it("points a Windows device whose Hide did not start at turning Smart App Control off, and no other failure (issue 2855)", async () => {
   const windows = { ...host, platform: "windows x86_64" };
   const silent = await mount(state([remote("win", { label: "Windows PC", state: "unavailable", problem: "windows_not_started", host: windows })]));
-  const line = silent.q('[data-device-reason="win"]');
-  expect(line?.textContent).toBe("Hide did not start on Windows · if Smart App Control is on, how to turn it off");
+  const line = silent.q('[data-device-row="win"] [data-device-line="warn"]');
+  expect(line?.textContent).toBe("Hide did not start on Windows");
+  // Where to let it, under the row (Doop ②).
+  expect(silent.q('[data-device-row="win"] [data-device-sac-docs="win"]')?.closest("[data-device-line]")).toBeNull();
   expect(silent.q('[data-device-sac-docs="win"]')?.getAttribute("href")).toBe("https://withhide.dev/docs/reference/troubleshooting/#smart-app-control-blocks-hide-on-windows-11");
   await silent.unmount();
 

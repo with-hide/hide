@@ -53,10 +53,21 @@ async function mount(pairing: PairingView | null, peers: Peer[] = [], guest_pane
 
 const last = (events: Parameters<DispatchFn>[0][]) => events.at(-1);
 
-it("makes a link when the share window opens, walks its steps, and allows a pasted link in its last step (B1, B2)", async () => {
+/** Opens Add device › 컴퓨터 with Hide, the window both ways of pairing two Hides share (Doop ⑤). */
+async function openComputer(screen: Awaited<ReturnType<typeof mount>>) {
+  await screen.press("[data-device-add-open]");
+  await screen.press('[data-add-choice="hide"]');
+}
+
+it("makes this computer's link only when Share is pressed, shows it again rather than making another, and the allow window takes over once a machine pasted it (Doop ⑤; B1, B2)", async () => {
   vi.useFakeTimers({ now: 19_000, toFake: ["Date"] });
   const idleScreen = await mount(idle);
-  expect(idleScreen.q("[data-pair-share]"), "the window opens on a press").toBeNull();
+  await openComputer(idleScreen);
+  expect(idleScreen.q("[data-add-computer]")).not.toBeNull();
+  expect([...document.body.querySelectorAll("[data-add-computer-way]")].map((way) => way.getAttribute("data-add-computer-way"))).toEqual(["open", "share"]);
+  // Opening the window makes nothing.
+  expect(idleScreen.events.filter((event) => event.kind === "pairing_share")).toHaveLength(0);
+  expect(idleScreen.q("[data-pair-share]")?.dataset.pairShare).toBe("none");
   await idleScreen.press("[data-pair-share-make]");
   expect(last(idleScreen.events)).toMatchObject({ kind: "pairing_share", payload: { language: "en" } });
   expect(idleScreen.q("[data-pair-share]")?.dataset.pairShare).toBe("making");
@@ -64,47 +75,62 @@ it("makes a link when the share window opens, walks its steps, and allows a past
 
   const offer = { link: "hide://pair#v=1&id=ab&s=cd", expires_unix_ms: 9 * 60_000 };
   const shared = await mount({ ...idle, offer });
-  await shared.press("[data-pair-share-make]");
+  await openComputer(shared);
   // A link already shared is shown again, not made again.
   expect(shared.events.filter((event) => event.kind === "pairing_share")).toHaveLength(0);
-  expect(shared.q("[data-pair-link]")?.textContent).toBe("hide://pair#v=1&id=ab&s=cd");
-  expect(shared.q("[data-pair-share]")?.textContent).toContain("8:41 left · works once");
-  const steps = () => [...document.body.querySelectorAll("[data-pair-step]")].map((step) => step.getAttribute("data-pair-step-state"));
-  expect(steps()).toEqual(["on", "later", "later"]);
-  expect(shared.q('[data-pair-step="2"]')?.textContent).toContain("Settings › Devices › Add device › A computer with Hide");
+  expect((shared.q("[data-pair-link]") as HTMLInputElement).value).toBe("hide://pair#v=1&id=ab&s=cd");
+  expect(shared.q("[data-pair-left]")?.textContent).toContain("8:41 left · works once");
+  expect(shared.q("[data-add-computer-words]")?.textContent).toContain("four words");
 
-  // A machine pastes the link: its words show in the last step, and the allow window stays out of the way.
+  // A machine pastes the link: this window makes way for the allow window and its words.
   const ask = { id: 7, key: "cd".repeat(32), device: "macbook", name: "MacBook", kind: "link" as const, words: WORDS, expires_unix_ms: 2 * 60_000 };
-  await act(async () => useShellStore.setState({ pairing: { ...idle, asks: [ask] } }));
-  expect(shared.q("[data-pair-share]")?.dataset.pairShare).toBe("words");
-  expect(steps()).toEqual(["done", "done", "on"]);
-  expect(shared.q('[data-pair-step="3"] [data-pair-words]')?.getAttribute("data-pair-words")).toBe(WORDS.join(" "));
-  expect(shared.q("[data-pair-allow]")).toBeNull();
-  await shared.press("[data-pair-allow-go]");
-  expect(last(shared.events)).toMatchObject({ kind: "pairing_answer", payload: { ask: 7, allow: true } });
-  expect(shared.q("[data-pair-share]"), "allowing closes the window").toBeNull();
+  await act(async () => useShellStore.setState({ pairing: { ...idle, offer, asks: [ask] } }));
+  expect(shared.q("[data-add-computer]")).toBeNull();
+  expect(shared.q("[data-pair-allow]")?.getAttribute("data-pair-allow")).toBe("link");
+  expect(shared.q("[data-pair-words]")?.getAttribute("data-pair-words")).toBe(WORDS.join(" "));
   await shared.unmount();
 
   // Ending the link from the window.
   const ending = await mount({ ...idle, offer });
-  await ending.press("[data-pair-share-make]");
+  await openComputer(ending);
   await ending.press("[data-pair-share-end]");
   expect(last(ending.events)).toMatchObject({ kind: "pairing_end_share" });
-  expect(ending.q("[data-pair-share]")).toBeNull();
   await ending.unmount();
 });
 
-it("lists a paired machine with its state, its direction and the one action its state offers (B21, B24, B50)", async () => {
+it("opens another computer by a pasted link, and closes for the pairing window once the daemon took it (Doop ⑤; B2)", async () => {
+  const screen = await mount(idle);
+  await openComputer(screen);
+  const go = screen.q("[data-add-link-go]") as HTMLButtonElement;
+  expect(go.disabled, "nothing to connect yet").toBe(true);
+  const input = screen.q("[data-add-link-input]") as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " hide://pair#v=1&id=ab&s=cd ");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await screen.press("[data-add-link-go]");
+  const sent = last(screen.events)!;
+  expect(sent).toMatchObject({ kind: "pairing_join", payload: { link: "hide://pair#v=1&id=ab&s=cd" } });
+  const request = (sent.payload as { request_id: string }).request_id;
+  await act(async () => useShellStore.setState({ pairingResult: { verb: "join", ok: false, request_id: request, reason: "link_expired" } as never }));
+  expect(screen.q("[data-add-link-refused]")?.getAttribute("data-add-link-refused")).toBe("link_expired");
+  await act(async () => useShellStore.setState({ pairingResult: { verb: "join", ok: true, request_id: request } as never }));
+  expect(screen.q("[data-add-computer]")).toBeNull();
+  await screen.unmount();
+});
+
+it("lists a paired machine with its state, its problem as the warning sentence and the one action its state offers (Doop ① ②; B21, B24, B50)", async () => {
   const guest = peer({ key: "cd".repeat(32), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", path: "relay" });
   const lost = peer({ connected: false, path: null, reason: "relay_unreachable" });
   const { q, press, events, unmount } = await mount({ ...idle, requests: [] }, [guest, lost]);
   const row = (id: string) => q(`[data-peer-row="${id}"]`);
   expect(row("macbook")?.textContent).toContain("MacBook");
-  // Connected says only that; the path and who opens whom are Connection details'.
-  expect(q('[data-peer-status="macbook"]')?.textContent).toBe("●Connected");
+  // The path and who opens whom are Connection details'; a machine that only opens this one offers to be opened too, in the place of its state.
   expect(row("macbook")?.querySelector("[data-peer-direction]")).toBeNull();
-  expect(q('[data-peer-status="windows-pc"]')?.textContent).toBe("!Not connected");
-  expect(q('[data-peer-reason="windows-pc"]')?.textContent).toBe("the relay cannot be reached");
+  expect(row("macbook")?.querySelector("[data-device-status]")).toBeNull();
+  // A problem is the warning sentence, and its one action stands where the state would (Doop ②).
+  expect(row("windows-pc")?.querySelector('[data-device-line="warn"]')?.textContent).toBe("the relay cannot be reached");
+  expect(row("windows-pc")?.querySelector("[data-device-status]")).toBeNull();
   await press('[data-peer-retry="windows-pc"]');
   // An ask names the machine by its connection id, never by the device id it says of itself.
   expect(last(events)).toMatchObject({ kind: "pairing_retry", payload: { device: lost.key } });
@@ -120,9 +146,9 @@ it("names a paired machine's system as its device reports it, and none before th
   const linux = peer({ key: "cd".repeat(32), device_id: "office", name: "Office Linux" });
   const fresh = peer();
   const { q, unmount } = await mount(idle, [linux, fresh], [], [{ id: "office", label: "Office Linux", kind: "remote", state: "ready", peer_key: linux.key, host: { platform: "linux x86_64" } as Device["host"] }]);
-  expect(q('[data-peer-system="office"]')?.textContent).toBe("Linux");
+  expect(q('[data-peer-row="office"] [data-device-line]')?.textContent).toBe("Linux");
   // This computer's own system is never said of another machine.
-  expect(q('[data-peer-system="windows-pc"]')).toBeNull();
+  expect(q('[data-peer-row="windows-pc"] [data-device-line]')).toBeNull();
   await unmount();
 });
 
@@ -143,27 +169,32 @@ it("names a machine a device was switched onto by that device's name, as the rai
   await unmount();
 });
 
-it("says the Tailscale tip only on a row connected through the relay, and keeps the path and direction in Connection details (D-86)", async () => {
+it("says nothing of the relay on the row, and says in Connection details that Tailscale would skip it only for a relayed machine (D-86; mission-127)", async () => {
   const relayed = peer({ key: "cd".repeat(32), device_id: "office", name: "Office Linux", path: "relay" });
   const direct = peer({ path: "tailscale" });
   const { q, press, unmount } = await mount(idle, [relayed, direct]);
-  expect(q('[data-peer-relay-tip="office"]')?.textContent).toBe("Connected through the relay · turn on Tailscale on both computers and they connect directly, which is faster");
-  expect(q('[data-peer-relay-tip="windows-pc"]')).toBeNull();
-  await act(async () => { q('[data-peer-menu="windows-pc"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-  await press('[data-peer-details="windows-pc"]');
-  const details = q('[data-peer-details-dialog="windows-pc"]');
-  expect(details?.querySelector("[data-peer-route]")?.textContent).toBe("Tailscale");
-  expect(details?.querySelector("[data-peer-direction]")?.textContent).toBe("this computer opens it");
+  expect(q('[data-peer-row="office"] [data-device-line]')).toBeNull();
+  expect(q('[data-peer-row="office"] [data-device-status]')?.textContent).toBe("●Connected");
+  const details = async (id: string) => {
+    await act(async () => { q(`[data-peer-menu="${id}"]`)?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await press(`[data-peer-details="${id}"]`);
+    return q(`[data-peer-details-dialog="${id}"]`);
+  };
+  const office = await details("office");
+  expect(office?.querySelector('[data-peer-relay-tip="office"]')?.textContent).toBe("Connected through the relay · turn on Tailscale on both computers and they connect directly, which is faster");
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  const pc = await details("windows-pc");
+  expect(pc?.querySelector("[data-peer-route]")?.textContent).toBe("Tailscale");
+  expect(pc?.querySelector("[data-peer-direction]")?.textContent).toBe("this computer opens it");
+  expect(pc?.querySelector("[data-peer-relay-tip]")).toBeNull();
   await unmount();
 });
 
 it("says on a relayed row why the SSH route waits, naming the machine and never the alias, and Retry sends the machine's retry", async () => {
   const parked = peer({ key: "cd".repeat(32), device_id: "office", name: "Office Linux", path: "relay", ssh: { blocked: "update_there" } });
   const { q, press, events, unmount } = await mount(idle, [parked]);
-  const tip = q('[data-peer-relay-tip="office"]');
-  expect(tip?.getAttribute("data-peer-ssh-blocked")).toBe("update_there");
-  expect(tip?.textContent).toContain("Connected through the relay · update Hide on Office Linux and it connects over SSH");
-  await press('[data-peer-ssh-retry="office"]');
+  expect(q('[data-peer-row="office"] [data-device-line]')?.textContent).toContain("update Hide on Office Linux and it connects over SSH");
+  await press('[data-peer-retry="office"]');
   expect(last(events)).toMatchObject({ kind: "pairing_retry", payload: { device: parked.key } });
   await unmount();
 });
@@ -216,10 +247,11 @@ it("offers to update a machine too old to connect only from the computer that op
   const older = peer({ connected: false, path: null, update: "there" });
   const guest = peer({ key: "cd".repeat(32), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", connected: false, path: null, update: "there" });
   const { q, press, events, unmount } = await mount({ ...idle, requests: [] }, [older, guest]);
-  expect(q('[data-peer-row="windows-pc"]')?.textContent).toContain("Update needed on that computer");
-  expect(q('[data-peer-update="windows-pc"]')?.textContent).toBe("Update Windows PC");
+  const warn = (id: string) => q(`[data-peer-row="${id}"] [data-device-line="warn"]`)?.textContent;
+  expect(warn("windows-pc")).toBe("That computer's Hide is too old");
+  expect(q('[data-peer-update="windows-pc"]')?.textContent).toBe("Update");
   // The computer that only opens this one is told, and asks for nothing.
-  expect(q('[data-peer-row="macbook"]')?.textContent).toContain("Update needed on that computer");
+  expect(warn("macbook")).toBe("That computer's Hide is too old");
   expect(q('[data-peer-update="macbook"]')).toBeNull();
   await press('[data-peer-update="windows-pc"]');
   expect(last(events)).toMatchObject({ kind: "pairing_update", payload: { device: older.key } });
@@ -227,8 +259,8 @@ it("offers to update a machine too old to connect only from the computer that op
 });
 
 it("acts on the row that was pressed when two machines say one device id", async () => {
-  const first = peer({ key: "11".repeat(32), name: "Office", connected: false, path: null });
-  const second = peer({ key: "22".repeat(32), name: "Imposter", connected: false, path: null });
+  const first = peer({ key: "11".repeat(32), name: "Office", connected: false, path: null, reason: "relay_unreachable" });
+  const second = peer({ key: "22".repeat(32), name: "Imposter", connected: false, path: null, reason: "relay_unreachable" });
   const { events, unmount } = await mount(idle, [first, second]);
   const retries = document.body.querySelectorAll<HTMLElement>('[data-peer-retry="windows-pc"]');
   expect(retries).toHaveLength(2);
@@ -358,6 +390,7 @@ it("asks Windows once for the firewall rules when this PC is shared, and a no le
   const host = windowsHost("missing", "declined");
   const screen = await mount(idle);
   expect(screen.q("[data-pair-firewall]"), "nothing is shared or paired yet").toBeNull();
+  await openComputer(screen);
   await screen.press("[data-pair-share-make]");
   expect(host.allowFirewall).toHaveBeenCalledTimes(1);
   await screen.unmount();
@@ -365,11 +398,12 @@ it("asks Windows once for the firewall rules when this PC is shared, and a no le
   const shared = await mount({ ...idle, offer: { link: "hide://pair#v=1&id=ab&s=cd", expires_unix_ms: Date.now() + 60_000 } });
   await act(async () => {});
   expect(shared.q("[data-pair-firewall]")?.textContent).toContain("The firewall blocks direct connections");
-  await shared.press("[data-pair-share-make]");
+  await openComputer(shared);
   await shared.press("[data-pair-share-end]");
   await shared.unmount();
 
   const again = await mount(idle);
+  await openComputer(again);
   await again.press("[data-pair-share-make]");
   expect(host.allowFirewall, "a second share asks nothing on its own").toHaveBeenCalledTimes(1);
   await again.unmount();
@@ -380,6 +414,7 @@ it("asks Windows on the first share before the folder has a port, since the ask 
   forgetFirewallAsk();
   const host = windowsHost("no_port", "allowed");
   const screen = await mount(idle);
+  await openComputer(screen);
   await screen.press("[data-pair-share-make]");
   expect(host.allowFirewall).toHaveBeenCalledTimes(1);
   await screen.unmount();

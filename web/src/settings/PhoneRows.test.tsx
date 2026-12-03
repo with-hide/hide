@@ -83,8 +83,11 @@ it("shows a phone as a device row in its own group, with no switch, no way to ch
   const group = q('[data-device-section="phones"]')!;
   expect(group.querySelector("h3")?.textContent).toBe("Phones");
   expect(group.querySelector('[role="switch"]')).toBeNull();
-  expect(q('[data-mobile-phone-state="p1:connected"]')?.textContent).toBe("●connected");
-  expect(q('[data-mobile-phone-line="p1"]')?.textContent).toBe("Receiving notifications");
+  // The same row as every device: its line under the name and its state at the right (Doop ①).
+  const row = q('[data-mobile-phone-state="p1:connected"]')!;
+  expect(row.querySelector("[data-device-line]")?.textContent).toBe("Receiving notifications");
+  expect(row.querySelector('[data-device-line="warn"]')).toBeNull();
+  expect(row.querySelector("[data-device-status]")?.textContent).toBe("●connected");
   // Nothing pairs from the group itself, and there is no way to choose.
   expect(group.querySelector("[data-mobile-qr], [data-mobile-show-code], [data-mobile-problem], [data-mobile-method-open]")).toBeNull();
   // Showing the tab makes no code (B58).
@@ -112,9 +115,12 @@ it("says why phones cannot connect in one line over the rows only while the rela
 
 it("says a phone paired the old Tailscale way needs the QR again, and its button opens the QR window (mission-127)", async () => {
   const { events, q, press, unmount } = await mount(frame({ phones: [phone(), phone({ id: "old", name: "iPad", connected: false, road: null, rescan: true })] }));
-  expect(q('[data-mobile-rescan="old"]')?.textContent).toBe("Paired the old way · Scan the QR again to connect");
-  expect(q('[data-mobile-rescan="p1"]')).toBeNull();
-  expect(q('[data-mobile-phone-line="old"]')).toBeNull();
+  // Its line is the warning, and its one button stands where the state would (Doop ②).
+  const old = q('[data-mobile-phone-state="old:rescan"]')!;
+  expect(old.querySelector('[data-device-line="warn"]')?.textContent).toBe("Scan the QR again");
+  expect(old.querySelector("[data-device-status]")).toBeNull();
+  expect(q('[data-mobile-phone-state="p1:connected"] [data-device-line="warn"]')).toBeNull();
+  expect(q('[data-mobile-rescan-qr="p1"]')).toBeNull();
   await press('[data-mobile-rescan-qr="old"]');
   expect(q('[data-mobile-pair-dialog="true"]')).not.toBeNull();
   expect(kinds(events).at(-1)).toBe("mobile_show_code");
@@ -140,11 +146,10 @@ it("names a connected phone's road in its connection details, and none while it 
   await unmount();
 });
 
-it("asks computer or phone first; Phone asks for one code as it opens, shows the relay until the code comes, and closing ends it (mockup 6, B58)", async () => {
+it("opens Add device on phone, SSH server and computer with Hide; Phone asks for one code as it opens, shows the relay until the code comes, and closing ends it (Doop ③ ④, B58)", async () => {
   const { events, q, press, set, unmount } = await mount(frame({ relay: { state: "off" }, phones: [] }));
   await press('[data-device-add-open="true"]');
-  expect([...document.querySelectorAll("[data-add-choice]")].map((choice) => choice.getAttribute("data-add-choice"))).toEqual(["computer", "phone"]);
-  expect(q("[data-add-kind]")).toBeNull();
+  expect([...document.querySelectorAll("[data-add-choice]")].map((choice) => choice.getAttribute("data-add-choice"))).toEqual(["phone", "ssh", "hide"]);
   await press('[data-add-choice="phone"]');
   expect(q("[data-add-device-dialog]")).toBeNull();
   expect(q('[data-mobile-pair-dialog="true"]')).not.toBeNull();
@@ -155,12 +160,14 @@ it("asks computer or phone first; Phone asks for one code as it opens, shows the
   await set({ relay: { state: "connected" }, qr: "https://app.withhide.dev/#pair=x", code_expires_at_ms: 300_000 });
   expect(kinds(events).filter((kind) => kind === "mobile_show_code")).toHaveLength(1);
   expect(q("[data-mobile-qr]")?.getAttribute("data-mobile-qr")).toBe("https://app.withhide.dev/#pair=x");
-  expect(q("[data-mobile-countdown]")?.textContent).toBe("Code expires in 5:00");
-  // How each phone scans it: the iPhone app from the App Store, opened outside Hide, and any other phone's camera.
+  expect(q("[data-mobile-countdown]")?.textContent).toBe("Expires in 5:00 · Works once");
+  // How a phone scans it: the Hide app from either store, opened outside Hide, or the camera with no app.
   const store = q("[data-mobile-app-store]") as HTMLAnchorElement;
+  const play = q("[data-mobile-play-store]") as HTMLAnchorElement;
   expect([store.href, store.target]).toEqual(["https://apps.apple.com/app/hide-remote-coding-agents/id6832780181", "_blank"]);
-  expect(q('[data-mobile-scan="iphone"]')?.textContent).toBe("iPhone: get the Hide app from the App Store and tap Scan QR code. App Store");
-  expect(q('[data-mobile-scan="other"]')?.textContent).toBe("Other phones: scan with the camera and tap Connect on the page that opens. Share › Add to Home Screen keeps it as an app.");
+  expect([play.href, play.target]).toEqual(["https://play.google.com/store/apps/details?id=me.grab.hide.android", "_blank"]);
+  expect(q('[data-mobile-scan="app"]')?.textContent).toBe("In the Hide app, tap Scan QR code.");
+  expect(q('[data-mobile-scan="camera"]')?.textContent).toBe("No app? Scan it with the phone's camera and tap Connect on the page that opens.");
   // The phone that scans it closes the window.
   await set({ qr: null, code_expires_at_ms: null, phones: [phone()] });
   expect(q("[data-mobile-pair-dialog]")).toBeNull();

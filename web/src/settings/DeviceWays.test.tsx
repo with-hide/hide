@@ -349,14 +349,16 @@ it("says that logging in connects a switched Mac again only when its machine was
   const { q, asked, answer, unmount } = await mount([moved({ state: "unavailable" })], { peers: [peer({ connected: false, path: null })] });
   // Not connected: read once over the login it was switched through, without the row being opened.
   expect(asked("pairing_look_switch")).toHaveLength(1);
-  expect(q('[data-device-reason="mini"]')).toBeNull();
+  const line = (find: typeof q) => find('[data-peer-row="mini"] [data-device-line="warn"]')?.textContent ?? null;
+  expect(line(q)).toBeNull();
   await answer("look_switch", { condition: { kind: "signed_out" } });
-  expect(q('[data-device-reason="mini"]')?.textContent).toBe("Log in to Mac mini and it connects again");
+  expect(line(q)).toBe("Log in to Mac mini and it connects again");
   await unmount();
   // SSH does not reach it either: the row says only that it is not connected.
   const dark = await mount([moved({ state: "unavailable" })], { peers: [peer({ connected: false, path: null })] });
   await dark.answer("look_switch", { ok: false, reason: "ssh_not_reached" });
-  expect(dark.q('[data-device-reason="mini"]')).toBeNull();
+  expect(line(dark.q)).toBeNull();
+  expect(dark.q('[data-peer-row="mini"] [data-device-status="off"]')?.textContent).toBe("●Not connected");
   await dark.unmount();
 });
 
