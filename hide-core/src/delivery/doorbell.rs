@@ -98,7 +98,7 @@ pub(crate) enum Hold {
     /// Hide routed input to the pane after the verdict.
     Input,
     /// The letter was confirmed, cancelled, expired or reserved after the
-    /// verdict.
+    /// verdict, or the receiver took every status cell a ring was for.
     Letter,
     /// Three reservations consumed and this pane is eligible for another bell.
     Exhausted,
@@ -556,6 +556,9 @@ pub(crate) struct Doorbell {
     /// episode moves or its retry time comes. Bounded by the receivers with a
     /// subject they were never rung for.
     status_tried: HashMap<String, Tried>,
+    /// Why each status ring waits, by recipient, logged once per change.
+    /// Bounded as `status_tried` is.
+    status_held: HashMap<String, Hold>,
 }
 
 /// A handed letter's ask of its pane's node.
@@ -809,6 +812,12 @@ impl Doorbell {
             .lock()
             .map(|mut guard| guard.mission_answers_due())
             .unwrap_or_default();
+        // Hide's own notices due a bell: read here so a receiver held on a
+        // possible draft keeps its composer read, as a letter's does.
+        let rings = owner
+            .lock()
+            .map(|mut guard| guard.status_rings_due())
+            .unwrap_or_default();
         // The operator's own waiting words go first at a rest, before any
         // letter is judged (PRD desk-queue D-13): a pane whose line waits
         // holds its letters (`Hold::Queued`).
@@ -818,13 +827,15 @@ impl Doorbell {
             .unwrap_or_default();
         // A Conductor's pane keeps its composer read as a recipient's does,
         // so a draft that did not read empty is not read again every pass;
-        // so does a pane whose waiting line a draft holds.
+        // so does a pane whose waiting line a draft holds, and a status
+        // ring's receiver.
         self.composer.retain(|pane| {
             pending
                 .iter()
                 .any(|letter| letter.recipient.pane_id == pane)
                 || answers.iter().any(|work| work.conductor.pane_id == pane)
                 || line_drafts.iter().any(|actor| actor.pane_id == pane)
+                || rings.iter().any(|ring| ring.actor.pane_id == pane)
         });
         let mut count = asked + strips;
         // A draft that holds the operator's line is read as a letter's is,
@@ -836,8 +847,9 @@ impl Doorbell {
             let release = self.composer.release(owner, actor, now);
             count += usize::from(release.read);
         }
-        // Whether each pane read for its draft this pass showed no composer.
-        let mut drafts = HashMap::<String, bool>::new();
+        // What each pane read for its draft this pass is held for: a draft,
+        // or a screen that shows no composer.
+        let mut drafts = HashMap::<String, Hold>::new();
         for &letter in &pending {
             if stop.load(Ordering::Acquire) || count >= WORK_PER_PASS {
                 break;
@@ -870,16 +882,15 @@ impl Doorbell {
                     // the next pass rings with every guard; a screen with no
                     // composer on it holds the pane's letters for that.
                     let reason = if reason == Hold::Draft {
-                        let unreadable = *drafts.entry(pane.clone()).or_insert_with(|| {
-                            targets.insert(pane.clone());
-                            let release = self.composer.release(owner, &letter.recipient, now);
-                            count += usize::from(release.read);
-                            release.unreadable
-                        });
-                        if unreadable {
-                            Hold::ComposerUnreadable
-                        } else {
-                            Hold::Draft
+                        match drafts.get(pane) {
+                            Some(&held) => held,
+                            None => {
+                                targets.insert(pane.clone());
+                                let held =
+                                    self.draft_hold(owner, &letter.recipient, now, &mut count);
+                                drafts.insert(pane.clone(), held);
+                                held
+                            }
                         }
                     } else {
                         reason
@@ -1058,7 +1069,7 @@ impl Doorbell {
         }
         self.answers(owner, answers, stop, now, &mut count);
         self.inputs(owner, stop, now, &mut count);
-        self.status_rings(owner, stop, now, &mut count);
+        self.status_rings(owner, rings, stop, now, &mut count);
         if count < WORK_PER_PASS && !stop.load(Ordering::Acquire) {
             self.composer.check(owner, now);
         }
@@ -1103,13 +1114,7 @@ impl Doorbell {
                 Ok(observed) => observed,
                 Err(reason) => {
                     let reason = if reason == Hold::Draft {
-                        let release = self.composer.release(owner, &work.conductor, now);
-                        *count += usize::from(release.read);
-                        if release.unreadable {
-                            Hold::ComposerUnreadable
-                        } else {
-                            Hold::Draft
-                        }
+                        self.draft_hold(owner, &work.conductor, now, count)
                     } else {
                         reason
                     };
@@ -1180,19 +1185,21 @@ impl Doorbell {
     /// a cell of the ring reaches it mid-turn (`Cell::mid_turn`, PRD
     /// mission-speed-2 B7): that bell goes as a `--now` letter's does, at its
     /// next safe gap; an update of a subject it was rung for or saw rings
-    /// nothing.
+    /// nothing. A ring passes the gate a letter's bell does: a possible
+    /// draft is read against the screen (`draft_hold`), each reason it waits
+    /// is logged once per change, and the memory is checked again right
+    /// before the line is typed (`ring_status`).
     fn status_rings(
         &mut self,
         owner: &Mutex<Runtime>,
+        due: Vec<crate::runtime::StatusRing>,
         stop: &AtomicBool,
         now: u64,
         count: &mut usize,
     ) {
-        let due = owner
-            .lock()
-            .map(|mut guard| guard.status_rings_due())
-            .unwrap_or_default();
         self.status_tried
+            .retain(|recipient, _| due.iter().any(|ring| &ring.recipient == recipient));
+        self.status_held
             .retain(|recipient, _| due.iter().any(|ring| &ring.recipient == recipient));
         for ring in due {
             // Mid-turn only for a cell that reaches its receiver there; any
@@ -1206,12 +1213,21 @@ impl Doorbell {
             if stop.load(Ordering::Acquire) || *count >= WORK_PER_PASS {
                 break;
             }
-            let Ok(observed) = owner
+            let verdict = owner
                 .lock()
                 .map(|guard| guard.delivery_bell_verdict(&ring.actor, rest, now))
-                .unwrap_or(Err(Hold::Absent))
-            else {
-                continue;
+                .unwrap_or(Err(Hold::Absent));
+            let observed = match verdict {
+                Ok(observed) => observed,
+                Err(reason) => {
+                    let reason = if reason == Hold::Draft {
+                        self.draft_hold(owner, &ring.actor, now, count)
+                    } else {
+                        reason
+                    };
+                    self.status_hold(&ring, reason);
+                    continue;
+                }
             };
             let Some((engine, language, size)) = owner.lock().ok().and_then(|guard| {
                 guard.delivery_engine(&ring.actor.device_id).map(|engine| {
@@ -1239,6 +1255,7 @@ impl Doorbell {
                 .get(&observed.actor.pane_id)
                 .is_some_and(|rung| rung.episode == episode)
             {
+                self.status_held.remove(&ring.recipient);
                 if let Ok(mut guard) = owner.lock() {
                     guard.status_rung(&ring);
                 }
@@ -1253,17 +1270,23 @@ impl Doorbell {
                 inbox: super::bell::names_inbox(&observed.actor.kind),
                 language,
             });
-            match ring_status(owner, engine.as_ref(), &observed, &line, stop) {
+            match ring_status(
+                owner,
+                engine.as_ref(),
+                &ring,
+                (&observed, rest, now),
+                &line,
+                stop,
+            ) {
                 Ok(Outcome::Rung(_)) => {
                     self.status_tried.remove(&ring.recipient);
+                    self.status_held.remove(&ring.recipient);
                     if let Ok(mut guard) = owner.lock() {
                         guard.status_rung(&ring);
                     }
                 }
                 Ok(Outcome::Held(reason)) => {
-                    crate::diagnostic!(json!({"component":"status","kind":"status.ring_held",
-                        "recipient":ring.recipient,"pane_id":observed.actor.pane_id,
-                        "reason":reason.code()}));
+                    self.status_hold(&ring, reason);
                     self.status_tried.insert(
                         ring.recipient.clone(),
                         Tried {
@@ -1445,6 +1468,38 @@ impl Doorbell {
         if self.held.insert(id.to_owned(), reason) != Some(reason) {
             crate::diagnostic!(json!({"component":"delivery","kind":"doorbell.held",
                 "letter_id":id,"pane_id":pane_id,"reason":reason.code()}));
+        }
+    }
+
+    /// Logs a status ring's reason for waiting once per change of reason,
+    /// with its receiver and pane and never its line.
+    fn status_hold(&mut self, ring: &crate::runtime::StatusRing, reason: Hold) {
+        if self.status_held.insert(ring.recipient.clone(), reason) != Some(reason) {
+            crate::diagnostic!(json!({"component":"status","kind":"status.ring_held",
+                "recipient":ring.recipient,"pane_id":ring.actor.pane_id,
+                "reason":reason.code()}));
+        }
+    }
+
+    /// A possible draft read against the screen (`composer::Reader::release`),
+    /// the one place a bell's draft meets it, for a letter, an answer and a
+    /// status ring alike: a composer read empty releases the draft, so the
+    /// next pass rings with every guard; a screen that shows no composer
+    /// holds as `ComposerUnreadable`; anything else stays a draft. A read
+    /// counts against the pass.
+    fn draft_hold(
+        &mut self,
+        owner: &Mutex<Runtime>,
+        recipient: &Actor,
+        now: u64,
+        count: &mut usize,
+    ) -> Hold {
+        let release = self.composer.release(owner, recipient, now);
+        *count += usize::from(release.read);
+        if release.unreadable {
+            Hold::ComposerUnreadable
+        } else {
+            Hold::Draft
         }
     }
 }
@@ -2178,10 +2233,14 @@ const STATUS_SENDER: &str = "Hide";
 /// Types a status ring's line into a resting receiver's pane, with every
 /// guard a letter's bell has but the letter's own reservation: what the
 /// ring is for lives in the core, and its turn's prompt pull reads it.
+/// After the screen read right before typing, the memory is checked again
+/// as a letter's bell does (`Runtime::status_ring_current`), so a key, a
+/// move of the pane or the cells taken meanwhile type nothing.
 fn ring_status(
     owner: &Mutex<Runtime>,
     engine: &dyn Engine,
-    observed: &Observation,
+    ring: &crate::runtime::StatusRing,
+    (observed, patience, now): (&Observation, Patience, u64),
     line: &str,
     stop: &AtomicBool,
 ) -> Result<Outcome, SendFailure> {
@@ -2195,6 +2254,9 @@ fn ring_status(
         let mut guard = owner
             .lock()
             .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
+        if let Err(reason) = guard.status_ring_current(ring, observed, patience, now) {
+            return Ok(Outcome::Held(reason));
+        }
         // The label reads the line as Hide's, never the operator's request.
         guard.record_bell(
             &observed.actor.pane_id,
@@ -5232,6 +5294,120 @@ mod tests {
             bell.reads(),
             2,
             "one draft release and one final input guard"
+        );
+    }
+
+    /// The words of the one status cell `only_a_status_cell` posts.
+    const CELL_LINE: &str = "Child worker stopped on an API error";
+
+    /// Only a status cell waits for the recipient: the fixture's letter is
+    /// taken, and Hide posts one notice about a child of its.
+    fn only_a_status_cell(bell: &Bell) {
+        bell.ack(&bell.letter);
+        let mut guard = bell.runtime.lock().unwrap();
+        let recipient = crate::runtime::delivery::tests::observed(&guard, "recipient").actor;
+        guard
+            .post_status(
+                &recipient,
+                "child:worker".into(),
+                CELL_LINE.into(),
+                false,
+                1,
+            )
+            .unwrap();
+    }
+
+    /// The status rings typed into the recipient, by the cell's words.
+    fn rings_typed(bell: &Bell) -> Vec<String> {
+        bell.typed()
+            .iter()
+            .filter_map(|call| call["text"].as_str())
+            .filter(|text| text.contains(CELL_LINE))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// docs/delivery/notices-persistence-watch.md, Hide's notices are status
+    /// cells: a key the operator typed and erased holds a status ring as a
+    /// draft, as it holds a letter; the screen is read, shows the composer
+    /// empty, and the next pass types the ring. Before, the ring waited on
+    /// the draft record with no read and no log, and a mission's Conductor
+    /// was never told its worker stopped (mission-124, 2026-12-03).
+    #[test]
+    fn a_status_ring_held_on_an_erased_draft_reads_the_composer_and_rings() {
+        let bell = Bell::start(json!({}));
+        bell.know_version(Some(true));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let start = now();
+        only_a_status_cell(&bell);
+        bell.runtime
+            .lock()
+            .unwrap()
+            .note_delivery_key_at("recipient", start - 40_000);
+        let mut doorbell = Doorbell::default();
+        let first = pass_logged(&bell, &mut doorbell, start);
+        assert_eq!(kinds_of(&first), ["composer.read", "composer.released"]);
+        assert!(rings_typed(&bell).is_empty(), "the next pass rings");
+        pass_logged(&bell, &mut doorbell, start + 250);
+        assert_eq!(
+            rings_typed(&bell),
+            [format!("🦉 Hide progress: {CELL_LINE} · hide inbox")]
+        );
+    }
+
+    /// Text in the composer keeps holding the ring, nothing is typed over
+    /// it, its screen is read once rather than every pass, and why the ring
+    /// waits is logged once.
+    #[test]
+    fn a_status_ring_over_a_real_draft_holds_and_logs_why_once() {
+        let bell = Bell::start(json!({}));
+        bell.know_version(Some(true));
+        *bell.screen.lock().unwrap() = CODEX_DRAFT.into();
+        let start = now();
+        only_a_status_cell(&bell);
+        bell.runtime
+            .lock()
+            .unwrap()
+            .note_delivery_key_at("recipient", start - 40_000);
+        let mut doorbell = Doorbell::default();
+        let logged: Vec<Value> = [start, start + 250, start + 500]
+            .into_iter()
+            .flat_map(|at| pass_logged(&bell, &mut doorbell, at))
+            .collect();
+        assert!(rings_typed(&bell).is_empty());
+        assert_eq!(bell.reads(), 1, "the draft is read once, not every pass");
+        let held: Vec<_> = logged
+            .iter()
+            .filter(|record| {
+                record["kind"] == "status.ring_held" && record["pane_id"] == "recipient"
+            })
+            .map(|record| record["reason"].as_str().unwrap())
+            .collect();
+        assert_eq!(held, ["draft"]);
+    }
+
+    /// A key that reaches the pane while the screen is read right before the
+    /// ring is typed stops it: the memory is checked again after that read,
+    /// as for a letter's bell.
+    #[test]
+    fn a_key_during_a_status_rings_last_read_types_nothing() {
+        let bell = Bell::start(json!({}));
+        bell.know_version(Some(true));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let start = now();
+        only_a_status_cell(&bell);
+        *bell.key_during_read.lock().unwrap() = Some(start);
+        let mut doorbell = Doorbell::default();
+        let logged = pass_logged(&bell, &mut doorbell, start);
+        assert_eq!(bell.reads(), 1, "the read right before typing");
+        assert!(rings_typed(&bell).is_empty());
+        assert!(
+            logged
+                .iter()
+                .any(|record| record["kind"] == "status.ring_held"
+                    && record["pane_id"] == "recipient"
+                    && record["reason"] == "input_after_verdict"),
+            "{logged:?}"
         );
     }
 
