@@ -55,6 +55,10 @@ RSS_CONSECUTIVE_MISS_LIMIT = 3
 # The lines a guardian writes to its child's stderr when it fails or ends the child.
 GUARDIAN_FAILURES = ("guardian_failure:", "guardian_cleanup_failure:", "guardian_orphan_scan_failure:",
                      "guardian_signal_failure:")
+# The line a guardian writes when the memory cap ended one process the child
+# started and the child goes on (`over_memory_cap`); a Windows job keeps it on
+# the job instead (`OwnedProcesses.ended`).
+GUARDIAN_ENDED = "guardian_ended:"
 # How long a child's end may take to confirm: the guardian's exit on Unix,
 # the job holding no process on Windows.
 END_SECONDS = 4
@@ -69,7 +73,8 @@ class Limits:
     """What one owned child's tree may hold: how many processes, and their
     resident memory summed. The defaults fit an agent and its servers; a
     build of Hide's binaries runs a dozen compilers at once and passes them
-    (scripts/agent_journey/daily.py)."""
+    (scripts/agent_journey/daily.py), and the journey's daemon holds an
+    agent twice, a fork beside its source (scripts/agent_journey/cli.py)."""
     descendants: int = MAX_DESCENDANTS
     rss_bytes: int = MAX_RSS_BYTES
     committed_bytes: int = MAX_COMMITTED_BYTES
@@ -153,6 +158,32 @@ def largest(table, count=5):
     crossed memory cap says what held it."""
     live = sorted((p for p in table.values() if p.rss > 0 and not p.zombie), key=lambda p: p.rss, reverse=True)
     return [{"executable": p.name[:32], "rss_bytes": p.rss} for p in live[:count]]
+
+
+def over_memory_cap(table, root, ending):
+    """What a tree past its memory cap does, the same on every system: the
+    process holding the most is ended alone when it is not the child `root`
+    itself, as an agent in a pane the journey's daemon opened, and the child
+    goes on; when the child holds the most, its own memory ends the tree.
+    `ending` maps each process already ended this way to when it must be gone.
+    Returns ("end", reason) to end the tree, ("kill", key, line) to end the
+    process `key` names and record `line`, or None to wait for one ending."""
+    live = {key: p for key, p in table.items() if not p.zombie}
+    for key in [key for key in ending if key not in live]:
+        del ending[key]
+    measured = {"descendants": len(table), "rss_bytes": sum(p.rss for p in live.values() if p.rss > 0),
+                "largest": largest(table)}
+    reason = "owned_processes_over_budget:" + json.dumps(measured, separators=(",", ":"))
+    heaviest = max((key for key, p in live.items() if p.rss > 0), key=lambda key: live[key].rss, default=None)
+    if heaviest is None or heaviest == root:
+        return "end", reason
+    if heaviest in ending:
+        # Killed and not gone yet: past END_SECONDS it holds the memory still.
+        return ("end", reason) if time.monotonic() >= ending[heaviest] else None
+    ending[heaviest] = time.monotonic() + END_SECONDS
+    ended = {"executable": live[heaviest].name[:32], "rss_bytes": live[heaviest].rss}
+    return "kill", heaviest, GUARDIAN_ENDED + "owned_processes_over_budget:" + json.dumps(
+        {**measured, "ended": ended}, separators=(",", ":"))
 
 
 class RssSamples:
@@ -262,19 +293,29 @@ def reap_adopted(root):
 def job_over_budget(job, rss_bytes=MAX_RSS_BYTES):
     """Windows: why `job` must end, measured as the Unix guardian measures its
     group: the resident memory (working set) of its processes summed against
-    `rss_bytes`. Not the job's own limit on committed memory, which Windows
-    counts every page a process committed, touched or not, so a run within
-    the cap on Linux and macOS would pass it."""
+    `rss_bytes`, and past it what the guardian does (`over_memory_cap`): a
+    process other than the job's first that holds the most is ended alone,
+    and the line naming it kept on the job. Not the job's own limit on
+    committed memory, which Windows counts every page a process committed,
+    touched or not, so a run within the cap on Linux and macOS would pass it."""
     try:
         sizes = job.working_sets()
     except OSError as error:
         return "rss_samples_unavailable:" + str(error)[:MAX_FAILURE_REASON]
-    rss = sum(sizes.values())
-    if rss > rss_bytes:
-        # Named only once the cap is crossed: a name is the failure's label, not a measure.
-        table = {pid: windows.Resident(windows.process_name(pid), size) for pid, size in sizes.items()}
-        return "owned_processes_over_budget:" + json.dumps(
-            {"descendants": len(sizes), "rss_bytes": rss, "largest": largest(table)}, separators=(",", ":"))
+    if sum(sizes.values()) <= rss_bytes:
+        return None
+    # Named only once the cap is crossed: a name is the failure's label, not a measure.
+    table = {pid: windows.Resident(windows.process_name(pid), size) for pid, size in sizes.items()}
+    verdict = over_memory_cap(table, job.root, job.ending)
+    if verdict is None:
+        return None
+    if verdict[0] == "end":
+        return verdict[1]
+    try:
+        job.end_process(verdict[1])
+    except OSError as error:
+        return "owned_processes_over_budget:end_process:" + str(error)[:MAX_FAILURE_REASON]
+    job.ended.append(verdict[2])
     return None
 
 
@@ -309,6 +350,9 @@ class OwnedProcesses:
         # Windows: why each child's job ended it, kept past its end so the run
         # can say what ended a resident, as a guardian's stderr says on Unix.
         self.job_failures = {}
+        # Windows: what each child's job ended past the memory cap while the
+        # child went on (`ended`).
+        self.job_ended = {}
 
     def spawn(self, argv, *, env, cwd=None, stdin=subprocess.DEVNULL,
               stdout=subprocess.PIPE, stderr=subprocess.PIPE, _guarded=True, deadline=None):
@@ -425,7 +469,15 @@ class OwnedProcesses:
                 job.close()
             raise ProcessError("job_start_failed:" + str(error)[:MAX_FAILURE_REASON]) from error
         self.children[child] = job
+        self.job_ended[child] = job.ended
         return child
+
+    def ended(self, child):
+        """What the memory cap ended of `child`'s tree while the child went on,
+        one line per process (GUARDIAN_ENDED): a Windows job keeps them, a
+        Unix guardian writes them to the child's stderr instead, which its
+        reader reads (runtime.ResidentOutput)."""
+        return list(self.job_ended.get(child, ()))
 
     def read_output(self, child, end, output, threads):
         """Windows: both pipes drained by threads into `output`, as Windows
@@ -792,6 +844,8 @@ def guard(reader: int, argv: list[str], diagnostic: str = "", family: str = "",
     root_exited = False
     exit_watch = None
     rss_samples = RssSamples()
+    # The processes the memory cap ended alone, until each is gone (over_memory_cap).
+    ending = {}
     initial = snapshot()
     identity = initial[os.getpid()]
     # Neither the controller nor its ancestors were started by this guardian.
@@ -909,10 +963,15 @@ def guard(reader: int, argv: list[str], diagnostic: str = "", family: str = "",
             if len(table) > limits.descendants:
                 raise ProcessError("owned_processes_over_budget:" + json.dumps(
                     {"descendants": len(table)}, separators=(",", ":")))
-            rss = rss_samples.measure(table)["rss_bytes"]
-            if rss > limits.rss_bytes:
-                raise ProcessError("owned_processes_over_budget:" + json.dumps(
-                    {"descendants": len(table), "rss_bytes": rss, "largest": largest(table)}, separators=(",", ":")))
+            if rss_samples.measure(table)["rss_bytes"] > limits.rss_bytes:
+                by_identity = {(p.pid, p.birth): p for p in table.values()}
+                verdict = over_memory_cap(by_identity, (child.pid, table[child.pid].birth)
+                                          if child.pid in table else None, ending)
+                if verdict is not None and verdict[0] == "end":
+                    raise ProcessError(verdict[1])
+                if verdict is not None:
+                    signal_identity(by_identity[verdict[1]], signal.SIGKILL)
+                    sys.stderr.write(verdict[2] + "\n")
             if sys.platform.startswith("linux"):
                 reap_adopted(child.pid)
             root_state = owned_group_member_state(table, child.pid, group)

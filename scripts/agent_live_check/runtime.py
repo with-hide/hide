@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.request
 
-from .processes import COMMAND_SECONDS, GUARDIAN_FAILURES, MAX_FAILURE_REASON, MAX_OUTPUT, Cancelled, OwnedProcesses, ProcessError
+from .processes import COMMAND_SECONDS, GUARDIAN_ENDED, GUARDIAN_FAILURES, MAX_FAILURE_REASON, MAX_OUTPUT, Cancelled, OwnedProcesses, ProcessError
 from .protection import ProtectionError, beneath, private_directory, validate_isolation, write_private
 from .system import PaneShell, exe, git, home_env, remove_pane_files, remove_tree, temp_env, tool_path
 from .timing import Deadline, ObservationTimeout
@@ -168,9 +168,12 @@ class ResidentOutput:
     def guardian_failures(self):
         """Why the resident's guardian failed or ended it, from the lines it
         wrote beside the resident's own output."""
+        return [line[:MAX_FAILURE_REASON] for line in self.guardian_lines(GUARDIAN_FAILURES)]
+
+    def guardian_lines(self, prefixes):
         with self.lock:
             text = bytes(self.data).decode("utf-8", errors="replace")
-        return [line[:MAX_FAILURE_REASON] for line in text.splitlines() if line.startswith(GUARDIAN_FAILURES)]
+        return [line for line in text.splitlines() if line.startswith(prefixes)]
 
 
 class Runtime:
@@ -282,6 +285,14 @@ class Runtime:
     def output(self, label):
         """The output the resident started as `label` has written so far."""
         return next(output for _, output, name in self.servers if name == label)
+
+    def ended(self, label):
+        """What the memory cap ended of the resident `label`'s tree while the
+        resident went on, one line per process, oldest first
+        (processes.over_memory_cap): its guardian's lines on Unix, its job's
+        on Windows."""
+        child, output = next((child, output) for child, output, name in self.servers if name == label)
+        return output.guardian_lines(GUARDIAN_ENDED) + self.owner.ended(child)
 
     def start(self) -> dict:
         self.resident(self.hided, [], self.daemon_env, "hided")

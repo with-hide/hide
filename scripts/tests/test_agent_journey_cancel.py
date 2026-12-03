@@ -34,7 +34,7 @@ def daemon_over(cancelled):
 class CancelDuringACellWait(unittest.TestCase):
     def journey(self, folder, daemon, cancelled, runtime_wait=None):
         runtime = SimpleNamespace(run=Path(folder), home=Path(folder), wait=runtime_wait,
-                                  owner=SimpleNamespace(cancelled=cancelled))
+                                  owner=SimpleNamespace(cancelled=cancelled), ended=lambda label: [])
         table = cells.plan(json.loads((ROOT / "contracts/agent-journey.json").read_text()), ["codex"])
         cells.settle(table, "codex", "start", cells.PASS, "fixture")
         journey = Journey(runtime, daemon, None, table, {"id": "codex", "agent_cli": "codex", "model_flag": []},

@@ -21,7 +21,7 @@ import traceback
 
 from agent_live_check.credential_snapshot import CredentialSnapshotUnavailable
 from agent_live_check.overlay import prepare as prepare_overlay
-from agent_live_check.processes import Cancelled, OwnedProcesses
+from agent_live_check.processes import MAX_COMMITTED_BYTES, MAX_RSS_BYTES, Cancelled, Limits, OwnedProcesses
 from agent_live_check.protection import (ConfigGuard, ProtectionError, beneath, private_directory,
                                          write_private)
 from agent_live_check.runtime import clean_env
@@ -56,6 +56,14 @@ KIT_SECONDS = 90
 SETUP_SECONDS = 5 * 60
 AGENT_SECONDS = {"keyless": 10 * 60, "provider": 15 * 60}
 SYSTEM_NAMES = {"darwin": "macOS", "linux": "Linux", "win32": "Windows"}
+# The daemon's tree holds the agent under measurement twice at most, a fork
+# beside its source (the `fork` cell; Journey.close ends every other pane
+# before the next start), each with an agent's limits (Limits). One Codex
+# 0.163.0 holds 1.3 GB on its own, so a fork and its source passed a single
+# agent's 2 GiB and ended the daemon under every later agent (with-hide/hide#3514).
+SESSIONS_AT_ONCE = 2
+DAEMON_LIMITS = Limits(rss_bytes=SESSIONS_AT_ONCE * MAX_RSS_BYTES,
+                       committed_bytes=SESSIONS_AT_ONCE * MAX_COMMITTED_BYTES)
 
 
 def run_seconds(keyless, agents):
@@ -587,7 +595,7 @@ def main(argv=None):
         report["agents"].append({"id": key, "unmeasured": reason})
         cells.settle_agent(table, key, reason)
     owner = OwnedProcesses(diagnostics=run / "process-diagnostics",
-                           run_seconds=run_seconds(fake or fixture_bin, len(measured)))
+                           run_seconds=run_seconds(fake or fixture_bin, len(measured)), limits=DAEMON_LIMITS)
     previous = {signum: signal.signal(signum, lambda *_: owner.cancelled.set())
                 for signum in STOP_SIGNALS}
     runtime = guard = daemon = None

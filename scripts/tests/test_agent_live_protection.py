@@ -685,6 +685,33 @@ class ProcessProtection(unittest.TestCase):
                         old = Process(pid, 2, pid, 100_000_002, 0, False, os.getuid())
                         self.assertNotIn(pid, descendants(table, pid + 100, known={pid: old}))
 
+    def test_a_memory_cap_ends_the_process_holding_the_most_and_the_child_only_for_its_own(self):
+        # The journey's daemon starts each agent in a session of its own, as
+        # a pane holder does: an agent past the cap ends alone and the daemon
+        # the next agents are measured on goes on (with-hide/hide#3514).
+        cap = 256 * 1024 * 1024
+        agent = f"held = b'x' * {2 * cap}; import time; time.sleep(30)"
+        daemon = ("import subprocess, sys, time\n"
+                  f"agent = subprocess.Popen([sys.executable, '-c', {agent!r}], start_new_session=True)\n"
+                  "end = time.monotonic() + 8\n"
+                  "while agent.poll() is None and time.monotonic() < end:\n"
+                  "    time.sleep(0.05)\n"
+                  "print(agent.returncode)\n")
+        with OwnedProcesses(limits=Limits(rss_bytes=cap)) as owner:
+            code, output, stderr = owner.run([sys.executable, "-c", daemon], env=dict(os.environ), check=False,
+                                             seconds=12)
+        self.assertEqual((code, output.strip()), (0, str(-signal.SIGKILL)), stderr)
+        reason = next(line for line in stderr.splitlines() if line.startswith("guardian_ended:"))
+        measured = json.loads(reason.split(":", 2)[2])
+        self.assertEqual(reason.split(":", 2)[1], "owned_processes_over_budget")
+        self.assertGreater(measured["rss_bytes"], cap)
+        self.assertGreater(measured["ended"]["rss_bytes"], cap)
+        self.assertEqual(measured["ended"]["executable"], measured["largest"][0]["executable"])
+        # Its own memory is the child's, and ends it as before.
+        with OwnedProcesses(limits=Limits(rss_bytes=cap)) as owner:
+            with self.assertRaisesRegex(ProcessError, r'owned_processes_over_budget:\{"descendants":1,'):
+                owner.run([sys.executable, "-c", agent], env=dict(os.environ), check=False, seconds=12)
+
     def test_an_owners_own_limits_reach_its_guardian(self):
         # A build owner allows more than an agent's; the guardian of each
         # child enforces its owner's limits, not the defaults.
