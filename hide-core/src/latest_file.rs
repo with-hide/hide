@@ -307,18 +307,87 @@ struct Keyed<T> {
     stopped: bool,
 }
 
+/// Work that waits for the next write of one path, run once a write handed
+/// after it is on disk. Each write carries one step that runs everything
+/// added before that write was handed, so a newer write's step covers every
+/// older one's, and a step [`AFTER_MAX`] lets go loses no work. What waits
+/// is what its owner accepted, and runs once.
+#[derive(Clone, Default)]
+pub(crate) struct AfterWrites(Arc<Mutex<Added>>);
+
+#[derive(Default)]
+struct Added {
+    handed: u64,
+    work: Vec<(u64, After)>,
+}
+
+impl AfterWrites {
+    /// `after` waits for the next write handed.
+    pub(crate) fn add(&self, after: After) {
+        let mut added = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let next = added.handed + 1;
+        added.work.push((next, after));
+    }
+
+    /// The step the write handed now carries: what was added before it;
+    /// none when nothing waits.
+    pub(crate) fn hand(&self) -> Vec<After> {
+        let mut added = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        added.handed += 1;
+        if added.work.is_empty() {
+            return Vec::new();
+        }
+        let through = added.handed;
+        let writes = self.clone();
+        vec![Box::new(move || writes.run_through(through))]
+    }
+
+    fn run_through(&self, through: u64) {
+        let ready: Vec<After> = {
+            let mut added = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let (ready, waiting) = std::mem::take(&mut added.work)
+                .into_iter()
+                .partition(|(tag, _)| *tag <= through);
+            added.work = waiting;
+            ready.into_iter().map(|(_, work)| work).collect()
+        };
+        for work in ready {
+            work();
+        }
+    }
+}
+
+/// The most work a path keeps to run once it is written; past it, while a
+/// stopped line keeps a path waiting, the oldest is let go and said once.
+const AFTER_MAX: usize = 64;
+
+/// `older` then `newer`, within [`AFTER_MAX`], the oldest let go first.
+fn joined(mut older: Vec<After>, mut newer: Vec<After>, subject: &str) -> Vec<After> {
+    older.append(&mut newer);
+    let over = older.len().saturating_sub(AFTER_MAX);
+    if over > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "latest_file", "kind": format!("{subject}.after_dropped"),
+            "dropped": over,
+        }));
+        older.drain(..over);
+    }
+    older
+}
+
 impl<T> Keyed<T> {
     /// `path`'s newest value, or its removal, takes the place of what
-    /// waited for the same path.
-    fn enqueue(&mut self, mut waiting: Waiting<T>) {
+    /// waited for the same path, and the work to run after it with it.
+    fn enqueue(&mut self, mut waiting: Waiting<T>, subject: &str) {
         if let Some(at) = self
             .queue
             .iter()
             .position(|queued| queued.path == waiting.path)
         {
-            let mut older = self.queue.remove(at);
-            older.after.append(&mut waiting.after);
-            waiting.after = older.after;
+            let older = self.queue.remove(at);
+            waiting.after = joined(older.after, std::mem::take(&mut waiting.after), subject);
+        } else if waiting.after.len() > AFTER_MAX {
+            waiting.after = joined(Vec::new(), std::mem::take(&mut waiting.after), subject);
         }
         self.queue.push(waiting);
     }
@@ -457,7 +526,7 @@ impl<T: Send + 'static> LatestFiles<T> {
             .keyed
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        keyed.enqueue(waiting);
+        keyed.enqueue(waiting, self.subject);
         if keyed.active {
             return;
         }
@@ -564,15 +633,13 @@ fn write_each<T>(
             // a newer value of its path came meanwhile, which takes what was
             // to run after it; what waits keeps its tiers, so a later root
             // never goes past this leaf.
-            let mut waiting = waiting;
             match keyed
                 .queue
                 .iter_mut()
                 .find(|queued| queued.path == waiting.path)
             {
                 Some(newer) => {
-                    waiting.after.append(&mut newer.after);
-                    newer.after = waiting.after;
+                    newer.after = joined(waiting.after, std::mem::take(&mut newer.after), subject);
                 }
                 None => keyed.queue.insert(0, waiting),
             }
@@ -710,12 +777,15 @@ mod tests {
             stopped: false,
         };
         let mut hand = |name: &str, value: Option<&'static str>, tier: Tier| {
-            keyed.enqueue(Waiting {
-                path: PathBuf::from(name),
-                value,
-                tier,
-                after: Vec::new(),
-            });
+            keyed.enqueue(
+                Waiting {
+                    path: PathBuf::from(name),
+                    value,
+                    tier,
+                    after: Vec::new(),
+                },
+                "test",
+            );
         };
         hand("1.json", Some("body 1"), Tier::Leaf);
         hand("index.json", Some("index naming 1"), Tier::Root);
@@ -742,6 +812,74 @@ mod tests {
     /// What an owner runs after a save runs once that path is on disk, the
     /// newer value's write taking the older one's; a write that fails runs
     /// nothing until the next save writes it.
+    /// Work added before each write, while a stopped line keeps the path
+    /// waiting past [`AFTER_MAX`] writes, still runs once each when the
+    /// write lands: the newest write's step covers every older one's.
+    #[test]
+    fn work_added_before_writes_past_the_cap_runs_once_each() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ran = Arc::new(AtomicUsize::new(0));
+        let writes = AfterWrites::default();
+        let mut keyed = Keyed::<&'static str> {
+            queue: Vec::new(),
+            writing: None,
+            active: false,
+            stopped: true,
+        };
+        let added = AFTER_MAX * 2 + 3;
+        for _ in 0..added {
+            let ran = Arc::clone(&ran);
+            writes.add(Box::new(move || {
+                ran.fetch_add(1, Ordering::Relaxed);
+            }));
+            keyed.enqueue(
+                Waiting {
+                    path: PathBuf::from("index.json"),
+                    value: Some("index"),
+                    tier: Tier::Root,
+                    after: writes.hand(),
+                },
+                "test",
+            );
+        }
+        let waiting = keyed.next().expect("the path waits once");
+        assert!(waiting.after.len() <= AFTER_MAX);
+        for after in waiting.after {
+            after();
+        }
+        assert_eq!(ran.load(Ordering::Relaxed), added);
+        for after in writes.hand() {
+            after();
+        }
+        assert_eq!(ran.load(Ordering::Relaxed), added, "none runs twice");
+    }
+
+    /// Work waiting on a path that a stopped line keeps waiting is held
+    /// within its cap, the oldest let go first.
+    #[test]
+    fn work_waiting_on_a_path_is_held_within_its_cap() {
+        let mut keyed = Keyed::<&'static str> {
+            queue: Vec::new(),
+            writing: None,
+            active: false,
+            stopped: true,
+        };
+        for _ in 0..AFTER_MAX + 5 {
+            keyed.enqueue(
+                Waiting {
+                    path: PathBuf::from("index.json"),
+                    value: Some("index"),
+                    tier: Tier::Root,
+                    after: vec![Box::new(|| {})],
+                },
+                "test",
+            );
+        }
+        let waiting = keyed.next().expect("the path waits once");
+        assert_eq!(waiting.after.len(), AFTER_MAX);
+        assert!(keyed.next().is_none());
+    }
+
     #[test]
     fn work_after_a_save_runs_once_its_file_is_on_disk() {
         let root = tempfile::tempdir().unwrap();
