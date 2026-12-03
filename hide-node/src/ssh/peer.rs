@@ -191,14 +191,20 @@ impl DialedTransport for PeerDevice {
                 host.close("the node did not answer Hello");
                 EstablishError::Helper(format!("This Hide's node there did not start: {error}"))
             })?;
-        // The node there is this build's own program: nothing but this
-        // build's protocol is its.
+        // The node there is this build's own program, or for a local build
+        // the release's it was made after: nothing but this build's
+        // protocol is its.
         if hello.protocol != PROTOCOL_VERSION {
             host.close("node protocol mismatch");
-            return Err(EstablishError::Helper(format!(
-                "The node on this machine speaks protocol {}, this Hide speaks {PROTOCOL_VERSION}; it is not this build's node",
-                hello.protocol
-            )));
+            return Err(self
+                .packages
+                .base_release_refusal(&hello.os, &hello.arch, hello.protocol)
+                .unwrap_or_else(|| {
+                    EstablishError::Helper(format!(
+                        "The node on this machine speaks protocol {}, this Hide speaks {PROTOCOL_VERSION}; it is not this build's node",
+                        hello.protocol
+                    ))
+                }));
         }
         let readers = hello.readers();
         for reason in readers.diagnostics() {

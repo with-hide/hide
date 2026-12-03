@@ -2,7 +2,10 @@
 //! (with-hide/hide-private#501): a developer's `<name>-<os>-<arch>` file
 //! first, then, for the core's own platform only, its own programs under
 //! their system's names, each part on its own; and when neither holds the
-//! helper, the release's kit for any platform the contract carries. This runs
+//! helper, the release's kit for any platform the contract carries: the
+//! build's own release, or for a local build the release it was made after
+//! (`KitRelease`), which it reaches while the two speak one node protocol.
+//! This runs
 //! on the connection worker, never under the runtime mutex, and the bounded
 //! synchronous download cannot outlive that worker.
 
@@ -11,9 +14,11 @@ use super::super::{
     device_program, platform_label, read_package,
 };
 use hide_node_link::device::UnsupportedCause;
+use hide_node_link::protocol::PROTOCOL_VERSION;
 
 use super::cache;
 use super::contract::{CONTRACT, admit};
+use super::manifest::KitRelease;
 use hide_kit::holders::CONPTY_SOURCE;
 use std::path::PathBuf;
 
@@ -21,12 +26,12 @@ use std::path::PathBuf;
 const RELEASES: &str = "https://github.com/with-hide/hide/releases/download";
 
 /// Where a device's programs come from.
-enum Source {
+enum Source<'a> {
     /// This build's folder: a developer's files, or the core's own programs
     /// for its own platform.
     Local,
-    /// The kit of this build's release, for another platform.
-    Release,
+    /// The kit of a release, for another platform.
+    Release(KitRelease<'a>),
 }
 
 impl HelperPackages {
@@ -43,7 +48,7 @@ impl HelperPackages {
         })
     }
 
-    fn source(&self, os: &str, arch: &str) -> Result<Source, EstablishError> {
+    fn source(&self, os: &str, arch: &str) -> Result<Source<'_>, EstablishError> {
         if self.find_built_program(HELPER_NAME, os, arch).is_ok() {
             return Ok(Source::Local);
         }
@@ -63,25 +68,61 @@ impl HelperPackages {
                 self.find(os, arch).unwrap_err(),
             ));
         }
-        if !self.release.published() {
-            let folder = self.directory.as_ref().map_or_else(
-                || "this build's folder".to_owned(),
-                |dir| dir.display().to_string(),
-            );
+        let Some(release) = self.release.kit_release() else {
             return Err(EstablishError::unsupported(
                 UnsupportedCause::Build,
                 format!(
-                    "This Hide build ({}) has no published release to download the {} {arch} device kit from; put that device's programs in {folder} as <name>-{os}-{arch} (desktop/scripts/device-helpers.mjs stage unpacks a release or CI kit there)",
+                    "This Hide build ({}) has no published release to download the {} {arch} device kit from; put that device's programs in {} as <name>-{os}-{arch} (desktop/scripts/device-helpers.mjs stage unpacks a release or CI kit there)",
                     self.release.version,
-                    platform_label(os)
+                    platform_label(os),
+                    self.folder()
                 ),
             ));
-        }
-        Ok(Source::Release)
+        };
+        Ok(Source::Release(release))
     }
 
-    /// The release kit for `os`/`arch`, every file of it.
-    fn release_kit(&self, os: &str, arch: &str) -> Result<Payload, EstablishError> {
+    fn folder(&self) -> String {
+        self.directory.as_ref().map_or_else(
+            || "this build's folder".to_owned(),
+            |dir| dir.display().to_string(),
+        )
+    }
+
+    /// Why this build cannot reach a node of `os`/`arch` that speaks
+    /// `protocol`, when the programs it sent there are the release's a local
+    /// build was made after: that release speaks the node protocol it was
+    /// published with, and the build reaches it again only once a release
+    /// that speaks this build's is out, or its own programs for that
+    /// platform are in its folder. `None` when the programs were this
+    /// build's own, which the caller refuses in its own words.
+    pub(in crate::ssh) fn base_release_refusal(
+        &self,
+        os: &str,
+        arch: &str,
+        protocol: u32,
+    ) -> Option<EstablishError> {
+        let Ok(Source::Release(KitRelease::Base(release))) = self.source(os, arch) else {
+            return None;
+        };
+        Some(EstablishError::unsupported(
+            UnsupportedCause::Build,
+            format!(
+                "This Hide build ({}) runs release {release}'s programs on this {} {arch} device, which speak node protocol {protocol} where this build speaks {PROTOCOL_VERSION}; it connects once a release that speaks {PROTOCOL_VERSION} is published, or with this build's programs in {} as <name>-{os}-{arch} (desktop/scripts/device-helpers.mjs stage unpacks a CI kit there)",
+                self.release.version,
+                platform_label(os),
+                self.folder()
+            ),
+        ))
+    }
+
+    /// `release`'s kit for `os`/`arch`, every file of it.
+    fn release_kit(
+        &self,
+        release: &KitRelease,
+        os: &str,
+        arch: &str,
+    ) -> Result<Payload, EstablishError> {
         let failed = |error: anyhow::Error| EstablishError::Download {
             os: os.to_owned(),
             arch: arch.to_owned(),
@@ -90,9 +131,9 @@ impl HelperPackages {
         let home = hide_platform::host::home_dir().map_err(|error| {
             failed(anyhow::Error::new(error).context("The device cache home is unavailable"))
         })?;
-        let base = format!("{RELEASES}/v{}", self.release.version);
+        let base = format!("{RELEASES}/v{}", release.version());
         let files =
-            cache::load(&self.release, os, arch, &home, &base, &cache::RELEASE).map_err(failed)?;
+            cache::load(release, os, arch, &home, &base, &cache::RELEASE).map_err(failed)?;
         Ok(Payload {
             files,
             missing: Vec::new(),
@@ -108,8 +149,8 @@ impl HelperPackages {
         os: &str,
         arch: &str,
     ) -> Result<Payload, EstablishError> {
-        if let Source::Release = self.source(os, arch)? {
-            return self.release_kit(os, arch);
+        if let Source::Release(release) = self.source(os, arch)? {
+            return self.release_kit(&release, os, arch);
         }
         let kit = admit(os, arch, platform_label(os))
             .map_err(|reason| EstablishError::unsupported(UnsupportedCause::Platform, reason))?;

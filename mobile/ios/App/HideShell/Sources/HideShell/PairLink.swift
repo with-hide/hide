@@ -4,7 +4,8 @@ import Foundation
 ///
 /// The pairing secret rides in the fragment, `https://app.withhide.dev/#pair=<base64url>` (docs/RELAY_PROTOCOL.md).
 /// Native code only checks the shape, so a link of another form never reaches the web view at all; the web app
-/// decodes it with the same decoder as a scanned QR, which is what validates it, and a person presses Connect.
+/// decodes it with the same decoder as a scanned QR, which is what validates it, and a person presses Connect. A
+/// scanned code that is not one is answered only with its `Refusal`, never its text.
 public enum PairLink {
     public static let host = "app.withhide.dev"
     public static let maxBytes = 1024
@@ -14,11 +15,30 @@ public enum PairLink {
         guard let url, url.scheme == "https", url.host?.lowercased() == host, url.port == nil,
               url.user == nil, url.password == nil, url.query == nil,
               url.path.isEmpty || url.path == "/",
-              let fragment = url.fragment, fragment.hasPrefix("pair="), fragment.count > "pair=".count else { return nil }
-        let payload = fragment.dropFirst("pair=".count)
-        guard payload.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D || $0 == 0x5F }) else { return nil }
+              pairFragment(url.fragment) else { return nil }
         let text = url.absoluteString
         return text.utf8.count <= maxBytes ? text : nil
+    }
+
+    /// Why a scanned code is not a pairing link, as the scanner rejects it: an older Hide's QR (the `/m/` page a Mac on
+    /// Tailscale showed, which this app cannot open) or anything else.
+    public enum Refusal: String {
+        case notHide = "not_hide_qr"
+        case oldHide = "old_hide_qr"
+    }
+
+    /// Why a code that `accept` refused is not one: an older Hide's QR, `https://<host>/m/#pair=<base64url>`, or not Hide's.
+    public static func refusal(_ text: String) -> Refusal {
+        // URLComponents keeps the path's last slash, which `URL.path` drops.
+        guard text.utf8.count <= maxBytes, let parts = URLComponents(string: text), parts.scheme == "https", parts.host?.isEmpty == false,
+              parts.percentEncodedPath == "/m/", pairFragment(parts.percentEncodedFragment) else { return .notHide }
+        return .oldHide
+    }
+
+    /// `pair=` and a non-empty base64url payload.
+    private static func pairFragment(_ fragment: String?) -> Bool {
+        guard let fragment, fragment.hasPrefix("pair="), fragment.count > "pair=".count else { return false }
+        return fragment.dropFirst("pair=".count).utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D || $0 == 0x5F }
     }
 }
 

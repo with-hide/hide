@@ -30,6 +30,7 @@ fn row(agent: &str, date: &str, input: u64) -> Daily {
 
 const NO_HIDE: Hide<'static> = Hide {
     rows: &[],
+    peers: &[],
     limited: false,
 };
 
@@ -180,9 +181,6 @@ fn agent_filter_keeps_calendar_and_other_shares_with_full_history_cost() {
     for agent in ["omp", "grok", "agy"] {
         rows.push(row(agent, "2026-10-01", 300));
     }
-    let mut foreign = row("pi", "2026-10-01", 9_000_000);
-    foreign.device = "remote".into();
-    rows.push(foreign);
     let view = project(&rows, &[], "2026-10-02").unwrap();
     assert_eq!(view.popover.shares.len(), 4);
     assert_eq!(view.popover.all.amount.new_tokens, 1000);
@@ -383,6 +381,7 @@ fn project_with(rows: &[Daily], hide: &[AiRow], date: &str) -> Projection {
         rows,
         &Hide {
             rows: hide,
+            peers: &[],
             limited: false,
         },
         &[],
@@ -603,6 +602,7 @@ fn hide_ai_cap_loss_marks_the_headline_range_limited() {
         &[row("claude", "2026-10-14", 5)],
         &Hide {
             rows: &[],
+            peers: &[],
             limited: true,
         },
         &[],
@@ -624,16 +624,14 @@ fn hide_ai_cap_loss_marks_the_headline_range_limited() {
 }
 
 // Overview B23-B24: the same model on different agents or in Hide AI is
-// distinct; a foreign device and unknown calls cannot invent model tokens.
+// distinct; unknown calls cannot invent model tokens.
 #[test]
 fn model_comparison_preserves_recorded_identity_prices_and_hide_ai_inclusion() {
     let mut second = row("pi", "2026-10-14", 50);
     second.model = "model-b".into();
     let mut unnamed = row("grok", "2026-10-14", 20);
     unnamed.model = hide_session::usage::UNNAMED_MODEL.into();
-    let mut foreign = row("pi", "2026-10-14", 9_000_000);
-    foreign.device = "remote".into();
-    let rows = [row("pi", "2026-10-14", 100), second, unnamed, foreign];
+    let rows = [row("pi", "2026-10-14", 100), second, unnamed];
     let hide = [
         hide_row("2026-10-14", "claude", "claude-fixture", "labels", 1),
         hide_row("2026-10-14", "claude", "claude-fixture", "memory", 2),
@@ -712,4 +710,75 @@ fn model_detail_uses_the_same_civil_year_bounds_as_the_daily_calendar() {
     assert_eq!(view.models[0].date, "2026-10-14");
     assert_eq!(view.models[0].amount.new_tokens, 25);
     assert!(!view.models_limited);
+}
+
+// Usage across devices: every machine's days count in the headline, and the
+// day says what each machine used, its Hide AI included; a ledger of one
+// machine says nothing per machine.
+#[test]
+fn other_machines_days_count_and_each_day_names_what_each_machine_used() {
+    let alone = project(&[row("pi", "2026-10-14", 100)], &[], "2026-10-14").unwrap();
+    assert!(
+        alone
+            .popover
+            .all
+            .days
+            .iter()
+            .all(|day| day.devices.is_empty())
+    );
+
+    let mut mini = row("claude", "2026-10-14", 300);
+    mini.device = "mini".into();
+    let mut windows = row("codex", "2026-10-13", 50);
+    windows.device = "windows".into();
+    let own_hide = hide_row("2026-10-14", "claude", "claude-fixture", "labels", 1);
+    let peer_hide = (
+        "mini".to_owned(),
+        hide_row("2026-10-14", "claude", "claude-fixture", "memory", 1),
+    );
+    let view = prepare(
+        &[row("pi", "2026-10-14", 100), mini, windows],
+        &Hide {
+            rows: std::slice::from_ref(&own_hide),
+            peers: std::slice::from_ref(&peer_hide),
+            limited: false,
+        },
+        &[],
+        Some(&priced_table()),
+        "own",
+        now("2026-10-14"),
+        &jiff::tz::TimeZone::UTC,
+    )
+    .unwrap()
+    .unwrap();
+    let range = &view.popover.all;
+    let today = range
+        .days
+        .iter()
+        .find(|day| day.date == "2026-10-14")
+        .unwrap();
+    let hide = 1500;
+    assert_eq!(today.amount.new_tokens, 100 + 300 + hide * 2);
+    let split: Vec<_> = today
+        .devices
+        .iter()
+        .map(|device| (device.device.as_str(), device.amount.new_tokens))
+        .collect();
+    assert_eq!(split, [("mini", 300 + hide), ("own", 100 + hide)]);
+    let yesterday = range
+        .days
+        .iter()
+        .find(|day| day.date == "2026-10-13")
+        .unwrap();
+    assert_eq!(yesterday.devices.len(), 1);
+    assert_eq!(yesterday.devices[0].device, "windows");
+    // An agent's own range is that agent's, on every machine, with no split.
+    let claude = view
+        .popover
+        .filtered
+        .iter()
+        .find(|r| r.agent == "claude")
+        .unwrap();
+    assert_eq!(claude.range.amount.new_tokens, 300);
+    assert!(claude.range.days.iter().all(|day| day.devices.is_empty()));
 }

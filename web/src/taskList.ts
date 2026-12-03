@@ -253,10 +253,12 @@ export function drawnTasks(drawn: TaskSections): TaskEntry[] {
 }
 
 /**
- * The 내 차례 tasks of every connected device but `frontId`, in the devices'
- * order and each device's own, with the device's name (operator decision
- * 2026-11-08).
+ * The 내 차례 tasks of `devices` but `frontId`, in their order and each
+ * device's own, with the device's name: the devices are the ones the front
+ * device's tile counts (`tileDevices`, operator decision 2026-12-03), so this
+ * is this computer's work on a connected paired machine while this computer
+ * is in front, and nothing while any other device is.
  */
-export function elsewhereTasks(devices: readonly Device[] | undefined, frontId: string, connected: (deviceId: string) => boolean, name: (deviceId: string) => string): ElsewhereTask[] {
-  return (devices ?? []).flatMap((device) => device.id === frontId || !connected(device.id) ? [] : (device.agent_scope.tasks?.cards ?? []).filter((card) => groupOf(card.state) === "needs_you").map((card) => ({ card, device: name(device.id), deviceId: device.id })));
+export function elsewhereTasks(devices: readonly Device[], frontId: string, name: (deviceId: string) => string): ElsewhereTask[] {
+  return devices.flatMap((device) => device.id === frontId ? [] : (device.agent_scope.tasks?.cards ?? []).filter((card) => groupOf(card.state) === "needs_you").map((card) => ({ card, device: name(device.id), deviceId: device.id })));
 }

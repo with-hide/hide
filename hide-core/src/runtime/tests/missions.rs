@@ -12130,7 +12130,7 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     let draft = conductor_letter(&mut runtime, 5 * MINUTE);
     let quiet = conductor_letter(&mut runtime, 5 * MINUTE);
     let fresh = conductor_letter(&mut runtime, MINUTE);
-    runtime.delivery_holds = [
+    runtime.delivery_holds.letters = [
         (draft.clone(), Hold::Draft),
         (quiet, Hold::Quiet),
         (fresh.clone(), Hold::Absent),
@@ -12143,14 +12143,20 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     );
 
     let unreachable = conductor_letter(&mut runtime, 3 * MINUTE);
-    runtime.delivery_holds.insert(unreachable, Hold::Absent);
+    runtime
+        .delivery_holds
+        .letters
+        .insert(unreachable, Hold::Absent);
     assert_eq!(
         held(&runtime),
         Some((1, HeldFor::Draft)),
         "a pane Hide cannot reach is Hide's to settle"
     );
     let gone = conductor_letter(&mut runtime, 3 * MINUTE);
-    runtime.delivery_holds.insert(gone.clone(), Hold::Blocked);
+    runtime
+        .delivery_holds
+        .letters
+        .insert(gone.clone(), Hold::Blocked);
     let shown = runtime
         .mission_view_of("mission-1")
         .unwrap()
@@ -12171,7 +12177,7 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     }
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     assert_eq!(held(&runtime), None, "delivered letters leave");
-    assert!(runtime.delivery_holds.contains_key(&fresh));
+    assert!(runtime.delivery_holds.letters.contains_key(&fresh));
 
     // A letter that ended with no recipient asks nothing of the operator:
     // it went to a Conductor that is gone, and only its sender sees it
@@ -19548,6 +19554,437 @@ fn a_stopped_worker_holds_the_safety_net_only_after_twenty_minutes() {
         net(&runtime).map(|net| (net.since_unix_ms, net.nodes.len())),
         Some((now - 21 * MINUTE, 1)),
         "21 minutes after the stop, counted from it"
+    );
+}
+
+/// B2 (mission-124, 2026-12-03): a worker stopped, Hide queued its notice
+/// for the Conductor, and the ring that types it waited behind text in the
+/// Conductor's input. The mission's row counts that notice beside the
+/// letters, the safety net says the Conductor has not heard rather than not
+/// settled, and `hide mission show` says "told" only once the Conductor took
+/// the node's cell: queued is not told, and held says why. A notice held for
+/// something that ends on its own (work) asks nothing of the operator.
+#[test]
+fn a_conductors_held_notice_is_counted_and_never_read_as_told() {
+    use crate::delivery::doorbell::Hold;
+    use crate::delivery::held::{HeldFor, HeldLetters, NoticeHold};
+    const MINUTE: u64 = 60_000;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.snapshot.navigator.agents = vec![conductor_row()];
+    running(&mut runtime);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_mission_health(now - 120 * MINUTE);
+    warn_stopped(
+        &mut runtime,
+        "fix",
+        now - 25 * MINUTE,
+        Some(now - 25 * MINUTE),
+    );
+    let notice = |runtime: &mut Runtime| {
+        let (shown, _) = command(runtime, "sender", json!({"op": "show", "node": "fix"})).unwrap();
+        shown["node"]["conductor_notice"].clone()
+    };
+    let view = |runtime: &Runtime| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        (
+            view.conductor_letters,
+            view.safety_net.expect("held 25 minutes").notice_held,
+        )
+    };
+    assert_eq!(notice(&mut runtime), json!({"state": "untold"}), "queued");
+    assert_eq!(view(&runtime), (None, None));
+
+    // The doorbell holds the ring on a draft, as its pass publishes it.
+    let ring = runtime
+        .status_rings_due()
+        .into_iter()
+        .find(|ring| {
+            ring.subjects
+                .iter()
+                .any(|subject| subject == "node:mission-1:fix")
+        })
+        .expect("the Conductor is due a ring about the node");
+    let since = now - 22 * MINUTE;
+    let hold = |hold| NoticeHold {
+        actor: ring.actor.clone(),
+        hold,
+        since_unix_ms: since,
+        subjects: ring
+            .subjects
+            .iter()
+            .cloned()
+            .zip(ring.episodes.iter().copied())
+            .collect(),
+    };
+    runtime
+        .delivery_holds
+        .notices
+        .insert(ring.recipient.clone(), hold(Hold::Draft));
+    assert_eq!(
+        notice(&mut runtime),
+        json!({"state": "held", "reason": "draft", "since_unix_ms": since})
+    );
+    assert_eq!(
+        view(&runtime),
+        (
+            Some(HeldLetters {
+                count: 0,
+                notices: 1,
+                reason: HeldFor::Draft,
+                since_unix_ms: since,
+            }),
+            Some(HeldFor::Draft)
+        )
+    );
+
+    runtime
+        .delivery_holds
+        .notices
+        .insert(ring.recipient.clone(), hold(Hold::Working));
+    assert_eq!(notice(&mut runtime), json!({"state": "untold"}));
+    assert_eq!(view(&runtime), (None, None), "work ends on its own");
+
+    // The Conductor takes the cell at a turn: the held notice leaves the
+    // published holds at once, so the CLI, the card and the count agree
+    // right after the take, before the doorbell's next pass.
+    runtime
+        .delivery_holds
+        .notices
+        .insert(ring.recipient.clone(), hold(Hold::Draft));
+    assert!(!runtime.take_conductor_cells("mission-1").is_empty());
+    assert_eq!(notice(&mut runtime), json!({"state": "told"}));
+    assert_eq!(view(&runtime), (None, None), "the card and the count too");
+    assert!(runtime.delivery_holds.notices.is_empty());
+    // A doorbell pass that read its rings before the take publishes after
+    // it: the taken notice does not come back.
+    let stale = crate::delivery::held::Holds {
+        letters: Default::default(),
+        notices: [(ring.recipient.clone(), hold(Hold::Draft))].into(),
+    };
+    runtime.publish_delivery_holds(stale.clone().into(), now);
+    assert!(runtime.delivery_holds.notices.is_empty());
+    assert_eq!(notice(&mut runtime), json!({"state": "told"}));
+    assert_eq!(view(&runtime), (None, None));
+
+    // The warning comes back (a new episode of the node's cell): the hold
+    // cached for the episode the Conductor took holds nothing of it, and a
+    // ring held for the new episode does.
+    {
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        mission.wakes.retain(|wake| wake.node != "fix");
+        mission
+            .nodes
+            .iter_mut()
+            .find(|node| node.key == "fix")
+            .unwrap()
+            .warnings
+            .clear();
+    }
+    warn_stopped(
+        &mut runtime,
+        "fix",
+        now - 24 * MINUTE,
+        Some(now - 24 * MINUTE),
+    );
+    runtime.delivery_holds = stale;
+    assert_eq!(
+        notice(&mut runtime),
+        json!({"state": "untold"}),
+        "a recurrence"
+    );
+    assert_eq!(view(&runtime).1, None);
+    let again = runtime
+        .status_rings_due()
+        .into_iter()
+        .find(|due| due.recipient == ring.recipient)
+        .expect("the recurrence is due a ring");
+    assert_ne!(again.episodes, ring.episodes);
+    runtime.delivery_holds.notices.insert(
+        ring.recipient.clone(),
+        NoticeHold {
+            subjects: again
+                .subjects
+                .iter()
+                .cloned()
+                .zip(again.episodes.iter().copied())
+                .collect(),
+            ..hold(Hold::Blocked)
+        },
+    );
+    assert_eq!(
+        notice(&mut runtime),
+        json!({"state": "held", "reason": "approval", "since_unix_ms": since})
+    );
+    assert_eq!(view(&runtime).1, Some(HeldFor::Approval));
+
+    // A cancelled mission tells no one: its cells go, and a warning left on
+    // the node was never received, so it never reads as told.
+    runtime
+        .missions
+        .book
+        .get_mut("mission-1")
+        .unwrap()
+        .wakes
+        .clear();
+    runtime.delivery_holds = Default::default();
+    assert_eq!(notice(&mut runtime), json!({"state": "untold"}));
+}
+
+/// A notice the Conductor takes leaves the held counts at the take, read
+/// from the cells it was given: a one-shot news cell, whose receipt memory
+/// goes with it, as much as a standing one. Its untaken sibling stays held,
+/// and a doorbell pass that read its rings before the take and publishes
+/// after it never brings the taken cell back (the pane's mark, its Deliver
+/// now and the mission's 내 차례 row alike).
+#[test]
+fn a_taken_news_notice_leaves_the_held_counts_at_the_take_and_a_stale_pass_never_restores_it() {
+    use crate::delivery::doorbell::Hold;
+    use crate::delivery::held::{HeldFor, Holds, NoticeHold, Waiting};
+    const MINUTE: u64 = 60_000;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.snapshot.navigator.agents = vec![conductor_row()];
+    running(&mut runtime);
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now - MINUTE, Some(now - MINUTE));
+    let actor = runtime
+        .status_rings_due()
+        .into_iter()
+        .next()
+        .expect("the Conductor is due a ring")
+        .actor;
+    // The Conductor's pane, shown and long at rest, its composer unreadable.
+    runtime.delivery_observations.insert(
+        actor.pane_id.clone(),
+        crate::runtime::agent_sleep::letters::asleep_observation(actor.clone()),
+    );
+    let news = "a one-shot word for the Conductor";
+    let post_news = |runtime: &mut Runtime, revision: u64| {
+        runtime
+            .post_status(&actor, "heal:news".into(), news.into(), true, revision)
+            .unwrap();
+    };
+    // What the doorbell holds for the Conductor's ring of every cell due.
+    let pass = |runtime: &mut Runtime| {
+        let ring = runtime
+            .status_rings_due()
+            .into_iter()
+            .next()
+            .expect("a ring is due");
+        Holds {
+            letters: Default::default(),
+            notices: [(
+                ring.recipient.clone(),
+                NoticeHold {
+                    actor: ring.actor.clone(),
+                    hold: Hold::ComposerUnreadable,
+                    since_unix_ms: now - 3 * MINUTE,
+                    subjects: ring
+                        .subjects
+                        .iter()
+                        .cloned()
+                        .zip(ring.episodes.iter().copied())
+                        .collect(),
+                },
+            )]
+            .into(),
+        }
+    };
+    let held_subjects = |runtime: &Runtime| -> Vec<String> {
+        runtime
+            .delivery_holds
+            .notices
+            .values()
+            .flat_map(|notice| notice.subjects.iter().map(|(subject, _)| subject.clone()))
+            .collect()
+    };
+    let mark = |runtime: &Runtime| runtime.letters_waiting.get(&actor.pane_id).copied();
+    let row = |runtime: &mut Runtime| {
+        runtime.refresh_missions_at(now);
+        runtime.snapshot.missions.items[0]
+            .conductor_letters
+            .as_ref()
+            .map(|held| (held.count, held.notices))
+    };
+    let shown = Waiting {
+        letters: 0,
+        notices: 1,
+        reason: HeldFor::Unreadable,
+    };
+
+    // Two cells in one ring: the node's standing warning and a news cell.
+    post_news(&mut runtime, 1_000_000);
+    let stale = pass(&mut runtime);
+    runtime.publish_delivery_holds(stale.clone().into(), now);
+    let node = "node:mission-1:fix";
+    assert_eq!(held_subjects(&runtime), ["heal:news", node]);
+    assert_eq!(mark(&runtime), Some(shown), "one bundle, one notice");
+    assert_eq!(row(&mut runtime), Some((0, 1)));
+
+    // The Conductor's prompt has room for the news only.
+    let room = crate::runtime::status_cells::HEADING.len() + news.len() + 4;
+    let recipient = stale.notices.keys().next().unwrap().clone();
+    let take = |runtime: &mut Runtime, room: Option<usize>| {
+        let ledger = runtime.delivery_ledger.clone().ok();
+        runtime.take_status_of(&recipient, ledger.as_deref(), room)
+    };
+    let given = take(&mut runtime, Some(room));
+    assert_eq!(
+        given
+            .iter()
+            .map(|cell| cell.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["heal:news"]
+    );
+    assert_eq!(held_subjects(&runtime), [node], "the sibling stays");
+    assert_eq!(mark(&runtime), Some(shown));
+    assert_eq!(row(&mut runtime), Some((0, 1)));
+    // The pass that read both cells before the take publishes after it.
+    runtime.publish_delivery_holds(stale.into(), now);
+    assert_eq!(held_subjects(&runtime), [node], "never restored");
+
+    // A ring of the news alone: the take clears both counts and the mark.
+    take(&mut runtime, None);
+    post_news(&mut runtime, 2_000_000);
+    let stale = pass(&mut runtime);
+    assert_eq!(stale.notices[&recipient].subjects.len(), 1);
+    runtime.publish_delivery_holds(stale.clone().into(), now);
+    assert_eq!(mark(&runtime), Some(shown));
+    assert_eq!(row(&mut runtime), Some((0, 1)));
+    let given = take(&mut runtime, None);
+    assert_eq!(given.len(), 1);
+    assert!(held_subjects(&runtime).is_empty());
+    assert_eq!(mark(&runtime), None, "no Deliver now is left");
+    assert_eq!(row(&mut runtime), None);
+    runtime.publish_delivery_holds(stale.into(), now);
+    assert!(
+        held_subjects(&runtime).is_empty(),
+        "a stale pass leaves them clear"
+    );
+    assert_eq!(mark(&runtime), None);
+    assert_eq!(row(&mut runtime), None);
+}
+/// B2 review, finding 3: an idle Mission screen hears of a Conductor's held
+/// notice when the doorbell publishes it, once more when it comes of age two
+/// minutes after it first waited, through the runtime's own tick and only
+/// once per due time, and when it goes; an unchanged pass announces nothing.
+#[test]
+fn an_idle_mission_screen_hears_of_a_held_notice_at_its_mark_and_when_it_goes() {
+    use crate::delivery::doorbell::{Hold, WAITING_MARK_REST_MS};
+    use crate::delivery::held::{Holds, NoticeHold};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const MINUTE: u64 = 60_000;
+    let fixture = conducting();
+    let announced = Arc::new(AtomicUsize::new(0));
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.worker_context = Some(crate::runtime::RuntimeWorkerContext {
+        runtime: Arc::downgrade(&fixture.runtime),
+        notifier: ChangeNotifier::announcing({
+            let announced = Arc::clone(&announced);
+            move || {
+                announced.fetch_add(1, Ordering::SeqCst);
+            }
+        }),
+    });
+    runtime.snapshot.navigator.agents = vec![conductor_row()];
+    running(&mut runtime);
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now - MINUTE, Some(now - MINUTE));
+    let ring = runtime
+        .status_rings_due()
+        .into_iter()
+        .next()
+        .expect("the Conductor is due a ring");
+    let row = |runtime: &Runtime| {
+        runtime.snapshot.missions.items[0]
+            .conductor_letters
+            .as_ref()
+            .map(|held| (held.count, held.notices))
+    };
+    runtime.refresh_missions_at(now);
+    assert_eq!(row(&runtime), None);
+
+    // The mark came due a minute ago, after the screen's last read.
+    let since = now - WAITING_MARK_REST_MS - MINUTE;
+    let due = since + WAITING_MARK_REST_MS;
+    let held = Holds {
+        letters: Default::default(),
+        notices: [(
+            ring.recipient.clone(),
+            NoticeHold {
+                actor: ring.actor.clone(),
+                hold: Hold::Blocked,
+                since_unix_ms: since,
+                subjects: ring
+                    .subjects
+                    .iter()
+                    .cloned()
+                    .zip(ring.episodes.iter().copied())
+                    .collect(),
+            },
+        )]
+        .into(),
+    };
+    let before = announced.load(Ordering::SeqCst);
+    runtime.publish_delivery_holds(held.into(), due - 2);
+    assert_eq!(
+        announced.load(Ordering::SeqCst),
+        before + 1,
+        "an approval marks no pane, and still announces"
+    );
+    runtime.refresh_missions_at(due - 2);
+    assert_eq!(row(&runtime), None, "not two minutes old at that read");
+
+    let before = announced.load(Ordering::SeqCst);
+    runtime.publish_delivery_holds(Default::default(), due - 1);
+    assert_eq!(
+        announced.load(Ordering::SeqCst),
+        before,
+        "an unchanged pass announces nothing"
+    );
+    // The coordinator's own tick, as the session-sync thread runs it.
+    assert!(!runtime.tick_async_operations(due - 1));
+    assert!(runtime.tick_async_operations(due), "the due time announces");
+    assert!(
+        !runtime.tick_async_operations(due + 1),
+        "once, until a snapshot read rebuilds the view"
+    );
+    // What the waiting screen pulls on that announcement: the missions
+    // section rides the delta only when it moved since the screen's `have`.
+    let pulled = |runtime: &mut Runtime, have: u64| {
+        let wire: serde_json::Value = serde_json::from_slice(
+            &crate::runtime::serialize_snapshot_delta(&runtime.snapshot_delta_payload(have))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            wire["rest"]["missions"].is_object(),
+            "the missions section is sent"
+        );
+        (
+            wire["revision"].as_u64().unwrap(),
+            wire["rest"]["missions"]["items"][0]["conductor_letters"].clone(),
+        )
+    };
+    let (have, shown) = pulled(&mut runtime, 0);
+    assert_eq!(
+        (&shown["count"], &shown["notices"], &shown["reason"]),
+        (&json!(0), &json!(1), &json!("approval")),
+        "the row comes at its mark: {shown}"
+    );
+    assert!(
+        !runtime.tick_async_operations(due + 2),
+        "nothing else is due"
+    );
+
+    let before = announced.load(Ordering::SeqCst);
+    runtime.publish_delivery_holds(Holds::default().into(), due + 3);
+    assert_eq!(announced.load(Ordering::SeqCst), before + 1, "its removal");
+    assert_eq!(
+        pulled(&mut runtime, have).1,
+        serde_json::Value::Null,
+        "the row goes in the next delta"
     );
 }
 

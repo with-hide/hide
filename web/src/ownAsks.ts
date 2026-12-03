@@ -12,7 +12,8 @@
 import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
-import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadsSection, SnapshotRest } from "./snapshot";
+import { tileDevices } from "./devices";
+import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
 export type AutomationAsk = { automation: Automation; reason: AutomationPauseReason; since_unix_ms: number; device_id: string };
@@ -118,14 +119,20 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
 }
 
 /**
- * Every device's Hide Bot asks from one snapshot, the front device's first, as
- * the sidebar's 내 차례 lists every device's rows; only the machine that runs
- * Hide Bot names any.
+ * Every device's Hide Bot asks from one snapshot, which the window's notices
+ * read; only the machine that runs Hide Bot names any.
  */
-export function everyDeviceDeskAsks(rest: SnapshotRest | null, section: DeskThreadsSection | null, frontId: string | null = null): DeskAsk[] {
-  const devices = rest?.navigator?.devices ?? [];
-  const ordered = frontId === null ? devices : [...devices.filter((device) => device.id === frontId), ...devices.filter((device) => device.id !== frontId)];
-  return ordered.flatMap((device) => deskAsks(section, device.agent_scope.desk_asks ?? [], device.id));
+export function everyDeviceDeskAsks(rest: SnapshotRest | null, section: DeskThreadsSection | null): DeskAsk[] {
+  return devicesDeskAsks(rest?.navigator?.devices ?? [], section);
+}
+
+/** The Hide Bot asks `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */
+export function frontDeskAsks(rest: SnapshotRest | null, section: DeskThreadsSection | null, frontId: string): DeskAsk[] {
+  return devicesDeskAsks(tileDevices(rest, frontId), section);
+}
+
+function devicesDeskAsks(devices: readonly Device[], section: DeskThreadsSection | null): DeskAsk[] {
+  return devices.flatMap((device) => deskAsks(section, device.agent_scope.desk_asks ?? [], device.id));
 }
 
 const CARD_ASK: Record<DeskCardKind, MessageKey> = {
@@ -186,9 +193,16 @@ export function automationRests(section: AutomationsSection | null, deviceId: st
   });
 }
 
-/** Every device's once lines from one snapshot, `frontId`'s first: the one loop the Overview and the window's notices read. */
-export function everyDeviceLooks(rest: SnapshotRest | null, section: AutomationsSection | null, frontId?: string): AutomationLook[] {
-  const devices = rest?.navigator?.devices ?? [];
-  const ordered = frontId === undefined ? devices : [...devices.filter((device) => device.id === frontId), ...devices.filter((device) => device.id !== frontId)];
-  return ordered.flatMap((device) => automationLooks(section, device.agent_scope.automation_looks ?? [], device.id));
+/** Every device's once lines from one snapshot, which the window's notices read. */
+export function everyDeviceLooks(rest: SnapshotRest | null, section: AutomationsSection | null): AutomationLook[] {
+  return devicesLooks(rest?.navigator?.devices ?? [], section);
+}
+
+/** The once lines `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */
+export function frontLooks(rest: SnapshotRest | null, section: AutomationsSection | null, frontId: string): AutomationLook[] {
+  return devicesLooks(tileDevices(rest, frontId), section);
+}
+
+function devicesLooks(devices: readonly Device[], section: AutomationsSection | null): AutomationLook[] {
+  return devices.flatMap((device) => automationLooks(section, device.agent_scope.automation_looks ?? [], device.id));
 }

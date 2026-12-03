@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import { useAgentLogosShown } from "../agentLogoMode";
 import type { Actions } from "../actions";
 import { deviceScope, type ToolCell } from "../agentScope";
-import { frontDeviceId } from "../devices";
+import { useShallow } from "zustand/react/shallow";
+import { frontDeviceId, tileDevices } from "../devices";
 import { machineName } from "../screenMachine";
 import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -39,18 +40,14 @@ export function useMissionAsks(deviceId: string | null | undefined, projectId: s
 }
 
 /**
- * The missions every device's scope names as its own Needs You items, the
- * front device's first (operator decision 2026-11-08): the sidebar's Needs
- * You lists every device's, each mission row naming a device not in front.
+ * The missions the front device's tile counts as Needs You items
+ * (`tileDevices`, operator decision 2026-12-03), its own first, each mission
+ * row naming a device not in front.
  */
-export function useEveryDeviceMissionAsks(frontId: string): MissionAsk[] {
-  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+export function useFrontMissionAsks(frontId: string): MissionAsk[] {
+  const devices = useShellStore(useShallow((s) => tileDevices(s.rest, frontId)));
   const missions = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items) ?? null);
-  return useMemo(() => {
-    if (!missions || !devices) return [];
-    const ordered = [...devices.filter((device) => device.id === frontId), ...devices.filter((device) => device.id !== frontId)];
-    return ordered.flatMap((device) => missionAsks(missions, device.agent_scope.mission_asks ?? []));
-  }, [missions, devices, frontId]);
+  return useMemo(() => (missions ? devices.flatMap((device) => missionAsks(missions, device.agent_scope.mission_asks ?? [])) : []), [missions, devices]);
 }
 
 /** The name of the device a mission works on while another device is in front, for its row's chip. */

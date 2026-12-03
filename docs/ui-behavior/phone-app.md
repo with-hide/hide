@@ -37,7 +37,7 @@ Under the list each computer whose rows are missing, the open one too, has one l
 The other computers are connected only while 모두 is on screen and the page is visible, each on its own read-only connection, so a slow or absent one holds none back, and one that goes away takes its rows with it.
 A computer's chip shows that computer's own list, the list above; the choice stays in the address (`one=1`), so a reload keeps it.
 A phone paired with one computer, or whose computer keeps connections off, has no computer row and opens as before.
-When the open computer opens another machine that now runs work of its own (after [바꾸기]), and this phone keeps no pairing with that machine, the agents tab shows one line under the header, `<machine>도 폰에 추가할 수 있어요` with [추가] and a close (PRD device-connect-iroh B56): that machine's own work shows only once the phone adds it, while the work the open computer handed it stays in the open computer's list; [추가] opens 기기 추가's choice, and either it or the close ends that machine's hint for good.
+When the open computer opens another machine that now runs work of its own (after [바꾸기]), and this phone keeps no pairing with that machine, the agents tab shows one line under the header, `<machine>도 폰에 추가할 수 있어요` with [추가] and a close (PRD device-connect-iroh B56): that machine's own work shows only once the phone adds it, while the work the open computer handed it stays in the open computer's list; [추가] opens 컴퓨터 추가, and either it or the close ends that machine's hint for good.
 A protocol mismatch uses the same device-first layout, the two version numbers with labels, and a secondary action to choose another device.
 Home-screen and notification prompts are plain rows separated by spacing, without repeated filled accent buttons or enclosing cards.
 Agents sit in 내 차례, 읽을 것, 작업 중 and 확인함, the sidebar's own section names, with their counts, each row in two lines, and the list updates live.
@@ -280,7 +280,7 @@ In 모두 the questions of this computer and of every other one whose frames cam
 The phone's bottom bar has five places, 에이전트, 미션, 봇 (while the computer sends bots), 자동화 (once the computer says or sends automations) and PR (PRD Hide Bot 2 B35).
 Settings is a page of its own (`web/src/mobile/SettingsScreen.tsx`) that the settings button at the top right of every list opens, beside `+` on the agent list; it has a back arrow and no bottom bar, and it reads top to bottom as the computers this phone is connected to, 알림, 표시, 정보.
 Each is a group as the desktop's Settings draws one (`Group`, `web/src/components/settings-rows.tsx`): its heading, a card of rows split by hairlines, each row one thing to read or press and a touch target tall, and a group's note under the card; a row carries a line under its name only where the desktop's has one, which on the phone is the notification row's.
-연결된 컴퓨터 lists each paired computer as the device sheet's rows, split by the card's hairlines; a press switches to it, `기기 추가` opens 기기 추가's choice, and a row's long-press menu offers 기기 지우기, which asks `컴퓨터 이름: 이 폰에서 연결을 지울까요? 다시 연결하려면 새 QR이 필요해요.` before it removes the computer from this phone.
+연결된 컴퓨터 lists each paired computer as the device sheet's rows, split by the card's hairlines; a press switches to it, `기기 추가` opens 컴퓨터 추가, and a row's long-press menu offers 기기 지우기, which asks `컴퓨터 이름: 이 폰에서 연결을 지울까요? 다시 연결하려면 새 QR이 필요해요.` before it removes the computer from this phone.
 알림 has the same `알림 받기` switch in the PWA and iOS app, with one line below for the current state.
 Off says `에이전트가 내 답을 기다리면, Hide를 닫아 둬도 알려 줘요.` and On says `내 차례가 되면 알려 줘요.`
 Turning it on asks the platform’s notification permission only from that press; while it waits, the switch is held and the line names the browser’s or iOS’s question.
@@ -318,16 +318,16 @@ The start page with no computer connected is a first screen that says what to do
 It has `hide` with a gear at the right, the title `컴퓨터를 연결하세요`, one line (`Hide는 내 컴퓨터에서 도는 에이전트를 폰에서 보고 답하는 앱이에요.`) and three steps: `컴퓨터에 Hide 설치` (`맥, 윈도우, 리눅스` and a `withhide.dev` link that opens outside the app), `설정 > 기기 > 기기 추가 > 폰 열기` (`컴퓨터의 Hide에서 QR이 보여요`) and `아래 버튼으로 QR 스캔`.
 At the bottom is the big `QR 스캔` button, and under it `체험해 보기` with its one line.
 With two computers or more, or a computer whose connection was refused, the page is the list of computers it was; with one, it opens that computer ([Mobile companion](devices.md#mobile-companion)).
-In the iOS app `QR 스캔` opens the camera at once; in a browser, which has no native scanner, it opens the add page, where `QR 스캔` opens the browser's own camera drawn as the app's scanner and a pasted link connects too.
+In the app `QR 스캔` opens the camera at once; a browser has no native scanner, so it opens 컴퓨터 추가 ([Mobile companion](devices.md#mobile-companion)).
 The gear opens the same display and about rows as the Settings page, with `연결한 컴퓨터가 아직 없어요` under 연결된 컴퓨터, and a back arrow returns to the first screen; a language chosen there applies at once.
 The demo's own Settings page is unchanged.
 
 The iOS app's scanner is a full-screen camera view (`HideScannerPlugin.swift`) with the title `QR 코드 스캔`, the line `틀 안에 QR을 맞추면 바로 읽어요`, a frame with the rest dimmed (only what is inside the frame is read), `QR은 어디 있나요? 컴퓨터의 Hide > 설정 > 기기 > 기기 추가 > 폰` at the bottom, and a close button at the top right.
 The camera permission is asked when `QR 스캔` is pressed, never at launch.
-Only a Hide pairing link ends the scan; any other QR code is ignored and the camera keeps looking.
+Both apps' scanners close on the first code read: a Hide pairing link goes on to pairing, any other puts one warning line above the scan button, then `다시 스캔` (Doop P2, P3): `예전 방식의 QR이에요. …` for an older Hide's Tailscale QR (`/m/#pair=`), `Hide QR이 아니에요. …` for the rest; native code answers only which (`PairLink.refusal`), never the text.
 When the camera is refused, or cannot be opened (another app holds it), the view is not black: it says `카메라를 쓸 수 없어요` with `QR을 읽으려면 카메라 권한이 필요해요. iPhone 설정에서 Hide의 카메라를 켜 주세요.` and a `설정 열기` button that opens the app's page in iPhone Settings, and the close button is there in every state.
 The words are sent by the page, in the language and with the catalog it shows, so the scanner never disagrees with the page.
-A browser draws the same view itself (`WebScanner` in `web/src/mobile/ScanQr.tsx`), dark whatever the page's theme, with the frame where the app draws it and only what is inside it read; it asks for the camera when `QR 스캔` is pressed, stops the camera when it closes, connects or the page is hidden, and ignores any QR that is not a Hide pairing link.
+A browser draws the same view itself (`WebScanner` in `web/src/mobile/ScanQr.tsx`), dark whatever the page's theme, with the frame where the app draws it and only what is inside it read; it asks for the camera when `QR 스캔` is pressed, stops the camera when it closes, connects or the page is hidden, and answers any other code as the app does (`readScanned`).
 A camera the browser refuses or cannot open says `카메라를 쓸 수 없어요` with `브라우저에서 이 페이지의 카메라를 허용하거나, QR 링크를 붙여넣으세요.` and a `QR 링크 붙여넣기` button that closes the view and opens the link field, since a page cannot open the browser's settings.
 
 Directional terminal focus stays within the keyboard owner's drawn tab and Agent area, on local and remote devices.

@@ -6,7 +6,8 @@ import { Button } from "../components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../components/ui/context-menu";
 import { cn } from "../lib/utils";
 import { leaveHostPush } from "./appPush";
-import { hostStore, removeHost, dropHostPush, ADD_COMPUTER_LINK, ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
+import type { StartError } from "./StartScreens";
+import { hostStore, removeHost, dropHostPush, ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { watchHost, type Presence } from "./presence";
 import { Landing, DeviceIdentity } from "./Landing";
 import { PHONE_PROTOCOL } from "./phoneVersion";
@@ -65,7 +66,7 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
         </div>
         <span className="flex min-w-0 flex-col items-start pl-[calc(var(--size-control-lg)+var(--spacing-md))]">
           <span className="whitespace-normal break-keep text-body text-muted-foreground opacity-(--opacity-dimmed)">{t("mobile.relay.revokedReason")}</span>
-          <Button variant="text" className="min-h-(--size-touch-target) px-none text-body" onClick={() => window.location.assign(ADD_COMPUTER_LINK)}>{t("mobile.relay.reconnect")}</Button>
+          <Button variant="text" className="min-h-(--size-touch-target) px-none text-body" onClick={() => window.location.assign(ADD_DEVICE_LINK)}>{t("mobile.relay.reconnect")}</Button>
         </span>
       </div>)}</div>;
       const viewing = host.room === activeRoom && state?.online === true;
@@ -156,7 +157,7 @@ function ReachedDevices({ t, devices }: { t: TFunction; devices: readonly PhoneD
 }
 
 /** A chosen device while its bundle opens: the blinking owl holds the wait (the start page has no log, so a failed drawing goes to the console). */
-export function DeviceConnecting({ t, name, error, onChoose }: { t: TFunction; name: string; error: "qrError" | "cameraError" | "cameraBusy" | "storage" | "loadError" | "limit" | null; onChoose: () => void }) {
+export function DeviceConnecting({ t, name, error, onChoose }: { t: TFunction; name: string; error: StartError | null; onChoose: () => void }) {
   return <Landing>
     <MovingOwl motion={blink} still={blinkStill} scene="phone_connecting" className="size-(--size-brand-owl)"
       onUnavailable={(asset) => console.error(JSON.stringify({ event: "brand_owl.unavailable", scene: "phone_connecting", asset }))} />

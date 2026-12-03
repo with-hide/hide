@@ -737,6 +737,8 @@ impl Core {
                             progress: Vec::new(),
                             failure: Some(code),
                             price_failure: None,
+                            devices: Vec::new(),
+                            own: Default::default(),
                         },
                         crate::links::now_ms(),
                     );
@@ -967,6 +969,16 @@ impl Core {
             key: key.to_owned(),
             answered,
         })
+    }
+
+    /// Machine `key` asks for this machine's usage days: answered only to a
+    /// machine that holds an active grant to open this one; the caller
+    /// builds the answer off this thread ([`crate::core_calls::UsageRead::run`]).
+    pub fn core_usage(&self, key: &str) -> Result<crate::core_calls::UsageRead, String> {
+        if !check_owner_thread(self, "core_calls.usage") {
+            return Err("delivery_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_usage(key)
     }
 
     /// One call hided makes for an external tool (PRD

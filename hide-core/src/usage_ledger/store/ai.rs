@@ -52,15 +52,15 @@ pub struct AiRow {
 /// totals stay unchanged. Experimental rows without this field keep their
 /// old count; their original multi-model attempt boundaries were not saved.
 #[derive(Default, Serialize, Deserialize)]
-struct AiTotals {
+pub(super) struct AiTotals {
     #[serde(flatten)]
-    totals: Totals,
+    pub(super) totals: Totals,
     #[serde(default)]
-    attempts: Option<u64>,
+    pub(super) attempts: Option<u64>,
 }
 
 impl AiTotals {
-    fn attempts(&self) -> u64 {
+    pub(super) fn attempts(&self) -> u64 {
         self.attempts.unwrap_or(self.totals.calls)
     }
 }

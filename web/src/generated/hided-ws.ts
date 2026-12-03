@@ -370,6 +370,12 @@ export interface UsageDay {
    * Only the all-agents range carries it, on a day Hide AI was counted; an agent's own range is that agent's sessions.
    */
   hide_ai: UsageHideAiDay | null;
+  /**
+   * What each machine used that day, its sessions and Hide AI together, most first. Only the all-agents range carries it, and only once the ledger counts more than one machine; absent otherwise.
+   *
+   * @maxItems 64
+   */
+  devices?: UsageDeviceAmount[];
 }
 export interface UsageAmount {
   calls: number;
@@ -442,6 +448,13 @@ export interface UsageHideAiFeature {
    */
   providers: string[];
 }
+export interface UsageDeviceAmount {
+  /**
+   * The machine's device id: this one's own node, a device read here, or a paired machine whose days it handed over.
+   */
+  device: string;
+  amount: UsageAmount;
+}
 export interface ProfileUsage {
   id: string;
   /**
@@ -461,6 +474,12 @@ export interface UsageHistory {
    * Model detail exceeded 4096 rows. Listed contributions are partial; the independent daily and period totals are unchanged.
    */
   models_limited?: boolean;
+  /**
+   * Each other machine the ledger counts that Hide still knows (connected, or registered and offline), and how current its days are; a machine removed from Hide is not listed, though its kept days still count. Absent while there is none.
+   *
+   * @maxItems 64
+   */
+  devices?: UsageDeviceState[];
   popover: UsageHistorySurface;
   year: UsageHistorySurface;
 }
@@ -473,6 +492,21 @@ export interface UsageModelDay {
   model: string | null;
   hide_ai: boolean;
   amount: UsageAmount;
+}
+export interface UsageDeviceState {
+  device: string;
+  /**
+   * When its usage was last read or handed whole; absent before the first time.
+   */
+  as_of_ms?: number;
+  /**
+   * Its last read or ask failed; the cause is in the diagnostic log. Absent when false.
+   */
+  failed?: boolean;
+  /**
+   * Hide still knows it but reaches it neither to read nor to ask (offline): its kept days still count, as of as_of_ms. Absent when false.
+   */
+  away?: boolean;
 }
 export interface UsageHistorySurface {
   range: UsageRange;

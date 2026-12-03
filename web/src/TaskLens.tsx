@@ -20,11 +20,11 @@ import { childrenOf } from "./components/agent-tree-popover";
 import { Elapsed } from "./components/elapsed";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
-import { SidebarMissionRow, useEveryDeviceMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
+import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
-import { SidebarAutomationLookRow, SidebarAutomationRow, useEveryDeviceAutomationAsks, useEveryDeviceAutomationLooks } from "./components/sidebar-automation-row";
+import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
 import { automationOwnAsks, automationRests, deskOwnAsks, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
-import { SidebarDeskAskRow, useEveryDeviceDeskAsks } from "./components/sidebar-desk-ask-row";
+import { SidebarDeskAskRow, useFrontDeskAsks } from "./components/sidebar-desk-ask-row";
 import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
 import { StatusMark } from "./components/status-mark";
@@ -38,7 +38,7 @@ import { archivedProject, archivedRows } from "./archive";
 import { SidebarProjectFilter, ToolProjectFilter, useSidebarProject } from "./SidebarProjectFilter";
 import { prMarkParts } from "./prMark";
 import { Hint } from "./components/ui/tooltip";
-import { deviceConnected, frontDeviceId } from "./devices";
+import { deviceConnected, frontDeviceId, tileDevices } from "./devices";
 import { automationBadge, automationNames, automationRun, hideAiWords, homeTurnLine, taskLine } from "./hideAiOrigin";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
@@ -131,22 +131,22 @@ export function TaskLens({ actions }: { actions: Actions }) {
     return filter ? rows.filter((row) => archivedProject(row, catalogWorkspaces(rest))?.id === filter.workspace_id) : rows;
   }, [rest, deviceId, filter]);
   // A mission that is its own Needs You item stands in 내 차례 as it does in the 프로젝트 list, counted with the tasks.
-  // 내 차례 lists every connected device's tasks and missions, each other device's named on its row, unless a project narrows the list.
+  // 내 차례 lists the tasks and missions the device's tile counts (`tileDevices`), any other device's named on its row, unless a project narrows the list.
   const ownAsks = useMissionAsks(deviceId, filter?.workspace_id ?? null);
-  const everyAsk = useEveryDeviceMissionAsks(deviceId);
+  const everyAsk = useFrontMissionAsks(deviceId);
   // An automation stopped for a person stands in 내 차례 beside them (PRD automations B23); it is no project's, so a project filter leaves it out.
   // A once automation whose run ended stands there after them (mission-104 S-4).
-  const everyAutomation = useEveryDeviceAutomationAsks(deviceId);
-  const everyLook = useEveryDeviceAutomationLooks(deviceId);
+  const everyAutomation = useFrontAutomationAsks(deviceId);
+  const everyLook = useFrontAutomationLooks(deviceId);
   // A Hide Bot thread that asks stands there too (PRD hide-bot-threads D-29, B54); it is no project's either.
-  const everyDesk = useEveryDeviceDeskAsks(deviceId);
+  const everyDesk = useFrontDeskAsks(deviceId);
   const asks = useMemo(() => (filter ? missionOwnAsks(ownAsks) : [...missionOwnAsks(everyAsk), ...automationOwnAsks(everyAutomation, everyLook), ...deskOwnAsks(everyDesk)]), [filter, ownAsks, everyAsk, everyAutomation, everyLook, everyDesk]);
   // An automation's run looked at after it came to 내 차례 rests in 쉬는 중 on the machine that runs it, whose core keeps
   // the automations this window reads; it is no project's, so a project filter leaves it out.
   const section = useShellStore((s) => s.automations);
   const local = deviceId === localDeviceId(rest);
   const rests = useMemo(() => (filter || !local ? [] : automationRests(section, deviceId)), [filter, local, section, deviceId]);
-  const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(rest?.navigator?.devices, deviceId, (id) => deviceConnected(rest, id), (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
+  const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
   const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests]);
   // A connected machine's own rows are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49).
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).

@@ -69,6 +69,35 @@ it("draws letters held on an input no read finds as the same pill with the reaso
   }
 });
 
+// B2 (mission-124, 2026-12-03): Hide's notice held behind the operator's text shows on the same pill, counted apart from letters in its name.
+it("counts Hide's held notices on the same pill and names them apart from letters", async () => {
+  await clientI18n.changeLanguage("ko");
+  const events: Parameters<DispatchFn>[0][] = [];
+  const actions = createActions((event) => { events.push(event); return true; });
+  const pill = (letters: number, notices: number, unreadable = false) => <PaneLetterButton paneId="w1:p2" letters={letters} notices={notices} unreadable={unreadable} onDeliver={actions.deliverLettersNow} />;
+  const { container, rerender, unmount } = await render(pill(0, 1));
+  try {
+    const shown = () => container.querySelector<HTMLElement>("[data-pane-letters]")!;
+    expect(shown().textContent).toBe("지금 전달");
+    expect(shown().getAttribute("aria-label")).toBe("대기 중인 알림 1개 지금 전달");
+    await act(async () => shown().click());
+    expect(events).toEqual([{ schema_version: 2, kind: "deliver_letters_now", payload: { pane_id: "w1:p2" } }]);
+    await rerender(pill(2, 1));
+    expect(shown().textContent).toBe("3지금 전달");
+    expect(shown().getAttribute("aria-label")).toBe("대기 중인 편지 2통 · 알림 1개 지금 전달");
+    await rerender(pill(0, 2, true));
+    expect(shown().tagName).toBe("SPAN");
+    expect(shown().getAttribute("aria-label")).toBe("알림 2개 대기 중: 칸이 좁거나 가려져 입력창을 읽을 수 없어요. 칸을 넓히면 전달돼요");
+    await clientI18n.changeLanguage("en");
+    await rerender(pill(0, 2));
+    expect(shown().getAttribute("aria-label")).toBe("Deliver 2 waiting notices now");
+    await rerender(pill(0, 1));
+    expect(shown().getAttribute("aria-label")).toBe("Deliver 1 waiting notice now");
+  } finally {
+    await unmount();
+  }
+});
+
 it("marks a sidebar row with a quiet envelope and no number only while letters wait", async () => {
   await clientI18n.changeLanguage("en");
   const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };

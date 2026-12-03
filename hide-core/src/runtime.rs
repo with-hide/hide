@@ -1343,9 +1343,11 @@ pub struct Runtime {
     failed_session_resolutions: BTreeMap<String, crate::agent_state::sessions::Resolution>,
     /// 다시 볼 것 changes waiting on their save; `None` removes the mark.
     pending_revisit: BTreeMap<String, Option<crate::agent_state::sessions::RevisitMark>>,
-    delivery_holds: BTreeMap<String, crate::delivery::doorbell::Hold>,
-    /// The panes whose letters the operator is shown waiting on a possible
-    /// draft or an input no read finds, with how many and why
+    /// What the doorbell's last pass holds: each letter's reason, and each
+    /// status ring's with since when (`held::Holds`).
+    delivery_holds: crate::delivery::held::Holds,
+    /// The panes whose letters and notices the operator is shown waiting on
+    /// a possible draft or an input no read finds, with how many and why
     /// (`doorbell::letters_waiting`).
     letters_waiting: BTreeMap<String, crate::delivery::held::Waiting>,
     /// When the session projection is next due on the clock: the oldest
@@ -1636,6 +1638,9 @@ pub struct Runtime {
     background_ai_providers: Vec<crate::model::BackgroundAiProviderSnapshot>,
     usage_window_visible: bool,
     usage_ledger_client: Option<crate::usage_ledger::worker::Client>,
+    /// This machine's own usage days as the ledger last read them, which
+    /// a machine that opens this one is handed when it asks.
+    ledger_own: crate::usage_ledger::worker::Own,
     usage_popover_open: bool,
     usage_popover_open_generation: u64,
     /// The usage limit and the weekly figures the label and Memory routers
@@ -2668,6 +2673,7 @@ impl Runtime {
             background_ai_providers: Vec::new(),
             usage_window_visible: false,
             usage_ledger_client: None,
+            ledger_own: crate::usage_ledger::worker::Own::default(),
             usage_popover_open: false,
             usage_popover_open_generation: 0,
             usage_limits: Arc::new(hide_ai::UsageLimits::new()),
@@ -2748,7 +2754,7 @@ impl Runtime {
             pending_session_resolutions: BTreeMap::new(),
             failed_session_resolutions: BTreeMap::new(),
             pending_revisit: BTreeMap::new(),
-            delivery_holds: BTreeMap::new(),
+            delivery_holds: Default::default(),
             letters_waiting: BTreeMap::new(),
             session_window_deadline_unix_ms: 0,
             #[cfg(test)]

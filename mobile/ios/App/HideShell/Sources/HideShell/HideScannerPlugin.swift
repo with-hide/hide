@@ -21,8 +21,9 @@ struct ScannerText {
     }
 }
 
-/// The camera scanner behind the QR scan button: one full-screen view that reads one Hide pairing link and gives its
-/// text back, which the web app decodes with the decoder every pairing uses. The camera permission is asked here,
+/// The camera scanner behind the QR scan button: one full-screen view that reads one QR code and closes. A Hide pairing
+/// link gives its text back, which the web app decodes with the decoder every pairing uses; any other code is rejected
+/// with only why (`PairLink.Refusal`: `not_hide_qr` or `old_hide_qr`), never its text, and the page says it. The camera permission is asked here,
 /// when a person has pressed the button, and never at launch. A refused or unusable camera is a screen that says
 /// what to do (and opens the app's page in iPhone Settings), never a black view: every way out of the view, the
 /// close button included, ends the promise and frees the next press.
@@ -43,9 +44,13 @@ open class HideScannerPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let presenter = self.bridge?.viewController, presenter.presentedViewController == nil else { call.reject("busy", "busy"); return }
             self.scanning = true
             self.authorize { allowed in
-                let scanner = QRScannerViewController(text: text, authorized: allowed, allowsNoCamera: Self.simulatorStandIn) { [weak self] value in
+                let scanner = QRScannerViewController(text: text, authorized: allowed, allowsNoCamera: Self.simulatorStandIn) { [weak self] end in
                     self?.scanning = false
-                    if let value { call.resolve(["value": value]) } else { call.reject("cancelled", "cancelled") }
+                    switch end {
+                    case .link(let value): call.resolve(["value": value])
+                    case .refused(let why): call.reject(why.rawValue, why.rawValue)
+                    case .closed: call.reject("cancelled", "cancelled")
+                    }
                 }
                 scanner.modalPresentationStyle = .fullScreen
                 presenter.present(scanner, animated: true)
@@ -71,8 +76,15 @@ open class HideScannerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-/// Reads QR codes until one is a Hide pairing link, then closes itself; a code that is anything else is ignored and
-/// the camera keeps looking. Without a camera it shows the screen that says why, with the way to iPhone Settings.
+/// How a scan ended: a Hide pairing link, a code that is not one (only why), or closed without a code.
+enum ScanEnd: Equatable {
+    case link(String)
+    case refused(PairLink.Refusal)
+    case closed
+}
+
+/// Reads one QR code and closes itself, whatever the code is, so a code that is not a Hide pairing link is never a
+/// camera that silently keeps looking. Without a camera it shows the screen that says why, with the way to iPhone Settings.
 final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     enum Mode { case scanning, unavailable }
 
@@ -80,7 +92,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     private let makeInput: () -> AVCaptureDeviceInput?
     private let openSettings: () -> Void
     private let allowsNoCamera: Bool
-    private var completion: ((String?) -> Void)?
+    private var completion: ((ScanEnd) -> Void)?
     private(set) var mode: Mode
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "me.grab.hide.ios.scanner")
@@ -100,7 +112,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     init(text: ScannerText, authorized: Bool, allowsNoCamera: Bool = false,
          makeInput: @escaping () -> AVCaptureDeviceInput? = { AVCaptureDevice.default(for: .video).flatMap { try? AVCaptureDeviceInput(device: $0) } },
          openSettings: @escaping () -> Void = { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } },
-         completion: @escaping (String?) -> Void) {
+         completion: @escaping (ScanEnd) -> Void) {
         self.text = text
         self.allowsNoCamera = allowsNoCamera
         self.makeInput = makeInput
@@ -217,7 +229,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 
         // The close button is built in every mode, so no state of the camera leaves the person with no way out.
         closeButton.configuration = { var c = UIButton.Configuration.gray(); c.image = UIImage(systemName: "xmark"); c.cornerStyle = .capsule; c.baseForegroundColor = .white; return c }()
-        closeButton.addAction(UIAction { [weak self] _ in self?.finish(nil) }, for: .touchUpInside)
+        closeButton.addAction(UIAction { [weak self] _ in self?.finish(.closed) }, for: .touchUpInside)
         closeButton.accessibilityLabel = text.close
         closeButton.accessibilityIdentifier = "scanner.close"
         closeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -282,28 +294,35 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     /// Any way the view leaves the screen without the close button or a code, so the page's promise still ends.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if isBeingDismissed || isMovingFromParent { finish(nil) }
+        if isBeingDismissed || isMovingFromParent { finish(.closed) }
     }
+
+#if DEBUG
+    /// The simulator check's input, in a debug build with no camera only: the launch value `HIDE_DEBUG_SCAN` is read as
+    /// the code the camera would see, through the same `handle`. A release build has no such way in.
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard allowsNoCamera, let scanned = ProcessInfo.processInfo.environment["HIDE_DEBUG_SCAN"], !scanned.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.handle(scanned) }
+    }
+#endif
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
     override var prefersStatusBarHidden: Bool { true }
 
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
         for object in objects {
-            if let code = object as? AVMetadataMachineReadableCodeObject, let value = code.stringValue, handle(value) { return }
+            if let code = object as? AVMetadataMachineReadableCodeObject, let value = code.stringValue { handle(value); return }
         }
     }
 
-    /// A code that is a Hide pairing link ends the scan; any other code is ignored and the camera keeps looking.
-    @discardableResult
-    func handle(_ value: String) -> Bool {
-        guard let link = PairLink.accept(URL(string: value)) else { return false }
-        finish(link)
-        return true
+    /// Any code ends the scan: a Hide pairing link with its text, any other with only why it is not one.
+    func handle(_ value: String) {
+        if let link = PairLink.accept(URL(string: value)) { finish(.link(link)) } else { finish(.refused(PairLink.refusal(value))) }
     }
 
     /// Ends the scan once: the answer reaches the plugin whichever way the view closed.
-    func finish(_ value: String?) {
+    func finish(_ value: ScanEnd) {
         guard let done = completion else { return }
         completion = nil
         if presentingViewController != nil { dismiss(animated: true) { done(value) } } else { done(value) }

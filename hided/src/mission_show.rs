@@ -776,12 +776,7 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
             ),
             _ => "needs a look".to_owned(),
         };
-        // A full letter queue leaves it untold until the next evaluation.
-        let told = if warning["told_unix_ms"].is_u64() {
-            format!("Conductor told {}", age(now, &warning["told_unix_ms"]))
-        } else {
-            "Conductor not told yet".to_owned()
-        };
+        let told = told_words(warning, &node["conductor_notice"], now);
         let _ = writeln!(out, "warning {WARN} {what} · {told}");
     }
     if node["attention"].is_object() {
@@ -819,6 +814,35 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
         draw_letters(&mut out, "checker letters", &result["checker_letters"], now);
     }
     Ok(out)
+}
+
+/// Whether the Conductor got Hide's notice about a node's warning, as the
+/// core read it (`conductor_notice`): told only when the core says it took
+/// the node's cell, with the age of the warning's queueing; held, with
+/// since when and what the operator does, while the ring waits on the
+/// operator; not told yet otherwise, also when a full queue left the
+/// warning out (`told_unix_ms` absent) and when the core says nothing this
+/// build reads (a core before the field, or a state it does not know): a
+/// receipt no one stated is never shown as one.
+fn told_words(warning: &Value, notice: &Value, now: u64) -> String {
+    let untold = "Conductor not told yet".to_owned();
+    if !warning["told_unix_ms"].is_u64() {
+        return untold;
+    }
+    match notice["state"].as_str() {
+        Some("told") => format!("Conductor told {}", age(now, &warning["told_unix_ms"])),
+        Some("held") => format!(
+            "Conductor not told yet: held {} ({})",
+            span_words(now.saturating_sub(notice["since_unix_ms"].as_u64().unwrap_or(now))),
+            match notice["reason"].as_str() {
+                Some("draft") => "unsent text in its input",
+                Some("unreadable") => "its pane too narrow or covered to read its input",
+                Some("approval") => "it waits for your approval",
+                _ => "waits on you",
+            }
+        ),
+        _ => untold,
+    }
 }
 
 /// A list of a node's letters under `head`, each with the id
@@ -1095,6 +1119,7 @@ mod tests {
             json!({"state": "stopped", "since_unix_ms": NOW - 6 * MINUTE, "cause": cause});
         node["warnings"] = json!([{"kind": "stopped", "from_unix_ms": NOW - 6 * MINUTE,
             "since_unix_ms": NOW - MINUTE, "told_unix_ms": NOW - MINUTE, "cause": cause}]);
+        node["conductor_notice"] = json!({"state": "told"});
         let drawn = draw(&value, NOW).unwrap();
         assert!(
             drawn.contains(
@@ -1121,6 +1146,47 @@ mod tests {
             draw(&value, NOW)
                 .unwrap()
                 .contains(" ci · working · push 12m ago · stopped 6m ago · no report · #8")
+        );
+    }
+
+    /// B2 (mission-124, 2026-12-03): "told" means the Conductor took Hide's
+    /// notice, not that it was queued: held on the operator, the line says
+    /// for how long and why; queued and not rung, it says not told yet.
+    #[test]
+    fn a_warning_reads_told_only_once_the_conductor_took_its_notice() {
+        let mut node = mission()["mission"]["nodes"][1].clone();
+        node["warnings"] = json!([{"kind": "stopped", "from_unix_ms": NOW - 70 * MINUTE,
+            "since_unix_ms": NOW - 60 * MINUTE, "told_unix_ms": NOW - 60 * MINUTE}]);
+        let line = |notice: Value| {
+            let mut node = node.clone();
+            node["conductor_notice"] = notice;
+            let answer = json!({"mission_id": "mission-33", "node": node,
+                "letters": [], "checker_letters": []});
+            let drawn = draw(&answer, NOW).unwrap();
+            drawn
+                .lines()
+                .find(|line| line.starts_with("warning "))
+                .unwrap()
+                .rsplit(" · ")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(
+            line(json!({"state": "held", "reason": "draft", "since_unix_ms": NOW - 60 * MINUTE})),
+            "Conductor not told yet: held 1h (unsent text in its input)"
+        );
+        assert_eq!(line(json!({"state": "untold"})), "Conductor not told yet");
+        assert_eq!(line(json!({"state": "told"})), "Conductor told 1h ago");
+        assert_eq!(
+            line(Value::Null),
+            "Conductor not told yet",
+            "a core before the field states no receipt"
+        );
+        assert_eq!(
+            line(json!({"state": "received_later"})),
+            "Conductor not told yet",
+            "a state this build does not read"
         );
     }
 
@@ -1163,6 +1229,7 @@ mod tests {
     #[test]
     fn a_node_reads_in_full_with_its_lines_reviews_and_letters() {
         let mut node = mission()["mission"]["nodes"][0].clone();
+        node["conductor_notice"] = json!({"state": "told"});
         node["title"] = json!("Summarize show");
         node["branch"] = json!("feat/show");
         node["worker"] = json!({"agent": "claude", "model": "opus"});

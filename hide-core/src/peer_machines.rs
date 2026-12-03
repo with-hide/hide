@@ -43,6 +43,12 @@ pub struct PeerMachine {
     /// the connection's hello.
     #[serde(default)]
     pub settings_copy: bool,
+    /// Connected, and both builds named `usage_days`: this machine, when
+    /// it opens that one, counts the usage days it asks of it beside its
+    /// own, and hands its own to a machine that opens it. Told by the
+    /// daemon from the connection's hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usage_days: bool,
     /// How the connection's bytes travel now; `None` while not connected.
     pub path: Option<PeerPath>,
     /// Why it is not connected, when the transport can say more than that
@@ -237,6 +243,7 @@ mod tests {
             opened_by: None,
             connected: true,
             settings_copy: false,
+            usage_days: false,
             path: Some(PeerPath::Direct),
             reason: None,
             update: None,

@@ -35,6 +35,25 @@ pub struct History {
     pub year: Surface,
     pub models: Vec<query::ModelDay>,
     pub models_limited: bool,
+    /// Each other machine the ledger counts that Hide still knows, and how
+    /// current its days are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<DeviceState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeviceState {
+    pub device: String,
+    /// When its usage was last read or handed whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_of_ms: Option<u64>,
+    /// Its last read or ask failed; the cause is in the diagnostic log.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// Hide still knows it but reaches it neither to read nor to ask
+    /// (offline): its kept days still count, as of `as_of_ms`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 fn shared<S: Serializer, T: Serialize>(value: &Arc<T>, serializer: S) -> Result<S::Ok, S::Error> {
@@ -45,6 +64,7 @@ pub(crate) struct Publication {
     pub history: Option<History>,
     pub agents: Vec<(String, Cell<Consumption>)>,
     pub projects: crate::usage_ledger::project_cost::ProjectCosts,
+    pub own: crate::usage_ledger::worker::Own,
 }
 
 impl Publication {
@@ -60,6 +80,16 @@ impl Publication {
             },
             models: value.models.clone(),
             models_limited: value.models_limited,
+            devices: report
+                .devices
+                .iter()
+                .map(|device| DeviceState {
+                    device: device.device.clone(),
+                    as_of_ms: device.as_of_ms,
+                    failed: device.failure.is_some(),
+                    away: device.away,
+                })
+                .collect(),
         });
         let agents = hide_agent_adapter::ADAPTERS
             .iter()
@@ -121,6 +151,7 @@ impl Publication {
             history,
             agents,
             projects: report.projects,
+            own: report.own,
         }
     }
 }

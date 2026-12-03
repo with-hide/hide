@@ -7,15 +7,41 @@ import { relayReady } from "./relayRuntime";
 import { appPlatform } from "./appHost";
 import { nativeCode, scanQr } from "./appBridge";
 
-/** The app's own camera view: it asks for the camera when the person taps, reads one Hide link (any other code is ignored) and gives its text to the same decoder. */
-export async function scanInApp(t: TFunction, onPair: (pair: PairingQr) => void, fail: (error: "cameraError" | "cameraBusy" | "qrError") => void): Promise<void> {
+/**
+ * Why a scan gave no pairing, each a `mobile.relay.*` line: the camera could not be used or was busy, or the code it read is
+ * not a Hide QR, an older Hide's QR (the Tailscale `/m/` page, which this app cannot open) or a Hide link that does not decode.
+ */
+export type ScanError = "cameraError" | "cameraBusy" | ScanRefusal;
+/** A code was read and refused: the page offers 다시 스캔. */
+export type ScanRefusal = "qrError" | "notHideQr" | "oldHideQr";
+const REFUSALS: ReadonlySet<string> = new Set<ScanRefusal>(["qrError", "notHideQr", "oldHideQr"]);
+export function isScanRefusal(error: string | null): error is ScanRefusal { return error !== null && REFUSALS.has(error); }
+
+/** The QR an older Hide showed on Tailscale, `https://<host>/m/#pair=<base64url>`: the native scanners' `PairLink.refusal` rule. */
+const OLD_HIDE_QR = /^https:\/\/[^/?#\s]+\/m\/#pair=[A-Za-z0-9_-]+$/;
+const PAIR_ORIGIN = "https://app.withhide.dev/";
+
+/** What a code the browser's camera read is: a pairing, or why not, by the rule the app's scanners answer with. */
+export function readScanned(text: string): PairingQr | ScanRefusal {
+  try { return decodeQr(text); } catch { /* answered below */ }
+  if (text.startsWith(PAIR_ORIGIN)) return "qrError";
+  return new TextEncoder().encode(text).length <= 1024 && OLD_HIDE_QR.test(text) ? "oldHideQr" : "notHideQr";
+}
+
+/** The app's own camera view: it asks for the camera when the person taps, reads one code and closes, and gives a Hide link's text to the same decoder; any other code comes back only as why it is not one. */
+export async function scanInApp(t: TFunction, onPair: (pair: PairingQr) => void, fail: (error: ScanError) => void): Promise<void> {
   let text: string;
   try {
     text = await scanQr({
       title: t("mobile.scanner.title"), hint: t("mobile.scanner.hint"), whereTitle: t("mobile.scanner.whereTitle"), whereBody: t("mobile.scanner.whereBody"),
       deniedTitle: t("mobile.scanner.deniedTitle"), deniedBody: t(appPlatform() === "android" ? "mobile.scanner.deniedBodyAndroid" : "mobile.scanner.deniedBody"), openSettings: t("mobile.scanner.openSettings"), close: t("common.close"),
     });
-  } catch (error) { const code = nativeCode(error); if (code !== "cancelled") fail(code === "busy" ? "cameraBusy" : "cameraError"); return; }
+  } catch (error) {
+    const code = nativeCode(error);
+    if (code === "cancelled") return;
+    fail(code === "busy" ? "cameraBusy" : code === "not_hide_qr" ? "notHideQr" : code === "old_hide_qr" ? "oldHideQr" : "cameraError");
+    return;
+  }
   try { await relayReady(); onPair(decodeQr(text)); }
   catch { fail("qrError"); }
 }
@@ -23,14 +49,15 @@ export async function scanInApp(t: TFunction, onPair: (pair: PairingQr) => void,
 /**
  * The browser's camera screen, in place of the add page and drawn like the app's own scanner: a full-screen camera with the frame in the middle and the rest dimmed,
  * where only what is inside the frame is read. One camera, the frame's pixels capped at 640 at four scans a second, stopped on close,
- * hide or unmount. Only a Hide pairing link ends the scan; any other code is ignored. A camera that cannot open says so and offers the paste.
+ * hide or unmount. The first code read ends the scan: a Hide pairing link connects, any other closes the view with why (`readScanned`),
+ * as the app's scanner does. A camera that cannot open says so and offers the paste.
  */
-export function WebScanner({ t, onPair, onClose, onPaste }: { t: TFunction; onPair: (pair: PairingQr) => void; onClose: () => void; onPaste: () => void }) {
+export function WebScanner({ t, onPair, onRefused, onClose, onPaste }: { t: TFunction; onPair: (pair: PairingQr) => void; onRefused: (why: ScanRefusal) => void; onClose: () => void; onPaste: () => void }) {
   const [denied, setDenied] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
-  const callback = useRef({ onPair, onClose });
-  callback.current = { onPair, onClose };
+  const callback = useRef({ onPair, onRefused, onClose });
+  callback.current = { onPair, onRefused, onClose };
   useEffect(() => {
     let ended = false;
     let stream: MediaStream | null = null;
@@ -61,9 +88,10 @@ export function WebScanner({ t, onPair, onClose, onPaste }: { t: TFunction; onPa
         context.drawImage(element, x, y, side, side, 0, 0, size, size);
         const qr = readQr(context.getImageData(0, 0, size, size).data, size, size);
         if (qr) {
-          let pair: PairingQr | null = null;
-          try { pair = decodeQr(qr.data); } catch { /* Not a Hide link: keep looking, as the app's scanner does. */ }
-          if (pair) { close(); callback.current.onPair(pair); return; }
+          const read = readScanned(qr.data);
+          close();
+          if (typeof read === "string") callback.current.onRefused(read); else callback.current.onPair(read);
+          return;
         }
       }
       timer = setTimeout(scan, 250);
