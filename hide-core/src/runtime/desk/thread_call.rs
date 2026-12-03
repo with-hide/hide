@@ -737,8 +737,11 @@ pub(super) mod tests {
         mission.conductor.agent_id = Some(child);
         runtime.missions.book.missions.push(mission.clone());
         let chip = json!([{"kind": "thread", "id": "1", "name": "fix"}]);
-        let naming = call(runtime, json!({"send": {"text": "@fix 이어서", "mentions": chip}}))
-            .unwrap()["thread"]
+        let naming = call(
+            runtime,
+            json!({"send": {"text": "@fix 이어서", "mentions": chip}}),
+        )
+        .unwrap()["thread"]
             .as_u64()
             .unwrap();
         assert!(runtime.desk.seats.of(1).is_some(), "it rests in its seat");
@@ -753,11 +756,18 @@ pub(super) mod tests {
             runtime.bot_work_kept().is_empty(),
             "its session is the operator's"
         );
-        assert_eq!(runtime.missions.book.missions, [mission], "the mission stays");
+        assert_eq!(
+            runtime.missions.book.missions,
+            [mission],
+            "the mission stays"
+        );
         let page = call(runtime, json!({"read": {"thread": naming}})).unwrap();
         assert_eq!(page["gone_threads"], json!([1]), "a chip naming it is gone");
         let desk = runtime.snapshot.desk.as_deref().unwrap();
-        assert!(desk.bots.iter().any(|bot| bot.id == "hide"), "its bot stays");
+        assert!(
+            desk.bots.iter().any(|bot| bot.id == "hide"),
+            "its bot stays"
+        );
         assert_eq!(
             call(runtime, json!({"delete": {"thread": 1}})),
             Err("thread_not_found".into())

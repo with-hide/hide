@@ -793,9 +793,7 @@ impl Runtime {
         );
         numbers.sort_unstable();
         numbers.dedup();
-        let Some(waits) =
-            self.desk_threads_leave(&numbers, super::seats::Close::BotDeleted)
-        else {
+        let Some(waits) = self.desk_threads_leave(&numbers, super::seats::Close::BotDeleted) else {
             return (None, false);
         };
         crate::diagnostic!(json!({
