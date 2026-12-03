@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
-import { AskLine, AutomationAskRows, PhoneLookLine } from "./AutomationsScreen";
+import { AskLine, AutomationAskRows, AutomationLookRows, PhoneLookLine } from "./AutomationsScreen";
 import { BotAskRow, BotAskRows } from "./BotsScreen";
 import { MissionAskRows, OtherMissionAskRow } from "./MissionsScreen";
 import { gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredBotAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
@@ -21,7 +21,7 @@ import { automationLink, dropHostPush, hostLink, hostStore, missionLink, type Pa
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, type GroupId, type PhoneMission } from "./protocol";
+import { botAskTag, GROUP_TITLE, ownGroups, type GroupId, type PhoneMission } from "./protocol";
 import { setListScope, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
@@ -139,7 +139,8 @@ type OtherBotAsk = { host: GatheredHost } & GatheredBotAsk;
 export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; watch?: Watch }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
-  const asksHere = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
+  const asksHere = usePhone((s) => s.automationAsks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
+  const readsHere = usePhone((s) => s.automationLooks.length);
   const omittedHere = usePhone((s) => s.agentsOmitted);
   const unreachable = usePhone((s) => s.unreachable);
   const presence = usePresences(hosts, activeRoom, watch);
@@ -154,7 +155,9 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
   const otherLooks: OtherLook[] = listed.flatMap((host) => (presence[host.room]?.looks ?? []).map((look) => ({ host, look })));
   const otherMissions: OtherMission[] = listed.flatMap((host) => (presence[host.room]?.missions ?? []).map((mission) => ({ host, mission })));
   const otherBots: OtherBotAsk[] = listed.flatMap((host) => (presence[host.room]?.botAsks ?? []).map((ask) => ({ host, ...ask })));
-  const asks = asksHere + otherAsks.length + otherLooks.length + otherMissions.length + otherBots.length;
+  const asks = asksHere + otherAsks.length + otherMissions.length + otherBots.length;
+  // A once automation's result is a line of 읽을 것, as the core counts it (operator decision 2026-12-03).
+  const reads = readsHere + otherLooks.length;
   const ownLine = here ? hereLine(groups !== null, unreachable) : null;
   const lines = [
     ...(here && ownLine ? [{ host: here, line: ownLine }] : []),
@@ -170,18 +173,22 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
       return count > 0 ? [{ host, count }] : [];
     }),
   ];
-  const needs = gathered.find((group) => group.group === "needs_you");
-  const askRows = <AskRows here={here} others={otherAsks} looks={otherLooks} missions={otherMissions} bots={otherBots} />;
+  const askRows = <AskRows here={here} others={otherAsks} missions={otherMissions} bots={otherBots} />;
+  const readRows = <ReadRows here={here} looks={otherLooks} />;
   return (
     <div data-phone-gathered-list="">
-      {asks > 0 && !needs ? (
-        <section className="px-xl pt-lg" data-phone-group="needs_you">
-          <GatheredHead group="needs_you" count={asks} />
-          {askRows}
-        </section>
-      ) : null}
-      {gathered.map((group) => <GatheredSection key={group.group} group={group} asks={group.group === "needs_you" ? asks : 0} askRows={askRows} dim={dim} />)}
-      {gathered.length === 0 && asks === 0 && (groups || listed.length > 0) ? (
+      {ownGroups(gathered.map((group) => group.group), asks, reads).map((id) => {
+        const group = gathered.find((one) => one.group === id);
+        const own = id === "needs_you" ? asks : id === "done" ? reads : 0;
+        const ownRows = id === "needs_you" ? askRows : id === "done" ? readRows : null;
+        return group ? <GatheredSection key={id} group={group} own={own} ownRows={ownRows} dim={dim} /> : (
+          <section key={id} className="px-xl pt-lg" data-phone-group={id}>
+            <GatheredHead group={id} count={own} />
+            {ownRows}
+          </section>
+        );
+      })}
+      {gathered.length === 0 && asks + reads === 0 && (groups || listed.length > 0) ? (
         <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t("mobile.gather.empty")}</p>
       ) : null}
       {omitted.map(({ host, count }) => (
@@ -200,7 +207,7 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
  * The automations that stopped for a person and the missions that are their own item, on every computer: this one's with their
  * [다시 켜기] and opening here, another's opening on that computer.
  */
-function AskRows({ here, others, looks, missions, bots }: { here: GatheredHost | undefined; others: readonly OtherAsk[]; looks: readonly OtherLook[]; missions: readonly OtherMission[]; bots: readonly OtherBotAsk[] }) {
+function AskRows({ here, others, missions, bots }: { here: GatheredHost | undefined; others: readonly OtherAsk[]; missions: readonly OtherMission[]; bots: readonly OtherBotAsk[] }) {
   return (
     <>
       <BotAskRows computer={here?.name} />
@@ -216,11 +223,6 @@ function AskRows({ here, others, looks, missions, bots }: { here: GatheredHost |
       {others.length > 0 ? (
         <ul className="divide-y divide-border border-b border-border" data-phone-gathered-asks={others.length}>
           {others.map(({ host, ask }) => <OtherAskRow key={`${host.room}|${ask.id}`} host={host} ask={ask} />)}
-        </ul>
-      ) : null}
-      {looks.length > 0 ? (
-        <ul data-phone-gathered-looks={looks.length}>
-          {looks.map(({ host, look }) => <OtherLookRow key={`${host.room}|${look.id}`} host={host} look={look} />)}
         </ul>
       ) : null}
       {missions.length > 0 ? (
@@ -253,13 +255,27 @@ function OtherAskRow({ host, ask }: OtherAsk) {
   );
 }
 
+/** The once automations' results on every computer, lines of 읽을 것: this one's looked at and opened here, another's opening on that computer. */
+function ReadRows({ here, looks }: { here: GatheredHost | undefined; looks: readonly OtherLook[] }) {
+  return (
+    <>
+      <AutomationLookRows computer={here?.name} />
+      {looks.length > 0 ? (
+        <ul data-phone-gathered-looks={looks.length}>
+          {looks.map(({ host, look }) => <OtherLookRow key={`${host.room}|${look.id}`} host={host} look={look} />)}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
 function OtherLookRow({ host, look }: OtherLook) {
   const { t } = useInterfaceTranslation();
   return (
     <li className="relative" data-phone-gathered-look={`${host.room}|${look.id}`}>
       <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, look.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-        <StatusMark mark="turn" />
+        <StatusMark mark="done" />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
           <span className="flex min-w-0 items-center gap-xs"><AutomationMark kind="once" className="size-(--size-icon)" /><span className="break-keep text-body font-medium text-foreground wrap-anywhere">{look.name}</span></span>
           <span className="break-keep text-body wrap-anywhere"><PhoneLookLine automation={look} /></span>
@@ -281,14 +297,15 @@ function GatheredHead({ group, count }: { group: GroupId; count: number }) {
   );
 }
 
-function GatheredSection({ group, asks, askRows, dim }: { group: GatheredGroup; asks: number; askRows: React.ReactNode; dim: boolean }) {
+/** `own` and `ownRows`: the lines with no agent row the core counts in the group, 내 차례's asks or 읽을 것's once automation results. */
+function GatheredSection({ group, own, ownRows, dim }: { group: GatheredGroup; own: number; ownRows: React.ReactNode; dim: boolean }) {
   const { t } = useInterfaceTranslation();
   const [opened, setOpened] = useState(false);
   const id = group.group;
   return (
     <section className="px-xl pt-lg" data-phone-group={id}>
-      <GatheredHead group={id} count={group.count + asks} />
-      {id === "needs_you" ? askRows : null}
+      <GatheredHead group={id} count={group.count + own} />
+      {ownRows}
       <ul className="divide-y divide-border border-b border-border">
         {[...group.rows, ...(opened ? group.more : [])].map((item) => <GatheredRowItem key={`${item.host.room}|${item.row.kind === "agent" ? `${item.row.device_id}|${item.row.pane_id}` : item.row.sleep_id}`} item={item} dim={dim} />)}
         {group.more.length > 0 && !opened ? (

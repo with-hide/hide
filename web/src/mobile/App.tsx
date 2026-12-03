@@ -9,7 +9,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
 import { AutomationDetail } from "./AutomationDetail";
-import { AutomationAskRows, AutomationsScreen } from "./AutomationsScreen";
+import { AutomationAskRows, AutomationLookRows, AutomationsScreen } from "./AutomationsScreen";
 import { Detail } from "./Detail";
 import { GroupRows } from "./ListRows";
 import { MissionDetail } from "./MissionDetail";
@@ -28,6 +28,7 @@ import {
   headerLine,
   machinesName,
   noticeText,
+  ownGroups,
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
@@ -159,7 +160,9 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const relayError = usePhone((s) => s.relayError);
   // The automations that stopped for a person and the missions that are their own item are lines of 내 차례 too (PRD automations D-12, B23).
   // A Hide Bot thread that asks is one line too, its bot's (PRD Hide Bot 2 B37).
-  const asks = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
+  const asks = usePhone((s) => s.automationAsks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
+  // A once automation's result is a line of 읽을 것, as the core counts it (operator decision 2026-12-03).
+  const reads = usePhone((s) => s.automationLooks.length);
   const scope = usePhone((s) => s.listScope);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const hosts = useConnectableHosts();
@@ -199,24 +202,18 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} watch={gathered?.watch} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
-        {/* Empty only when 내 차례 has no line either: an automation, a mission or a bot's question is one. */}
-        {groups && groups.length === 0 && asks === 0 ? (
+        {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
+        {groups && groups.length === 0 && asks + reads === 0 ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="true">
             {t("mobile.noAgents")}
           </p>
         ) : null}
-        {groups && asks > 0 && !groups.some((group) => group.group === "needs_you") ? (
-          <section className="px-xl pt-lg" data-phone-group="needs_you">
-            <GroupHead id="needs_you" count={asks} />
-            <BotAskRows />
-            <AutomationAskRows />
-            <MissionAskRows />
-          </section>
-        ) : null}
-        {groups?.map((group) => {
-          const id = group.group;
-          // An automation that stopped for a person, or a mission that is its own item, is one more line of 내 차례 (PRD automations D-12, B23).
-          const count = group.count + (id === "needs_you" ? asks : 0);
+        {groups ? ownGroups(groups.map((group) => group.group), asks, reads).map((id) => {
+          const group = groups.find((one) => one.group === id);
+          // An automation that stopped for a person, or a mission that is its own item, is one more line of 내 차례 (PRD automations D-12, B23);
+          // a once automation's result one more of 읽을 것.
+          const own = id === "needs_you" ? asks : id === "done" ? reads : 0;
+          const count = (group?.count ?? 0) + own;
           if (count === 0) return null;
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
@@ -227,11 +224,11 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
                   <AutomationAskRows />
                   <MissionAskRows />
                 </>
-              ) : null}
-              {group.count > 0 ? <GroupRows group={group} /> : null}
+              ) : id === "done" ? <AutomationLookRows /> : null}
+              {group && group.count > 0 ? <GroupRows group={group} /> : null}
             </section>
           );
-        })}
+        }) : null}
         {groups && omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-agents-omitted={omitted}>{t("mobile.omitted", { count: omitted })}</p>
         ) : null}

@@ -1,13 +1,15 @@
 // An item that is its own line of a list, with no agent row to carry it.
 // In Needs You it is what waits on the operator: a mission's (PRD
 // mission-node-simple D-19, B14), an automation stopped for a person to fix
-// (PRD automations D-12, B23), or a once automation whose run ended and waits
-// to be opened (mission-104 S-4), or a Hide Bot thread that asks (PRD
-// hide-bot-threads D-29, B54). The device's scope names those and counts
-// them in its Needs You number, so each list that draws the number draws
-// these rows with its agents. In the 태스크 list's 쉬는 중 it is an
-// automation's run the operator looked at after it came to Needs You
-// (`automation_rest`), which the list reads from the automation's records.
+// (PRD automations D-12, B23), or a Hide Bot thread that asks (PRD
+// hide-bot-threads D-29, B54). In 읽을 것 it is a once automation whose run
+// ended and waits to be opened (mission-104 S-4), a result to read rather
+// than the operator's turn (operator decision 2026-12-03). The device's
+// scope names those and counts each in its group's number, so each list that
+// draws the number draws these rows with its agents (`ownAskGroup`). In the
+// 태스크 list's 쉬는 중 it is an automation's run the operator looked at
+// after it came to Needs You or 읽을 것 (`automation_rest`), which the list
+// reads from the automation's records.
 
 import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
@@ -41,6 +43,11 @@ export function automationOwnAsks(asks: readonly AutomationAsk[], looks: readonl
 
 export function deskOwnAsks(asks: readonly DeskAsk[]): OwnAsk[] {
   return asks.map((ask) => ({ kind: "desk", ask }));
+}
+
+/** The group the core counts it in: a once automation's result in 읽을 것 (`automation_looks`, counted in `groups.done`), every other item in 내 차례. */
+export function ownAskGroup(own: OwnAsk): "needs_you" | "done" {
+  return own.kind === "automation_look" || own.kind === "automation_rest" ? "done" : "needs_you";
 }
 
 /** When it began to wait, which orders it among the unread asks. */

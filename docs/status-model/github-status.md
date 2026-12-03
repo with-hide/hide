@@ -176,7 +176,7 @@ Each pull request stops at the first slot that fits:
 | # | Fits when | Group | Reason |
 | --- | --- | --- | --- |
 | 1 | the author is a bot (GitHub's `is_bot`) | Bots | the reason its other rules give |
-| 2 | its agent is asking (a question, an approval or an error) | Needs You | `reply` with the agent and the question's first line |
+| 2 | its agent is asking (a question, an approval or an error) | Agent is working, first, since the agent's own row is in the operator's Needs You and the pull request is no second line to answer (operator decision 2026-12-03) | `reply` with the agent and the question's first line |
 | 3 | its agent is working but has not moved for the watch's first inactivity window (`INACTIVITY_MS`, 20 minutes) | Needs You | `check` with the agent and the time since it moved |
 | 4 | its agent is working | Agent is working | `working` |
 | 5 | it is in the merge queue | Merging · merged, first | `queued` with the place |

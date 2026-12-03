@@ -42,10 +42,12 @@ export type AgentScope = {
   mission_asks?: string[];
   /** On the scope of the machine that runs them, the automations stopped for a person to fix, each its own Needs You line (PRD automations D-12, B23), oldest first; counted in `overview_needs_you` and `groups.needs_you` as a mission's own ask is. Absent when there are none. */
   automation_asks?: string[];
-  /** On the scope of the machine that runs them, the once automations whose last run ended and waits to be opened (mission-104), first ended first; each its own Needs You line, counted in `overview_needs_you` and `groups.needs_you` as `automation_asks` are. Absent when there are none. */
+  /** On the scope of the machine that runs them, the once automations whose last run ended and waits to be opened (mission-104), first ended first; each its own line to read, counted in `groups.done` beside the finished agents, never in Needs You (operator decision 2026-12-03). Absent when there are none. */
   automation_looks?: string[];
   /** On the scope of the machine that runs Hide Bot, the threads that ask the operator, each its own Needs You line (PRD hide-bot-threads D-29, B54), in `desk_threads.asks`' order, which holds each line's words; counted in `overview_needs_you` and `groups.needs_you` as `automation_asks` are, and never on the phone. Absent when there are none. */
   desk_asks?: number[];
+  /** How many lines 내 차례 lists: on a device's scope its `needs_you` `raised` rows and its own asks (`mission_asks`, `automation_asks`, `desk_asks`); on the navigator's scope every device's together, the one number the app icon shows (operator decision 2026-12-03). */
+  needs_you_lines: number;
   has_working: boolean;
   relations: Record<string, { issues: string[]; project_id: string; checkout_id: string; rows: { pane_id: string; occurrence: number; depth: number; tag: "here" | "parent" | null; caption_parent: string | null }[] }[]>;
   listed: { pane_id: string; device_id: string; device_label: string | null; remote: boolean; index: number }[];

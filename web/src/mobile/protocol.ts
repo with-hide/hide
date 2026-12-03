@@ -693,6 +693,14 @@ export function noticeText(t: TFunction<"translation">, notice: Notice, words?: 
   return "limit" in notice ? t(notice.key, { limit: notice.limit }) : t(notice.key, words);
 }
 
+/** The groups to draw: the core's, in its order, with 내 차례 first and 읽을 것 after it where only lines with no agent row fill them (`asks` and `reads`, operator decision 2026-12-03). */
+export function ownGroups(ids: readonly GroupId[], asks: number, reads: number): GroupId[] {
+  const out = [...ids];
+  if (asks > 0 && !out.includes("needs_you")) out.unshift("needs_you");
+  if (reads > 0 && !out.includes("done")) out.splice(out.indexOf("needs_you") + 1, 0, "done");
+  return out;
+}
+
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
   needs_you: "mobile.group.needs_you",
   done: "mobile.group.done",

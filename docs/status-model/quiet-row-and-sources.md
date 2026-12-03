@@ -179,17 +179,18 @@ The sections are named for whose move is next: Needs You (`내 차례`) and Unre
 
 | Group | Membership |
 | --- | --- |
-| Needs You | An unread demand - question, approval or block, a question the core laid on the row (a plan review, a mission decision, an open question) included - or a pane the engine reports as blocked, or whose native question or plan waits for the operator, right now, or an unread operator-owned row with a View to look at |
-| Done (Unread) | No demand, stopped, completion reported, and unread |
+| Needs You | An unread demand - question, approval or block, a question the core laid on the row (a plan review, a mission decision, an open question) included - or a pane the engine reports as blocked, or whose native question or plan waits for the operator, right now |
+| Done (Unread) | No demand, stopped, completion reported, and unread, or an unread operator-owned row that stopped with a View to look at |
 | Working | Running, or a quiet row waiting on a working descendant, a proven background task or a reply still being made |
 | Seen | Everything else: ready idle, read demands, read completions, unknown |
 
 A blocked pane, or one whose native question or plan waits for the operator, stays in Needs You whether or not it has been read, and so does a person's turn ([A person's turn an agent declares](questions.md#a-persons-turn-an-agent-declares)).
 So does a mission's own Needs You item, one no Conductor's or worker's row carries (a merge due, a safety net, a raise the mission holds itself, `runtime/missions.rs::publish_mission_asks`): opening the mission reads nothing, and it leaves only when resolved or put away (operator decision 2026-11-23).
-So do an automation's own lines: one stopped for a person (`automation_asks`), until it is turned on again, and a once automation whose run ended (`automation_looks`, mission-104 O-4), whatever its result, until the run is opened in the automation screen or the line is opened on the phone; a repeating automation's run reaches Needs You only on its row, when its agent asks, is blocked or opened a View, and a once automation's run's row does not for a View, since its end does.
+So does an automation stopped for a person (`automation_asks`), as one line of its own, until it is turned on again; a repeating automation's run reaches Needs You only on its row, when its agent asks or is blocked.
+A once automation whose run ended (`automation_looks`, mission-104 O-4) is one line of Unread instead, whatever its result, until the run is opened in the automation screen or the line is opened on the phone, since a result is to read, not the operator's turn (operator decision 2026-12-03); a repeating automation's run whose agent opened a View is Unread on its row once the run stopped, and a once automation's run's row is not, since its own line is.
 So does a Hide Bot thread that asks the operator, as one line of its own (`desk_asks`, counted beside `automation_asks`, [ADR 0066](../adr/0066-hide-bot-threads.md)): a waiting approval card until it is answered or closes, read or not, and otherwise a last reply Hide AI read as a question until that reply is read in the thread's reply tab; a question of a session the thread started stays on that session's row and is not counted again.
 The prompt is still waiting, so it leaves the group when answered rather than when looked at.
-A View to look at holds the row there only while the row is unread; read, the row stands where its own axes put it and keeps the View's chip (A View to look at).
+A View to look at puts a stopped row in Unread only while the row is unread; read, the row stands where its own axes put it and keeps the View's chip (A View to look at).
 
 A delegated row sits only in Working or Seen, and a Hide AI row for a home only in Needs You or Seen.
 Each of the four groups above is then a group of the rows the operator's lists enumerate; a home's row is counted in none of them until it is in Needs You (see Work Hide AI does for a home).

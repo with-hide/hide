@@ -87,27 +87,17 @@ function cut(text: string, limit: number): string {
 }
 
 /**
- * What the app icon counts: 내 차례 alone, the root agents of every device the
- * window shows that are Needs You and the missions and automations that are
- * their own Needs You item, while the Needs You notifications are on; unread
- * Done is never counted, whatever its own switch says, so the icon says the
- * number 내 차례 says (operator decisions 2026-11-23, replacing 2026-10-18's
- * Done in the icon). Each device's scope carries those rows as its
- * `needs_you` `raised` entry (unresolved, not delegated, in a pane the device
- * draws), so adding the devices up counts the whole desktop whichever device
- * the sidebar shows; the navigator's own scope has none.
+ * What the app icon counts: 내 차례 alone, the core's one count of every
+ * device's 내 차례 lines (`needs_you_lines` on the navigator's scope: the
+ * root agents that are Needs You and the missions, automations and Hide Bot
+ * threads that are their own Needs You item), passed on unchanged while the
+ * Needs You notifications are on; nothing to read is counted, whatever the
+ * Done switch says, so the icon says the number 내 차례 says (operator
+ * decisions 2026-11-23, 2026-12-03).
  */
 export function notificationBadgeCount(rest: SnapshotRest | null): number {
   if (rest?.ui_state?.desktop_notifications !== true) return 0;
-  let count = 0;
-  for (const device of rest.navigator?.devices ?? []) {
-    const scope = device.agent_scope;
-    for (const group of scope.raised) {
-      if (group.group === "needs_you") count += group.shown.length + group.more.length;
-    }
-    count += (scope.mission_asks?.length ?? 0) + (scope.automation_asks?.length ?? 0) + (scope.automation_looks?.length ?? 0) + (scope.desk_asks?.length ?? 0);
-  }
-  return count;
+  return rest.navigator?.agent_scope?.needs_you_lines ?? 0;
 }
 
 /**
