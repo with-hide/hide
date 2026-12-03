@@ -24,30 +24,55 @@ use super::store::ServeRecord;
 /// How long one `tailscale` command may take before it counts as failed.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Which tailscale CLI to run. A pinned path is the only one tried (and a
-/// missing pinned path reads as not installed); otherwise the CLI where the
-/// system's Tailscale app installs it (`hide_platform::host::tailscale_cli`),
-/// then `tailscale` on PATH.
+/// Which tailscale CLI to run. Tailscale's serve entries belong to the
+/// machine, not to a state folder, so like the guardrails file
+/// (`Env::account_state_folder`) only the account's own core looks for the
+/// system's CLI: a core on any other folder, which is every test and every
+/// isolated run, runs one only when `HIDE_TAILSCALE_BIN` names it.
 #[derive(Clone, Debug)]
-pub struct CliSource {
-    pub pinned: Option<PathBuf>,
-    pub search_path: Option<String>,
+pub enum CliSource {
+    /// `HIDE_TAILSCALE_BIN`, the only path tried; one that does not exist
+    /// reads as not installed.
+    Pinned(PathBuf),
+    /// The account's own core: the CLI where the system's Tailscale app
+    /// installs it (`hide_platform::host::tailscale_cli`), then `tailscale`
+    /// on `search_path`.
+    Account { search_path: Option<String> },
+    /// Another state folder with no pin: no Tailscale at all.
+    Off,
 }
 
 impl CliSource {
+    /// The source a core on its state folder uses: `pinned` when set, the
+    /// system's when the folder is the account's own, none otherwise.
+    pub fn new(
+        pinned: Option<PathBuf>,
+        account_state_folder: bool,
+        search_path: Option<String>,
+    ) -> Self {
+        match pinned {
+            Some(path) => Self::Pinned(path),
+            None if account_state_folder => Self::Account { search_path },
+            None => Self::Off,
+        }
+    }
+
     pub fn resolve(&self) -> Option<PathBuf> {
-        if let Some(pinned) = &self.pinned {
-            return pinned.is_file().then(|| pinned.clone());
+        match self {
+            Self::Pinned(path) => path.is_file().then(|| path.clone()),
+            Self::Account { search_path } => {
+                if let Ok(installed) = hide_platform::host::tailscale_cli()
+                    && installed.is_file()
+                {
+                    return Some(installed);
+                }
+                search_path
+                    .as_deref()
+                    .and_then(|path| hide_platform::programs::Program::find(path.as_ref(), "tailscale"))
+                    .map(hide_platform::programs::Program::into_path)
+            }
+            Self::Off => None,
         }
-        if let Ok(installed) = hide_platform::host::tailscale_cli()
-            && installed.is_file()
-        {
-            return Some(installed);
-        }
-        self.search_path
-            .as_deref()
-            .and_then(|path| hide_platform::programs::Program::find(path.as_ref(), "tailscale"))
-            .map(hide_platform::programs::Program::into_path)
     }
 }
 
@@ -490,20 +515,38 @@ mod tests {
     #[test]
     fn a_pinned_cli_is_the_only_one_tried() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = CliSource {
-            pinned: Some(dir.path().join("tailscale")),
-            search_path: Some("/usr/bin:/bin".into()),
-        };
+        let missing = CliSource::new(
+            Some(dir.path().join("tailscale")),
+            true,
+            Some("/usr/bin:/bin".into()),
+        );
         assert_eq!(missing.resolve(), None);
         let script = dir.path().join("tailscale");
         std::fs::write(&script, "#!/bin/sh\n").unwrap();
         assert_eq!(
-            CliSource {
-                pinned: Some(script.clone()),
-                search_path: None
-            }
-            .resolve(),
+            CliSource::new(Some(script.clone()), false, None).resolve(),
             Some(script)
         );
+    }
+
+    /// A core on a state folder other than the account's (a test's, an
+    /// isolated run's) finds no Tailscale, even with one on its search path
+    /// and the system's app installed, so it never adds a serve entry to the
+    /// machine's tailnet name; the account's own core finds it there.
+    #[test]
+    fn only_the_accounts_own_core_looks_for_the_systems_tailscale() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir
+            .path()
+            .join(if cfg!(windows) { "tailscale.exe" } else { "tailscale" });
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let search = Some(dir.path().to_string_lossy().into_owned());
+        assert_eq!(CliSource::new(None, false, search.clone()).resolve(), None);
+        assert!(CliSource::new(None, true, search).resolve().is_some());
     }
 }

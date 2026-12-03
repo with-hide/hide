@@ -3066,12 +3066,10 @@ pub(super) fn test_mobile_from(
         state_dir: directory.join("state"),
         home: directory.to_path_buf(),
         port: 0,
-        relay_url: crate::env::RELAY_URL.to_owned(),
+        // A discard port that refuses: no test dials the production relay.
+        relay_url: "ws://127.0.0.1:9/ws".to_owned(),
         direct_check_loopback: false,
-        cli: tailscale::CliSource {
-            pinned: None,
-            search_path: None,
-        },
+        cli: tailscale::CliSource::Off,
         host_name: None,
         core: Arc::clone(&core),
         input_gate: Arc::clone(gate),

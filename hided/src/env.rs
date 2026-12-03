@@ -225,7 +225,7 @@ pub const REGISTRY: &[EnvKey] = &[
         key: HIDE_TAILSCALE_BIN,
         required: false,
         format: "absolute path of the tailscale CLI Settings › Devices runs; a path that does not exist reads as Tailscale not installed",
-        absent_behavior: "The CLI the system's Tailscale app installs (/Applications/Tailscale.app/Contents/MacOS/Tailscale on macOS, %ProgramFiles%\\Tailscale\\tailscale.exe on Windows), then `tailscale` on PATH; isolated verification sets it so no test reaches the account's own Tailscale",
+        absent_behavior: "A core on the account's own state folder runs the CLI the system's Tailscale app installs (/Applications/Tailscale.app/Contents/MacOS/Tailscale on macOS, %ProgramFiles%\\Tailscale\\tailscale.exe on Windows), then `tailscale` on PATH; a core on any other folder (a test's, an isolated run's) runs no Tailscale, so none reaches the machine's serve entries",
     },
     EnvKey {
         key: HIDE_RELAY_URL,
