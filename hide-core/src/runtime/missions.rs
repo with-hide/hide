@@ -3519,9 +3519,11 @@ impl Runtime {
                 self.name_worker_items(mission, &view, &mut shown);
                 let node = mission.node(&key).ok_or("mission_node_unknown")?;
                 // Whether the Conductor got Hide's notice about the node,
-                // which its warnings' "told" reads.
-                shown["conductor_notice"] =
-                    json!(self.conductor_notice(mission, &key, ledger.as_deref()));
+                // which its warnings' "told" reads; absent with no warning.
+                if !view.warnings.is_empty() {
+                    shown["conductor_notice"] =
+                        json!(self.conductor_notice(mission, &key, ledger.as_deref()));
+                }
                 let mut answer = json!({
                     "mission_id": id,
                     "node": shown,
