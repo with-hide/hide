@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation remove <id|name>\nhide automation preview --schedule <when>";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation remove <id|name>\nhide automation preview --schedule <when>";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -37,6 +37,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--model",
             "--effort",
             "--repo",
+            "--bot",
         ],
         &["--worktree", "--run-now"],
     ),
@@ -56,8 +57,9 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--model",
             "--effort",
             "--repo",
+            "--bot",
         ],
-        &["--no-repo", "--worktree", "--no-worktree"],
+        &["--no-repo", "--worktree", "--no-worktree", "--no-bot"],
     ),
     ("remove", &[], &[]),
     ("preview", &["--schedule"], &[]),
@@ -79,6 +81,16 @@ pub struct Agent {
     pub effort: Option<String>,
 }
 
+/// A bot automation's bot and picks (PRD bot-automation B7): the bot by id
+/// or name, the agent, model and effort its posts take in place of the
+/// bot's own (`--kind`, `--model`, `--effort`), and its project (`--repo`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Bot {
+    pub bot: String,
+    pub agent: Option<Agent>,
+    pub project: Option<String>,
+}
+
 /// A parsed command. The schedule and the folder are read when it runs, so
 /// what is not one answers its reason on the command's JSON line.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -87,9 +99,8 @@ pub enum Request {
         name: String,
         task: String,
         schedule: String,
-        agent: Agent,
-        folder: Option<String>,
-        worktree: bool,
+        /// What it runs: an agent in a folder, or a post to a bot.
+        runs: Runs,
         run_now: bool,
     },
     Edit {
@@ -101,6 +112,9 @@ pub enum Request {
         /// `Some(None)`: back to its own folder (`--no-repo`).
         folder: Option<Option<String>>,
         worktree: Option<bool>,
+        /// `Some(Some(_))` makes it write to a bot (`--bot`), `Some(None)`
+        /// runs an agent again (`--no-bot`).
+        bot: Option<Option<Bot>>,
     },
     List,
     Show {
@@ -121,6 +135,17 @@ pub enum Request {
     Preview {
         schedule: String,
     },
+}
+
+/// What an added automation runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Runs {
+    Agent {
+        agent: Agent,
+        folder: Option<String>,
+        worktree: bool,
+    },
+    Bot(Bot),
 }
 
 /// Text as the contract's `text` admits it.
@@ -220,40 +245,81 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             else {
                 return Err("hide automation add needs --name, --brief and --schedule".to_owned());
             };
-            let Some(agent) = agent(
+            let profile = take("--profile");
+            let agent = agent(
                 take("--kind"),
-                take("--profile"),
+                profile.clone(),
                 take("--model"),
                 take("--effort"),
-            )?
-            else {
-                return Err(
-                    "hide automation add needs --kind, the agent each run starts".to_owned(),
-                );
-            };
+            )?;
             let folder = take("--repo");
             let worktree = on.contains("--worktree");
-            if worktree && folder.is_none() {
-                return Err("--worktree goes with --repo naming a Git project".to_owned());
-            }
+            let runs = match take("--bot") {
+                Some(bot) => {
+                    bot_picks(&bot, &agent, profile.is_some(), worktree)?;
+                    Runs::Bot(Bot {
+                        bot,
+                        agent,
+                        project: folder,
+                    })
+                }
+                None => {
+                    let Some(agent) = agent else {
+                        return Err("hide automation add needs --kind, the agent each run starts, or --bot, the bot each time writes to".to_owned());
+                    };
+                    if worktree && folder.is_none() {
+                        return Err("--worktree goes with --repo naming a Git project".to_owned());
+                    }
+                    Runs::Agent {
+                        agent,
+                        folder,
+                        worktree,
+                    }
+                }
+            };
             Request::Add {
                 name,
                 task,
                 schedule,
-                agent,
-                folder,
-                worktree,
+                runs,
                 run_now: on.contains("--run-now"),
             }
         }
         "edit" => {
             let id = id(&positional)?;
-            let agent = agent(
+            let profile = take("--profile");
+            let mut agent = agent(
                 take("--kind"),
-                take("--profile"),
+                profile.clone(),
                 take("--model"),
                 take("--effort"),
             )?;
+            let bot = match (take("--bot"), on.contains("--no-bot")) {
+                (Some(_), true) => return Err("give --bot or --no-bot, not both".to_owned()),
+                (Some(bot), false) => {
+                    if on.contains("--no-repo") {
+                        return Err("--no-repo goes with an agent automation's folder; leave out --repo for the bot's own project".to_owned());
+                    }
+                    bot_picks(
+                        &bot,
+                        &agent,
+                        profile.is_some(),
+                        on.contains("--worktree") || on.contains("--no-worktree"),
+                    )?;
+                    Some(Some(Bot {
+                        bot,
+                        agent: agent.take(),
+                        project: take("--repo"),
+                    }))
+                }
+                (None, true) if agent.is_none() => {
+                    return Err(
+                        "--no-bot needs --kind, the agent each run starts from now on".to_owned(),
+                    );
+                }
+                (None, true) => Some(None),
+                (None, false) => None,
+            };
             let folder = match (take("--repo"), on.contains("--no-repo")) {
                 (Some(_), true) => return Err("give --repo or --no-repo, not both".to_owned()),
                 (Some(path), false) => Some(Some(path)),
@@ -273,6 +339,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 && agent.is_none()
                 && folder.is_none()
                 && worktree.is_none()
+                && bot.is_none()
             {
                 return Err("hide automation edit needs at least one change".to_owned());
             }
@@ -284,6 +351,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 agent,
                 folder,
                 worktree,
+                bot,
             }
         }
         "preview" => {
@@ -313,6 +381,39 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
         _ => return Err(USAGE.to_owned()),
     };
     Ok(AutomationCli::Command(Box::new(request)))
+}
+
+/// What goes with `--bot` (PRD bot-automation B7): a bot named as `key`
+/// admits it, and the agent its posts take named by `--kind`, `--model` and
+/// `--effort` as Hide Bot names them, never a profile or a worktree, which
+/// only an agent automation's run has.
+fn bot_picks(
+    bot: &str,
+    agent: &Option<Agent>,
+    profile: bool,
+    worktree: bool,
+) -> Result<(), String> {
+    if !key(bot) {
+        return Err("--bot needs a bot's id or name, as hide thread list prints them".to_owned());
+    }
+    if profile {
+        return Err(
+            "--profile goes with an agent automation; a bot's post takes the bot's sign-in"
+                .to_owned(),
+        );
+    }
+    if worktree {
+        return Err("--worktree goes with an agent automation; --repo with --bot names the project its post goes to".to_owned());
+    }
+    if let Some(agent) = agent
+        && hide_desk::AdapterId::parse(&agent.kind).is_none()
+    {
+        return Err(format!(
+            "--kind {} is not an agent Hide Bot talks with",
+            agent.kind
+        ));
+    }
+    Ok(())
 }
 
 /// Reads a `--schedule` value into the core's schedule (B6). The words are
@@ -526,6 +627,21 @@ pub fn next_action(code: &str) -> &'static str {
         "automation_folder_in_repository" => {
             "Its own folder lies inside a Git repository: give it a project folder with hide automation edit <id> --repo <path>, then run hide automation resume <id>"
         }
+        "automation_bot_unknown" => {
+            "Name a bot of this machine with --bot, by its id or its name (hide thread list prints them); a deleted bot's automation runs again after hide automation edit <id> --bot <bot>"
+        }
+        "automation_bot_off" => {
+            "Hide Bot is off in Settings > Labs; ask the operator to turn it on, or run an agent instead with --kind"
+        }
+        "automation_bot_deleted" => {
+            "The bot it wrote to was deleted: give it another with hide automation edit <id> --bot <bot>, or run an agent with --no-bot --kind <kind>, then run hide automation resume <id>"
+        }
+        "automation_project_unknown" => {
+            "--repo with --bot must name a project's root folder as Hide has it open on the machine that runs Hide; open the folder in Hide first (hide <path>), or leave --repo out for the bot's own project"
+        }
+        "automation_runs_bot" => {
+            "It writes to a bot: change the bot's picks with --bot <bot> [--kind <kind> --model <model>] [--repo <path>], or run an agent with --no-bot --kind <kind>"
+        }
         other => crate::cli::request_next_action(other),
     }
 }
@@ -553,6 +669,21 @@ fn agent_json(agent: &Agent) -> Value {
     })
 }
 
+/// A bot automation's bot and picks as the core reads them
+/// (`hide_core::automations::BotRun`); the project is the path Hide has
+/// the project open at, which is a project mention's id.
+fn bot_json(bot: &Bot) -> Result<Value, &'static str> {
+    let mut value = json!({"id": bot.bot});
+    if let Some(agent) = &bot.agent {
+        value["agent"] = json!({"agent": agent.kind, "model": agent.model, "effort": agent.effort});
+    }
+    if let Some(path) = &bot.project {
+        value["project"] =
+            json!(crate::cli::wire_folder(path).map_err(|_| "automation_project_unknown")?);
+    }
+    Ok(value)
+}
+
 /// The core's call for a parsed command, or the reason it is not one.
 fn call_json(request: &Request) -> Result<Value, &'static str> {
     let schedule = |text: &str| read_schedule(text).map(|schedule| json!(schedule));
@@ -562,20 +693,30 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             name,
             task,
             schedule: when,
-            agent,
-            folder: path,
-            worktree,
+            runs,
             run_now,
-        } => json!({
-            "call": "add",
-            "name": name,
-            "task": checked_task(task)?,
-            "schedule": schedule(when)?,
-            "agent": agent_json(agent),
-            "folder": folder(path)?,
-            "worktree": worktree,
-            "run_now": run_now,
-        }),
+        } => {
+            let mut call = json!({
+                "call": "add",
+                "name": name,
+                "task": checked_task(task)?,
+                "schedule": schedule(when)?,
+                "run_now": run_now,
+            });
+            match runs {
+                Runs::Agent {
+                    agent,
+                    folder: path,
+                    worktree,
+                } => {
+                    call["agent"] = agent_json(agent);
+                    call["folder"] = json!(folder(path)?);
+                    call["worktree"] = json!(worktree);
+                }
+                Runs::Bot(bot) => call["bot"] = bot_json(bot)?,
+            }
+            call
+        }
         Request::Edit {
             id,
             name,
@@ -584,8 +725,14 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             agent,
             folder: path,
             worktree,
+            bot,
         } => {
             let mut call = json!({"call": "edit", "id": id});
+            match bot {
+                Some(Some(bot)) => call["bot"] = bot_json(bot)?,
+                Some(None) => call["bot"] = Value::Null,
+                None => {}
+            }
             if let Some(name) = name {
                 call["name"] = json!(name);
             }
@@ -1103,14 +1250,16 @@ mod tests {
                 name: "이슈 정리".into(),
                 task: "새 이슈를 정리해\n라벨도 붙여".into(),
                 schedule: "daily 09:00".into(),
-                agent: Agent {
-                    kind: "claude".into(),
-                    profile: None,
-                    model: Some("opus".into()),
-                    effort: Some("high".into()),
+                runs: Runs::Agent {
+                    agent: Agent {
+                        kind: "claude".into(),
+                        profile: None,
+                        model: Some("opus".into()),
+                        effort: Some("high".into()),
+                    },
+                    folder: None,
+                    worktree: false,
                 },
-                folder: None,
-                worktree: false,
                 run_now: false,
             }
         );
@@ -1135,6 +1284,72 @@ mod tests {
         );
     }
 
+    /// A bot automation names its bot, the agent its posts take and its
+    /// project, and the core's call carries them as the bot's picks, never
+    /// as an agent run's agent and folder (PRD bot-automation B7).
+    #[test]
+    fn bot_names_the_bot_its_picks_and_its_project() {
+        let base = [
+            "add",
+            "--name",
+            "n",
+            "--brief",
+            "t",
+            "--schedule",
+            "daily 09:00",
+            "--bot",
+            "triage",
+        ];
+        let mut picked = base.to_vec();
+        picked.extend(["--kind", "codex", "--model", "gpt-5"]);
+        let call = call_json(&request(&picked)).unwrap();
+        assert_eq!(
+            call["bot"],
+            json!({"id": "triage", "agent": {"agent": "codex", "model": "gpt-5", "effort": null}})
+        );
+        assert!(
+            call.get("agent").is_none()
+                && call.get("folder").is_none()
+                && call.get("worktree").is_none()
+        );
+        assert_eq!(
+            call_json(&request(&base)).unwrap()["bot"],
+            json!({"id": "triage"})
+        );
+        for (extra, why) in [
+            (
+                &["--kind", "claude", "--profile", "work"][..],
+                "--profile is an agent run's",
+            ),
+            (
+                &["--repo", "/p", "--worktree"][..],
+                "--worktree is an agent run's",
+            ),
+            (
+                &["--kind", "no-such-agent"][..],
+                "an agent Hide Bot does not talk with",
+            ),
+        ] {
+            let mut words_ = base.to_vec();
+            words_.extend(extra);
+            assert!(parse(&words(&words_)).is_err(), "{why}");
+        }
+        assert_eq!(
+            call_json(&request(&["edit", "a", "--no-bot", "--kind", "claude"])).unwrap()["bot"],
+            Value::Null
+        );
+        assert!(
+            parse(&words(&["edit", "a", "--no-bot"])).is_err(),
+            "--no-bot names the agent"
+        );
+        assert!(
+            parse(&words(&[
+                "edit", "a", "--bot", "b", "--no-bot", "--kind", "claude"
+            ]))
+            .is_err()
+        );
+    }
+
     #[test]
     fn edit_names_what_changes_and_nothing_else() {
         assert_eq!(
@@ -1147,6 +1362,7 @@ mod tests {
                 agent: None,
                 folder: Some(None),
                 worktree: Some(false),
+                bot: None,
             }
         );
         assert!(parse(&words(&["edit", "k3x9a2"])).is_err());
@@ -1277,12 +1493,13 @@ mod tests {
             FolderDetached,
             MachineChanged,
             FolderInRepository,
+            BotDeleted,
         ];
         // A reason the core adds fails to compile here until it is listed.
         for reason in reasons {
             match reason {
                 Operator | LoginExpired | FolderMissing | AgentMissing | FolderDetached
-                | MachineChanged | FolderInRepository => {}
+                | MachineChanged | FolderInRepository | BotDeleted => {}
             }
         }
         let codes = reasons.iter().map(|reason| reason.code()).chain(

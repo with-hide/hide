@@ -6,9 +6,11 @@ A wait or a check inside this conversation (watch CI every ten minutes until it 
 
 ```
 hide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]
+hide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]
 hide automation list        hide automation show <id|name>        hide automation preview --schedule <when>
 hide automation run <id|name>        hide automation pause <id|name>        hide automation resume <id|name>
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]
+hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
 hide automation remove <id|name>
 ```
 
@@ -36,6 +38,11 @@ hide automation remove <id|name>
   Give `--repo` only when the operator named a project, or the task is plainly about one (this repository's issues or pull requests): the project's root folder as Hide has it open on the machine that runs Hide, Git or not, never a folder inside it or a worktree of your own that will go.
   An automation runs on the machine that runs Hide: from a pane of a connected device, leave out `--repo` (it is refused with `automation_folder_on_device`), and tell the operator it runs on that machine.
   `--worktree` gives each run a new worktree of that Git project; a run that changed nothing leaves none behind.
+- `--bot <id|name>` makes it write to one of the operator's Hide Bot bots instead of starting an agent: at each time Hide writes `--brief` as a new post in that bot's room, and the bot does the work as it does a post the operator writes, with its own settings, memory and words.
+  Use it when the operator asks a bot by name ("have the triage bot sort the issues every morning"); `hide thread list` names the bots. It needs Hide Bot on in Settings › Labs (`automation_bot_off`).
+  With `--bot`, `--kind`, `--model` and `--effort` name the agent its posts take in place of the bot's own, as Hide Bot names agents (`claude`, `codex`, `agy`, ...); leave them out to follow the bot's settings.
+  `--repo` names the project the post goes to, as the room's `@` names one; leave it out for the bot's own project. `--profile` and `--worktree` are an agent automation's alone.
+  A bot automation's run ends when its post is placed and its record carries the thread's number (`thread`); read what the bot did with `hide thread read <n>`.
 - `--run-now` starts a run as soon as the automation is made, marked manual; do it when the operator wants to see one now.
 - Each run starts with the agent permissions the operator set in Settings › Agents, with no one watching: say so when the task writes outside its folder.
 
@@ -52,6 +59,7 @@ Each command prints one line, `{"ok":true,"value":…}` or `{"ok":false,"error":
 ## Changing and removing
 - Name an automation by its id or its exact name; `list` shows both.
 - `edit` changes only what it names, from the next run on: a run going keeps what it started with. `--no-repo` moves it back to its own folder.
+  `--bot` sets a bot automation's bot and picks whole, or turns an agent automation into one; `--no-bot --kind <kind>` turns a bot automation back into an agent automation. What it runs cannot change while a run goes (`automation_running`).
 - `pause` stops the next times and lets a run going finish; `resume` turns it on again from its next time and clears its line in the operator's Needs You.
   A once automation paused past its time runs once as soon as it is resumed; one whose time came cannot be paused (`automation_done`).
 - `run` starts a manual run now, refused while one goes (`automation_running`); on a done once automation it runs once more and it stays done.

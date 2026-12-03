@@ -590,6 +590,14 @@ fn ask_id(thread: u64, item: u64) -> String {
 /// A thread's title (D-05, D-14): the first line of its first post with no
 /// control characters, cut at [`TITLE_CHARS`].
 pub(super) fn thread_title(line: &ThreadLine) -> String {
+    // An automation's post is titled by its name and day (PRD
+    // bot-automation D-16), its body being the task as written.
+    if let crate::model::DeskThreadOpener::Automation { name, day, .. } = &line.opener {
+        return format!("{name} · {day}")
+            .chars()
+            .take(TITLE_CHARS)
+            .collect();
+    }
     line.text
         .lines()
         .map(str::trim)
@@ -935,7 +943,7 @@ impl Runtime {
         DeskThreadRow {
             number: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
-            opener: line.opener,
+            opener: line.opener.clone(),
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
             agent: line.agent,
@@ -1019,6 +1027,11 @@ impl Runtime {
             }
         }
         asks.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
+        let by_number: HashMap<u64, DeskThreadState> = states.iter().copied().collect();
+        if by_number != self.desk.thread_states {
+            self.desk.thread_states = by_number;
+            self.desk.thread_states_rev += 1;
+        }
         let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
         let asking_threads: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
         let bots = self.desk_bot_threads(&states, &asking_threads, newest);

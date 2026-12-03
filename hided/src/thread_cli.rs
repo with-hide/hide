@@ -168,7 +168,7 @@ pub fn next_action(code: &str) -> &'static str {
 fn opener(row: &Value) -> Option<&'static str> {
     DeskThreadOpener::deserialize(&row["opener"])
         .ok()
-        .map(DeskThreadOpener::name)
+        .map(|opener| opener.name())
 }
 
 /// The newest threads first, one line each.

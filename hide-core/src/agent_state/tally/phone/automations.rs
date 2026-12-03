@@ -66,6 +66,11 @@ pub struct PhoneAutomations {
 pub struct PhoneAutomation {
     pub id: String,
     pub name: String,
+    /// The bot a bot automation writes to, by its id, whose face the phone
+    /// draws from its bots (PRD bot-automation B20); absent for an agent
+    /// automation, and an older bundle passes it by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     /// The choice its schedule reads as (B6), which the phone words.
     pub schedule: Schedule,
     /// None while it is paused.
@@ -127,6 +132,10 @@ pub struct PhoneRun {
     /// What its conversation spent (B39); absent until the ledger read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spend: Option<crate::automations::Spend>,
+    /// A bot automation's run's thread and its state now, which a press
+    /// opens in the bot tab (PRD bot-automation B20).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::automations::RunThread>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -201,6 +210,7 @@ fn phone_automation(automation: &AutomationSnapshot) -> PhoneAutomation {
     PhoneAutomation {
         id: automation.id.clone(),
         name: automation.name.chars().take(NAME_CHARS).collect(),
+        bot: automation.bot.as_ref().map(|bot| bot.id.clone()),
         schedule: automation.reads_as.clone(),
         next_run_at_unix_ms: automation.next_run_at_unix_ms,
         paused: automation.paused,
@@ -258,6 +268,7 @@ fn phone_run(run: &RunSnapshot) -> PhoneRun {
         reason: run.reason.clone(),
         seen: run.seen,
         spend: run.spend,
+        thread: run.thread,
     }
 }
 
@@ -291,6 +302,7 @@ mod tests {
             answer: None,
             results: Vec::new(),
             has_results: false,
+            thread: None,
         })
     }
 
@@ -309,11 +321,12 @@ mod tests {
                 model: None,
                 effort: None,
             },
-            folder: Folder {
+            folder: Some(Folder {
                 path: "/srv/secret/hide/automations/a".into(),
                 default: true,
                 worktree: false,
-            },
+            }),
+            bot: None,
             paused: None,
             running: false,
             done: false,

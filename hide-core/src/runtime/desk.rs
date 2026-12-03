@@ -62,6 +62,38 @@ use seat::EndCause;
 use seat::{SeatOrder, SeatReport, TurnEnd, TurnOutcome};
 use worker::{Order, Report};
 
+/// A post's facts besides its words, as `desk_thread_place` makes its
+/// thread from them.
+struct Post<'a> {
+    bot: &'a str,
+    text: &'a str,
+    mentions: Vec<DeskMention>,
+    files: Vec<DeskAttachment>,
+    intent: Option<String>,
+    /// The agent, model and effort its thread runs to its end.
+    selection: crate::model::DeskSelection,
+    opener: crate::model::DeskThreadOpener,
+    /// What reaches its agent in place of its words.
+    to_agent: Option<String>,
+    /// Where the operator posted it from; none for an automation's.
+    surface: Option<crate::product_analytics::ActiveSurface>,
+}
+
+/// An automation's post (`Runtime::desk_automation_post`).
+pub(in crate::runtime) struct AutomationPost {
+    pub bot: String,
+    pub task: String,
+    /// The intent that makes the same time's post one thread.
+    pub intent: String,
+    /// The automation's own agent, model and effort; none takes the bot's.
+    pub selection: Option<crate::model::DeskSelection>,
+    /// The project chip the post carries, as `@project` would.
+    pub project: Option<DeskMention>,
+    pub opener: crate::model::DeskThreadOpener,
+    /// The task with Hide's lines for the bot (D-19).
+    pub to_agent: String,
+}
+
 /// A mention's id or name; a longer one is refused with its message.
 const MAX_MENTION_BYTES: usize = 1024;
 
@@ -86,6 +118,12 @@ pub(super) struct Desk {
     /// What the catalog said of each agent when the bar was last composed.
     catalog: Vec<CatalogAgent>,
     threads: threads::Threads,
+    /// Each shown thread's state as the last compose decided it, which a
+    /// bot automation's run mark reads by its thread's number (PRD
+    /// bot-automation B13), and its revision, moved when a state moved;
+    /// never stored.
+    thread_states: HashMap<u64, crate::model::DeskThreadState>,
+    thread_states_rev: u64,
     /// What each thread owes the sessions it started (`parent.rs`); never
     /// stored.
     parent: parent::Parent,
@@ -1017,16 +1055,125 @@ impl Runtime {
         intent: Option<String>,
         surface: crate::product_analytics::ActiveSurface,
     ) -> Result<u64, &'static str> {
+        let bot = self.desk.bots.live(bot)?.id.clone();
+        let selection = self.desk_selection(&bot).clone();
+        let thread = self.desk_thread_place(Post {
+            bot: &bot,
+            text,
+            mentions,
+            files,
+            intent,
+            selection,
+            opener: crate::model::DeskThreadOpener::Operator,
+            to_agent: None,
+            surface: Some(surface),
+        })?;
+        // The box's pick was for this post alone: the next one starts from
+        // the bot's own agent, model and effort again (D-10, B8).
+        self.desk_selection_reset(&bot);
+        Ok(thread)
+    }
+
+    /// An automation's post in bot `bot`'s room (PRD bot-automation D-01,
+    /// B8, B10): the operator's own post path, on the agent, model and
+    /// effort the automation picked or else the bot's own settings, never
+    /// the room's box; the visible post is the task as written, and the
+    /// project and Hide's lines for the bot reach its agent alone
+    /// (`to_agent`). A post of the same `intent`, after a restart too,
+    /// answers the thread it made. Refused with nothing made: `desk_off`
+    /// while Hide Bot is off, `desk_bot_unknown` for a bot that is gone,
+    /// `desk_agent_missing` for an agent the bot cannot run, else the
+    /// post's own refusal.
+    pub(in crate::runtime) fn desk_automation_post(
+        &mut self,
+        post: AutomationPost,
+    ) -> Result<u64, &'static str> {
+        if !self.desk_posts_on() {
+            return Err("desk_off");
+        }
+        if let Some(made) = self.desk.threads.by_intent(&post.intent) {
+            return Ok(made);
+        }
+        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
+        let selection = match post.selection {
+            Some(picked) => picked,
+            None => {
+                let own = self.desk_bot_own(&bot);
+                if own.agent.is_some() {
+                    own
+                } else {
+                    self.desk_selection(&bot).clone()
+                }
+            }
+        };
+        let agent = selection.agent.ok_or("desk_agent_missing")?;
+        // A message waits in the seat line while its agent is still read or
+        // set up; one the machine cannot run is a person's to fix.
+        if !matches!(
+            self.desk_agent_state(agent),
+            DeskAgentState::Ready | DeskAgentState::Checking | DeskAgentState::Preparing
+        ) {
+            return Err("desk_agent_missing");
+        }
+        let thread = self.desk_thread_place(Post {
+            bot: &bot,
+            text: &post.task,
+            mentions: post.project.into_iter().collect(),
+            files: Vec::new(),
+            intent: Some(post.intent),
+            selection,
+            opener: post.opener,
+            to_agent: Some(post.to_agent),
+            surface: None,
+        })?;
+        // As a window's post does: the room shows it and its seat line moves.
+        self.desk_changed();
+        Ok(thread)
+    }
+
+    /// Whether Hide Bot takes posts on this machine: on in Settings › Labs,
+    /// with its worker running.
+    pub(in crate::runtime) fn desk_posts_on(&self) -> bool {
+        self.desk.stored.settings.enabled && self.desk.worker.is_some()
+    }
+
+    /// Thread `number`'s state now, none when no shown thread has it.
+    pub(in crate::runtime) fn desk_thread_state_of(
+        &self,
+        number: u64,
+    ) -> Option<crate::model::DeskThreadState> {
+        self.desk.thread_states.get(&number).copied()
+    }
+
+    /// Moves whenever a thread's state does.
+    pub(in crate::runtime) fn desk_thread_states_rev(&self) -> u64 {
+        self.desk.thread_states_rev
+    }
+
+    /// A new thread in `post.bot`'s room whose first message waits for its
+    /// seat, the one place a thread is made from a post.
+    fn desk_thread_place(&mut self, post: Post<'_>) -> Result<u64, &'static str> {
+        let Post {
+            bot,
+            text,
+            mentions,
+            files,
+            intent,
+            selection,
+            opener,
+            to_agent,
+            surface,
+        } = post;
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
         }
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
             return Err(code);
         }
-        let bot = self.desk.bots.live(bot)?.id.clone();
-        let selection = self.desk_selection(&bot).clone();
         let agent = selection.agent.ok_or("no_agent")?;
-        if self.desk_agent_state(agent) != DeskAgentState::Ready {
+        // An automation's post may wait for its agent to be read or set up
+        // (`desk_automation_post`); the operator's goes to one that is ready.
+        if to_agent.is_none() && self.desk_agent_state(agent) != DeskAgentState::Ready {
             return Err("agent_not_ready");
         }
         // A command Hide Bot keeps from this agent never goes (B32).
@@ -1047,7 +1194,7 @@ impl Runtime {
         let at_ms = crate::links::now_ms();
         // The default bot's threads name none, so an older Hide reads them
         // as its own (B30).
-        let named_bot = (bot != DEFAULT_BOT).then(|| bot.clone());
+        let named_bot = (bot != DEFAULT_BOT).then(|| bot.to_owned());
         let mut body = ThreadBody {
             number: 0,
             bot: named_bot.clone(),
@@ -1069,6 +1216,14 @@ impl Runtime {
         if let Some(sink) = self.product_analytics.clone() {
             let event = crate::product_analytics::Event::DeskThreadStarted {
                 bot: self.desk_bot_kind(named_bot.as_deref()),
+                opener: match opener {
+                    crate::model::DeskThreadOpener::Operator => {
+                        crate::product_analytics::ThreadOpener::Operator
+                    }
+                    crate::model::DeskThreadOpener::Automation { .. } => {
+                        crate::product_analytics::ThreadOpener::Automation
+                    }
+                },
                 surface,
             };
             self.desk
@@ -1078,6 +1233,7 @@ impl Runtime {
         let line = ThreadLine {
             bot: named_bot,
             intent,
+            opener,
             model: selection.model,
             effort: selection.effort,
             ..ThreadLine::new(at_ms, Some(agent), &named, &files)
@@ -1089,13 +1245,10 @@ impl Runtime {
             mentions,
             attachments: files,
             once: false,
-            to_agent: None,
+            to_agent,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();
-        // The box's pick was for this post alone: the next one starts from
-        // the bot's own agent, model and effort again (D-10, B8).
-        self.desk_selection_reset(&bot);
         Ok(thread)
     }
 
@@ -2622,12 +2775,21 @@ impl Runtime {
                     .map(|running| running.thread);
                 self.desk_requeue_untaken(seat);
                 self.desk_close_turn(seat, TurnOutcome::Cancelled);
+                let mut opened_by = None;
                 if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
                     line.stopped = Some(if error == OpenError::Login {
                         ThreadStopped::SignIn
                     } else {
                         ThreadStopped::Process
                     });
+                    opened_by = line.opener.automation().map(str::to_owned);
+                }
+                // An automation's post its agent refused for the sign-in
+                // stops that automation (PRD bot-automation B15).
+                if error == OpenError::Login
+                    && let Some(automation) = opened_by
+                {
+                    self.automation_post_signed_out(&automation);
                 }
                 if error == OpenError::Login {
                     self.desk.sign_in_refused.insert(adapter);
@@ -3456,6 +3618,9 @@ fn refused(reason: &str) -> bool {
     }));
     false
 }
+
+#[cfg(test)]
+mod automation_posts;
 
 #[cfg(test)]
 mod tests {

@@ -1720,20 +1720,37 @@ pub enum DeskThreadBlocked {
     InstallFailed,
 }
 
-/// Who opened a thread (D-20): the operator alone in this build, written so
-/// a later kind is one more value.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+/// Who opened a thread (D-20): the operator, or an automation whose time
+/// wrote its post (PRD bot-automation D-07).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadOpener {
     #[default]
     Operator,
+    /// The automation `id`, with its name and the day it posted (`MM-DD` on
+    /// the machine's wall clock) as they were then: the thread's title
+    /// (D-16), which a later rename of the automation leaves as it was.
+    Automation {
+        id: String,
+        name: String,
+        day: String,
+    },
 }
 
 impl DeskThreadOpener {
     /// Its name as `hide thread` prints it (D-20).
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Operator => "operator",
+            Self::Automation { .. } => "automation",
+        }
+    }
+
+    /// The automation that opened it, if one did.
+    pub fn automation(&self) -> Option<&str> {
+        match self {
+            Self::Automation { id, .. } => Some(id),
+            Self::Operator => None,
         }
     }
 }

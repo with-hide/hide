@@ -451,6 +451,19 @@ impl Runtime {
         registered(&|workspace| workspace.id == *project)
     }
 
+    /// The id of the live bot of this machine that `key` names, by its id
+    /// or its exact name when one bot has it (PRD bot-automation B7).
+    pub(in crate::runtime) fn desk_bot_live(&self, key: &str) -> Option<String> {
+        let live = || self.desk.bots.list.live();
+        live()
+            .find(|bot| bot.id == key)
+            .or_else(|| {
+                let mut named = live().filter(|bot| bot.name == key);
+                named.next().filter(|_| named.next().is_none())
+            })
+            .map(|bot| bot.id.clone())
+    }
+
     /// Which kind of bot a line naming `bot` is of, as the usage
     /// statistics say it (D-48).
     pub(super) fn desk_bot_kind(&self, bot: Option<&str>) -> crate::product_analytics::DeskBotKind {
@@ -769,6 +782,9 @@ impl Runtime {
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
         );
         self.desk.bots.files.want(&delete.id);
+        // The automations that write to it stop in the same event (PRD
+        // bot-automation D-14).
+        self.automations_bot_deleted(&delete.id);
         self.desk_changed();
         Ok(json!({"bot": delete.id}))
     }

@@ -3226,11 +3226,12 @@ mod tests {
                 model: None,
                 effort: None,
             },
-            folder: Folder {
+            folder: Some(Folder {
                 path: "/srv/notes".into(),
                 default: true,
                 worktree: false,
-            },
+            }),
+            bot: None,
             paused: None,
             running: false,
             done: id == "once",

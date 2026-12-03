@@ -49,11 +49,14 @@ pub enum Event {
     AutomationCreated {
         start: AutomationStart,
         schedule: AutomationSchedule,
+        runner: AutomationRunner,
     },
-    /// A run of an automation ended, once per run.
+    /// A run of an automation ended, once per run: a bot automation's the
+    /// moment its post was placed (PRD bot-automation D-28).
     AutomationRunEnded {
         outcome: AutomationOutcome,
         trigger: AutomationTrigger,
+        runner: AutomationRunner,
     },
     /// A main feature was used for the first time in a UTC day
     /// ([`ActiveDays`]).
@@ -81,10 +84,13 @@ pub enum Event {
         agent: Option<hide_session::Agent>,
         bots: BotCount,
     },
-    /// A post started a Hide Bot thread, once per thread.
+    /// A post started a Hide Bot thread, once per thread: the operator's,
+    /// from the surface they posted on, or an automation's, from none
+    /// (PRD bot-automation D-25).
     DeskThreadStarted {
         bot: DeskBotKind,
-        surface: ActiveSurface,
+        opener: ThreadOpener,
+        surface: Option<ActiveSurface>,
     },
     /// The operator answered a bot's question card, once per card.
     DeskAskAnswered {
@@ -92,6 +98,21 @@ pub enum Event {
         way: AnswerWay,
         surface: ActiveSurface,
     },
+}
+
+/// What an automation runs (PRD bot-automation D-25): an agent, or a post
+/// in a bot's room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomationRunner {
+    Agent,
+    Bot,
+}
+
+/// Who opened a Hide Bot thread (PRD bot-automation D-25).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadOpener {
+    Operator,
+    Automation,
 }
 
 /// Which bot a Hide Bot event is of: the default bot, or one the operator
@@ -664,7 +685,11 @@ impl Event {
                 }
                 properties
             }
-            Self::AutomationCreated { start, schedule } => vec![
+            Self::AutomationCreated {
+                start,
+                schedule,
+                runner,
+            } => vec![
                 (
                     "start",
                     match start {
@@ -681,8 +706,13 @@ impl Event {
                         AutomationSchedule::Repeat => "repeat",
                     },
                 ),
+                ("runner", runner_name(runner)),
             ],
-            Self::AutomationRunEnded { outcome, trigger } => vec![
+            Self::AutomationRunEnded {
+                outcome,
+                trigger,
+                runner,
+            } => vec![
                 (
                     "outcome",
                     match outcome {
@@ -699,6 +729,7 @@ impl Event {
                         AutomationTrigger::Manual => "manual",
                     },
                 ),
+                ("runner", runner_name(runner)),
             ],
             Self::FeatureUsed { feature } => vec![("feature", feature.name())],
             Self::BotConnected { way, mode } => vec![
@@ -735,8 +766,25 @@ impl Event {
                 ));
                 properties
             }
-            Self::DeskThreadStarted { bot, surface } => {
-                vec![("bot", bot_kind(bot)), ("surface", surface_name(surface))]
+            Self::DeskThreadStarted {
+                bot,
+                opener,
+                surface,
+            } => {
+                let mut properties = vec![
+                    ("bot", bot_kind(bot)),
+                    (
+                        "opener",
+                        match opener {
+                            ThreadOpener::Operator => "operator",
+                            ThreadOpener::Automation => "automation",
+                        },
+                    ),
+                ];
+                if let Some(surface) = surface {
+                    properties.push(("surface", surface_name(surface)));
+                }
+                properties
             }
             Self::DeskAskAnswered { bot, way, surface } => vec![
                 ("bot", bot_kind(bot)),
@@ -757,6 +805,13 @@ fn bot_kind(bot: DeskBotKind) -> &'static str {
     match bot {
         DeskBotKind::Hide => "hide",
         DeskBotKind::Made => "made",
+    }
+}
+
+fn runner_name(runner: AutomationRunner) -> &'static str {
+    match runner {
+        AutomationRunner::Agent => "agent",
+        AutomationRunner::Bot => "bot",
     }
 }
 

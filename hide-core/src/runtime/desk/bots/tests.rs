@@ -1590,7 +1590,8 @@ fn a_bot_made_and_a_thread_started_count_once_each_across_a_resend_and_a_restart
     let _ = post(&mut runtime, Some("b9"), "lost");
     let started_by = |bot| Event::DeskThreadStarted {
         bot,
-        surface: ActiveSurface::Desktop,
+        opener: crate::product_analytics::ThreadOpener::Operator,
+        surface: Some(ActiveSurface::Desktop),
     };
     let events = counted(&statistics, 2);
     assert_eq!(
@@ -1602,7 +1603,7 @@ fn a_bot_made_and_a_thread_started_count_once_each_across_a_resend_and_a_restart
             event
                 .properties()
                 .into_iter()
-                .all(|(_, value)| ["hide", "made", "desktop"].contains(&value))
+                .all(|(_, value)| ["hide", "made", "operator", "desktop"].contains(&value))
         );
     }
     drop(runtime);

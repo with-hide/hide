@@ -17,6 +17,13 @@
 //! ended it is done ([`Automation::done`]), keeps its records, and its last
 //! run that ended waits in the operator's Needs You until they open it
 //! ([`Automation::look_run`]).
+//!
+//! An automation runs an agent or a bot ([`Runner`], PRD bot-automation
+//! D-01, D-02). A bot automation's time writes a new post in that bot's room
+//! through the operator's own post path, and its run ends the moment the
+//! post is placed, keeping the thread's number ([`Run::thread`], D-28): the
+//! bot does the work, a time is never skipped for a post still at work
+//! (D-13), and its results live in the bot alone (D-18).
 
 pub(crate) mod schedule;
 
@@ -150,6 +157,30 @@ pub struct Folder {
     pub worktree: bool,
 }
 
+/// A bot automation's bot and what its posts take (PRD bot-automation
+/// D-04, D-15, D-20): the agent, model and effort a post's box picks, none
+/// following the bot's own settings from its next post; and a registered
+/// project of this machine by its id, which the post names as an
+/// `@project` chip would, none following the bot's default project.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotRun {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::model::DeskSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+/// What an automation's time starts (PRD bot-automation D-02): an agent in
+/// a folder, a run being that agent's terminal; or a new post in a bot's
+/// room, a run being that post.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Runner {
+    Agent { agent: AgentChoice, folder: Folder },
+    Bot(BotRun),
+}
+
 /// Why an automation is not running on schedule. Only the operator's own
 /// pause is quiet; the others are failures a person fixes, which the
 /// automation raises on its own Needs You line (D-12, B23).
@@ -172,6 +203,9 @@ pub enum PauseReason {
     /// one), which Hide reads as that repository's, so no run can start in
     /// the folder itself: a project folder is the person's choice.
     FolderInRepository,
+    /// The bot it writes to was deleted (PRD bot-automation D-14): it waits
+    /// for another bot or an agent to be chosen.
+    BotDeleted,
 }
 
 impl PauseReason {
@@ -192,6 +226,7 @@ impl PauseReason {
             Self::FolderDetached => "automation_folder_detached",
             Self::MachineChanged => MACHINE_CHANGED,
             Self::FolderInRepository => "automation_folder_in_repository",
+            Self::BotDeleted => "automation_bot_deleted",
         }
     }
 }
@@ -377,6 +412,10 @@ pub struct Run {
     /// here. Capped across the automation's runs (`RESULT_CAP`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub results: Vec<RunResult>,
+    /// The thread a bot automation's run posted (PRD bot-automation D-28):
+    /// its mark is that thread's state now, read where it is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
 }
 
 /// A View the run's agent opened, as the run's 결과 keeps it: what the View
@@ -419,6 +458,10 @@ pub enum SkipReason {
     PreviousRunning,
     /// The agent's account read 100% before its reset (D-16).
     UsageLimit { agent: String },
+    /// Hide Bot was off in Settings › Labs, so a bot automation's time
+    /// wrote no post (PRD bot-automation D-17); it runs again by itself once
+    /// Hide Bot is on.
+    BotOff,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -489,39 +532,146 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// One automation. It is read and written through [`StoredAutomation`] so
+/// an agent automation keeps the shape every earlier build wrote (`agent`
+/// and `folder`), and a bot automation writes `bot` in their place, which
+/// an earlier build refuses and sets the book aside for (PRD bot-automation
+/// D-29), with no version of the whole book moved for it.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(try_from = "StoredAutomation")]
 pub struct Automation {
     pub id: String,
     pub name: String,
     pub task: String,
     pub schedule: Schedule,
-    pub agent: AgentChoice,
-    /// On the machine of the core that keeps it (D-21).
-    pub folder: Folder,
+    /// What its time starts (PRD bot-automation D-02); an agent's folder is
+    /// on the machine of the core that keeps it (D-21).
+    pub runner: Runner,
     /// The node id of the machine it was made on. The book moves with the
     /// core; read by a core on another machine, the automation stops until a
     /// person resumes it there (`PauseReason::MachineChanged`). Empty in a
     /// book written before it was kept, which takes the reading core's.
-    #[serde(default)]
     pub machine: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<Pause>,
     pub created_at_unix_ms: u64,
     /// The next time it runs; none while it is paused.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_due_unix_ms: Option<u64>,
     /// Oldest first.
-    #[serde(default)]
     pub records: Vec<Entry>,
-    #[serde(default)]
     pub next_run_number: u64,
     /// The run of a once automation whose end waits in the operator's Needs
     /// You until they open it (mission-104 O-4): the last one that ended,
     /// whatever its result. Kept in the book, so it outlasts the run's
     /// terminal and a restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_run: Option<u64>,
+}
+
+/// An automation as the book's file holds it: `agent` and `folder` for an
+/// agent automation, `bot` alone for a bot automation, the rest as before.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredAutomation {
+    id: String,
+    name: String,
+    task: String,
+    schedule: Schedule,
+    #[serde(default)]
+    agent: Option<AgentChoice>,
+    #[serde(default)]
+    folder: Option<Folder>,
+    #[serde(default)]
+    bot: Option<BotRun>,
+    #[serde(default)]
+    machine: String,
+    #[serde(default)]
+    paused: Option<Pause>,
+    created_at_unix_ms: u64,
+    #[serde(default)]
+    next_due_unix_ms: Option<u64>,
+    #[serde(default)]
+    records: Vec<Entry>,
+    #[serde(default)]
+    next_run_number: u64,
+    #[serde(default)]
+    look_run: Option<u64>,
+}
+
+impl TryFrom<StoredAutomation> for Automation {
+    type Error = &'static str;
+
+    fn try_from(stored: StoredAutomation) -> Result<Self, Self::Error> {
+        let runner = match (stored.agent, stored.folder, stored.bot) {
+            (Some(agent), Some(folder), None) => Runner::Agent { agent, folder },
+            (None, None, Some(bot)) => Runner::Bot(bot),
+            _ => return Err("an automation runs an agent in a folder, or a bot"),
+        };
+        Ok(Self {
+            id: stored.id,
+            name: stored.name,
+            task: stored.task,
+            schedule: stored.schedule,
+            runner,
+            machine: stored.machine,
+            paused: stored.paused,
+            created_at_unix_ms: stored.created_at_unix_ms,
+            next_due_unix_ms: stored.next_due_unix_ms,
+            records: stored.records,
+            next_run_number: stored.next_run_number,
+            look_run: stored.look_run,
+        })
+    }
+}
+
+/// The file's shape of an automation, borrowed, in the order earlier builds
+/// wrote its fields.
+#[derive(Serialize)]
+struct WrittenAutomation<'a> {
+    id: &'a str,
+    name: &'a str,
+    task: &'a str,
+    schedule: &'a Schedule,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<&'a AgentChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<&'a Folder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot: Option<&'a BotRun>,
+    machine: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paused: Option<&'a Pause>,
+    created_at_unix_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_due_unix_ms: Option<u64>,
+    records: &'a [Entry],
+    next_run_number: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    look_run: Option<u64>,
+}
+
+impl Serialize for Automation {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (agent, folder, bot) = match &self.runner {
+            Runner::Agent { agent, folder } => (Some(agent), Some(folder), None),
+            Runner::Bot(bot) => (None, None, Some(bot)),
+        };
+        WrittenAutomation {
+            id: &self.id,
+            name: &self.name,
+            task: &self.task,
+            schedule: &self.schedule,
+            agent,
+            folder,
+            bot,
+            machine: &self.machine,
+            paused: self.paused.as_ref(),
+            created_at_unix_ms: self.created_at_unix_ms,
+            next_due_unix_ms: self.next_due_unix_ms,
+            records: &self.records,
+            next_run_number: self.next_run_number,
+            look_run: self.look_run,
+        }
+        .serialize(serializer)
+    }
 }
 
 /// What the clock asks of an automation whose time came.
@@ -546,6 +696,30 @@ pub enum Notice {
 }
 
 impl Automation {
+    /// The agent and folder of an agent automation; none for a bot's.
+    pub fn agent_run(&self) -> Option<(&AgentChoice, &Folder)> {
+        match &self.runner {
+            Runner::Agent { agent, folder } => Some((agent, folder)),
+            Runner::Bot(_) => None,
+        }
+    }
+
+    /// The bot of a bot automation; none for an agent's.
+    pub fn bot(&self) -> Option<&BotRun> {
+        match &self.runner {
+            Runner::Bot(bot) => Some(bot),
+            Runner::Agent { .. } => None,
+        }
+    }
+
+    /// Its own folder under `~/hide/automations`, which it made and which
+    /// is registered unlisted: an agent automation's with no project chosen.
+    pub fn own_folder(&self) -> Option<&str> {
+        self.agent_run()
+            .filter(|(_, folder)| folder.default)
+            .map(|(_, folder)| folder.path.as_str())
+    }
+
     pub fn runs(&self) -> impl DoubleEndedIterator<Item = &Run> {
         self.records.iter().filter_map(Entry::run)
     }
@@ -720,6 +894,7 @@ impl Automation {
             ask: None,
             spend: None,
             results: Vec::new(),
+            thread: None,
         }));
         number
     }
@@ -774,7 +949,10 @@ impl Automation {
     /// is before it starts (D-16): one record for both, which the screen and
     /// the phone draw one way, and which the next run's prompt passes over.
     pub fn skip_run(&mut self, number: u64, at_unix_ms: u64) {
-        let agent = self.agent.kind.clone();
+        let Some((agent, _)) = self.agent_run() else {
+            return;
+        };
+        let agent = agent.kind.clone();
         if let Some(entry) = self
             .records
             .iter_mut()
@@ -858,6 +1036,61 @@ pub fn local_minute(unix_ms: u64, zone: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
+/// `12-04`: the day `unix_ms` falls on in `zone`, as an automation's post
+/// names it in its title (PRD bot-automation D-16).
+pub fn local_day(unix_ms: u64, zone: &TimeZone) -> String {
+    i64::try_from(unix_ms)
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map(|at| at.to_zoned(zone.clone()).strftime("%m-%d").to_string())
+        .unwrap_or_default()
+}
+
+/// What a bot automation's post hands the bot's agent in place of its
+/// visible words (PRD bot-automation D-19, B10): the task, then Hide's one
+/// line naming the automation, the run, the last run's thread and the
+/// project it chose, as a chip reads, and the rule that nobody watches, so
+/// what the operator decides goes to a question card. In `language`, the
+/// operator's, since it joins the operator's task.
+pub fn bot_prompt(
+    task: &str,
+    name: &str,
+    run: u64,
+    previous: Option<u64>,
+    project: Option<&crate::model::DeskMention>,
+    language: InterfaceLanguage,
+) -> String {
+    let project = project
+        .map(|chip| format!(" · @project({} {})", chip.id, chip.name))
+        .unwrap_or_default();
+    let (head, last, rule) = match language {
+        InterfaceLanguage::English => (
+            format!("[Automation \"{name}\" · run {run}"),
+            previous.map(|thread| format!(" · last run's thread #{thread}")),
+            "An automation wrote this post at its time and nobody is watching: do not wait for a person, and ask what the operator has to decide with a question card (`hide thread ask`).",
+        ),
+        InterfaceLanguage::Korean => (
+            format!("[자동화 \"{name}\" · {run}번째 회차"),
+            previous.map(|thread| format!(" · 지난 회차 스레드 #{thread}")),
+            "정해 둔 시간에 자동화가 쓴 글이고 지켜보는 사람이 없어요. 사람을 기다리지 말고, 운영자가 정해야 할 것은 확인 카드(`hide thread ask`)로 물어보세요.",
+        ),
+        InterfaceLanguage::Japanese => (
+            format!("[自動化「{name}」· {run}回目"),
+            previous.map(|thread| format!(" · 前回のスレッド #{thread}")),
+            "決めた時刻に自動化が書いた投稿で、見ている人はいません。人を待たず、オペレーターが決めることは確認カード(`hide thread ask`)で聞いてください。",
+        ),
+        InterfaceLanguage::SimplifiedChinese => (
+            format!("[自动化“{name}”· 第 {run} 次运行"),
+            previous.map(|thread| format!(" · 上次运行的话题 #{thread}")),
+            "这是自动化在设定时间写的帖子,没有人在看:不要等人,需要操作者决定的事用确认卡片(`hide thread ask`)来问。",
+        ),
+    };
+    format!(
+        "{task}\n\n{head}{}{project}]\n{rule}",
+        last.unwrap_or_default()
+    )
+}
+
 /// The first paragraph of an answer, cut to the cap (D-10).
 pub fn answer_paragraph(text: &str) -> Option<String> {
     let paragraph = text.trim().split("\n\n").next().unwrap_or_default().trim();
@@ -874,9 +1107,12 @@ pub struct Draft {
     pub name: String,
     pub task: String,
     pub schedule: Asked,
-    pub agent: AgentChoice,
+    /// The agent an agent automation runs; a bot automation's override of
+    /// its bot's agent is `bot.agent`, and this is left out.
+    #[serde(default)]
+    pub agent: Option<AgentChoice>,
     /// A project's folder on this machine; none works in the automation's
-    /// own folder (D-08).
+    /// own folder (D-08). An agent automation's alone.
     #[serde(default)]
     pub folder: Option<String>,
     #[serde(default)]
@@ -888,6 +1124,10 @@ pub struct Draft {
     /// only; none for an empty form or `hide automation add`.
     #[serde(default)]
     pub example: Option<Example>,
+    /// The bot its times write to (PRD bot-automation B1): a bot automation
+    /// takes no folder or worktree.
+    #[serde(default)]
+    pub bot: Option<BotRun>,
 }
 
 /// The automation screen's examples (B4).
@@ -916,14 +1156,19 @@ pub struct Changes {
     pub folder: Option<Option<String>>,
     #[serde(default)]
     pub worktree: Option<bool>,
+    /// `Some(bot)` makes it write to that bot with what its posts take
+    /// (PRD bot-automation B4, B17); `Some(None)` makes it run an agent
+    /// again, which `agent` then names.
+    #[serde(default, with = "double_option")]
+    pub bot: Option<Option<BotRun>>,
 }
 
 mod double_option {
     use serde::{Deserialize, Deserializer};
-    pub fn deserialize<'de, D: Deserializer<'de>>(
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
         deserializer: D,
-    ) -> Result<Option<Option<String>>, D::Error> {
-        Option::<String>::deserialize(deserializer).map(Some)
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(deserializer).map(Some)
     }
 }
 
@@ -1215,8 +1460,16 @@ pub struct AutomationSnapshot {
     /// None while it is paused, and for a once automation once its run
     /// started.
     pub next_run_at_unix_ms: Option<u64>,
+    /// The agent its runs start; a bot automation's is what its next post
+    /// takes, its own pick or its bot's settings (PRD bot-automation B4).
     pub agent: AgentChoice,
-    pub folder: Folder,
+    /// An agent automation's folder; none for a bot automation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Folder>,
+    /// A bot automation's bot and its own picks (PRD bot-automation B1,
+    /// B4); none for an agent automation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<BotRun>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<Pause>,
     /// A run goes now: [지금 실행] is refused (B19).
@@ -1309,6 +1562,18 @@ pub struct RunSnapshot {
     /// list knows which runs came to Needs You without carrying their 결과.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_results: bool,
+    /// The thread a bot automation's run posted and its state now (PRD
+    /// bot-automation B13).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<RunThread>,
+}
+
+/// A bot automation's run's thread as its mark reads it: its state now,
+/// none once the thread is gone (the cap took it, or its bot was deleted).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct RunThread {
+    pub number: u64,
+    pub state: Option<crate::model::DeskThreadState>,
 }
 
 /// One row of a run's 결과: the View's kind and name, and the `key` a press
@@ -1320,18 +1585,34 @@ pub struct ResultSnapshot {
     pub label: String,
 }
 
+/// What the section reads of the runtime besides the book.
+pub struct SectionReads<'a> {
+    pub run_pane: &'a dyn Fn(&Run) -> Option<String>,
+    pub opened_pane: &'a dyn Fn(&Opened) -> Option<String>,
+    pub shown: &'a dyn Fn(&str, u64) -> bool,
+    pub bot_agent: &'a dyn Fn(&BotRun) -> AgentChoice,
+    pub thread_state: &'a dyn Fn(u64) -> Option<crate::model::DeskThreadState>,
+}
+
 impl AutomationsSnapshot {
     /// The section of `book`, each run's terminal named by `run_pane`, each
     /// opened conversation's by `opened_pane`, and the answer and results of
-    /// each run `shown` names (automation id, run number).
+    /// each run `shown` names (automation id, run number); a bot
+    /// automation's agent as `bot_agent` reads what its next post takes,
+    /// and its runs' threads as `thread_state` reads each now.
     pub fn of(
         book: &Stored,
         zone: &TimeZone,
         own_folder_root: Option<String>,
-        run_pane: impl Fn(&Run) -> Option<String>,
-        opened_pane: impl Fn(&Opened) -> Option<String>,
-        shown: impl Fn(&str, u64) -> bool,
+        reads: SectionReads<'_>,
     ) -> Self {
+        let SectionReads {
+            run_pane,
+            opened_pane,
+            shown,
+            bot_agent,
+            thread_state,
+        } = reads;
         let items: Vec<AutomationSnapshot> = book
             .automations
             .iter()
@@ -1342,8 +1623,12 @@ impl AutomationsSnapshot {
                 schedule: automation.schedule.clone(),
                 reads_as: automation.schedule.meaning().reads_as,
                 next_run_at_unix_ms: automation.next_due_unix_ms,
-                agent: automation.agent.clone(),
-                folder: automation.folder.clone(),
+                agent: match &automation.runner {
+                    Runner::Agent { agent, .. } => agent.clone(),
+                    Runner::Bot(bot) => bot_agent(bot),
+                },
+                folder: automation.agent_run().map(|(_, folder)| folder.clone()),
+                bot: automation.bot().cloned(),
                 paused: automation.paused,
                 running: automation.active_run().is_some(),
                 done: automation.done(),
@@ -1398,6 +1683,10 @@ impl AutomationsSnapshot {
                                 Vec::new()
                             },
                             has_results: !run.results.is_empty(),
+                            thread: run.thread.map(|number| RunThread {
+                                number,
+                                state: thread_state(number),
+                            }),
                         }),
                         Entry::Skipped {
                             at_unix_ms,
@@ -1587,6 +1876,17 @@ mod tests {
         .unwrap()
     }
 
+    /// What a section reads besides the book in a test: no pane, no bot, no thread, and the runs `shown` names.
+    fn reads<'a>(shown: &'a dyn Fn(&str, u64) -> bool) -> SectionReads<'a> {
+        SectionReads {
+            run_pane: &|_| None,
+            opened_pane: &|_| None,
+            shown,
+            bot_agent: &|_| AgentChoice::default(),
+            thread_state: &|_| None,
+        }
+    }
+
     fn automation(schedule: Schedule, now: u64) -> Automation {
         Automation {
             id: "abc123".into(),
@@ -1594,14 +1894,16 @@ mod tests {
             task: "새 이슈를 정리해줘".into(),
             next_due_unix_ms: schedule.next_after(now, &seoul()),
             schedule,
-            agent: AgentChoice {
-                kind: "claude".into(),
-                ..AgentChoice::default()
-            },
-            folder: Folder {
-                path: "/home/me/hide/automations/x".into(),
-                default: true,
-                worktree: false,
+            runner: Runner::Agent {
+                agent: AgentChoice {
+                    kind: "claude".into(),
+                    ..AgentChoice::default()
+                },
+                folder: Folder {
+                    path: "/home/me/hide/automations/x".into(),
+                    default: true,
+                    worktree: false,
+                },
             },
             machine: "node".into(),
             paused: None,
@@ -1881,9 +2183,7 @@ mod tests {
                 &stored,
                 &seoul(),
                 None,
-                |_| None,
-                |_| None,
-                |id, run| shown && id == "abc123" && run == number,
+                reads(&|id, run| shown && id == "abc123" && run == number),
             );
             match &section.items[0].records[0] {
                 RecordSnapshot::Run(run) => run.answer.clone(),
@@ -1994,9 +2294,7 @@ mod tests {
                 &stored,
                 &seoul(),
                 None,
-                |_| None,
-                |_| None,
-                |id, run| shown && id == "abc123" && run == number,
+                reads(&|id, run| shown && id == "abc123" && run == number),
             );
             match &section.items[0].records[0] {
                 RecordSnapshot::Run(run) => (run.results.clone(), run.has_results),
@@ -2156,6 +2454,67 @@ mod tests {
         assert_eq!(read.automations[0].records.len(), RECORD_CAP);
     }
 
+    /// An agent automation is written field for field as before bot
+    /// automations, so an older Hide reads the book it shares (PRD
+    /// bot-automation D-29); a bot automation writes `bot` in place of
+    /// `agent` and `folder`, and each reads back as it was.
+    #[test]
+    fn an_agent_automation_is_written_as_before_and_a_bot_s_in_its_place() {
+        let now = at("2026-11-19T09:00");
+        let agent = automation(daily("09:00"), now);
+        let written = serde_json::to_value(&agent).unwrap();
+        let keys: Vec<&str> = written
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "name",
+                "task",
+                "schedule",
+                "agent",
+                "folder",
+                "machine",
+                "created_at_unix_ms",
+                "next_due_unix_ms",
+                "records",
+                "next_run_number",
+            ]
+        );
+        assert_eq!(written["agent"], json!({"kind": "claude"}));
+        assert_eq!(
+            written["folder"],
+            json!({"path": "/home/me/hide/automations/x", "default": true, "worktree": false})
+        );
+        let mut bot = agent.clone();
+        bot.runner = Runner::Bot(BotRun {
+            id: "b1".into(),
+            agent: None,
+            project: None,
+        });
+        let written = serde_json::to_value(&bot).unwrap();
+        assert_eq!(written["bot"], json!({"id": "b1"}));
+        assert!(written.get("agent").is_none() && written.get("folder").is_none());
+        for one in [agent, bot] {
+            let read: Automation =
+                serde_json::from_value(serde_json::to_value(&one).unwrap()).unwrap();
+            assert_eq!(read, one);
+        }
+        let both = json!({
+            "id": "a", "name": "n", "task": "t", "schedule": {"kind": "daily", "time": "09:00"},
+            "agent": {"kind": "claude"}, "folder": {"path": "/p", "default": false, "worktree": false},
+            "bot": {"id": "b1"}, "machine": "m", "created_at_unix_ms": 1, "records": [], "next_run_number": 0,
+        });
+        assert!(
+            serde_json::from_value::<Automation>(both).is_err(),
+            "one runner only"
+        );
+    }
+
     /// The write side fits the read side: a book at every cap, each text
     /// at its longest in the character JSON spells widest (a control
     /// character, six bytes), is under the size a read refuses, so a book
@@ -2168,13 +2527,19 @@ mod tests {
         let mut full = automation(daily("09:00"), now);
         full.name = "\u{1d11e}".repeat(NAME_CAP);
         full.task = wide(TASK_CAP);
-        full.folder.path = wide(1024);
         full.machine = "m".repeat(64);
-        full.agent = AgentChoice {
-            kind: "antigravity".into(),
-            profile: Some("p".repeat(128)),
-            model: Some("m".repeat(128)),
-            effort: Some("e".repeat(128)),
+        full.runner = Runner::Agent {
+            agent: AgentChoice {
+                kind: "antigravity".into(),
+                profile: Some("p".repeat(128)),
+                model: Some("m".repeat(128)),
+                effort: Some("e".repeat(128)),
+            },
+            folder: Folder {
+                path: wide(1024),
+                default: true,
+                worktree: false,
+            },
         };
         full.paused = Some(Pause {
             reason: PauseReason::MachineChanged,
@@ -2263,7 +2628,7 @@ mod tests {
                 },
             });
         }
-        let choice = full.agent.clone();
+        let choice = full.agent_run().expect("an agent automation").0.clone();
         let one = |automations: Vec<Automation>, cleanups: Vec<Cleanup>| {
             encode(&Stored {
                 schema_version: SCHEMA_VERSION,
