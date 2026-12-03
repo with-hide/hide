@@ -498,7 +498,10 @@ impl DialedTransport for SshDevice {
             })?;
         if let Some(reason) = host::helper_protocol_refusal(&hello) {
             host.close("helper protocol mismatch");
-            return Err(EstablishError::Helper(reason));
+            return Err(self
+                .packages
+                .base_release_refusal(&facts.os, &facts.arch, hello.protocol)
+                .unwrap_or(EstablishError::Helper(reason)));
         }
         if cancel.is_cancelled() {
             host.close(ENDED);

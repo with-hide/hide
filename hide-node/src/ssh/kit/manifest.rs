@@ -1,6 +1,7 @@
 //! The release's device download manifest: `device-bundles.json` on the core's
 //! own release, bound to the version, commit and build order this build was
-//! compiled with (with-hide/hide-private#501 decision 1). No app carries it;
+//! compiled with (with-hide/hide-private#501 decision 1), or on the release a
+//! local build was made after, bound to its version. No app carries it;
 //! the core fetches it once and keeps it beside the kits, since a published
 //! release never changes.
 
@@ -30,16 +31,57 @@ pub struct ReleaseIdentity {
 }
 
 impl ReleaseIdentity {
-    /// Whether a release was published for this build: a `-main.` build, a
+    /// The release this build takes another platform's kit from: its own,
+    /// when one was published for it; for a local build, named
+    /// `<release>-main.<commit>` after the newest release behind it
+    /// (`desktop/scripts/build-identity.mjs`), that release; and none for a
     /// `0.0.0-` fixture, a build with no commit and one no package numbered
     /// (a plain `cargo build --release`, which carries the crate's own
-    /// version) never were.
-    pub(super) fn published(&self) -> bool {
-        !self.version.contains("-main.")
-            && !self.version.starts_with("0.0.0-")
-            && self.commit.is_some()
-            && self.order > 0
+    /// version).
+    pub(super) fn kit_release(&self) -> Option<KitRelease<'_>> {
+        if self.version.starts_with("0.0.0-") || self.commit.is_none() || self.order == 0 {
+            return None;
+        }
+        match self.version.split_once("-main.") {
+            None => Some(KitRelease::Own(self)),
+            Some((release, _)) => is_release_number(release).then_some(KitRelease::Base(release)),
+        }
     }
+}
+
+/// The release a device's kit is taken from, and what its manifest must
+/// name before any of its kits is fetched.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum KitRelease<'a> {
+    /// This build's own release: its manifest names this build's version,
+    /// commit and build order.
+    Own(&'a ReleaseIdentity),
+    /// The release a local build was made after (`1.3.1` for
+    /// `1.3.1-main.<commit>`): its manifest names that version, from
+    /// whichever commit and build order it was published. Its device runs
+    /// that release's programs, which this build reaches only while both
+    /// speak one node protocol.
+    Base(&'a str),
+}
+
+impl KitRelease<'_> {
+    /// The release's version: the folder its assets are published in and
+    /// the name its kits carry.
+    pub(super) fn version(&self) -> &str {
+        match self {
+            Self::Own(identity) => identity.version,
+            Self::Base(version) => version,
+        }
+    }
+}
+
+/// `MAJOR.MINOR.PATCH`, the only shape a release tag gives a local build.
+fn is_release_number(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,25 +111,32 @@ pub(super) struct Program {
 }
 
 impl Manifest {
-    /// `bytes` as a manifest of this build's release: whole by the
-    /// contract, and naming exactly `identity`.
-    pub fn read(bytes: &[u8], identity: &ReleaseIdentity) -> Result<Self> {
+    /// `bytes` as the manifest of `release`: whole by the contract, and
+    /// naming that release.
+    pub fn read(bytes: &[u8], release: &KitRelease) -> Result<Self> {
         let manifest: Self =
             serde_json::from_slice(bytes).context("The device download manifest is invalid")?;
         manifest.validate(&CONTRACT)?;
-        manifest.belongs_to(identity)?;
+        manifest.belongs_to(release)?;
         Ok(manifest)
     }
 
-    fn belongs_to(&self, identity: &ReleaseIdentity) -> Result<()> {
+    fn belongs_to(&self, release: &KitRelease) -> Result<()> {
+        let named = match release {
+            KitRelease::Own(identity) => {
+                self.version == identity.version
+                    && Some(self.commit.as_str()) == identity.commit
+                    && self.order == identity.order.to_string()
+            }
+            KitRelease::Base(version) => self.version == *version,
+        };
         ensure!(
-            self.version == identity.version
-                && Some(self.commit.as_str()) == identity.commit
-                && self.order == identity.order.to_string(),
-            "The release's device download manifest names another build ({} {} order {}) than this one",
+            named,
+            "The release's device download manifest names another build ({} {} order {}) than release {}",
             self.version,
             &self.commit[..12],
-            self.order
+            self.order,
+            release.version()
         );
         Ok(())
     }
