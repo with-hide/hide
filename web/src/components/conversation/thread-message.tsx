@@ -12,13 +12,14 @@ import { ThreadClock } from "../desk/thread-clock";
 export type MessageWriter = { key: string; at: number | null };
 
 /**
- * Whether each row joins the message before it: the same writer under five minutes on (`groupsWith`), a row with no
- * time of its own joining the writer's message it follows; a row with no writer (a line between messages) ends a group.
- * Each row's time is its own, or its group's for a row with none, for the gutter's time on hover.
+ * Whether each row joins the message before it: the same writer under five minutes apart (`groupsWith`), a row with
+ * no time of its own joining the writer's message it follows; a row with no writer (a line between messages) ends a
+ * group. Each row's time is its own, else the one before it in its group, else the first one after it there, so a
+ * message that opens with a gray line (no time) still heads with the time its words carry.
  */
 export function messageGroups<R>(rows: readonly R[], writerOf: (row: R) => MessageWriter | null): { writer: MessageWriter | null; grouped: boolean; at: number | null }[] {
   let last: MessageWriter | null = null;
-  return rows.map((row) => {
+  const groups = rows.map((row) => {
     const writer = writerOf(row);
     const before: MessageWriter | null = last;
     const grouped = writer !== null && before !== null && before.key === writer.key && (writer.at === null || before.at === null || groupsWith(before.at, writer.at));
@@ -26,6 +27,18 @@ export function messageGroups<R>(rows: readonly R[], writerOf: (row: R) => Messa
     last = writer === null ? null : { key: writer.key, at };
     return { writer, grouped, at };
   });
+  // A message's rows before its first time take that time.
+  let after: number | null = null;
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    const group = groups[index]!;
+    if (group.writer === null) {
+      after = null;
+      continue;
+    }
+    if (group.at === null) group.at = after;
+    after = group.grouped ? group.at : null;
+  }
+  return groups;
 }
 
 /** The grid every message and every aside of a conversation stands in, so their columns line up. */
@@ -48,7 +61,7 @@ export function ThreadMessage({ face, name, at, grouped, tools = null, children,
     <div className={cn("group/message relative hover:bg-accent", MESSAGE_GRID, !grouped && "pt-sm")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{at !== null ? <ThreadClock at={at} /> : null}</span>
-      ) : <span className="flex">{face}</span>}
+      ) : <span className="flex items-start">{face}</span>}
       <div className="flex min-w-0 flex-col">
         {grouped ? null : (
           <div className="flex min-w-0 items-baseline gap-sm" data-desk-message-head="true">
