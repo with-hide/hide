@@ -1387,7 +1387,7 @@ it("leaves a press on a message's words to the browser, so a drag can select acr
   }
 });
 
-it("shows a question in the agent's own sentence above the box and lights only that sentence in its message for 2 s (Doop N3 가)", async () => {
+it("shows a question in Hide AI's one sentence above the box, the agent's own on a rest, and lights only the agent's sentence in its message for 2 s (Doop N3 가)", async () => {
   const scrolled: string[] = [];
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
@@ -1395,9 +1395,10 @@ it("shows a question in the agent's own sentence above the box and lights only t
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer("라이트를 찍었어요. 다크 화면도 넣을까요? 넣으면 두 배예요.", 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const line = container.querySelector("[data-desk-thread-asks]")!;
   const row = line.querySelector('[data-desk-thread-ask-row="missed-1-0"]')!;
-  // One row above the box: 확인할 것, the agent's sentence, when it was asked and ×; no message unfolds under it.
+  // One row above the box: 확인할 것, the sentence the row and 내 차례 say, when it was asked and ×; no message unfolds under it.
   expect(row.querySelector("[data-desk-thread-ask-lead]")?.textContent).toBe("To check");
-  expect(row.querySelector('[data-desk-thread-ask-words="missed-1-0"]')?.textContent).toBe("다크 화면도 넣을까요?");
+  const words = row.querySelector('[data-desk-thread-ask-words="missed-1-0"]')!;
+  expect([words.textContent, words.getAttribute("title")]).toEqual(["다크 화면을 넣을지", "다크 화면도 넣을까요?"]);
   expect(row.querySelector("[data-desk-thread-ask-ago]")?.textContent).toMatch(/\S ago$/);
   expect(row.querySelector('[data-desk-thread-ask-dismiss="missed-1-0"]')).not.toBeNull();
   expect(line.querySelector("[data-desk-thread-ask-body]")).toBeNull();
@@ -1424,14 +1425,15 @@ it("shows a question in the agent's own sentence above the box and lights only t
   }
 });
 
-it("shows the quote's words without Markdown marks and still lights the same sentence in its message", async () => {
+it("shows the agent's sentence on a rest without Markdown marks and still lights the same sentence in its message", async () => {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   Element.prototype.scrollIntoView = () => undefined;
   const quote = "**시간 선택지:** `1일`로 할지 [문서](https://example.com/doc)를 볼지 정해 주세요.";
   const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "시간을 정할지", at_unix_ms: 1_500, quote }] });
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer(`먼저 라이트를 찍었어요.\n\n- ${quote}\n\n다크는 그다음에 찍을게요.`, 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const row = container.querySelector('[data-desk-thread-ask-row="missed-1-0"]')!;
-  expect(row.querySelector('[data-desk-thread-ask-words="missed-1-0"]')?.textContent).toBe("시간 선택지: 1일로 할지 문서를 볼지 정해 주세요.");
+  const words = row.querySelector('[data-desk-thread-ask-words="missed-1-0"]')!;
+  expect([words.textContent, words.getAttribute("title")]).toEqual(["시간을 정할지", "시간 선택지: 1일로 할지 문서를 볼지 정해 주세요."]);
   await act(async () => row.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
   // Pressing lights only the sentence of the message, in its words as written, not the line's and not the text around it.
   const lit = Array.from(container.querySelectorAll("[data-desk-thread-message] [data-markdown-lit]")).map((one) => one.textContent).join("");
@@ -1460,6 +1462,7 @@ it("goes to the answer of a question kept without its sentence, in Hide AI's wor
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer("라이트를 찍었어요. 다크도 넣을까요?", 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const row = container.querySelector('[data-desk-thread-ask-row="missed-1-0"]')!;
   expect(row.querySelector("[data-desk-thread-ask-words]")?.textContent).toBe("다크 화면을 넣을지");
+  expect(row.querySelector("[data-desk-thread-ask-words]")?.getAttribute("title")).toBeNull();
   await act(async () => row.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
   expect(scrolled.at(-1)).toContain("라이트를 찍었어요.");
   expect(container.querySelector("[data-markdown-lit]")).toBeNull();
@@ -1497,7 +1500,7 @@ it("draws a question whose message is gone dim, whole and inert, with a hollow d
   // Folded, the line takes the first question's look: dim.
   const folded = container.querySelector<HTMLElement>("[data-desk-thread-asks-more]")!;
   expect(folded.querySelector("[data-desk-thread-ask-lead]")?.className).toContain("text-open-ask");
-  expect(folded.textContent).toContain("이 화면을");
+  expect(folded.textContent).toContain("화면을 나눌지");
   expect(folded.querySelector("span.truncate")?.className).toContain("text-muted-foreground");
   await act(async () => folded.click());
   const look = (id: string) => {
@@ -1513,11 +1516,11 @@ it("draws a question whose message is gone dim, whole and inert, with a hollow d
       dismissable: row.querySelector("[data-desk-thread-ask-dismiss]") !== null,
     };
   };
-  expect(look("missed-1-0")).toEqual({ dot: "ring", dim: true, clamped: false, said: `${Array.from(long).slice(0, 200).join("")}…`, tail: "Not in the conversation", pressable: false, dismissable: true });
-  expect(look("missed-2-0")).toEqual({ dot: "true", dim: false, clamped: true, said: "다크도 찍을까요?", tail: null, pressable: true, dismissable: true });
+  expect(look("missed-1-0")).toEqual({ dot: "ring", dim: true, clamped: false, said: "화면을 나눌지", tail: "Not in the conversation", pressable: false, dismissable: true });
+  expect(look("missed-2-0")).toEqual({ dot: "true", dim: false, clamped: true, said: "다크도 찍을지", tail: null, pressable: true, dismissable: true });
   // Read again with the message in it: the row is N3 가 at once.
   await act(async () => thread(answer(long, 400)));
-  expect(look("missed-1-0")).toEqual({ dot: "true", dim: false, clamped: true, said: long, tail: null, pressable: true, dismissable: true });
+  expect(look("missed-1-0")).toEqual({ dot: "true", dim: false, clamped: true, said: "화면을 나눌지", tail: null, pressable: true, dismissable: true });
 });
 
 it("folds several questions to 확인할 것 N and the first, unfolds them under 확인할 것 N alone, oldest first, and keeps 무시하기 struck through with 되돌리기 (Doop N3 가)", async () => {
@@ -1531,7 +1534,7 @@ it("folds several questions to 확인할 것 N and the first, unfolds them under
   const line = () => container.querySelector("[data-desk-thread-asks]")!;
   const rows = () => Array.from(line().querySelectorAll("[data-desk-thread-ask-row]")).map((row) => row.getAttribute("data-desk-thread-ask-row"));
   const more = line().querySelector<HTMLElement>("[data-desk-thread-asks-more]")!;
-  expect(more.textContent).toBe("To check 2 ·다크도 찍을까요?");
+  expect(more.textContent).toBe("To check 2 ·다크도 찍을지");
   expect(rows()).toEqual([]);
 
   await act(async () => more.click());

@@ -12,14 +12,6 @@ import { Hint } from "../ui/tooltip";
 
 const NO_GONE: ReadonlySet<string> = new Set();
 
-/**
- * How much of a question whose message is gone it shows: the whole sentence,
- * since there is nowhere else to read it, up to this many characters. The
- * core keeps no longer sentence (`QUOTE_CHARS`, hide-core/src/links/ledger.rs),
- * so this only cuts a summary or a line from an older core; change the two together.
- */
-const GONE_CHARS = 200;
-
 // One row is two lines of the question at most, with room above and below;
 // the list is three rows tall, its hairlines included, and scrolls past that.
 const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline)*2)]";
@@ -30,9 +22,10 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline
  * (`pb-md`, pulled back by `-mb-md`) tucked under the box, which keeps its own
  * border and stands over it, so the two read as one unit. It is mounted in the
  * box's own column (`ThreadView`), directly over the box. It lists
- * the same list 내 차례 reads (`open_asks`), oldest first, each in the agent's
- * own sentence Hide AI quoted for it (two lines at most; Hide AI's summary for
- * one kept before the sentence was), with when it was asked and `×`. The
+ * the same list 내 차례 reads (`open_asks`), oldest first, each in the one
+ * sentence Hide AI wrote for it, the row's and 내 차례's own words (two lines
+ * at most), the agent's own sentence on a rest over it, with when it was
+ * asked and `×`. The
  * question colour (`--open-ask`) is only on `확인할 것` and each row's dot. It only
  * shows: the answer is typed in the box below, and an agent's own choice card
  * stays in the conversation. Pressing a question goes to the message it was
@@ -97,7 +90,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
         ) : (
           <RowButton className="gap-xs rounded-none px-md py-sm" aria-expanded={false} onClick={() => setListOpen(true)} data-desk-thread-asks-more={lines.length - 1}>
             <span className="shrink-0 font-semibold text-open-ask" data-desk-thread-ask-lead="true">{t("desk.asks.count", { count: open.length })} ·</span>
-            <span className={cn("min-w-0 flex-1 truncate", (isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")}>{words(first)}</span>
+            <span className={cn("min-w-0 flex-1 truncate", (isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span>
             <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
           </RowButton>
         )}
@@ -107,20 +100,13 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
 }
 
 /**
- * What a question line says: the agent's own sentence without its Markdown
- * marks (`**`, `` ` ``, links, list markers: `markdownPlainText`, beside
- * `sentenceIn` in `markdownPlain.ts`), its newlines folded into spaces; or Hide AI's summary for
- * one kept without it.
+ * The agent's own sentence a question was asked in, shown on a rest over its
+ * line: without its Markdown marks (`**`, `` ` ``, links, list markers:
+ * `markdownPlainText`, beside `sentenceIn` in `markdownPlain.ts`), its
+ * newlines folded into spaces. None for one kept before the sentence was.
  */
-function words(ask: AskLine): string {
-  const plain = markdownPlainText(ask.quote ?? "").replace(/\s*\n\s*/g, " ");
-  return plain || ask.text;
-}
-
-/** The words a gone question shows in full, cut at [`GONE_CHARS`] with `…`. */
-function whole(said: string): string {
-  const chars = Array.from(said);
-  return chars.length > GONE_CHARS ? `${chars.slice(0, GONE_CHARS).join("")}…` : said;
+function asked(ask: AskLine): string | undefined {
+  return markdownPlainText(ask.quote ?? "").replace(/\s*\n\s*/g, " ") || undefined;
 }
 
 /**
@@ -139,7 +125,7 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
   onBack: () => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const said = words(ask);
+  const said = ask.text;
   const dim = away || gone;
   return (
     <div className={cn("relative flex min-w-0 items-start gap-xs py-sm pl-md pr-xs", lit && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
@@ -150,7 +136,7 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
         ) : (
           <span className={cn("shrink-0 font-semibold", away ? "text-muted-foreground" : "text-open-ask")} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>
         )}
-        <span className={cn("min-w-0 flex-1", away ? "truncate line-through" : gone ? "whitespace-pre-wrap break-words" : "line-clamp-2", dim ? "text-muted-foreground" : "text-foreground")} title={gone ? undefined : said} data-desk-thread-ask-words={ask.id}>{gone && !away ? whole(said) : said}</span>
+        <span className={cn("min-w-0 flex-1", away ? "truncate line-through" : gone ? "whitespace-pre-wrap break-words" : "line-clamp-2", dim ? "text-muted-foreground" : "text-foreground")} title={asked(ask)} data-desk-thread-ask-words={ask.id}>{said}</span>
       </span>
       <span className="relative flex shrink-0 items-center gap-xxs">
         {away ? (

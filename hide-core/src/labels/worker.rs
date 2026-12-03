@@ -3090,8 +3090,8 @@ impl LabelWorker {
                 // own answer (`stopped_end`): a question needs its action
                 // stated or a new ask quoted from the answer, one only asked
                 // again is no new demand, a block needs its cause. Only the
-                // end changes: Hide AI's line stays, and the row counts a
-                // repeated question behind it.
+                // end changes here: the row counts a repeated question behind
+                // Hide AI's line.
                 if let Some(end) = analysis
                     .work
                     .as_ref()
@@ -3108,6 +3108,16 @@ impl LabelWorker {
                         "end": end,
                     }));
                     analysis.end = end;
+                }
+                // A turn that ended on a new question is said in that
+                // question's own sentence, the one its record keeps, so the
+                // row and its notices word it as the question list does.
+                if let Some(sentence) = analysis
+                    .work
+                    .as_ref()
+                    .and_then(|work| work.question_line(analysis.end, &outcome.answer))
+                {
+                    analysis.line = sentence;
                 }
                 // The questions are checked against the turn's own answer
                 // before anything keeps them; what the checks dropped or

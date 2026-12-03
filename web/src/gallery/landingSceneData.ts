@@ -236,10 +236,10 @@ export function landingSidebar(nowMs: number, expanded: string[], width: number,
 /** What each kind of agent is called when nothing better names it: the provider fallback of Task identity. */
 const PROVIDERS: Record<string, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", antigravity: "Antigravity" };
 
-/** A native question's first line, as the row shows it without Hide AI (40 characters with the ellipsis). */
+/** A native question's first line, as the row shows it without Hide AI (cut at 80 characters with an ellipsis). */
 const NATIVE_QUESTIONS: Record<string, string> = {
   a3: "Merge both into main?",
-  q1: "Which format should the export use, CS…",
+  q1: "Which format should the export use, CSV or JSON?",
   a2c1: "Should the CSV export lead the notes?",
 };
 

@@ -26,7 +26,7 @@ export const DESK_THREAD_SCENES = [
   { state: "live", label: "Thread from the store: Hide's parts, a letter each way, a running command (B25, B26, D-75)" },
   { state: "rows", label: "Thread from the store: the agent's words always, the tools between them as gray lines with a failure, a letter each way by kind, a reply, and a question with its answer (mockup v3 sections 2, 4, 5)" },
   { state: "asking", label: "Thread from the store: code blocks, and the questions Hide found as a tray behind the box's top (Doop B4, N)" },
-  { state: "asking-one", label: "Thread from the store: one question Hide found, a tray behind the box's top with its words read without Markdown marks" },
+  { state: "asking-one", label: "Thread from the store: one question Hide found, a tray behind the box's top in Hide AI's one sentence, the agent's own on a rest, read without Markdown marks" },
   { state: "failed", label: "Thread from the store: a record it cannot read (B27)" },
   { state: "held", label: "Thread from the store: its pane runs another session (B29)" },
   { state: "queued", label: "Thread from the store: words sent while the agent works wait over the box, ■ in send's place (PRD desk-queue B1, B10)" },
@@ -91,11 +91,11 @@ const noop = () => undefined;
 /** A question the agent wrote in Markdown: its line reads without the marks and still lights this sentence in its message. */
 const MARKED_ASK = "**시간 선택지:** `1일`로 할지 [문서](https://example.com/doc)를 볼지 정해 주세요. 정하기 전에 어느 쪽이 맞는지 한 번 더 확인해 주세요.";
 
-/** The questions Hide found in the asking scene's conversation, oldest first, as `open_asks` lists them. */
+/** The questions Hide found in the asking scene's conversation, oldest first, as `open_asks` lists them: each in Hide AI's one sentence, the agent's own on a rest. */
 const ASKS = [
-  { id: "ask-1", text: "라이트 캡처 6장을 모두 비교할지", at_unix_ms: Date.now() - 9 * 60_000, quote: "라이트 캡처 6장을 모두 비교할까요?" },
-  { id: "ask-2", text: "다크 모드도 찍을지", at_unix_ms: Date.now() - 2 * 60_000, quote: "다크 모드도 찍을까요?" },
-  { id: "ask-3", text: "시간 선택지를 정할지", at_unix_ms: Date.now() - 60_000, quote: MARKED_ASK },
+  { id: "ask-1", text: "라이트 캡처 6장이 준비됐어요. 6장 모두 비교할까요?", at_unix_ms: Date.now() - 9 * 60_000, quote: "라이트 캡처 6장을 모두 비교할까요?" },
+  { id: "ask-2", text: "라이트만 찍어서 어두운 화면은 확인 못 했어요. 다크 모드도 찍을까요?", at_unix_ms: Date.now() - 2 * 60_000, quote: "다크 모드도 찍을까요?" },
+  { id: "ask-3", text: "만료 시간이 정해지지 않았어요. 1일로 할지 문서를 보고 정할지 골라 주세요", at_unix_ms: Date.now() - 60_000, quote: MARKED_ASK },
 ];
 
 /** The answer the questions were asked in: code in a line, a one-line block and a block of several lines, one too long for the column (Doop N 1 가). */
