@@ -732,7 +732,7 @@ fn a_build_takes_its_own_release_or_the_one_it_was_made_after() {
         ..BUILD
     };
     let no_release = ReleaseIdentity {
-        version: "main-main.0123abcd",
+        version: "-main.0123abcd",
         ..BUILD
     };
     for build in [UNPUBLISHED, unnumbered, no_release] {

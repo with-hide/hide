@@ -42,9 +42,11 @@ impl ReleaseIdentity {
         if self.version.starts_with("0.0.0-") || self.commit.is_none() || self.order == 0 {
             return None;
         }
+        // The release's own manifest refuses a name no release has, before
+        // any archive.
         match self.version.split_once("-main.") {
             None => Some(KitRelease::Own(self)),
-            Some((release, _)) => is_release_number(release).then_some(KitRelease::Base(release)),
+            Some((release, _)) => (!release.is_empty()).then_some(KitRelease::Base(release)),
         }
     }
 }
@@ -73,15 +75,6 @@ impl KitRelease<'_> {
             Self::Base(version) => version,
         }
     }
-}
-
-/// `MAJOR.MINOR.PATCH`, the only shape a release tag gives a local build.
-fn is_release_number(version: &str) -> bool {
-    let parts: Vec<&str> = version.split('.').collect();
-    parts.len() == 3
-        && parts
-            .iter()
-            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
 }
 
 #[derive(Debug, Deserialize)]
