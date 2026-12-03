@@ -56,7 +56,7 @@ export type NodeHoverFacts = {
 /** The state word in the colour of the card's mark. */
 const LOOK_TONE: Record<NodeLook, string> = {
   waiting: "text-muted-foreground",
-  working: "text-status-working",
+  working: "text-mission-working",
   done: "text-mission-done",
   external: "text-muted-foreground",
   cancelled: "text-mission-cancelled",

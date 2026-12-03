@@ -1,19 +1,20 @@
 import type { NodeLook, NodePace } from "../missions";
 import { cn } from "../lib/utils";
-import { MARK_RESTING, MARK_WORKING, MarkCircle } from "./mark-shapes";
+import { MARK_RESTING, MarkCircle } from "./mark-shapes";
 import { Hint } from "./ui/tooltip";
 
 // A mission card's state as a mark of the same family as an agent's status
 // mark (`StatusMark`, operator decision 2026-12-02): one circle of the same
 // size in every state, a change of state moving its colour and fill. A filled
-// dot is a node someone moves or moved: in progress in the working grey,
-// breathing while the node is worked (`NodePace`); done in the done colour, a
-// failed verdict in the failed colour (PRD node-presets D-08), and the same
-// grey dot standing still while its worker rests on someone or sleeps, as an
-// agent waiting on proven work is drawn (its label names the sleep, B1;
-// operator decision 2026-12-03). A ring is a node no one works now: one no one
-// moves because its worker stopped or is gone in the faint resting ring, since
-// a grey dot is the one in progress (operator decision 2026-12-03); waiting to start, an outside node still
+// dot is a node someone moves or moved: in progress in the mission blue,
+// which a mission keeps for work in progress where an agent's mark is grey
+// (operator decision 2026-12-03), breathing while the node is worked
+// (`NodePace`); done in the done colour, a failed verdict in the failed colour
+// (PRD node-presets D-08), and the same blue dot held still at the faintest
+// point of its breath while its worker rests on someone or sleeps, as an agent
+// waiting on proven work is drawn (its label names the sleep, B1). A ring is a
+// node no one works now: one no one moves because its worker stopped or is
+// gone in the faint resting ring; waiting to start, an outside node still
 // watching (its `↗` drawn beside its number on the card in every state),
 // cancelled in the cancelled colour, dropped dimmed. What someone has to look
 // at is the card's `!` tag, not a mark. The hover and the accessible name say
@@ -40,9 +41,12 @@ type Drawn = { filled: boolean; className: string };
 
 const FAILED: Drawn = { filled: true, className: "fill-mission-failed stroke-mission-failed" };
 
+/** A mission's work in progress keeps the mission blue, unlike an agent's grey dot (operator decision 2026-12-03). */
+const MISSION_WORKING = "fill-mission-working stroke-mission-working";
+
 const PACES: Record<NodePace, Drawn> = {
-  working: { filled: true, className: MARK_WORKING },
-  waiting: { filled: true, className: MARK_WORKING },
+  working: { filled: true, className: MISSION_WORKING },
+  waiting: { filled: true, className: `${MISSION_WORKING} opacity-(--opacity-working-pulse)` },
   stopped: { filled: false, className: MARK_RESTING },
 };
 
