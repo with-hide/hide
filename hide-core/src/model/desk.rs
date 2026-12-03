@@ -1948,9 +1948,9 @@ pub struct DeskBotEdit {
     /// or after a restart, answers the bot the first one made (B52).
     #[serde(default)]
     pub intent: Option<String>,
-    /// hided's own ask before it commits a create's picture: the bot `intent`
-    /// already made, or an empty id, and nothing changes. A window never
-    /// sends it.
+    /// hided's own ask before it commits a create's picture. The bot
+    /// `intent` already made, or an empty id if the settings pass. A check
+    /// changes nothing. A window never sends it.
     #[serde(default)]
     pub check: bool,
 }

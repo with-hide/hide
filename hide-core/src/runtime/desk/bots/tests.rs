@@ -187,6 +187,59 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
     assert_eq!(read[1]["words"], "Answer in English.");
 }
 
+#[test]
+fn a_create_check_validates_settings_and_capacity_without_making_a_bot() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _) = started(root.path());
+    for (edit, code) in [
+        (json!({"name": " "}), "desk_bot_name_empty"),
+        (
+            json!({"name": "Writer", "project": "missing"}),
+            "desk_bot_project_unknown",
+        ),
+        (
+            json!({"name": "Writer", "effort": "x".repeat(129)}),
+            "desk_bot_value_long",
+        ),
+    ] {
+        let mut edit = edit;
+        edit["check"] = json!(true);
+        edit["intent"] = json!("make");
+        assert_eq!(make(&mut runtime, edit), Err(code.into()));
+    }
+
+    assert_eq!(
+        make(
+            &mut runtime,
+            json!({"name": "Writer", "check": true, "intent": "writer"})
+        ),
+        Ok(json!({"bot": ""}))
+    );
+    assert_eq!(bots(&runtime).len(), 1);
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Writer", "intent": "writer"})),
+        Ok(json!({"bot": "b1"}))
+    );
+    for _ in 2..32 {
+        make(&mut runtime, json!({"name": "Another"})).unwrap();
+    }
+    assert_eq!(
+        make(
+            &mut runtime,
+            json!({"name": "One more", "check": true, "intent": "extra"})
+        ),
+        Err("desk_bots_full".into())
+    );
+    assert_eq!(
+        make(
+            &mut runtime,
+            json!({"name": "Writer", "check": true, "intent": "writer"})
+        ),
+        Ok(json!({"bot": "b1"})),
+        "the original key finds its bot even when the list is full"
+    );
+}
+
 /// D-36: the bound a change is checked against before it is kept is never
 /// below what the list writes, escapes and a delete's thread numbers
 /// included.
@@ -437,6 +490,121 @@ fn a_start_tells_a_cut_copy_from_an_older_hide_s_change() {
             "{case} again"
         );
     }
+}
+
+#[test]
+fn a_late_default_agent_copy_keeps_the_newer_bundle_on_restart() {
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Duration;
+
+    type Gate = (AdapterId, Sender<()>, Receiver<()>);
+    static GATES: Mutex<Vec<Gate>> = Mutex::new(Vec::new());
+    fn gated_encode(stored: &crate::desk::Stored) -> Result<Vec<u8>, String> {
+        let gate = {
+            let mut gates = GATES.lock().unwrap();
+            gates
+                .iter()
+                .position(|(agent, _, _)| Some(*agent) == stored.settings.default_agent)
+                .map(|index| gates.remove(index))
+        };
+        if let Some((_, entered, release)) = gate {
+            let _ = entered.send(());
+            release
+                .recv_timeout(DISK)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(crate::desk::encode_for_test(stored))
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _received) = started(root.path());
+    let runtime = shared(runtime);
+    assert!(event(
+        &mut runtime.lock().unwrap(),
+        "desk_settings_set",
+        json!({"default_agent": "claude"})
+    ));
+    copied(&runtime, Some(AdapterId::CLAUDE));
+    let desk = hide_kit::layout::desk_store(&state(root.path()));
+    let bots = hide_kit::layout::desk_bots_store(&state(root.path()));
+    let (entered_b, held_b) = mpsc::channel();
+    let (release_b, gate_b) = mpsc::channel();
+    let (entered_c, held_c) = mpsc::channel();
+    let (release_c, gate_c) = mpsc::channel();
+    GATES.lock().unwrap().extend([
+        (AdapterId::CODEX, entered_b, gate_b),
+        (AdapterId::ANTIGRAVITY, entered_c, gate_c),
+    ]);
+    {
+        let mut guard = runtime.lock().unwrap();
+        guard.desk.store = Some(crate::desk::DeskStore::with_encoder(
+            desk.clone(),
+            gated_encode,
+        ));
+        make(&mut guard, json!({"name": "Delete separately"})).unwrap();
+        call(
+            &mut guard,
+            json!({"bot_edit": {"id": "hide", "agent": "codex"}}),
+        )
+        .unwrap();
+    }
+    held_b.recv_timeout(DISK).unwrap();
+
+    // A blocked compatibility writer must leave edits and other bots' deletes live.
+    {
+        let mut guard = runtime.lock().unwrap();
+        delete(&mut guard, "b1").unwrap();
+        call(
+            &mut guard,
+            json!({"bot_edit": {
+                "id": "hide", "agent": AdapterId::ANTIGRAVITY.as_str(),
+                "model": "next-model", "effort": "high"
+            }}),
+        )
+        .unwrap();
+    }
+    wait_for("the unrelated bot's record to go", || {
+        runtime.lock().unwrap().desk.bots.list.get("b1").is_none()
+    });
+
+    // Hold the first disk write beyond its 10 s reporting deadline and
+    // verify that no new compatibility target can replace it meanwhile.
+    assert_eq!(
+        held_c.recv_timeout(Duration::from_secs(12)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    let before_release = crate::desk::bots::restore(&bots, &crate::desk::Stored::default());
+    release_b.send(()).unwrap();
+    held_c.recv_timeout(DISK).unwrap();
+    assert_eq!(
+        crate::desk::DeskStore::new(desk.clone())
+            .restore()
+            .settings
+            .default_agent,
+        Some(AdapterId::CODEX),
+        "the late first copy has reached disk and the second is held"
+    );
+
+    // Open the exact bytes a stop between these writes would leave.
+    let cut = root.path().join("cut");
+    std::fs::create_dir_all(desk_folder(&cut)).unwrap();
+    std::fs::copy(desk, hide_kit::layout::desk_store(&state(&cut))).unwrap();
+    std::fs::copy(bots, hide_kit::layout::desk_bots_store(&state(&cut))).unwrap();
+    let (resumed, _received) = started(&cut);
+    assert_eq!(
+        resumed.desk_bot_own("hide"),
+        DeskSelection {
+            agent: Some(AdapterId::ANTIGRAVITY),
+            model: Some("next-model".into()),
+            effort: Some("high".into()),
+        }
+    );
+    assert_eq!(
+        before_release.list.copy.unwrap().copying.unwrap().agent,
+        Some(AdapterId::CODEX)
+    );
+    release_c.send(()).unwrap();
+    copied(&runtime, Some(AdapterId::ANTIGRAVITY));
 }
 
 /// B25, review round 2: a bot's folder that is a link to another folder,
@@ -871,6 +1039,52 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     assert_eq!(send.bot.brief, hide_desk::BotBrief::default());
 }
 
+/// B25: the default bot also turns on a Memory project and reads it for
+/// new sessions. Its existing working folder determines the project.
+#[test]
+fn the_default_bot_switches_and_reads_memory_of_its_working_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _) = started(root.path());
+    let runtime = shared(runtime);
+    let edit = |runtime: &mut Runtime, on| {
+        call(runtime, json!({"bot_edit": {"id": "hide", "memory": on}})).unwrap();
+    };
+    edit(&mut runtime.lock().unwrap(), true);
+    wait_for("the default bot's Memory to be on", || {
+        memory_on(root.path()).is_some_and(|on| on.len() == 1)
+    });
+    let (runtime, received) = restart(root.path(), runtime);
+    let mut guard = runtime.lock().unwrap();
+    guard.desk.stored.settings.threads_cap = 2;
+    post(&mut guard, None, "first after restart").unwrap();
+    let send = sent(&received);
+    assert!(send.bot.made.is_none());
+    let memory = send
+        .bot
+        .memory
+        .expect("the seat reads the bot's Memory")
+        .memory;
+    let work = hide_desk::adapter::work_dir(&desk_folder(root.path()));
+    let work = hide_platform::fs::identity::canonical(&work).unwrap();
+    assert_eq!(memory.root, hide_platform::path::to_wire_lossy(&work));
+    assert_eq!(memory_on(root.path()), Some(vec![memory.id.clone()]));
+
+    edit(&mut guard, false);
+    post(&mut guard, None, "without Memory").unwrap();
+    assert!(sent(&received).bot.memory.is_none());
+    drop(guard);
+    wait_for("the default bot's Memory to be off", || {
+        memory_on(root.path()).is_some_and(|on| on.is_empty())
+    });
+    let store =
+        hide_memory::MemoryStore::open_read_only(&hide_memory::database_path(&state(root.path())))
+            .unwrap();
+    assert!(
+        store.project_state(&memory.id).is_ok(),
+        "what it kept stays"
+    );
+}
+
 /// B27, D-36: the seats are every bot's together: with one seat, a made
 /// bot's post waits behind the default bot's.
 #[test]
@@ -1104,6 +1318,99 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         runtime.desk.threads.line(1).is_none(),
         "and its line the index"
     );
+}
+
+#[test]
+fn restored_invalid_bot_ids_never_reach_a_folders_delete() {
+    let root = tempfile::tempdir().unwrap();
+    let desk = desk_folder(root.path());
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "One"})).unwrap();
+    make(&mut runtime, json!({"name": "Two"})).unwrap();
+    let mut invalid = runtime.desk.bots.list.get("b1").unwrap().clone();
+    invalid.deleting = true;
+    for id in [
+        ".",
+        "b1/.",
+        "..",
+        "",
+        "b1\\b2",
+        "b0",
+        "b01",
+        "b+1",
+        "b18446744073709551616",
+    ] {
+        invalid.id = id.into();
+        runtime.desk.bots.list.bots.push(invalid.clone());
+    }
+    runtime.desk_bots_save().unwrap().wait(DISK).unwrap();
+    drop(runtime);
+    for id in ["b1", "b2"] {
+        let path = desk.join("bots").join(id);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("keep"), id).unwrap();
+    }
+
+    let (runtime, _received) = started(root.path());
+    let runtime = shared(runtime);
+    wait_for("bot files work to drain", || {
+        runtime.lock().unwrap().desk.bots.files.idle()
+    });
+    let guard = runtime.lock().unwrap();
+    let ids: Vec<_> = guard
+        .desk
+        .bots
+        .list
+        .bots
+        .iter()
+        .map(|bot| bot.id.as_str())
+        .collect();
+    assert_eq!(ids, ["hide", "b1", "b2"]);
+    for id in ["b1", "b2"] {
+        assert_eq!(
+            std::fs::read_to_string(desk.join("bots").join(id).join("keep")).unwrap(),
+            id
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_delete_retries_an_unreadable_child_on_restart() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Retry"})).unwrap();
+    let folder = desk_folder(root.path()).join("bots").join("b1");
+    let child = folder.join("unreadable");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(child.join("file"), "kept until retry").unwrap();
+    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o000)).unwrap();
+    delete(&mut runtime, "b1").unwrap();
+    let runtime = shared(runtime);
+    wait_for("the first delete attempt to finish", || {
+        runtime.lock().unwrap().desk.bots.files.idle()
+    });
+    // Restore permissions before asserting, so even a failed test can clean up.
+    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let stored = crate::desk::bots::restore(
+        &hide_kit::layout::desk_bots_store(&state(root.path())),
+        &crate::desk::Stored::default(),
+    );
+    assert!(stored.list.get("b1").is_some_and(|bot| bot.deleting));
+    assert_eq!(
+        std::fs::read_to_string(child.join("file")).unwrap(),
+        "kept until retry"
+    );
+
+    let (runtime, _received) = restart(root.path(), runtime);
+    wait_for("the retried delete to remove its record", || {
+        runtime.lock().unwrap().desk.bots.list.get("b1").is_none()
+    });
+    assert!(!folder.exists());
+    let (runtime, _received) = restart(root.path(), runtime);
+    assert!(runtime.lock().unwrap().desk.bots.list.get("b1").is_none());
 }
 
 /// D-36, review round 2: a list at the most a start reads still lets a bot

@@ -1,7 +1,9 @@
-//! The one worker that changes what Hide Bot's bots keep outside the
+//! The workers that change what Hide Bot's bots keep outside the
 //! runtime (PRD Hide Bot 2 B25, B28, review round 1): each made bot's
 //! Memory and folder, a picture that was replaced, and the steps of a
-//! delete. One thread, started when work comes and ended when none waits.
+//! delete. The compatibility copy has its own queue so a disk stall on
+//! that file cannot delay another bot's delete. Each queue has one thread,
+//! started when work comes and ended when none waits.
 //!
 //! A turn reads what its bot wants now, so a request that waited behind
 //! another never undoes a newer one, and a change asked while a turn runs
@@ -15,12 +17,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use super::jobs::DeskHandle;
-use crate::desk::bots::{BotMemory, FolderRefused};
+use crate::desk::bots::{BotMemory, DEFAULT_BOT, FolderRefused};
 use crate::latest_file::Written;
 use crate::model::MemoryAction;
 
@@ -51,9 +53,6 @@ pub(super) enum Step {
     Memory { on: bool, memory: Option<BotMemory> },
     /// The bot is being deleted.
     Delete,
-    /// The default bot's agent is copied to `desk.json` for an older Hide,
-    /// each write after the one before is on disk (B8).
-    Copy,
 }
 
 /// What the worker reaches, fixed for the runtime's life.
@@ -80,10 +79,16 @@ struct Shared {
     queue: Mutex<Queue>,
 }
 
-/// The worker's handle, kept by the runtime: it owns the one thread and
-/// joins it when the runtime goes.
+/// The runtime owns both queues. The copy queue only takes the default
+/// bot, so it holds one running copy and at most one request to go again.
 #[derive(Default)]
 pub(super) struct BotFiles {
+    bot: FileWorker,
+    copy: FileWorker,
+}
+
+#[derive(Default)]
+struct FileWorker {
     places: Option<Arc<Places>>,
     shared: Arc<Shared>,
     worker: Mutex<Option<JoinHandle<()>>>,
@@ -92,33 +97,37 @@ pub(super) struct BotFiles {
 impl BotFiles {
     /// Gives the worker what it reaches, once Desk's handle exists.
     pub(super) fn install(&mut self, places: Places) {
-        self.places = Some(Arc::new(places));
+        let places = Arc::new(places);
+        self.bot.places = Some(places.clone());
+        self.copy.places = Some(places);
     }
 
     pub(super) fn installed(&self) -> bool {
-        self.places.is_some()
+        self.bot.places.is_some()
     }
 
     /// Whether the worker has nothing left to do and no turn under way.
     #[cfg(test)]
     pub(super) fn idle(&self) -> bool {
-        let queue = self.lock();
-        !queue.active && queue.bots.is_empty() && queue.photos.is_empty()
+        self.bot.idle() && self.copy.idle()
     }
 
     /// Bot `bot` needs a turn: queued once, however often it is asked
     /// before the turn starts.
     pub(super) fn want(&self, bot: &str) {
-        let mut queue = self.lock();
-        if !queue.bots.iter().any(|queued| queued == bot) {
-            queue.bots.push_back(bot.to_owned());
-        }
-        self.start(queue);
+        self.bot.want(bot, "hide-desk-bot-files", turn);
+    }
+
+    /// The default bot's agent copy has its own worker so a write waiting
+    /// for disk never holds up Memory or deletion.
+    pub(super) fn want_copy(&self) {
+        self.copy
+            .want(DEFAULT_BOT, "hide-desk-agent-copy", copy_turn);
     }
 
     /// A picture the bot no longer shows is removed.
     pub(super) fn drop_photo(&self, path: PathBuf) {
-        let mut queue = self.lock();
+        let mut queue = self.bot.lock();
         queue.photos.push_back(path);
         if queue.photos.len() > PHOTOS_MAX {
             queue.photos.pop_front();
@@ -127,7 +136,23 @@ impl BotFiles {
                 "waiting": PHOTOS_MAX,
             }));
         }
-        self.start(queue);
+        self.bot.start(queue, "hide-desk-bot-files", turn);
+    }
+}
+
+impl FileWorker {
+    fn want(&self, bot: &str, name: &str, turn: fn(&Places, &str)) {
+        let mut queue = self.lock();
+        if !queue.bots.iter().any(|queued| queued == bot) {
+            queue.bots.push_back(bot.to_owned());
+        }
+        self.start(queue, name, turn);
+    }
+
+    #[cfg(test)]
+    fn idle(&self) -> bool {
+        let queue = self.lock();
+        !queue.active && queue.bots.is_empty() && queue.photos.is_empty()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
@@ -137,7 +162,12 @@ impl BotFiles {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn start(&self, mut queue: std::sync::MutexGuard<'_, Queue>) {
+    fn start(
+        &self,
+        mut queue: std::sync::MutexGuard<'_, Queue>,
+        name: &str,
+        turn: fn(&Places, &str),
+    ) {
         let Some(places) = self.places.clone() else {
             // Before Desk's handle the work waits; `install` comes first in
             // every start, and the start's reconcile queues every bot.
@@ -152,8 +182,8 @@ impl BotFiles {
         }
         let shared = Arc::clone(&self.shared);
         match std::thread::Builder::new()
-            .name("hide-desk-bot-files".into())
-            .spawn(move || work(&shared, &places))
+            .name(name.into())
+            .spawn(move || work(&shared, &places, turn))
         {
             Ok(handle) => {
                 queue.active = true;
@@ -167,7 +197,7 @@ impl BotFiles {
     }
 }
 
-impl Drop for BotFiles {
+impl Drop for FileWorker {
     fn drop(&mut self) {
         let worker = self
             .worker
@@ -190,7 +220,7 @@ enum Next {
     Photo(PathBuf),
 }
 
-fn work(shared: &Shared, places: &Places) {
+fn work(shared: &Shared, places: &Places, turn: fn(&Places, &str)) {
     loop {
         let next = {
             let mut queue = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
@@ -247,14 +277,6 @@ fn turn(places: &Places, bot: &str) {
                 .handle
                 .apply(|runtime| runtime.desk_bot_memory_switched(bot, switched));
         }
-        Step::Copy => {
-            if let Err(error) = copy(places) {
-                crate::diagnostic!(json!({
-                    "component": "desk", "kind": "desk.default_agent_copy_failed",
-                    "error": error,
-                }));
-            }
-        }
         Step::Delete => {
             if let Err(error) = delete(places, bot) {
                 crate::diagnostic!(json!({
@@ -263,6 +285,15 @@ fn turn(places: &Places, bot: &str) {
                 }));
             }
         }
+    }
+}
+
+fn copy_turn(places: &Places, bot: &str) {
+    if let Err(error) = copy(places) {
+        crate::diagnostic!(json!({
+            "component": "desk", "kind": "desk.default_agent_copy_failed",
+            "bot": bot, "error": error,
+        }));
     }
 }
 
@@ -297,7 +328,7 @@ fn switch(places: &Places, on: bool, memory: BotMemory) -> Switched {
 /// to another folder, never turns that project's Memory on, and a delete
 /// never reaches it.
 fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
-    let real = match crate::desk::bots::bot_folder(&places.desk, bot, true) {
+    let real = match crate::desk::bots::memory_folder(&places.desk, bot) {
         Ok(Some(real)) => real,
         Ok(None) | Err(FolderRefused::NotOwn(_)) => {
             return Err(Switched::Refused("desk_bot_memory_not_own"));
@@ -375,8 +406,7 @@ fn copy(places: &Places) -> Result<(), String> {
     else {
         return Ok(());
     };
-    kept.wait(DISK_WAIT)
-        .map_err(|error| format!("the bots it waited for: {error}"))?;
+    wait_for_copy(kept, "bots.json")?;
     let Some(written) = places
         .handle
         .change(|runtime| (runtime.desk_bot_copy_write(agent), false))
@@ -384,14 +414,29 @@ fn copy(places: &Places) -> Result<(), String> {
     else {
         return Ok(());
     };
-    written
-        .wait(DISK_WAIT)
-        .map_err(|error| format!("desk.json it waited for: {error}"))?;
+    wait_for_copy(written, "desk.json")?;
     places.handle.apply(|runtime| {
         runtime.desk_bot_copy_done(agent);
         false
     });
     Ok(())
+}
+
+/// The copy worker alone waits. A deadline reports age but cannot cancel
+/// the writer. Only the outcome of this ticket lets the copy turn return.
+fn wait_for_copy(written: Written, file: &'static str) -> Result<(), String> {
+    let started = Instant::now();
+    let mut result = written.wait(DISK_WAIT);
+    if result == Err("save_timeout") {
+        crate::diagnostic!(json!({
+            "component": "desk", "kind": "desk.default_agent_copy_slow",
+            "file": file, "elapsed_ms": started.elapsed().as_millis(),
+        }));
+        while result == Err("save_timeout") {
+            result = written.wait(DISK_WAIT);
+        }
+    }
+    result.map_err(|error| format!("{file} it waited for: {error}"))
 }
 
 fn wait_all(waits: Vec<Written>) -> Result<(), String> {

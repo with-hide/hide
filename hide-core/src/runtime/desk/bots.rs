@@ -1,7 +1,7 @@
 //! Hide Bot's bots in the runtime (PRD Hide Bot 2 D-06, D-09, D-15, D-16,
 //! D-17, D-36, ADR 0066 Bots): the list the thread store writes with the
 //! threads, a bot made, changed and deleted from a window's
-//! `desk_thread_call`, its face, and what the one bot files worker
+//! `desk_thread_call`, its face, and what the bot files workers
 //! (`bot_files`) changes off the lock: its folder's Memory, its pictures and
 //! a delete's steps.
 //!
@@ -44,7 +44,7 @@ pub(in crate::runtime) struct Bots {
     /// `bots.json` could not be read: no bot is made, changed or deleted,
     /// and the file is never written over.
     unreadable: Option<String>,
-    /// The one worker that changes each bot's Memory, folder and pictures.
+    /// The workers that change each bot's files and the compatibility copy.
     pub(super) files: BotFiles,
     /// Why a bot's Memory could not be turned on (a code a window shows),
     /// until a turn of it succeeds; in memory, since every start switches
@@ -173,6 +173,7 @@ impl Runtime {
         for bot in &self.desk.bots.list.bots {
             self.desk.bots.files.want(&bot.id);
         }
+        self.desk.bots.files.want_copy();
     }
 
     /// What bot `bot`'s next files turn does, as it stands now: nothing
@@ -188,32 +189,32 @@ impl Runtime {
         if found.deleting {
             return Step::Delete;
         }
-        if found.is_default() {
-            let copy = self.desk.bots.list.copy.as_ref();
-            let copying = copy.is_some_and(|copy| copy.copying.is_some());
-            return if copying || self.desk.stored.settings.default_agent != found.agent {
-                Step::Copy
-            } else {
-                Step::Nothing
-            };
-        }
         Step::Memory {
             on: found.memory,
             memory: found.memory_project.clone(),
         }
     }
 
-    /// The default bot's copy turn begins: what its copy in `desk.json` is
-    /// changing to, the record's agent, kept in `bots.json` with the record
-    /// before the copy is written, and the wait for that write; none when
-    /// the copy already names it or the bots cannot be written (B8).
+    /// A copy starts with the record's agent, or resumes the same target
+    /// after an error. A failed save may have replaced `desk.json`, and
+    /// other Desk saves can carry that value. Only a confirmed copy lets
+    /// the target change, so restart can recognize either on-disk value.
     pub(super) fn desk_bot_copy_begin(&mut self) -> Option<(Option<AdapterId>, Written)> {
-        let agent = self.desk.bots.list.get(DEFAULT_BOT)?.agent;
-        let copy = self.desk.bots.list.copy.get_or_insert_default();
-        if copy.copying.is_none() && self.desk.stored.settings.default_agent == agent {
+        if self.desk.bots.unreadable.is_some() || self.desk.threads.unreadable() {
             return None;
         }
-        copy.copying = Some(crate::desk::bots::Copying { agent });
+        let agent = self.desk.bots.list.get(DEFAULT_BOT)?.agent;
+        let copy = &mut self.desk.bots.list.copy;
+        if self.desk.stored.settings.default_agent == agent
+            && copy.as_ref().is_none_or(|copy| copy.copying.is_none())
+        {
+            return None;
+        }
+        let agent = copy
+            .get_or_insert_default()
+            .copying
+            .get_or_insert(crate::desk::bots::Copying { agent })
+            .agent;
         Some((agent, self.desk_bots_save()?))
     }
 
@@ -241,7 +242,7 @@ impl Runtime {
         copy.copying = None;
         self.desk_bots_save();
         if self.desk.bots.list.get(DEFAULT_BOT).map(|hide| hide.agent) != Some(agent) {
-            self.desk.bots.files.want(DEFAULT_BOT);
+            self.desk.bots.files.want_copy();
         }
     }
 
@@ -492,9 +493,6 @@ impl Runtime {
                 bot: made.id.clone(),
             });
         }
-        if edit.check {
-            return Ok(DeskBotSaved { bot: String::new() });
-        }
         let name = bot_name(edit.name.as_deref().unwrap_or_default())?;
         let list = &self.desk.bots.list;
         if list.live().count() >= DESK_BOTS_MAX || list.bots.len() >= RECORDS_MAX {
@@ -525,12 +523,16 @@ impl Runtime {
         };
         self.desk_bot_apply(&mut bot, &edit)?;
         let list = &mut self.desk.bots.list;
-        bot.id = format!("b{}", list.next_id);
+        let next_id = list.next_id.checked_add(1).ok_or("desk_bots_full")?;
+        bot.id = crate::desk::bots::made_id(list.next_id);
+        bot.selection = bot.own_selection();
         if list.encoded_bound() + bot.encoded_bound() > crate::desk::bots::READ_CAP as usize {
             return Err("desk_bots_large");
         }
-        list.next_id += 1;
-        bot.selection = bot.own_selection();
+        if edit.check {
+            return Ok(DeskBotSaved { bot: String::new() });
+        }
+        list.next_id = next_id;
         if list.first_thread.is_none() {
             list.first_thread = Some(self.desk.threads.next_number());
         }
@@ -604,7 +606,7 @@ impl Runtime {
         }
         self.desk_bots_save();
         if copy {
-            self.desk.bots.files.want(DEFAULT_BOT);
+            self.desk.bots.files.want_copy();
         }
         // A new agent, model or effort is the box's next pick too (D-10).
         if own {

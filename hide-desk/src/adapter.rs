@@ -250,10 +250,13 @@ pub struct Launch {
     pub cwd: PathBuf,
 }
 
+/// The name of Desk's working folder under its state folder.
+pub const WORK_FOLDER: &str = "work";
+
 /// Desk's working folder: no checkout, so no project's settings or
 /// instructions load into the Desk agent.
 pub fn work_dir(desk: &Path) -> PathBuf {
-    desk.join("work")
+    desk.join(WORK_FOLDER)
 }
 
 /// How `adapter`'s Desk process starts. Refused when a piece its route needs
