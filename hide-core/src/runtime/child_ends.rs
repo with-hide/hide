@@ -53,15 +53,21 @@ pub(in crate::runtime) enum Parent {
 
 #[derive(Default)]
 pub(in crate::runtime) struct ChildEnds {
-    /// The rows (`Runtime::reachable_agent_rows`), the machines whose rows
-    /// the core reads (`Runtime::device_reached`) and the ledger the ends
-    /// were last read at, so a pass that moved none reads nothing. The rows
-    /// are the core's own as it applies them, compared as the snapshot's
-    /// sections are (one walk a tick while nothing moves), never the last
+    /// The rows (`Runtime::reachable_agent_rows`), the machines' pane reads
+    /// (`panes_read`) and the ledger the ends were last read at, so a pass
+    /// that moved none reads nothing. The rows are the core's own as it
+    /// applies them, compared as the snapshot's sections are, never the last
     /// snapshot a window took: with no window open an end is still seen.
+    /// While nothing moves, a tick walks the rows once with no copy: this
+    /// machine's agents and its connected devices', each at most the panes
+    /// its engine holds.
     rows: Vec<SidebarAgentSnapshot>,
-    reached: Vec<String>,
     read_for: Option<Weak<Ledger>>,
+    panes_seen: u64,
+    /// Moves with every read of a machine that changed its panes
+    /// (`Runtime::observe_registration_panes`) or the agents in them
+    /// (`Runtime::observe_delivery`).
+    pub(in crate::runtime) panes_read: u64,
     /// The ends the core saw that the store has still to record, by
     /// registration and turn (`Runtime::delivery_child_ends`): a row at rest
     /// on its turn's end and a pane that went mid-turn, each kept until the
@@ -79,9 +85,11 @@ pub(in crate::runtime) struct ChildEnds {
 }
 
 /// The ends the core keeps for the store to record ([`ChildEnds::seen`]):
-/// the store records each within a pass of its upkeep, so more wait only
-/// while the store refuses to save.
-const SEEN_LIMIT: usize = 256;
+/// one a registration, as many as the ledger holds
+/// (`coordination::AGENT_LIMIT`); the store records each within a
+/// pass of its upkeep, so more wait only while it refuses to save, and then
+/// a session's older end goes before another session's.
+const SEEN_LIMIT: usize = crate::coordination::AGENT_LIMIT;
 
 /// The subject of a pane parent's cell about the end of its child in `pane`.
 pub(crate) fn end_subject(pane: &str) -> String {
@@ -153,8 +161,8 @@ impl Runtime {
             .collect();
         // The registrations with work still going on under them, through the
         // lineage, an ended registration in the middle included: each live
-        // one whose row works or asks, or whose machine is out of reach so
-        // nothing says it rests, marks every registration above it.
+        // one whose row works or asks, or that has no row while nothing says
+        // its pane went, marks every registration above it.
         let by_id: HashMap<&str, &crate::coordination::AgentRecord> = ledger
             .agents
             .iter()
@@ -165,10 +173,9 @@ impl Runtime {
         for record in live.values().filter(|record| {
             !record.actor.code_owned() && record.actor.desk_thread_number().is_none()
         }) {
-            // No row on a machine whose rows the core reads: its pane went.
             let at_work = match row_of(record) {
                 Some(row) => !crate::agent_state::turn::rests_on_nothing(row),
-                None => !self.device_reached(&record.actor.device_id),
+                None => self.may_work_unseen(record),
             };
             if !at_work {
                 continue;
@@ -186,6 +193,8 @@ impl Runtime {
             .filter_map(|work| work.agent_id.as_deref())
             .collect();
         let parties = self.missions.book.parties();
+        // Read once a pass, and only when an end may be seen.
+        let mut awaiting: Option<BTreeSet<&str>> = None;
         let mut seen = Vec::new();
         let mut out = Vec::new();
         for record in &ledger.agents {
@@ -218,7 +227,9 @@ impl Runtime {
                     row.turn.rested_start_unix_ms,
                 )
                 && record.end.is_none_or(|recorded| recorded.turn < turn)
-                && !crate::delivery::typed::awaits_record(&ledger, &record.id)
+                && !awaiting
+                    .get_or_insert_with(|| crate::delivery::typed::awaiting_record(&ledger))
+                    .contains(record.id.as_str())
             {
                 seen.push((
                     record.id.clone(),
@@ -285,7 +296,13 @@ impl Runtime {
         let seen = &mut self.child_ends.seen;
         seen.entry((id, end.turn)).or_insert(end);
         if seen.len() > SEEN_LIMIT
-            && let Some(oldest) = seen.keys().min_by_key(|(_, turn)| *turn).cloned()
+            && let Some(oldest) = seen
+                .keys()
+                .zip(seen.keys().skip(1))
+                .find(|(older, newer)| older.0 == newer.0)
+                .map(|(older, _)| older)
+                .or_else(|| seen.keys().min_by_key(|(_, turn)| *turn))
+                .cloned()
         {
             seen.remove(&oldest);
             crate::diagnostic!(json!({
@@ -329,34 +346,24 @@ impl Runtime {
         }
     }
 
-    /// Whether the core reads `device`'s rows now: the machine's panes were
-    /// read (this machine's), or the device is connected and its session
-    /// read arrived. Before that, a registration with no row may still work.
-    fn device_reached(&self, device: &str) -> bool {
-        if device == self.node.as_str() {
-            return self
-                .delivery_panes
-                .get(device)
-                .is_some_and(|read| read.panes.is_some());
-        }
-        self.snapshot.status.remote.iter().any(|remote| {
-            remote.target_id == device && remote.state == "connected" && remote.session.is_some()
-        })
-    }
-
-    /// The machines whose rows the core reads now ([`Self::device_reached`]).
-    fn reached_devices(&self) -> impl Iterator<Item = &str> {
-        let node = self.node.as_str();
-        std::iter::once(node)
-            .filter(move |node| self.device_reached(node))
-            .chain(
-                self.snapshot
-                    .status
-                    .remote
-                    .iter()
-                    .filter(|remote| remote.state == "connected" && remote.session.is_some())
-                    .map(|remote| remote.target_id.as_str()),
-            )
+    /// Whether a live registration that shows no row may still work: no
+    /// read of its machine's panes has come yet, or the last one still has
+    /// its agent in its pane (`delivery_observations`) while its row is not
+    /// projected yet. A read without its pane, or with only a shell or
+    /// another session there, says its program rests.
+    fn may_work_unseen(&self, record: &crate::coordination::AgentRecord) -> bool {
+        let Some(panes) = self
+            .delivery_panes
+            .get(&record.actor.device_id)
+            .and_then(|read| read.panes.as_ref())
+        else {
+            return true;
+        };
+        panes.contains(&record.pane)
+            && self
+                .delivery_observations
+                .get(&record.pane_on(self.node.as_str()))
+                .is_some_and(|observed| observed.actor.same_identity(&record.actor))
     }
 
     /// The ends the store records next (`coordination::turn_end`): each
@@ -382,12 +389,8 @@ impl Runtime {
             return;
         };
         let rows_moved = !self.reachable_agent_rows().eq(self.child_ends.rows.iter());
-        let reached_moved =
-            !self
-                .reached_devices()
-                .eq(self.child_ends.reached.iter().map(String::as_str));
         let same = !rows_moved
-            && !reached_moved
+            && self.child_ends.panes_seen == self.child_ends.panes_read
             && self
                 .child_ends
                 .read_for
@@ -406,8 +409,15 @@ impl Runtime {
         if rows_moved {
             self.child_ends.rows = self.reachable_agent_rows().cloned().collect();
         }
-        if reached_moved {
-            self.child_ends.reached = self.reached_devices().map(str::to_owned).collect();
+        self.child_ends.panes_seen = self.child_ends.panes_read;
+        let ledger_moved = !self
+            .child_ends
+            .read_for
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|was| Arc::ptr_eq(&was, &ledger));
+        if ledger_moved {
+            self.desk_prune_told(&ledger);
         }
         self.child_ends.read_for = Some(Arc::downgrade(&ledger));
         let ended = self.child_ends();
@@ -469,5 +479,36 @@ impl Runtime {
             Ok(()) => {}
             Err(_) => self.child_ends.refused.push((actor.clone(), end.clone())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn end(turn: u64) -> TurnEnd {
+        TurnEnd {
+            turn,
+            end: SessionEnd::Done,
+            at: turn,
+            spoke: false,
+        }
+    }
+
+    /// Review round 4 (O2): the ends waiting for the store stay within one a
+    /// registration of the ledger's; past it a session's older end goes
+    /// before another session's, so an exit no row can give again stays.
+    #[test]
+    fn past_the_cap_a_sessions_older_end_goes_before_another_sessions() {
+        let mut runtime = crate::runtime::tests::runtime();
+        for at in 0..SEEN_LIMIT as u64 {
+            runtime.child_saw(format!("agent-{at}"), end(1_000 + at));
+        }
+        runtime.child_saw("agent-7".into(), end(9_000));
+        let waiting = runtime.delivery_child_ends();
+        assert_eq!(runtime.child_ends.seen.len(), SEEN_LIMIT);
+        assert_eq!(waiting.len(), SEEN_LIMIT, "every session keeps one");
+        assert_eq!(waiting["agent-7"].turn, 9_000, "its older end went");
+        assert_eq!(waiting["agent-0"].turn, 1_000);
     }
 }

@@ -372,6 +372,10 @@ impl Runtime {
                 .delivery_observations
                 .get(&pane_id)
                 .filter(|old| old.actor.same_identity(&actor));
+            if previous.is_none() {
+                // Another agent in the pane (`runtime::child_ends`).
+                self.child_ends.panes_read += 1;
+            }
             let terminal_id = terminals.get(pane).copied().flatten().map(str::to_owned);
             let observed_since_unix_ms = previous
                 .filter(|old| {
@@ -514,9 +518,13 @@ impl Runtime {
                 .insert(pane_id.clone(), observation);
             self.sync_composer_mark(&pane_id, now);
         }
+        let observed = self.delivery_observations.len();
         self.delivery_observations.retain(|pane, observation| {
             observation.actor.device_id != device || present.contains(pane)
         });
+        if self.delivery_observations.len() != observed {
+            self.child_ends.panes_read += 1;
+        }
         let observed = &self.delivery_observations;
         self.delivery_input_traced
             .retain(|pane, _| observed.contains_key(pane));
@@ -860,6 +868,7 @@ impl Runtime {
         let previous = read
             .panes
             .replace(panes.into_iter().map(str::to_owned).collect());
+        self.child_ends.panes_read += 1;
         let gone =
             crate::coordination::gone_registrations(&ledger, device, read, previous.as_ref());
         // The rows are still the ones before this read, so a pane that left

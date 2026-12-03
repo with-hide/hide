@@ -512,7 +512,22 @@ fn closing_a_working_childs_pane_tells_its_parent_it_exited() {
         .actor
         .clone();
     let turn = 30;
-    runtime.snapshot.navigator.agents = vec![super::child_ends::row(PANE, &child, None, turn)];
+    // Its own child rests in its pane.
+    let grandchild = ledger
+        .agents
+        .iter()
+        .find(|record| record.pane == "w1:p3")
+        .unwrap()
+        .actor
+        .clone();
+    let mut resting =
+        super::child_ends::row("w1:p3", &grandchild, Some(crate::model::TurnEnd::Done), 10);
+    // A rest that shows no end of its own: nothing for its parent.
+    resting.turn.ended = None;
+    runtime.snapshot.navigator.agents = vec![
+        super::child_ends::row(PANE, &child, None, turn),
+        resting.clone(),
+    ];
     close_pane(&mut runtime, PANE);
     capture_started(&mut runtime);
     // The engine's read without the pane is observed before its rows move,
@@ -538,7 +553,7 @@ fn closing_a_working_childs_pane_tells_its_parent_it_exited() {
         1
     );
     runtime.delivery_ledger = Ok(std::sync::Arc::new(ledger));
-    runtime.snapshot.navigator.agents.clear();
+    runtime.snapshot.navigator.agents = vec![resting];
     runtime.drive_child_ends();
     let ledger = runtime.delivery_state().unwrap();
     let cells = runtime.status_cells(Some(&ledger));

@@ -91,7 +91,10 @@ pub(crate) fn said_from_letters(ledger: &mut Ledger, ids: &std::collections::BTr
 
 /// Records on each registration `ends` names the end the core saw, as the
 /// core judged it, unless its record holds that turn's end or a later one
-/// already, or it has no parent to tell. Returns the ends it recorded.
+/// already, or it has no parent to tell. A turn the core judged spoken is
+/// silent when the registration's word no longer says so: a hand-over in
+/// the same upkeep gave it a parent its word did not reach. Returns the ends
+/// it recorded.
 pub(crate) fn record(
     ledger: &mut Ledger,
     ends: &std::collections::BTreeMap<String, TurnEnd>,
@@ -104,8 +107,12 @@ pub(crate) fn record(
         let Some(record) = ledger.agents.iter_mut().find(|record| &record.id == id) else {
             continue;
         };
-        record.end = Some(*seen);
-        recorded.push((id.clone(), *seen));
+        let end = TurnEnd {
+            spoke: seen.spoke && spoke(record, seen.turn),
+            ..*seen
+        };
+        record.end = Some(end);
+        recorded.push((id.clone(), end));
     }
     recorded
 }
@@ -273,6 +280,20 @@ mod tests {
 
     fn of<'a>(ledger: &'a Ledger, id: &str) -> &'a crate::coordination::AgentRecord {
         ledger.agents.iter().find(|record| record.id == id).unwrap()
+    }
+
+    /// Review round 4 (S1): a turn the core judged spoken is recorded
+    /// silent when a hand-over in the same upkeep gave the child a parent its
+    /// word did not reach (`said_at` read again for the new parent).
+    #[test]
+    fn a_turn_judged_spoken_is_silent_once_its_word_no_longer_reaches_the_parent() {
+        let (mut ledger, _, _, id) = family();
+        let judged = TurnEnd {
+            spoke: true,
+            ..seen(1_000)
+        };
+        let recorded = record(&mut ledger, &BTreeMap::from([(id.clone(), judged)]));
+        assert!(!recorded[0].1.spoke, "no word on the record");
     }
 
     #[test]

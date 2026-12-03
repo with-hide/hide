@@ -199,12 +199,12 @@ pub(crate) struct ThreadLine {
     pub ends: ThreadEnds,
 }
 
-/// The ends a thread's record keeps unread at most: past it, one already
-/// drawn goes first, superseded by a newer end of the same session before
-/// the oldest, and one not drawn yet only when none is, logged (engineering
-/// #15). It fills only while the thread's agent cannot take a turn, since a
-/// waiting end wakes it, and a body away is read in to draw at once; at a
-/// thousand threads the lists stay near 2 MB of the index's 16 MiB.
+/// The ends a thread's record keeps unread that its conversation draws
+/// already, at most: past it, one superseded by a newer end of the same
+/// session goes before the oldest, logged (engineering #15). Ends not drawn
+/// yet keep their own cap, the sessions a line remembers ([`MAX_SPAWNED`]),
+/// since a body away is read in to draw them at once. It fills only while
+/// the thread's agent cannot take a turn, since a waiting end wakes it.
 pub(crate) const UNREAD_ENDS: usize = 16;
 
 /// A delegated session's end its parent is told (`runtime::child_ends`).

@@ -580,10 +580,15 @@ fn an_end_waits_while_work_below_it_goes_on_anywhere_in_the_lineage() {
     assert!(!family.stands(), "work out of reach may still go on");
 }
 
-/// The panes of this machine's engine read once, `panes` among them.
-fn read_panes(family: &mut Family, panes: &[&str]) {
+/// The panes of this machine's engine read once: `panes`, and the agents
+/// `agents` names in theirs, by pane and session.
+fn read_panes(family: &mut Family, panes: &[&str], agents: &[(&str, &str)]) {
+    let agents: Vec<_> = agents
+        .iter()
+        .map(|(pane, session)| super::agent_sleep::delivery_agent(pane, pane, "claude", session))
+        .collect();
     let read: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
-        "agents": [],
+        "agents": agents,
         "panes": panes.iter().map(|pane| json!({"pane_id": pane})).collect::<Vec<_>>(),
     }))
     .unwrap();
@@ -657,11 +662,12 @@ fn a_rest_before_the_child_took_its_brief_ends_no_turn() {
     assert_eq!(family.told().len(), 1, "the turn on the brief ended");
 }
 
-/// Review round 3 (S5): a registration with no row holds its parent's end
-/// until the core read its machine: this machine's first pane read, or a
-/// device's session read after it connected; reading it moves the pass.
+/// Review rounds 3 and 4 (S5): a registration with no row holds its
+/// parent's end until a read of its machine's panes no longer lists its
+/// pane: before any read, while a read lists the pane without its session's
+/// row, and on a machine never read; the read that drops it moves the pass.
 #[test]
-fn a_registration_with_no_row_holds_the_end_until_its_machine_was_read() {
+fn a_registration_with_no_row_holds_the_end_until_its_pane_is_read_gone() {
     let mut family = Family::new();
     let (child, child_id) = (family.child.clone(), family.child_id.clone());
     let here = Child {
@@ -682,9 +688,19 @@ fn a_registration_with_no_row_holds_the_end_until_its_machine_was_read() {
     family.install();
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
     assert!(!family.stands(), "this machine's panes not read yet");
-    read_panes(&mut family, &[PARENT, CHILD, GRAND]);
+    read_panes(
+        &mut family,
+        &[PARENT, CHILD, GRAND],
+        &[(GRAND, "grand-session")],
+    );
     family.settle();
-    assert!(family.stands(), "read: nothing works below");
+    assert!(
+        !family.stands(),
+        "its agent is in its pane, its row not yet"
+    );
+    read_panes(&mut family, &[PARENT, CHILD, GRAND], &[]);
+    family.settle();
+    assert!(family.stands(), "a shell is left in its pane");
 
     let mut family = Family::new();
     let (child, child_id) = (family.child.clone(), family.child_id.clone());
@@ -704,31 +720,7 @@ fn a_registration_with_no_row_holds_the_end_until_its_machine_was_read() {
     )
     .unwrap();
     family.install();
-    let status = |read: bool| crate::model::RemoteStatusSnapshot {
-        target_id: "device-b".into(),
-        state: "connected".into(),
-        message: None,
-        files: crate::model::RemoteFileListSnapshot::idle(),
-        catalog: Default::default(),
-        session: read.then(|| crate::model::RemoteSessionSnapshot {
-            workspaces: Vec::new(),
-            agents: Vec::new(),
-            active_tab_ids: Default::default(),
-            focused_workspace_id: None,
-            focused_checkout_id: None,
-            focused_tab_id: None,
-            focused_pane_id: None,
-            pane_layouts: Vec::new(),
-            pane_hook_tokens: Default::default(),
-            issue_tokens: Default::default(),
-            issue_links: Default::default(),
-        }),
-        unreachable_since_unix_ms: None,
-    };
-    family.runtime.snapshot.status.remote = vec![status(false)];
+    read_panes(&mut family, &[PARENT, CHILD], &[]);
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
-    assert!(!family.stands(), "connected, its session not read yet");
-    family.runtime.snapshot.status.remote = vec![status(true)];
-    family.settle();
-    assert!(family.stands(), "read, with no row there");
+    assert!(!family.stands(), "a machine never read");
 }

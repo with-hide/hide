@@ -37,7 +37,7 @@ use super::threads::Facts;
 use crate::coordination::started::BotWork;
 use crate::delivery::Actor;
 use crate::delivery::mailbox::Command;
-use crate::desk::thread_store::{ThreadLine, UNREAD_ENDS};
+use crate::desk::thread_store::{MAX_SPAWNED, ThreadLine, UNREAD_ENDS};
 use crate::model::{DeskItem, SidebarAgentSnapshot};
 
 /// Letters a turn reads at most, past which the rest wait for the next
@@ -628,17 +628,6 @@ impl Runtime {
         &mut self,
         ends: BTreeMap<u64, Vec<ChildEnd>>,
     ) {
-        let known: BTreeSet<String> = self
-            .delivery_ledger
-            .as_deref()
-            .map(|ledger| {
-                ledger
-                    .agents
-                    .iter()
-                    .map(|record| record.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
         let mut moved = BTreeSet::new();
         for (number, ends) in ends {
             if !self.desk_thread_hears(number) {
@@ -667,15 +656,7 @@ impl Runtime {
             if !written {
                 continue;
             }
-            if !known.is_empty() {
-                record.told.retain(|agent, _| known.contains(agent));
-            }
-            for dropped in shed(&mut record.unread) {
-                crate::diagnostic!(json!({
-                    "component": "desk", "kind": "child_end.unread_dropped", "thread": number,
-                    "agent_id": dropped.agent_id, "drawn": !dropped.to_draw, "cap": UNREAD_ENDS,
-                }));
-            }
+            shed(number, &mut record.unread);
             moved.insert(number);
             if !self.desk_draw_ends(number) {
                 self.desk.threads.changed(number);
@@ -686,6 +667,38 @@ impl Runtime {
         }
         self.request_republish();
         self.desk_parent_moved(&moved);
+    }
+
+    /// Each thread's record of the ends it was told keeps only the sessions
+    /// the ledger still has, read when the ledger moved
+    /// (`Runtime::drive_child_ends`): every registration has one parent, so
+    /// together they stay within the ledger's registrations.
+    pub(in crate::runtime) fn desk_prune_told(&mut self, ledger: &crate::delivery::ledger::Ledger) {
+        let known: BTreeSet<&str> = ledger
+            .agents
+            .iter()
+            .map(|record| record.id.as_str())
+            .collect();
+        let stale: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| {
+                line.ends
+                    .told
+                    .keys()
+                    .any(|agent| !known.contains(agent.as_str()))
+            })
+            .map(|line| line.number)
+            .collect();
+        for number in stale {
+            if let Some(line) = self.desk.threads.line_mut(number) {
+                line.ends
+                    .told
+                    .retain(|agent, _| known.contains(agent.as_str()));
+            }
+            self.desk.threads.line_changed(number);
+        }
     }
 
     /// Draws into thread `number`'s conversation, when its body is in
@@ -706,6 +719,7 @@ impl Runtime {
         if undrawn.is_empty() {
             return false;
         }
+        shed(number, &mut line.ends.unread);
         let Some(body) = self.desk.threads.body_mut(number) else {
             return false;
         };
@@ -1302,29 +1316,36 @@ fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
     asks
 }
 
-/// Keeps `ends` within [`UNREAD_ENDS`]: past it, one already drawn goes
-/// first (its line stays in the conversation), and of those one a newer end
-/// of the same session supersedes before the oldest; one not drawn yet only
-/// when none is. The ones let go.
-fn shed(ends: &mut Vec<ChildEnd>) -> Vec<ChildEnd> {
+/// Keeps the drawn ends within [`UNREAD_ENDS`] (their lines stay in the
+/// conversation) and the ends not drawn yet within the sessions a thread's
+/// line remembers ([`MAX_SPAWNED`]), which a read of its body draws at
+/// once: past either, of that kind one a newer end of the same session
+/// supersedes goes first, then the oldest, logged for thread `number`. The
+/// ones let go.
+fn shed(number: u64, ends: &mut Vec<ChildEnd>) -> Vec<ChildEnd> {
     let mut dropped = Vec::new();
-    while ends.len() > UNREAD_ENDS {
-        let superseded = |at: &usize| {
-            ends[at + 1..]
-                .iter()
-                .any(|later| later.agent_id == ends[*at].agent_id)
-        };
-        let at = [false, true]
-            .into_iter()
-            .find_map(|to_draw| {
-                let kind = |at: &usize| ends[*at].to_draw == to_draw;
-                (0..ends.len())
-                    .filter(kind)
-                    .find(superseded)
-                    .or_else(|| (0..ends.len()).find(kind))
-            })
-            .unwrap_or(0);
-        dropped.push(ends.remove(at));
+    for (to_draw, cap) in [(false, UNREAD_ENDS), (true, MAX_SPAWNED)] {
+        while ends.iter().filter(|end| end.to_draw == to_draw).count() > cap {
+            let kind = |at: &usize| ends[*at].to_draw == to_draw;
+            let superseded = |at: &usize| {
+                ends[at + 1..]
+                    .iter()
+                    .any(|later| later.agent_id == ends[*at].agent_id)
+            };
+            let Some(at) = (0..ends.len())
+                .filter(kind)
+                .find(superseded)
+                .or_else(|| (0..ends.len()).find(kind))
+            else {
+                break;
+            };
+            let end = ends.remove(at);
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "child_end.unread_dropped", "thread": number,
+                "agent_id": end.agent_id, "drawn": !end.to_draw, "cap": cap,
+            }));
+            dropped.push(end);
+        }
     }
     dropped
 }
@@ -2952,11 +2973,11 @@ pub(super) mod tests {
         assert_eq!(bot.end_lines().len(), 1, "drawn once");
     }
 
-    /// Past the cap, an end already drawn goes first, one a newer end of the
-    /// same session supersedes before the oldest; an end not drawn yet goes
-    /// only when none is drawn.
+    /// Past the cap of drawn ends, one a newer end of the same session
+    /// supersedes goes first, then the oldest; ends not drawn yet are kept
+    /// up to the sessions a line remembers, so a burst loses no line.
     #[test]
-    fn past_the_cap_a_drawn_end_goes_before_a_line_not_drawn_yet() {
+    fn past_the_cap_a_drawn_end_goes_and_a_line_not_drawn_stays() {
         let end = |agent: &str, turn: u64, to_draw: bool| ChildEnd {
             agent_id: agent.into(),
             pane_id: "w1:p2".into(),
@@ -2967,30 +2988,33 @@ pub(super) mod tests {
             to_draw,
         };
         let mut ends: Vec<ChildEnd> = (0..UNREAD_ENDS as u64)
-            .map(|turn| end(&format!("agent-{turn}"), turn, turn == 0))
+            .map(|turn| end(&format!("agent-{turn}"), turn, false))
             .collect();
         ends.push(end("agent-5", 100, false));
         assert_eq!(
-            shed(&mut ends),
+            shed(1, &mut ends),
             [end("agent-5", 5, false)],
             "superseded first"
         );
         ends.push(end("agent-new", 101, false));
         assert_eq!(
-            shed(&mut ends),
-            [end("agent-1", 1, false)],
-            "then the oldest drawn, past the one not drawn"
+            shed(1, &mut ends),
+            [end("agent-0", 0, false)],
+            "then the oldest"
         );
-        for end in &mut ends {
-            end.to_draw = true;
-        }
-        ends.push(end("agent-last", 102, true));
-        assert_eq!(
-            shed(&mut ends),
-            [end("agent-0", 0, true)],
-            "none drawn: the oldest"
+        let burst = (0..=UNREAD_ENDS as u64).map(|at| end(&format!("burst-{at}"), 200 + at, true));
+        ends.extend(burst);
+        assert!(
+            shed(1, &mut ends).is_empty(),
+            "every line not drawn yet stays"
         );
-        assert_eq!(ends.len(), UNREAD_ENDS);
+        ends.extend((0..MAX_SPAWNED as u64).map(|at| end(&format!("more-{at}"), 300 + at, true)));
+        let dropped = shed(1, &mut ends);
+        assert_eq!(dropped.len(), UNREAD_ENDS + 1);
+        assert!(
+            dropped.iter().all(|end| end.agent_id.starts_with("burst-")),
+            "oldest first"
+        );
     }
 
     /// Review round 3 (O1): a paused thread with its body away still draws
@@ -3022,5 +3046,52 @@ pub(super) mod tests {
             bot.read_in();
         }
         assert_eq!(bot.end_lines().len(), UNREAD_ENDS + 1, "every line drawn");
+    }
+
+    /// Review round 4 (O1): more ends than the drawn cap in one pass, with
+    /// the body away, are all kept to draw and all drawn when the body comes
+    /// in.
+    #[test]
+    fn a_burst_of_ends_with_the_body_away_draws_every_line() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path()).restart(root.path());
+        assert!(bot.runtime.desk.threads.body(1).is_none());
+        let burst: Vec<ChildEnd> = (0..=UNREAD_ENDS as u64)
+            .map(|at| ChildEnd {
+                agent_id: format!("agent-burst-{at}"),
+                pane_id: format!("w9:p{at}"),
+                name: format!("burst {at}"),
+                end: crate::model::SessionEnd::Done,
+                turn: 100 + at,
+                at_ms: 100 + at,
+                to_draw: false,
+            })
+            .collect();
+        bot.runtime
+            .desk_note_session_ends(BTreeMap::from([(1, burst)]));
+        let line = bot.runtime.desk.threads.line(1).unwrap();
+        assert_eq!(line.ends.unread.len(), UNREAD_ENDS + 1);
+        assert!(line.ends.unread.iter().all(|end| end.to_draw));
+        bot.read_in();
+        assert_eq!(bot.end_lines().len(), UNREAD_ENDS + 1);
+    }
+
+    /// Review round 4 (O1): a thread's record of the ends it was told keeps
+    /// only the sessions the ledger still has, pruned when the ledger moves.
+    #[test]
+    fn a_threads_told_ends_leave_with_their_registration() {
+        use crate::model::TurnEnd;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        let told = |bot: &Bot| bot.runtime.desk.threads.line(1).unwrap().ends.told.len();
+        assert_eq!(told(&bot), 1);
+        bot.ledger
+            .agents
+            .retain(|record| !record.actor.same_identity(&child));
+        bot.install();
+        bot.runtime.drive_child_ends();
+        assert_eq!(told(&bot), 0);
     }
 }

@@ -123,18 +123,38 @@ impl LedgerStore {
         if opened == Opened::Existing {
             opened = upgrade(&mut store.connection, path)?;
         }
-        let mut ledger = read_from(&store.connection).map_err(|code| refused(path, &code))?;
-        // A ledger an earlier build wrote has no record of a child's word to
-        // its parent: it is read from the letters the ledger holds, so a
-        // report a child already sent this turn still counts.
-        let unsaid = ledger
+        let read = read_from(&store.connection).map_err(|code| refused(path, &code))?;
+        let ledger = store.fill_said(read);
+        Ok((store, ledger, opened))
+    }
+
+    /// A ledger an earlier build wrote has no record of a child's word to
+    /// its parent (`AgentRecord::said_at`): it is read from the letters the
+    /// ledger holds and written at once, so a report a child already sent
+    /// this turn still counts, after its letter is let go too. A write that
+    /// fails keeps the ledger as the file holds it, logged.
+    fn fill_said(&mut self, read: Ledger) -> Ledger {
+        let unsaid: std::collections::BTreeSet<String> = read
             .agents
             .iter()
             .filter(|record| record.said_at.is_none() && record.parent.is_some())
             .map(|record| record.id.clone())
             .collect();
-        crate::coordination::turn_end::said_from_letters(&mut ledger, &unsaid);
-        Ok((store, ledger, opened))
+        let mut filled = read.clone();
+        crate::coordination::turn_end::said_from_letters(&mut filled, &unsaid);
+        if filled == read {
+            return read;
+        }
+        match self.write(&read, &filled) {
+            Ok(()) => filled,
+            Err(error) => {
+                crate::diagnostic!(json!({
+                    "component": "delivery", "kind": "ledger.said_fill_failed",
+                    "code": error.code(),
+                }));
+                read
+            }
+        }
     }
 
     /// The file at `path` with this build's tables, as [`Self::open`] makes
@@ -1353,6 +1373,80 @@ mod tests {
         let again = ledger::recover(&path).unwrap();
         assert_eq!(again, after);
         assert!(again.letters.iter().any(|letter| letter.id == sent));
+    }
+
+    /// Review round 4 (S1): a ledger an earlier build wrote reads each
+    /// child's last word to its parent from its letters when the store opens
+    /// it, and writes it, so it stays once the letter is let go.
+    #[test]
+    fn an_older_ledger_keeps_a_childs_word_once_its_letter_is_gone() {
+        use crate::coordination::started::tests::register;
+        let (_root, state) = state();
+        let path = hide_kit::layout::delivery_store(&state);
+        let mut ledger = Ledger::default();
+        let mut ids = Vec::new();
+        for pane in ["w1:p1", "w1:p2"] {
+            let id = register(&mut ledger, &actor(pane));
+            // A registration keeps its session, its actor the session's digest.
+            let record = ledger.agents.iter_mut().find(|r| r.id == id).unwrap();
+            record.session = format!("{pane}-session");
+            record.actor.session = crate::engine::tokens::session_digest(&record.session);
+            ids.push(id);
+        }
+        let (parent_id, child_id) = (ids[0].clone(), ids[1].clone());
+        let actor_of = |ledger: &Ledger, id: &str| {
+            ledger
+                .agents
+                .iter()
+                .find(|record| record.id == id)
+                .unwrap()
+                .actor
+                .clone()
+        };
+        let (parent, child) = (actor_of(&ledger, &parent_id), actor_of(&ledger, &child_id));
+        let record = |ledger: &Ledger| {
+            ledger
+                .agents
+                .iter()
+                .find(|record| record.id == child_id)
+                .cloned()
+                .unwrap()
+        };
+        ledger
+            .agents
+            .iter_mut()
+            .find(|record| record.id == child_id)
+            .unwrap()
+            .parent = Some(parent_id);
+        mailbox::send(
+            &mut ledger,
+            &child,
+            &parent,
+            "done",
+            "body",
+            "report",
+            None,
+            7,
+        )
+        .unwrap();
+        assert_eq!(record(&ledger).said_at, Some(7));
+        ledger.validate().unwrap();
+        // As an earlier build wrote it.
+        ledger
+            .agents
+            .iter_mut()
+            .for_each(|record| record.said_at = None);
+        let (mut store, empty, _) = LedgerStore::open(&path).unwrap();
+        store.write(&empty, &ledger).unwrap();
+        drop(store);
+        let (mut store, opened, _) = LedgerStore::open(&path).unwrap();
+        assert_eq!(record(&opened).said_at, Some(7));
+        let mut gone = opened.clone();
+        gone.letters.clear();
+        store.write(&opened, &gone).unwrap();
+        drop(store);
+        let (_, reopened, _) = LedgerStore::open(&path).unwrap();
+        assert_eq!(record(&reopened).said_at, Some(7), "kept on the disk");
     }
 
     /// D-31: a write is the rows that changed. A ledger kept as it is writes
