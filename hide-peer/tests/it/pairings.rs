@@ -218,6 +218,34 @@ async fn a_link_pairs_two_machines_once_both_operators_agreed() {
     assert_eq!(pc.pairings.join(&again.link), Err(JoinError::Own));
 }
 
+/// A pairing makes its records over a connection whose hellos were read
+/// before either record existed: each side keeps the system the other's
+/// hello told from that pairing on, not from the next connection.
+#[tokio::test]
+async fn a_pairing_keeps_the_system_each_hello_told_at_once() {
+    let net = Net::new();
+    let mut pc = Desk::on(
+        Machine::calling_itself(&net, "windows-pc", "Windows PC", "windows x86_64"),
+        "Windows PC",
+    );
+    let mut mac = Desk::on(
+        Machine::calling_itself(&net, "macbook", "MacBook", "macos aarch64"),
+        "MacBook",
+    );
+    pair_by_link(&mut pc, &mut mac).await;
+    assert_eq!(
+        mac.peers().host(&pc.key()).and_then(|host| host.system),
+        Some("windows x86_64".to_owned())
+    );
+    let mac_key = mac.key();
+    assert_eq!(
+        pc.machine.peers.grants(|grants, _| grants
+            .current(&mac_key)
+            .and_then(|grant| grant.system.clone())),
+        Some("macos aarch64".to_owned())
+    );
+}
+
 /// The words come from one value of each side, and a guest is bound to its
 /// own before it sees the host's (PRD D-17): the host's operator is shown
 /// the words of the value the guest committed to, and a guest that opens

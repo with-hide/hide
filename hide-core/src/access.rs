@@ -1586,6 +1586,7 @@ mod tests {
             device_id: "mini".into(),
             name: "Mac mini".into(),
             named: false,
+            system: None,
             opens,
             opened_by,
             connected: true,
