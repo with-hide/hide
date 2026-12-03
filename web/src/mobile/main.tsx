@@ -14,7 +14,6 @@ import { openKey } from "./protocol";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { followNativeLinks } from "./nativeLink";
 import { followPushOpens, pushOpenAddress } from "./pushOpen";
-import { hostedPhone } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
 import { followVisualViewport } from "./viewport";
 import { patch, usePhone } from "./store";
@@ -41,9 +40,7 @@ usePhone.subscribe((state, previous) => {
 });
 
 if (serviceWorkerAllowed()) {
-  void navigator.serviceWorker.register(hostedPhone() ? "/sw.js" : "/m/sw.js", { scope: hostedPhone() ? "/" : "/m/" }).catch(() => {
-    if (hostedPhone()) patch({ relayError: "loadError" });
-  });
+  void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => patch({ relayError: "loadError" }));
   // A tapped notification while the app is open: the worker names the agent (B32).
   navigator.serviceWorker.addEventListener("message", (event: MessageEvent<{ type?: string; tag?: string }>) => {
     const key = event.data?.type === "open" && event.data.tag ? openKey(event.data.tag) : null;
@@ -52,7 +49,7 @@ if (serviceWorkerAllowed()) {
 }
 
 // The app's Keychain read is asynchronous. Until it resolves there is no unpaired state to show.
-if (appHost() && hostedPhone()) patch({ screen: "starting" });
+if (appHost()) patch({ screen: "starting" });
 start();
 
 const container = document.getElementById("root");

@@ -1,7 +1,6 @@
 // The phone settings' steps a spec takes, on the screen that holds them since
 // Settings › Mobile folded into Settings › Devices (UI_BEHAVIOR.md, Settings ›
-// Devices' phones): the phone group, its connection window with the direct
-// Tailscale way under Advanced, and the QR window Add device › Phone opens.
+// Devices' phones): the phone group and the QR window Add device › Phone opens.
 import { expect, type Locator, type Page } from "@playwright/test";
 import { chord } from "./chords";
 
@@ -14,29 +13,14 @@ export async function openPhoneGroup(page: Page): Promise<Locator> {
   return group;
 }
 
-/** Opens Phone connection, the window that holds the relay's state and, under Advanced, Tailscale and its checks. */
-export async function openPhoneConnection(page: Page): Promise<Locator> {
-  await page.locator("[data-mobile-method-open]").click();
-  const dialog = page.locator("[data-mobile-method-dialog]");
-  await expect(dialog).toBeVisible();
-  await dialog.getByText("Advanced · Connect directly with Tailscale", { exact: true }).click();
-  return dialog;
-}
-
-/** Chooses the direct Tailscale way in Phone connection and closes the window. */
-export async function chooseDirect(page: Page): Promise<void> {
-  const dialog = await openPhoneConnection(page);
-  const direct = dialog.getByRole("switch", { name: "Use Tailscale", exact: true });
-  if ((await direct.getAttribute("aria-checked")) === "false") await direct.click();
-  await expect(direct).toHaveAttribute("aria-checked", "true");
-  await closeLayer(page, dialog);
-}
-
-/** Add device › Phone: the QR window, which turns phone access on and makes one code once the way is ready. */
-export async function openPhoneQr(page: Page): Promise<void> {
+/** Add device › Phone: the QR window, which asks for one code; returns the QR's address once the relay is up and it shows. */
+export async function openPhoneQr(page: Page): Promise<string> {
   await page.locator('[data-device-add-open="true"]').click();
   await page.locator('[data-add-choice="phone"]').click();
   await expect(page.locator("[data-mobile-pair-dialog]")).toBeVisible();
+  const qr = page.locator("[data-mobile-qr]");
+  await expect(qr).toBeVisible();
+  return (await qr.getAttribute("data-mobile-qr"))!;
 }
 
 /** Closes the QR window, which takes its code out of the page. */

@@ -12,7 +12,6 @@ import { NOTICE_OPENS, staleTags, type AgentGroup, type OwnListed, type PhoneMes
 import { patch, usePhone } from "./store";
 import { send, currentHost } from "./connection";
 import { serviceWorkerAllowed } from "./appHost";
-import { hostedPhone } from "./relayRuntime";
 import { dropHostPush, hostStore, registerHostPush } from "./hosts";
 
 export function pushSupported(): boolean {
@@ -34,25 +33,22 @@ function applicationServerKey(base64url: string): Uint8Array<ArrayBuffer> {
 async function registration(host = currentHost()): Promise<ServiceWorkerRegistration | null> {
   if (!serviceWorkerAllowed()) return null;
   try {
-    if (hostedPhone()) {
-      if (!host || usePhone.getState().relayError === "storage") return null;
-      const worker = await registerHostPush(host.room);
-      if (worker.active) return worker;
-      const pending = worker.installing ?? worker.waiting;
-      if (!pending) return null;
-      await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => { pending.removeEventListener("statechange", changed); reject(new Error("worker_timeout")); }, 15_000);
-        const changed = () => {
-          if (pending.state !== "activated" && pending.state !== "redundant") return;
-          clearTimeout(timeout); pending.removeEventListener("statechange", changed);
-          if (pending.state === "activated") resolve(); else reject(new Error("worker_failed"));
-        };
-        pending.addEventListener("statechange", changed);
-        changed();
-      });
-      return worker;
-    }
-    return await navigator.serviceWorker.ready;
+    if (!host || usePhone.getState().relayError === "storage") return null;
+    const worker = await registerHostPush(host.room);
+    if (worker.active) return worker;
+    const pending = worker.installing ?? worker.waiting;
+    if (!pending) return null;
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => { pending.removeEventListener("statechange", changed); reject(new Error("worker_timeout")); }, 15_000);
+      const changed = () => {
+        if (pending.state !== "activated" && pending.state !== "redundant") return;
+        clearTimeout(timeout); pending.removeEventListener("statechange", changed);
+        if (pending.state === "activated") resolve(); else reject(new Error("worker_failed"));
+      };
+      pending.addEventListener("statechange", changed);
+      changed();
+    });
+    return worker;
   } catch {
     return null;
   }
@@ -240,14 +236,10 @@ async function stopSubscriptions(): Promise<void> {
         const subscription = await worker?.pushManager?.getSubscription();
         if (wantsOff()) await unsubscribe(subscription);
       };
-      const outcomes = hostedPhone()
-        ? await Promise.allSettled((await hostStore().list()).map(async (host) => {
-          const worker = await navigator.serviceWorker.getRegistration(`/push/${host.room}/`);
-          if (worker && new URL(worker.scope).pathname === `/push/${host.room}/`) await stop(worker);
-        }))
-        : await Promise.allSettled([navigator.serviceWorker.getRegistration("/m/").then(async (worker) => {
-          if (worker && new URL(worker.scope).pathname === "/m/") await stop(worker);
-        })]);
+      const outcomes = await Promise.allSettled((await hostStore().list()).map(async (host) => {
+        const worker = await navigator.serviceWorker.getRegistration(`/push/${host.room}/`);
+        if (worker && new URL(worker.scope).pathname === `/push/${host.room}/`) await stop(worker);
+      }));
       failed = outcomes.some((outcome) => outcome.status === "rejected");
     } catch { failed = true; }
     if (wantsOff()) setPush({ failure: failed ? "off" : null });
@@ -281,13 +273,7 @@ export async function syncPush(): Promise<void> {
 export async function forgetPush(): Promise<void> {
   if (!serviceWorkerAllowed()) return;
   const host = currentHost();
-  if (hostedPhone()) { if (host) await dropHostPush(host.room); return; }
-  try {
-    const worker = await registration();
-    await (await worker?.pushManager.getSubscription())?.unsubscribe();
-  } catch {
-    // The device already refuses this phone; a subscription left behind is never sent to.
-  }
+  if (host) await dropHostPush(host.room);
 }
 
 /** Closes the notifications of agents no longer waiting or done, once the list is known (D-21). */

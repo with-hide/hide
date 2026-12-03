@@ -8,7 +8,7 @@ import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PairPayload, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -205,7 +205,6 @@ type PhoneState = {
   screen: Screen;
   relayError: "storage" | "busy" | "qrError" | "loadError" | null;
   deviceProtocol: number | null;
-  pair: PairPayload | null;
   refusal: Refusal | null;
   /** A live, authenticated socket. */
   connected: boolean;
@@ -359,7 +358,6 @@ const initial: PhoneState = {
   screen: "unpaired",
   relayError: null,
   deviceProtocol: null,
-  pair: null,
   refusal: null,
   connected: false,
   unreachable: false,
@@ -466,7 +464,7 @@ export function applyFrame(frame: ServerFrame): void {
   const state = usePhone.getState();
   switch (frame.type) {
     case "paired":
-      patch({ screen: "app", pair: null, installHint: true });
+      patch({ screen: "app", installHint: true });
       return;
     case "hello":
       patch({

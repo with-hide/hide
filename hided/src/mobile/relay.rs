@@ -1,5 +1,7 @@
 //! One outbound relay socket, owned by Mobile. The relay routes opaque frames;
 //! phone admission and every encrypted application frame stay in phone.rs.
+//! `serve` is the one place a phone's Noise session starts, for a relay
+//! `peer_joined` here and for the direct door (`direct.rs`) alike.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use hide_relay_protocol::{
@@ -20,22 +22,26 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 use tokio_tungstenite::{
-    connect_async_with_config,
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
     tungstenite::{
         Message, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig,
     },
 };
 
-use super::{Mobile, phone, store::RelayKeys};
+use super::{Mobile, Road, phone, store::RelayKeys};
 
 const DEADLINE: Duration = Duration::from_secs(10);
+type RelayStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 /// One budget from peer arrival through Noise and the first credential message.
 const PHONE_AUTH_DEADLINE: Duration = Duration::from_secs(10);
-const MAX_PEERS: usize = 8;
-/// The relay frames hided takes from one phone before it reads them; a
-/// phone that sends past them is closed (`receive_limit`).
+/// The phones one carrier serves at once. Each carrier has its own cap of
+/// this many: the relay link's sessions here, and the direct door's seats
+/// (`direct::Door`), so a phone can reach a full relay link by the door.
+pub(super) const MAX_PEERS: usize = 8;
+/// The frames hided takes from one phone before it reads them; a phone that
+/// sends past them is closed (`receive_limit`).
 pub(super) const INBOUND_QUEUE: usize = 8;
-const OUTBOUND_QUEUE: usize = 32;
+pub(super) const OUTBOUND_QUEUE: usize = 32;
 /// The phone application contract, independent of relay wire version. 2 is
 /// the list a parent's children hang under, with devices in one recency
 /// order (PRD mobile-companion-ui D-18). 3 adds a page View's screenshot, a
@@ -157,7 +163,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         if *stopping.borrow() {
             break;
         }
-        if !mobile.relay_desired() {
+        if !mobile.wanted() {
             tokio::select! {
                 _ = changes.changed() => {},
                 _ = stopping.changed() => break,
@@ -182,17 +188,18 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         let result = tokio::select! {
             biased;
             _ = stopping.changed() => None,
-            _ = changes.changed() => None,
-            result = connect(&mobile, keys, &mut peers) => Some(result),
+            result = connect(&mobile, keys, &mut peers, &mut changes) => Some(result),
         };
         // Cancellation drops the WebSocket before aborting all its phone owners.
         // Their registration guards release viewing and start demand on every path.
         peers.abort_all();
         while peers.join_next().await.is_some() {}
-        let Some(result) = result else {
+        // A link that ended because nothing is left to carry starts no retry.
+        let Some(Err(error)) = result else {
             attempt = 0;
             continue;
         };
+        let result: Result<(), LinkError> = Err(error);
         diagnostic(
             None,
             match &result {
@@ -221,6 +228,17 @@ pub async fn supervise(mobile: Arc<Mobile>) {
             _ = tokio::time::sleep(delay) => {},
             _ = changes.changed() => { attempt = 0; },
             _ = stopping.changed() => break,
+        }
+    }
+}
+
+/// Resolves once a change leaves the relay no longer wanted. A change that
+/// keeps it wanted (a phone paired while the QR window was open, the window
+/// closing beside a paired phone) keeps the link being made.
+async fn unwanted(mobile: &Mobile, changes: &mut tokio::sync::watch::Receiver<u64>) {
+    loop {
+        if changes.changed().await.is_err() || !mobile.wanted() {
+            return;
         }
     }
 }
@@ -416,19 +434,27 @@ struct Peer {
     task: AbortHandle,
 }
 
+/// One relay link, made and then served until it fails, or until the relay is
+/// no longer wanted (`Ok`): at once while no phone's session is on it, else
+/// once the last one ends, so a phone revoked last hears why first.
 async fn connect(
     mobile: &Arc<Mobile>,
     keys: Arc<Keys>,
     tasks: &mut JoinSet<u32>,
+    changes: &mut tokio::sync::watch::Receiver<u64>,
 ) -> Result<(), LinkError> {
-    // Wait out an in-progress Tailscale exposure before checking the saved entry.
-    // A method change cancels this future, including the wait.
-    {
-        let _reconciling = mobile.reconcile_lock.lock().await;
-        if !mobile.relay_desired() {
-            return Err(LinkError::Closed);
-        }
-    }
+    let made = tokio::select! {
+        made = admitted(mobile, &keys) => made?,
+        () = unwanted(mobile, changes) => return Ok(()),
+    };
+    serve_link(mobile, keys, tasks, changes, made).await
+}
+
+/// The relay's admission of this device: the socket and what it registered.
+async fn admitted(
+    mobile: &Arc<Mobile>,
+    keys: &Keys,
+) -> Result<(RelayStream, bool, bool), LinkError> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
@@ -486,6 +512,18 @@ async fn connect(
     })
     .await
     .map_err(|_| LinkError::Closed)??;
+    Ok((socket, push, fcm))
+}
+
+/// Serves an admitted link: the phones' sessions on it, their pushes, and
+/// the pings, until it fails or the relay is no longer wanted.
+async fn serve_link(
+    mobile: &Arc<Mobile>,
+    keys: Arc<Keys>,
+    tasks: &mut JoinSet<u32>,
+    changes: &mut tokio::sync::watch::Receiver<u64>,
+    (mut socket, push, fcm): (RelayStream, bool, bool),
+) -> Result<(), LinkError> {
     mobile.relay_state(State::Connected);
     let (outgoing, mut output) = mpsc::channel::<Output>(OUTBOUND_QUEUE);
     let (jobs, mut pushed) = mpsc::channel::<PushJob>(PUSH_QUEUE);
@@ -505,6 +543,7 @@ async fn connect(
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut heard = tokio::time::Instant::now();
     loop {
+        let carried = peers.len();
         let send = tokio::select! {
             incoming = socket.next() => {
                 heard = tokio::time::Instant::now();
@@ -517,7 +556,7 @@ async fn connect(
                                 Some(Message::Text(ClientMessage::Close { connection }.encode()?.into()))
                             } else {
                                 let (tx, rx) = mpsc::channel(INBOUND_QUEUE);
-                                let task = tasks.spawn(serve(Arc::clone(mobile), Arc::clone(&keys), connection, rx, outgoing.clone()));
+                                let task = tasks.spawn(serve(Arc::clone(mobile), Arc::clone(&keys), connection, rx, outgoing.clone(), Road::Relay));
                                 peers.insert(connection, Peer { inbound: tx, task });
                                 None
                             }
@@ -554,6 +593,13 @@ async fn connect(
                 Output::Closed { connection } if peers.remove(&connection).is_some() => Some(Message::Text(ClientMessage::Close { connection }.encode()?.into())),
                 _ => None,
             },
+            changed = changes.changed() => {
+                if changed.is_err() || (peers.is_empty() && !mobile.wanted()) {
+                    let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
+                    return Ok(());
+                }
+                None
+            }
             Some(job) = pushed.recv() => {
                 pending.send(job, std::time::Instant::now()).map(|text| Message::Text(text.into()))
             },
@@ -571,15 +617,26 @@ async fn connect(
                 .await
                 .map_err(|_| LinkError::Closed)??;
         }
+        // The last phone's session ended with nothing left to carry (it was
+        // revoked, say): the link ends after its routing close, so that phone
+        // heard why first.
+        if peers.len() < carried && peers.is_empty() && !mobile.wanted() {
+            let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
+            return Ok(());
+        }
     }
 }
 
-async fn serve(
+/// One phone's session on `road`: the Noise responder handshake, the first
+/// credential message within one budget, then the phone loop. `connection`
+/// is the carrier's number for it, which the prologue binds.
+pub(super) async fn serve(
     mobile: Arc<Mobile>,
     keys: Arc<Keys>,
     connection: u32,
     mut inbound: mpsc::Receiver<Vec<u8>>,
     outbound: mpsc::Sender<Output>,
+    road: Road,
 ) -> u32 {
     let authenticate_by = tokio::time::Instant::now() + PHONE_AUTH_DEADLINE;
     let result = async {
@@ -597,7 +654,7 @@ async fn serve(
         })
         .await
         .map_err(|_| Error::Timeout)??;
-        let mut socket = phone::Socket::relay(session, inbound, outbound.clone(), connection);
+        let mut socket = phone::Socket::new(session, inbound, outbound.clone(), connection, road);
         let first = tokio::time::timeout_at(authenticate_by, socket.recv())
             .await
             .map_err(|_| Error::Timeout)?;
@@ -611,12 +668,13 @@ async fn serve(
         if !phone::is_phone(&first) {
             return Err(Error::InvalidMessage);
         }
-        // Relay ids never collide with the loopback server's connection counter.
+        // Each road's ids keep apart from the other's and from the loopback
+        // server's connection counter.
         phone::serve_socket(
             socket,
             first,
             mobile,
-            u64::from(connection) | (1 << 63),
+            road.connection_id(connection),
             String::new(),
         )
         .await;
@@ -624,7 +682,10 @@ async fn serve(
     }
     .await;
     if let Err(error) = result {
-        diagnostic(Some(connection), &error.to_string());
+        hide_core::diagnostic!(json!({
+            "component":"mobile_relay", "kind":"relay.closed", "connection":connection,
+            "road": road.as_str(), "reason": error.to_string(),
+        }));
     }
     // Share the data queue so the peer receives its final encrypted refusal
     // before the routing close. Completion of a task is not a send barrier.

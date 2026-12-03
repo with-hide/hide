@@ -3,7 +3,8 @@
 `hide-relay-protocol` owns the routing messages, bounded binary envelope, Noise sessions and QR v2 format.
 The Rust library and its WebAssembly build execute the same implementation.
 It starts no sockets, timers, workers or persistence and makes no phone admission decision.
-The mobile transport and phone loader integrate this library separately; adding it does not switch the current Tailscale transport on its own.
+The mobile transport and phone loader integrate this library separately.
+hided carries each session on one of two roads: the relay, or its direct door over Tailscale (`hided/src/mobile/direct.rs`), which speaks the phone half of the routing messages below, so the phone's Noise session and everything in it are the same on both ([0059, The direct road](adr/0059-mobile-companion/transport-and-app.md#the-direct-road)).
 
 ## Device admission and routing
 
@@ -273,7 +274,7 @@ The Android app sends the FCM twin, `fcm_registration {token, key: {p256dh, auth
 hided answers it with the same `push_state` and keeps it in the phone's record as the third registration kind; the Web Push subscription, the APNs registration and the FCM registration each replace the others, and `push_permission {state: "denied"}`, unpairing and a `token_gone` answer remove it, while a `token_rejected` answer keeps it and writes the configuration diagnostic, as for Apple.
 Its notices are the same body, encrypted for the phone's key under the same plaintext bound (`push::MAX_APP_PLAINTEXT`), and go out as `fcm_request {id, token, payload}` with no collapse value; the app replaces an agent's earlier notification by the tag inside the body.
 They share the APNs path's queue, wait, unanswered-request cap and held-notice rule below.
-hided names the field it reads in every dial's upgrade request (`Hide-Registered-Fields: fcm`, Compatibility and deploy order) and sends `fcm_request` only after a `registered` whose `fcm` is true; without the relay method or `fcm: true` a notice for an Android phone is dropped with a diagnostic (`relay_without_fcm`).
+hided names the field it reads in every dial's upgrade request (`Hide-Registered-Fields: fcm`, Compatibility and deploy order) and sends `fcm_request` only after a `registered` whose `fcm` is true; without a relay link that registered `fcm: true` a notice for an Android phone is dropped with a diagnostic (`relay_without_fcm`).
 The page sends `fcm_registration` when the app's `HidePush.enable` or `registration` answers `{found: true, service: "fcm", token, p256dh, auth}`; an answer without `service` is the iOS app's, with `environment`.
 A released hided answers `fcm_registration` `refused_request` and keeps the session, and the page then says the computer is older than the app, as for `apns_registration`.
 A notice that finds no link is held for that phone, replaced by a newer notice for the same agent tag, at most 8 per phone and at most 60 seconds, and sent once when the link comes up; past those limits, or when the phone is gone, it is dropped with a diagnostic.
@@ -405,7 +406,7 @@ Whether iOS passes the fragment of a universal link to the app is a platform beh
 
 [BUILD.md](BUILD.md#the-hosted-phone-release) owns the hosted phone release: main CI uploads the matching `/p/<phone_protocol>/` before desktop release preparation, keeps every older protocol bundle and stops the release on upload or production-check failure.
 The relay's `phone_protocol` is only a routing hint for selecting that bundle; it grants no credential and does not bypass the Noise handshake or hided's phone admission.
-The hosted app loads no external scripts or analytics, and its production CSP permits connections only to its own origin and the relay.
+The hosted app loads no external scripts or analytics, and its production CSP permits connections only to its own origin, the relay and a computer's direct door (`wss://*.ts.net:47443`), which only the current bundle's policy names, a retained older one keeping the policy it was built with.
 The relay forwards encrypted content without reading it; the phone-site build and its host remain trusted endpoints because the browser executes that site's code.
 
 [BUILD.md](BUILD.md#mobile-relay-webassembly) owns the reproducible source build and browser import.

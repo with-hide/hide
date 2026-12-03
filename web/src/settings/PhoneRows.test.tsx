@@ -20,20 +20,11 @@ vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-const passed = { installed: "ok", logged_in: "ok", https: "ok", host_name: "mac" } as const;
-const phone = (over: Partial<PhoneRow> = {}): PhoneRow => ({ id: "p1", name: "iPhone", last_seen_ms: 0, connected: true, notifications: "on", revoke_at_ms: 7 * 86_400_000, ...over });
+const phone = (over: Partial<PhoneRow> = {}): PhoneRow => ({ id: "p1", name: "iPhone", last_seen_ms: 0, connected: true, road: "relay", notifications: "on", revoke_at_ms: 7 * 86_400_000, ...over });
 
 function frame(over: Partial<MobileState> = {}): MobileState {
   return {
-    method: "relay",
     relay: { state: "connected" },
-    enabled: true,
-    exposure: "exposed",
-    checklist: null,
-    download_url: "https://tailscale.com/download",
-    admin_url: "https://login.tailscale.com/admin/dns",
-    foreign_target: null,
-    failure: null,
     url: "https://app.withhide.dev/",
     qr: null,
     code_expires_at_ms: null,
@@ -87,16 +78,15 @@ async function openMenu(q: (selector: string) => HTMLElement | null, id: string)
 }
 const menuItems = (id: string) => [...document.querySelectorAll(`[data-mobile-phone-menu-content="${id}"] [role="menuitem"]`)].map((item) => item.textContent);
 
-it("shows a phone as a device row in its own group, with the switch at the group's head and no QR (mockup 3, 4)", async () => {
+it("shows a phone as a device row in its own group, with no switch, no way to choose and no QR (mockup 3, 4; mission-127)", async () => {
   const { events, q, unmount } = await mount(frame());
   const group = q('[data-device-section="phones"]')!;
   expect(group.querySelector("h3")?.textContent).toBe("Phones");
-  expect(q('[data-mobile-switch="true"]')?.getAttribute("aria-checked")).toBe("true");
+  expect(group.querySelector('[role="switch"]')).toBeNull();
   expect(q('[data-mobile-phone-state="p1:connected"]')?.textContent).toBe("●connected");
   expect(q('[data-mobile-phone-line="p1"]')?.textContent).toBe("Receiving notifications");
-  // The relay's state and Tailscale are one row; nothing pairs from the group itself.
-  expect(q('[data-mobile-method-open="relay"]')?.textContent).toBe("Phone connectionHide relay (Tokyo)");
-  expect(group.querySelector("[data-mobile-qr], [data-mobile-show-code], [data-mobile-problem]")).toBeNull();
+  // Nothing pairs from the group itself, and there is no way to choose.
+  expect(group.querySelector("[data-mobile-qr], [data-mobile-show-code], [data-mobile-problem], [data-mobile-method-open]")).toBeNull();
   // Showing the tab makes no code (B58).
   expect(kinds(events)).toEqual(["mobile_observe"]);
   await openMenu(q, "p1");
@@ -109,40 +99,60 @@ it("says why phones cannot connect in one line over the rows only while the rela
   const { events, q, press, set, unmount } = await mount(frame({ relay: { state: "connecting" } }));
   expect(q("[data-mobile-problem]")).toBeNull();
   await set({ relay: { state: "retrying" } });
-  expect(q('[data-mobile-problem="relay"]')?.textContent).toBe("Relay unreachable · RetryingRetry now");
+  expect(q('[data-mobile-problem="retrying"]')?.textContent).toBe("Relay unreachable · RetryingRetry now");
   await press('[data-mobile-retry="true"]');
   expect(kinds(events)).toContain("mobile_retry");
   await set({ relay: { state: "refused", reason: "unsupported_version" } });
-  expect(q('[data-mobile-problem="relay"]')?.textContent).toBe("This Hide is too oldUpdate");
-  // Switched off, a relay that is off is not a problem to show.
-  await set({ enabled: false, relay: { state: "off" }, exposure: "off" });
+  expect(q('[data-mobile-problem="refused"]')?.textContent).toBe("This Hide is too oldUpdate");
+  // With no phone and no QR window the relay is off, which is not a problem to show.
+  await set({ relay: { state: "off" }, phones: [] });
   expect(q("[data-mobile-problem]")).toBeNull();
   await unmount();
 });
 
-it("names a failing Tailscale step over the rows, and keeps the steps and the switch in Phone connection", async () => {
-  const { q, press, unmount } = await mount(frame({ method: "tailscale", relay: { state: "off" }, exposure: "checking", checklist: { ...passed, logged_in: "failed" } }));
-  expect(q('[data-mobile-problem="tailscale"]')?.textContent).toBe("Not signed in to Tailscale");
-  await press('[data-mobile-method-open="tailscale"]');
-  expect(q('[data-mobile-method-dialog="tailscale"]')).not.toBeNull();
-  expect(q('[data-mobile-step="logged_in"]')).not.toBeNull();
+it("says a phone paired the old Tailscale way needs the QR again, and its button opens the QR window (mission-127)", async () => {
+  const { events, q, press, unmount } = await mount(frame({ phones: [phone(), phone({ id: "old", name: "iPad", connected: false, road: null, rescan: true })] }));
+  expect(q('[data-mobile-rescan="old"]')?.textContent).toBe("Paired the old way · Scan the QR again to connect");
+  expect(q('[data-mobile-rescan="p1"]')).toBeNull();
+  expect(q('[data-mobile-phone-line="old"]')).toBeNull();
+  await press('[data-mobile-rescan-qr="old"]');
+  expect(q('[data-mobile-pair-dialog="true"]')).not.toBeNull();
+  expect(kinds(events).at(-1)).toBe("mobile_show_code");
+  await escape();
+  // 빼기 still takes it away.
+  await openMenu(q, "old");
+  expect(menuItems("old")).toEqual(["Rename", "Connection details…", "Disconnect…"]);
+  await escape();
   await unmount();
 });
 
-it("asks computer or phone first; Phone turns phone access on, shows one code once ready, and closing ends it (mockup 6, B58)", async () => {
-  const { events, q, press, set, unmount } = await mount(frame({ enabled: false, relay: { state: "off" }, exposure: "off", phones: [] }));
+it("names a connected phone's road in its connection details, and none while it is away (mission-127)", async () => {
+  const { q, press, unmount } = await mount(frame({ phones: [phone({ road: "direct" }), phone({ id: "p2", name: "Android", connected: false, road: null })] }));
+  await openMenu(q, "p1");
+  await press('[data-mobile-details="p1"]');
+  expect(q('[data-mobile-road="direct"]')?.textContent).toBe("Direct · Tailscale");
+  await escape();
+  await openMenu(q, "p2");
+  await press('[data-mobile-details="p2"]');
+  expect(q('[data-mobile-details-dialog="p2"]')).not.toBeNull();
+  expect(q("[data-mobile-road]")).toBeNull();
+  await escape();
+  await unmount();
+});
+
+it("asks computer or phone first; Phone asks for one code as it opens, shows the relay until the code comes, and closing ends it (mockup 6, B58)", async () => {
+  const { events, q, press, set, unmount } = await mount(frame({ relay: { state: "off" }, phones: [] }));
   await press('[data-device-add-open="true"]');
   expect([...document.querySelectorAll("[data-add-choice]")].map((choice) => choice.getAttribute("data-add-choice"))).toEqual(["computer", "phone"]);
   expect(q("[data-add-kind]")).toBeNull();
   await press('[data-add-choice="phone"]');
   expect(q("[data-add-device-dialog]")).toBeNull();
-  expect(q('[data-mobile-pair-dialog="relay"]')).not.toBeNull();
-  expect(kinds(events)).toEqual(["mobile_observe", "mobile_enable"]);
-  // No code until the relay is ready, and then one.
-  await set({ enabled: true, relay: { state: "connecting" }, exposure: "checking" });
+  expect(q('[data-mobile-pair-dialog="true"]')).not.toBeNull();
+  expect(kinds(events)).toEqual(["mobile_observe", "mobile_show_code"]);
+  // The relay comes up for the code, which hided makes once it is connected.
+  await set({ relay: { state: "connecting" } });
   expect(q('[data-mobile-connection="connecting"]')).not.toBeNull();
-  await set({ relay: { state: "connected" }, exposure: "exposed" });
-  await set({ qr: "https://app.withhide.dev/#pair=x", code_expires_at_ms: 300_000 });
+  await set({ relay: { state: "connected" }, qr: "https://app.withhide.dev/#pair=x", code_expires_at_ms: 300_000 });
   expect(kinds(events).filter((kind) => kind === "mobile_show_code")).toHaveLength(1);
   expect(q("[data-mobile-qr]")?.getAttribute("data-mobile-qr")).toBe("https://app.withhide.dev/#pair=x");
   expect(q("[data-mobile-countdown]")?.textContent).toBe("Code expires in 5:00");
@@ -247,9 +257,9 @@ it("draws the same phone group on a paired machine's view, where Add device open
   // It adds no computer (B52): Add device is a phone's, the QR window with no question first.
   await press('[data-device-add-open="true"]');
   expect(q("[data-add-device-dialog]")).toBeNull();
-  await set({ relay: { state: "connected" } });
-  expect(q('[data-mobile-pair-dialog="relay"]')).not.toBeNull();
+  expect(q('[data-mobile-pair-dialog="true"]')).not.toBeNull();
   expect(kinds(events).at(-1)).toBe("mobile_show_code");
+  await set({ relay: { state: "connected" } });
   await set({ qr: "https://app.withhide.dev/#pair=x", code_expires_at_ms: 300_000 });
   expect(q("[data-mobile-qr]")?.getAttribute("data-mobile-qr")).toBe("https://app.withhide.dev/#pair=x");
   await escape();

@@ -73,6 +73,7 @@ fn host_env(root: &Path) -> Env {
         access: None,
         tailscale_bin: Some(root.join("no-tailscale")),
         relay_url: "ws://127.0.0.1:9/ws".to_owned(),
+        direct_check_loopback: false,
         peer_direct: Some("127.0.0.1:0".parse().unwrap()),
         peer_relay: None,
         peer_relay_only: false,

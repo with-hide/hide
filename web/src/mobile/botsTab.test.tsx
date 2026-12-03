@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import type { PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
+import { openPairing, pairingPage } from "./pairingPage";
 
 /** What the page scrolled into sight, which jsdom does not do itself. */
 const scrolled = vi.hoisted(() => {
@@ -67,6 +68,7 @@ async function connect() {
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   FakeSocket.instances = [];
+  pairingPage();
   vi.resetModules();
   const { App } = await import("./App");
   const connection = await import("./connection");
@@ -74,7 +76,7 @@ async function connect() {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  store.patch({ screen: "pair", pair: { v: 1, endpoint: "https://mac.example.ts.net", code: "code" } });
+  await openPairing(connection);
   // The sockets this test's app opened, each read by its own handle.
   const opened: FakeSocket[] = [];
   let socket!: FakeSocket;

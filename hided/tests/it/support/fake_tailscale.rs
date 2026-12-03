@@ -1,6 +1,6 @@
 //! A `tailscale` CLI that keeps its whole state in files in the test's own
-//! folder, so nothing reaches the machine's Tailscale; the Mobile and move
-//! tests share it.
+//! folder, so nothing reaches the machine's Tailscale; the Mobile tests use
+//! it.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -10,11 +10,13 @@ use serde_json::{Value, json};
 
 pub const DNS: &str = "mac.tailnet-name.ts.net";
 
-/// A `tailscale` that answers from files under `state`: `status.json`,
-/// `serve.json`; `fail-serve` makes every serve change fail, `fail-remove`
-/// only removals, and `apply-then-fail` applies an add and then fails it
-/// (a `serve --bg` that timed out after it took); with `funnel` a removal
-/// leaves the Funnel flag in place; every call is appended to `calls.log`.
+/// A `tailscale` that answers from files under `state`: `status.json`, and
+/// one `entry-<https port>` per serve entry holding the address it proxies
+/// to, which `serve status` lists as the real CLI does, unless `serve.json`
+/// stands in for the whole answer (someone else's configuration);
+/// `fail-serve` makes every serve change fail, `fail-remove` only removals,
+/// and `apply-then-fail` applies an add and then fails it (a `serve --bg`
+/// that timed out after it took); every call is appended to `calls.log`.
 /// `hold-status` keeps `status` from answering while the file exists (at most
 /// 20 s, so a test that panics leaves no script waiting), and `hold-pipes`
 /// makes `status` leave a process behind that keeps its output open, as a
@@ -54,13 +56,25 @@ case "$1" in
     case "$*" in *--peers=false*) cat "$S/status.json" ;; *) cat "$S/status-with-peers.json" 2>/dev/null || cat "$S/status.json" ;; esac ;;
   serve)
     shift
-    if [ "$1" = status ]; then cat "$S/serve.json" 2>/dev/null || echo '{{}}'; exit 0; fi
+    if [ "$1" = status ]; then
+      if [ -e "$S/serve.json" ]; then cat "$S/serve.json"; exit 0; fi
+      tcp=""; web=""; sep=""
+      for f in "$S"/entry-*; do
+        [ -e "$f" ] || continue
+        p=${{f##*/entry-}}; t=$(cat "$f")
+        tcp="$tcp$sep\"$p\":{{\"HTTPS\":true}}"
+        web="$web$sep\"{dns}:$p\":{{\"Handlers\":{{\"/\":{{\"Proxy\":\"$t\"}}}}}}"
+        sep=","
+      done
+      if [ -z "$tcp" ]; then echo '{{}}'; else echo "{{\"TCP\":{{$tcp}},\"Web\":{{$web}}}}"; fi
+      exit 0
+    fi
     if [ -e "$S/fail-serve" ]; then echo "serve config denied: access denied" >&2; exit 1; fi
-    last=""; for a in "$@"; do last="$a"; done
+    port=443; last=""
+    for a in "$@"; do case "$a" in --https=*) port=${{a#--https=}} ;; esac; last="$a"; done
     if [ "$last" = off ] && [ -e "$S/fail-remove" ]; then echo "remove denied" >&2; exit 1; fi
-    if [ "$last" = off ] && [ -e "$S/funnel" ]; then echo '{{"AllowFunnel":{{"{dns}:443":true}}}}' > "$S/serve.json"; exit 0; fi
-    if [ "$last" = off ]; then echo '{{}}' > "$S/serve.json"; exit 0; fi
-    printf '{{"TCP":{{"443":{{"HTTPS":true}}}},"Web":{{"{dns}:443":{{"Handlers":{{"/":{{"Proxy":"%s"}}}}}}}}}}' "$last" > "$S/serve.json"
+    if [ "$last" = off ]; then rm -f "$S/entry-$port"; exit 0; fi
+    printf '%s' "$last" > "$S/entry-$port"
     if [ -e "$S/apply-then-fail" ]; then echo "timed out" >&2; exit 1; fi
     ;;
   *) exit 2 ;;
@@ -88,21 +102,29 @@ esac
         );
     }
 
-    pub fn https_off(&self) {
-        self.status(json!({"BackendState": "Running", "Self": {"DNSName": format!("{}.", self.dns), "HostName": "mac"},
-            "CurrentTailnet": {"MagicDNSEnabled": true}}));
-    }
-
     pub fn ready(&self) {
         self.status(json!({"BackendState": "Running", "Self": {"DNSName": format!("{}.", self.dns), "HostName": "mac"},
             "CurrentTailnet": {"MagicDNSEnabled": true}, "CertDomains": [self.dns]}));
     }
 
+    /// What `serve status` answers now, read from the files without running
+    /// the CLI, so a test's look leaves no call in `calls.log`.
     pub fn serve(&self) -> Value {
-        std::fs::read_to_string(self.state.join("serve.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or(json!({}))
+        if let Ok(text) = std::fs::read_to_string(self.state.join("serve.json")) {
+            return serde_json::from_str(&text).unwrap_or(json!({}));
+        }
+        let mut answer = json!({});
+        for entry in std::fs::read_dir(&self.state).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(port) = name.strip_prefix("entry-") else {
+                continue;
+            };
+            let target = std::fs::read_to_string(entry.path()).unwrap();
+            answer["TCP"][port] = json!({"HTTPS": true});
+            answer["Web"][format!("{}:{port}", self.dns)] =
+                json!({"Handlers": {"/": {"Proxy": target}}});
+        }
+        answer
     }
 
     pub fn set_serve(&self, value: Value) {
@@ -113,11 +135,18 @@ esac
         std::fs::read_to_string(self.state.join("calls.log")).unwrap_or_default()
     }
 
-    pub fn proxy(&self) -> Option<String> {
+    /// Where the entry on HTTPS port `https_port` proxies to, if one is there.
+    pub fn proxy(&self, https_port: u16) -> Option<String> {
         self.serve()
-            .pointer(&format!("/Web/{}:443/Handlers/~1/Proxy", self.dns))
+            .pointer(&format!("/Web/{}:{https_port}/Handlers/~1/Proxy", self.dns))
             .and_then(Value::as_str)
             .map(str::to_owned)
+    }
+
+    /// An entry on `https_port` proxying to `target`, as an earlier `serve`
+    /// command left it.
+    pub fn add_entry(&self, https_port: u16, target: &str) {
+        std::fs::write(self.state.join(format!("entry-{https_port}")), target).unwrap();
     }
 
     /// From now on `status` waits until `release_status`.
@@ -185,18 +214,6 @@ esac
                 tokio::time::Instant::now() < deadline,
                 "tailscale status was run {} times, not {count}",
                 self.status_runs()
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    }
-
-    /// Switch-off shows `off` at once and removes the entry right after it.
-    pub async fn wait_until_removed(&self) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while self.proxy().is_some() {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "hide's serve entry was never removed"
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }

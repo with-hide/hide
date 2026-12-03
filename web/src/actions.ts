@@ -1720,18 +1720,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       updateUiState(host === "electron" ? { shortcut_bindings: bindings } : { browser_shortcut_bindings: bindings });
     },
 
-    /** Whether this page is looking at the Agents tab; the daemon owns the core's flag. */
-    /** Settings › Devices' 폰에서 Hide 열기; hided connects the relay or runs tailscale serve (PRD mobile-companion D-06). */
-    setMobileEnabled(enabled: boolean) {
-      dispatch({ schema_version: 2, kind: "mobile_enable", payload: { enabled } });
-    },
-    setMobileMethod(method: "relay" | "tailscale") {
-      dispatch({ schema_version: 2, kind: "mobile_method", payload: { method } });
-    },
+    /** The relay is down or refused: try it again now rather than at the next backoff. */
     retryMobile() {
       dispatch({ schema_version: 2, kind: "mobile_retry", payload: {} });
     },
-    /** Settings › Devices open or closed on this machine's own window: hided rechecks the checklist while it is open; a code is made only by the QR window. */
+    /** Settings › Devices open or closed on this machine's own window: hided sends the `mobile` frame while it is open; a code is made only by the QR window. */
     observeMobile(observing: boolean) {
       dispatch({ schema_version: 2, kind: "mobile_observe", payload: { observing } });
     },

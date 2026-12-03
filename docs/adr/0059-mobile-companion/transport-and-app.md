@@ -1,18 +1,18 @@
 # Transport, the phone app and pairing
 
-- Code: `hided/src/mobile/relay.rs`, `hided/src/mobile/tailscale.rs`, `hided/src/mobile/phones.rs`, `hide-relay-protocol/`, `web/src/mobile/loader.tsx`, `web/src/mobile/hosts.ts`
+- Code: `hided/src/mobile/relay.rs`, `hided/src/mobile/direct.rs`, `hided/src/mobile/tailscale.rs`, `hided/src/mobile/phones.rs`, `hide-relay-protocol/`, `web/src/mobile/loader.tsx`, `web/src/mobile/hosts.ts`, `web/src/mobile/relaySocket.ts`
 - Index: [0059-mobile-companion.md](../0059-mobile-companion.md)
 
 ## Decision
 
 ### The mobile companion
 
-On macOS, Windows and Linux, turn on Mobile in Settings and scan its QR with the phone camera to open `app.withhide.dev`.
-No Tailscale installation, Hide account or payment is needed for the default relay connection.
+On macOS, Windows and Linux, open the QR from Settings › Devices › Add device › 폰 (or `hide phone pair`) and scan it with the phone camera to open `app.withhide.dev`; every phone pairs with that one QR, and there is nothing to turn on or choose (mission-127).
+No Tailscale installation, Hide account or payment is needed.
 The phone and the computer encrypt their messages before sending them through Hide's relay in Tokyo.
 The relay passes those encrypted messages between them and cannot read conversations, commands or phone credentials; it sees routing identifiers, connection times and traffic sizes.
 The computer must remain awake and connected; the relay stores no messages to deliver later.
-Tailscale remains an advanced direct option, with its system support recorded in [INSTALL.md](../../INSTALL.md#what-each-system-supports).
+When this computer is on a tailnet with HTTPS certificates, the phone app may carry the same encrypted session straight to it over Tailscale instead of the relay (the direct road, below); it is never a step, a setting or a second QR, and its system support is recorded in [INSTALL.md](../../INSTALL.md#what-each-system-supports).
 
 The shared relay library and its WASM boundary are specified in [RELAY_PROTOCOL.md](../../RELAY_PROTOCOL.md).
 The hosted phone uses its WASM initiator.
@@ -23,12 +23,12 @@ The phone's own language and light or dark choice are the one exception to "the 
 The loader and the app read the same module, so the start page and every protocol bundle of an origin agree; the app's language is that choice, else the core's `interface_language`, else the phone's language, and `followPhoneTheme` is the one function that puts the `dark` class on the page.
 The start page has no core to ask, so the app keeps the last core's explicit `interface_language` beside it (`hide.phone.macLanguage`, written only when an `agents` frame changes it, removed while the core follows its system) and the start page resolves its language from the same three in the same order (`startLanguage`).
 Each row of the phone's `devices` carries `link` (`DeviceLink` in `hide-core/src/agent_state/tally.rs`: `ssh`, `wsl`, `peer` or `inbound`), read off the navigator's device row the registration made; it is optional on the wire, so a phone bundle that predates it ignores it and a phone against a core that predates it draws no mark.
-Mobile is off until the operator turns it on in Settings › Devices' phone group (폰에서 Hide 열기, or Add device › 폰, which turns it on), and it is kept in `mobile.json` beside the daemon's state (the switch, selected method, last direct scope, push mode, owned serve entry, VAPID key, device signing seed and Noise static key), written through a temporary file at mode 0600.
-An older file without a method keeps Tailscale when it has a Serve record or last tailnet; a new setup defaults to relay.
+There is no switch: the phones' roads run only while a phone is paired or the QR window wants a code (`Mobile::wanted` in `hided/src/mobile/mod.rs`).
+`mobile.json` beside the daemon's state keeps the push mode, the owned serve entry, the VAPID key, the device signing seed and the Noise static key, written through a temporary file at mode 0600; an older file's method and last tailnet are read past and gone at its next write; its switch is read once, and a file that says phone access was off ends every phone it kept at the next start, before anything can admit them, so an update never turns phones back on (`Mobile::start`); the serve entry it recorded on 443 for the `/m/` page is removed by the door's pass (below).
 The relay keys are made when Mobile starts using the relay, and decoded once per daemon and shared by admission, QR and push payloads, so no notice waits for the relay's first pass to name its room.
 
 The default transport is `mobile/relay.rs`: one outbound WebSocket to `wss://relay.withhide.dev/ws`, with the validated `HIDE_RELAY_URL` override for tests and development (plaintext `ws` is loopback-only).
-The supervisor owns that socket and at most eight phone tasks; switching off, changing method, closing the move gate or shutting down cancels the link and joins its phone tasks.
+The supervisor owns that socket and at most eight phone tasks; the link ends once its last phone task has closed and the roads are no longer wanted (the QR window closed with no phone paired, the last phone removed), and closing the move gate or shutting down cancels it and joins its phone tasks.
 Each peer has eight inbound frames, and the link has a shared 32-frame outbound queue; a full queue closes the affected peer with a content-free diagnostic.
 Encrypted data and its routing close share that queue so the final refusal always precedes close.
 Admission and sends have ten-second deadlines; each phone has one ten-second budget from arrival through Noise and its first credential message, and an unauthenticated connection never takes a paired-phone slot.
@@ -38,25 +38,27 @@ A lost link reconnects with equal jitter, from 0.5-1 second up to 15-30 seconds,
 The existing per-phone input request ledger survives link loss; input work runs beside the socket and is not aborted with it.
 The blocking write itself owns a settlement guard, so cancellation of even its async waiter cannot leave a request permanently in flight; a panic settles uncertain.
 The reconnecting phone reads the written, in-flight, refused or uncertain outcome without repeating an ambiguous write.
-A method change waits for any Tailscale exposure in progress and its owned entry's removal before the relay can connect.
-If the Tailscale CLI is gone, the obsolete ownership record is dropped and relay may connect, while the connection line retains the cleanup failure for the current daemon session.
 
-Tailscale remains the advanced direct method, and `mobile/tailscale.rs` is the only file that knows its CLI.
-It finds the CLI at `HIDE_TAILSCALE_BIN`, then the macOS app bundle's `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, then `tailscale` on PATH, and reads `tailscale status --json --peers=false` for the backend state, `Self.DNSName`, `Self.HostName`, MagicDNS and `CertDomains`; every command runs with a fifteen-second bound.
+#### The direct road
+
+Tailscale carries only the direct road, and `mobile/tailscale.rs` is the only file that knows its CLI.
+It finds the CLI at `HIDE_TAILSCALE_BIN`, or, only for a core on the account's own state folder under the account's own home as the system names it, the macOS app bundle's `/Applications/Tailscale.app/Contents/MacOS/Tailscale` (or Windows' `%ProgramFiles%\Tailscale\tailscale.exe`), then `tailscale` on PATH; any other core, which is every test and every isolated run, isolated by `HIDE_STATE_DIR` or by `HOME` alone, runs no Tailscale unless that variable names one, since serve entries belong to the machine (`CliSource` in `mobile/tailscale.rs`, the same rule as the guardrails file).
+It reads `tailscale status --json --peers=false` for the backend state, `Self.DNSName`, `Self.HostName`, MagicDNS and `CertDomains`; every command runs with a fifteen-second bound.
 The status is read without the peers because the full answer lists every peer at about 1.2 KB each (34 KB on a tailnet of 27, 3 KB without them) and would pass the 1 MiB a command may print on a tailnet of some 900, blocking Mobile; hided reads none of the peers' fields, and an answer past the bound is a failure that names the bound, never a cut one.
 Every command carries `TAILSCALE_BE_CLI=1`: the app bundle's executable is both the app and its CLI, and it acts as the CLI only when its environment looks like a terminal (`SHLVL`, `TERM`, `TERM_PROGRAM` or `PS1`), which hided's never does, so without the variable every command started the app and timed out ([Tailscale CLI](https://tailscale.com/kb/1080/cli), macOS); the plain CLI on Linux and Windows does not read it.
 Every command runs as an owned child under a 15 s deadline and a 1 MiB output bound (`OwnedChild::capture_until` in `hide-platform`, on a blocking task) and is answered when it has exited and its tree has ended, never when its output closes: on macOS a child another thread starts while the command's pipes are being made keeps the write end for as long as it lives (the platform layer's account of #729), and waiting for the output's end ran a command that had exited in milliseconds to the deadline, which failed a `status` read and, twice in a row, took the exposure down (with-hide/hide-private#524).
-hided binds loopback as before and adds `tailscale serve --bg --yes --https=443 http://127.0.0.1:<port>`, then confirms the entry with `serve status --json` before a QR is shown.
-It records the entry before running the add, so an add that took effect and then failed or timed out is still recognised as its own on the next pass.
-It refuses to expose while `AllowFunnel` covers that HTTPS 443 name, in the saved config or a foreground session's, because Funnel would publish the address to the internet, and says so on screen; a Funnel turned on after exposure takes hide's entry down and closes every phone until it is off.
-A change of hide's own settings (the switch, the method) and the start each owe one pass, and a pass settles every change it read, so two changes that arrive before a pass starts run one pass and never a second one against Tailscale as the first left it; Settings opening and the clocks below force a pass because they ask Tailscale again (`PassOwed` in `hided/src/mobile/mod.rs`).
-Settings › Devices rechecks every three seconds while this machine's own window shows it, and with no one watching hided reconciles once a minute while Mobile is on, and while a removal is still owed after it was switched off, so a Tailscale that starts late is picked up and a failing command is retried at that pace; an exposed Mobile keeps its exposure through one failed Tailscale read and drops it on the second in a row, and a pairing code is minted only by `mobile_show_code` (the QR window Add device › 폰 opens), never by opening the tab, by a background pass or by a phone pairing; `mobile_hide_code` (the QR window closing), the last Devices page closing, and a pass that finds the code expired take it out of the frame.
-It owns only the entry it recorded (`{dns_name, port, added_at}`): an HTTPS 443 handler it did not record is shown as the foreign target and left alone, an entry for its old port is replaced, and switching off or a clean exit removes it with `serve --yes --https=443 --set-path=/ off`.
-Every start reconciles the record, so a crash's leftover entry is repaired or removed on the next start; `run_daemon` answers SIGTERM and SIGINT with the same shutdown, which removes the entry before the process exits.
-A failed command leaves Mobile unexposed with the step that failed on screen, and its command line and stderr go to a `mobile_transport` record; a removal that fails at switch-off stays on screen and is retried until it succeeds, and shutdown waits for a reconcile already running.
-While exposed, `https://<Self.DNSName>` joins the allowed WebSocket Origins, and only a phone handshake may use it; a desktop handshake from that Origin is closed with 4002.
-A request that arrives through `tailscale serve` (a forwarded-for or Tailscale identity header, or a Host that is not loopback) reaches only `/m`, `/m/*`, `/assets/*` and `/ws`, everything else answers 404, and its `/ws` takes only a phone handshake from the Mac's tailnet Origin while Mobile is exposed, whatever other Origin it claims, with a 64 KiB frame limit.
-Every handshake has ten seconds to send its first frame.
+`mobile/direct.rs` owns the road: the daemon's one tailnet path, `/phone`, is a WebSocket that speaks the phone half of the relay's admission (`phone {version, room}` answered `joined {connection, phone_protocol}`, then the same binary envelopes) and hands each socket to the same `relay::serve` a relay `peer_joined` reaches, so both roads run one session path, with its Noise handshake against the QR's key, its credential inside the session and its eight-phone cap; TLS is only the carrier.
+While the roads are wanted, hided adds `tailscale serve --bg --yes --https=47443 http://127.0.0.1:<port>` and confirms the entry with `serve status --json`; 47443 (`DIRECT_PORT`, which the phone build names too and a test holds equal) is not 443, so a person's own HTTPS entry is never in the way, and not 443, 8443 or 10000, the only ports Funnel publishes, so the door is never public.
+It records the entry before running the add, so an add that took effect and then failed or timed out is still recognised as its own on the next pass; it owns the entry it recorded (`{dns_name, https_port, port, added_at}`), replaces its own entry for an old daemon port, and removes it with `serve --yes --https=47443 --set-path=/ off` once the roads are not wanted and at a clean exit.
+An entry in Hide's shape that the record does not name, the lone `/` handler on 47443 proxying to a loopback port, is judged by where it points: this daemon's own port is taken back and recorded (a record another Tailscale account overwrote), and a port that refuses a connection is replaced (a daemon killed with its state folder); one whose target answers, and any other handler there, is someone's and stays, so a stale entry never closes the door for good and a live server is never replaced (`Ownership::Unclaimed`).
+The next start's pass repairs or removes a crash's leftover, and removes the entry an older build recorded on 443 for the `/m/` page the same way, only while `serve status` still shows it as Hide's; a Tailscale CLI that is gone drops the record and leaves the entry to its owner.
+A pass runs within the resident loop's three-second tick of a change in what the roads need, and once a minute while they are wanted or a recorded entry remains (`BACKGROUND_INTERVAL`), so a Tailscale that starts late is picked up; after each pass that could not open the door the minute doubles, up to sixteen (`direct::door_interval`), while a change such as the QR window opening still runs one at once.
+The pass runs one at a time as a task beside the resident loop, never inside it, so a pass waiting on Tailscale or on its own 30 s check holds no notice, delivery pass or pairing expiry, and the reason it gives for a closed door is recorded once until it changes or the door opens.
+A phone's `hello` names the door (`direct`, this machine's tailnet name) only when Tailscale runs and is signed in, MagicDNS is on, `CertDomains` covers the name, the entry on 47443 is Hide's, and hided's own `wss://` open of the door through Tailscale answered within 30 s (a name's first request waits while tailscaled fetches its certificate, more than 10 s measured on Windows); anything else is a `mobile_direct` or `mobile_transport` diagnostic record, the hello names no door, the relay carries the phone and no screen says so.
+A request that arrives through `tailscale serve` (a forwarded-for or Tailscale identity header, or a Host that is not loopback) reaches only `/phone`, and everything else answers 404; `/phone` asks for no Origin or token, since the session decides, and reads nothing about the request, its forwarded address and tailnet login included.
+A door socket has ten seconds to name its room, and the door answers only while the roads are wanted, refusing anyone else as offline the way the relay does while its link is down, so no keys are made for a caller.
+The phone tries the door only inside the iOS and Android apps, though every current bundle's content policy allows `wss://*.ts.net:47443`, a page in a browser staying on the relay, only for a name ending `.ts.net`, and at most 3 s before the same session goes by the relay (`DIRECT_WITHIN_MS` in `web/src/mobile/relaySocket.ts`); a door that failed, or whose session ended before its first message, rests 10 minutes, in memory only, or until the phone is back online or in the foreground, and the name is kept with the saved computer and dropped when a hello carries none.
+Each phone row of the `mobile` frame carries `road`, `direct` or `relay` while connected, and the `hide_active` usage event counts phones by road.
 
 The core decides the phone list: `hide_core::agent_state::phone::project` returns the groups, and the phone draws them without sorting, nesting or cutting anything itself.
 It reuses the sidebar's rules instead of a second set: the tree depth is `lineage::TREE_LEVELS`, a parent's children come from `lineage::children_in_order` (the parent's own child order, the most urgent `tree_rank` first, which the sidebar's `sidebar_tree` calls too, so the two cannot order siblings differently), the raised caps are `scope::RAISED_SHOWN`, and `lineage::SIBLINGS_SHOWN` is the five siblings per parent.
@@ -75,7 +77,7 @@ The wire types are the `phone` module of `hide-core/src/agent_state/tally.rs`, `
 
 The phone app is a static shell and a data channel, kept apart.
 
-`web/src/mobile/loader.tsx` is the small start page for `app.withhide.dev`; `web/src/mobile/main.tsx` is the same phone UI served directly at `/m/` and as a versioned relay bundle.
+`web/src/mobile/loader.tsx` is the small start page for `app.withhide.dev`; `web/src/mobile/main.tsx` is the phone UI, built as a versioned bundle; a computer serves no phone page of its own.
 `pnpm --dir web build:phone` writes `web/phone-dist/`: the root `index.html`, `protocols.json`, root manifest and `/sw.js`, shared icons, and `/p/<PHONE_PROTOCOL>/index.html` with its own hashed assets.
 `PHONE_PROTOCOL` is declared in `web/src/mobile/phoneVersion.ts` and, as the number the relay announces, in `hided/src/mobile/relay.rs`; the two are raised together, and only for a change an older side would misread.
 It is 5: protocol 2 is the agents frame that carries the list as a tree (below), protocol 3 a page View's screenshot, protocol 4 the `prs` frame with the pull request requests (below), and protocol 5 the `html` kind of a View and its `look_head` mode (below).
@@ -102,7 +104,6 @@ The QR fragment is cleared synchronously before WASM initialization and relay ac
 `relaySocket.ts` is the socket boundary used by the existing connection and command code: the shared WASM crate performs Noise NK, then the first encrypted message carries `{client_kind:"phone", pair}` or `{client_kind:"phone", token}`.
 This boundary compares the relay's phone protocol with its own bundle before starting Noise, for both the main connection and every presence observer.
 A mismatch closes without a handshake, credential or app frame; the main connection returns to the loader, while a list observer stops retrying and gives its row both versions and a loader action.
-The direct `/m/` socket keeps its existing handshake and UI.
 A relay socket owns its handshake deadline, chunk deadline check, and Noise memory; closing disposes all of them, and the browser send buffer is capped at 1 MiB with no retained application send queue.
 Reconnection keeps the existing command request identities and adds jitter; no action is automatically replayed by the transport.
 The host picker opens at most one extra read-only connection per other saved device only while its list is visible; it authenticates for counts but never opens an agent detail or sends an action.
@@ -119,31 +120,23 @@ The same `/sw.js` is registered once at `/` for the shell and once at `/push/<ro
 Removing a device unsubscribes and unregisters its exact push scope before removing its credential; it never unregisters the root worker returned by an ancestor-scope lookup.
 A notification retains the registration's room and opens `/?host=<room>&open=<device_id>|<pane_id>`, which selects the correct bundle and agent.
 Only static responses and translated notification words are cached, never device data; the shell cache is bounded to 128 entries and old shell versions are removed on activation.
-The app build embeds a strict CSP allowing same-origin scripts and `wasm-unsafe-eval`, same-origin assets, same-origin frames and the declared relay WebSocket; there are no external scripts, analytics, login or payment paths.
-The one same-origin frame is `look-frame.html`, beside the bundle's page (`/p/<N>/` hosted, `/m/` on the tailnet), where an HTML View is drawn (below); it keeps a policy of its own, and the service worker leaves a frame's navigation alone so it never takes the app page's place in the cache.
+The app build embeds a strict CSP allowing same-origin scripts and `wasm-unsafe-eval`, same-origin assets, same-origin frames, the declared relay WebSocket and a computer's direct door (`wss://*.ts.net:47443`); there are no external scripts, analytics, login or payment paths.
+The one same-origin frame is `look-frame.html`, beside the bundle's page (`/p/<N>/`), where an HTML View is drawn (below); it keeps a policy of its own, and the service worker leaves a frame's navigation alone so it never takes the app page's place in the cache.
 `VITE_HIDE_RELAY_URL` is the only public build override: a credential-free WSS URL, or a loopback WS URL for isolated development.
 Physical iPhone home-screen storage, camera and multi-registration push delivery require device verification; emulated viewport and service-worker tests do not prove those OS boundaries.
 
-The direct Tailscale shell remains as follows.
-`/m/` serves `mobile.html`, and `/m/manifest.webmanifest`, `/m/sw.js` and the icons come from `web/public/m/` through the same static route as the desktop shell's `/assets`; the page, the service worker and the manifest are served `no-cache`.
-The service worker caches only that shell, so the app opens without a network and shows its unreachable line.
-Pairing, the agent list, an agent's conversation, a pane's rows, replies, keys, starts and the push subscription travel on `/ws` only; HTTP fetches carry only static shell assets and the hosted protocol manifest.
-The first frame decides the client: `{client_kind: "phone", token}` for a paired phone or `{client_kind: "phone", pair, name}` to pair; a phone counts toward `MAX_CLIENTS`, and a refusal sends `{type: "refused", reason}` (`code_expired`, `phone_limit`, `revoked`, `mobile_off`) and closes with 4001.
-Every application frame to a phone goes through `mobile::phone::encode`; on a relay connection this calls the shared Noise session's `send_message`, including refusals and pairing credentials, and only ciphertext reaches the routing queue.
+A refusal sends `{type: "refused", reason}` (`code_expired`, `phone_limit`, `revoked`, `mobile_off`) inside the session.
+Every application frame to a phone goes through `mobile::phone::encode`; on either road this calls the shared Noise session's `send_message`, including refusals and pairing credentials, and only ciphertext reaches the routing queue.
 
 #### Pairing and the phone's vocabulary
 
-A pairing code is sixteen random bytes, is accepted only while Mobile is on and exposed, lives only in memory for five minutes, is spent by the first phone that uses it, and is replaced only when `mobile_show_code` is sent again; opening Settings › Devices issues none and voids none (B58).
+A pairing code is sixteen random bytes, lives only in memory for five minutes, is spent by the first phone that uses it, and is replaced only when `mobile_show_code` is sent again; opening Settings › Devices issues none and voids none (B58).
 The relay QR is `https://app.withhide.dev/#pair=<base64url QR v2>`, carrying the device name, signing public key, Noise public key, derived room and code as specified in `RELAY_PROTOCOL.md`.
-The advanced direct QR remains `https://<DNSName>/m/#pair=<base64url {v:1, endpoint, code}>`; neither code reaches a request line or a log.
-A paired phone gets a 32-byte credential; `phones.json` (mode 0600) keeps only its SHA-256, compared in constant time, with the name it paired under, the name the operator chose for it (`chosen_name`, written only by a rename and read past by an older build, which shows the paired name), the last connection, the notification answer, the push subscription and its pairing scope (`PhoneOrigin::Relay` or the tailnet name); a rename is written before the frame shows it, and the frame's `name` is the chosen one with `own_name` the paired one beside it.
-The phone keeps the credential in its storage and in its address fragment (`#k=`), because the manifest has no `start_url` and a Home Screen app starts from the address it was added from, whose storage iOS may keep apart from Safari's.
-At most four phones pair in one scope; the limit is checked before the code is spent.
-Only phones in the selected relay or tailnet scope count (PRD mobile-relay B7, core-host-node-move B17): they are listed in Settings › Devices' phone group, receive pushes and are let in, and the limit counts them; a switch-off or a failed check leaves that name as it was.
-A phone paired at an address the core is no longer exposed at waits unlisted, and a credential of its is answered `mobile_off` (the phone stays paired and shows the core as unreachable); the seven-day rule below ends it otherwise, so no more than four phones per address of the last seven days are kept.
-Switching methods hides the other scope's phones without revoking them; switching back restores them.
-`mobile.json` retains the last verified tailnet name separately from its owned Serve entry, so removing that entry or an offline Tailscale does not erase the direct phone list.
-A record from before phones kept their address reads as `Unrecorded` and takes the exposure `mobile.json` names at the first load, or the first exposure.
+It is the only QR; the code never reaches a request line or a log.
+A paired phone gets a 32-byte credential; `phones.json` (mode 0600) keeps only its SHA-256, compared in constant time, with the name it paired under, the name the operator chose for it (`chosen_name`, written only by a rename and read past by an older build, which shows the paired name), the last connection, the notification answer, the push subscription and how it paired (`PhoneOrigin::Relay`, or the tailnet name or `Unrecorded` of an older build's `/m/` page); a rename is written before the frame shows it, and the frame's `name` is the chosen one with `own_name` the paired one beside it.
+At most four phones pair; the limit is checked before the code is spent.
+Only the phones the relay's QR paired are current (`Phones::current`): they are let in, receive pushes and count toward the limit.
+A phone an older build paired through the `/m/` page can no longer connect, since that page and its socket are gone: Settings lists it as one to scan the QR again (`rescan` on its row, `Phones::rescan`), it counts toward no limit, and it leaves by the seven-day rule or a removal.
 A phone keeps at most two connections, the oldest closed first, a connection that answers no ping for 45 seconds is closed and recorded as `phone.silent`, and one whose frame cannot leave within ten seconds is closed and recorded as `phone.stalled`.
 A phone away for seven days is revoked at start, by an hourly sweep and when it next connects, and a revoke, manual or automatic, drops the credential and the subscription in one write and closes that phone's connection.
 

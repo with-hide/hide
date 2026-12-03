@@ -658,13 +658,11 @@ mod tests {
                 "{kind}"
             );
         }
-        // This machine's phones are turned on, paired, renamed and removed
-        // from any window, a paired machine's view and a linked node's
-        // relayed screen (a `Window` here) included (D-70, D-76).
+        // This machine's phones are paired, renamed and removed from any
+        // window, a paired machine's view and a linked node's relayed screen
+        // (a `Window` here) included (D-70, D-76).
         for kind in [
             "mobile_observe",
-            "mobile_enable",
-            "mobile_method",
             "mobile_show_code",
             "mobile_hide_code",
             "mobile_rename",

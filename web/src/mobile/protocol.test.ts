@@ -1,23 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
-const CREDENTIAL = "a".repeat(64);
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
 describe("parseFragment", () => {
-  it("reads the QR's pairing payload, a credential and a deep link", () => {
-    const pair = toBase64Url(JSON.stringify({ v: 1, endpoint: "https://mac.tailnet.ts.net", code: "c0de" }));
-    expect(parseFragment(`#pair=${pair}`).pair).toEqual({ v: 1, endpoint: "https://mac.tailnet.ts.net", code: "c0de" });
-    expect(parseFragment(`#k=${CREDENTIAL}`).credential).toBe(CREDENTIAL);
+  it("reads a deep link to one agent", () => {
     expect(parseFragment(`#open=${encodeURIComponent("local|p1")}`).open).toEqual({ device_id: "local", pane_id: "p1" });
-  });
-
-  it("refuses a payload of another version, a malformed credential and a garbled code", () => {
-    const v2 = toBase64Url(JSON.stringify({ v: 2, endpoint: "https://x", code: "c" }));
-    expect(parseFragment(`#pair=${v2}`).pair).toBeNull();
-    expect(parseFragment("#pair=%%%").pair).toBeNull();
-    expect(parseFragment("#k=nothex").credential).toBeNull();
+    expect(parseFragment("#open=nobar").open).toBeNull();
   });
 
   it("keeps a remote pane id whole after the device", () => {
@@ -127,11 +117,9 @@ describe("staleTags", () => {
 });
 
 describe("header", () => {
-  it("names the Mac from its ts.net address and counts the other phones", () => {
-    expect(macNameOf("https://example-mbp.tailnet.ts.net")).toBe("example-mbp");
+  it("counts the other phones beside the Mac's name", () => {
     expect(headerLine(korean, "mac", 1)).toBe("mac · 폰 1대 더 연결됨");
     expect(headerLine(korean, "mac", 0)).toBe("mac");
-    expect(macNameOf("not an address")).toBe("");
   });
 });
 

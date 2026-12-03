@@ -171,16 +171,9 @@ const SCENE_DESK: DeskSection = {
   lane: { view_width: null, session_width: null },
 };
 
-/** Phone access off, no phone paired, push only while the app is closed: the daemon's `mobile` frame on a fresh Mac. */
+/** No phone paired, no QR asked for, push only while the app is closed: the daemon's `mobile` frame on a fresh Mac. */
 const SCENE_MOBILE: MobileState = {
-  method: "relay", relay: { state: "off" },
-  enabled: false,
-  exposure: "off",
-  checklist: null,
-  download_url: "https://example.test/tailscale",
-  admin_url: "https://example.test/admin",
-  foreign_target: null,
-  failure: null,
+  relay: { state: "off" },
   url: null,
   qr: null,
   code_expires_at_ms: null,

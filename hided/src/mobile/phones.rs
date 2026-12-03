@@ -3,14 +3,15 @@
 //! One pairing code lives at a time, in memory only: five minutes, one use,
 //! and a new code voids the old one. A paired phone holds a credential of its
 //! own; `phones.json` keeps only its SHA-256, the phone's name, when it was
-//! last seen, its push subscription and the address it was paired at. At most
-//! four phones per address; a phone not seen for seven days is revoked, and a
-//! revoke removes the credential and the subscription in one write.
+//! last seen, its push subscription and how it paired. At most four phones;
+//! a phone not seen for seven days is revoked, and a revoke removes the
+//! credential and the subscription in one write.
 //!
-//! Only the phones paired at the address this core was last exposed at count
-//! (PRD core-host-node-move B17): they are listed, belled and let in, and the
-//! limit counts them. A phone paired where the core ran before it moved waits,
-//! unlisted, for a move back, and the seven-day rule ends it otherwise.
+//! Only the phones paired with the relay's QR are current: they are let in,
+//! belled and counted toward the limit. A phone an older build paired
+//! through the Tailscale page at `/m/` can no longer connect; it is listed
+//! as one to scan the QR again (`Phones::rescan`), counts toward no limit,
+//! and leaves by the seven-day rule or a removal (mission-127).
 
 use std::path::PathBuf;
 
@@ -53,19 +54,11 @@ pub struct Phones {
     path: PathBuf,
     file: PhonesFile,
     code: Option<PairingCode>,
-    /// The tailnet name this core was last exposed at, which a switch-off or a
-    /// failed check leaves as it is; none before its first exposure on
-    /// record.
-    origin: Option<PhoneOrigin>,
 }
 
-/// Why a credential lets no phone in.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Unadmitted {
-    /// No phone holds it.
-    Unknown,
-    /// Its phone was paired at another address than this core's.
-    Elsewhere,
+/// Whether a phone paired with the relay's QR, and so can connect.
+fn current(phone: &PhoneRecord) -> bool {
+    phone.origin == PhoneOrigin::Relay
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {
@@ -95,61 +88,38 @@ pub fn name_from_user_agent(user_agent: &str) -> &'static str {
 }
 
 impl Phones {
-    /// The phones on file; one paired before phones kept their address
-    /// gets `recorded`, the exposure the settings name, when there is one.
-    pub fn load(path: PathBuf, recorded: Option<&str>) -> Self {
+    pub fn load(path: PathBuf) -> Self {
         let file: PhonesFile = store::read(&path);
-        let mut phones = Self {
+        Self {
             path,
             file,
             code: None,
-            origin: None,
-        };
-        if let Some(recorded) = recorded {
-            phones.set_origin(recorded);
-        }
-        phones
-    }
-
-    fn stamp(&mut self, origin: &str) {
-        let mut stamped = false;
-        for phone in &mut self.file.phones {
-            if phone.origin == PhoneOrigin::Unrecorded {
-                phone.origin = PhoneOrigin::Paired(origin.to_owned());
-                stamped = true;
-            }
-        }
-        if stamped {
-            self.save();
         }
     }
 
-    /// The address the core is exposed at now.
-    pub fn set_origin(&mut self, origin: &str) {
-        self.stamp(origin);
-        self.origin = Some(PhoneOrigin::Paired(origin.to_owned()));
-    }
-
-    pub fn set_scope(&mut self, scope: Option<PhoneOrigin>) {
-        self.clear_code();
-        self.origin = scope;
-    }
-
-    fn here(&self, phone: &PhoneRecord) -> bool {
-        self.origin.as_ref() == Some(&phone.origin)
-    }
-
-    /// The phones paired at the address this core was last exposed at.
+    /// The phones paired with the relay's QR, which connect and count.
     pub fn current(&self) -> impl Iterator<Item = &PhoneRecord> {
-        self.file.phones.iter().filter(|phone| self.here(phone))
+        self.file.phones.iter().filter(|phone| current(phone))
+    }
+
+    /// The phones an older build paired through the Tailscale page, which
+    /// connect no more until they scan the QR again.
+    pub fn rescan(&self) -> impl Iterator<Item = &PhoneRecord> {
+        self.file.phones.iter().filter(|phone| !current(phone))
+    }
+
+    /// Every phone on file, current and to scan again, in pairing order.
+    pub fn all(&self) -> impl Iterator<Item = &PhoneRecord> {
+        self.file.phones.iter()
     }
 
     fn save(&self) -> bool {
         store::write_logged(&self.path, &self.file)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.file.phones.is_empty()
+    /// Whether no phone can connect, so neither road needs to run.
+    pub fn none_current(&self) -> bool {
+        self.current().next().is_none()
     }
 
     pub fn get(&self, id: &str) -> Option<&PhoneRecord> {
@@ -193,9 +163,9 @@ impl Phones {
                 && code.code.len() == offered.len()
                 && bool::from(code.code.as_bytes().ct_eq(offered.as_bytes()))
         });
-        let Some(origin) = self.origin.clone().filter(|_| valid) else {
+        if !valid {
             return Err(PairRefusal::CodeExpired);
-        };
+        }
         if self.current().count() >= MAX_PHONES {
             return Err(PairRefusal::PhoneLimit);
         }
@@ -222,7 +192,7 @@ impl Phones {
             push: None,
             apns: None,
             fcm: None,
-            origin,
+            origin: PhoneOrigin::Relay,
             opens_own: false,
         };
         self.file.phones.push(record.clone());
@@ -230,10 +200,10 @@ impl Phones {
         Ok((record, credential))
     }
 
-    /// The phone a credential belongs to, when it was paired at the address
-    /// this core was last exposed at. Every record is compared, in constant time per record, so
-    /// the answer's timing does not say which.
-    pub fn authenticate(&self, credential: &str) -> Result<&PhoneRecord, Unadmitted> {
+    /// The current phone a credential belongs to. Every record is compared,
+    /// in constant time per record, so the answer's timing does not say
+    /// which; a phone to scan again is let in by none.
+    pub fn authenticate(&self, credential: &str) -> Option<&PhoneRecord> {
         let offered = credential_hash(credential);
         let mut found = None;
         for phone in &self.file.phones {
@@ -241,12 +211,7 @@ impl Phones {
                 found = Some(phone);
             }
         }
-        let phone = found.ok_or(Unadmitted::Unknown)?;
-        if self.here(phone) {
-            Ok(phone)
-        } else {
-            Err(Unadmitted::Elsewhere)
-        }
+        found.filter(|phone| current(phone))
     }
 
     pub fn touch(&mut self, id: &str, now_ms: u64) {
@@ -265,17 +230,12 @@ impl Phones {
         Some(removed)
     }
 
-    /// Gives a phone paired here the name this computer's operator chose,
-    /// or with `None` takes it back to the name it was paired under. The
-    /// name is on disk before it is held here, so a list never shows one a
-    /// restart would lose. `Ok(false)` when no phone here has that id.
+    /// Gives a phone the name this computer's operator chose, or with `None`
+    /// takes it back to the name it was paired under. The name is on disk
+    /// before it is held here, so a list never shows one a restart would
+    /// lose. `Ok(false)` when no phone has that id.
     pub fn rename(&mut self, id: &str, chosen: Option<&str>) -> std::io::Result<bool> {
-        let Some(index) = self
-            .file
-            .phones
-            .iter()
-            .position(|phone| phone.id == id && self.here(phone))
-        else {
+        let Some(index) = self.file.phones.iter().position(|phone| phone.id == id) else {
             return Ok(false);
         };
         if self.file.phones[index].chosen_name.as_deref() == chosen {
@@ -415,11 +375,9 @@ mod tests {
 
     const UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)";
 
-    const MAC: &str = "mac.tailnet.ts.net";
-
     fn phones() -> (tempfile::TempDir, Phones) {
         let dir = tempfile::tempdir().unwrap();
-        let phones = Phones::load(store::phones_path(dir.path()), Some(MAC));
+        let phones = Phones::load(store::phones_path(dir.path()));
         (dir, phones)
     }
 
@@ -506,80 +464,55 @@ mod tests {
         }
     }
 
-    /// A phone paired before phones kept their address takes the exposure
-    /// the settings name at the first load, and is written with it
-    /// (amendment 12).
+    /// A phone an older build paired through the Tailscale page, with or
+    /// without the tailnet name it paired at, is listed to scan again: no
+    /// credential of it lets it in, it fills none of the four, and the
+    /// seven-day rule or a removal ends it like any phone (mission-127).
     #[test]
-    fn a_phone_paired_before_phones_kept_their_address_takes_the_one_on_record() {
+    fn a_phone_paired_the_old_tailscale_way_is_listed_to_scan_again_and_counts_for_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = store::phones_path(dir.path());
-        let credential = "c".repeat(64);
+        let old = |id: &str, credential: &str, origin: serde_json::Value| {
+            let mut record = serde_json::json!({
+                "id": id, "name": "iPhone", "credential_sha256": credential_hash(credential),
+                "paired_at_ms": 1, "last_seen_ms": 1,
+            });
+            if !origin.is_null() {
+                record["origin"] = origin;
+            }
+            record
+        };
         std::fs::write(
             &path,
-            serde_json::to_vec(&serde_json::json!({"phones": [{
-                "id": "p1", "name": "iPhone", "credential_sha256": credential_hash(&credential),
-                "paired_at_ms": 1, "last_seen_ms": 1,
-            }]}))
+            serde_json::to_vec(&serde_json::json!({"phones": [
+                old("p1", &"a".repeat(64), serde_json::Value::Null),
+                old("p2", &"b".repeat(64), serde_json::json!({"paired": "mac.tailnet.ts.net"})),
+            ]}))
             .unwrap(),
         )
         .unwrap();
-        let phones = Phones::load(path.clone(), Some(MAC));
-        assert_eq!(
-            phones.authenticate(&credential).map(|phone| &phone.id),
-            Ok(&"p1".to_owned())
-        );
-        let reread: PhonesFile = store::read(&path);
-        assert_eq!(reread.phones[0].origin, PhoneOrigin::Paired(MAC.to_owned()));
-    }
-
-    /// After the core moves, the phones paired where it ran wait unlisted
-    /// and do not fill the new address's four; a move back lets them in
-    /// again (B17).
-    #[test]
-    fn phones_paired_where_the_core_ran_before_wait_for_it_and_leave_the_limit_alone() {
-        let (_dir, mut phones) = phones();
-        let (first, credential) = pair_one(&mut phones, 1);
-        for _ in 1..MAX_PHONES {
-            pair_one(&mut phones, 1);
-        }
-        phones.set_origin("mini.tailnet.ts.net");
-        assert!(ids(&phones).is_empty());
-        assert_eq!(
-            phones.authenticate(&credential).unwrap_err(),
-            Unadmitted::Elsewhere
-        );
+        let mut phones = Phones::load(path);
+        let rescan: Vec<_> = phones.rescan().map(|phone| phone.id.clone()).collect();
+        assert_eq!(rescan, ["p1", "p2"]);
+        assert!(phones.none_current());
+        assert!(phones.authenticate(&"a".repeat(64)).is_none());
+        assert!(phones.authenticate(&"b".repeat(64)).is_none());
         for _ in 0..MAX_PHONES {
             pair_one(&mut phones, 2);
         }
-        let (code, _) = phones.new_code(2);
-        assert_eq!(
-            phones.pair(&code, UA, 2).unwrap_err(),
-            PairRefusal::PhoneLimit
-        );
-        phones.set_origin(MAC);
         assert_eq!(ids(&phones).len(), MAX_PHONES);
+        assert_eq!(phones.rescan().count(), 2);
+        assert!(phones.revoke("p2").is_some());
+        let swept = phones.sweep(INACTIVE_REVOKE_MS + 1, &[]);
         assert_eq!(
-            phones.authenticate(&credential).map(|phone| &phone.id),
-            Ok(&first.id)
+            swept
+                .iter()
+                .map(|phone| phone.id.as_str())
+                .collect::<Vec<_>>(),
+            ["p1"]
         );
-    }
-
-    /// What is kept is bounded by four phones per address, and the
-    /// seven-day rule ends the phones of an address the core left (B17).
-    #[test]
-    fn the_phones_kept_are_four_per_address_until_the_seven_day_rule() {
-        let (_dir, mut phones) = phones();
-        let day = 24 * 60 * 60 * 1000;
-        for at in 0..5_u64 {
-            phones.set_origin(&format!("machine-{at}.tailnet.ts.net"));
-            for _ in 0..=MAX_PHONES {
-                let (code, _) = phones.new_code(at * day);
-                let _ = phones.pair(&code, UA, at * day);
-            }
-        }
-        assert_eq!(phones.file.phones.len(), 5 * MAX_PHONES);
-        phones.sweep(8 * day, &[]);
-        assert_eq!(phones.file.phones.len(), 3 * MAX_PHONES);
+        assert_eq!(phones.rescan().count(), 0);
+        assert_eq!(ids(&phones).len(), MAX_PHONES);
     }
 
     #[test]
@@ -603,9 +536,9 @@ mod tests {
             phones
                 .authenticate(&credential)
                 .map(|phone| phone.id.clone()),
-            Ok(record.id.clone())
+            Some(record.id.clone())
         );
-        assert!(phones.authenticate("0".repeat(64).as_str()).is_err());
+        assert!(phones.authenticate("0".repeat(64).as_str()).is_none());
         // Only the hash is on disk.
         let text = std::fs::read_to_string(&phones.path).unwrap();
         assert!(!text.contains(&credential));
@@ -653,7 +586,7 @@ mod tests {
         let (record, _) = phones.pair(&code, UA, 1).unwrap();
         assert!(phones.rename(&record.id, Some("회사 폰")).unwrap());
         assert!(!phones.rename("nobody", Some("x")).unwrap());
-        let reopened = Phones::load(phones.path.clone(), Some(MAC));
+        let reopened = Phones::load(phones.path.clone());
         let kept = reopened.get(&record.id).unwrap();
         assert_eq!(
             (kept.name.as_str(), kept.shown_name()),
@@ -696,9 +629,9 @@ mod tests {
         );
         assert!(phones.revoke(&record.id).is_some());
         assert!(phones.revoke(&record.id).is_none());
-        assert!(phones.authenticate(&credential).is_err());
-        let reread = Phones::load(store::phones_path(dir.path()), Some(MAC));
-        assert!(reread.is_empty());
+        assert!(phones.authenticate(&credential).is_none());
+        let reread = Phones::load(store::phones_path(dir.path()));
+        assert!(reread.all().next().is_none());
         let text = std::fs::read_to_string(store::phones_path(dir.path())).unwrap();
         assert!(!text.contains("web.push.apple.com"));
     }
