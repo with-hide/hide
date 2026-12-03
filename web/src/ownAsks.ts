@@ -148,6 +148,12 @@ export type DeskAskWords =
   | Extract<DeskThreadAsk["ask"], { kind: "approval" | "question" | "bot" }>
   | Omit<Extract<DeskThreadAsk["ask"], { kind: "session" }>, "pane_id">;
 
+/** The second line of a bot's ask, `배포 점검 · 서명 키를 새로 만들까요?`: its bot's name, then what it asks. */
+export function askBotLine(ask: { ask: DeskAskWords }, bot: { name: string } | null, t: (key: MessageKey) => string): string {
+  const line = deskAskLine(ask, t);
+  return bot ? `${bot.name} · ${line}` : line;
+}
+
 export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => string): string {
   switch (ask.ask.kind) {
     case "approval":

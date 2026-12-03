@@ -88,6 +88,9 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
         action: t("search.goToAgent"),
       };
     }
+    case "thread":
+      // A bot's ask (letter 55650): what it asks, and ↵ answers it in the thread's reply box.
+      return { ...base, kind: t("desk.panel.title"), title: entry.title, facts: present([[t("work.group.needs_you"), entry.subtitle]]), action: t("desk.job.answer") };
     case "mission": {
       const mission = rest?.missions?.items.find((one) => one.id === entry.missionId);
       const counts = mission ? missionCounts(mission) : null;
