@@ -1,8 +1,8 @@
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
-import { Row, Status, Value } from "../components/settings-rows";
+import { Note, Row, Status, Value } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
-import { directionKey, peerRouteKey, peerState, type Peer } from "../pairing";
+import { directionKey, peerRouteKey, peerState, relayed, type Peer } from "../pairing";
 import { hostLine } from "../settings";
 import { machineName } from "../screenMachine";
 import type { Device } from "../snapshot";
@@ -62,9 +62,10 @@ export function DeviceDetails({ device, onClose }: { device: Device; onClose: ()
 }
 
 /**
- * A paired machine's connection details (D-86; operator review 2026-11-23):
- * the path the connection takes now (direct, Tailscale or relay) and who
- * opens whom, which its row no longer says.
+ * A paired machine's connection details (D-86; operator review 2026-11-23;
+ * mission-127): the path the connection takes now (direct, Tailscale, SSH
+ * or the relay) and who opens whom, which its row no longer says; on the
+ * relay, that Tailscale on both computers would connect them directly.
  */
 export function PeerDetails({ peer, onClose }: { peer: Peer; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -76,7 +77,7 @@ export function PeerDetails({ peer, onClose }: { peer: Peer; onClose: () => void
         <DialogHeader>
           <DialogTitle>{t("devices.detailsTitle", { name: peer.name })}</DialogTitle>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="space-y-md">
           <div className="divide-y divide-border rounded-md border border-border bg-card">
             <Row label={t("devices.detail.route")}>
               {route ? <Value mono={false} data-peer-route={peer.path ?? ""}>{t(route)}</Value> : <Status tone={state.tone === "ok" ? "live" : state.tone}>{t(state.key)}</Status>}
@@ -85,6 +86,7 @@ export function PeerDetails({ peer, onClose }: { peer: Peer; onClose: () => void
               <Value mono={false} data-peer-direction="true">{t(directionKey(peer))}</Value>
             </Row>
           </div>
+          {relayed(peer) ? <Note data-peer-relay-tip={peer.device_id}>{t("devices.relayTip")}</Note> : null}
         </DialogBody>
       </DialogContent>
     </Dialog>

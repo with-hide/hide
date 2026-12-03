@@ -285,7 +285,7 @@ export function peerState(peer: Peer): { state: MachineState; key: MessageKey; t
     return line("not_connected", "pairing.state.notConnected", "warn", peer.opens != null ? "retry" : null, reason);
   }
   // Connected says only that: the path it takes is the row's Connection
-  // details (`peerRouteKey`), and a relay path adds its tip (`relayTip`).
+  // details (`peerRouteKey`), which says how a relay path could go direct.
   return line("connected", "pairing.state.connected", "ok");
 }
 
@@ -304,8 +304,8 @@ export function peerRouteKey(peer: Peer): MessageKey | null {
   }
 }
 
-/** The line a relay row says under its name, its key and whether it offers 다시 시도. */
-export type RelayTip = { key: MessageKey; retry: boolean };
+/** What a row says under its name while this computer's SSH route to it waits on the operator, and whether it offers 다시 시도. */
+export type SshTip = { key: MessageKey; retry: boolean };
 
 const PARKED_TIP: Record<PeerSshBlocked, MessageKey> = {
   sign_in: "devices.relayTip.ssh.signIn",
@@ -317,18 +317,23 @@ const PARKED_TIP: Record<PeerSshBlocked, MessageKey> = {
 };
 
 /**
- * What a row whose connection goes through the relay says under its name:
- * that Tailscale on both computers would connect them directly, or, while
- * this computer's SSH route to it waits for the operator, why it did not
- * connect over SSH, with 다시 시도 where a retry can change it (reopening Hide
- * is the only way past a Hide updated since it started). None on any other
- * path.
+ * Why a machine connected through the relay did not connect over this
+ * computer's SSH route to it, while that route waits on the operator, with
+ * 다시 시도 where a retry can change it (reopening Hide is the only way past
+ * a Hide updated since it started). The row says it as its sentence; a relay
+ * path with nothing waiting says nothing on the row, and its 연결 정보 says
+ * Tailscale on both computers would connect them directly (`relayNote`).
  */
-export function relayTip(peer: Peer): RelayTip | null {
-  if (!peer.connected || peer.path !== "relay" || peerState(peer).key !== "pairing.state.connected") return null;
+export function sshTip(peer: Peer): SshTip | null {
+  if (!relayed(peer)) return null;
   const blocked = peer.opens != null ? peer.ssh?.blocked : undefined;
-  if (!blocked) return { key: "devices.relayTip", retry: false };
+  if (!blocked) return null;
   return { key: PARKED_TIP[blocked], retry: blocked !== "reopen_hide" };
+}
+
+/** Whether a connected machine's connection goes through the relay, which its 연결 정보 says how to avoid. */
+export function relayed(peer: Peer): boolean {
+  return peer.connected && peer.path === "relay" && peerState(peer).key === "pairing.state.connected";
 }
 
 /** Whether this machine may ask `peer` to be let in the other way (B50): it is opened by a machine it does not open. */

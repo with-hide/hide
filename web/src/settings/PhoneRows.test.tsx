@@ -190,11 +190,10 @@ it("offers a fresh code once the shown one expired, a press away", async () => {
   await expired.unmount();
 });
 
-it("opens Add device on a computer's two ways when the way in adds a computer", async () => {
+it("opens Add device on its three choices, phone first, from every way in (mission-127, Doop ③)", async () => {
   const { q, unmount } = await mount(frame());
-  await act(async () => { useUiStore.getState().openAddDevice("computer"); });
-  expect(q("[data-add-choose]")).toBeNull();
-  expect(q("[data-add-kind]")).not.toBeNull();
+  await act(async () => { useUiStore.getState().openAddDevice(); });
+  expect([...q("[data-add-choose]")!.querySelectorAll("[data-add-choice]")].map((choice) => choice.getAttribute("data-add-choice"))).toEqual(["phone", "ssh", "hide"]);
   await unmount();
 });
 
@@ -205,7 +204,6 @@ it("brings the phone group into view when a phone's settings are asked for, and 
   expect(scrolled).toHaveBeenCalledTimes(1);
   expect((scrolled.mock.contexts[0] as Element).querySelector('[data-mobile-tab="true"]')).not.toBeNull();
   expect(q("[data-add-choose]")).toBeNull();
-  expect(q("[data-add-kind]")).toBeNull();
   expect(useUiStore.getState().devicesRequest).toBeNull();
   scrolled.mockRestore();
   await unmount();
