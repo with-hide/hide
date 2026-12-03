@@ -26,6 +26,12 @@ describe("messageGroups (Doop `가독성 (Slack처럼) 12-03`, ThreadMsg)", () =
     expect(rows.map((one) => [one.grouped, one.at])).toEqual([[false, at(13, 0)], [false, at(13, 2)], [true, at(13, 2)], [false, null], [false, null]]);
   });
 
+  it("keeps one answer's rows one message however long it took, and parts two answers past five minutes", () => {
+    // Review round 1 (C2): the answer's words carry 13:10, a session's letter inside it came at 13:01.
+    expect(grouped([{ key: "bot", at: at(13, 10), message: "r4" }, { key: "bot", at: at(13, 1), message: "r4" }, { key: "bot", at: at(13, 10), message: "r4" }])).toEqual([false, true, true]);
+    expect(grouped([{ key: "bot", at: at(13, 0), message: "r4" }, { key: "bot", at: at(13, 9), message: "r6" }])).toEqual([false, false]);
+  });
+
   it("never groups across midnight", () => {
     expect(grouped([{ key: "me", at: new Date(2026, 11, 3, 23, 59).getTime() }, { key: "me", at: new Date(2026, 11, 4, 0, 1).getTime() }])).toEqual([false, false]);
   });

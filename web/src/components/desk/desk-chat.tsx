@@ -682,10 +682,15 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   // and notices stand in the bot's message, and a model change is a line between messages.
   const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null }) | null => {
     if (row.kind !== "item") {
-      const reply = replyOf.get(row.kind === "segment" ? row.segment.source.key : row.source.key);
-      return { key: "bot", at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent };
+      const turn = row.kind === "segment" ? row.segment.source.key : row.source.key;
+      const reply = replyOf.get(turn);
+      return { key: "bot", at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent, message: turn };
     }
-    const item = row.item;
+    const own = itemWriter(row.item);
+    // What came inside an answer (a session's letter, a card) is that answer's message whenever it came.
+    return own && row.turn !== undefined ? { ...own, agent: replyOf.get(row.turn)?.agent ?? own.agent, message: row.turn } : own;
+  };
+  const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null }) | null => {
     switch (item.kind) {
       case "user":
         return { key: "me", at: item.at_ms, agent: null };

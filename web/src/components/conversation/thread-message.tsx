@@ -8,13 +8,18 @@ import { groupsWith } from "../../deskThreads";
 import { cn } from "../../lib/utils";
 import { ThreadClock } from "../desk/thread-clock";
 
-/** Who writes a row and when: `key` tells writers apart (`me`, a bot, an agent); a row with no time of its own is null. */
-export type MessageWriter = { key: string; at: number | null };
+/**
+ * Who writes a row and when: `key` tells writers apart (`me`, a bot, an agent); a row with no time of its own is null.
+ * `message` names the one answer the row is part of (a bot reply's turn), whose rows are one message however long it
+ * took, as the rows inside it carry times out of order; a session's lines each carry their own time in order, and none.
+ */
+export type MessageWriter = { key: string; at: number | null; message?: string };
 
 /**
- * Whether each row joins the message before it: the same writer under five minutes apart (`groupsWith`), a row with
- * no time of its own joining the writer's message it follows; a row with no writer (a line between messages) ends a
- * group. Each row's time is its own, else the one before it in its group, else the first one after it there, so a
+ * Whether each row joins the message before it: a row of the same answer always (`message`, review round 1 C2: a
+ * letter that came at 13:01 inside an answer written at 13:10 is that answer's), else the same writer under five
+ * minutes apart (`groupsWith`), a row with no time of its own joining the writer's message it follows; a row with no
+ * writer (a line between messages) ends a group. Each row's time is its own, else the one before it in its group, else the first one after it there, so a
  * message that opens with a gray line (no time) still heads with the time its words carry.
  */
 export function messageGroups<R>(rows: readonly R[], writerOf: (row: R) => MessageWriter | null): { writer: MessageWriter | null; grouped: boolean; at: number | null }[] {
@@ -22,9 +27,10 @@ export function messageGroups<R>(rows: readonly R[], writerOf: (row: R) => Messa
   const groups = rows.map((row) => {
     const writer = writerOf(row);
     const before: MessageWriter | null = last;
-    const grouped = writer !== null && before !== null && before.key === writer.key && (writer.at === null || before.at === null || groupsWith(before.at, writer.at));
+    const sameAnswer = writer?.message !== undefined && writer.message === before?.message;
+    const grouped = writer !== null && before !== null && before.key === writer.key && (sameAnswer || writer.at === null || before.at === null || groupsWith(before.at, writer.at));
     const at = writer?.at ?? (grouped ? (before?.at ?? null) : null);
-    last = writer === null ? null : { key: writer.key, at };
+    last = writer === null ? null : { key: writer.key, at, message: writer.message };
     return { writer, grouped, at };
   });
   // A message's rows before its first time take that time.
