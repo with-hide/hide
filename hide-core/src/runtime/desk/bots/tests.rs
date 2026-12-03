@@ -251,8 +251,150 @@ fn the_first_start_keeps_the_old_pick_as_the_default_bot_s_own_and_a_post_s_pick
     );
     assert_eq!(runtime.desk_selection("hide"), &own, "the box is back");
     drop(runtime);
-    let (runtime, _received) = started(root.path());
+    let (mut runtime, _received) = started(root.path());
     assert_eq!(runtime.desk_bot_own("hide"), own, "and stays so");
+    // A stop after `bots.json` and before `desk.json` took the agent: the
+    // record holds all three.
+    runtime.desk.stored.settings.default_agent = None;
+    runtime.save_desk();
+    drop(runtime);
+    let (mut runtime, _received) = started(root.path());
+    assert_eq!(runtime.desk_bot_own("hide"), own);
+    assert_eq!(
+        runtime.desk.stored.settings.default_agent,
+        Some(AdapterId::CODEX)
+    );
+
+    // An older Hide changed the default agent: the record takes it, with no
+    // model or effort, which that Hide never knew.
+    runtime.desk.stored.settings.default_agent = Some(AdapterId::CLAUDE);
+    runtime.save_desk();
+    drop(runtime);
+    let (mut runtime, received) = started(root.path());
+    let claude = DeskSelection {
+        agent: Some(AdapterId::CLAUDE),
+        model: None,
+        effort: None,
+    };
+    assert_eq!(runtime.desk_bot_own("hide"), claude);
+    // Settings' default agent moves the three together.
+    assert!(event(
+        &mut runtime,
+        "desk_settings_set",
+        json!({"default_agent": "codex"})
+    ));
+    let codex = DeskSelection {
+        agent: Some(AdapterId::CODEX),
+        model: None,
+        effort: None,
+    };
+    assert_eq!(runtime.desk_bot_own("hide"), codex);
+    // With no default agent at all, a post's pick is still once: the bot
+    // keeps no agent of its own, and a start after it reads none.
+    assert!(event(
+        &mut runtime,
+        "desk_settings_set",
+        json!({"default_agent": null})
+    ));
+    assert!(event(
+        &mut runtime,
+        "desk_select",
+        json!({"agent": "claude", "model": "opus"})
+    ));
+    post(&mut runtime, None, "on claude").unwrap();
+    assert_eq!(sent(&received).adapter, AdapterId::CLAUDE);
+    assert_eq!(runtime.desk_bot_own("hide"), DeskSelection::default());
+    assert_eq!(bots(&runtime)[0]["agent"], Value::Null);
+    drop(runtime);
+    let (runtime, _received) = started(root.path());
+    assert_eq!(runtime.desk_bot_own("hide"), DeskSelection::default());
+    assert_eq!(runtime.desk.stored.settings.default_agent, None);
+}
+
+/// B25, review round 2: a bot's folder that is a link to another folder,
+/// or sits under a bots folder that is one, is not its own, so its Memory
+/// is never turned on for that folder's project.
+#[test]
+fn a_bot_folder_that_is_a_link_keeps_its_memory_off() {
+    for linked in ["bot", "bots"] {
+        let root = tempfile::tempdir().unwrap();
+        let other = root.path().join("notes");
+        let bots_dir = desk_folder(root.path()).join("bots");
+        std::fs::create_dir_all(&other).unwrap();
+        if linked == "bots" {
+            std::fs::create_dir_all(desk_folder(root.path())).unwrap();
+            hide_platform::fs::link::create_link(&other, &bots_dir).unwrap();
+        } else {
+            std::fs::create_dir_all(&bots_dir).unwrap();
+            hide_platform::fs::link::create_link(&other, &bots_dir.join("b1")).unwrap();
+        }
+        a_borrowed_folder_keeps_its_memory_off(root.path());
+    }
+}
+
+fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
+    let (runtime, _received) = started(root);
+    let runtime = shared(runtime);
+    make(
+        &mut runtime.lock().unwrap(),
+        json!({"name": "Borrower", "memory": true}),
+    )
+    .unwrap();
+    wait_for("the refusal on the bot", || {
+        bots(&runtime.lock().unwrap())[1]["memory_problem"] == "desk_bot_memory_not_own"
+    });
+    assert!(memory_on(root).is_none_or(|on| on.is_empty()));
+    let guard = runtime.lock().unwrap();
+    assert!(
+        guard
+            .desk
+            .bots
+            .list
+            .get("b1")
+            .unwrap()
+            .memory_project
+            .is_none()
+    );
+}
+
+/// B25, review round 2: a delete takes a bot's Memory only when the project
+/// it kept is the bot's own folder's, so a record that names another
+/// folder's project, as a file edited or written by another build may,
+/// leaves that Memory on.
+#[test]
+fn a_delete_leaves_a_memory_its_bot_s_folder_does_not_own() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _received) = started(root.path());
+    let runtime = shared(runtime);
+    make(
+        &mut runtime.lock().unwrap(),
+        json!({"name": "Keeper", "memory": true}),
+    )
+    .unwrap();
+    wait_for("its Memory to be on", || {
+        memory_on(root.path()).is_some_and(|on| on.len() == 1)
+    });
+    wait_for("the project kept on the bot", || {
+        let guard = runtime.lock().unwrap();
+        guard
+            .desk
+            .bots
+            .list
+            .get("b1")
+            .unwrap()
+            .memory_project
+            .is_some()
+    });
+    {
+        let mut guard = runtime.lock().unwrap();
+        let bot = guard.desk.bots.list.get_mut("b1").unwrap();
+        bot.memory_project.as_mut().unwrap().root = "/elsewhere/notes".into();
+        delete(&mut guard, "b1").unwrap();
+    }
+    wait_for("the record to go", || {
+        runtime.lock().unwrap().desk.bots.list.get("b1").is_none()
+    });
+    assert_eq!(memory_on(root.path()).map(|on| on.len()), Some(1));
 }
 
 /// B9: a Hide Bot thread's session that names no project starts in the
@@ -323,8 +465,8 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
         "a Git project takes a branch, as every spawn in one does"
     );
 
-    // The operator's words name another project: it wins, the newest
-    // naming first; a folder no project is falls back to the bot's.
+    // The message being answered names another project: it wins; a folder
+    // no project is, or no project named, is the bot's own.
     let named = |path: &str, name: &str| json!({"kind": "project", "id": path, "name": name});
     call(
         &mut runtime,
@@ -335,14 +477,29 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
     assert_eq!(place(&mut runtime, 2, None), Ok("/work/api".into()));
     call(
         &mut runtime,
-        json!({"send": {"thread": 2, "text": "@project(/gone gone) now",
+        json!({"send": {"text": "@project(/gone gone) now", "bot": "b1",
             "mentions": [named("/gone", "gone")]}}),
     )
     .unwrap();
     assert_eq!(
-        place(&mut runtime, 2, None),
-        Ok("/work/api".into()),
-        "an unregistered folder is passed over"
+        place(&mut runtime, 3, Some("fix/gone")),
+        Ok("/work/app".into()),
+        "an unregistered folder is passed over for the bot's own"
+    );
+    // A later message that names none: the earlier one's project was that
+    // message's alone.
+    let body = runtime.desk.threads.body_mut(2).unwrap();
+    let id = body.conversation.next_id();
+    body.conversation.push(crate::model::DeskItem::User {
+        id,
+        text: "and the rest".into(),
+        at_ms: 1,
+        mentions: Vec::new(),
+        attachments: Vec::new(),
+    });
+    assert_eq!(
+        place(&mut runtime, 2, Some("fix/rest")),
+        Ok("/work/app".into())
     );
 
     // Another machine's spawn, or a caller that is no thread, keeps its own
@@ -359,6 +516,84 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
         json!({"id": "ws-app", "name": "app", "gone": true})
     );
     assert_eq!(runtime.desk_bot_place(&thread, None), None);
+}
+
+/// B9 through admission: a thread of a bot whose default project is a Git
+/// project asks, from its seat, for a session naming no project; with the
+/// branch it names the start is admitted in that project on that branch,
+/// and with none it is refused as every spawn in a Git project is, whose
+/// next action says to name a branch.
+#[test]
+fn a_thread_s_session_in_its_bot_s_git_project_is_admitted_on_its_branch() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    let mut app = crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        "/work/app",
+        vec![crate::runtime::tests::checkout(
+            "ws-app",
+            "ws-app",
+            "/work/app",
+            None,
+        )],
+    );
+    app.is_git = true;
+    runtime.snapshot.navigator.workspaces = vec![app];
+    make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
+    post(&mut runtime, Some("b1"), "deploy").unwrap();
+    let (_worker, client) = crate::delivery::worker::Worker::store(
+        std::sync::Weak::new(),
+        crate::handle::ChangeNotifier::noop(),
+        root.path().join("delivery.json"),
+    )
+    .unwrap();
+    runtime.install_delivery_client(client);
+    let seat = runtime.desk.test_seat_mut();
+    seat.host.open = true;
+    seat.grant = Some(super::super::TEST_DESK_GRANT);
+    seat.thread = Some(1);
+    let node = crate::node::TEST_NODE;
+    let spawn = |intent: &str, branch: Option<&str>| crate::delivery::Command::Agents {
+        command: crate::coordination::Command::Spawn {
+            pick: None,
+            mission: None,
+            plan_node: None,
+            plan: None,
+            parent: None,
+            machine: None,
+            name: "deployer".into(),
+            intent: intent.into(),
+            kind: "codex".into(),
+            repo: None,
+            branch: branch.map(str::to_owned),
+            path: None,
+            args: Vec::new(),
+            launch: Default::default(),
+            task: None,
+            brief: None,
+            beside: false,
+            profile: None,
+        },
+    };
+    let mut prepare = |intent: &str, branch: Option<&str>| {
+        runtime.prepare_delivery(
+            node,
+            &super::super::test_desk_caller(),
+            &crate::desk::desk_context(node),
+            None,
+            spawn(intent, branch),
+        )
+    };
+    let admitted = prepare("deploy", Some("fix/deploy")).expect("admitted");
+    assert_eq!(
+        admitted.spawn_place(),
+        Some(("/work/app", Some("fix/deploy")))
+    );
+    assert_eq!(
+        prepare("deploy-bare", None).err().as_deref(),
+        Some("spawn_repo_required")
+    );
 }
 
 /// B25, B26, D-17: a made bot's session opens in its own folder and is
@@ -381,16 +616,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
         .unwrap();
     }
     wait_for("its Memory to be on", || {
-        runtime
-            .lock()
-            .unwrap()
-            .desk
-            .bots
-            .list
-            .get("b1")
-            .unwrap()
-            .memory_project
-            .is_some()
+        memory_on(root.path()).is_some_and(|on| on.len() == 1)
     });
     let memory = runtime
         .lock()
@@ -531,6 +757,65 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
     assert!(runtime.desk.bots.list.get("b1").is_none());
 }
 
+/// B28, B52, D-39: a mission's Conductor a thread handed off with no
+/// parent stays the operator's, and still counts as running for its bot
+/// with the worker it delegated, and is the bot's for a mission's `from`.
+#[test]
+fn a_conductor_a_thread_handed_off_counts_for_its_bot_and_stays_the_operator_s() {
+    use crate::coordination::{AgentRecord, ParentSeat};
+    let root = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::new(root.path());
+    let thread = fixture
+        .ledger
+        .agents
+        .iter()
+        .find(|agent| matches!(ParentSeat::of(agent), ParentSeat::Thread(1)))
+        .unwrap()
+        .id
+        .clone();
+    let child = fixture.ledger.agents.last().unwrap().clone();
+    let agent = |id: &str, parent: Option<&str>, origin: Option<&str>, pane: &str| AgentRecord {
+        id: id.into(),
+        parent: parent.map(str::to_owned),
+        origin: origin.map(str::to_owned),
+        forked: false,
+        ended: false,
+        actor: crate::delivery::Actor {
+            pane_id: pane.into(),
+            name: pane.into(),
+            ..child.actor.clone()
+        },
+        ..child.clone()
+    };
+    fixture
+        .ledger
+        .agents
+        .push(agent("conductor", None, Some(&thread), "c:p1"));
+    fixture
+        .ledger
+        .agents
+        .push(agent("worker", Some("conductor"), None, "c:p2"));
+    let runtime = &mut fixture.runtime;
+    let ledger = std::sync::Arc::new(fixture.ledger.clone());
+    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+    make(runtime, json!({"name": "Planner"})).unwrap();
+    runtime.desk.threads.parts_mut(1).unwrap().0.bot = Some("b1".into());
+    runtime.compose_desk_sections();
+    assert_eq!(
+        bots(runtime)[1]["running"],
+        3,
+        "its child, the Conductor and its worker"
+    );
+    assert_eq!(
+        runtime.bot_work_kept().len(),
+        1,
+        "the Conductor is the operator's"
+    );
+    let mut mission = crate::missions::tests::mission();
+    mission.conductor.agent_id = Some("conductor".into());
+    assert!(runtime.bot_started_conductor(&mission.conductor));
+}
+
 /// B28, review round 1: a delete is steps that each wait for the disk, and
 /// a stop after its mark is finished by the next start from what is on
 /// disk: its threads' index line and file, its Memory by the project it was
@@ -608,6 +893,33 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         runtime.desk.threads.line(1).is_none(),
         "and its line the index"
     );
+}
+
+/// D-36, review round 2: a list at the most a start reads still lets a bot
+/// with threads be deleted: its mark then names no thread numbers, and the
+/// delete takes the lines that name the bot.
+#[test]
+fn a_bot_is_deleted_even_when_the_list_is_at_its_bound() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Full"})).unwrap();
+    post(&mut runtime, Some("b1"), "its").unwrap();
+    let list = &mut runtime.desk.bots.list;
+    let mut pad = list.get("b1").unwrap().clone();
+    pad.id = "b2".into();
+    pad.intent = None;
+    pad.words = String::new();
+    list.bots.push(pad);
+    let room = crate::desk::bots::READ_CAP as usize - list.encoded_bound();
+    list.get_mut("b2").unwrap().words = "a".repeat(room);
+    assert_eq!(
+        list.encoded_bound(),
+        crate::desk::bots::READ_CAP as usize,
+        "the list is at its bound"
+    );
+    delete(&mut runtime, "b1").unwrap();
+    let marked = runtime.desk.bots.list.get("b1").unwrap();
+    assert!(marked.deleting && marked.threads.is_empty());
 }
 
 /// B29, D-16: the default bot is renamed like any other and never deleted.

@@ -183,9 +183,11 @@ impl Runtime {
         &self,
         conductor: &crate::missions::Conductor,
     ) -> bool {
-        self.hide_started
+        let started = &self.hide_started;
+        started
             .bot_work
             .iter()
+            .chain(&started.bot_handoffs)
             .any(|work| match conductor.agent_id.as_deref() {
                 Some(id) => work.agent_id.as_deref() == Some(id),
                 None => {

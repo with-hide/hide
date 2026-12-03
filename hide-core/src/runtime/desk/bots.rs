@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 
 use super::super::Runtime;
 use super::bot_files::{BotFiles, Dropped, Places, Step, Switched};
-use crate::desk::bots::{Bot, BotList, BotProject, BotsRestored, DEFAULT_BOT, RECORDS_MAX};
+use crate::desk::bots::{
+    Bot, BotList, BotMemory, BotProject, BotsRestored, DEFAULT_BOT, RECORDS_MAX,
+};
 use crate::latest_file::{After, Written};
 use crate::model::{
     DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_VALUE_BYTES, DESK_BOT_WORDS_BYTES,
@@ -47,6 +49,9 @@ pub(in crate::runtime) struct Bots {
     /// until a turn of it succeeds; in memory, since every start switches
     /// each bot again.
     memory_problems: HashMap<String, &'static str>,
+    /// What waits for the next write of the bots: a bot made is counted
+    /// once it is on disk (B52).
+    after_save: crate::latest_file::AfterWrites,
 }
 
 impl Default for Bots {
@@ -59,6 +64,7 @@ impl Default for Bots {
             unreadable: None,
             files: BotFiles::default(),
             memory_problems: HashMap::new(),
+            after_save: crate::latest_file::AfterWrites::default(),
         }
     }
 }
@@ -101,6 +107,14 @@ impl Bots {
         bot.is_some_and(|bot| self.list.get(bot).is_some_and(|bot| bot.deleting))
     }
 
+    /// Whether the list with bot `before` changed to `after` stays within
+    /// what a start reads ([`crate::desk::bots::READ_CAP`]), checked before
+    /// the change is kept (D-36).
+    pub(super) fn fits(&self, before: &Bot, after: &Bot) -> bool {
+        self.list.encoded_bound() - before.encoded_bound() + after.encoded_bound()
+            <= crate::desk::bots::READ_CAP as usize
+    }
+
     /// The bot a post to `bot` goes to: a live one, none being the default.
     pub(super) fn live(&self, bot: Option<&str>) -> Result<&Bot, &'static str> {
         self.list
@@ -114,13 +128,25 @@ impl Runtime {
     /// Writes the bots through the thread store, before any thread file
     /// waiting, never over a file this build could not read; `after` runs
     /// once the list is on disk.
-    pub(super) fn desk_bots_save(&self, after: Vec<After>) -> Option<Written> {
+    pub(super) fn desk_bots_save(&self) -> Option<Written> {
         if self.desk.bots.unreadable.is_some() {
             return None;
         }
+        let after = self.desk.bots.after_save.hand();
         self.desk
             .threads
             .save_bots(self.desk.bots.list.clone(), after)
+    }
+
+    /// `after` runs once the next write of the bots, which the caller makes
+    /// in the same change, is on disk: at once with no store to wait for (a
+    /// test's).
+    fn desk_bots_after(&self, after: After) {
+        if self.desk.threads.bots_written().is_none() {
+            after();
+        } else {
+            self.desk.bots.after_save.add(after);
+        }
     }
 
     /// Starts the bot files worker once Desk's handle exists, and gives
@@ -161,14 +187,55 @@ impl Runtime {
         if found.deleting {
             return Step::Delete;
         }
-        let Some(folder) = self.desk_bot_dir(bot) else {
+        if found.is_default() {
             return Step::Nothing;
-        };
+        }
         Step::Memory {
             on: found.memory,
-            folder,
             memory: found.memory_project.clone(),
         }
+    }
+
+    /// The project bot `bot`'s folder is, found the first time its Memory
+    /// is turned on, kept on the bot and handed to the disk before Memory
+    /// turns on (review round 2): the wait for it, or why it is not kept;
+    /// none when the bot is gone or being deleted.
+    pub(super) fn desk_bot_memory_identified(
+        &mut self,
+        bot: &str,
+        memory: BotMemory,
+    ) -> (Option<Result<Written, &'static str>>, bool) {
+        let Some(found) = self.desk.bots.list.get(bot).filter(|found| !found.deleting) else {
+            return (None, false);
+        };
+        if found.memory_project.is_none() {
+            let mut kept = found.clone();
+            kept.memory_project = Some(memory);
+            if !self.desk.bots.fits(found, &kept) {
+                return (Some(Err("desk_bots_large")), false);
+            }
+            if let Some(found) = self.desk.bots.list.get_mut(bot) {
+                *found = kept;
+            }
+            self.desk_bots_save();
+        }
+        (
+            Some(
+                self.desk
+                    .threads
+                    .bots_written()
+                    .ok_or("desk_bots_unreadable"),
+            ),
+            false,
+        )
+    }
+
+    /// Whether bot `bot` still wants its Memory on by `memory`, and is not
+    /// being deleted.
+    pub(super) fn desk_bot_memory_still(&self, bot: &str, memory: &BotMemory) -> bool {
+        self.desk.bots.list.get(bot).is_some_and(|found| {
+            found.memory && !found.deleting && found.memory_project.as_ref() == Some(memory)
+        })
     }
 
     /// A Memory turn of bot `bot` ended: the project it was turned on as is
@@ -176,6 +243,7 @@ impl Runtime {
     /// a refusal stands on the bot until a turn succeeds.
     pub(super) fn desk_bot_memory_switched(&mut self, bot: &str, switched: Switched) -> bool {
         let problem = match &switched {
+            Switched::Moved => return false,
             Switched::On(_) | Switched::Off => None,
             Switched::Refused(code) => Some(*code),
             Switched::Failed(error) => {
@@ -195,7 +263,7 @@ impl Runtime {
             && found.memory_project.as_ref() != Some(&memory)
         {
             found.memory_project = Some(memory);
-            self.desk_bots_save(Vec::new());
+            self.desk_bots_save();
             changed = true;
         }
         if changed {
@@ -282,10 +350,11 @@ impl Runtime {
     }
 
     /// Where a Hide Bot thread's session works when its spawn names no
-    /// project (B9): the newest project the operator's words in the thread
-    /// name with `@`, else its bot's default project, each while it is a
-    /// registered project of this machine, where a bot runs; none for any
-    /// other caller, or a spawn on another machine.
+    /// project (B9): a project the operator's newest message in the thread,
+    /// the one being answered, names with `@`, else its bot's default
+    /// project, each while it is a registered project of this machine, where
+    /// a bot runs; an earlier message's project is that message's alone.
+    /// None for any other caller, or a spawn on another machine.
     pub(in crate::runtime) fn desk_bot_place(
         &self,
         actor: &crate::delivery::Actor,
@@ -305,24 +374,22 @@ impl Runtime {
                 .map(|workspace| workspace.path.clone())
         };
         if let Some(body) = self.desk.threads.body(thread) {
-            let words = body
+            let newest = body
                 .conversation
                 .items
                 .iter()
                 .rev()
-                .filter_map(|item| match item {
+                .find_map(|item| match item {
                     crate::model::DeskItem::User { mentions, .. } => Some(mentions),
                     _ => None,
                 })
-                .chain(std::iter::once(&body.head.mentions));
-            for mentions in words {
-                if let Some(path) = mentions
-                    .iter()
-                    .filter(|mention| mention.kind == crate::model::DeskMentionKind::Project)
-                    .find_map(|mention| registered(&|workspace| workspace.path == mention.id))
-                {
-                    return Some(path);
-                }
+                .unwrap_or(&body.head.mentions);
+            if let Some(path) = newest
+                .iter()
+                .filter(|mention| mention.kind == crate::model::DeskMentionKind::Project)
+                .find_map(|mention| registered(&|workspace| workspace.path == mention.id))
+            {
+                return Some(path);
             }
         }
         let line = self.desk.threads.line(thread)?;
@@ -377,6 +444,9 @@ impl Runtime {
                 bot: made.id.clone(),
             });
         }
+        if edit.check {
+            return Ok(DeskBotSaved { bot: String::new() });
+        }
         let name = bot_name(edit.name.as_deref().unwrap_or_default())?;
         let list = &self.desk.bots.list;
         if list.live().count() >= DESK_BOTS_MAX || list.bots.len() >= RECORDS_MAX {
@@ -387,7 +457,12 @@ impl Runtime {
             name,
             look: None,
             photo: None,
-            agent: self.desk_bot_own(DEFAULT_BOT).agent,
+            // A new bot starts on the default bot's agent, else, while
+            // that has none, on the one its box last picked.
+            agent: self
+                .desk_bot_own(DEFAULT_BOT)
+                .agent
+                .or(self.desk.stored.selection.agent),
             model: None,
             effort: None,
             selection: DeskSelection::default(),
@@ -418,15 +493,14 @@ impl Runtime {
         let bots = list.live().count();
         // Counted once the bot is on disk, so a create a stop cut short and
         // the window sent again counts once (B52).
-        let mut after: Vec<After> = Vec::new();
         if let Some(sink) = self.product_analytics.clone() {
             let event = crate::product_analytics::Event::DeskBotCreated {
                 agent: agent.and_then(|agent| hide_session::Agent::from_kind(agent.as_str())),
                 bots: crate::product_analytics::BotCount::of(bots),
             };
-            after.push(Box::new(move || sink.capture(event)));
+            self.desk_bots_after(Box::new(move || sink.capture(event)));
         }
-        self.desk_bots_save(after);
+        self.desk_bots_save();
         if memory {
             self.desk.bots.files.want(&id);
         }
@@ -453,11 +527,6 @@ impl Runtime {
             .filter(|bot| !bot.deleting)
             .cloned()
             .ok_or("desk_bot_unknown")?;
-        // The default bot's agent is `desk.json`'s default agent, which an
-        // older Hide reads too; it is set there, never in `bots.json`.
-        if bot.is_default() {
-            bot.agent = self.desk_bot_own(&id).agent;
-        }
         let before = bot.clone();
         if let Some(name) = &edit.name {
             bot.name = bot_name(name)?;
@@ -474,12 +543,10 @@ impl Runtime {
         }
         let own =
             (bot.agent, &bot.model, &bot.effort) != (before.agent, &before.model, &before.effort);
-        if bot.is_default() {
-            if bot.agent != before.agent {
-                self.desk.stored.settings.default_agent = bot.agent;
-                self.save_desk();
-            }
-            bot.agent = None;
+        // The default bot's agent is copied where an older Hide reads it.
+        if bot.is_default() && bot.agent != before.agent {
+            self.desk.stored.settings.default_agent = bot.agent;
+            self.save_desk();
         }
         let memory = bot.memory != before.memory;
         let dropped = before
@@ -489,7 +556,7 @@ impl Runtime {
         if let Some(kept) = self.desk.bots.list.get_mut(&id) {
             *kept = bot;
         }
-        self.desk_bots_save(Vec::new());
+        self.desk_bots_save();
         // A new agent, model or effort is the box's next pick too (D-10).
         if own {
             self.desk_selection_reset(&id);
@@ -620,15 +687,28 @@ impl Runtime {
             .desk
             .bots
             .list
-            .get_mut(&delete.id)
+            .get(&delete.id)
             .filter(|bot| !bot.deleting)
             .ok_or("desk_bot_unknown")?;
         if bot.is_default() {
             return Err("desk_bot_default");
         }
-        bot.deleting = true;
-        bot.threads = numbers;
-        self.desk_bots_save(Vec::new());
+        let mut marked = bot.clone();
+        marked.deleting = true;
+        marked.threads = numbers;
+        // A bot can always be deleted: a mark whose numbers would pass what
+        // a start reads names none, and the delete takes the lines that
+        // name the bot (D-36).
+        if !self.desk.bots.fits(bot, &marked) {
+            marked.threads.clear();
+        }
+        if !self.desk.bots.fits(bot, &marked) {
+            return Err("desk_bots_large");
+        }
+        if let Some(bot) = self.desk.bots.list.get_mut(&delete.id) {
+            *bot = marked;
+        }
+        self.desk_bots_save();
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
         );
@@ -707,7 +787,7 @@ impl Runtime {
             return false;
         }
         self.desk.bots.memory_problems.remove(id);
-        self.desk_bots_save(Vec::new());
+        self.desk_bots_save();
         crate::diagnostic!(json!({"component": "desk", "kind": "desk.bot_deleted", "bot": id}));
         false
     }
@@ -742,11 +822,12 @@ impl Runtime {
                 .entry(self.desk.bots.owner(line.bot.as_deref()))
                 .or_default() += 1;
         }
-        // Every live session under the bot's threads, a mission's Conductor
-        // and its workers among them, which keep running after a delete
-        // (B28).
+        // Every live session the bot's threads started, a mission's
+        // Conductor one of them became or one they handed off, and its
+        // workers among them, which keep running after a delete (B28).
         let mut running = std::collections::HashMap::<&str, u32>::new();
-        for work in &self.hide_started.bot_work {
+        let started = &self.hide_started;
+        for work in started.bot_work.iter().chain(&started.bot_handoffs) {
             if let Some(line) = self.desk.threads.line(work.thread) {
                 *running
                     .entry(self.desk.bots.owner(line.bot.as_deref()))
