@@ -404,6 +404,17 @@ describe("recent place cycle: missions, automations and Desk", () => {
     expect(keys(placeCycle(rest, owner))).toEqual(["pane:t1-pane", "mission:m-here", "pane:other-tab-pane"]);
   });
 
+  // Operator 2026-12-03: a made bot's room read "Hide Bot" with Hide's face.
+  it("names Desk's row after the bot whose room it opens, with that bot's unread reply", () => {
+    const rest = places(); draw(rest);
+    const bot = (id: string, name: string) => ({ id, name, default: id === "hide", look: id === "hide" ? null : { animal: "frog", color: "teal" }, photo: null });
+    useShellStore.setState({ desk: { settings: { enabled: true }, bots: [bot("hide", "Hide"), bot("b1", "크리에이터")] } as never, deskThreads: { unread: true, bots: [{ bot: "hide", unread: true }, { bot: "b1", unread: false }] } as never });
+    useUiStore.setState({ deskRoom: { ...useUiStore.getState().deskRoom, bot: "b1" } });
+    observePlace(rest, desk);
+    const row = placeCycle(rest, owner)!.items.find((item) => item.key === "desk")!;
+    expect(row).toMatchObject({ title: "크리에이터", detail: { kind: "desk", unread: false, bot: { id: "b1" } } });
+  });
+
   it("from a mission's detail, starts on it and lands first on the place before it; from a list, on the most recent place", () => {
     const rest = places(); draw(rest);
     for (const place of [automation("auto-1"), pane("t2-pane"), mission("m-here")]) observePlace(rest, place);
