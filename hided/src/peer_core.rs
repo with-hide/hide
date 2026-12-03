@@ -1936,7 +1936,7 @@ mod tests {
         assert_eq!(frame["payload"]["notices"][0]["peer"], pair.pc_key);
         assert_eq!(frame["payload"]["notices"][0]["place"], "shop-api");
 
-        pair.pc_desktop.withdraw_notices(&[notice.key.clone()]);
+        pair.pc_desktop.withdraw_notices(std::slice::from_ref(&notice.key));
         let frame: Value = serde_json::from_str(
             &within("the close on the Mac", windows.recv())
                 .await
