@@ -16475,6 +16475,112 @@ fn a_put_away_mission_row_comes_back_only_for_a_newer_raise() {
     assert!(!runtime.mission_put_away_event("mission-unknown"));
 }
 
+/// A mission's merges due to the operator are one ask on its one row,
+/// which shows the oldest (#3512). A row the operator put away stays away
+/// while no merge is newly due, and comes back when a newer node's merge
+/// becomes due while the older one is still open.
+#[test]
+fn a_put_away_mission_row_comes_back_when_a_newer_merge_becomes_due() {
+    use crate::runtime::mission_asks::MissionAskKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug", "scope": "merge"}),
+    )
+    .unwrap();
+    let mut plan = criteria_plan();
+    let nodes = plan["plan"]["nodes"].as_array_mut().unwrap();
+    nodes[0]["operator_merge"] = json!("DB 변경");
+    let mut docs = nodes[0].clone();
+    docs["key"] = json!("docs");
+    docs["title"] = json!("Docs");
+    nodes[1] = docs;
+    // Open, so the mission keeps running after both merges are due.
+    nodes.push(
+        json!({"key": "more", "title": "More", "kind": "research", "criteria": ["it is known"]}),
+    );
+    command(&mut runtime, "sender", plan).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    with_worker_and_reviewer(&mut runtime);
+    checkout_at(&mut runtime, HEAD);
+    let meet = |runtime: &mut Runtime, key: &str, pr: u32| {
+        command(
+            runtime,
+            "sender",
+            json!({"op": "node", "node": key, "patch": {"status": "working", "agent_id": "agent-2", "pr": pr, "reviewer": "agent-3"}}),
+        )
+        .unwrap();
+        command(runtime, "recipient", record_of(key, "c1", json!({}))).unwrap();
+        for (by, line) in [("recipient", "check"), ("reviewer", "review")] {
+            command(runtime, by, record_of(key, line, json!({"commit": HEAD}))).unwrap();
+        }
+    };
+    let approved = |runtime: &mut Runtime, prs: &[u32]| {
+        let read = github(
+            prs.iter()
+                .map(|pr| {
+                    pull(
+                        *pr,
+                        HEAD,
+                        PullRequestBadge::Open,
+                        Some(ReviewDecision::Approved),
+                    )
+                })
+                .collect(),
+            false,
+        );
+        runtime.github = read.clone();
+        runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+        runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    };
+    let merge_ask = |runtime: &Runtime| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        view.asks
+            .into_iter()
+            .find(|ask| ask.kind == MissionAskKind::Merge)
+            .map(|ask| (ask.nodes, ask.since_unix_ms))
+    };
+
+    // The fix's merge is due: the row asks.
+    meet(&mut runtime, "fix", 7);
+    approved(&mut runtime, &[7]);
+    let fix_done = node_view(&runtime, "fix").finished_at_unix_ms.unwrap();
+    assert_eq!(
+        merge_ask(&runtime),
+        Some((vec!["fix".to_owned()], fix_done))
+    );
+    assert!(mission_asked(&mut runtime));
+
+    // Put away, and nothing new due: it stays away.
+    assert!(runtime.mission_put_away_event("mission-1"));
+    assert!(!mission_asked(&mut runtime));
+    approved(&mut runtime, &[7]);
+    assert!(!mission_asked(&mut runtime), "the same merge keeps it away");
+
+    // The docs' merge becomes due after the put-away while the fix's is
+    // still open: the row is back, still showing the oldest.
+    let put_away = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .put_away_unix_ms
+        .unwrap();
+    while crate::runtime::unix_milliseconds() <= put_away {
+        std::hint::spin_loop();
+    }
+    meet(&mut runtime, "docs", 8);
+    approved(&mut runtime, &[7, 8]);
+    assert!(node_view(&runtime, "docs").finished_at_unix_ms.unwrap() > put_away);
+    assert_eq!(
+        merge_ask(&runtime),
+        Some((vec!["fix".to_owned(), "docs".to_owned()], fix_done))
+    );
+    assert!(mission_asked(&mut runtime), "a newer merge asks again");
+}
+
 /// The safety net is excused exactly where a stall is (`stall_excused`): a
 /// decision waiting on the operator, a delay, a node's hold, and a node whose
 /// gate waits on the operator's answer, which is the operator's own turn

@@ -1,5 +1,6 @@
-// The Add device dialog over an invented Windows PC (PRD wsl-device B4): its
-// WSL distributions above an ssh config Host, each state a row can be in.
+// Add device › SSH 서버 over an invented Windows PC (PRD wsl-device B4;
+// mission-127, Doop ⑥): its WSL distributions above an ssh config Host, each
+// state a row can be in.
 // It proves the rendered rows; the listing itself is the daemon's.
 // `view=devices` is Settings › Devices on the same PC with its connected WSL
 // distribution beside an SSH device (B5): the name and where it is.
@@ -9,13 +10,14 @@
 // with `system=windows` on the PC.
 // `look=ready|restart|windows|password|update_there|not_running|stopped|older|sign_in` is
 // what a chosen SSH Host answers the dialog (PRD device-connect-iroh B7;
-// operator decision 2026-11-28): choose `studio` and its way is drawn, the
-// server card with `서버로 연결` where its own Hide runs (`restart`: a Mac
-// with automatic login off, said on the card), the SSH card with the one
-// line of why where it cannot be a server (`stopped`: a Hide no app opens
-// that is not running, which the press starts; `older`: an older one no
-// app opens, which the press updates); with no `look` it runs no Hide
-// and can take one, and the card says Hide is installed there. `mini` and
+// operator decision 2026-11-28): choose `studio` and the card under it says
+// what it was read as, with `서버로 연결` where its own Hide runs (`restart`:
+// a Mac with automatic login off, said on the card) and `SSH로만 추가` beside
+// it, or the one line of why where it cannot be a server, with `연결`
+// (`stopped`: a Hide no app opens that is not running, which the press
+// starts; `older`: an older one no app opens, which the press updates); with
+// no `look` it runs no Hide and can take one, and the card says Hide is
+// installed there. `mini` and
 // WSL Debian are added, each with its way to its device's
 // 서버로 연결.
 import { useLayoutEffect, useMemo } from "react";
@@ -161,9 +163,9 @@ function Body({ actions }: { actions: ReturnType<typeof createActions> }) {
   const { t } = useInterfaceTranslation();
   return (
     <Dialog open>
-      <DialogContent data-add-device-dialog="true">
+      <DialogContent className="w-(--size-dialog-wide)" data-add-device-dialog="ssh">
         <DialogHeader>
-          <DialogTitle>{t("devices.addTitle")}</DialogTitle>
+          <DialogTitle>{t("devices.addKind.ssh")}</DialogTitle>
         </DialogHeader>
         <DialogBody>
           <AddDevice actions={actions} devices={ADDED} helperRoot="~/.hide/host-helper" cliDir="~/.local/bin" onClose={() => {}} onShowDevice={() => {}} />

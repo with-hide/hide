@@ -295,8 +295,9 @@ fn merge_due(node: &NodeView) -> bool {
 }
 
 /// The newest of what `view` asks now, by when each was raised, a safety
-/// net by its newest held node; none while it asks nothing. The operator's
-/// 치우기 holds the row out until this passes it.
+/// net by its newest held node and a merge by its newest due node, since
+/// each of those asks shows its oldest; none while it asks nothing. The
+/// operator's 치우기 holds the row out until this passes it.
 pub(super) fn newest_ask_since(view: &MissionView) -> Option<u64> {
     view.asks
         .iter()
@@ -307,6 +308,14 @@ pub(super) fn newest_ask_since(view: &MissionView) -> Option<u64> {
                 .map(|node| node.since_unix_ms)
                 .max()
                 .unwrap_or(net.since_unix_ms)
+                .max(ask.since_unix_ms),
+            (MissionAskKind::Merge, _) => view
+                .nodes
+                .iter()
+                .filter(|node| ask.nodes.contains(&node.key))
+                .map(|node| node.finished_at_unix_ms.unwrap_or_default())
+                .max()
+                .unwrap_or_default()
                 .max(ask.since_unix_ms),
             _ => ask.since_unix_ms,
         })
