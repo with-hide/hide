@@ -12418,7 +12418,8 @@
             ],
             "refusals": [
                 "desk_ask_not_bot",
-                "desk_pane_not_own"
+                "desk_pane_not_own",
+                "desk_ask_unsaved"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -12710,7 +12711,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:affefa9bc9b7994bdf891fcd221c642645c6e60ac07437875e97e91cb766f398",
+    "digest": "sha256:5ee300548b987b58aa99a9b5f1a9242d1be666add03451ce80c5da253a379649",
     "envelopes": {
         "access": {
             "answer": "value",
