@@ -12,6 +12,8 @@ The selector remains available while connected, so a concurrent choice from anot
 An explicit choice is shared by connected shell windows; Use system language resolves separately in each client, with English for unsupported languages.
 [LOCALIZATION.md](../LOCALIZATION.md) owns the policy and the remaining integration surfaces.
 
+## Devices
+
 Settings > Devices shows a person only what to look at and what to do (operator review 2026-11-23; `web/src/settings/DevicesTab.tsx`).
 It opens with one line, `다른 컴퓨터와 폰을 연결하면 한 화면에서 보고 답해요.`, and `체험하기 ›` after it opens the practice's connection chapter (flow 9, `connect`); `+ 기기 추가` stands at the line's right (mission-127, Doop ①).
 Every device is drawn as the same row (`DeviceListRow` in `web/src/settings/DeviceListRow.tsx`, what each kind says in `web/src/settings/rowLines.ts`): its icon (this computer a laptop, another Hide a monitor, a device over SSH or WSL or a switched server a server, a phone a phone), its name with the one mark of how it is reached, one sentence under the name, one thing at the right and ⋯. The sentence is the system, or what the operator would read about it, and turns the warning colour when it is a problem; the thing at the right is the one action the state offers, else the state (`● 연결됨`, `● 연결 안 됨`, `○ 멈춤`).
@@ -57,6 +59,9 @@ The dialog closes by itself once the device is listed, which it finds by the ali
 A device whose connection reaches a machine its id does not name, or that cannot take its machine's id yet, is not connected and its row says why in one line: the alias now reaching another machine (add it as a new device), a machine already added under another name, this Mac itself, Hide needing a restart to finish naming a device added by an earlier version, or its records not having moved, with the reason in the diagnostic log.
 A device this computer dials over SSH, or a WSL distribution of this PC, is used over that login until the operator chooses to connect the two as Hides (operator decision 2026-11-24, screen confirmed that evening; PRD device-connect-iroh B30, B36, B43; the parts in `web/src/settings/DeviceWays.tsx`, the rules in `web/src/settings/switchWays.ts`).
 An update switches no device, and neither does a start or a connection: nothing is read on the machine and nothing is started there until the operator asks.
+
+## How a device is connected
+
 A device row carries one outline mark beside its name for how it is reached, `SSH`, `WSL` or, once it was switched, `서버`; a computer paired by a link carries none.
 On this computer's own window a marked row opens when it is pressed, and a row opened stays open until Settings › Devices is left; any other window shows the mark and opens nothing.
 Opened, the row shows the two ways as two cards side by side, `서버로 연결` first, the way Add device recommends, and `SSH로 바로 연결` (`WSL로 바로 연결` for a distribution), one above the other when the row is narrower than 32rem (operator decisions 2026-11-26, 2026-11-28; `DeviceWays`, `web/src/settings/deviceWays.css`); a device added over SSH stays on SSH until its `서버로 연결` is pressed.
@@ -107,6 +112,9 @@ A switched machine's row opens on the same two cards with `지금` on `서버로
 That way back keeps the terminals: removing the machine leaves its shells running there, on that machine's own screen as any removed computer's work is, and adding it again over SSH takes each one up in its pane, the same shell, with nothing restarted on either computer.
 A terminal is taken up so only once the computer that switched it is no longer paired with that machine; while it still is, the terminals stay that computer's and the re-added device restores none of them.
 A switched Mac that is not connected is read once over the login it was switched through, when Settings › Devices opens and when its row opens, and only a Mac read as having nobody logged in says `<기기>에 로그인하면 다시 연결돼요` under its name; one SSH does not reach either says only that it is not connected.
+
+## Add device
+
 `Hide가 있는 컴퓨터` is one window with the two ways two Hides pair, each an outlined card with this computer's tile lit and an arrow to the other (Doop ⑤; `web/src/settings/ComputerLink.tsx`): `다른 컴퓨터 열기`, a field for the link another Hide shared with `연결`, which closes the window for the pairing's own window or says in one line why the link was not taken (not a whole link, a newer Hide's, this computer's own, already connected); and `이 컴퓨터를 열게 하기` with `공유하기`, which makes this computer's link only when pressed (a link already shared shows again), then the link with `복사`, `<time> 남음 · 한 번만 쓸 수 있어요` counted down each second and `링크 끝내기`; a link that ran out says `링크가 끝났어요.` with `새 링크 만들기`. Under both, `연결하면 두 화면에 단어 4개가 나와요. 같은 단어면 허락하세요.`; a machine that pastes the link closes the window for the allow window, and closing it keeps the link.
 `SSH 서버` lists the Host entries of the daemon machine's `~/.ssh/config` with the address each leads to (`user@host:port`, which `ssh -G` resolves without connecting); it asks hided for them each time it opens (`ssh_hosts_list`, answered in `status.ssh_hosts`) and says it is reading until they arrive (PRD settings-cleanup B50 to B52).
 A device added takes the Host's alias as its name, renamed later from its row's ⋯ (Doop ⑥); it stores only that name and the alias, so the dialog has no field at all: no name, username, port, key or alias. What Hide installs is one line under the list, `설치되는 것 ›`, which opens its three lines.
@@ -135,8 +143,11 @@ In the Windows app this PC's WSL distributions come first in the same list, the 
 Choosing one opens the same card; the device takes the core's `WSL <distribution>` name, and Add sends the distribution with the same consent as a Host, and the dialog closes once the device is listed.
 A distribution already added is dimmed with `Added as <name>` and the same `서버로 연결 ›` to its device's row; one whose first-run setup is not finished is dimmed with `Finish setting up the distribution first`, and one on WSL 1 is dimmed with the command that switches it, `wsl --set-version <distribution> 2`.
 A PC without WSL lists no WSL row, and a WSL whose list could not be read says so in one line under the list while the Hosts stay choosable.
-The list is a radio group: the arrow keys move between the Hosts that can be chosen and Enter adds.
-Advanced, closed at first, holds `What Hide installs there` in three lines (the helper and the `hide` command, the setup for the agents turned on, and that removing the device takes them off); the description above the list says Hide installs its helper on the device, so adding is still the one place the kit is agreed to (device-parity D-12).
+The list is a radio group: the arrow keys move between the Hosts that can be chosen, and choosing one opens its card.
+`설치되는 것 ›` under the list opens `What Hide installs there` in three lines (the helper and the `hide` command, the setup for the agents turned on, and that removing the device takes them off); the description above the list says Hide installs its helper on the device, so adding is still the one place the kit is agreed to (device-parity D-12).
+
+## A device's menu, test and kit
+
 A device's ⋯ menu offers `이름 바꾸기`, `테스트`, `연결 정보…`, Allow and install… (a device whose helper is not allowed) or Revoke helper… (one that is), and, after a separator, `제거…`; This Mac's menu has `연결 정보…` only, and a node's own row adds the end of its link to the core.
 `이름 바꾸기` opens a field with the name and `저장`, one `rename_device` event, and the core keeps the name in the device's registration (`Runtime::rename_device`), so the rail tile, its tabs and the row show it; `hide device rename <device> <name>` does the same from a terminal, for a paired machine and a device alike.
 `테스트` runs the device's test and opens `연결 정보…`, where its stages come in.
@@ -174,6 +185,8 @@ On a window of a machine whose core runs elsewhere, which only a core moved befo
 `연결 끊기…` asks once, saying that the core refuses this Mac's pane input, file reads and browser actions at once and that reconnecting allows them again, and the window's strip then offers `다시 연결` (B16).
 When that machine could not be made a Hide of its own on this connection, its own row says so in one line with `다시 시도`: `새 연결로 이전하지 못했어요 · ` and the cause, `SSH로 Mac mini에 연결하지 못했어요`, `Mac mini의 Hide가 거절했어요`, `Mac mini에 새 연결로 닿지 못했어요` or `이 컴퓨터에 저장하지 못했어요` (PRD device-connect-iroh B45; `splitFailureLine` in `web/src/coreLink.ts`).
 The window goes on as the node of its core meanwhile; `다시 시도` ends the link and tries once more, and the line goes with it.
+
+## Agents
 
 Settings > Agents shows the six agents Hide supports, Claude Code, Codex, Grok, Pi, omp and Antigravity, in that order, for one machine at a time (PRD settings-cleanup B8 to B20, B67).
 With a device registered, a switch at the top chooses This Mac or a device and the list below is that machine's; with none there is no switch.
