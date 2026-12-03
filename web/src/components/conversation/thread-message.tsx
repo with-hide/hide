@@ -11,9 +11,11 @@ import { ThreadClock } from "../desk/thread-clock";
 /**
  * Who writes a row and when: `key` tells writers apart (`me`, a bot, an agent); a row with no time of its own is null.
  * `message` names the one answer the row is part of (a bot reply's turn), whose rows are one message however long it
- * took, as the rows inside it carry times out of order; a session's lines each carry their own time in order, and none.
+ * took, as the rows inside it carry times out of order, and `messageAt` is that answer's own time, which answers are
+ * compared by whatever their rows carry (review round 2, C2); a session's lines each carry their own time in order,
+ * and neither.
  */
-export type MessageWriter = { key: string; at: number | null; message?: string };
+export type MessageWriter = { key: string; at: number | null; message?: string; messageAt?: number | null };
 
 /**
  * Whether each row joins the message before it: a row of the same answer always (`message`, review round 1 C2: a
@@ -23,14 +25,17 @@ export type MessageWriter = { key: string; at: number | null; message?: string }
  * message that opens with a gray line (no time) still heads with the time its words carry.
  */
 export function messageGroups<R>(rows: readonly R[], writerOf: (row: R) => MessageWriter | null): { writer: MessageWriter | null; grouped: boolean; at: number | null }[] {
-  let last: MessageWriter | null = null;
+  // The row before: its writer, the time the next row is compared with (its answer's, else its own) and the time it shows.
+  let last: { key: string; compared: number | null; shown: number | null; message?: string } | null = null;
   const groups = rows.map((row) => {
     const writer = writerOf(row);
-    const before: MessageWriter | null = last;
+    const before = last;
     const sameAnswer = writer?.message !== undefined && writer.message === before?.message;
-    const grouped = writer !== null && before !== null && before.key === writer.key && (sameAnswer || writer.at === null || before.at === null || groupsWith(before.at, writer.at));
-    const at = writer?.at ?? (grouped ? (before?.at ?? null) : null);
-    last = writer === null ? null : { key: writer.key, at, message: writer.message };
+    // An answer is compared by its own time, a card at its start or its end whatever time it came at.
+    const own = writer === null ? null : writer.message !== undefined ? (writer.messageAt ?? writer.at) : writer.at;
+    const grouped = writer !== null && before !== null && before.key === writer.key && (sameAnswer || own === null || before.compared === null || groupsWith(before.compared, own));
+    const at = writer?.at ?? (grouped ? (before?.shown ?? null) : null);
+    last = writer === null ? null : { key: writer.key, compared: own ?? (grouped ? (before?.compared ?? null) : null), shown: at, message: writer.message };
     return { writer, grouped, at };
   });
   // A message's rows before its first time take that time.

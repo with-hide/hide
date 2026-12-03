@@ -32,6 +32,19 @@ describe("messageGroups (Doop `가독성 (Slack처럼) 12-03`, ThreadMsg)", () =
     expect(grouped([{ key: "bot", at: at(13, 0), message: "r4" }, { key: "bot", at: at(13, 9), message: "r6" }])).toEqual([false, false]);
   });
 
+  it("compares two answers by their own times, a card at an answer's start or end whatever time it came at", () => {
+    // Review round 2 (C2): an answer done at 13:10 ends in a card from 13:01 with nothing after it; the next answer at
+    // 13:12 joins it, one at 13:16 does not.
+    const card = (minute: number, message: string, done: number) => ({ key: "bot", at: at(13, minute), message, messageAt: at(13, done) });
+    const words = (message: string, done: number) => ({ key: "bot", at: at(13, done), message, messageAt: at(13, done) });
+    expect(grouped([words("r4", 10), card(1, "r4", 10), words("r6", 12)])).toEqual([false, true, true]);
+    expect(grouped([words("r4", 10), card(1, "r4", 10), words("r6", 16)])).toEqual([false, true, false]);
+    // An answer that opens with a card from 13:01 and is done at 13:12 joins the one done at 13:10.
+    expect(grouped([words("r4", 10), card(1, "r6", 12), words("r6", 12)])).toEqual([false, true, true]);
+    // An answer of a card alone is compared by its answer's time too.
+    expect(grouped([words("r4", 10), card(1, "r6", 16)])).toEqual([false, false]);
+  });
+
   it("never groups across midnight", () => {
     expect(grouped([{ key: "me", at: new Date(2026, 11, 3, 23, 59).getTime() }, { key: "me", at: new Date(2026, 11, 4, 0, 1).getTime() }])).toEqual([false, false]);
   });

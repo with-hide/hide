@@ -684,11 +684,12 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     if (row.kind !== "item") {
       const turn = row.kind === "segment" ? row.segment.source.key : row.source.key;
       const reply = replyOf.get(turn);
-      return { key: "bot", at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent, message: turn };
+      return { key: "bot", at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent, message: turn, messageAt: reply?.at_ms };
     }
     const own = itemWriter(row.item);
     // What came inside an answer (a session's letter, a card) is that answer's message whenever it came.
-    return own && row.turn !== undefined ? { ...own, agent: replyOf.get(row.turn)?.agent ?? own.agent, message: row.turn } : own;
+    const answer = row.turn === undefined ? undefined : replyOf.get(row.turn);
+    return own && row.turn !== undefined ? { ...own, agent: answer?.agent ?? own.agent, message: row.turn, messageAt: answer?.at_ms } : own;
   };
   const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null }) | null => {
     switch (item.kind) {
