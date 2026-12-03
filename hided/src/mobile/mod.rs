@@ -604,25 +604,28 @@ impl Mobile {
         let mut phones = Phones::load(store::phones_path(&config.state_dir));
         // The switch is gone (mission-127): phones an operator had switched
         // off would otherwise connect again with nothing asked. They end
-        // here, before anything can let them in, and the settings are written
-        // after them, so a crash in between ends them again on the next start.
-        // A failed write does the same, and to a phone paired before the next
-        // write of the settings too: it fails closed, and the log says why.
+        // here, before anything can let them in, and the old "off" is cleared
+        // only once the list without them is on disk. Until then every write
+        // of the settings keeps it (`MobileSettings::enabled`), so a list that
+        // could not be written ends them again on the next start. A phone
+        // paired before the off is cleared ends then too: it fails closed,
+        // and the log says why.
         if settings.enabled == Some(false) {
-            let ids: Vec<String> = phones.all().map(|phone| phone.id.clone()).collect();
-            for id in ids {
-                if let Some(phone) = phones.revoke(&id) {
-                    hide_core::diagnostic!(json!({
-                        "component": "mobile_phone", "kind": "phone.revoked", "phone_id": phone.id,
-                        "reason": "phones_were_off", "had_subscription": phone.reachable(),
-                    }));
-                }
+            let (ended, saved) = phones.revoke_all();
+            for phone in ended {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "phone.revoked", "phone_id": phone.id,
+                    "reason": "phones_were_off", "had_subscription": phone.reachable(),
+                }));
             }
-            settings.enabled = None;
-            if !store::write_logged(&store::settings_path(&config.state_dir), &settings) {
+            if saved {
+                settings.enabled = None;
+            }
+            if !saved || !store::write_logged(&store::settings_path(&config.state_dir), &settings) {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_phone", "kind": "phones_off.kept",
-                    "message": "the old switch stays off on disk: phones paired before the settings are written end at the next start",
+                    "list_saved": saved,
+                    "message": "the old switch stays off on disk: the phones on file end again at the next start",
                 }));
             }
         }
@@ -3851,6 +3854,84 @@ mod tests {
         assert!(refused);
         assert_eq!(mobile.lock().phones.all().count(), 0);
         assert_eq!(saved["enabled"], false);
+    }
+
+    /// When the list without the switched-off phones cannot be written but
+    /// the settings can, the old "off" stays on disk through every write of
+    /// the settings, so the phone is refused at this start and again at the
+    /// next one, which ends it on disk and only then lets the "off" go.
+    #[tokio::test]
+    async fn switched_off_phones_stay_refused_when_their_list_cannot_be_written() {
+        let credential = "a".repeat(64);
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let older = json!({ "enabled": false, "method": "relay", "push_mode": "always" });
+        std::fs::write(
+            store::settings_path(&state),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+        let record = json!({
+            "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+            "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+        });
+        let list = json!({ "phones": [record] });
+        let phones_path = store::phones_path(&state);
+        std::fs::write(&phones_path, serde_json::to_vec(&list).unwrap()).unwrap();
+        let saved = |path: &std::path::Path| -> Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        pin_file(&phones_path, true);
+        // A system that replaces a file it cannot pin cannot fail the write.
+        if store::write(&phones_path, &list).is_ok() {
+            pin_file(&phones_path, false);
+            return;
+        }
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = test_mobile(directory.path(), &gate);
+        let refused = mobile.authenticate(&credential).is_err();
+        let ended_in_memory = mobile.lock().phones.all().count() == 0;
+        // A later write of the settings in the same run keeps the "off".
+        let keys_written = mobile.relay_keys().is_ok();
+        let after_start = saved(&store::settings_path(&state));
+        drop(mobile);
+        pin_file(&phones_path, false);
+        assert!(refused);
+        assert!(ended_in_memory);
+        assert!(keys_written);
+        assert_eq!(after_start["enabled"], false);
+        assert!(after_start["vapid_pkcs8"].is_string());
+        assert!(after_start["relay_keys"].is_object());
+        assert_eq!(saved(&phones_path)["phones"].as_array().unwrap().len(), 1);
+
+        let again = test_mobile(directory.path(), &gate);
+        assert!(again.authenticate(&credential).is_err());
+        assert_eq!(again.lock().phones.all().count(), 0);
+        assert_eq!(saved(&phones_path)["phones"], json!([]));
+        assert_eq!(saved(&store::settings_path(&state)).get("enabled"), None);
+    }
+
+    /// Makes one file impossible to replace for this account, or allows it
+    /// again: macOS's user-immutable flag, Windows' read-only attribute. A
+    /// read-only mode alone does not keep a rename from replacing it on Unix.
+    fn pin_file(path: &std::path::Path, pinned: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let flags = if pinned { libc::UF_IMMUTABLE } else { 0 };
+            // SAFETY: `name` is a NUL-terminated path that outlives the call.
+            assert_eq!(unsafe { libc::chflags(name.as_ptr(), flags) }, 0);
+        }
+        #[cfg(windows)]
+        {
+            let mut permissions = std::fs::metadata(path).unwrap().permissions();
+            permissions.set_readonly(pinned);
+            std::fs::set_permissions(path, permissions).unwrap();
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = (path, pinned);
     }
 
     /// A notice held for the relay link is neither kept nor sent once its
