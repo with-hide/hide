@@ -311,6 +311,9 @@ def job_over_budget(job, rss_bytes=MAX_RSS_BYTES):
         return None
     if verdict[0] == "end":
         return verdict[1]
+    if sum(map(len, job.ended)) + len(verdict[2]) > MAX_OUTPUT:
+        # The bound a Unix guardian's lines meet in the child's output (runtime.ResidentOutput).
+        return "owned_processes_over_budget:ended_records_over_budget"
     try:
         job.end_process(verdict[1])
     except OSError as error:
