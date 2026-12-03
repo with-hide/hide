@@ -3,8 +3,9 @@
 // in a linked worktree. The
 // project row's menu lists the board's items and Pin pins it; New tab in main opens a terminal in the default checkout and brings
 // it to the front, where an explicit start creates its terminal; Set as default
-// checkout moves the home glyph and the first place to the worktree; the agent row's Copy session id puts the
-// session id on the clipboard, and its Close tab… closes that agent's tab.
+// checkout moves the home glyph and the first place to the worktree; the agent row's menu is the 태스크 list's
+// menu for the same session, its Copy session id puts the session id on the clipboard, and its Close session
+// closes that agent's pane.
 // Each contract is its own spec on its own fixture. Light and Dark captures of
 // the menus land in HIDE_E2E_SCREENSHOT_DIR.
 
@@ -310,13 +311,15 @@ test("Set as default checkout moves the home glyph and the first place to the wo
   } finally { stop(); }
 });
 
-test("the agent row's menu copies the session id and the agent's reference with the pane's id", async ({ page }) => {
+test("the agent row's menu is the 태스크 list's menu for the same session, and copies the session id and the agent's reference with the pane's id", async ({ page }) => {
   const { agentRow, worktreePane, stop } = await startMenus(page);
   try {
-    // B7, B8
+    // B7, B8; one menu for a session's row in every list (sessionRowMenu.ts).
     await expect(agentRow).toBeVisible();
     let menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
-    expect(await menuLines(menu)).toEqual(["Show", "Rename…", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
+    const tree = await menuLines(menu);
+    // The agent's turn decides only Resolve; every other line is fixed.
+    expect(tree.filter((line) => line !== "Resolve")).toEqual(["View record", "Go to terminal", "─", "Revisit later", "─", "Rename…", "Copy name and ID", "Copy session id", "─", "Archive session", "Close session"]);
     await screenshot(page, "sidebar-menus-agent-dark");
     await page.locator('[data-menu-item="copy_session_id"]').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(SESSION);
@@ -324,21 +327,26 @@ test("the agent row's menu copies the session id and the agent's reference with 
     menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
     await page.locator('[data-menu-item="copy_reference"]').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`^@.+ \\(pane ${worktreePane} · 사이드바 메뉴 구현\\)$`));
+    // The same session's row in the 태스크 list draws the same lines, with the keys that list binds.
+    await page.locator('[data-sidebar-lens-option="tasks"]').click();
+    menu = await openMenu(page, page.locator(`[data-task-row="${worktreePane}"]`), "More for 사이드바 메뉴 구현");
+    expect(await menuLines(menu)).toEqual(tree.map((line) => line === "View record" ? "View record Space" : line === "Go to terminal" ? "Go to terminal ↩" : line));
   } finally { stop(); }
 });
 
-test("the agent row's Close tab… closes that agent's tab without asking when it is idle", async ({ page }) => {
+test("the agent row's Close session closes that agent's pane without asking when it is idle", async ({ page }) => {
   const { agentRow, stop } = await startMenus(page);
   try {
-    // B8: through the tab close flow, in a checkout that is not the one in
-    // front. An idle agent's tab closes without asking (close.ts asks only
-    // for working or attention panes), and the row leaves with its pane.
+    // B8: through the pane close flow, as the 태스크 list's Close session, in
+    // a checkout that is not the one in front. An idle agent's pane closes
+    // without asking (close.ts asks only for working or attention panes), and
+    // the row leaves with it.
     const mainTabs = page.locator(`[data-tab-bar] [data-tab-kind="engine"]`);
     await expect(agentRow).toBeVisible();
     const menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
-    await menu.locator('[data-menu-item="close_tab"]').click();
+    await menu.locator('[data-menu-item="close"]').click();
     await expect(agentRow).toHaveCount(0, { timeout: 20_000 });
-    await expect(page.locator('[data-confirm-close="tab"]')).toHaveCount(0);
+    await expect(page.locator("[data-confirm-close]")).toHaveCount(0);
     await expect(mainTabs).toHaveCount(await mainTabs.count());
   } finally { stop(); }
 });

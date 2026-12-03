@@ -18,6 +18,7 @@ import { revealHost } from "./host";
 import type { TerminalContextLink } from "./terminalLinkProvider";
 import type { RevealHost } from "./revealExternal";
 import { archiveOffer, type ArchiveOffer } from "./archive";
+import { revisitOffer, type RevisitOffer } from "./sessionRowMenu";
 import { agentsByPane, allAgents } from "./paneAgents";
 import { pairLabelKey, type PairOffer } from "./pairView";
 import { commandLabel } from "./shortcutLabels";
@@ -106,9 +107,6 @@ type PaneMenuId =
  * each opened only by choosing it, its reference (name and engine pane id) to copy, and closing it. Opening
  * the menu moves no focus and marks nothing read.
  */
-/** 다시 볼 것 on a root agent's pane (PRD revisit-group D-08, B10): `star` offers the ★, `done` offers 다시 볼 것에서 빼기. */
-export type RevisitOffer = "hidden" | "star" | "done";
-
 /**
  * `overview`: the pane runs an agent, so `개요에서 보기` is offered (PRD pane-open-in-overview D-07).
  * `plan`: the pane's session has a plan, so `작업 단계` opens its map (PRD hide-plan B11).
@@ -431,14 +429,9 @@ function useArchiveOffer(paneId: string, open: boolean): ArchiveOffer {
   return { kind: "offered", unavailable: reason || null };
 }
 
-/** 다시 볼 것 for this pane's agent: only a root the operator owns, read only while its menu is open. */
+/** 다시 볼 것 for this pane's agent (PRD revisit-group D-08, B10), as its row offers it, read only while its menu is open. */
 function useRevisitOffer(paneId: string, open: boolean): RevisitOffer {
-  return useShellStore((s) => {
-    if (!open) return "hidden";
-    const agent = agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId);
-    if (!agent || agent.hide_ai || agent.delegated || agent.lineage_parent_pane_id) return "hidden";
-    return agent.revisit?.starred ? "done" : "star";
-  });
+  return useShellStore((s) => (open ? revisitOffer(agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId)) : "hidden"));
 }
 
 /** Whether the focus asked from `sourcePaneId` for `targetPaneId` is in flight. */

@@ -1,5 +1,4 @@
 import { emptyScope } from "../test/legacyAgentScope";
-import { legacyAgentRow } from "../test/legacyAgentRow";
 import { describe, expect, it } from "vitest";
 import type { AgentStatusCode, Checkout, TaskOperation, Workspace } from "./snapshot";
 import * as manage from "./workspaceManage";
@@ -8,7 +7,6 @@ import { initializeInterfaceI18n } from "./i18n/instance";
 
 const { t } = initializeInterfaceI18n("en");
 const ko = initializeInterfaceI18n("ko").t;
-const agentMenu = (agent: Parameters<typeof manage.agentMenu>[0], chord: string) => manage.agentMenu(agent, chord, t);
 const checkoutMenu = (workspace: Workspace, checkout: Checkout, host: Parameters<typeof manage.checkoutMenu>[2]) => manage.checkoutMenu(workspace, checkout, host, t);
 const folderMenu = (workspace: Workspace, checkout: Checkout, host: Parameters<typeof manage.folderMenu>[2], issueSource?: string) =>
   manage.folderMenu(workspace, checkout, host, t, issueSource);
@@ -290,15 +288,6 @@ describe("row menus", () => {
     expect(factsLine(projectRemovalFacts(workspace(counted)))).toBe("2 panes close · 1 agent stops · registration only · files stay on disk");
     expect(factsLine(projectRemovalFacts(workspace({ ...counted, registered: false })))).toBe("2 panes close · 1 agent stops · the row goes with them · files stay on disk");
     expect(factsLine(projectRemovalFacts(workspace({ removal: { pane_count: 0, running_agent_count: 0 } })))).toBe("Registration only · files stay on disk");
-  });
-
-  it("draws an agent's menu with its ⌥n and without Mark as seen or Stop agent (B7, B8)", () => {
-    const agent = legacyAgentRow({ id: "a", pane_id: "p1", identity_label: "배포 전 확인", agent_kind: "claude", mark: "going", group: "working", status_code: "working" as const, changed_at_unix_ms: null, emphasized: false, unread: false, session_id: "0b5e-session" });
-    expect(drawn(agentMenu(agent, "⌥3"))).toEqual(["Show ⌥3", "Rename…", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
-    expect(drawn(agentMenu(agent, ""))[0]).toBe("Show");
-    for (const id of ["rename_session", "copy_session_id"]) {
-      expect(agentMenu({ ...agent, session_id: null }, "").find((item) => item.id === id)?.unavailable).toMatch(/no session id/);
-    }
   });
 });
 

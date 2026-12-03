@@ -65,8 +65,8 @@ import { editorHost, revealHost } from "./host";
 import { commandLabel } from "./shortcutLabels";
 import type { Digit } from "./shortcuts";
 import { contextAgents, contextWorkspaces, deviceCatalogLine, remoteContext, remoteView } from "./remote";
-import { agentReference } from "./agentReference";
-import { agentMenu, checkoutMenu, checkoutRemoving, FOLDER_CHECKOUT_ITEMS, folderMenu, primaryCheckout, projectMenu, type MenuHost, type MenuItem } from "./workspaceManage";
+import { runSessionRowItem, sessionRowItems } from "./sessionRowMenu";
+import { checkoutMenu, checkoutRemoving, FOLDER_CHECKOUT_ITEMS, folderMenu, primaryCheckout, projectMenu, type MenuHost, type MenuItem } from "./workspaceManage";
 import { projectIssueSource, settingsTarget } from "./projectSettings";
 import { machineName, windowDeviceId, windowFirst } from "./screenMachine";
 import { focusedRemoteDevice, localDeviceId, type AgentRow, type Checkout, type HideAiCheckout, type SessionPull, type SleepingSession, type SnapshotRest, type Workspace } from "./snapshot";
@@ -1900,34 +1900,21 @@ function runCheckoutItem(actions: Actions, workspace: Workspace, checkout: Check
 }
 
 /**
- * One agent row menu for a whole list: Show carries the ⌥n that selects the
- * same row in the Agents list, read when the menu opens.
+ * One agent row menu for a whole list (`sessionRowMenu.ts`): 터미널로 이동
+ * carries the ⌥n that selects the same row in the Agents list, read when the
+ * menu opens; this list binds no key to the record.
  */
 function useAgentRowMenu(actions: Actions): AgentRowMenu {
   const { t } = useInterfaceTranslation();
   return useMemo(
     () => ({
-      items: (agent) => {
+      items: (agent, disabled) => {
         const state = useShellStore.getState();
         const number = agentNumber(state, agent.pane_id, useUiStore.getState());
-        const chord = number === null ? "" : commandLabel(`select_agent_${number}`, state.rest?.ui_state);
-        return agentMenu(agent, chord, t);
+        const paneKey = number === null ? "" : commandLabel(`select_agent_${number}`, state.rest?.ui_state);
+        return sessionRowItems(agent, state.rest, { recordKey: "", paneKey, disabled }, t);
       },
-      onSelect: (agent, item) => {
-        switch (item) {
-          case "show_agent":
-            return actions.openAgent(agent.pane_id);
-          // The row opens its own field (`SidebarAgentRow`).
-          case "rename_session":
-            return;
-          case "copy_reference":
-            return actions.copyText(agentReference(agent), "agent reference");
-          case "copy_session_id":
-            return agent.session_id ? actions.copyText(agent.session_id, "session id") : undefined;
-          case "close_tab":
-            return actions.closeTabOfPane(agent.pane_id);
-        }
-      },
+      onSelect: (agent, item) => runSessionRowItem(actions, agent, item),
       rename: actions.renameSession,
     }),
     [actions, t],
