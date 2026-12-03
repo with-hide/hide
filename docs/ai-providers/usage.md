@@ -125,6 +125,7 @@ The estimate uses standard API rates, including disjoint cache reads, five-minut
 Daily rollups retain token-only bands at the supported 100,000, 200,000 and 272,000 prompt-token thresholds, counting input plus both cache categories before choosing a band.
 This lets a later table reprice old days after individual events expire.
 An unknown model, new unsupported context threshold, missing nonzero token-category rate or incomplete native usage produces a partial lower bound, never an invented zero price.
+A context threshold is a bare `_above_<size>_tokens` suffix on a rate the estimate reads; a price for another cache lifetime, such as the 12-hour writes OpenAI rows list at each tier (`cache_creation_input_token_cost_above_12hr_above_272k_tokens`), is not one, and the estimate ignores it as it ignores `_above_12hr` alone, since no native record reports such writes.
 
 The worker fetches one constant URL, with no credentials, usage payload, model query or redirects, and a five-second global timeout and 16 MiB response cap.
 It records the attempt in the ledger before starting the request, including failed attempts, so restart cannot exceed one attempt per day.
