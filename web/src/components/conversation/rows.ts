@@ -1,11 +1,11 @@
 // The one rule every conversation screen draws its rows by (mockup v3 sections 1, 2, 5): the agent's words always
 // show, each piece led by ●, as a terminal shows them; only the tools between two pieces of words fold, into one gray
 // line per run that counts them by kind; a letter, a new session, an opened View, the agent's own question and where
-// its background work ended stand in their place between them. A session beside Desk, the pane conversation mode,
+// its background work ended stand in their place between them, and so does Hide's line for a delegated session's end. A session beside Desk, the pane conversation mode,
 // Desk's own conversation and the phone all feed this rule `ThreadLine`s and draw its rows with the parts beside it,
 // so the same record reads the same everywhere. Nothing here reads the store, a pane or a Desk job.
 
-import type { DeskSessionRef, LetterKind, ThreadHidePart, ThreadLine, WorkingPhase } from "../../desk";
+import type { DeskSessionRef, LetterKind, SessionEnd, ThreadHidePart, ThreadLine, WorkingPhase } from "../../desk";
 import { diffCounts } from "./diff";
 
 export type UserLine = Extract<ThreadLine, { kind: "user" }>;
@@ -282,6 +282,8 @@ type RowOf =
   /** The operator's words, or an interrupted turn's one quiet word; `handed` when Desk handed the session its task. */
   | { kind: "user"; line: UserLine; handed: boolean }
   | { kind: "letter"; letter: Letter; open: boolean }
+  /** Hide's doorbell line for a delegated session's end, drawn as that end's line (`SessionEndLine`). */
+  | { kind: "end"; end: SessionEnd }
   | { kind: "text"; line: AgentLine; live: boolean }
   | { kind: "run"; run: ToolRun; open: boolean }
   /** A line of an opened run, along its rail under the gray line. */
@@ -340,7 +342,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
       rows.push({ ...row, turn: turn.key, gap });
     };
     if (turn.user) {
-      if (turn.user.origin === "letter") {
+      if (turn.user.end) push({ key: turn.user.id, kind: "end", end: turn.user.end });
+      else if (turn.user.origin === "letter") {
         const letter = receivedLetter(turn.user);
         push({ key: letter.key, kind: "letter", letter, open: open.has(letter.key) });
       } else push({ key: turn.user.id, kind: "user", line: turn.user, handed: handed && index === 0 });

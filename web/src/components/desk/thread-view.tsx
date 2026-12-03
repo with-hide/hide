@@ -26,6 +26,7 @@ import { ThreadAsks } from "./thread-asks";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
+import { SessionEndLine } from "../conversation/session-end-line";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { QuestionLineView } from "../conversation/question-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
@@ -215,6 +216,8 @@ function RowBody({ row, words, lit, found, actions, open, onToggle, foot }: { ro
       const peer = row.letter.peer;
       return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={peer ? <SessionChip session={peer} look="band" onPress={() => actions.onSession(peer)} /> : undefined} />;
     }
+    case "end":
+      return <SessionEndLine end={row.end} name={<SessionChip session={row.end.session} onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(row.line.text, found.term) : null} live={row.live} />;
     case "run":

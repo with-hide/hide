@@ -39,6 +39,18 @@ export function chipMention(chip: DeskSessionChip): DeskMention {
  */
 export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: string | null; pane_id?: string | null };
 
+/**
+ * A delegated session's end as Hide tells its parent (operator decision 2026-12-03), drawn as one line in a thread and
+ * in a pane's conversation: the session, whether it stopped rather than finished, why (`interrupted`, `error`, `limit`,
+ * `exited`; null when it finished or the line gives none), and when, where Hide knows it.
+ */
+export type SessionEnd = { session: DeskSessionRef; stopped: boolean; reason: string | null; atMs: number | null };
+
+/** A thread's end line as the shared line draws it. */
+export function deskSessionEnd(item: Extract<DeskItem, { kind: "session_end" }>): SessionEnd {
+  return { session: { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id }, stopped: item.end !== "done", reason: item.end === "done" ? null : item.end, atMs: item.at_ms };
+}
+
 /** The session a letter's line names, the one it went to or came from, from the line's own mark and agent. */
 export function handedSession(item: Extract<DeskItem, { kind: "handed" | "letter" }>): DeskSessionRef {
   return { name: item.name, mark: item.mark, agent_kind: item.agent_kind, pane_id: item.pane_id };
@@ -332,6 +344,8 @@ export type AcpMeta = {
     answered?: { id?: string; text?: string; index?: number; only?: true; answer: string }[];
     background_end?: BackgroundEnd;
     background_start?: BackgroundStart;
+    /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
+    notice?: { name: string; stopped: boolean; reason: string | null };
   };
 } | null;
 
@@ -439,9 +453,9 @@ export type ThreadHidePart = (
 export type ThreadLine =
   /**
    * `peer` is a letter's sender, when the record names it; `letterKind` its kind, and `summary` the first line a
-   * doorbell's line names (the line itself is `text`).
+   * doorbell's line names (the line itself is `text`); `end` the session end Hide's own doorbell line tells.
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null }
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time). */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
   | { kind: "thought"; id: string; message: string | null; text: string }
@@ -591,7 +605,9 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           if (update.content.type === "image") last.images.push(update.content);
         } else {
           const hide = update._meta?.hide;
-          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null };
+          const notice = hide?.notice;
+          const end = notice ? { session: session(notice.name), stopped: notice.stopped, reason: notice.reason, atMs: hide?.at_ms ?? null } : null;
+          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, end };
           senders.set(line, from);
           lines.push(line);
         }

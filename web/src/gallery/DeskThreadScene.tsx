@@ -159,8 +159,9 @@ function conductorPage(now: number, mission: string): ThreadPage {
 /**
  * A finished session read from its record: words between runs of tools, one run with a failed command and an edit,
  * a request sent and its reply received as bands, the session's own reply to a letter it was sent, and the agent's
- * question with the operator's answer under it. A delivered letter is its body alone, as the reader sends it with the
- * envelope's header taken off; the reply's addressee is the one its answer named, as the core hands it in `to`.
+ * question with the operator's answer under it, then Hide's line for a delegated session that ended without a word. A
+ * delivered letter is its body alone, as the reader sends it with the envelope's header taken off; the reply's
+ * addressee is the one its answer named, as the core hands it in `to`.
  */
 function rowsPage(): ThreadPage {
   const letter = (text: string, from: string, kind: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind } } });
@@ -180,6 +181,8 @@ function rowsPage(): ThreadPage {
       { sessionUpdate: "tool_call", toolCallId: "q1", kind: "other", title: "AskUserQuestion", status: "completed", _meta: { hide: { question: [{ text: "계획 문서를 어디에 둘까요?", choices: ["presentation/", "프로젝트 맨 위"] }] } } },
       { sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["presentation/"] } } },
       said("presentation/ 에 두었어요."),
+      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "🦉 Hide 진행: ■ 1a-desk-room (error) · hide inbox" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "■ 1a-desk-room (error)", notice: { name: "1a-desk-room", stopped: true, reason: "error" } } } },
+      said("1a-desk-room이 오류로 멈췄어요. 화면을 볼게요."),
     ],
     parts: {
       l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request" },
