@@ -964,7 +964,18 @@ impl<T: PeerTransport> Peers<T> {
         let now = self.inner.clock.now();
         let grant = lock(&self.inner.grants).grant_pending(key, device, name, via, now)?;
         self.inner.relation_changed();
+        self.take_live_told(&key);
         Ok(grant)
+    }
+
+    /// Keeps what the live connection to `key` told of its machine in its
+    /// hello in the records now held of it: a pairing makes its record over
+    /// that connection, after admission read the hello and found no record
+    /// to keep it in.
+    pub fn take_live_told(&self, key: &PeerKey) {
+        if let Some(link) = self.link(key) {
+            self.inner.take_told(key, link.their_hello());
+        }
     }
 
     /// The guest's confirm of grant `id`. One that changes nothing (the

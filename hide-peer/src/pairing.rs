@@ -1070,6 +1070,7 @@ impl<T: PeerTransport> Inner<T> {
     fn adopt_host(&self, host: Host) -> Result<(), StoreError> {
         let (key, device) = (host.key, host.device.clone());
         self.peers.known(|known| known.put(host))?;
+        self.peers.take_live_told(&key);
         for earlier in self.peers.hosts() {
             if earlier.device == device
                 && earlier.key != key
