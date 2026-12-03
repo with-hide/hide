@@ -220,7 +220,7 @@ function HandedRow({ step, openPane }: { step: PlanStep; openPane: (paneId: stri
         {word ? (
           <DelegationWord word={word} />
         ) : (
-          <span className={cn("text-micro", step.status === "done" ? "text-mission-done" : "text-status-working")}>
+          <span className={cn("text-micro", step.status === "done" ? "text-mission-done" : "text-mission-working")}>
             {stepStatusWord(step, t)}
           </span>
         )}
