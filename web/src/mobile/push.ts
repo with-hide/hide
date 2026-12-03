@@ -119,6 +119,17 @@ async function unsubscribe(subscription: PushSubscription | null | undefined): P
   if (subscription && !(await subscription.unsubscribe())) throw new Error("unsubscribe_failed");
 }
 
+/**
+ * Whether this connection's computer was given this phone's subscription with what it opens. A subscription made before
+ * the phone said `opens` was never given again, so the first sync of each connection gives it once (`pushConnected`).
+ */
+let given = false;
+
+/** A new connection's hello: its computer is told this phone's subscription again at the next sync. */
+export function pushConnected(): void {
+  given = false;
+}
+
 /** The message that gives the computer this phone's Web Push subscription and the notices it opens. */
 function subscriptionMessage(endpoint: string, p256dh: string, auth: string): PhoneMessage {
   return { type: "push_subscription", subscription: { endpoint, keys: { p256dh, auth } }, opens: NOTICE_OPENS };
@@ -144,13 +155,13 @@ async function subscribe(): Promise<boolean> {
       if (!current()) return false;
       const previousKey = subscription?.options?.applicationServerKey;
       const sameKey = previousKey && previousKey.byteLength === wantedKey.length && new Uint8Array(previousKey).every((byte, index) => byte === wantedKey[index]);
-      // A valid existing subscription belongs to its host, not this attempt. It is given again as it is, so the computer
-      // learns what this phone opens (`opens`), which an older phone's registration did not say; the computer keeps the same
-      // subscription and nothing is asked of the browser.
+      // A valid existing subscription belongs to its host, not this attempt. It is given again as it is once a connection,
+      // so the computer learns what this phone opens (`opens`), which an older phone's registration did not say; the
+      // computer keeps the same subscription and nothing is asked of the browser.
       if (subscription && usePhone.getState().notifications === "on" && sameKey) {
         void postWords(worker);
         const json = subscription.toJSON();
-        if (json.endpoint && json.keys?.p256dh && json.keys.auth) send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
+        if (!given && json.endpoint && json.keys?.p256dh && json.keys.auth) given = send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
         return true;
       }
       // unasked also covers 404/410: never register that expired endpoint again.
@@ -163,7 +174,7 @@ async function subscribe(): Promise<boolean> {
       if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return false;
       void postWords(worker);
       const sent = send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
-      if (sent) owned = null;
+      if (sent) { owned = null; given = true; }
       return sent;
     } catch {
       return false;

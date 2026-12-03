@@ -659,6 +659,22 @@ for (const cleanup of [true, false]) test(`turning receiving Off handles late su
   if (!cleanup) await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
 });
 
+// PRD Hide Bot 2 B37: a computer rings a line that is no agent's only on a phone that said it opens one. A phone subscribed
+// before it said so gives its subscription again as it is, once a connection, so it says so with no new permission ask.
+test("an already subscribed phone gives its subscription again once a connection, saying what it opens", async ({ page, relay }) => {
+  await installBrowserPush(page);
+  await pair(page, relay);
+  const subscriptions = () => relay.received.filter((frame) => frame.type === "push_subscription");
+  await expect.poll(() => subscriptions().length).toBe(1);
+  expect(subscriptions()[0]).toMatchObject({ opens: ["own"] });
+  await page.reload();
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  await expect.poll(() => subscriptions().length).toBe(2);
+  // The same subscription, not a new one; that a later sync on the same connection gives nothing more is
+  // `reconnecting reconciles a subscription after unchanged`.
+  expect(subscriptions()[1]).toMatchObject({ subscription: subscriptions()[0]!.subscription, opens: ["own"] });
+});
+
 test("a receiving choice that cannot be saved survives visibility and Settings remount", async ({ page, relay }) => {
   await installBrowserPush(page);
   await pair(page, relay);
@@ -772,7 +788,10 @@ for (const reason of ["unchanged", "gone", "key_changed"]) test(`reconnecting re
     await page.locator('[data-phone-settings-open]').click();
     await expect(page.getByRole("switch", { name: "Receive notifications", exact: true })).toHaveAttribute("aria-checked", "true");
     expect(await page.evaluate((room) => localStorage.getItem(`fixture.cleanup:/push/${room}/`), relay.pairing.room)).toBeNull();
-    expect(relay.received.filter((frame) => frame.type === "push_subscription")).toHaveLength(1);
+    // No new subscription: the same one is given again once on the new connection, saying what this phone opens.
+    const given = relay.received.filter((frame) => frame.type === "push_subscription");
+    expect(given).toHaveLength(2);
+    expect(given[1]).toMatchObject({ subscription: before, opens: ["own"] });
     return;
   }
   await expect.poll(() => relay.received.filter((frame) => frame.type === "push_subscription").length).toBe(2);
