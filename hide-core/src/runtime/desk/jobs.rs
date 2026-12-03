@@ -106,7 +106,18 @@ impl Runtime {
     fn desk_intent_taken(&self, thread: Option<u64>, intent: &str) -> bool {
         match self.desk_intent_thread(intent) {
             Some(holder) => Some(holder) != thread,
-            None => thread.is_some() && self.desk_spawned(intent),
+            // Held under no thread: a spawn of Hide Bot's shared identity or
+            // of a thread that left, in the ledger or still in the queue
+            // from before threads were parents, whose answer and start are
+            // never a thread's (review round 2, S5).
+            None => {
+                thread.is_some()
+                    && (self.desk_spawned(intent)
+                        || self.desk.stored.queue.iter().any(|job| {
+                            job.intent == intent
+                                && matches!(job.state, QueuedState::Waiting | QueuedState::Starting)
+                        }))
+            }
         }
     }
 
@@ -3400,6 +3411,21 @@ pub(super) mod tests {
 
         runtime.desk.test_seat_mut().thread = Some(first);
         assert_eq!(admit(&mut runtime, "b"), None, "its own again");
+
+        // A start Hide Bot's queue kept from before threads were parents
+        // waits under no thread: its place and its start stay its own.
+        runtime.desk.stored.queue.push(crate::desk::QueuedJob {
+            intent: "intent-q".into(),
+            command: spawn_command("q", None),
+            queued_at_ms: 1,
+            state: QueuedState::Waiting,
+            code: None,
+        });
+        assert_eq!(
+            try_admit(&mut runtime, "q"),
+            Err("desk_intent_taken".into())
+        );
+        assert_eq!(runtime.desk_intent_thread("intent-q"), None);
     }
 
     /// Review S3 (D-28, B13, B15): a thread keeps the session it started
