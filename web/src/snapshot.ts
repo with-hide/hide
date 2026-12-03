@@ -3955,6 +3955,8 @@ export type DeskThreadRow = {
   /** The registered projects its sessions went to, each once, in the order they started (PRD Hide Bot 2 D-14, B10). */
   projects?: { id: string; label: string }[];
   sessions: number;
+  /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
+  running?: number;
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;

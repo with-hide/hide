@@ -1764,6 +1764,11 @@ pub struct DeskThreadRow {
     pub projects: Vec<DeskThreadProject>,
     /// The sessions it started, the cancelled left out.
     pub sessions: u32,
+    /// Its sessions that still run (a mission's Conductor one of them
+    /// became, and its workers, among them), which keep running as the
+    /// operator's own when the thread is deleted; none from a core before it.
+    #[serde(default)]
+    pub running: u32,
     pub state: DeskThreadState,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
@@ -1916,6 +1921,9 @@ pub enum DeskThreadCall {
     Read(DeskThreadRead),
     List(DeskThreadListCall),
     Cancel(DeskThreadCancel),
+    /// A thread deleted for good with its conversation; the sessions it
+    /// started keep running as the operator's own.
+    Delete(DeskThreadDelete),
     /// A bot made (PRD Hide Bot 2 B4); answered with its id.
     BotCreate(DeskBotEdit),
     /// A bot's settings changed; only the fields it names change.
@@ -2070,6 +2078,13 @@ pub struct DeskThreadListCall {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadCancel {
+    pub thread: u64,
+}
+
+/// A thread deleted from its row's right-click (`스레드 지우기…`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadDelete {
     pub thread: u64,
 }
 

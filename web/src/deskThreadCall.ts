@@ -16,6 +16,8 @@ export type DeskThreadCall =
   | { read: { thread: number; before?: number } | { pane: string; before?: number } }
   | { list: { before: number; bot?: string } }
   | { cancel: { thread: number } }
+  /** `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's. */
+  | { delete: { thread: number } }
   | { bot_create: DeskBotEdit }
   | { bot_edit: DeskBotEdit & { id: string } }
   | { bot_delete: { id: string } };
@@ -46,7 +48,9 @@ type Answer<C> = C extends { send: unknown }
       ? DeskThreadListPage
       : C extends { cancel: unknown }
         ? DeskThreadCancelled
-        : C extends { bot_delete: unknown }
+        : C extends { delete: unknown }
+          ? { thread: number }
+          : C extends { bot_delete: unknown }
           ? { bot: string }
           : { bot: string };
 

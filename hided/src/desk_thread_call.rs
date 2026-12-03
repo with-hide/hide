@@ -686,6 +686,7 @@ mod tests {
             ("bot_create", create),
             ("bot_edit", edit),
             ("bot_delete", json!({"id": "b2"})),
+            ("delete", json!({"thread": 2})),
         ] {
             let definition = &calls[kind];
             let mut public = keys(&definition["properties"]);

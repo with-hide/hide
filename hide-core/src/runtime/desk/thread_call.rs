@@ -40,7 +40,8 @@ impl Runtime {
                     .and_then(|pane| self.desk_pane_thread(pane))
             }),
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
-            DeskThreadCall::List(_)
+            DeskThreadCall::Delete(_)
+            | DeskThreadCall::List(_)
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
@@ -112,6 +113,11 @@ impl Runtime {
             DeskThreadCall::Cancel(cancel) => {
                 let cancelled = self.desk_thread_cancel(cancel.thread)?;
                 Ok((encode(serde_json::to_value(cancelled))?, true))
+            }
+            DeskThreadCall::Delete(delete) => {
+                self.desk_thread_delete(delete.thread)
+                    .map_err(str::to_owned)?;
+                Ok((json!({"thread": delete.thread}), true))
             }
         }
     }
@@ -593,6 +599,30 @@ impl Runtime {
 
     /// A post that waits for a seat, taken back whole (B24): its thread
     /// leaves, and its files are held for the box.
+    /// A thread deleted for good from its row's right-click: its seat and
+    /// its conversation go at once, a turn under way stopped, as a bot's
+    /// delete takes its threads (`desk_threads_leave`); the sessions it
+    /// started run on as the operator's own, a mission stays as it is, and
+    /// its bot and that bot's Memory stay.
+    fn desk_thread_delete(&mut self, thread: u64) -> Result<(), &'static str> {
+        if self.desk.threads.unreadable() {
+            return Err("desk_threads_unreadable");
+        }
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+        // A deleted bot's thread is already leaving with it (B28).
+        if self.desk.bots.leaving(line.bot.as_deref()) {
+            return Err("thread_not_found");
+        }
+        // Nothing waits on the writes: the line is gone from every list
+        // now, and its file follows its index line as a swept thread's does.
+        let _ = self.desk_threads_leave(&[thread], super::seats::Close::ThreadDeleted);
+        crate::diagnostic!(json!({
+            "component": "desk", "kind": "desk.thread_deleted", "thread": thread,
+        }));
+        self.compose_desk_sections();
+        Ok(())
+    }
+
     fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
         let waits = self.desk.seats.of(thread).is_none()
             && self.desk.threads.body(thread).is_some_and(|body| {
@@ -682,6 +712,81 @@ pub(super) mod tests {
             .as_array()
             .unwrap()
             .clone()
+    }
+
+    /// `스레드 지우기…`: a thread deleted from its row leaves every list at
+    /// once with its seat and its conversation, a chip that names it reads
+    /// as gone, the session it started runs on as the operator's own (its
+    /// row said it still ran), a mission it took stays as it is, and its bot
+    /// stays; a second delete finds nothing.
+    #[test]
+    fn a_deleted_thread_leaves_every_list_and_its_sessions_run_on_as_the_operator_s() {
+        let root = tempfile::tempdir().unwrap();
+        let mut fixture = super::super::parent::tests::Bot::new(root.path());
+        let child = fixture.ledger.agents.last().unwrap().id.clone();
+        let runtime = &mut fixture.runtime;
+        assert_eq!(runtime.bot_work_kept().len(), 1);
+        runtime.compose_desk_sections();
+        let row = |runtime: &Runtime, number: u64| {
+            rows(runtime)
+                .into_iter()
+                .find(|row| row["number"] == number)
+        };
+        assert_eq!(row(runtime, 1).unwrap()["running"], 1, "its session runs");
+        let mut mission = crate::missions::tests::mission();
+        mission.conductor.agent_id = Some(child);
+        runtime.missions.book.missions.push(mission.clone());
+        let chip = json!([{"kind": "thread", "id": "1", "name": "fix"}]);
+        let naming = call(runtime, json!({"send": {"text": "@fix 이어서", "mentions": chip}}))
+            .unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        assert!(runtime.desk.seats.of(1).is_some(), "it rests in its seat");
+
+        assert_eq!(
+            call(runtime, json!({"delete": {"thread": 1}})),
+            Ok(json!({"thread": 1}))
+        );
+        assert!(row(runtime, 1).is_none(), "it left the room at once");
+        assert!(runtime.desk.seats.of(1).is_none(), "its seat closed");
+        assert!(
+            runtime.bot_work_kept().is_empty(),
+            "its session is the operator's"
+        );
+        assert_eq!(runtime.missions.book.missions, [mission], "the mission stays");
+        let page = call(runtime, json!({"read": {"thread": naming}})).unwrap();
+        assert_eq!(page["gone_threads"], json!([1]), "a chip naming it is gone");
+        let desk = runtime.snapshot.desk.as_deref().unwrap();
+        assert!(desk.bots.iter().any(|bot| bot.id == "hide"), "its bot stays");
+        assert_eq!(
+            call(runtime, json!({"delete": {"thread": 1}})),
+            Err("thread_not_found".into())
+        );
+    }
+
+    /// A thread deleted while its agent answers stops that turn before its
+    /// seat closes, as a deleted bot's thread does.
+    #[test]
+    fn a_thread_deleted_while_it_answers_stops_its_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "길게 봐 줘"}})).unwrap();
+        sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        assert_eq!(rows(&runtime)[0]["state"], "thinking");
+        while received.try_recv().is_ok() {}
+
+        assert_eq!(
+            call(&mut runtime, json!({"delete": {"thread": 1}})),
+            Ok(json!({"thread": 1}))
+        );
+        assert!(
+            received
+                .try_iter()
+                .any(|order| matches!(order, Order::Seat(0, SeatOrder::Cancel))),
+            "its turn is stopped"
+        );
+        assert!(rows(&runtime).is_empty());
     }
 
     /// B3, B17, B21: a post is a thread of its own, its page reads its
