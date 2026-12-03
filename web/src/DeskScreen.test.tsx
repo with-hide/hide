@@ -439,6 +439,32 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskRoom.thread).toBeNull();
   });
 
+  // Review round 1 (C8): an answer that comes after its question closed says nothing to the question asked now.
+  it("leaves another thread's delete question as it is when an earlier delete answers late", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([]));
+    const second = threadRowOf(thread([], { row: { number: 2, title: "second", text: "second" } }), 1);
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, rows: [...useShellStore.getState().deskThreads!.rows, second] } }));
+    let late: (answer: unknown) => void = () => undefined;
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("delete" in (call as DeskThreadCall) && (call as { delete: { thread: number } }).delete.thread === 1 ? new Promise((done) => { late = done; }) : answer(call));
+    const ask = async (number: number) => {
+      await act(async () => { document.body.querySelector(`[data-desk-thread-menu='${number}']`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      await settle();
+      await press("[data-menu-item='delete']");
+    };
+    await ask(1);
+    await press("[data-desk-thread-delete-confirm]");
+    await act(async () => { document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1'] button:not([data-desk-thread-delete-confirm])")!.click(); });
+    await settle();
+    await ask(2);
+    expect(document.body.querySelector("[data-desk-thread-delete='2']")).not.toBeNull();
+    await act(async () => late({ ok: false, code: "desk_thread_delete_unsaved" }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete='2']"), "the second question stays").not.toBeNull();
+    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the first thread's refusal is not said in it").toBeNull();
+  });
+
   // Doop `가독성 (Slack처럼) 12-03` (ThreadMsg, FeedDivider `count`): the head names the bot, its agent and model once;
   // the first post stands whole with `답글 N` under it; every message stands at the left with its face, a writer's
   // messages under five minutes apart grouped, and a model change is a line between messages that ends a group.
