@@ -40,15 +40,24 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
 }
 
 /**
+ * The earlier pages a sweep reads again, newest first, to check the chips of the replies the window holds: a thread
+ * keeps five hundred items and a page carries a hundred (`DESK_THREAD_PAGE_ITEMS`), so at most four pages lie before
+ * the newest.
+ */
+const RECHECKED_PAGES = 4;
+
+/**
  * Reads thread `thread` and again each time `rev` moves (its row changed) or
  * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
  * loaded in front of the newest page; a thread no longer kept answers
  * `thread_not_found` (B45). A read, newest or earlier, that answers after
- * the thread changed is dropped. Each read names the threads its chips point
- * to that are gone (`gone_threads`), and a thread once gone stays gone, so
- * the held page keeps every read's; a sweep drops the earlier replies, whose
- * chips no newer read checked, and a later scroll up reads them again
- * (review round 1, C3).
+ * the thread changed is dropped. Each read names the threads its page's
+ * chips point to that are gone (`gone_threads`), and a thread once gone
+ * stays gone, so the held page keeps every read's. A sweep keeps the earlier
+ * replies where the reader is and reads their pages again, newest first and
+ * at most `RECHECKED_PAGES`, for their chips; an earlier read asked before a
+ * sweep is dropped when it answers after it, and the next scroll up asks
+ * again (review round 2, C3).
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
@@ -57,18 +66,28 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   const earlierLoaded = useRef(false);
   const asked = useRef(0);
   const current = useRef(thread);
+  // Which sweep the reads answer for: a read asked under an older one is dropped.
   const swept = useRef(sweep);
+  const sweeps = useRef(0);
+  // The oldest item held, which a sweep's checks read back to.
+  const oldest = useRef<number | null>(null);
   useEffect(() => {
     current.current = thread;
     earlierLoaded.current = false;
     setHeld({ page: null, state: "reading" });
   }, [thread]);
   useEffect(() => {
+    oldest.current = held.page?.items[0]?.id ?? null;
+  }, [held.page]);
+  useEffect(() => {
     const call = ++asked.current;
-    if (swept.current !== sweep) {
+    const newSweep = swept.current !== sweep;
+    if (newSweep) {
       swept.current = sweep;
-      earlierLoaded.current = false;
+      sweeps.current += 1;
     }
+    const round = sweeps.current;
+    const back = earlierLoaded.current ? oldest.current : null;
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
@@ -77,13 +96,26 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
         const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
         return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
       });
+      // The earlier replies held stay; their pages are read again for the threads the sweep took.
+      if (newSweep && back !== null && back < first) recheck(round, first, back, RECHECKED_PAGES);
     });
   }, [thread, rev, sweep]);
+  const recheck = (round: number, before: number, back: number, left: number) => {
+    if (left === 0) return;
+    void callDeskThreads({ read: { thread, before } }).then((answer) => {
+      if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
+      setHeld((now) => (now.page ? { ...now, page: { ...now.page, gone_threads: goneOf(now.page, answer.value) } } : now));
+      const next = answer.value.items[0]?.id;
+      if (answer.value.more && next !== undefined && next > back) recheck(round, next, back, left - 1);
+    });
+  };
   const earlier = useCallback(() => {
     const before = held.page?.items[0]?.id;
     if (before === undefined) return;
+    const round = sweeps.current;
     void callDeskThreads({ read: { thread, before } }).then((answer) => {
-      if (!answer.ok || current.current !== thread) return;
+      // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.
+      if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
       setHeld((now) => {
         // Another thread, or the same earlier replies already in front: this answer is for a page no longer drawn.
         if (!now.page || now.page.items[0]?.id !== before) return now;

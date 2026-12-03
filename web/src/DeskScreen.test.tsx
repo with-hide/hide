@@ -465,36 +465,35 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the first thread's refusal is not said in it").toBeNull();
   });
 
-  // Review round 2 (C8): the same thread asked again and confirmed again, three times over; the earlier presses' late
-  // answers, a refusal and a success, leave the last press's question busy, and only its own answer closes it.
-  it("answers only the press a delete question waits on when the same thread is asked again", async () => {
+  // Review round 2 (C8): the same thread asked again and confirmed again; the first press's late answer, a refusal or
+  // a success, leaves the second press's question busy, and only its own answer closes it.
+  it.each([
+    ["refusal", { ok: false, code: "desk_thread_unsaved" }],
+    ["success", { ok: true, value: { thread: 1 } }],
+  ])("answers only the press a delete question waits on when the same thread is asked again (first press's %s)", async (_, first) => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([]));
     const waiting: ((answer: unknown) => void)[] = [];
     const answer = threadCalls.answer;
     threadCalls.answer = (call) => ("delete" in (call as DeskThreadCall) ? new Promise((done) => { waiting.push(done); }) : answer(call));
-    const confirmAgain = async () => {
-      if (document.body.querySelector("[data-desk-thread-delete='1']")) {
-        await act(async () => { document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1'] button:not([data-desk-thread-delete-confirm])")!.click(); });
-        await settle();
-      }
+    const askAndConfirm = async () => {
       await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
       await settle();
       await press("[data-menu-item='delete']");
       await press("[data-desk-thread-delete-confirm]");
     };
     const confirm = () => document.body.querySelector<HTMLButtonElement>("[data-desk-thread-delete-confirm]");
-    for (let press = 0; press < 3; press += 1) await confirmAgain();
-    expect(waiting).toHaveLength(3);
-    expect(confirm()?.disabled, "the last press waits").toBe(true);
-    await act(async () => waiting[0]!({ ok: false, code: "desk_thread_unsaved" }));
+    await askAndConfirm();
+    await act(async () => { document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1'] button:not([data-desk-thread-delete-confirm])")!.click(); });
     await settle();
-    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the first press's refusal is not said").toBeNull();
-    expect(confirm()?.disabled, "still waiting").toBe(true);
+    await askAndConfirm();
+    expect(waiting).toHaveLength(2);
+    await act(async () => waiting[0]!(first));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-delete='1']"), "the second question stays").not.toBeNull();
+    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "with no refusal said in it").toBeNull();
+    expect(confirm()?.disabled, "busy until its own answer").toBe(true);
     await act(async () => waiting[1]!({ ok: true, value: { thread: 1 } }));
-    await settle();
-    expect(document.body.querySelector("[data-desk-thread-delete='1']"), "the second press's success does not close it").not.toBeNull();
-    await act(async () => waiting[2]!({ ok: true, value: { thread: 1 } }));
     await settle();
     expect(document.body.querySelector("[data-desk-thread-delete='1']"), "its own answer closes it").toBeNull();
   });
@@ -1424,28 +1423,56 @@ describe("Hide Bot's room", () => {
     expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
   });
 
-  // Review round 1 (C3): a chip on an earlier page is dimmed from that page's read, and a sweep drops the earlier
-  // replies, which no newer read checked, until a scroll up reads them again.
-  it("dims a gone thread's chip on an earlier page, and reads the earlier replies again after a sweep", async () => {
-    const reply: DeskItem = { kind: "reply", id: 10, agent: "claude", text: "newest", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
-    const naming: DeskItem = { kind: "user", id: 5, text: "@thread(7 old) 처럼 고쳐 줘", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }] };
+  // Review round 2 (C3): a chip on an earlier page is dimmed from that page's read; a sweep keeps the earlier replies
+  // where the reader is and reads their page again, so a chip to a thread the sweep took dims there too.
+  const naming: DeskItem = { kind: "user", id: 5, text: "@thread(7 old) 처럼 고쳐 줘", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }] };
+  const newest: DeskItem = { kind: "reply", id: 10, agent: "claude", text: "newest", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const sweepOnce = async () => {
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, sweep_rev: useShellStore.getState().deskThreads!.sweep_rev + 1 } }));
+    await settle();
+  };
+  const chipGone = () => document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`);
+  it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
+    let gone: number[] = [];
     const answer = threadCalls.answer;
     threadCalls.answer = (call) => {
       const one = call as DeskThreadCall;
       if (!("read" in one)) return answer(call);
-      const page = pageOf(thread([reply]), rev);
-      return one.read.before === undefined ? { ok: true, value: { ...page, more: true, gone_threads: [] } } : { ok: true, value: { ...page, items: [naming], more: false, gone_threads: [7] } };
+      const page = pageOf(thread([newest]), rev);
+      return one.read.before === undefined ? { ok: true, value: { ...page, more: true, gone_threads: [] } } : { ok: true, value: { ...page, items: [naming], more: false, gone_threads: gone } };
     };
-    await render(desk(), undefined, thread([reply]));
+    await render(desk(), undefined, thread([newest]));
     await press("[data-desk-thread-earlier]");
     await settle();
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`), "the earlier page's read names it gone").not.toBeNull();
-    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, sweep_rev: 1 } }));
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier reply is held").not.toBeNull();
+    expect(chipGone(), "its thread is kept").toBeNull();
+    gone = [7];
+    await sweepOnce();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the sweep keeps it where the reader is").not.toBeNull();
+    expect(chipGone(), "its page read again names the thread gone").not.toBeNull();
+  });
+
+  it("drops an earlier read asked before a sweep, and the next scroll up reads it again", async () => {
+    const waiting: ((answer: unknown) => void)[] = [];
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = pageOf(thread([newest]), rev);
+      if (one.read.before === undefined) return { ok: true, value: { ...page, more: true, gone_threads: [] } };
+      const earlier = { ok: true, value: { ...page, items: [naming], more: false, gone_threads: waiting.length === 0 ? [] : [7] } };
+      return waiting.length === 0 ? new Promise((done) => { waiting.push(() => done(earlier)); }) : earlier;
+    };
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await sweepOnce();
+    await act(async () => waiting[0]!(undefined));
     await settle();
-    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier replies wait for a scroll up").toBeNull();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the answer from before the sweep is dropped").toBeNull();
     await press("[data-desk-thread-earlier]");
     await settle();
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`)).not.toBeNull();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "asked again, it comes").not.toBeNull();
+    expect(chipGone()).not.toBeNull();
   });
 
   it("opens the checkout a project chip names", async () => {
