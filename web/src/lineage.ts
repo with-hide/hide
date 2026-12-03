@@ -40,7 +40,7 @@ export function toneClass(tone: StatusTone): string {
   return TONE_CLASSES[tone.kind] + (tone.read ? " opacity-(--opacity-read-status)" : "");
 }
 
-const TONE_CLASSES = { error: "text-destructive", warning: "text-warning", working: "text-agent-working", success: "text-success", subtle: "text-subtle-foreground", news: "text-foreground" };
+const TONE_CLASSES = { error: "text-destructive", warning: "text-warning", working: "text-status-working", success: "text-success", subtle: "text-subtle-foreground", news: "text-foreground" };
 
 /**
  * A status mark's colour: the tone's, except that a quiet mark (Seen, idle,

@@ -226,7 +226,7 @@ function DecisionBox({ project, pr, entry, card, actions }: { project: Workspace
     <section className="flex min-w-0 flex-col gap-xs border-t border-border pt-md" data-pr-card-reason={entry?.reason.kind} data-pr-card-group={entry?.row.group}>
       <Buttons project={project} pr={pr} entry={entry} card={card} actions={actions}>
         <div className="min-w-0 flex-1" data-pr-card-checks="true">
-          <p className={cn("flex items-start gap-xs text-caption font-medium", failed ? "text-destructive" : passing ? "text-success" : "text-agent-working")}><Icon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0" /><span>{t(summary.key, summary.values)}</span></p>
+          <p className={cn("flex items-start gap-xs text-caption font-medium", failed ? "text-destructive" : passing ? "text-success" : "text-status-working")}><Icon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0" /><span>{t(summary.key, summary.values)}</span></p>
           {counts && counts.total > 0 ? <p className="mt-xs flex flex-wrap gap-x-sm gap-y-xxs text-micro text-muted-foreground" data-pr-card-check-counts="true">{(["passed", "running", "waiting", "failed", "skipped", "unknown"] as const).filter((key) => counts[key] > 0).map((key) => <span key={key}>{t(`recordCard.ci.${key}`, { count: counts[key] })}</span>)}</p> : null}
           {pr.reference ? <Button variant="text-link" size="inline" className="mt-xs gap-xxs text-micro" onClick={() => actions.openPullRequest(pr.reference!.checks_url, project.device_id, true)}>{t("recordCard.checksLink")}<ExternalLinkIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button> : null}
         </div>

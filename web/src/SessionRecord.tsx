@@ -269,7 +269,7 @@ function NowBox({ record, summaries, checkout, agent, line, question, actions }:
   );
   return <div className="mb-sm flex min-w-0 flex-col gap-xs" aria-label={t("sessionWork.now")} data-record-now={kind}>
     <div className="flex min-w-0 flex-wrap items-center gap-sm">
-      <p className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-xs font-medium", kind === "working" ? "text-agent-working" : kind === "question" ? "text-warning" : kind === "blocked" ? "text-destructive" : "text-foreground")}>
+      <p className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-xs font-medium", kind === "working" ? "text-status-working" : kind === "question" ? "text-warning" : kind === "blocked" ? "text-destructive" : "text-foreground")}>
         <span>{word}</span>
         {since !== null ? <Elapsed since={since} className="font-mono text-caption font-normal text-muted-foreground" data-record-now-elapsed="true" /> : null}
         {status && status.limited !== null ? <span className="min-w-0 max-w-full truncate rounded-xs bg-destructive/10 px-xs text-micro font-normal text-destructive" title={status.limited || t("record.limited")} aria-label={status.limited ? `${t("record.limited")} · ${status.limited}` : t("record.limited")} data-record-limited="true">{status.limited || t("record.limited")}</span> : null}
@@ -462,7 +462,7 @@ function Asks({ record, actions }: { record: RecordValue; actions: Actions }) {
 /** A recorded turn's end word; a usage limit takes the block's look. */
 function EndMark({ end }: { end: WorkEnd }) {
   const { t } = useInterfaceTranslation();
-  const tone = end === "done" ? "text-success" : end === "question" ? "text-warning" : end === "blocked" || end === "limited" ? "text-destructive" : end === "working" ? "text-agent-working" : "text-muted-foreground";
+  const tone = end === "done" ? "text-success" : end === "question" ? "text-warning" : end === "blocked" || end === "limited" ? "text-destructive" : end === "working" ? "text-status-working" : "text-muted-foreground";
   return <span className={cn("shrink-0 text-micro font-medium", tone)} data-record-end={end}>{t(`requests.end.${end}`)}</span>;
 }
 

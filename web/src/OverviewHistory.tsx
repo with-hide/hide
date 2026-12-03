@@ -147,7 +147,7 @@ export function OverviewHistory({ projects, deviceId, actions }: { projects: Boa
                 {(hit.match_count ?? 0) > matches.length ? <p className="mt-xs text-micro text-muted-foreground">{t("overviewHistory.moreMatches", { count: hit.match_count! - matches.length })}</p> : null}
                 <p className="mt-sm flex min-w-0 flex-wrap items-center gap-xs text-micro text-muted-foreground"><span className="truncate" title={hit.project_root ?? undefined}>{original?.label ?? hit.project_root ?? t("overviewHistory.originalUnknown")}</span><span>·</span><AgentMark kind={hit.session.agent} /><span>{agentProductName(hit.session.agent)}</span>{hit.request_count !== undefined ? <><span>·</span><span>{t("overviewHistory.requestCount", { count: hit.request_count })}</span></> : null}</p>
                   </div>
-                  <span className={cn("shrink-0 pt-xs text-micro", hit.status === "working" ? "text-agent-working" : "text-muted-foreground")} title={hit.status === "retained" || !hit.status ? t("overviewHistory.retainedHint") : undefined}>{t(`overviewHistory.${hit.status ?? "retained"}`)}</span>
+                  <span className={cn("shrink-0 pt-xs text-micro", hit.status === "working" ? "text-status-working" : "text-muted-foreground")} title={hit.status === "retained" || !hit.status ? t("overviewHistory.retainedHint") : undefined}>{t(`overviewHistory.${hit.status ?? "retained"}`)}</span>
                   <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
                 </div>
               </li>;

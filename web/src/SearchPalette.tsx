@@ -57,7 +57,7 @@ const GITHUB_ROW_ID = "github-search";
 const SEARCH_QUERY_LIMIT = 200;
 
 const TONE_CLASS: Record<Tone, string> = {
-  working: "text-agent-working",
+  working: "text-status-working",
   attention: "text-warning",
   done: "text-success",
   open: "text-success",

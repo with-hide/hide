@@ -104,7 +104,7 @@ export function deviceAgents(rest: SnapshotRest | null, localAgents: AgentRow[],
 export const BADGE_STATES = [{ state: "needs_you" }, { state: "done" }, { state: "working" }] as const;
 
 /** The text color of a state's count in the Agents tab's header: one color per state, the fill the rail's marks wear. */
-export const BADGE_TEXT: Record<BadgeState, string> = { needs_you: "text-warning", done: "text-success", working: "text-agent-working" };
+export const BADGE_TEXT: Record<BadgeState, string> = { needs_you: "text-warning", done: "text-success", working: "text-status-working" };
 
 export type BadgeState = (typeof BADGE_STATES)[number]["state"];
 

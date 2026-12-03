@@ -154,8 +154,8 @@ export function presetIcon(preset: MissionNodePreset | null | undefined): Lucide
   return PRESET_ICON[presetKey(preset)];
 }
 
-/** The icon's colour by where the node stands (v4): grey planned, blue worked, green done, red on a failed verdict. */
-const RESULT_TONE: Record<ResultTone, string> = { planned: "text-muted-foreground", working: "text-mission-working", done: "text-mission-done", failed: "text-mission-failed" };
+/** The icon's colour by where the node stands (v4): muted grey planned, the working grey worked, green done, red on a failed verdict. */
+const RESULT_TONE: Record<ResultTone, string> = { planned: "text-muted-foreground", working: "text-status-working", done: "text-mission-done", failed: "text-mission-failed" };
 
 export function ResultLineView({ line, whole = false, className }: { line: ResultLine; whole?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();

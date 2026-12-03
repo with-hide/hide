@@ -189,7 +189,7 @@ const DOT: Record<RailDot, string> = {
   letters: "border-muted-foreground bg-popover",
   "open-asks": "border-open-ask bg-popover",
   asks: "border-warning bg-warning ring-3 ring-warning/25",
-  working: "border-agent-working bg-agent-working ring-3 ring-agent-working/25",
+  working: "border-status-working bg-status-working ring-3 ring-status-working/25",
   done: "border-success bg-success",
   quiet: "border-muted-foreground bg-muted-foreground",
 };
@@ -197,7 +197,7 @@ const DOT: Record<RailDot, string> = {
 /** The verb's pill in its tone's colour, so the state reads before its words. */
 const TONE: Record<Tone, string> = {
   asks: "bg-warning/15 text-warning",
-  working: "bg-agent-working/15 text-agent-working",
+  working: "bg-status-working/15 text-status-working",
   done: "bg-success/15 text-success",
   quiet: "bg-secondary text-foreground",
 };
@@ -244,7 +244,7 @@ const MARK: Record<LetterMark, string> = {
   waiting_answer: "bg-secondary text-subtle-foreground",
   reply: "bg-secondary text-subtle-foreground",
   question: "bg-secondary text-subtle-foreground",
-  progress: "bg-agent-working/15 text-agent-working",
+  progress: "bg-status-working/15 text-status-working",
 };
 
 /** One line of the card's later half: glyph, who, mark, words, a small note and time, cut to the card's width. */
