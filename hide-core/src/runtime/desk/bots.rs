@@ -735,3 +735,6 @@ fn remove_off_lock(path: PathBuf) {
             }
         });
 }
+
+#[cfg(test)]
+mod tests;

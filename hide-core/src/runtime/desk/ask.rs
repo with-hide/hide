@@ -261,6 +261,36 @@ mod tests {
         assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
     }
 
+    /// PRD Hide Bot 2 B52: a bot's question card answered counts once, by
+    /// a choice or by words of the operator's own, and a second reply to
+    /// the thread answers no card and counts nothing.
+    #[test]
+    fn an_answered_card_counts_once_by_its_way() {
+        use crate::product_analytics::{ActiveSurface, AnswerWay, DeskBotKind, Event};
+        let answered = |way| Event::DeskAskAnswered {
+            bot: DeskBotKind::Hide,
+            way,
+            surface: ActiveSurface::Desktop,
+        };
+        for (answer, way) in [("Merge", AnswerWay::Choice), ("wait for CI", AnswerWay::Direct)] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+            bot.runtime.install_product_analytics(statistics.clone());
+            let caller = desk_caller_id(bot.grant);
+            ask_as(&mut bot.runtime, &caller, &["Merge", "Not yet"], None).unwrap();
+            statistics.take();
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": answer})));
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": "and then?"})));
+            let counted: Vec<Event> = statistics
+                .take()
+                .into_iter()
+                .filter(|event| matches!(event, Event::DeskAskAnswered { .. }))
+                .collect();
+            assert_eq!(counted, [answered(way)], "{answer}");
+        }
+    }
+
     /// B18: the thread holds one question, the one its agent needs now: a
     /// new one takes the place of one still waiting, whose card waits no
     /// more, and the answer then answers the new one.

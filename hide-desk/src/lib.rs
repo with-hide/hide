@@ -390,6 +390,43 @@ mod tests {
         assert!(first.ends_with("The operator's message:\n아까 그거 이어서"));
     }
 
+    /// PRD Hide Bot 2 B9, B25, B26: a made bot's new session is told its
+    /// name, default project, words and Memory before the threads, and the
+    /// default bot with nothing set is told nothing more than before.
+    #[test]
+    fn a_made_bot_s_new_session_is_told_its_brief_and_the_default_bot_nothing_more() {
+        let brief = BotBrief {
+            name: Some("Reviewer".into()),
+            words: "Answer in English.".into(),
+            project: Some(BriefProject {
+                name: "app".into(),
+                path: "/work/app".into(),
+            }),
+            memory: Some("<memory>runs nextest</memory>".into()),
+        };
+        let mut guide = Guide::new_session(None, Recent::default()).with_bot(brief);
+        let first = guide.message(Placement::PerTask, Kind::Message, "review it");
+        for told in [
+            "You are \"Reviewer\", one of the operator's bots",
+            "default project: app at `/work/app`",
+            "<bot-words>\nAnswer in English.\n</bot-words>",
+            "(its Memory):\n<memory>runs nextest</memory>",
+        ] {
+            assert!(first.contains(told), "{told} in {first}");
+        }
+        assert!(first.ends_with("The operator's message:\nreview it"));
+        // Told once, with the session's first message.
+        assert_eq!(guide.message(Placement::PerTask, Kind::Message, "next"), "next");
+
+        let plain = Guide::new_session(None, Recent::default())
+            .message(Placement::PerTask, Kind::Message, "hi");
+        let default = Guide::new_session(None, Recent::default())
+            .with_bot(BotBrief::default())
+            .message(Placement::PerTask, Kind::Message, "hi");
+        assert_eq!(plain, default);
+        assert!(!plain.contains("<bot-words>"));
+    }
+
     #[test]
     fn a_changed_setting_s_line_waits_past_a_command_for_the_next_message() {
         let mut guide = Guide::resumed();

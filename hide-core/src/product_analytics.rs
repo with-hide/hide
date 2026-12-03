@@ -890,6 +890,38 @@ mod tests {
         );
     }
 
+    /// PRD Hide Bot 2 D-48: the bot events spell their closed values and
+    /// nothing of the bot, a mission says where it came from, and each is a
+    /// measure a What's new highlight may name.
+    #[test]
+    fn the_bot_events_say_closed_values_only() {
+        let made = Event::DeskBotCreated {
+            agent: Some(hide_session::Agent::Antigravity),
+            bots: BotCount::of(5),
+        };
+        assert_eq!(made.properties(), [("agent", "antigravity"), ("bots", "5+")]);
+        assert_eq!(BotCount::of(2), BotCount::Two);
+        assert_eq!(BotCount::of(4), BotCount::ThreeToFour);
+        let answered = Event::DeskAskAnswered {
+            bot: DeskBotKind::Made,
+            way: AnswerWay::Direct,
+            surface: ActiveSurface::Phone,
+        };
+        assert_eq!(
+            answered.properties(),
+            [("bot", "made"), ("way", "direct"), ("surface", "phone")]
+        );
+        let started = Event::MissionStarted {
+            nodes: MissionSize::One,
+            from: MissionFrom::Bot,
+        };
+        assert_eq!(started.properties(), [("nodes", "1"), ("from", "bot")]);
+        let measures = measures();
+        for name in ["hide_desk_bot_created", "hide_desk_thread_started", "hide_desk_ask_answered"] {
+            assert!(measures.iter().any(|measure| measure == name), "{name}");
+        }
+    }
+
     /// A paired machine's ready device names the path its connection came
     /// up on; a helper device names none, and no failure names a path.
     #[test]
