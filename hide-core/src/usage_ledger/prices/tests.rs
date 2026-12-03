@@ -6,6 +6,10 @@ fn table() -> Table {
       "fixture": {"litellm_provider":"anthropic","input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.0000003,"cache_creation_input_token_cost":0.00000375,"cache_creation_input_token_cost_above_1hr":0.000006,
         "input_cost_per_token_above_100k_tokens":0.000006,"output_cost_per_token_above_100k_tokens":0.000030,"cache_read_input_token_cost_above_100k_tokens":0.0000006,"cache_creation_input_token_cost_above_100k_tokens":0.0000075,"cache_creation_input_token_cost_above_1hr_above_100k_tokens":0.000012},
       "open-fixture": {"litellm_provider":"openai","input_cost_per_token":0.000002,"output_cost_per_token":0.000010,"cache_read_input_token_cost":0.0000002},
+      "twelve-hour-fixture": {"litellm_provider":"openai","input_cost_per_token":0.000002,"output_cost_per_token":0.000010,"cache_read_input_token_cost":0.0000002,"cache_creation_input_token_cost":0.0000025,
+        "input_cost_per_token_above_272k_tokens":0.000004,"output_cost_per_token_above_272k_tokens":0.000015,"cache_read_input_token_cost_above_272k_tokens":0.0000004,"cache_creation_input_token_cost_above_272k_tokens":0.000005,
+        "cache_creation_input_token_cost_above_12hr":0.000005,"cache_creation_input_token_cost_above_12hr_above_272k_tokens":0.00001,"cache_creation_input_token_cost_above_12hr_above_272k_tokens_priority":0.00002,
+        "input_cost_per_token_priority":0.000004,"input_cost_per_token_above_272k_tokens_priority":0.000008},
       "unsupported-tier": {"litellm_provider":"anthropic","input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"input_cost_per_token_above_999k_tokens":0.000006},
       "routed": {"litellm_provider":"bedrock","input_cost_per_token":0.000001,"output_cost_per_token":0.000001}
     }"#, 100).unwrap()
@@ -91,6 +95,34 @@ fn usage_prices_do_not_guess_aliases_missing_rates_or_new_thresholds() {
     let value = cost(&day, Some(&table), 100).unwrap();
     assert_eq!(value.micro_usd, 200);
     assert!(value.unpriced);
+}
+
+/// The OpenAI rows Codex's models use also price 12-hour cache writes at
+/// each context tier (LiteLLM, 2026-12); that lifetime is not a context
+/// boundary, so the model keeps its prices.
+#[test]
+fn usage_prices_read_a_model_that_also_prices_twelve_hour_cache_writes() {
+    let table = table();
+    let tokens = Tokens {
+        input: 1000,
+        output: 100,
+        cache_read: 10_000,
+        ..Tokens::default()
+    };
+    let mut low = daily(tokens.clone(), 0);
+    low.agent = "codex".into();
+    low.model = "twelve-hour-fixture".into();
+    // $0.002 input + $0.001 output + $0.002 read.
+    let value = cost(&low, Some(&table), 100).unwrap();
+    assert_eq!(value.micro_usd, 5_000);
+    assert!(!value.unpriced);
+    let mut high = daily(tokens, prompt_band(272_001));
+    high.agent = "codex".into();
+    high.model = "twelve-hour-fixture".into();
+    // Above 272k: $0.004 input + $0.0015 output + $0.004 read.
+    let value = cost(&high, Some(&table), 100).unwrap();
+    assert_eq!(value.micro_usd, 9_500);
+    assert!(!value.unpriced);
 }
 
 #[test]
