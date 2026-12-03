@@ -44,7 +44,7 @@ The resets a change makes are the mission's: a changed gate clears its raise and
 
 The mission file is written and read as before; the blueprint is not a field of it.
 `mission_record.rs` owns that shape: writing borrows a node's plan and its run into the one flat record every build before wrote, field for field in the same order (`MissionOut`), with no copy made under the runtime lock, and reading takes the record apart (`StoredMission`), reading a node's own lines' words, its reviews and verifications and its gate back from its lines.
-A mission whose run and blueprint do not join node for node cannot be written: the change that made it is refused (`missions::may_keep`), and a save that still meets one keeps that mission's last file, writes the others and leaves the index as it was, so the index never names a state no file holds, and fails to be tried again.
+A mission whose run and blueprint do not join node for node cannot be written: the change that made it is refused (`missions::may_keep`), and a save that still meets one keeps that mission's last file and its line in the index, so the index never names a close or a mission no file holds, writes every other mission and its line, and fails to be tried again.
 A plan's reviews and verifications are kept review first, the order the lines read back, so a mission read from its file is the mission the core kept.
 A test re-encodes every mission book of the released state folders (1.2.1 to 1.2.10) and one this build plans, and holds each to the SHA-256 the build before the split wrote (`hide-core/tests/fixtures/mission-books-reencoded.txt`), so a change to a key's place fails it.
 
