@@ -5,7 +5,7 @@ import type { Catalog, Catalogs } from "../schema";
 // the drawings' own words.
 export const deskBotsEnglish = {
   "deskBots.section": "Bots",
-  "deskBots.fold": "Show the first row only",
+  "deskBots.fold": "Fold the bots",
   "deskBots.unfold": "Show every bot",
   "deskBots.add": "New bot",
   "deskBots.unread": "{{name}} · new reply",
@@ -24,7 +24,6 @@ export const deskBotsEnglish = {
   "deskBots.settings.animal": "Animal",
   "deskBots.settings.color": "Color",
   "deskBots.settings.photo": "From a picture file…",
-  "deskBots.settings.photoRemove": "Remove the picture",
   "deskBots.settings.fromName": "Read from the name again",
   "deskBots.settings.agent": "Agent · model",
   "deskBots.settings.agentNote": "The default for a new post. The box can change it for that post alone.",
@@ -50,6 +49,7 @@ export const deskBotsEnglish = {
   "deskBots.refused.desk_bot_project_unknown": "That project is no longer here.",
   "deskBots.refused.desk_bot_words_long": "The words are at most 8 KB.",
   "deskBots.refused.desk_bot_value_long": "A value is too long.",
+  "deskBots.refused.agent_not_offered": "That agent is off in Settings › Agents. Turn it on, or pick another.",
   "deskBots.refused.desk_bot_unknown": "This bot was deleted.",
   "deskBots.refused.desk_bot_default": "The default bot can't be deleted.",
   "deskBots.refused.desk_bots_unreadable": "Hide can't read this device's bots.",
@@ -110,7 +110,7 @@ export const deskBotsEnglish = {
 
 const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.section": "봇",
-  "deskBots.fold": "첫 줄만 보기",
+  "deskBots.fold": "봇 접기",
   "deskBots.unfold": "모든 봇 보기",
   "deskBots.add": "새 봇",
   "deskBots.unread": "{{name}} · 새 답글",
@@ -129,7 +129,6 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.animal": "동물",
   "deskBots.settings.color": "색",
   "deskBots.settings.photo": "사진 파일에서…",
-  "deskBots.settings.photoRemove": "사진 빼기",
   "deskBots.settings.fromName": "이름에서 다시 정하기",
   "deskBots.settings.agent": "에이전트 · 모델",
   "deskBots.settings.agentNote": "새 글의 기본값이에요. 입력칸에서 그 글만 바꿀 수 있어요.",
@@ -155,6 +154,7 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.refused.desk_bot_project_unknown": "그 프로젝트가 없어졌어요.",
   "deskBots.refused.desk_bot_words_long": "덧붙일 말은 8KB까지예요.",
   "deskBots.refused.desk_bot_value_long": "값이 너무 길어요.",
+  "deskBots.refused.agent_not_offered": "그 에이전트는 설정 › 에이전트에서 꺼져 있어요. 켜거나 다른 에이전트를 골라 주세요.",
   "deskBots.refused.desk_bot_unknown": "지워진 봇이에요.",
   "deskBots.refused.desk_bot_default": "기본 봇은 지울 수 없어요.",
   "deskBots.refused.desk_bots_unreadable": "이 기기의 봇 목록을 읽을 수 없어요.",
@@ -215,7 +215,7 @@ const ko: Catalog<typeof deskBotsEnglish> = {
 
 const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.section": "机器人",
-  "deskBots.fold": "只显示第一行",
+  "deskBots.fold": "折叠机器人",
   "deskBots.unfold": "显示所有机器人",
   "deskBots.add": "新机器人",
   "deskBots.unread": "{{name}} · 新回复",
@@ -234,7 +234,6 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.animal": "动物",
   "deskBots.settings.color": "颜色",
   "deskBots.settings.photo": "从图片文件…",
-  "deskBots.settings.photoRemove": "移除图片",
   "deskBots.settings.fromName": "按名称重新生成",
   "deskBots.settings.agent": "智能体 · 模型",
   "deskBots.settings.agentNote": "新帖子的默认值。输入框可以只为那条帖子更改。",
@@ -260,6 +259,7 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.refused.desk_bot_project_unknown": "该项目已不在此处。",
   "deskBots.refused.desk_bot_words_long": "附加的话最多 8 KB。",
   "deskBots.refused.desk_bot_value_long": "值太长。",
+  "deskBots.refused.agent_not_offered": "该代理已在 设置 › 代理 中关闭。请打开它，或选择其他代理。",
   "deskBots.refused.desk_bot_unknown": "这个机器人已被删除。",
   "deskBots.refused.desk_bot_default": "默认机器人无法删除。",
   "deskBots.refused.desk_bots_unreadable": "无法读取此设备的机器人。",
@@ -320,7 +320,7 @@ const zh: Catalog<typeof deskBotsEnglish> = {
 
 const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.section": "ボット",
-  "deskBots.fold": "最初の行だけ表示",
+  "deskBots.fold": "ボットを畳む",
   "deskBots.unfold": "すべてのボットを表示",
   "deskBots.add": "新しいボット",
   "deskBots.unread": "{{name}} · 新しい返信",
@@ -339,7 +339,6 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.animal": "動物",
   "deskBots.settings.color": "色",
   "deskBots.settings.photo": "画像ファイルから…",
-  "deskBots.settings.photoRemove": "画像を外す",
   "deskBots.settings.fromName": "名前から決め直す",
   "deskBots.settings.agent": "エージェント · モデル",
   "deskBots.settings.agentNote": "新しい投稿の既定値です。入力欄でその投稿だけ変えられます。",
@@ -365,6 +364,7 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.refused.desk_bot_project_unknown": "そのプロジェクトはもうありません。",
   "deskBots.refused.desk_bot_words_long": "添える言葉は8KBまでです。",
   "deskBots.refused.desk_bot_value_long": "値が長すぎます。",
+  "deskBots.refused.agent_not_offered": "そのエージェントは 設定 › エージェント でオフです。オンにするか、別のものを選んでください。",
   "deskBots.refused.desk_bot_unknown": "このボットは削除されました。",
   "deskBots.refused.desk_bot_default": "既定のボットは削除できません。",
   "deskBots.refused.desk_bots_unreadable": "このデバイスのボットを読めません。",

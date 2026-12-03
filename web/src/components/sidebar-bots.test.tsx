@@ -68,6 +68,15 @@ it("folds on its head and makes a bot on its +", async () => {
   expect(pressed.add).toBe(1);
 });
 
+// Operator 2026-12-03: folded to its first row, a section whose bots all
+// stand in one row hid nothing, so the head seemed not to fold.
+it("leaves only its head when folded, however few bots it has", async () => {
+  await render({ folded: true });
+  expect(document.querySelector("[data-sidebar-bots-grid]")).toBeNull();
+  expect(document.querySelector("[data-sidebar-bot]")).toBeNull();
+  expect(document.querySelector("[data-sidebar-bots-fold]")!.getAttribute("aria-expanded")).toBe("false");
+});
+
 it("offers M1 on a tile, the default bot's delete off with its reason", async () => {
   await render();
   expect(await menu("b1")).toEqual(["open", "settings", "rename", "read_all", "delete"]);

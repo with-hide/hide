@@ -20,7 +20,7 @@ const SIZE = {
   large: "size-(--size-bot-face-large) rounded-lg",
   app: "size-(--size-mobile-app-icon) rounded-xl",
   tile: "size-(--size-icon-button-standard) rounded-md",
-  face: "size-(--size-control) rounded-md",
+  face: "size-(--size-bot-face-tile) rounded-lg",
   row: "size-(--size-icon-lg) rounded-sm",
   line: "size-(--size-icon) rounded-xs",
   badge: "size-(--size-hide-badge) rounded-xs",

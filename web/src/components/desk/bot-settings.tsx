@@ -61,6 +61,8 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
   const photo = draft.photo.kind === "new" ? { url: draft.photo.url } : draft.photo.kind === "keep" && bot?.photo && draft.look === (bot.look_picked ? bot.look : null) ? { stored: bot.photo } : null;
   const isDefault = bot?.default ?? false;
   const gone = bot?.project?.gone ? bot.project : null;
+  // What keeps Memory from working, said while the switch is on: one condition for the note's words and its tone.
+  const memoryProblem = draft.memory ? (bot?.memory_problem ?? null) : null;
   const chars = [...draft.name].length;
   const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort };
   const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
@@ -77,7 +79,11 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
               {isDefault ? <BotFace bot={{ default: true, name: draft.name, look: null, photo: null }} size="large" />
                 : photo && "url" in photo ? <img src={photo.url} alt="" aria-hidden="true" data-bot-face="photo" className="size-(--size-bot-face-large) shrink-0 rounded-lg object-cover" />
                 : <BotFace bot={{ default: false, name: draft.name, look, photo: photo?.stored ?? null }} size="large" />}
-              <Input ref={name} aria-label={t("deskBots.settings.name")} placeholder={t("deskBots.settings.name")} value={draft.name} maxLength={BOT_NAME_CHARS * 2} onChange={(event) => set({ name: event.target.value })} data-bot-settings-name="true" className="flex-1" />
+              <Input ref={name} aria-label={t("deskBots.settings.name")} placeholder={t("deskBots.settings.name")} value={draft.name} maxLength={BOT_NAME_CHARS * 2} onChange={(event) => set({ name: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); onSave(); }
+                }}
+                data-bot-settings-name="true" className="flex-1" />
               <span className={cn("shrink-0 text-caption tabular-nums", chars > BOT_NAME_CHARS ? "text-destructive" : "text-muted-foreground")} data-bot-settings-count={chars}>{t("deskBots.settings.count", { count: chars, max: BOT_NAME_CHARS })}</span>
             </div>
             {isDefault ? null : (
@@ -140,7 +146,7 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
           <section className="flex items-start justify-between gap-md">
             <span className="flex min-w-0 flex-col gap-xxs">
               <span className="text-body text-foreground">{t("deskBots.settings.memory")}</span>
-              <Note tone={bot?.memory_problem ? "warn" : "muted"}>{bot?.memory_problem && draft.memory ? t(`deskBots.settings.memory.${bot.memory_problem}`) : t("deskBots.settings.memoryNote")}</Note>
+              {memoryProblem ? <Note tone="warn" data-bot-settings-memory-problem={memoryProblem}>{t(`deskBots.settings.memory.${memoryProblem}`)}</Note> : <Note>{t("deskBots.settings.memoryNote")}</Note>}
             </span>
             <Switch checked={draft.memory} onCheckedChange={(memory) => set({ memory })} aria-label={t("deskBots.settings.memory")} data-bot-settings-memory="true" />
           </section>

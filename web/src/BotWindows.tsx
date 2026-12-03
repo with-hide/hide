@@ -18,7 +18,7 @@ import { useUiStore, type BotSettingsOpen } from "./ui";
 
 const REFUSALS = new Set([
   "desk_bot_name_empty", "desk_bot_name_long", "desk_bots_full", "desk_bot_photo_size", "desk_bot_photo_type", "desk_bot_project_unknown",
-  "desk_bot_words_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large",
+  "desk_bot_words_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
 ]);
 
 export function BotWindows({ actions }: { actions: Actions }) {

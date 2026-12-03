@@ -11,11 +11,11 @@ The rest of the room (the session beside it, its desk, 개요, the composer's me
 
 ## The sidebar's bots and 내 차례
 
-While Settings › Labs › Hide Bot is on, the sidebar's bot section stands under the tool rows and over the 프로젝트 | 태스크 | PR switch (PRD Hide Bot 2 D-07, B1): a `봇 ⌄` head and a `+`, then a square tile per bot of the device in front, Hide first, its face over its name, at least `--size-bot-tile-min` wide and `--size-bot-tile` tall, as many columns as the sidebar's width holds (`SidebarBots` in `web/src/components/sidebar-bots.tsx`).
+While Settings › Labs › Hide Bot is on, the sidebar's bot section stands under the tool rows and over the 프로젝트 | 태스크 | PR switch (PRD Hide Bot 2 D-07, B1): a `봇 ⌄` head and a `+`, then a square tile per bot of the device in front, Hide first, its face (`--size-bot-face-tile`) over its name, at least `--size-bot-tile-min` wide and `--size-bot-tile` tall, as many columns as the sidebar's width holds (`SidebarBots` in `web/src/components/sidebar-bots.tsx`).
 A long name folds by words to two lines and ends in `…` past them, the whole name in the tile's hint, and every tile keeps the same height (B5).
 A tile carries no state words: a blue dot while one of its threads holds a reply no window has read, orange while a line of its threads stands in 내 차례 (`desk_threads.bots[].unread`, `turn`, B2).
 A press opens that bot's room, and the tile stays selected while its room is in front; pressed again it leaves Hide Bot for the place before it, as the hint says (B7; PRD desk-2-ui D-32).
-The head folds the section to its first row and unfolds it, which the core keeps (`desk.lane.bots_folded`), the same in every window and after a restart; a folded bot's asks still come to 내 차례 (B3).
+The head folds the section to the head alone, its tiles hidden, and unfolds it, which the core keeps (`desk.lane.bots_folded`), the same in every window and after a restart; a folded bot's asks still come to 내 차례 (B3; the first row the PRD kept hid nothing while every bot stood in it, operator 2026-12-03).
 A thread that asks stands in 내 차례 as one line wearing its bot's face, the thread's first post over the bot's name and what it asks (`배포 점검 · 서명 키를 새로 만들까요?`), the same on the overview's map (`useAskBot` in `web/src/components/sidebar-desk-ask-row.tsx`, B18); on a core before many bots it is Hide Bot's line as before.
 The `+` opens the bot settings window, and a right-click on a tile opens `열기`, `봇 설정`, `이름 바꾸기`, `모두 읽음으로 표시` and `봇 지우기…`, the last dimmed on Hide with `기본 봇은 지울 수 없어요` (B12, B29).
 On a device reached over SSH or WSL alone the section is dimmed with its reason and its presses do nothing ([Device rail](devices.md#device-rail)); a paired device's screen is its own shell, so its bots are its own (B7).
