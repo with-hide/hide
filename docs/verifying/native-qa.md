@@ -55,7 +55,7 @@ osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.ca
 2. Clear every inherited `HERDR_*` and `HIDE_*` variable, then launch the candidate with its own `HOME`, `HIDE_STATE_DIR` and `HIDE_DESKTOP_USER_DATA_DIR`.
    Pass `--hide-show-inactive --disable-backgrounding-occluded-windows` so it opens behind the operator's windows and keeps painting: `pnpm --dir desktop dev --hide-show-inactive --disable-backgrounding-occluded-windows` appends them to `electron .`, and a `--` before them would reach Electron literally.
    The `host.start` line in `$HIDE_DESKTOP_USER_DATA_DIR/logs/desktop.log` records `packaged`, `version`, and `show_inactive`.
-   A core on a state folder other than the account's runs no Tailscale, so the candidate never adds a serve entry to the operator's tailnet name; a check of the phone's direct road names the CLI with `HIDE_TAILSCALE_BIN`, and ends with `tailscale serve status` as it was before the run.
+   A core runs the system's Tailscale only on the account's own state folder under the account's own home as the system names it, so a candidate isolated by `HIDE_STATE_DIR` or by `HOME` alone never adds a serve entry to the operator's tailnet name; a check of the phone's direct road names the CLI with `HIDE_TAILSCALE_BIN`, and ends with `tailscale serve status` as it was before the run.
 3. Resolve the candidate's PID from the process your launch started, never by name, then its window id from the window list.
    Re-resolve both after any restart.
 4. Before each action, confirm the target again; after each action, observe again with a fresh capture, accessibility read, or pane read, rather than trusting the tool's success reply.
