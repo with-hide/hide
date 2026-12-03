@@ -1340,9 +1340,11 @@ describe("Hide Bot's room", () => {
   // Review round 1 (second reviewer): the first post's chips stay pressable, and a gone thread's chip there is dimmed.
   it("keeps the first post's chips pressable, and dims a thread no longer kept (B12, B20)", async () => {
     const old = { kind: "thread" as const, id: "7", name: "old" };
-    await render(desk(), undefined, thread([], { head: { text: "@old 처럼 @repo 고쳐 줘", mentions: [old, repo], attachments: [] }, gone: [7] }));
+    await render(desk(), undefined, thread([], { head: { text: "@thread(7 old) 처럼 @project(/work/repo-home repo) 고쳐 줘", mentions: [old, repo], attachments: [] }, gone: [7] }));
     expect(document.body.querySelector(`${OPEN} button [data-mention-chip], ${OPEN} button button`)).toBeNull();
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`)).not.toBeNull();
+    // The first post's words hold the box's tokens, read as chips, never shown as their spelling.
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-first]`)?.textContent).not.toContain("@thread(");
     await press(`${OPEN} [data-desk-thread-first] [data-mention-chip='project']`);
     expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
   });

@@ -101,7 +101,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
       <RowOverlayButton aria-label={row.title} hover={false} aria-current={selected ? "true" : undefined} onClick={onOpen} data-desk-thread-open={row.number} />
       {row.unread ? <BotDot dot="unread" className={cn("pointer-events-none absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
-        <span aria-hidden="true" className="pointer-events-none relative flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} /></span>
+        <span aria-hidden="true" className="pointer-events-none relative flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
       ) : <MyFace className="pointer-events-none relative" />}
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         {grouped ? null : (

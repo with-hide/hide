@@ -128,11 +128,10 @@ export function SentFiles({ attachments, small, more, row = false, menu }: {
  * column as every message is, the words whole and then their files; the message's frame draws `나` and the time. A
  * message offers no `복사` of its own (operator decision 2026-11-27): its post tools and right-click copy it.
  */
-export function DeskUserMessage({ text, mentions, token = markedMention, attachments = [], queued, onMention, menu, onFind }: {
+export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention, menu, onFind }: {
   text: string;
+  /** The chips its words hold, each spelt as the box wrote it (`@thread(7 old)`, `markedMention`), the first post's too. */
   mentions: readonly DeskMention[];
-  /** How the words spell a mention: a reply's `@thread(7 old)`, a thread's first post `@old` as the box wrote it. */
-  token?: (mention: DeskMention) => string;
   attachments?: readonly DeskAttachment[];
   /** A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
   queued?: { onCancel: () => void };
@@ -147,7 +146,7 @@ export function DeskUserMessage({ text, mentions, token = markedMention, attachm
   const body = text ? (
     <div className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]" data-desk-user-words="true">
       {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote.item) : undefined} /> : null}
-      {words ? <MentionText text={words} mentions={mentions} token={token} onMention={onMention} /> : null}
+      {words ? <MentionText text={words} mentions={mentions} token={markedMention} onMention={onMention} /> : null}
     </div>
   ) : null;
   return (
@@ -765,7 +764,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         <>
           <li className="flex min-w-0 flex-col" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
             <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={first.at_ms} grouped={false} tools={posts ? quoteTools(head, posts) : null} data-desk-message="me">
-              <DeskUserMessage text={first.text} mentions={first.mentions} token={namedMention} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} />
+              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} />
             </ThreadMessage>
           </li>
           {first.replies > 0 ? (

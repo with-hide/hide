@@ -60,7 +60,7 @@ export function ThreadMessage({ face, name, at, grouped, tools = null, children,
   return (
     <div className={cn("group/message relative hover:bg-accent", MESSAGE_GRID, !grouped && "pt-sm")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
       {grouped ? (
-        <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{at !== null ? <ThreadClock at={at} /> : null}</span>
+        <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{at !== null ? <ThreadClock at={at} className="tracking-tight" /> : null}</span>
       ) : <span className="flex items-start">{face}</span>}
       <div className="flex min-w-0 flex-col">
         {grouped ? null : (
