@@ -259,7 +259,7 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.refused.desk_bot_project_unknown": "该项目已不在此处。",
   "deskBots.refused.desk_bot_words_long": "附加的话最多 8 KB。",
   "deskBots.refused.desk_bot_value_long": "值太长。",
-  "deskBots.refused.agent_not_offered": "该代理已在 设置 › 代理 中关闭。请打开它，或选择其他代理。",
+  "deskBots.refused.agent_not_offered": "该智能体已在 设置 › 智能体 中关闭。请打开它，或选择其他智能体。",
   "deskBots.refused.desk_bot_unknown": "这个机器人已被删除。",
   "deskBots.refused.desk_bot_default": "默认机器人无法删除。",
   "deskBots.refused.desk_bots_unreadable": "无法读取此设备的机器人。",
