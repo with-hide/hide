@@ -651,6 +651,51 @@ fn a_rest_at_the_prompt_leaves_a_background_subagents_dialog_open() {
     assert_eq!(pane.waits(s), [0, 1, 1, 1, 0]);
 }
 
+/// An Esc while a subagent's command waits on its dialog cuts the whole turn:
+/// Claude Code sends no `Stop`, and the idle prompt that follows ends the turn
+/// and the dialog with it, which the main session's file holds no result
+/// for, since the subagent writes its own.
+#[test]
+fn an_interrupt_closes_a_subagents_dialog_with_the_turn() {
+    let machine = Machine::new("registered");
+    let pane = Pane { machine: &machine };
+    let s = PANE_SESSION;
+    let subagent_bash = |event: &str| {
+        pane.event(
+            event,
+            json!({"session_id": s, "agent_id": "a1", "agent_type": "general-purpose",
+                   "hook_event_name": event, "tool_name": "Bash",
+                   "tool_input": {"command": "rm -- \"$WT/$f\"", "description": "Remove"}}),
+        );
+    };
+    pane.session_start(s, "startup");
+    pane.event(
+        "UserPromptSubmit",
+        json!({"session_id": s, "hook_event_name": "UserPromptSubmit", "prompt": "go"}),
+    );
+    pane.subagent("SubagentStart", s, "a1");
+    subagent_bash("PreToolUse");
+    subagent_bash("PermissionRequest");
+    pane.event(
+        "Notification",
+        json!({"session_id": s, "hook_event_name": "Notification",
+               "notification_type": "idle_prompt", "message": "Claude is waiting for your input"}),
+    );
+
+    let turn = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        pane.turns(s),
+        [
+            None, // SessionStart
+            turn("working"),
+            None, // SubagentStart counts
+            turn("waiting"),
+            turn("idle"), // the interrupt closed the dialog
+        ]
+    );
+    assert_eq!(pane.waits(s), [0, 1, 0]);
+}
+
 /// D-10, as Claude Code 2.1.314 ran it: the main session's `Stop` comes
 /// before the background subagent asks, and the request names the main
 /// session's file, whose earlier call of the same tool has its result; the
