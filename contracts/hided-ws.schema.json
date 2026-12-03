@@ -2171,7 +2171,8 @@
         "way": { "enum": ["read", "asked"], "description": "read: its files, read through its node (a device with no Hide of its own); asked: the days its own Hide counted." },
         "as_of_ms": { "type": "integer", "minimum": 0, "description": "When its usage was last read or handed whole; absent before the first time." },
         "reading": { "type": "boolean", "description": "Its first read of its history is not done; absent when false." },
-        "failed": { "type": "boolean", "description": "Its last read or ask failed; the cause is in the diagnostic log. Absent when false." }
+        "failed": { "type": "boolean", "description": "Its last read or ask failed; the cause is in the diagnostic log. Absent when false." },
+        "away": { "type": "boolean", "description": "Neither read nor asked now (offline, or no longer connected): its kept days still count, as of as_of_ms. Absent when false." }
       }
     },
     "usageRange": {

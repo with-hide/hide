@@ -203,5 +203,12 @@ fn a_received_answer_replaces_its_days_and_leaves_the_rest() {
             ("mini".to_owned(), "2026-10-03".to_owned(), 6)
         ]
     );
-    assert_eq!(store.received().unwrap(), [("mini".to_owned(), 12)]);
+    assert_eq!(
+        store.updated().unwrap(),
+        [crate::usage_ledger::store::Updated {
+            device: "mini".to_owned(),
+            read: false,
+            at: 12
+        }]
+    );
 }

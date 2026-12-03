@@ -1,7 +1,8 @@
 //! Usage days another machine's Hide counted and handed to this one
 //! (`hide_peer_protocol::core::Ask::Usage`). Its session days go into
 //! `daily` under its device, its Hide AI days into `peer_ai_daily`, and
-//! `peer_days` keeps when it last answered. Every answer replaces the days it
+//! `peer_days` keeps when each other machine's days were last brought up to
+//! date, answered or read here, so a machine that is away is shown as of then. Every answer replaces the days it
 //! covers whole, so asking again converges and never adds twice. The tables
 //! are made `IF NOT EXISTS` beside the others, so an older build opens the
 //! store and ignores them.
@@ -13,13 +14,23 @@ CREATE TABLE IF NOT EXISTS peer_ai_daily(device TEXT NOT NULL, day TEXT NOT NULL
     provider TEXT NOT NULL, model TEXT NOT NULL, feature TEXT NOT NULL, totals TEXT NOT NULL,
     unknown INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(device,day,provider,model,feature));
 CREATE INDEX IF NOT EXISTS peer_ai_daily_day ON peer_ai_daily(day);
-CREATE TABLE IF NOT EXISTS peer_days(device TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS peer_days(device TEXT PRIMARY KEY, way TEXT NOT NULL,
+    at INTEGER NOT NULL);
 ";
 
 /// One machine's answer, as the store keeps it: every kept day of `device`
 /// from `since` up to `until` (exclusive; open when absent) is replaced by
 /// `days` and `ai`. The device is the one this machine knows for the
 /// connection that answered, never one the answer names.
+/// When another machine's days were last brought up to date, and whether
+/// they were read here (`read`) or handed over by its own Hide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Updated {
+    pub device: String,
+    pub read: bool,
+    pub at: u64,
+}
+
 pub struct Received<'a> {
     pub device: &'a str,
     pub since: Option<&'a str>,
@@ -90,12 +101,14 @@ impl Store {
         if ai > AI_ROW_LIMIT {
             return Err("usage_ai_capacity");
         }
-        tx.execute(
-            "INSERT INTO peer_days VALUES(?1,?2) ON CONFLICT(device) DO UPDATE SET at=excluded.at",
-            params![device, received.at],
-        )
-        .map_err(failed)?;
+        updated(&tx, device, "asked", received.at)?;
         tx.commit().map_err(failed)
+    }
+
+    /// A device read here was brought up to date at `at`.
+    pub fn read_through(&mut self, device: &str, at: u64) -> Result<(), &'static str> {
+        self.budget();
+        updated(&self.connection, device, "read", at)
     }
 
     /// The Hide AI days other machines handed this one, with their device.
@@ -135,17 +148,39 @@ impl Store {
         Ok(out)
     }
 
-    /// When each machine that handed this one its days last answered.
-    pub fn received(&self) -> Result<Vec<(String, u64)>, &'static str> {
+    /// When each other machine's days were last brought up to date.
+    pub fn updated(&self) -> Result<Vec<Updated>, &'static str> {
         self.budget();
         let mut query = self
             .connection
-            .prepare("SELECT device,at FROM peer_days ORDER BY device LIMIT ?1")
+            .prepare("SELECT device,way,at FROM peer_days ORDER BY device LIMIT ?1")
             .map_err(failed)?;
         query
-            .query_map([DEVICE_LIMIT + 1], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map([DEVICE_LIMIT + 1], |r| {
+                Ok(Updated {
+                    device: r.get(0)?,
+                    read: r.get::<_, String>(1)? == "read",
+                    at: r.get(2)?,
+                })
+            })
             .map_err(failed)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(failed)
     }
+}
+
+fn updated(
+    connection: &rusqlite::Connection,
+    device: &str,
+    way: &str,
+    at: u64,
+) -> Result<(), &'static str> {
+    connection
+        .execute(
+            "INSERT INTO peer_days VALUES(?1,?2,?3) \
+             ON CONFLICT(device) DO UPDATE SET way=excluded.way,at=excluded.at",
+            params![device, way, at],
+        )
+        .map(|_| ())
+        .map_err(failed)
 }

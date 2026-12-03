@@ -833,9 +833,40 @@ fn a_devices_files_are_read_and_a_paired_machines_days_are_asked() {
         peer_days::answer(&report.own.daily, &report.own.ai, "physical-device", None).unwrap();
     assert!(own.days.iter().all(|row| row.totals.tokens.input == 10));
 
-    // Unnamed, a machine is neither read nor asked; its days stay.
+    // Unnamed, a machine is neither read nor asked; its days stay, and it is
+    // shown away as of its last update, which the store keeps for a restart.
+    let as_of = |devices: &[DeviceStatus], name: &str| {
+        devices
+            .iter()
+            .find(|status| status.device == name)
+            .and_then(|status| status.as_of_ms)
+    };
+    let (mini_at, ssh_at) = (
+        as_of(&report.devices, "mini"),
+        as_of(&report.devices, "ssh-box"),
+    );
     engine.sources(&[]);
     assert_eq!((engine.readers.len(), engine.asks.len()), (1, 0));
+    let away = engine.report(true, &Default::default()).devices;
+    assert!(away.iter().all(|status| status.away && !status.reading));
+    assert_eq!(
+        (as_of(&away, "mini"), as_of(&away, "ssh-box")),
+        (mini_at, ssh_at)
+    );
+    let stored: Vec<_> = engine
+        .store
+        .updated()
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.device, row.read, Some(row.at)))
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            ("mini".to_owned(), false, mini_at),
+            ("ssh-box".to_owned(), true, ssh_at)
+        ]
+    );
     let kept = engine.store.daily().unwrap();
     assert!(
         kept.iter()

@@ -33,7 +33,7 @@ use super::{DAILY_DAYS, DAILY_LIMIT, DAY_MS, EVENT_DAYS, EVENT_LIMIT, local_day}
 mod ai;
 pub use ai::{AiPart, AiRecorded, AiRow, AiUnknown};
 mod peer;
-pub use peer::Received;
+pub use peer::{Received, Updated};
 mod stream;
 #[cfg(test)]
 pub(crate) mod v3_fixture;

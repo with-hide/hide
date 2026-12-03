@@ -102,6 +102,9 @@ pub struct DeviceStatus {
     /// Its first read of its history is not done.
     pub reading: bool,
     pub failure: Option<&'static str>,
+    /// It is neither read nor asked now (offline, or no longer connected):
+    /// its kept days still count, as of `as_of_ms`.
+    pub away: bool,
 }
 
 /// How the ledger reaches a machine whose usage it counts besides its own.
@@ -401,6 +404,7 @@ impl Reader {
             as_of_ms: self.read_at,
             reading: self.agents.iter().any(|work| work.progress.reading),
             failure: self.agents.iter().find_map(|work| work.progress.failure),
+            away: false,
         }
     }
 }
@@ -434,6 +438,7 @@ impl PeerAsk {
             as_of_ms: self.received_at,
             reading: self.passed.is_none(),
             failure: self.failure,
+            away: false,
         }
     }
 }
@@ -464,8 +469,9 @@ struct Engine {
     ai_dirty: bool,
     /// The Hide AI days other machines handed this one, with their device.
     peer_ai_rows: Arc<Vec<(String, AiRow)>>,
-    /// When each machine that hands this one its days last did, as stored.
-    received: std::collections::HashMap<String, u64>,
+    /// When each other machine's days were last brought up to date, as
+    /// stored, so one that is away is still shown as of then.
+    updated: std::collections::BTreeMap<String, (Way, u64)>,
     failure: Option<&'static str>,
     /// Version 3 calls still wait to be moved (`Store::convert`): until they
     /// are, no call is read, counted or pruned.
@@ -544,7 +550,13 @@ impl Engine {
                 Vec::new()
             }
         };
-        let received = store.received().unwrap_or_default();
+        let updated = match store.updated() {
+            Ok(rows) => rows,
+            Err(code) => {
+                diagnostic(code, None, 0);
+                Vec::new()
+            }
+        };
         let (prices, price_failure) = match store.prices() {
             Ok(prices) => (prices, None),
             Err(code) => {
@@ -566,7 +578,13 @@ impl Engine {
             ai_limited,
             ai_dirty: ai_unread,
             peer_ai_rows: Arc::new(peer_ai_rows),
-            received: received.into_iter().collect(),
+            updated: updated
+                .into_iter()
+                .map(|row| {
+                    let way = if row.read { Way::Read } else { Way::Asked };
+                    (row.device, (way, row.at))
+                })
+                .collect(),
             failure: None,
             converting,
             converted: 0,
@@ -752,7 +770,7 @@ impl Engine {
                 }
             }
             let empty = work.queue.is_empty();
-            self.readers[reader].read_at = Some(now);
+            self.read_through(reader, now);
             if empty {
                 self.finish(reader, index, now, &zone);
             }
@@ -869,7 +887,10 @@ impl Engine {
                 continue;
             }
             match Reader::new(&self.store, device.to_owned(), Some(Arc::clone(link))) {
-                Ok(reader) => self.readers.push(reader),
+                Ok(mut reader) => {
+                    reader.read_at = self.updated.get(device).map(|(_, at)| *at);
+                    self.readers.push(reader);
+                }
                 Err(code) => self.failed(code),
             }
         }
@@ -900,7 +921,7 @@ impl Engine {
                 pass: None,
                 passed: None,
                 next_at: None,
-                received_at: self.received.get(&source.device).copied(),
+                received_at: self.updated.get(&source.device).map(|(_, at)| *at),
                 failure: None,
             });
         }
@@ -950,6 +971,7 @@ impl Engine {
                         })?;
                         Ok(answer.until)
                     });
+                let answered = outcome.is_ok();
                 let ask = &mut self.asks[index];
                 match outcome {
                     Ok(until) => {
@@ -981,6 +1003,10 @@ impl Engine {
                         ask.failure = Some(code);
                         ask.next_at = Some(Instant::now() + RETRY);
                     }
+                }
+                if answered {
+                    let device = self.asks[index].device.clone();
+                    self.updated.insert(device, (Way::Asked, now));
                 }
             }
             let ask = &mut self.asks[index];
@@ -1054,6 +1080,22 @@ impl Engine {
                 self.failed(code);
             }
         }
+    }
+
+    /// A reader's listing is done: its device is read through `now`. For a
+    /// device other than this one the time is kept, so the device is shown
+    /// as of then while it is away; a failed write is a diagnostic only.
+    fn read_through(&mut self, reader: usize, now: u64) {
+        let reader = &mut self.readers[reader];
+        reader.read_at = Some(now);
+        if reader.device == self.device {
+            return;
+        }
+        let device = reader.device.clone();
+        if let Err(code) = self.store.read_through(&device, now) {
+            diagnostic(code, None, 0);
+        }
+        self.updated.insert(device, (Way::Read, now));
     }
 
     fn finish(&mut self, reader: usize, index: usize, now: u64, zone: &jiff::tz::TimeZone) {
@@ -1237,6 +1279,33 @@ impl Engine {
         self.costs.published()
     }
 
+    /// Every other machine the ledger counts: those read or asked now, then
+    /// those away, whose kept days still count as of their last update.
+    fn devices(&self) -> Vec<DeviceStatus> {
+        let mut devices: Vec<DeviceStatus> = self.readers[1..]
+            .iter()
+            .map(Reader::status)
+            .chain(self.asks.iter().map(PeerAsk::status))
+            .collect();
+        let away: Vec<DeviceStatus> = self
+            .updated
+            .iter()
+            .filter(|(device, _)| {
+                **device != self.device && !devices.iter().any(|now| now.device == **device)
+            })
+            .map(|(device, (way, at))| DeviceStatus {
+                device: device.clone(),
+                way: *way,
+                as_of_ms: Some(*at),
+                reading: false,
+                failure: None,
+                away: true,
+            })
+            .collect();
+        devices.extend(away);
+        devices
+    }
+
     fn report(&mut self, visible: bool, projects: &Arc<Vec<ProjectRoots>>) -> Report {
         if self.ai_dirty && visible {
             match (
@@ -1297,11 +1366,7 @@ impl Engine {
             progress,
             failure: self.failure,
             price_failure: self.price_failure,
-            devices: self.readers[1..]
-                .iter()
-                .map(Reader::status)
-                .chain(self.asks.iter().map(PeerAsk::status))
-                .collect(),
+            devices: self.devices(),
             own: Own {
                 daily: Arc::clone(&self.daily),
                 ai: Arc::clone(&self.ai_rows),

@@ -511,6 +511,10 @@ export interface UsageDeviceState {
    * Its last read or ask failed; the cause is in the diagnostic log. Absent when false.
    */
   failed?: boolean;
+  /**
+   * Neither read nor asked now (offline, or no longer connected): its kept days still count, as of as_of_ms. Absent when false.
+   */
+  away?: boolean;
 }
 export interface UsageHistorySurface {
   range: UsageRange;

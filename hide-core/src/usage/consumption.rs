@@ -54,6 +54,10 @@ pub struct DeviceState {
     /// Its last read or ask failed; the cause is in the diagnostic log.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// Neither read nor asked now (offline, or no longer connected): its kept
+    /// days still count, as of `as_of_ms`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 fn shared<S: Serializer, T: Serialize>(value: &Arc<T>, serializer: S) -> Result<S::Ok, S::Error> {
@@ -92,6 +96,7 @@ impl Publication {
                     as_of_ms: device.as_of_ms,
                     reading: device.reading,
                     failed: device.failure.is_some(),
+                    away: device.away,
                 })
                 .collect(),
         });
