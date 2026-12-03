@@ -3333,7 +3333,7 @@ pub(super) mod tests {
 
     /// A row of session `session` in `pane`, asking or working or at rest.
     fn session_row(pane: &str, session: &str, asking: bool, working: bool) -> SidebarAgentSnapshot {
-        let mut row = row(pane, "working");
+        let mut row = row(pane, if working { "working" } else { "done" });
         row.session_id = Some(session.into());
         row.state.asking = asking;
         row.state.working = working;
@@ -3396,6 +3396,34 @@ pub(super) mod tests {
         let (state, asking, active, rested) = read(&runtime);
         assert_eq!((state, asking, active), (DeskThreadState::Done, 0, 0));
         assert!(rested > asked);
+    }
+
+    /// Operator 2026-12-03: a session whose own turn ended while its
+    /// children or its subagents still work is work in progress, as every
+    /// parent row reads it (`has_work_in_progress`), so its thread stays
+    /// working and never draws the resting ring meanwhile.
+    #[test]
+    fn a_thread_stays_working_while_its_session_s_children_or_subagents_work() {
+        use crate::model::DeskThreadState;
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 4, &["b0"]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        let state = |runtime: &mut Runtime, row: SidebarAgentSnapshot| {
+            runtime.snapshot.navigator.agents = vec![row];
+            runtime.refresh_desk_jobs();
+            thread_row(runtime, thread).state
+        };
+
+        let mut children = session_row("p0", "s-b0", false, false);
+        children.children_moving = true;
+        assert_eq!(state(&mut runtime, children), DeskThreadState::Working);
+        let mut subagents = session_row("p0", "s-b0", false, false);
+        subagents.subagents = 2;
+        assert_eq!(state(&mut runtime, subagents), DeskThreadState::Working);
+        let rested = session_row("p0", "s-b0", false, false);
+        assert_eq!(state(&mut runtime, rested), DeskThreadState::Done);
     }
 
     /// D-30: a thread whose session asks draws a filled `!` while that ask

@@ -823,7 +823,14 @@ impl Runtime {
                     && found.row.is_some_and(|row| {
                         row.group == crate::agent_state::turn::AgentGroup::NeedsYou.name()
                     });
-                let working = found.card.has_work();
+                // Its work is in progress as every parent reads a row's: its
+                // own turn, or, once that ended, the children, subagents it
+                // still runs (`has_work_in_progress`), so a thread never
+                // reads done while what it started still works.
+                let working = found.card.has_work()
+                    || found
+                        .row
+                        .is_some_and(crate::agent_state::turn::has_work_in_progress);
                 let cancelled = found.card.state == DeskJobState::Cancelled;
                 if asking || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
