@@ -68,6 +68,20 @@ pub(crate) struct ThreadSpawned {
     pub at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<NamedSession>,
+    /// The registered project it started in, once its card was read
+    /// (PRD Hide Bot 2 D-14, B10), kept so the thread's row still names it
+    /// once the card is gone; none for a session in no registered project
+    /// (a bot's own folder) or one cancelled before it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ThreadProject>,
+}
+
+/// A registered project a thread's session went to, by the catalog's id
+/// and the name it had when last read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadProject {
+    pub id: String,
+    pub label: String,
 }
 
 /// Hide AI's read of the thread's last reply (D-11, D-29, D-30): the reply
@@ -328,7 +342,24 @@ impl ThreadLine {
             intent: intent.to_owned(),
             at_ms,
             session: None,
+            project: None,
         });
+    }
+
+    /// The registered projects its sessions went to, each once, in the
+    /// order its sessions started (D-14, B10).
+    pub(crate) fn projects(&self) -> Vec<&ThreadProject> {
+        let mut projects: Vec<&ThreadProject> = Vec::new();
+        for project in self
+            .spawned
+            .iter()
+            .filter_map(|spawned| spawned.project.as_ref())
+        {
+            if !projects.iter().any(|known| known.id == project.id) {
+                projects.push(project);
+            }
+        }
+        projects
     }
 
     /// Whether a message of the thread can go to its agent once a seat is
@@ -1046,6 +1077,7 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
                 intent,
                 at_ms,
                 session: None,
+                project: None,
             }
         })
         .collect::<Vec<_>>();

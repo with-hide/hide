@@ -379,7 +379,7 @@ impl Display {
         use crate::view_feedback::OpenedBy;
         match by {
             OpenedBy::Agent(opener) => {
-                self.opened_by(opener, stamp);
+                self.opened_by(*opener, stamp);
                 true
             }
             OpenedBy::Operator => !std::mem::replace(&mut self.operator, true),
@@ -1330,6 +1330,7 @@ mod tests {
             provider: "codex".into(),
             name: "Agent".into(),
             profile: None,
+            thread: None,
         };
         layout.display_mut(&marked).unwrap().opener = Some(opener.clone());
         assert!(layout.repair().is_empty(), "the move says nothing");

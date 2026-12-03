@@ -782,3 +782,164 @@ fn a_bot_made_and_a_thread_started_count_once_each_across_a_resend_and_a_restart
         "nothing more was counted"
     );
 }
+
+/// PRD Hide Bot 2 B12 (M1's `안 읽음으로 표시` and a tile's `모두 읽음으로
+/// 표시`), B15: a thread with a reply is made unread again and every thread
+/// of a bot read in one event, another bot's left as it was; a thread with
+/// no reply has nothing to make unread; the `@` menu names each thread's
+/// bot and lists a bot's newest however many threads another bot has.
+#[test]
+fn a_thread_is_made_unread_a_bot_s_threads_read_and_the_menu_names_their_bot() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    post(&mut runtime, None, "one").unwrap();
+    post(&mut runtime, Some("b1"), "two").unwrap();
+    post(&mut runtime, Some("b1"), "three").unwrap();
+    for thread in [1, 2, 3] {
+        let line = runtime.desk.threads.line_mut(thread).unwrap();
+        line.last_reply = Some(5);
+        line.seen = 5;
+    }
+    runtime.compose_desk_threads();
+    let unread = |runtime: &Runtime| -> Vec<u64> {
+        rows(runtime)
+            .iter()
+            .filter(|row| row["unread"] == true)
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect()
+    };
+    assert!(unread(&runtime).is_empty());
+    let unseen = |thread: u64| json!({"thread": thread, "unread": true});
+    assert!(event(&mut runtime, "desk_thread_seen", unseen(2)));
+    assert_eq!(unread(&runtime), [2]);
+    assert!(
+        !event(&mut runtime, "desk_thread_seen", unseen(2)),
+        "already unread"
+    );
+    runtime.desk.threads.line_mut(1).unwrap().last_reply = None;
+    assert!(
+        !event(&mut runtime, "desk_thread_seen", unseen(1)),
+        "no reply to make unread"
+    );
+
+    let line = runtime.desk.threads.line_mut(1).unwrap();
+    line.last_reply = Some(5);
+    line.seen = 0;
+    assert!(event(&mut runtime, "desk_thread_seen", unseen(3)));
+    assert_eq!(unread(&runtime), [1, 2, 3]);
+    assert!(event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"bot": "b1"})
+    ));
+    assert_eq!(
+        unread(&runtime),
+        [1],
+        "the default bot's thread stays unread"
+    );
+    assert!(!event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"bot": "b9"})
+    ));
+    assert!(
+        !event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": 2, "through": 1, "unread": true})
+        ),
+        "one form at a time"
+    );
+    // The window's own form is unchanged.
+    assert!(event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"thread": 1, "through": 5})
+    ));
+    assert!(unread(&runtime).is_empty());
+
+    // More threads of the default bot than the menu lists of one bot: the
+    // made bot's older threads are still listed, each with its bot.
+    for _ in 0..crate::model::DESK_MENTION_THREADS {
+        runtime.test_new_thread();
+    }
+    let listed = runtime.desk_mention_threads();
+    let of = |bot: &str| listed.iter().filter(|thread| thread.bot == bot).count();
+    assert_eq!(of("hide"), crate::model::DESK_MENTION_THREADS);
+    assert_eq!(
+        listed
+            .iter()
+            .filter(|thread| thread.bot == "b1")
+            .map(|thread| thread.number)
+            .collect::<Vec<_>>(),
+        [3, 2]
+    );
+}
+
+/// PRD Hide Bot 2 B3, B11: the sidebar's bot section's fold and each
+/// room's project filter are the lane's, the same in every window and
+/// after a restart; a filter names a live bot and a registered project, a
+/// `null` clears it, and a bot's delete takes its filter with it.
+#[test]
+fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        "/work/app",
+        vec![crate::runtime::tests::checkout(
+            "ws-app",
+            "ws-app",
+            "/work/app",
+            None,
+        )],
+    )];
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    let filter = |bot: &str, filter: Value| json!({"bot_filter": {"bot": bot, "filter": filter}});
+    let app = json!({"kind": "project", "id": "ws-app"});
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        json!({"bots_folded": true})
+    ));
+    assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", json!({"kind": "no_project"}))
+    ));
+    assert!(!event(&mut runtime, "desk_lane", filter("b9", app.clone())));
+    assert!(!event(
+        &mut runtime,
+        "desk_lane",
+        filter("b1", json!({"kind": "project", "id": "ws-none"}))
+    ));
+    let lane = |runtime: &Runtime| {
+        serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
+    };
+    assert_eq!(lane(&runtime)["bots_folded"], true);
+    assert_eq!(
+        lane(&runtime)["bot_filters"],
+        json!({"b1": app, "hide": {"kind": "no_project"}})
+    );
+    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    let restored = crate::desk::decode_for_test(&saved).unwrap();
+    assert_eq!(
+        restored.lane, runtime.desk.stored.lane,
+        "a restart keeps both"
+    );
+
+    delete(&mut runtime, "b1").unwrap();
+    assert_eq!(
+        lane(&runtime)["bot_filters"],
+        json!({"hide": {"kind": "no_project"}})
+    );
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", Value::Null)
+    ));
+    assert!(lane(&runtime).get("bot_filters").is_none());
+}

@@ -12952,6 +12952,7 @@ fn a_decisions_closed_view_opens_again_as_its_agents_and_a_press_ends_on_what_op
         provider: "codex".into(),
         name: "worker".into(),
         profile: None,
+        thread: None,
     };
     let url = "https://example.test/screens";
     let page = runtime

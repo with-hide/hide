@@ -628,6 +628,8 @@ impl Runtime {
         }
         bot.deleting = true;
         bot.threads = numbers;
+        // Its room's filter goes with it (B11); `desk_changed` saves it.
+        self.desk.stored.lane.bot_filters.remove(&delete.id);
         self.desk_bots_save(Vec::new());
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})

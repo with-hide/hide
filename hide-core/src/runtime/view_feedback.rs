@@ -245,6 +245,7 @@ impl Runtime {
             provider: agent.agent_kind.clone(),
             name: agent.identity_label.clone(),
             profile: self.launch_profile_of(agent),
+            thread: None,
         })
     }
 
@@ -388,7 +389,7 @@ impl Runtime {
     /// that pane's too; the operator's own when the pane is not listed.
     pub(super) fn link_owner(&self, pane: &str) -> OpenedBy {
         if let Some(opener) = self.opener_of_pane(pane) {
-            return OpenedBy::Agent(opener);
+            return OpenedBy::Agent(Box::new(opener));
         }
         let device = crate::address::pane_device(pane).unwrap_or(self.node.as_str());
         self.catalog_workspaces()

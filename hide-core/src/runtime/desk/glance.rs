@@ -96,6 +96,7 @@ impl Runtime {
                 .to_owned(),
             name: "Hide Bot".to_owned(),
             profile: None,
+            thread,
         }
     }
 
@@ -148,16 +149,32 @@ impl Runtime {
                         .find(|(_, scope)| opener.of_session(scope))
                         .map(|(pane, _)| *pane)
                 });
-            let pane_id = match (by_desk, by_session) {
-                (true, _) => None,
-                (false, Some(pane)) => Some(pane.to_owned()),
+            let (pane_id, thread) = match (by_desk, by_session) {
+                (true, _) => (
+                    None,
+                    display.opener.as_ref().and_then(|opener| opener.thread),
+                ),
+                (false, Some(pane)) => (Some(pane.to_owned()), None),
                 (false, None) => continue,
+            };
+            // The bot of the thread that opened it, or of the thread that
+            // started the session that did (B51).
+            let bot = match (thread, pane_id.as_deref()) {
+                (Some(thread), _) => Some(self.desk_thread_bot(thread)),
+                (None, Some(pane)) => carded
+                    .iter()
+                    .flat_map(|cards| cards.iter())
+                    .find(|card| card.pane_id.as_deref() == Some(pane))
+                    .and_then(|card| card.bot.clone()),
+                (None, None) => None,
             };
             files.push((
                 display.opened_stamp,
                 DeskGlanceFile {
                     output: view_output(key, display),
                     pane_id,
+                    thread,
+                    bot,
                 },
             ));
         }
