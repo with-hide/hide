@@ -1883,6 +1883,14 @@ impl Runtime {
             Target::Agent(record) => record,
         };
         let actor = &record.actor;
+        // A Hide Bot thread has no pane: its letters are read by its next
+        // turn (`Runtime::desk_letters`), so it is a recipient with no
+        // terminal and no turn, as a sleeping agent is (D-33).
+        if let Some(thread) = actor.desk_thread_number() {
+            return self
+                .desk_thread_recipient_current(thread, actor)
+                .then(|| super::agent_sleep::letters::asleep_observation(actor.clone()));
+        }
         self.delivery_observations
             .values()
             .find(|observation| observation.actor.same_identity(actor))
@@ -2758,7 +2766,10 @@ impl Runtime {
         let previous = self.delivery_ledger.as_ref().ok().map(Arc::clone);
         self.note_reports(previous.as_deref(), &ledger);
         self.note_core_outbox(&ledger);
-        self.delivery_ledger = Ok(ledger);
+        self.delivery_ledger = Ok(Arc::clone(&ledger));
+        // A Hide Bot thread's letters wake it, read with the ledger it is
+        // to read them from (PRD Hide Bot 2 D-33).
+        let desk_letters = self.desk_note_letters(&ledger);
         if succeeded {
             self.follow_successors();
         }
@@ -2785,6 +2796,7 @@ impl Runtime {
             | graph_changed
             | reopened
             | feedback
+            | desk_letters
             | continued
             | lineage
             | plans
@@ -2815,13 +2827,16 @@ impl Runtime {
             return crate::engine::tokens::session_digest(caller) == actor.session
                 && self.core_actor_current(actor);
         }
-        // A seat's process acts as Hide Bot while its seat holds it, so a
-        // command checked again after its seat closed or moved on is refused
-        // (D-06); the core's own start of a spawn Hide Bot's queue held acts
-        // as `hide:desk` itself.
+        // A seat's process acts as the thread sitting in it while its seat
+        // holds it, so a command checked again after its seat closed or
+        // moved on is refused (D-06); the core's own start of a spawn Hide
+        // Bot's queue held acts as that thread's identity (or, for a spawn
+        // from before threads were parents, `hide:desk`) itself.
         if let Caller::Desk { grant } = Caller::parse(caller) {
-            return *actor == Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str())
-                && self.desk_grant_live(grant);
+            return self.desk_grant_live(grant)
+                && self.desk_grant_thread(grant).is_some_and(|thread| {
+                    *actor == Actor::desk_thread(thread, self.node.as_str())
+                });
         }
         caller == actor.pane_id
             && (*actor == Actor::hide(crate::delivery::HIDE_MEMORY_ROLE, self.node.as_str())
@@ -2836,6 +2851,10 @@ impl Runtime {
                 || *actor == Actor::hide(super::heal_letters::HEAL_ROLE, self.node.as_str())
                 || (*actor == Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str())
                     && self.desk_installed())
+                || (actor.desk_thread_number().is_some_and(|thread| {
+                    *actor == Actor::desk_thread(thread, self.node.as_str())
+                        && self.desk_thread_exists(thread)
+                }) && self.desk_installed())
                 || *actor == Actor::operator(self.node.as_str()))
     }
 

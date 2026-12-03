@@ -2046,6 +2046,7 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["pane_sent"],
         refusals: &[
             "pane_required",
+            "desk_pane_not_own",
             "nothing_to_send",
             "text_empty",
             "text_invalid",
@@ -3339,6 +3340,28 @@ pub const COMMANDS: &[Spec] = &[
         &[optional("--before", Unsigned), switch("--json")],
         &[],
     ),
+    // A Hide Bot thread's agent asks the operator in its own thread: a card
+    // there and one bot line in Needs You until they answer (PRD Hide Bot 2
+    // B18); `--option` repeats like `mission decide`'s.
+    Spec {
+        words: &["thread", "ask"],
+        arguments: &[Arg {
+            name: "question",
+            value: Body,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            repeated("--option", Text, hide_core::DESK_ASK_OPTIONS_MAX),
+            optional("--pane", Text),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &["desk_ask_not_bot", "desk_pane_not_own", "desk_ask_unsaved"],
+    },
     spec(&["memory", "show"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "search"], WORDS, &[], &[]),
     spec(&["memory", "add"], TEXT, &[], &[]),
@@ -3401,6 +3424,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "between two Hides: take the asking machine's key over SSH",
     ),
     ("ack", "mark a letter read"),
+    (
+        "ask",
+        "put a question to the operator and wait for their answer",
+    ),
     ("add", "add a thing to the topic's list"),
     ("address", "set the address a device is reached at"),
     ("allow", "let a waiting device pair with this one"),

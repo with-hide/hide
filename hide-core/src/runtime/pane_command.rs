@@ -39,6 +39,7 @@ impl Runtime {
         // another beside or a checkout to name. Desk does as a bot of the
         // whole Hide does.
         let mut own = None;
+        let mut thread_answer = None;
         let (caller_pane, context) = match Caller::parse(caller) {
             Caller::Pane(caller_pane) => {
                 let context = self
@@ -50,12 +51,18 @@ impl Runtime {
                 (caller_pane, context)
             }
             broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
-                // Desk reads panes and types into none: its text would reach
-                // a shell with no card in front of it.
-                if matches!(broad, Caller::Desk { .. })
-                    && matches!(command, PaneCommand::Send { .. })
+                // A Hide Bot thread types only into the prompts of its own
+                // work, the sessions it started under itself and theirs
+                // (PRD Hide Bot 2 D-34): never a shell with no card in front
+                // of it, another thread's or the operator's session, or a
+                // mission's Conductor or workers.
+                if let Caller::Desk { grant } = broad
+                    && let PaneCommand::Send { pane, .. } = &command
                 {
-                    return Err("pane_required".into());
+                    let thread = self
+                        .desk_grant_thread(grant)
+                        .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
+                    thread_answer = Some(self.desk_thread_send_target(thread, device, pane)?);
                 }
                 self.broad_authority(device, broad, crate::access::pane_need(&command))?;
                 own = self.own_work(caller);
@@ -88,16 +95,19 @@ impl Runtime {
                 noted: None,
                 caller: caller_pane.to_owned(),
                 runtime: std::sync::Weak::new(),
+                thread_answer: None,
             });
         }
-        self.pane_command_as(
+        let mut prepared = self.pane_command_as(
             device,
             crate::address::Reader::On(device),
             caller_pane,
             &context,
             own.as_ref(),
             command,
-        )
+        )?;
+        prepared.thread_answer = thread_answer;
+        Ok(prepared)
     }
 
     /// What `command` does for a caller already admitted: `caller_pane` is
@@ -122,6 +132,7 @@ impl Runtime {
                 noted: None,
                 caller: caller_pane.to_owned(),
                 runtime: std::sync::Weak::new(),
+                thread_answer: None,
             });
         }
         let node = self.node.as_str();
@@ -233,6 +244,7 @@ impl Runtime {
             noted: sent,
             caller: caller_pane.to_owned(),
             runtime: std::sync::Weak::new(),
+            thread_answer: None,
         })
     }
 
@@ -410,7 +422,7 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::runtime) mod tests {
     use std::sync::Arc;
 
     use serde_json::json;
@@ -549,9 +561,9 @@ mod tests {
     }
 
     /// The routes of a host whose guest's tap takes input or does not.
-    struct GuestRoutes {
-        tap_connected: bool,
-        typed: std::sync::Mutex<Vec<(String, Vec<u8>)>>,
+    pub(in crate::runtime) struct GuestRoutes {
+        pub(in crate::runtime) tap_connected: bool,
+        pub(in crate::runtime) typed: std::sync::Mutex<Vec<(String, Vec<u8>)>>,
     }
 
     impl hide_node_link::terminal::TerminalNode for GuestRoutes {

@@ -39,8 +39,8 @@ export function chipMention(chip: DeskSessionChip): DeskMention {
  */
 export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: string | null; pane_id?: string | null };
 
-/** The session a handed line names, from the line's own mark and agent. */
-export function handedSession(item: Extract<DeskItem, { kind: "handed" }>): DeskSessionRef {
+/** The session a letter's line names, the one it went to or came from, from the line's own mark and agent. */
+export function handedSession(item: Extract<DeskItem, { kind: "handed" | "letter" }>): DeskSessionRef {
   return { name: item.name, mark: item.mark, agent_kind: item.agent_kind, pane_id: item.pane_id };
 }
 
@@ -236,6 +236,12 @@ export function failureReason(detail: string | null, reply: string | null): stri
  * cap (`MAX_REFUSAL_BYTES`) and the core never drops a line typed whole.
  */
 export const DESK_REFUSAL_MAX = 600;
+
+/**
+ * The longest answer a bot's card takes in its own field (`직접 답하기`), in UTF-16 units: one line, well under the
+ * core's 64 KiB cap on a reply (`MAX_MESSAGE_BYTES`).
+ */
+export const DESK_ANSWER_MAX = 2000;
 
 /** The word Hide puts on one kind of the agent's options; `other` has none and shows the agent's own name. */
 export type ApprovalWord = "reject" | "allow_always" | "allow_once";

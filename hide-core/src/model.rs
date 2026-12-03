@@ -2864,6 +2864,16 @@ pub struct SidebarAgentSnapshot {
     /// `contracts/hided-ws.schema.json`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolWorkSnapshot>,
+    /// The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26,
+    /// D-33): a session the thread started under itself, or one delegated
+    /// below it, unless it or a session above it conducts a mission (D-39).
+    /// The thread answers what the row asks first, so nothing on the row
+    /// calls the operator; the thread's own Needs You line does when it
+    /// must (`DeskThreadAskKind::Session`). Set by the runtime from the
+    /// coordination ledger, so a session read never makes it; absent for
+    /// every other row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_thread: Option<u64>,
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home or an
     /// external tool keeps, while it asks nothing of the operator. Written

@@ -492,8 +492,8 @@ fn a_desk_command_under_another_context_is_refused_as_changed() {
 
 /// D22: Desk works as a bot of the whole Hide does: it reads panes and
 /// missions, and what means an agent in a pane (opening a pane, leading a
-/// mission) is refused it with the table's codes; typing into a pane and an
-/// agent's sleep stay the refusals they have always had.
+/// mission) is refused it with the table's codes; typing into a pane it did
+/// not start and an agent's sleep are refused it too.
 #[test]
 fn desk_reads_panes_and_missions_and_leads_nothing() {
     let fixture = Fixture::start();
@@ -511,7 +511,8 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
         },
     );
     assert!(read.is_ok(), "{:?}", read.err());
-    // It types into none: its text would reach a shell with no card in front.
+    // It types only into a session its thread started (Hide Bot 2 D-34):
+    // anything else would reach a pane with no card in front.
     let typed = runtime.prepare_pane_command(
         node,
         &test_desk_caller(),
@@ -524,7 +525,10 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
             paste: false,
         },
     );
-    assert_eq!(typed.err().as_deref(), Some("pane_required"));
+    assert_eq!(
+        typed.err().as_deref(),
+        Some(crate::access::DESK_NOT_OWN_PANE)
+    );
     let opened = runtime.prepare_pane_command(
         node,
         &test_desk_caller(),

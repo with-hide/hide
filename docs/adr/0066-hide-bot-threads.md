@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -19,9 +19,12 @@ A thread is a number, its first post, its conversation and its waiting messages,
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
 `<n>.json` holds a thread's body and is read only while the thread has work or a window or the command line asks for it.
-One save thread (`LatestFiles`) writes them off the lock in the order they were handed, a file handed again going after what was handed between, so each body lands before the index that names it and each removal after the index that dropped its line.
+One save thread (`LatestFiles`) writes them off the lock, keeping only each file's newest value, by tier rather than by when they were handed: every body waiting is written before the index, and each removal after the index that dropped its line.
+So however a body handed again was folded into the one that waited, the index on disk never counts on a body that is not.
+A write that fails, or a save thread that cannot start, stops the line there and drops nothing: what waits is tried again, in the same tiers, at the next save, and a wait on it is refused meanwhile.
+The agent's question to the operator (`hide thread ask`) lives whole on its thread's line, and the agent is told it asked only once the index holding it is on disk, so a question a stop cut before then is one its agent asks again (`desk_ask_unsaved`); an answer is written in the body with the newest card answered (`settled_ask`, which only grows) before the index lets the question go, and each read of a body settles the two (`ThreadLine::settle_ask`): a card the body lost is made again from the line, an answered question waits no more, and a card no index ever held is closed.
 No file is written past the cap its read takes (16 MiB for the index, 8 MiB for a body), so the file before it stays and a start never meets one it refuses.
-A line whose file is gone at a start or a read gets its body made again with its first post and nothing waiting (`desk.thread_body_lost`).
+A line whose file is gone at a start or a read gets its body made again with its first post, the question its line holds, and nothing waiting (`desk.thread_body_lost`).
 Numbers only grow and a removed number is never used again (D-17).
 At most 1,000 threads are kept: past it the oldest with no work left goes, and none with work does, so the folder may hold more until one ends (D-18).
 A thread's conversation keeps ADR 0032's caps: 500 items and 2 MiB of text, the oldest dropped first.
@@ -51,7 +54,7 @@ The worker stamps each message with the ends it asked of the runner before it, s
 Each process that opens a session takes a grant, a number the worker hands out once and never again, and acts as `hide:desk:<grant>` (D-06, B29).
 The seat holds the grant from that open until it lets the process go: its thread gives the seat up, the seat closes, the process ends, or Hide Bot is turned off.
 The core accepts a command under that identity only while the seat holds the grant with its session open, and acts for the thread sitting there ([identities and views](../delivery/identities-and-views.md#desk)); hided asks the core the same before it takes each command of that credential, and a runner reads only the running process's messages, each tagged with its grant, so the close of a process it ended to hand the seat over never ends the next one.
-Every seat acts as Hide Bot's one identity on the ledger (`hide:desk`), so what any seat started is counted where it was.
+A seat acts on the ledger as the thread sitting in it, `hide:thread:<n>` (PRD Hide Bot 2 D-33), so a thread is one identity whatever seat or program it runs in next: the parent seat of the sessions it starts with `--parent here` and the one recipient of their letters, which wake it to answer them ([Work a Hide Bot thread keeps](../status-model/ownership.md#work-a-hide-bot-thread-keeps)); what Hide Bot started before threads were parents stays under its shared `hide:desk` and is counted with them.
 
 ### Memory and closing seats
 

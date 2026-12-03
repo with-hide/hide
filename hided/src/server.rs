@@ -1771,6 +1771,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_intent_taken" => {
+            "Another Hide Bot thread already started a session with this intent; spawn again with an intent of your own"
+        }
         "desk_spawn_args" => {
             "Desk passes no words to an agent's own CLI after `--`; choose the model and effort with --model and --effort and run the spawn again without `--`, or ask the operator to start that session themselves"
         }
@@ -2230,15 +2233,23 @@ fn admit_command(
     cap: &crate::pane_auth::Capability,
     command: &ScopedRequest,
 ) -> Result<(), (String, &'static str)> {
-    match cap.reach() {
-        Some(mode) => hide_core::access::admit(mode, command.access_need()).map_err(|reason| {
-            (
-                reason.to_owned(),
-                crate::pane_auth::refusal_next_action(reason),
-            )
-        }),
-        None => Ok(()),
-    }
+    let need = command.access_need();
+    // A seat's thread is the parent of the sessions it starts, so a spawn
+    // under a parent is the one need Desk's mode adds to the whole Hide's.
+    let admitted = if cap.is_desk() {
+        hide_core::access::admit_seat(need)
+    } else {
+        match cap.reach() {
+            Some(mode) => hide_core::access::admit(mode, need),
+            None => Ok(()),
+        }
+    };
+    admitted.map_err(|reason| {
+        (
+            reason.to_owned(),
+            crate::pane_auth::refusal_next_action(reason),
+        )
+    })
 }
 
 /// A pane capability can submit only Workspace commands. It never receives a
@@ -2575,7 +2586,8 @@ async fn scoped_client_loop(
                                     hide_core::links::session_command::run(&scope, &command, core.as_ref())?
                                 }
                                 ScopedRequest::Thread(command) => {
-                                    core.desk_thread_command(command).map_err(|code| {
+                                    core.desk_thread_command(&cap.context.device_id, &cap.pane_id, command)
+                                    .map_err(|code| {
                                         let next = crate::thread_cli::next_action(&code);
                                         (code, next)
                                     })?
@@ -6765,8 +6777,10 @@ mod tests {
 
     /// Desk is judged at the command boundary as a bot of the whole Hide is:
     /// it reads, and what is the operator's alone or means an agent in a pane
-    /// is refused with the table's codes. A capability that is no bot's or
-    /// Desk's has no mode and is judged by the core.
+    /// is refused with the table's codes. A spawn under a parent passes, since
+    /// a seat's thread is the parent of the sessions it starts (Hide Bot 2
+    /// D-33), where a bot of the whole Hide is refused it. A capability that
+    /// is no bot's or Desk's has no mode and is judged by the core.
     #[test]
     fn desk_is_judged_at_the_command_boundary_as_a_bot_of_the_whole_hide() {
         use super::{ScopedRequest, admit_command};
@@ -6817,6 +6831,36 @@ mod tests {
         assert_eq!(
             admit_command(&desk, &memory).unwrap_err().0,
             "access_needs_agent"
+        );
+        let under = ScopedRequest::Delivery(
+            Box::new(hide_core::delivery::Command::Agents {
+                command: hide_core::coordination::Command::Spawn {
+                    mission: None,
+                    plan_node: None,
+                    plan: None,
+                    pick: None,
+                    brief: None,
+                    parent: Some(hide_core::coordination::HERE.into()),
+                    machine: None,
+                    name: "fix".into(),
+                    intent: "fix".into(),
+                    kind: "claude".into(),
+                    repo: Some("/srv/repo".into()),
+                    branch: Some("topic".into()),
+                    path: None,
+                    args: Vec::new(),
+                    launch: Default::default(),
+                    task: None,
+                    beside: false,
+                    profile: None,
+                },
+            }),
+            None,
+        );
+        assert_eq!(admit_command(&desk, &under), Ok(()));
+        assert_eq!(
+            hide_core::access::admit(hide_core::access::Mode::All, under.access_need()),
+            Err(hide_core::access::SPAWN_PARENT)
         );
     }
 

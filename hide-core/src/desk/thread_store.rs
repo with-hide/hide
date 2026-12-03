@@ -5,8 +5,9 @@
 //! `desk/threads/<n>.json` holds a thread's body (its first post, its
 //! conversation and its waiting messages), read only while the thread has
 //! work or is asked for, and written off the lock by one save thread
-//! (`LatestFiles`), each body before the index that names it and each
-//! removal after the index that dropped its line.
+//! (`LatestFiles`): a body is a leaf and the index a root, so every body
+//! waiting is written before the index, and each removal after the index
+//! that dropped its line.
 //!
 //! The folder is beside `desk.json` and outside it, so an older Hide neither
 //! reads nor removes it: a downgrade hides the threads and an upgrade brings
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{AdapterId, Conversation, NamedSession, Stored};
-use crate::latest_file::{LatestFiles, keep_first_copy, read_capped};
+use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
 use crate::model::{
     DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskThreadOpener as ThreadOpener,
     DeskThreadPreview as ThreadPreview,
@@ -158,6 +159,96 @@ pub(crate) struct ThreadLine {
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<ThreadStopped>,
+    /// Its agent's question to the operator still waiting (`hide thread
+    /// ask`, PRD Hide Bot 2 B18), the whole card, kept on the line so Needs
+    /// You reads it without the body and it lasts across restarts. It is the
+    /// one record that a question was asked: `hide thread ask` answers its
+    /// agent only once the index holding it is on disk, and the body's
+    /// [`ThreadBody::settled_ask`] says whether it was answered since, so a
+    /// body read settles the two ([`ThreadLine::settle_ask`]) however a stop
+    /// fell between their writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<ThreadAsk>,
+}
+
+/// A waiting question of the thread's agent, as its card holds it: the
+/// card's item, when it was asked, the question, the answers offered and
+/// the session it is about, so the card can be made again from the line
+/// alone.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadAsk {
+    pub item: u64,
+    pub at_ms: u64,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::model::DeskAskSession>,
+}
+
+/// A first line's length, in characters.
+const FIRST_LINE_CHARS: usize = 200;
+
+impl ThreadAsk {
+    /// The line's record of question card `card`; none for any other item.
+    pub(crate) fn of(card: &DeskItem) -> Option<Self> {
+        match card {
+            DeskItem::Ask {
+                id,
+                question,
+                choices,
+                session,
+                at_ms,
+                ..
+            } => Some(Self {
+                item: *id,
+                at_ms: *at_ms,
+                question: question.clone(),
+                choices: choices.clone(),
+                session: session.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Its question's first line, for Needs You and the agent's answer.
+    pub(crate) fn line(&self) -> String {
+        first_line(&self.question)
+    }
+
+    /// The pane of the session it is about.
+    pub(crate) fn pane(&self) -> Option<&str> {
+        self.session
+            .as_ref()
+            .map(|session| session.pane_id.as_str())
+    }
+
+    /// Its card, waiting.
+    fn card(&self) -> DeskItem {
+        DeskItem::Ask {
+            id: self.item,
+            question: self.question.clone(),
+            choices: self.choices.clone(),
+            session: self.session.clone(),
+            at_ms: self.at_ms,
+            answer: None,
+            replaced: false,
+        }
+    }
+}
+
+/// The first line of `text` with words, on one line, at most
+/// [`FIRST_LINE_CHARS`]: a question's for Needs You, a letter's for its
+/// conversation line.
+pub(crate) fn first_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(FIRST_LINE_CHARS)
+        .collect()
 }
 
 impl ThreadLine {
@@ -198,6 +289,7 @@ impl ThreadLine {
             once: 0,
             paused: false,
             stopped: None,
+            ask: None,
         }
     }
 
@@ -249,11 +341,15 @@ impl ThreadLine {
     }
 
     /// What the line alone says is still to do: a message to go to its
-    /// agent, a stop `다시 시작` answers, a wait for a seat. The runtime's
-    /// `has_work` adds what its seat and sessions hold; at a start, before
-    /// any seat, this is the whole rule.
+    /// agent, a stop `다시 시작` answers, a wait for a seat, its agent's
+    /// question waiting for the operator. The runtime's `has_work` adds what
+    /// its seat and sessions hold; at a start, before any seat, this is the
+    /// whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        self.queued > 0 || self.stopped.is_some() || self.line_since_ms.is_some()
+        self.queued > 0
+            || self.stopped.is_some()
+            || self.line_since_ms.is_some()
+            || self.ask.is_some()
     }
 
     /// Reads what the row shows of the body: the replies, the last reply
@@ -289,6 +385,52 @@ impl ThreadLine {
             })
             .unwrap_or(self.at_ms);
         self.last_at_ms = self.last_at_ms.max(newest);
+    }
+
+    /// Settles the line's question with `body` as it was read: the one
+    /// question that waits is the line's (an ask is answered only once the
+    /// index holding it is on disk), unless the body says it was answered
+    /// since ([`ThreadBody::settled_ask`], written before the index that
+    /// lets it go). Its card waits in the body, made again from the line
+    /// when the body lost it, or taken back from a newer card whose ask was
+    /// never answered; every other card that still waits is closed, since
+    /// its ask never reached the index. Whether either changed (review
+    /// round 2, S3).
+    pub(crate) fn settle_ask(&mut self, body: &mut ThreadBody) -> bool {
+        let mut changed = false;
+        if self
+            .ask
+            .as_ref()
+            .is_some_and(|ask| ask.item <= body.settled_ask)
+        {
+            self.ask = None;
+            changed = true;
+        }
+        let live = self.ask.as_ref().map(|ask| ask.item);
+        let mut found = false;
+        for item in &mut body.conversation.items {
+            let DeskItem::Ask {
+                id,
+                answer: None,
+                replaced,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            if Some(*id) == live {
+                found = true;
+                changed |= std::mem::replace(replaced, false);
+            } else if !*replaced {
+                *replaced = true;
+                changed = true;
+            }
+        }
+        if let Some(ask) = self.ask.as_ref().filter(|_| !found) {
+            body.conversation.keep(ask.card());
+            changed = true;
+        }
+        changed
     }
 
     pub(crate) fn unread(&self) -> bool {
@@ -377,6 +519,12 @@ pub(crate) struct ThreadBody {
     pub conversation: Conversation,
     #[serde(default)]
     pub queued: Vec<DeskQueuedMessage>,
+    /// The newest question card the operator answered: it only grows, and
+    /// is written with the answer before the index lets the question go, so
+    /// a question at or below it never waits again, whatever the cap cut
+    /// from the conversation ([`ThreadLine::settle_ask`]).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub settled_ask: u64,
 }
 
 /// The move of `desk.json`'s one conversation (D-17): what it held when it
@@ -510,17 +658,21 @@ impl ThreadStore {
         &self.dir
     }
 
-    pub(crate) fn save_index(&self, index: ThreadIndex) {
-        self.files.save(
+    /// Saves the index, with the wait for it, or a newer one, to reach the
+    /// disk.
+    pub(crate) fn save_index_written(&self, index: ThreadIndex) -> crate::latest_file::Written {
+        self.files.save_written(
             hide_kit::layout::desk_threads_index(&self.dir),
             ThreadFile::Index(index),
-        );
+            Tier::Root,
+        )
     }
 
     pub(crate) fn save_body(&self, body: ThreadBody) {
         self.files.save(
             hide_kit::layout::desk_thread_file(&self.dir, body.number),
             ThreadFile::Body(Box::new(body)),
+            Tier::Leaf,
         );
     }
 
@@ -567,9 +719,10 @@ impl ThreadBody {
 
     /// The body of a thread whose file is gone (the process ended between
     /// the index's write and its body's, or the file was removed): its
-    /// first post as the line keeps it, no conversation and nothing
-    /// waiting, so the thread reads and takes replies again rather than
-    /// answering `thread_not_found` with work it can never do.
+    /// first post as the line keeps it, the question the line holds
+    /// ([`ThreadLine::settle_ask`]), and nothing waiting, so the thread
+    /// reads and takes replies again rather than answering
+    /// `thread_not_found` with work it can never do.
     pub(crate) fn lost(line: &mut ThreadLine) -> Self {
         let lost = line.queued;
         line.queued = 0;
@@ -582,7 +735,7 @@ impl ThreadBody {
             "thread": line.number,
             "queued": lost,
         }));
-        Self {
+        let mut body = Self {
             number: line.number,
             head: ThreadHead {
                 item: 0,
@@ -593,7 +746,10 @@ impl ThreadBody {
             },
             conversation: Conversation::default(),
             queued: Vec::new(),
-        }
+            settled_ask: 0,
+        };
+        line.settle_ask(&mut body);
+        body
     }
 }
 
@@ -605,9 +761,10 @@ pub(crate) struct ThreadsRestored {
     /// Why the index could not be read: the threads are left for the build
     /// that can, and no post is taken.
     pub unreadable: Option<String>,
-    /// The threads whose body was gone and was made again empty
-    /// ([`ThreadBody::lost`]): their body and line are saved once the
-    /// store is in place.
+    /// The threads whose body or line the read changed: a body that was
+    /// gone and was made again empty ([`ThreadBody::lost`]), or a question
+    /// the read settled ([`ThreadLine::settle_ask`]). Their body and line
+    /// are saved once the store is in place.
     pub rebuilt: Vec<u64>,
 }
 
@@ -654,7 +811,10 @@ pub(crate) fn restore(
     let mut rebuilt = Vec::new();
     for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
         match read_body(dir, line.number) {
-            Ok(Some(body)) => {
+            Ok(Some(mut body)) => {
+                if line.settle_ask(&mut body) {
+                    rebuilt.push(line.number);
+                }
                 bodies.insert(line.number, body);
             }
             Ok(None) => {
@@ -794,6 +954,7 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         },
         conversation: stored.conversation.clone(),
         queued: stored.queued.clone(),
+        settled_ask: 0,
     };
     let mut line = ThreadLine {
         number,
@@ -813,6 +974,10 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
     line.summarize(&body);
     line.seen = line.last_reply.unwrap_or(0);
     (line, body)
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 fn is_zero(value: &u32) -> bool {

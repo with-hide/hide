@@ -113,8 +113,12 @@ pub(crate) const MAX_TURN_LINE_BYTES: usize = 128 * 1024;
 /// words staying.
 pub(crate) const MAX_RECORD_LINES: usize = 1000;
 pub(crate) const MAX_RECORD_LINE_BYTES: usize = 1024 * 1024;
-/// A letter Desk sent, as its band opens to it; a longer one is cut with `…`.
+/// A letter Desk sent or a thread received, as its band opens to it; a
+/// longer one is cut with `…`.
 pub(crate) const MAX_LETTER_BYTES: usize = 4 * 1024;
+/// What a thread's agent typed into a session's prompt, as its line keeps
+/// it (PRD Hide Bot 2 B17); a longer one is cut with `…`.
+pub(crate) const MAX_ANSWERED_BYTES: usize = 512;
 /// One thought's words; a longer thought is cut with `…`.
 pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// One line at most, whatever its kind, so the turn's byte cap always has a
@@ -624,17 +628,42 @@ impl Conversation {
         self.trim();
     }
 
+    /// Adds an item made elsewhere under its own id, a question card the
+    /// thread's line kept when the body lost it, so no later item takes
+    /// that id.
+    pub(crate) fn keep(&mut self, item: DeskItem) {
+        self.next_id = self.next_id.max(item.id());
+        self.push(item);
+    }
+
+    /// Drops the oldest items past either cap. A question card that still
+    /// waits for the operator stays wherever it stands (PRD Hide Bot 2 B18):
+    /// the thread's Needs You line points at it, and the answer carries its
+    /// question to the agent.
     pub(crate) fn trim(&mut self) {
         let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
-        let mut cut = 0;
-        while self.items.len() - cut > MAX_ITEMS
-            || (bytes > MAX_TEXT_BYTES && self.items.len() - cut > 1)
-        {
-            bytes -= self.items[cut].text_bytes();
-            cut += 1;
-        }
-        if cut > 0 {
-            self.items.drain(..cut);
+        let mut left = self.items.len();
+        let over =
+            |left: usize, bytes: usize| left > MAX_ITEMS || (bytes > MAX_TEXT_BYTES && left > 1);
+        if over(left, bytes) {
+            let mut dropped = vec![false; self.items.len()];
+            for (at, item) in self.items.iter().enumerate() {
+                if !over(left, bytes) {
+                    break;
+                }
+                if item.waits_for_answer() {
+                    continue;
+                }
+                dropped[at] = true;
+                bytes -= item.text_bytes();
+                left -= 1;
+            }
+            let cut = self.items.len() - left;
+            let mut at = 0;
+            self.items.retain(|_| {
+                at += 1;
+                !dropped[at - 1]
+            });
             self.dropped += cut as u64;
         }
         self.trim_lines();
@@ -2973,6 +3002,7 @@ mod restart_tests {
             mentions: Vec::new(),
             attachments: Vec::new(),
             once: false,
+            to_agent: None,
         };
         let mut stored = Stored::default();
         stored
@@ -3005,6 +3035,7 @@ mod restart_tests {
             mentions: Vec::new(),
             attachments: vec![file("shot.png"), file("install.log")],
             once: false,
+            to_agent: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -3013,6 +3044,7 @@ mod restart_tests {
             mentions: Vec::new(),
             attachments: vec![file("only.png")],
             once: false,
+            to_agent: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

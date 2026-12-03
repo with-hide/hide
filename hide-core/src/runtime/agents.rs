@@ -4410,6 +4410,7 @@ impl Runtime {
         self.lay_checks(&mut agents);
         self.lay_hide_ai(&mut agents);
         self.lay_tool_work(&mut agents);
+        self.lay_bot_work(&mut agents);
         self.lay_unseen_views(&mut agents);
         self.lay_human_turns(&mut agents);
         crate::agent_state::apply_lineage(

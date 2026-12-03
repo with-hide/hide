@@ -15,6 +15,7 @@ import { DeskAgentBar, DeskComposer, DeskPermissionMenu, SessionAgentBar } from 
 import { QueueGroup } from "../components/desk/queue-group";
 import { sampleShot } from "../components/sample-shot";
 import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { DeskBotAskCard, type DeskBotAsk } from "../components/desk/bot-ask-card";
 import { DeskPaneReturn } from "../components/desk/desk-entry";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
@@ -116,7 +117,7 @@ const copied = () => Promise.resolve(true);
 
 const CHAT_ACTIONS: DeskChatActions = {
   onOpen: noop, onAnswer: noop, onCancel: noop, onRequeue: noop, onRetry: noop, onMission: noop,
-  onApproval: noop, onNoticeAction: noop, onCopy: copied, onMention: noop, onHanded: noop,
+  onApproval: noop, onAsk: () => Promise.resolve(true), onNoticeAction: noop, onCopy: copied, onMention: noop, onHanded: noop,
 };
 
 const PART_ACTIONS = { onMission: noop, outputOf: (output: DeskOutput) => output, onOutput: noop, onSession: noop, onCopy: copied };
@@ -645,6 +646,18 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
   );
 }
 
+/** A Hide Bot thread's own work: a letter its session sent it, and what it typed in that session's prompt. */
+const BOT_PARENT_ITEMS: DeskItem[] = [
+  { kind: "letter", id: 81, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, letter_kind: "request", line: "다크 모드 캡처도 같이 올릴까요?", body: "다크 모드 캡처도 같이 올릴까요?\n라이트만 올리면 리뷰에서 다시 물어볼 것 같아요.", letter_id: "letter-81", at_ms: 0, agent_kind: "codex", mark: SESSIONS.recordNow.mark },
+  { kind: "answered", id: 82, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, sent: "1 Enter", at_ms: 0 },
+];
+
+/** The bot's question about one of its sessions, waiting. */
+const BOT_ASK: DeskBotAsk = {
+  kind: "ask", id: 91, question: "record-now가 결제 화면 문구를 바꾸는 PR을 열었어요. 지금 머지할까요?", choices: ["머지", "리뷰 후 머지", "닫기"],
+  session: { agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name }, at_ms: 0, answer: null,
+};
+
 /**
  * Scene 3: every card state at the chat's width, each under the name of the
  * state it shows, then the lines that change no state and Desk's own
@@ -663,6 +676,16 @@ function CardStates() {
         ))}
         <h3 className="pt-sm text-micro text-muted-foreground">기존 세션에 보낸 편지 (띠, 누르면 전체)</h3>
         <DeskChat items={[{ kind: "handed", id: 1, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, project: "hide", letter_kind: "request", line: "갤러리 숫자 줄인 거 다크에서도 확인해줘", body: "갤러리 숫자 줄인 거 다크에서도 확인해줘\n라이트와 같은 간격인지도 같이 봐 주세요.", letter_id: null, read: true, agent_kind: "codex", mark: SESSIONS.recordNow.mark }]} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
+        <h3 className="pt-sm text-micro text-muted-foreground">봇이 띄운 세션이 봇에게 보낸 편지 · 봇이 세션 창에 답한 줄 (PRD Hide Bot 2 B16, B17)</h3>
+        <DeskChat items={BOT_PARENT_ITEMS} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
+        <h3 className="pt-sm text-micro text-muted-foreground">봇의 확인 카드: 선택지, 그 아래 세션으로 가기 · 직접 답하기 (B18, B46)</h3>
+        <DeskBotAskCard item={BOT_ASK} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">직접 답하기를 누르면 · 선택지 없이 물으면 처음부터 한 줄</h3>
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 92 }} onAnswer={() => Promise.resolve(true)} onSession={noop} defaultOwn="월요일 오전에 머지해 줘" />
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 93, choices: [], session: null, question: "배포 전에 확인할 사람이 있을까요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">답한 카드 · 봇이 다시 물어 바뀐 카드는 한 줄로 접힘</h3>
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 94, answer: { choice: 0, text: "머지", at_ms: 0, message: 95 } }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 96, replaced: true, question: "이 폴더를 믿을지 세션 창에서 골라 주시겠어요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
         <h3 className="pt-sm text-micro text-muted-foreground">에이전트 바꿈 · Desk 자신의 승인 (로고 없는 유일한 ! 카드) · 답한 승인</h3>
         <DeskChat items={cardSceneItems()} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
         <h3 className="pt-sm text-micro text-muted-foreground">거절… 을 누르면 (한 줄은 Desk에게, 비우면 그냥 거절)</h3>

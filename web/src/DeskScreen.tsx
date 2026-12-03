@@ -195,6 +195,7 @@ function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof us
     case "desk_queued_full":
     case "desk_thread_blocked":
     case "desk_threads_unreadable":
+    case "desk_ask_not_waiting":
       return t(`desk.send.${code}`);
     case "desk_command_left_out":
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
@@ -268,9 +269,22 @@ function useThreadSend({ thread, draft, setDraft, tray, agent, onSent }: {
       if (!answer.ok) setNotice(sendRefusal(answer.code, agent, t));
     });
   };
+  /**
+   * The operator's answer to the bot's question card `card` (PRD Hide Bot 2 B18, B46): a reply of these words alone,
+   * so the box's words and files stay. It names the card, so a card a newer question replaced, or one answered from
+   * another screen, answers nothing; a refusal is said under the box and the card can be answered again.
+   */
+  const answer = (card: number, text: string): Promise<boolean> => {
+    if (thread === null) return Promise.resolve(false);
+    setNotice(null);
+    return callDeskThreads({ send: { thread, text, mentions: [], ask: card } }).then((answered) => {
+      if (!answered.ok) setNotice(sendRefusal(answered.code, agent, t));
+      return answered.ok;
+    });
+  };
   /** The kept files as the box's tiles draw them, each with its ✕. */
   const keptTiles = kept.map((file) => ({ name: file.name, path: file.path, size: file.bytes, onRemove: () => setKept(keptNow().filter((one) => one.path !== file.path)) }));
-  return { send, again, notice, sending, kept: keptTiles, clearNotice: () => setNotice(null) };
+  return { send, again, answer, notice, sending, kept: keptTiles, clearNotice: () => setNotice(null) };
 }
 
 export function DeskScreen({ actions }: { actions: Actions }) {
@@ -794,6 +808,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
     onRetry: (job) => actions.deskJobRequeue(job.id),
     onMission: room.mission,
     onApproval: (id, option, text) => actions.deskApproval(thread, id, option, text),
+    onAsk: reply.answer,
     onNoticeAction,
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: (mention) => threadMention(actions, thread, tabs, mention),

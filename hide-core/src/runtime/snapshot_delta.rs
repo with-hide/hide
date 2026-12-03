@@ -168,6 +168,16 @@ impl Runtime {
         }
     }
 
+    /// The revisions, in the last published snapshot, of this machine's
+    /// agent rows and of the devices' (whose rows ride their status): what
+    /// a reader of the rows compares to know whether they moved since.
+    pub(in crate::runtime) fn published_rows_revisions(&self) -> Option<(u64, u64)> {
+        self.delta
+            .last_rest
+            .as_ref()
+            .map(|rest| (rest.navigator.agents.revision, rest.status.remote.revision))
+    }
+
     pub fn snapshot_delta_payload(
         &mut self,
         have_revision: u64,

@@ -1688,8 +1688,16 @@ fn current(
                 if actor.code_owned() {
                     // Only the core's code-owned callers
                     // hold this authority; neither has a pane to
-                    // re-check.
-                    if !guard.code_owned_authority_current(&authority.caller, actor) {
+                    // re-check. A Hide Bot thread that left still ends
+                    // its own registration, and nothing else.
+                    if !guard.code_owned_authority_current(&authority.caller, actor)
+                        && !guard.desk_left_thread_ends_itself(
+                            &authority.caller,
+                            actor,
+                            mutation,
+                            candidate,
+                        )
+                    {
                         return Err("caller_identity_changed".into());
                     }
                     // What another core's agent changes is judged again
@@ -1773,6 +1781,12 @@ fn current(
                             // takes this caller's letter.
                             matches!(command, Command::Send { .. })
                                 && guard.core_recipient_current(actor, &target.actor, command)
+                        } else if let Some(thread) = target.actor.desk_thread_number() {
+                            // A Hide Bot thread takes letters while it is
+                            // one this machine keeps (D-33): it has no pane
+                            // to observe, so the thread is the identity.
+                            matches!(command, Command::Send { .. })
+                                && guard.desk_thread_recipient_current(thread, &target.actor)
                         } else if target.actor.code_owned() {
                             false
                         } else if matches!(command, Command::Send { .. }) {

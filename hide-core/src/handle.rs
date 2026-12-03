@@ -262,6 +262,10 @@ fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
     event.payload?.thread
 }
 
+/// How long `hide thread ask` waits for the index holding its question to
+/// reach the disk before it tells the agent to ask again.
+const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -1067,6 +1071,47 @@ impl Core {
         let answer = runtime.desk_thread_command(command);
         runtime.desk_thread_let_go(loaded);
         answer
+    }
+
+    /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
+    /// operator; the runtime refuses any caller but a Hide Bot thread's
+    /// agent in its seat.
+    pub fn desk_thread_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_ask") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let crate::model::DeskThreadCommand::Ask {
+            question,
+            options,
+            pane,
+        } = command
+        else {
+            return Err("invalid_request".into());
+        };
+        if !command.valid() {
+            return Err("invalid_request".into());
+        }
+        let (answer, written) = lock_recover(&self.runtime).desk_thread_ask_command(
+            device,
+            caller,
+            question,
+            options,
+            pane.as_deref(),
+        )?;
+        notify_change(self);
+        // The agent is told it asked once the index holding the question is
+        // on disk, off the lock; a question cut before it is asked again.
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_ask_unsaved".to_owned())?;
+        }
+        Ok(answer)
     }
 
     /// Reads thread `thread`'s body off the lock when memory does not hold

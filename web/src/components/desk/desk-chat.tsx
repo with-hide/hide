@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, CornerDownRightIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HideBotFace } from "../../AgentMark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
@@ -36,6 +36,7 @@ import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
+import { DeskBotAskCard } from "./bot-ask-card";
 
 /**
  * Words with their mentions drawn as chips (B18, B26): a session and a
@@ -442,6 +443,8 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: Des
 export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   onApproval: (id: number, option: string | null, text?: string) => void;
+  /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
+  onAsk: (card: number, text: string) => Promise<boolean>;
   onNoticeAction: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
   onCopy: CopyText;
@@ -468,6 +471,29 @@ function jobOf(jobs: Readonly<Record<string, DeskJob>>, id: string): DeskJob {
 /** A letter Desk sent, as its band draws it wherever it stands: its first line, the whole letter open. */
 function sentLetter(item: Extract<DeskItem, { kind: "handed" }>): Letter {
   return { key: `h${item.id}`, direction: "sent", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+}
+
+/** A letter a session the thread started sent it (B16), as its band draws it: its first line, the whole letter open. */
+function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
+  return { key: `l${item.id}`, direction: "received", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+}
+
+/**
+ * What the thread's agent typed or pressed in one of its sessions' prompts (B17): a line that changes no state, the
+ * session's chip, which opens it beside the thread, and what was sent, so what the bot approved stays in the thread.
+ */
+function DeskAnswered({ item, onOpen }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen: (paneId: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const session: DeskSessionRef = { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id };
+  return (
+    <p className="flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-desk-item="answered">
+      <CornerDownRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      <span className="min-w-0 max-w-2/5 shrink-0 truncate text-caption"><SessionChip session={session} onPress={() => onOpen(item.pane_id)} /></span>
+      <span className="shrink-0">{t("desk.botAnswered")}</span>
+      <span aria-hidden="true">·</span>
+      <span className="min-w-0 truncate font-mono" title={item.sent}>{item.sent}</span>
+    </p>
+  );
 }
 
 /**
@@ -607,6 +633,18 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const letter = sentLetter(item);
         return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} />;
       }
+      case "letter": {
+        const letter = receivedLetter(item);
+        return (
+          <div data-desk-item="letter" data-desk-letter-kind={item.letter_kind}>
+            <LetterBand letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} name={<SessionChip session={handedSession(item)} look="band" onPress={() => actions.onHanded(item.pane_id)} />} />
+          </div>
+        );
+      }
+      case "answered":
+        return <DeskAnswered item={item} onOpen={actions.onHanded} />;
+      case "ask":
+        return <DeskBotAskCard item={item} onAnswer={(text) => actions.onAsk(item.id, text)} onSession={actions.onHanded} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} />;
       case "reply":

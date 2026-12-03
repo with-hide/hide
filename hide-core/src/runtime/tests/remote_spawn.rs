@@ -744,8 +744,9 @@ fn desk_command(machine: &str, intent: &str) -> crate::delivery::Command {
 }
 
 /// Desk's own spawn (PRD Desk 1차 B20, B21), asked as the Desk process asks
-/// it and run as hided runs it, with no record of `hide:desk` made
-/// beforehand: it starts on the device under the record it registers, its
+/// it and run as hided runs it, with no record of its thread made
+/// beforehand: it starts on the device under the thread's record it
+/// registers, the thread its parent (Hide Bot 2 D-32), its
 /// card reads starting while its row is not read (nothing said of what its
 /// agent does), and it takes Desk's one place, so the next waits. With its
 /// device not connected the job is open and still says nothing of its agent.
@@ -761,13 +762,13 @@ fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_takes_its_pla
 
     let started = ask("first").unwrap();
     assert_eq!(started["machine"], DEVICE);
-    let desk = Actor::hide(crate::delivery::HIDE_DESK_ROLE, crate::node::TEST_NODE);
+    let thread = Actor::desk_thread(1, crate::node::TEST_NODE);
     let ledger = spawner.ledger();
     let origin = ledger
         .agents
         .iter()
-        .find(|agent| agent.actor.same_identity(&desk))
-        .expect("Desk's record, registered by its spawn");
+        .find(|agent| agent.actor.same_identity(&thread))
+        .expect("the thread's record, registered by its spawn");
     assert!(
         ledger
             .spawns

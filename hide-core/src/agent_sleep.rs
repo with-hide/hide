@@ -1052,6 +1052,7 @@ mod tests {
             awaited_replies: Vec::new(),
             hide_ai: None,
             tool: None,
+            bot_thread: None,
             unlisted: false,
             request: None,
             unseen_views: Vec::new(),

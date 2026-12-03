@@ -207,13 +207,37 @@ impl Runtime {
 /// on the first line the operator reads in a wake summary; how to answer;
 /// when the operator is asked; and who may answer which screen.
 fn note_body(child: &str, pane: &str) -> String {
+    prompt_note(child, pane, NoteThen::Grace)
+}
+
+/// Who is asked after the parent a note tells of a blocked prompt.
+pub(in crate::runtime) enum NoteThen {
+    /// A pane parent's: the operator, once the grace ended.
+    Grace,
+    /// A Hide Bot thread's (PRD Hide Bot 2 D-22, D-34): the operator only
+    /// when the thread asks them, or ends its turn with the prompt still
+    /// open, and a sign-in or a permission step is theirs alone.
+    Thread,
+}
+
+/// The note one blocked prompt gets, the same words for a pane parent's
+/// cell and a Hide Bot thread's turn.
+pub(in crate::runtime) fn prompt_note(child: &str, pane: &str, then: NoteThen) -> String {
+    let then = match then {
+        NoteThen::Grace => format!(
+            "The operator is asked too if it is still blocked {} seconds after Hide saw it stop.",
+            CHILD_BLOCKED_GRACE_MS / 1_000
+        ),
+        NoteThen::Thread => "The operator is asked only when you ask them with `hide thread ask`, \
+             or when your turn ends with it still open; a sign-in or a permission step is theirs, \
+             never answer it."
+            .to_owned(),
+    };
     format!(
         "{child} is blocked at a prompt: read it with `hide pane read {pane}`.\n\
          Answer it with `hide pane send {pane} --key <name>` (esc, enter, up, down, tab, ...) or \
          with text and `--enter`, or send {child} a safer instruction; its runtime may time the \
-         prompt out on its own. The operator is asked too if it is still blocked {} seconds \
-         after Hide saw it stop.\n{}",
-        CHILD_BLOCKED_GRACE_MS / 1_000,
+         prompt out on its own. {then}\n{}",
         crate::delivery::typed::SCREEN_CONSENT,
     )
 }

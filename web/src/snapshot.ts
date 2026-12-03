@@ -3520,8 +3520,24 @@ export type DeskItem =
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
   /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
   | { kind: "handed"; id: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
+  /** A letter a session the thread started sent the thread, its parent (PRD Hide Bot 2 B16): the sender's line, not the operator's post; `body` the whole letter, absent when it is its first line. */
+  | { kind: "letter"; id: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
+  /** The thread's agent answered a prompt of one of its sessions in that session's pane (B17): `sent` is what it typed or pressed, one line. */
+  | { kind: "answered"; id: number; agent_id: string | null; pane_id: string; name: string; sent: string; at_ms: number }
+  /**
+   * The thread's agent asks the operator (`hide thread ask`, B18, B46): `choices` in its order, `session` the session it
+   * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
+   * their own words.
+   */
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
   /** Desk started or queued a job; its card is `jobs`' entry `job_id`. */
   | { kind: "job"; id: number; job_id: string };
+
+/** The session a bot's ask is about. */
+/** The session a bot's ask is about; `agent_id` is null while that session is still being started. */
+export type DeskAskSession = { agent_id: string | null; pane_id: string; name: string };
+/** The operator's answer to a bot's ask. */
+export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number };
 
 /** `contracts/snapshot-wire-enums.json` `desk_job_state`: where a job stands for Desk; what its agent does is `DeskJobActivity`. */
 /** What an approval card asks to do. */
@@ -3902,7 +3918,18 @@ export type DeskThreadRow = {
 };
 
 /** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. `id` is `desk:<thread>:<item>`, the card's or the reply's item, so a new card or question is a new id. */
-export type DeskThreadAsk = { id: string; thread: number; title: string; since_unix_ms: number; ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } };
+export type DeskThreadAsk = {
+  id: string;
+  thread: number;
+  title: string;
+  since_unix_ms: number;
+  /**
+   * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
+   * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the
+   * step is one only a person takes (B17, B19, B45).
+   */
+  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string };
+};
 
 /**
  * The `desk_threads` section: the newest 50 rows, the live rows older than

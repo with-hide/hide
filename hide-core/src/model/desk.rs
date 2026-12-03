@@ -791,6 +791,11 @@ pub struct DeskQueuedMessage {
     /// stay stopped (PRD desk-queue B16).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
+    /// What reaches the agent in place of `text`, for an answer to its
+    /// question (PRD Hide Bot 2 B18): the question and its session first,
+    /// fixed when the answer was taken, so it never depends on the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_agent: Option<String>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
@@ -874,6 +879,70 @@ pub enum DeskItem {
         #[serde(default, skip_deserializing)]
         mark: Option<crate::agent_state::RowMark>,
     },
+    /// A letter a session the thread started sent the thread, its parent
+    /// seat (PRD Hide Bot 2 B16): drawn as the sender's line, not as the
+    /// operator's post; the turn that read it is the reply after it. An
+    /// older Hide drops the item and keeps the rest of the conversation.
+    Letter {
+        id: u64,
+        /// The sender's registration and pane, where its row and mark are.
+        agent_id: String,
+        #[serde(default)]
+        pane_id: String,
+        name: String,
+        /// The letter's kind: `request`, `block`, `progress` or `report`.
+        letter_kind: String,
+        line: String,
+        /// The whole letter, cut at `crate::desk::MAX_LETTER_BYTES`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        body: String,
+        letter_id: String,
+        at_ms: u64,
+        #[serde(default)]
+        agent_kind: Option<String>,
+        /// The sender's row mark now, for its chip.
+        #[serde(default, skip_deserializing)]
+        mark: Option<crate::agent_state::RowMark>,
+    },
+    /// The thread's agent answered a prompt of one of its sessions in that
+    /// session's pane (PRD Hide Bot 2 D-34, B17): what it typed or pressed,
+    /// one line, so what the bot approved stays in the thread.
+    Answered {
+        id: u64,
+        /// The session's registration, none while it was still starting.
+        #[serde(default)]
+        agent_id: Option<String>,
+        pane_id: String,
+        name: String,
+        /// The keys pressed or the text typed, cut at
+        /// `crate::desk::MAX_ANSWERED_BYTES`.
+        sent: String,
+        at_ms: u64,
+    },
+    /// The thread's agent asks the operator (PRD Hide Bot 2 D-22, B18,
+    /// B46): `hide thread ask`. It waits until the operator answers, across
+    /// restarts, or the agent asks again in its place, and the answer goes
+    /// to the agent as the thread's next message.
+    Ask {
+        id: u64,
+        question: String,
+        /// The answers the agent offers, in its order; the operator may
+        /// also write their own (`직접 답하기`).
+        #[serde(default)]
+        choices: Vec<String>,
+        /// The session the question is about, when the agent named one.
+        #[serde(default)]
+        session: Option<DeskAskSession>,
+        at_ms: u64,
+        /// What the operator answered: a choice's words or their own;
+        /// none while it waits.
+        #[serde(default)]
+        answer: Option<DeskAskAnswer>,
+        /// A later question of the agent took its place before the operator
+        /// answered: it waits no more.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replaced: bool,
+    },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },
     /// The model or effort changed.
@@ -923,6 +992,30 @@ pub enum DeskItem {
     },
 }
 
+/// The session a bot's ask is about (PRD Hide Bot 2 B18: `세션으로 가기`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskAskSession {
+    /// The session's registration, none while it is still starting.
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    pub pane_id: String,
+    pub name: String,
+}
+
+/// The operator's answer to a bot's ask (B18, B46).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskAskAnswer {
+    /// The choice pressed, by its place; none for words of their own.
+    #[serde(default)]
+    pub choice: Option<u32>,
+    pub text: String,
+    pub at_ms: u64,
+    /// The reply that carries the answer to the agent, by its id while it
+    /// waits (`DeskQueuedMessage::id`), so its turn names the question.
+    #[serde(default)]
+    pub message: u64,
+}
+
 impl DeskItem {
     pub fn id(&self) -> u64 {
         match self {
@@ -930,10 +1023,26 @@ impl DeskItem {
             | Self::Reply { id, .. }
             | Self::Model { id, .. }
             | Self::Handed { id, .. }
+            | Self::Letter { id, .. }
+            | Self::Answered { id, .. }
+            | Self::Ask { id, .. }
             | Self::Job { id, .. }
             | Self::Approval { id, .. }
             | Self::Notice { id, .. } => *id,
         }
+    }
+
+    /// Whether it is the thread's question card still waiting for the
+    /// operator: neither answered nor replaced by a newer one.
+    pub fn waits_for_answer(&self) -> bool {
+        matches!(
+            self,
+            Self::Ask {
+                answer: None,
+                replaced: false,
+                ..
+            }
+        )
     }
 
     /// The bytes the item's text holds, counted against the conversation's
@@ -1001,6 +1110,45 @@ impl DeskItem {
                     + body.len()
             }
             Self::Job { job_id, .. } => job_id.len(),
+            Self::Letter {
+                agent_id,
+                pane_id,
+                name,
+                line,
+                body,
+                letter_id,
+                ..
+            } => {
+                agent_id.len()
+                    + pane_id.len()
+                    + name.len()
+                    + line.len()
+                    + body.len()
+                    + letter_id.len()
+            }
+            Self::Answered {
+                agent_id,
+                pane_id,
+                name,
+                sent,
+                ..
+            } => agent_id.as_ref().map_or(0, String::len) + pane_id.len() + name.len() + sent.len(),
+            Self::Ask {
+                question,
+                choices,
+                session,
+                answer,
+                ..
+            } => {
+                question.len()
+                    + choices.iter().map(String::len).sum::<usize>()
+                    + session.as_ref().map_or(0, |session| {
+                        session.agent_id.as_ref().map_or(0, String::len)
+                            + session.pane_id.len()
+                            + session.name.len()
+                    })
+                    + answer.as_ref().map_or(0, |answer| answer.text.len())
+            }
         }
     }
 }
@@ -1440,6 +1588,19 @@ pub enum DeskThreadAskKind {
     Approval { card: DeskCardKind },
     /// Hide AI read the last reply as a question; it leaves once read.
     Question { line: String },
+    /// The thread's agent asks the operator with its card (`hide thread
+    /// ask`, PRD Hide Bot 2 B18); it stays until answered.
+    Bot { line: String },
+    /// A session the thread started asks and the thread cannot answer it
+    /// (it is stopped or its agent signed out, B19), its turn ended with
+    /// the question still standing (B45), or it is a step only a person
+    /// takes (a sign-in or a permission, B17); it leaves once the session
+    /// no longer asks, or the thread's turn takes it up again.
+    Session {
+        name: String,
+        pane_id: String,
+        line: String,
+    },
 }
 
 /// A Hide Bot thread's Needs You line (D-29), by thread, oldest first; the
@@ -1542,6 +1703,11 @@ pub struct DeskThreadSend {
     /// `다시 시도`: the message whose files go again when none are sent.
     #[serde(default)]
     pub again: Option<u64>,
+    /// The question card this reply answers, pressed on it (PRD Hide Bot 2
+    /// B18, B46): refused unless that card still waits, so a choice on a
+    /// card a newer question replaced never answers the newer one.
+    #[serde(default)]
+    pub ask: Option<u64>,
     #[serde(default)]
     pub check: bool,
     /// How many staged files the check stands for, which `files` holds
@@ -1646,9 +1812,10 @@ pub struct DeskThreadListPage {
     pub more: bool,
 }
 
-/// `hide thread list|read` (PRD hide-bot-threads D-05, B40, B41): what an
-/// agent, the operator's terminal or a bot reads of Hide Bot's threads,
-/// changing nothing.
+/// `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40, B41; PRD
+/// Hide Bot 2 B18): what an agent, the operator's terminal or a bot reads of
+/// Hide Bot's threads, changing nothing, and the one change a thread's own
+/// agent makes there, its question to the operator.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeskThreadCommand {
@@ -1658,6 +1825,17 @@ pub enum DeskThreadCommand {
     /// A thread's first post and its newest replies within
     /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given.
     Read { thread: u64, before: Option<u64> },
+    /// The caller's thread asks the operator (`DeskItem::Ask`): only a
+    /// Hide Bot thread's agent, in its own thread, offering `options` as
+    /// the card's choices, about one of its own sessions when it names its
+    /// `pane`.
+    Ask {
+        question: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default)]
+        pane: Option<String>,
+    },
 }
 
 impl DeskThreadCommand {
@@ -1670,9 +1848,29 @@ impl DeskThreadCommand {
                 limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
             }
             Self::Read { thread, .. } => *thread > 0,
+            Self::Ask {
+                question,
+                options,
+                pane,
+            } => {
+                !question.trim().is_empty()
+                    && question.trim().len() <= DESK_ASK_BYTES
+                    && options.len() <= DESK_ASK_OPTIONS_MAX
+                    && options.iter().all(|option| {
+                        !option.trim().is_empty() && option.trim().len() <= DESK_ASK_OPTION_BYTES
+                    })
+                    && pane.as_ref().is_none_or(|pane| !pane.is_empty())
+            }
         }
     }
 }
+
+/// `hide thread ask`'s question at most, in bytes (PRD Hide Bot 2 B18).
+pub const DESK_ASK_BYTES: usize = 2 * 1024;
+/// The options `hide thread ask` offers at most.
+pub const DESK_ASK_OPTIONS_MAX: usize = 6;
+/// Each option's words at most, in bytes.
+pub const DESK_ASK_OPTION_BYTES: usize = 200;
 
 /// Threads `hide thread list` shows when it names no `--limit`.
 pub const DESK_THREAD_LIST_DEFAULT: u32 = 20;

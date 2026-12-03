@@ -137,7 +137,15 @@ const CARD_ASK: Record<DeskCardKind, MessageKey> = {
 
 /** What a Hide Bot thread asks, as its 내 차례 line's second line and its notice's body say it (D-29). */
 export function deskAskLine(ask: Pick<DeskAsk, "ask">, t: (key: MessageKey) => string): string {
-  return ask.ask.kind === "approval" ? t(CARD_ASK[ask.ask.card]) : ask.ask.line;
+  switch (ask.ask.kind) {
+    case "approval":
+      return t(CARD_ASK[ask.ask.card]);
+    case "session":
+      return `${ask.ask.name} · ${ask.ask.line}`;
+    case "question":
+    case "bot":
+      return ask.ask.line;
+  }
 }
 
 /**
