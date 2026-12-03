@@ -66,6 +66,8 @@ All shown tabs of the selected group stay attached and awake, while only its act
 Hidden groups add no shown-tab attachments, polling or PTY restart; the existing recent-tab attachment policy still applies.
 Pane headers, child chips, relationship controls and pane splits remain inside each canvas; find belongs to the focused pane.
 ⌘F on a full-screen Claude Code or Codex pane opens that agent's own search over its whole conversation in the pane, with the agent's own keys and count (Claude Code: type, Enter, `n`/`N`; Codex: type, Enter, Ctrl+P), and no find bar appears; any other pane, and an agent drawing inline, gets the find bar.
+The find bar, on a terminal and on a conversation alike, is drawn inside the pane it searches at the pane's width, never across the area: under the head over the terminal, whose grid gives the bar its rows, and under the turn row over the conversation (`FindBar` in `web/src/Overlays.tsx`, drawn by `PaneView` for the pane that holds the keyboard, a device's pane and a zoomed one included); in a narrow pane its field shrinks and the count and buttons stay whole.
+While it is open it belongs to the keyboard's pane: a click on another pane draws it there, empty, without taking that pane's keys.
 
 An Agent area's tabs share its bar the way a browser's tabs do (`web/src/TabBar.tsx`), shrinking in three continuous stages so the bar is used to its end and the selected tab keeps its title longest.
 While an equal share still holds the title minimum, each tab asks for the preferred width and all shrink alike with their titles.

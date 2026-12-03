@@ -1,1 +1,5 @@
-First release. See and answer your computer's coding agents from your phone, with encrypted notifications and a built-in demo.
+- Open known computers faster and reconnect sooner when you return to the app.
+- Switch between computers without reloading the app when they use the same phone version.
+- See every agent group across your computers in the All tab.
+- Read tool runs, letters and questions in conversations, and tap links to open them.
+- See mission progress and review results, and tap a reviewer's mark to open their conversation.

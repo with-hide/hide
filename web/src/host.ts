@@ -116,6 +116,8 @@ export type BrowserHostEvent =
   | { kind: "gone"; workspace: string; id: string; load: number; url: string; external?: true }
   /** The page opened a tab: it becomes another browser display, beside the page `id`. */
   | { kind: "open"; workspace: string; id: string; url: string }
+  /** A file page's link named a file of its checkout at `root` that is not a page (`path`, wire spelling): it opens in the file view beside the page `id`, which stays. */
+  | { kind: "open-file"; workspace: string; id: string; root: string; path: string }
   /** The operator clicked or tabbed into the page. */
   | { kind: "focus"; workspace: string; id: string }
   | { kind: "cycle-input"; cycleId: number; workspace: string; id: string; type: "keyDown" | "keyUp"; key: string; code: string; control: boolean; alt: boolean; meta: boolean; shift: boolean }

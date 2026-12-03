@@ -1,0 +1,42 @@
+# 0067. A mission runs a workflow blueprint
+
+- Status: Accepted
+- Date: 2026-12-03
+- Code: `hide-core/src/workflow/`, `hide-core/src/missions.rs`
+
+## Context
+
+A Conductor's mission ([ADR 0030](0030-conductor-missions.md)) kept what its plan said and what its run recorded in one node record, and `apply_plan` merged a plan into that record while it judged it, so the rules a plan is judged by could only be read against a running mission.
+Workflows (PRD workflows, phase 1) make a mission one run of a blueprint, so that a later phase can save a blueprint and run it again from the screen, a Conductor or an automation on the same mission engine.
+Phase 1 changes nothing the operator sees: missions plan, run, show and save as before, and the mission file keeps its shape (book schema 5, index schema 1), so no migration runs and a build before it reads every mission (D-16).
+
+## Decision
+
+### The workflow module owns the blueprint and the plan rules
+
+`hide-core/src/workflow/` holds the blueprint (`Blueprint`: the title, scope, destination, cap, strength, GitHub account, check command and merge order a plan names, and its nodes as `NodePlan`s in plan order) and every rule a plan is judged by.
+A node's plan is what the plan says of it: its key, title, kind and preset, its dependencies, delivery and worker, the words of its own finish lines, its reviews and verifications, its gate, its steps, its wait's target and deadline, its issues and paths, the change line and the operator's merge.
+What appears or is recorded during the run is not the blueprint's: a node's state, agent, pull requests, verdicts, evidence and checkers' answers, and the lines Hide adds (`ci` and defects) are the run's (D-19).
+
+`workflow::plan` takes the blueprint before, a short summary of the run (`RunSummary`: per node in the run's order, whether it started or is done, the key and kind of each line it holds, and whether its wait ran out) and the plan (`PlanInput`, whose shape does not change), and answers the new blueprint and what changed (`Changes`: the nodes left out, the nodes whose gate it set anew, the waits that start over, and whether the destination or the check command moved), or the refusal.
+Its checks run in the order `apply_plan` ran them, so a plan that breaks several rules is refused with the same first code as before.
+The graph checks are `dag.rs`'s; the code-path rules (`path_key`, `shared_code_paths`, `waits_whole_on`) live in `workflow/paths.rs`, and the path order inside one plan (`mission_paths_unordered`) is the module's.
+
+The module is given values only: it knows no runtime, no other mission and no device.
+The checks that need those stay with the mission: paths another open mission is changing (`check_paths_across`, `overlaps`), wait targets (`Runtime::check_planned_waits`), the size budget (`missions::fits`), the profiles a plan keeps (`Runtime::plan_profiles`) and a node on another machine (`mission_machine_node_refused`).
+
+### The mission applies what changed
+
+`missions::apply_plan` builds the blueprint and run summary from the mission, asks the module, and writes the answer into the run: a node keeps what its worker did while its key stays, a node the plan adds starts planned, and its finish lines are the plan's definitions joined by key with what the run recorded on them (`mission_criteria::planned_lines`); the module reads which lines a node will hold through the same function, so a dependency on a line is judged by the lines the run will have.
+The resets a change makes are the mission's: a changed gate clears its raise and the question it asked, a wait node loses any hold, a wait that starts over loses its outcome, and a new destination drops what Hide read of each branch in the old one.
+
+### The file keeps its shape
+
+The mission file is written and read as before; the blueprint is not a field of it.
+A test re-encodes every mission book of the released state folders (1.2.1 to 1.2.10) and one this build plans, and holds each to the SHA-256 the build before the split wrote (`hide-core/tests/fixtures/mission-books-reencoded.txt`), so a change to a key's place fails it.
+
+## Consequences
+
+A rule about plans has one home, which a saved blueprint can be judged by without a mission around it.
+`apply_plan` now builds a blueprint and a run summary of the mission before judging a plan; for a 64-node plan this is measured in the pull request that made it, and it runs only on `hide mission plan`.
+The plan vocabulary (`NodeKind`, `Preset`, `PlanInput`, `Worker` and the rest) stays in `missions.rs`, which the snapshot, the command line and the settings read as well.

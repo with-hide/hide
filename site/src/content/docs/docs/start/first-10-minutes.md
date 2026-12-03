@@ -15,7 +15,7 @@ Once an agent runs, the window has four places to look.
 1. **Left: what exists.** The sidebar's Tasks list has one row per task. The mark on the row tells you if it needs you.
 2. **Middle: the agent.** Each agent is the real CLI you already know, in its own pane.
 3. **Right: what it made.** Files, diffs, pull requests and pages open in the lane on the right.
-4. **Yellow: your turn.** A yellow `!` means an agent is asking you something. It is the only state you have to answer.
+4. **Orange: your turn.** An orange ring with a dot in its centre means an agent is asking you something. It is the only state you have to answer.
 
 <iframe src="/embed/docs-embed.html?part=task-row&theme=dark" title="A task row, live component" height="140" loading="lazy"></iframe>
 

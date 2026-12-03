@@ -111,8 +111,8 @@ Hover, filter and checkbox changes are local: they dispatch no core event and st
 ### Adding a project
 
 Web owner: `web/src/AddProjectDialog.tsx`, `web/src/FolderBrowser.tsx`, `web/src/ImportableProjects.tsx`, `web/src/addProject.ts`, `web/src/importProjects.ts`; node owner: `hide-host/src/browse.rs`, `hide-host/src/importable.rs`; desktop owner: the `hide:pick-folder` channel in `desktop/src/main/host.ts`.
-Add project opens one centered `Add a project` dialog from each of its entry points: the Add project row under Overview, the empty Home's center button (B27), ⌘⇧N and the File menu; Escape and × close it.
-With projects registered the Add project row under Overview is the only one on screen; with none it and the empty Home's button are the two (PRD first-run-onboarding B51, B52).
+Add project opens one centered `Add a project` dialog from each of its entry points: the `+` on the sidebar's projects head, the end of the start panel's project menu (`프로젝트 추가…`), the empty Home's center button (B27), ⌘⇧N and the File menu; Escape and × close it.
+With projects registered the projects head's `+` is the only one on screen; with none it and the empty Home's button are the two (PRD first-run-onboarding B51, B52; the `+` replaced the row under Overview by operator decision 2026-12-02).
 A browser tab offers the same entry points without the chord (Chrome keeps ⇧⌘N); having no folder picker, its Browse folder opens the dialog's own folder list of this machine, as on a device below (`hostWays` in `web/src/addProject.ts`).
 The Host selector beside the title lists this Mac and every registered device, and starts on the focused device while that device is connected, this Mac otherwise.
 A device that is not connected is listed as `<name> · 연결 안 됨` (`<name> · not connected`) and cannot be chosen, since its node can neither list, clone nor create; one that drops while chosen keeps the dialog on it with its ways disabled, and a folder list open on it says `기기 연결이 끊겼어요` (`The device is disconnected`) in place of the list with Add disabled (PRD device-add-project B31).

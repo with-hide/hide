@@ -49,6 +49,15 @@ describe("a right-click in a terminal", () => {
     expect(items.some((item) => item.id === "link_source")).toBe(false);
   });
 
+  it("over the pane's conversation keeps Copy over a selection and Find, offers the terminal, and sends nothing to the program", () => {
+    const conversation = { terminalChord: "⌘J", range: null };
+    const selected = terminalMenuItems(pane, "reviewer", context({ selection: true, conversation }), undefined, undefined, false, false, { mention: true, pair: "off" });
+    expect(selected.map((item) => item.id)).toEqual(["copy", "find", "desk_terminal", "split_right", "split_down", "toggle_zoom", "pair_view", "mention", "copy_reference", "close_pane"]);
+    expect(selected.find((item) => item.id === "desk_terminal")).toMatchObject({ label: "View terminal", shortcut: "⌘J", unavailable: null });
+    const none = terminalMenuItems(pane, "reviewer", context({ conversation }));
+    expect(none.map((item) => item.id)).toEqual(["find", "desk_terminal", "split_right", "split_down", "toggle_zoom", "copy_reference", "close_pane"]);
+  });
+
   it("zooms a pane that has siblings, unzooms a zoomed one, and says why a lone pane cannot zoom", () => {
     const zoom = (over: Partial<TerminalMenuContext>) => terminalMenuItems(pane, "reviewer", context(over)).find((item) => item.id === "toggle_zoom");
     expect(zoom({ paneCount: 2 })).toMatchObject({ label: "Zoom pane", unavailable: null });

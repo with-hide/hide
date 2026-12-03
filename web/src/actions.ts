@@ -4598,6 +4598,38 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * A file page's link to a file of its checkout at `root` that is not a
+     * page (docs/browser-displays/ownership-and-opening.md, Opening a page):
+     * the file view of `path` opens beside the page `pageId`, which stays.
+     * A page of Desk's desk names its checkout's machine by its origin.
+     */
+    openPageFile(workspace: ViewWorkspace, pageId: string, root: string, path: string) {
+      if (isDeskWorkspace(workspace)) {
+        const layout = deskViewOf(rest())?.layout;
+        const origin = layout ? locateDisplay(layout.root, pageId)?.display.origin : undefined;
+        if (!origin) return diagnostic("page file link: the Desk page has no checkout");
+        return this.deskOpen({ kind: "file", device_id: origin.device_id, root, path }, { beside: true });
+      }
+      const place = checkoutAtRoot(rest(), workspace.device_id, root);
+      if (!place) return diagnostic("page file link: its checkout is not registered");
+      // The page's Workspace is in front, where its link was clicked; the
+      // file may be another checkout's, as a page of it can be shown here.
+      dispatch({
+        schema_version: 2,
+        kind: "file_open",
+        payload: {
+          path,
+          workspace_id: place.workspace,
+          checkout_id: place.checkout.id,
+          preview: false,
+          beside: true,
+          view: { device_id: workspace.device_id, path: workspace.path },
+          ...deviceField(workspace.device_id, localDeviceId(rest())),
+        },
+      });
+    },
+
+    /**
      * A web address a pane or a card links to: a browser display in the
      * Workspace in front, or the default browser when the operator asked for
      * it with ⌘ (Ctrl off macOS) or when no Workspace is in front (All

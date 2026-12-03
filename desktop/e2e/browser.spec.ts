@@ -910,10 +910,13 @@ test("browser: Open in default browser hands a web page's address to the system 
 // @platform: `hide browser open` sends a checkout's file as the system spells
 // it, `file:///C:/...` on Windows, and the daemon and the core both have to
 // read that as the calling pane's checkout (with-hide/hide#2920).
-test("browser: hide browser open shows an HTML file of the calling pane's own checkout", { tag: "@platform" }, async () => {
+test("browser: hide browser open shows an HTML file of the calling pane's own checkout, and its image link opens beside it", { tag: "@platform" }, async () => {
   const report = path.join(fs.realpathSync.native(fixture.root), "fixture", "docs", "보고서 1.html");
   fs.mkdirSync(path.dirname(report), { recursive: true });
-  fs.writeFileSync(report, '<!doctype html><meta charset="utf-8"><title>Checkout report</title><h1>보고서</h1>');
+  // The way a generated report shows a picture: the image wrapped in a link to itself.
+  fs.writeFileSync(report, '<!doctype html><meta charset="utf-8"><title>Checkout report</title><h1>보고서</h1><a id="shot" href="그림%201.png"><img src="그림%201.png"></a><a id="next" href="next.html">Next</a>');
+  fs.writeFileSync(path.join(path.dirname(report), "그림 1.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64"));
+  fs.writeFileSync(path.join(path.dirname(report), "next.html"), '<!doctype html><meta charset="utf-8"><title>Next page</title><h1>Next</h1>');
   ({ app } = await launchShell(run.env));
   await fitWindow(app, WINDOW);
   const page = await shellPage(app);
@@ -921,8 +924,29 @@ test("browser: hide browser open shows an HTML file of the calling pane's own ch
 
   const opened = await openFromCli(report, ["--wait"]);
   expect(opened, JSON.stringify(opened)).toMatchObject({ status: 0, ok: true, value: { page: { state: "loaded" } } });
-  expect((await views()).some((view) => view.url.startsWith("file://") && view.title === "Checkout report")).toBe(true);
+  const shown = (await views()).find((view) => view.url.startsWith("file://") && view.title === "Checkout report");
+  expect(shown).toBeDefined();
   await expect(tab(page, "Checkout report")).toBeVisible();
+
+  // The image link opens the picture in the file view beside the page: the
+  // page's View keeps the report, in its own area (a narrow window pages
+  // between the two, so the core's list says where each one stands).
+  type Row = { view_id: string; area_id: string; kind: string; target: string };
+  const listed = async () => ((await cliFromPane(["view", "list"])) as { value?: { views?: Row[] } }).value?.views ?? [];
+  await inPage(shown!.url, 'document.getElementById("shot").click()');
+  await expect(page.locator('[data-view-tab-bar] [role="tab"][data-tab-kind="file"][aria-label*="그림 1.png"]')).toHaveCount(1);
+  let rows = await listed();
+  const image = rows.find((row) => row.kind === "file" && row.target.endsWith("docs/그림 1.png"));
+  const pages = rows.filter((row) => row.kind === "browser");
+  expect(pages, JSON.stringify(rows)).toHaveLength(1);
+  expect(decodeURIComponent(pages[0]!.target)).toMatch(/docs\/보고서 1\.html$/u);
+  expect(image?.area_id, JSON.stringify(rows)).not.toBe(pages[0]!.area_id);
+  expect((await views()).filter((view) => view.url === shown!.url && view.title === "Checkout report")).toHaveLength(1);
+
+  // A link to another page still moves the page in place.
+  await inPage(shown!.url, 'document.getElementById("next").click()');
+  await expect.poll(async () => (await views()).some((view) => view.title === "Next page")).toBe(true);
+  await expect.poll(async () => (rows = await listed()).filter((row) => row.kind === "browser").map((row) => row.target.endsWith("docs/next.html"))).toEqual([true]);
 });
 
 test("new-tab: empty page creates no native renderer and address loads in the same display", async () => {

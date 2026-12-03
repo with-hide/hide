@@ -474,6 +474,9 @@ export function BrowserHost({ actions }: { actions: Actions }) {
       } else if (event.kind === "open") {
         const workspace = parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.openBrowser(event.url, workspace, undefined, event.id);
+      } else if (event.kind === "open-file") {
+        const workspace = parseWorkspaceKey(event.workspace);
+        if (workspace) latest.current.openPageFile(workspace, event.id, event.root, event.path);
       } else if (event.kind === "focus") {
         const rest = useShellStore.getState().rest;
         const current = useUiStore.getState().screen?.kind === "desk" ? deskViewOf(rest) : workspaceViewOf(rest);
