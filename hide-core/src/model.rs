@@ -12549,6 +12549,18 @@ mod wire_enum_tests {
         checked.insert("desk_notice");
         assert_wire(
             &contract,
+            "session_end",
+            &[
+                SessionEnd::Done,
+                SessionEnd::Interrupted,
+                SessionEnd::Error,
+                SessionEnd::Limit,
+                SessionEnd::Exited,
+            ],
+        );
+        checked.insert("session_end");
+        assert_wire(
+            &contract,
             "desk_location",
             &[
                 DeskLocation::Desk,

@@ -3527,8 +3527,8 @@ export type DeskItem =
   | { kind: "letter"; id: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
   /**
    * Hide's line for a session the thread started that ended its turn without a report, a question or a block to the
-   * thread (operator decision 2026-12-03): `end` is how (`done`, or stopped: `interrupted`, `error`, `limit`, and
-   * `exited` when its program ended mid-turn), `turn` when the turn that ended began, `at_ms` when it ended; `read` once
+   * thread (operator decision 2026-12-03): `end` is how (`contracts/snapshot-wire-enums.json`: `session_end`; `done`,
+   * or stopped: `interrupted`, `error`, `limit`, and `exited` when its program ended mid-turn), `turn` when the turn that ended began, `at_ms` when it ended; `read` once
    * a turn of the thread read it.
    */
   | { kind: "session_end"; id: number; agent_id: string; pane_id: string; name: string; end: "done" | "interrupted" | "error" | "limit" | "exited"; turn: number; at_ms: number; read?: boolean }
