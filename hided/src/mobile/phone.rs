@@ -4428,6 +4428,7 @@ mod tests {
         PhoneAutomations {
             asks: Vec::new(),
             looks: Vec::new(),
+            own_groups: Default::default(),
             unreadable: false,
             items: vec![hide_core::agent_state::phone::PhoneAutomation {
                 id: "auto-1".into(),

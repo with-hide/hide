@@ -2488,9 +2488,9 @@ fn a_repeating_runs_view_is_listed_while_it_works_and_to_read_once_it_stops() {
     harness.tick(1);
     harness.show(&pane, working);
     harness.focus_in_own_folder(&pane);
-    // The row as the lists and the phone read it: its group, whether its
-    // wire row says `unlisted` (the phone drops such a row), and the scope's
-    // count of that group with the navigator's one 내 차례 count.
+    // The row as the lists and the phone read it: its group, the phone's
+    // group that lists it (none when the phone leaves it out), the scope's
+    // working and done counts, and the navigator's one 내 차례 count.
     let published = |harness: &Harness| {
         let mut runtime = harness.runtime.lock().unwrap();
         runtime.refresh_agent_lineage();
@@ -2502,21 +2502,26 @@ fn a_repeating_runs_view_is_listed_while_it_works_and_to_read_once_it_stops() {
             .iter()
             .find(|row| row.pane_id == pane)
             .unwrap();
-        let wire = serde_json::to_value(row).unwrap();
+        let phone = crate::agent_state::phone::project(
+            &json!({"navigator": {"agents": [serde_json::to_value(row).unwrap()]}}),
+            crate::labels::store::LOCAL_TARGET,
+        );
+        let on_phone = phone
+            .agents()
+            .find(|agent| agent.pane_id == pane)
+            .map(|agent| agent.group.clone());
         let groups = &runtime.snapshot.navigator.agent_scope.groups;
         (
             row.group.clone(),
-            wire.get("unlisted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            on_phone,
             (groups.working, groups.done),
             needs_you,
         )
     };
-    let (group, unlisted, (working_before, done_before), needs_before) = published(&harness);
+    let (group, on_phone, (working_before, done_before), needs_before) = published(&harness);
     assert_eq!(
-        (group.as_str(), unlisted),
-        ("seen", true),
+        (group.as_str(), on_phone),
+        ("seen", None),
         "a run is Hide's"
     );
     {
@@ -2530,7 +2535,7 @@ fn a_repeating_runs_view_is_listed_while_it_works_and_to_read_once_it_stops() {
         published(&harness),
         (
             "working".to_owned(),
-            false,
+            Some("working".to_owned()),
             (working_before + 1, done_before),
             needs_before
         ),
@@ -2551,7 +2556,7 @@ fn a_repeating_runs_view_is_listed_while_it_works_and_to_read_once_it_stops() {
         published(&harness),
         (
             "done".to_owned(),
-            false,
+            Some("done".to_owned()),
             (working_before, done_before + 1),
             needs_before
         ),
@@ -2569,10 +2574,10 @@ fn a_repeating_runs_view_is_listed_while_it_works_and_to_read_once_it_stops() {
         row.unread = false;
         row.views_unread = false;
     }
-    let (group, unlisted, _, needs) = published(&harness);
+    let (group, on_phone, _, needs) = published(&harness);
     assert_eq!(
-        (group.as_str(), unlisted, needs),
-        ("seen", true, needs_before),
+        (group.as_str(), on_phone, needs),
+        ("seen", None, needs_before),
         "read, the run is Hide's again"
     );
 }

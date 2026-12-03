@@ -693,6 +693,13 @@ pub enum AgentGroup {
     Seen,
 }
 
+/// A group is its name on the wire, as a row's `group` is.
+impl serde::Serialize for AgentGroup {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
 impl AgentGroup {
     pub(crate) fn name(self) -> &'static str {
         match self {
