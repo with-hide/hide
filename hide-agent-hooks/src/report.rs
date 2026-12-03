@@ -237,7 +237,9 @@ pub enum HookTurn {
     /// The agent asks the operator for a permission or an answer.
     Waiting,
     /// The agent waits at its prompt without having finished a turn: the
-    /// operator interrupted it. A turn that already ended stays ended.
+    /// operator interrupted it, or Claude Code's `idle_prompt` says it rests
+    /// there. A turn that already ended stays ended, and a named dialog
+    /// stays open (`counters::Said`).
     Idle,
 }
 
