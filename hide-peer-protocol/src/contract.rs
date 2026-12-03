@@ -567,7 +567,7 @@ pub fn shape() -> Value {
             "max_work_branch_bytes": crate::core::MAX_WORK_BRANCH_BYTES,
             "max_work_mark_bytes": crate::core::MAX_WORK_MARK_BYTES,
             "items": names!(Item: Agent, Pane),
-            "asks": names!(Ask: Delivery, Pane, Settings, Store),
+            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage),
             "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),
         },
         "file": {

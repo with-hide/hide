@@ -2953,6 +2953,7 @@ fn rows(
                 opened_by: None,
                 connected: link.is_some(),
                 settings_copy: link.as_ref().is_some_and(copies_settings),
+                usage_days: link.as_ref().is_some_and(counts_usage),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
@@ -2998,6 +2999,7 @@ fn rows(
                 opened_by,
                 connected: link.is_some(),
                 settings_copy: link.as_ref().is_some_and(copies_settings),
+                usage_days: link.as_ref().is_some_and(counts_usage),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
@@ -3077,6 +3079,12 @@ fn copies_settings(link: &Link) -> bool {
     link.agreed().has(hide_peer::protocol::hello::SETTINGS_COPY)
 }
 
+/// Whether both builds of a connection named `usage_days`: only then may
+/// one ask the other for its usage days.
+fn counts_usage(link: &Link) -> bool {
+    link.agreed().has(hide_peer::protocol::hello::USAGE_DAYS)
+}
+
 fn path_of(path: PathKind) -> PeerPath {
     match path {
         PathKind::Direct => PeerPath::Direct,
@@ -3118,6 +3126,7 @@ mod tests {
             opened_by: opened_by.then_some(PeerOpenedBy::Active),
             connected: false,
             settings_copy: false,
+            usage_days: false,
             path: None,
             reason: None,
             update: None,

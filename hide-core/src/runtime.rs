@@ -1637,6 +1637,9 @@ pub struct Runtime {
     background_ai_providers: Vec<crate::model::BackgroundAiProviderSnapshot>,
     usage_window_visible: bool,
     usage_ledger_client: Option<crate::usage_ledger::worker::Client>,
+    /// This machine's own usage days as the ledger last read them, which
+    /// a machine that opens this one is handed when it asks.
+    ledger_own: crate::usage_ledger::worker::Own,
     usage_popover_open: bool,
     usage_popover_open_generation: u64,
     /// The usage limit and the weekly figures the label and Memory routers
@@ -2666,6 +2669,7 @@ impl Runtime {
             background_ai_providers: Vec::new(),
             usage_window_visible: false,
             usage_ledger_client: None,
+            ledger_own: crate::usage_ledger::worker::Own::default(),
             usage_popover_open: false,
             usage_popover_open_generation: 0,
             usage_limits: Arc::new(hide_ai::UsageLimits::new()),

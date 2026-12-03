@@ -77,6 +77,17 @@ pub struct Day {
     /// Only the all-agents range carries it; an agent's own range is that
     /// agent's sessions.
     pub hide_ai: Option<HideAiDay>,
+    /// What each machine used that day, its sessions and Hide AI together,
+    /// most first: only the all-agents range carries it, and only once the
+    /// ledger counts more than one machine.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<DeviceAmount>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeviceAmount {
+    pub device: String,
+    pub amount: Amount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -319,11 +330,16 @@ struct HideView {
     limited: bool,
 }
 
-/// Hide AI's stored rows as the projection reads them.
+/// Hide AI's stored rows as the projection reads them: this machine's, and
+/// those other machines handed it, with their device.
 pub struct Hide<'a> {
     pub rows: &'a [AiRow],
+    pub peers: &'a [(String, AiRow)],
     pub limited: bool,
 }
+
+/// Each day's amount of each machine.
+type DeviceDays = BTreeMap<Date, BTreeMap<String, Sum>>;
 
 /// Whether `agent` is one whose usage this build counts: a supported agent
 /// whose records it reads, which Cursor's are not.
@@ -331,8 +347,10 @@ pub(crate) fn counted_agent(agent: &str) -> bool {
     Agent::supported().any(|known| known != Agent::Cursor && known.as_str() == agent)
 }
 
-/// Only the own-node records enter the projection. Dates were assigned at
-/// ingestion; changing the current time zone never re-buckets those records.
+/// Every machine's records enter the projection: this one's (`device`), a
+/// device's this machine reads, and the days another machine handed it.
+/// Dates were assigned where a record was counted; changing the current
+/// time zone never re-buckets those records.
 pub fn prepare(
     rows: &[Daily],
     hide: &Hide<'_>,
@@ -354,13 +372,14 @@ pub fn prepare(
     let cutoff = shift(today, -(DAILY_DAYS - 1))?;
     let reading = progress.iter().any(|p| p.reading);
     let mut days = Days::new();
+    let mut devices = DeviceDays::new();
     let mut lifetime = BTreeMap::<String, Sum>::new();
     let mut models = Models::new(if reading {
         sunday(shift(today, -45)?)?
     } else {
         shift(sunday(today)?, -52 * 7)?
     });
-    for row in rows.iter().filter(|row| row.device == device) {
+    for row in rows {
         if !counted_agent(&row.agent) {
             return Err("usage_agent_invalid");
         }
@@ -389,6 +408,12 @@ pub fn prepare(
             sum.unpriced.insert(row.model.clone());
         }
         models.add(date, &row.agent, &row.model, false, &sum)?;
+        devices
+            .entry(date)
+            .or_default()
+            .entry(row.device.clone())
+            .or_default()
+            .merge(&sum)?;
         days.entry(date)
             .or_default()
             .entry(row.agent.clone())
@@ -396,7 +421,20 @@ pub fn prepare(
             .merge(&sum)?;
         lifetime.entry(row.agent.clone()).or_default().merge(&sum)?;
     }
-    let hide = hide_view(hide, table, device, (today, cutoff), now, &mut models)?;
+    let hide = hide_view(
+        hide,
+        table,
+        device,
+        (today, cutoff),
+        now,
+        &mut models,
+        &mut devices,
+    )?;
+    let several = devices
+        .values()
+        .flat_map(BTreeMap::keys)
+        .any(|other| other != device);
+    let devices = several.then_some(&devices);
     let first = days
         .keys()
         .chain(hide.days.keys())
@@ -410,8 +448,8 @@ pub fn prepare(
     let start = if reading { shift(today, -45)? } else { first };
     let models_limited = models.limited;
     Ok(Some(Projection {
-        popover: surface(&days, &hide, &lifetime, progress, today, start, 20)?,
-        year: surface(&days, &hide, &lifetime, progress, today, start, 53)?,
+        popover: surface(&days, &hide, devices, &lifetime, progress, today, start, 20)?,
+        year: surface(&days, &hide, devices, &lifetime, progress, today, start, 53)?,
         models: models.view()?,
         models_limited,
     }))
@@ -426,13 +464,19 @@ fn hide_view(
     bounds: (Date, Date),
     now: u64,
     models: &mut Models,
+    devices: &mut DeviceDays,
 ) -> Result<HideView, &'static str> {
     let (today, cutoff) = bounds;
     let mut view = HideView {
         limited: hide.limited,
         ..HideView::default()
     };
-    for row in hide.rows {
+    let rows = hide.rows.iter().map(|row| (device, row)).chain(
+        hide.peers
+            .iter()
+            .map(|(device, row)| (device.as_str(), row)),
+    );
+    for (from, row) in rows {
         let date: Date = row.day.parse().map_err(|_| "usage_day_invalid")?;
         view.since = Some(view.since.map_or(date, |before| before.min(date)));
         if date < cutoff || date > today {
@@ -482,6 +526,12 @@ fn hide_view(
                 ..sum.clone()
             },
         )?;
+        devices
+            .entry(date)
+            .or_default()
+            .entry(from.to_owned())
+            .or_default()
+            .merge(&sum)?;
         day.features.entry(feature).or_default().merge(&sum)?;
     }
     Ok(view)
@@ -496,9 +546,11 @@ fn sunday(day: Date) -> Result<Date, &'static str> {
     shift(day, -i64::from(day.weekday().to_sunday_zero_offset()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn surface(
     days: &Days,
     hide: &HideView,
+    devices: Option<&DeviceDays>,
     lifetime: &BTreeMap<String, Sum>,
     progress: &[Progress],
     today: Date,
@@ -506,7 +558,7 @@ fn surface(
     weeks: i64,
 ) -> Result<Surface, &'static str> {
     let start = sunday(start)?.max(shift(sunday(today)?, -(weeks - 1) * 7)?);
-    let all = range(days, Some(hide), progress, today, start, None)?;
+    let all = range(days, Some((hide, devices)), progress, today, start, None)?;
     let mut filtered = Vec::new();
     for agent in Agent::supported().filter(|agent| *agent != Agent::Cursor) {
         let name = agent.as_str();
@@ -552,6 +604,26 @@ fn surface(
     })
 }
 
+fn device_amounts(day: Option<&BTreeMap<String, Sum>>) -> Result<Vec<DeviceAmount>, &'static str> {
+    let mut out = day
+        .into_iter()
+        .flatten()
+        .map(|(device, sum)| {
+            Ok(DeviceAmount {
+                device: device.clone(),
+                amount: sum.amount()?,
+            })
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    out.sort_by(|a, b| {
+        b.amount
+            .new_tokens
+            .cmp(&a.amount.new_tokens)
+            .then_with(|| a.device.cmp(&b.device))
+    });
+    Ok(out)
+}
+
 fn contribution(agent: &str, tokens: u64, total: u64) -> Contribution {
     Contribution {
         agent: agent.into(),
@@ -566,12 +638,14 @@ fn contribution(agent: &str, tokens: u64, total: u64) -> Contribution {
 
 fn range(
     source: &Days,
-    hide: Option<&HideView>,
+    all: Option<(&HideView, Option<&DeviceDays>)>,
     progress: &[Progress],
     today: Date,
     start: Date,
     selected: Option<&str>,
 ) -> Result<Range, &'static str> {
+    let hide = all.map(|(hide, _)| hide);
+    let devices = all.and_then(|(_, devices)| devices);
     let progress: Vec<_> = progress
         .iter()
         .filter(|p| selected.is_none_or(|a| a == p.agent.as_str()))
@@ -671,6 +745,7 @@ fn range(
                 agents,
                 other_agents: count.saturating_sub(3),
                 hide_ai,
+                devices: device_amounts(devices.and_then(|devices| devices.get(&date)))?,
             });
         }
         date = shift(date, 1)?;

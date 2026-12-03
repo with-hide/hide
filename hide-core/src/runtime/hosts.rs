@@ -882,6 +882,8 @@ impl Runtime {
         if linked != self.linked_node(device_id).is_ok() {
             self.refresh_background_ai();
         }
+        // So does the ledger's reading of a device with no Hide of its own.
+        self.feed_usage_sources();
     }
 
     /// What the device's helper link waits for while it is away: an attempt
@@ -1462,6 +1464,7 @@ impl Runtime {
             },
         );
         self.device_hosts.remove(device_id);
+        self.feed_usage_sources();
         self.device_host_retries.remove(device_id);
         self.device_wake_pending.remove(device_id);
         // A row on this device no longer waits for its helper's answer.

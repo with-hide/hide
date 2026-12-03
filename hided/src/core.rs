@@ -615,6 +615,17 @@ impl CoreHandle {
             .run(within)
     }
 
+    /// This machine's usage days for machine `key` (`Core::core_usage`):
+    /// admitted on the core's thread, the answer built on the caller's.
+    pub fn core_usage(
+        &self,
+        key: &str,
+        ask: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_usage(&key))??.run(ask)
+    }
+
     /// A letter a guest's node kept while this core was away, as the
     /// command its sender would have run (`Core::prepare_kept_letter`).
     pub fn prepare_kept_letter(

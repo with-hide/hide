@@ -2,6 +2,7 @@
 //! readers return normalized calls and never open this store.
 
 pub mod ai_usage;
+pub mod peer_days;
 pub mod prices;
 pub mod project_cost;
 pub mod query;
