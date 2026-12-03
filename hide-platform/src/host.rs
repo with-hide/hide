@@ -442,6 +442,20 @@ pub fn computer_name() -> io::Result<String> {
     name().map(|name| without_local(&name).to_owned())
 }
 
+/// The system this build runs on, as one machine tells another: its
+/// operating system and processor, such as `macos aarch64`, `windows
+/// x86_64` or `linux x86_64` ([`system_of`]).
+pub fn system() -> String {
+    system_of(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// How a system is spelled wherever a machine's system is shown: the
+/// operating system and processor `std::env::consts` names, apart by one
+/// space. A device's node reports the two, and a paired Hide the whole.
+pub fn system_of(os: &str, arch: &str) -> String {
+    format!("{os} {arch}")
+}
+
 /// `name` without the `.local` suffix macOS adds to a host name, unless
 /// nothing would be left.
 fn without_local(name: &str) -> &str {
@@ -1101,5 +1115,24 @@ mod tests {
         assert_eq!(super::without_local("build-box"), "build-box");
         assert_eq!(super::without_local("box.localdomain"), "box.localdomain");
         assert_eq!(super::without_local(".local"), ".local");
+    }
+
+    /// Each system names itself the way a paired machine's row reads it
+    /// (`machineSystem` in the web shell): the system word first.
+    #[test]
+    fn this_machine_names_its_own_system_first() {
+        let expected = if cfg!(target_os = "macos") {
+            "macos "
+        } else if cfg!(windows) {
+            "windows "
+        } else {
+            "linux "
+        };
+        let system = super::system();
+        assert!(system.starts_with(expected), "{system}");
+        assert!(
+            system.len() > expected.len(),
+            "{system} names its processor"
+        );
     }
 }

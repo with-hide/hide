@@ -2997,6 +2997,7 @@ fn a_paired_machine_ready_over_ssh_sends_path_ssh_once() {
         device_id: DEVICE.to_owned(),
         name: "Studio".to_owned(),
         named: false,
+        system: None,
         opens: Some(PeerOpens::Active),
         opened_by: None,
         connected: true,

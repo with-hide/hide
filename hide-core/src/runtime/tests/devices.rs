@@ -1778,6 +1778,42 @@ fn a_core_not_yet_told_its_paired_machines_keeps_its_peer_devices() {
     );
 }
 
+/// A paired machine's device names the system its hello told
+/// (`PeerMachine::system`) while its node has not answered and while it is
+/// away, and follows a new one; a machine whose build tells none names
+/// nothing, as before.
+#[test]
+fn a_paired_machines_device_names_the_system_its_hello_told() {
+    let mut runtime = runtime();
+    let told = |runtime: &mut Runtime, system: Option<&str>| {
+        let event = serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "peer_machines",
+            "payload": { "machines": [{
+                "key": "ab".repeat(32), "device_id": "windows-pc", "name": "Windows PC",
+                "system": system, "opens": "active", "opened_by": null, "connected": false,
+                "path": null, "reason": null, "update": null,
+            }] }
+        }))
+        .expect("peer machines event");
+        runtime.dispatch_json(&event)
+    };
+
+    told(&mut runtime, None);
+    assert_eq!(device(&runtime, "windows-pc").host.platform, None);
+
+    assert!(told(&mut runtime, Some("windows x86_64")));
+    let row = device(&runtime, "windows-pc");
+    assert_ne!(row.host.state, "ready", "its node has not answered");
+    assert_eq!(row.host.platform.as_deref(), Some("windows x86_64"));
+
+    assert!(told(&mut runtime, Some("linux x86_64")));
+    assert_eq!(
+        device(&runtime, "windows-pc").host.platform.as_deref(),
+        Some("linux x86_64")
+    );
+}
+
 /// A machine this one opens is a device for as long as the pairing holds
 /// (PRD device-connect-iroh D-61, B3): registered when its grant is active,
 /// kept through a pause, and removed with what Hide recorded for it when

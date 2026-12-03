@@ -50,7 +50,9 @@ use tokio::sync::{Semaphore, broadcast, mpsc, watch};
 
 use crate::gate::{CLOSED, Gate, Guarded};
 use crate::limits;
-use crate::store::{Change, Grant, GrantStatus, Grants, Host, Known, KnownState, StoreError, Via};
+use crate::store::{
+    Change, Grant, GrantStatus, Grants, Host, Known, KnownState, StoreError, Told, Via,
+};
 use crate::transport::Route;
 use crate::transport::{DialBound, PeerConn, PeerTransport, TransportError};
 use crate::wire;
@@ -717,6 +719,9 @@ pub struct Config<'a> {
     /// What this machine calls itself, said in every hello so a paired
     /// machine shows a new name from its next connection.
     pub name: Option<&'a str>,
+    /// The system this machine runs on (`hide_platform::host::system`),
+    /// said in every hello so a paired machine names it.
+    pub system: Option<&'a str>,
     pub clock: Clock,
     /// The climb's and the beat's times; [`Pacing::default`] in a daemon.
     pub pacing: Pacing,
@@ -785,6 +790,7 @@ impl<T: PeerTransport> Peers<T> {
             transport,
             hello: Hello {
                 name: config.name.and_then(crate::link::clean_name),
+                system: config.system.map(str::to_owned),
                 capabilities: config
                     .capabilities
                     .iter()
@@ -1087,25 +1093,35 @@ impl<T: PeerTransport> Inner<T> {
         self.relation.send_modify(|count| *count += 1);
     }
 
-    /// Keeps the name a paired machine calls itself in its hello, in the
-    /// grant it holds here and the host record kept of it, so a machine
-    /// that was renamed is shown by its new name from this connection on,
-    /// without pairing again. A hello that says none, or a name with
-    /// nothing showable, keeps the name it paired under; a stranger's
-    /// hello names nothing here, since neither record has its key.
-    fn take_name(&self, key: &PeerKey, name: Option<&str>) {
-        let Some(name) = name.and_then(crate::link::clean_name) else {
-            return;
+    /// Keeps what a paired machine says of itself in its hello, its name
+    /// and its system, in the grant it holds here and the host record kept
+    /// of it: a machine that was renamed is shown by its new name from this
+    /// connection on, without pairing again, and its system is named while
+    /// it is not connected. A hello that says none, or one with nothing
+    /// showable, keeps what the records have; a stranger's hello names
+    /// nothing here, since neither record has its key.
+    fn take_told(&self, key: &PeerKey, hello: &Hello) {
+        let name = hello.name.as_deref().and_then(crate::link::clean_name);
+        let system = hello
+            .system
+            .as_deref()
+            .filter(|system| crate::link::valid_name(system));
+        let told = Told {
+            name: name.as_deref(),
+            system,
         };
-        let granted = lock(&self.grants).take_name(key, &name);
-        let known = lock(&self.known).take_name(key, &name);
+        if told == Told::default() {
+            return;
+        }
+        let granted = lock(&self.grants).take_told(key, told);
+        let known = lock(&self.known).take_told(key, told);
         match (granted, known) {
             (Ok(false), Ok(false)) => {}
             (Ok(_), Ok(_)) => self.relation_changed(),
             (granted, known) => {
                 hide_platform::diagnostic!(json!({
                     "component": "peer",
-                    "event": "peer.name_not_saved",
+                    "event": "peer.told_not_saved",
                     "peer": key.short(),
                     "reason": granted.err().or(known.err()).map(|error| error.to_string()),
                 }));
@@ -1632,7 +1648,7 @@ impl<T: PeerTransport> Inner<T> {
             });
             link
         };
-        self.take_name(&key, link.their_hello().name.as_deref());
+        self.take_told(&key, link.their_hello());
         self.admitted.send_modify(|count| *count += 1);
         tokio::spawn(Arc::clone(self).write_hello_frames(link.clone(), send, queued, hello_place));
         tokio::spawn(Arc::clone(self).read_hello_frames(link.clone(), recv));
@@ -2314,6 +2330,7 @@ mod tests {
             device: "test-device",
             release: false,
             name: None,
+            system: None,
             clock: Clock::system(),
             pacing: Pacing::default(),
             capabilities: hello::CAPABILITIES,
