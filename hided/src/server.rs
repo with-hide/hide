@@ -1703,6 +1703,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "agent_pane_required" => {
             "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
         }
+        "native_identity_required" => hide_core::delivery::NATIVE_IDENTITY_NEXT_ACTION,
         "machine_unknown" => {
             "Use the device id from hide checkout show or hide agent list with --device, then retry"
         }
@@ -7362,6 +7363,21 @@ mod tests {
         assert_eq!(
             delivery_next_action("caller_identity_conflict"),
             "Check the current agent pane and retry the same intent"
+        );
+    }
+
+    /// with-hide/hide#3394: an agent whose hook never reported its session
+    /// fails every command the same way, so its refusal says to start the
+    /// agent again, never to retry, and a mission command says the same.
+    #[test]
+    fn an_agent_with_no_session_is_told_to_start_again_not_to_retry() {
+        let next = delivery_next_action("native_identity_required");
+        assert!(next.contains("start it again in its pane"), "{next}");
+        assert!(next.contains("Settings > Agents"), "{next}");
+        assert_ne!(next, delivery_next_action("caller_identity_conflict"));
+        assert_eq!(
+            hide_core::missions::next_action("native_identity_required"),
+            next
         );
     }
 

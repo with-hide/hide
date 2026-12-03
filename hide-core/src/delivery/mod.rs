@@ -286,6 +286,7 @@ impl Actor {
 
     /// Mailbox authority requires a positively observed native session. Watch
     /// targets may lack it and use status-only activity, without mailbox access.
+    /// Refused, the caller reads [`NATIVE_IDENTITY_NEXT_ACTION`].
     pub(crate) fn require_native_identity(&self) -> Result<(), String> {
         if self.valid() && self.session.is_some() {
             Ok(())
@@ -308,6 +309,12 @@ impl Actor {
             && self.session == other.session
     }
 }
+
+/// What a command refused `native_identity_required` tells its caller to
+/// do: the agent, its own or the one it names, has no session because that
+/// agent's hook never reported one, so the same command fails the same way
+/// until the agent starts again under its hook (with-hide/hide#3394).
+pub const NATIVE_IDENTITY_NEXT_ACTION: &str = "Hide has no session for the agent in this pane, or for the agent the command names, because that agent's hook has not reported one; ask the operator to exit that agent and start it again in its pane, resuming its conversation, then run the same command again with the same intent; if it still fails, Settings > Agents shows whether the agent's hook is in place";
 
 /// A name or pane a pane may never claim: it would read as a Factory, as
 /// Hide itself or as the operator.
