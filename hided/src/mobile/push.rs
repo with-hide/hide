@@ -5,11 +5,13 @@
 //! `ring` for the curve, HMAC and AES-GCM and `ureq` over rustls for the
 //! POST: both are already in the build, and no other TLS stack is added.
 //!
-//! What is sent: one notification per root that comes to wait on the
-//! operator's answer (a question, an approval, a block, a raised ask or a
-//! person's turn; a raised descendant reaches the phone as its lineage root),
-//! never a finished turn or a View alone, and only once the root has stayed
-//! waiting for `SETTLE` (`PhoneNotices`). It goes as data: the task as the
+//! What is sent: one notification per line of 내 차례 that comes to wait on
+//! the operator's answer: a root agent's (a question, an approval, a block, a
+//! raised ask or a person's turn; a raised descendant reaches the phone as its
+//! lineage root), and a line that is no agent's (`OwnLines`: a Hide Bot thread
+//! that asks, a mission that is its own item, an automation that stopped for
+//! a person or whose once run ended); never a finished turn or a View alone,
+//! and only once the line has stayed waiting for `SETTLE` (`PhoneNotices`). It goes as data: the task as the
 //! title, the state (`needs_you`), the row's status code and chosen
 //! second-line sentence, and the project; never terminal content.
 //! The sentence stays untranslated and is never logged. Status words belong to
@@ -29,8 +31,9 @@ use serde_json::{Value, json};
 
 use hide_relay_protocol::admission::{self, FcmRequest, PushRequest};
 
-use super::projection::{AgentKey, Projection};
+use super::projection::{AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, Projection};
 use super::store::{ApnsRegistration, FcmRegistration, PushMode, PushSubscription};
+use hide_core::agent_state::phone::PhoneBotAskKind;
 #[cfg(test)]
 use hide_core::agent_state::push::VANISHED_TTL;
 pub use hide_core::agent_state::push::{Notice, NoticeState, Transitions};
@@ -447,6 +450,137 @@ pub const SETTLE: Duration = Duration::from_secs(3);
 /// first goes out at once, unsettled, so nothing is dropped.
 pub const SETTLE_CAP: usize = 64;
 
+/// The device word of a line of 내 차례 that is no agent's, by its kind: with
+/// the line's id as the pane, the pair a notice opens on the phone
+/// (`web/src/mobile/pushOpen.ts`) and its tag. No node id spells one (a node
+/// id has no `:`), so it never meets an agent's key.
+pub const OWN_BOT: &str = "hide:bot";
+pub const OWN_MISSION: &str = "hide:mission";
+pub const OWN_AUTOMATION: &str = "hide:automation";
+
+/// A line of 내 차례 that is no agent's (PRD Hide Bot 2 B37; operator
+/// decision 2026-12-03): what its notice says and what it asks now.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnLine {
+    pub key: AgentKey,
+    /// What it asks: the same line asking something else is news again.
+    pub ask: String,
+    pub title: String,
+    pub detail: Option<String>,
+}
+
+impl OwnLine {
+    fn new(kind: &str, id: &str, ask: String, title: &str, detail: Option<String>) -> Self {
+        Self {
+            key: AgentKey {
+                device_id: kind.to_owned(),
+                pane_id: id.to_owned(),
+            },
+            ask,
+            title: title.to_owned(),
+            detail,
+        }
+    }
+
+    /// Its notice, worded as it stands: the line's title, and the words the
+    /// phone shows after the state's word.
+    fn notice(&self) -> Notice {
+        Notice {
+            key: self.key.clone(),
+            title: self.title.clone(),
+            state: NoticeState::NeedsYou,
+            status_code: None,
+            detail: self.detail.clone(),
+            subject: None,
+            place: String::new(),
+        }
+    }
+}
+
+/// The lines of 내 차례 that are no agent's, by key, as the phone's frames
+/// carry them: each kind is one line of [`OwnLines::of`], and every kind then
+/// rings, rests and clears as an agent's line does.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OwnLines(BTreeMap<AgentKey, OwnLine>);
+
+impl OwnLines {
+    pub fn of(bots: &PhoneBots, missions: &PhoneMissions, automations: &PhoneAutomations) -> Self {
+        // A thread that asks: its id is new for each question, so a new one rings again (B37).
+        let bot = bots.asks.iter().map(|ask| {
+            let name = bots
+                .bot(&ask.bot)
+                .map_or(ask.bot.as_str(), |bot| bot.name.as_str());
+            let line = match &ask.ask {
+                PhoneBotAskKind::Question { line } | PhoneBotAskKind::Bot { line } => {
+                    Some(line.as_str())
+                }
+                PhoneBotAskKind::Session { line, .. } => Some(line.as_str()),
+                PhoneBotAskKind::Approval { .. } => None,
+            };
+            let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
+            OwnLine::new(OWN_BOT, &ask.id, String::new(), &ask.title, Some(detail))
+        });
+        let mission = missions.asks.iter().filter_map(|id| {
+            let mission = missions.items.iter().find(|mission| &mission.id == id)?;
+            Some(OwnLine::new(
+                OWN_MISSION,
+                id,
+                String::new(),
+                &mission.title,
+                None,
+            ))
+        });
+        let listed = |id: &String| {
+            automations
+                .items
+                .iter()
+                .find(|automation| &automation.id == id)
+        };
+        let paused = automations.asks.iter().filter_map(|id| {
+            let automation = listed(id)?;
+            Some(OwnLine::new(
+                OWN_AUTOMATION,
+                id,
+                "paused".to_owned(),
+                &automation.name,
+                None,
+            ))
+        });
+        let ended = automations.looks.iter().filter_map(|id| {
+            let automation = listed(id)?;
+            let run = automation
+                .look_run
+                .map_or_else(String::new, |run| run.to_string());
+            Some(OwnLine::new(
+                OWN_AUTOMATION,
+                id,
+                format!("look:{run}"),
+                &automation.name,
+                None,
+            ))
+        });
+        Self(
+            bot.chain(mission)
+                .chain(paused)
+                .chain(ended)
+                .map(|line| (line.key.clone(), line))
+                .collect(),
+        )
+    }
+
+    fn get(&self, key: &AgentKey) -> Option<&OwnLine> {
+        self.0.get(key)
+    }
+}
+
+/// The lines of 내 차례 one pass judges: the agents' projection, and the
+/// lines that are no agent's.
+#[derive(Clone, Copy)]
+pub struct TurnLines<'a> {
+    pub agents: &'a Projection,
+    pub own: &'a OwnLines,
+}
+
 /// The phones' notice state: the ledger of transitions every phone shares,
 /// the roots that entered the operator's turn and are waiting out `SETTLE`
 /// (`pending`), and the roots whose notice may stand on a phone (`standing`).
@@ -464,6 +598,9 @@ pub const SETTLE_CAP: usize = 64;
 #[derive(Default)]
 pub struct PhoneNotices {
     ledger: Transitions,
+    /// The lines of 내 차례 that are no agent's, as last observed; `None`
+    /// until the pass that seeds them, which announces none.
+    own: Option<OwnLines>,
     pending: BTreeMap<AgentKey, Pending>,
     standing: BTreeSet<AgentKey>,
     /// The standing roots no phone was sent because a computer was the
@@ -482,6 +619,7 @@ struct Pending {
 impl PhoneNotices {
     pub fn reset(&mut self) {
         self.ledger.reset();
+        self.own = None;
         self.pending.clear();
         self.standing.clear();
         self.rested.clear();
@@ -489,7 +627,57 @@ impl PhoneNotices {
     }
 
     pub fn seeded(&self) -> bool {
-        self.ledger.seeded()
+        self.ledger.seeded() && self.own.is_some()
+    }
+
+    /// The line of 내 차례 that is no agent's under `key`, while it is listed.
+    fn own_line(&self, key: &AgentKey) -> Option<&OwnLine> {
+        self.own.as_ref().and_then(|own| own.get(key))
+    }
+
+    /// Whether `key` waits on the operator's answer now: an agent root by the
+    /// ledger, any other line while it is listed.
+    fn waits(&self, key: &AgentKey) -> bool {
+        self.ledger.waits_on_operator(key) || self.own_line(key).is_some()
+    }
+
+    /// Whether `key` was in the last observation: an agent root absent from
+    /// it is in the disappearance grace, not gone.
+    fn present(&self, key: &AgentKey) -> bool {
+        self.ledger.present(key) || self.own_line(key).is_some()
+    }
+
+    /// Whether `own` differs from the lines last observed, so a pass judges
+    /// them though no agent moved.
+    pub fn own_moved(&self, own: &OwnLines) -> bool {
+        self.own.as_ref() != Some(own)
+    }
+
+    /// One pass over the lines that are no agent's: those that came, or
+    /// came to ask something else, and the keys that left. The pass that
+    /// seeds them announces nothing and makes every line then listed
+    /// standing, as the agents' seeding does.
+    fn judge_own(&mut self, now: &OwnLines) -> (Vec<Notice>, BTreeSet<AgentKey>) {
+        let Some(last) = self.own.replace(now.clone()) else {
+            self.standing.extend(now.0.keys().cloned());
+            return (Vec::new(), BTreeSet::new());
+        };
+        let came = now
+            .0
+            .values()
+            .filter(|line| {
+                last.get(&line.key)
+                    .is_none_or(|before| before.ask != line.ask)
+            })
+            .map(OwnLine::notice)
+            .collect();
+        let left = last
+            .0
+            .keys()
+            .filter(|key| now.get(key).is_none())
+            .cloned()
+            .collect();
+        (came, left)
     }
 
     /// One ledger pass. The pass that seeds it announces nothing and makes
@@ -498,7 +686,7 @@ impl PhoneNotices {
         let seeding = !self.ledger.seeded();
         let judged = self.ledger.observe_at(projection, at);
         if seeding {
-            self.standing = self.ledger.waiting().cloned().collect();
+            self.standing.extend(self.ledger.waiting().cloned());
         }
         judged
     }
@@ -513,35 +701,55 @@ impl PhoneNotices {
         projection: &Projection,
         at: Instant,
     ) -> (Vec<Notice>, BTreeSet<AgentKey>) {
-        self.observe_with_rest(projection, at, false)
+        let own = self.own.clone().unwrap_or_default();
+        self.observe_with_rest(projection, &own, at, false, true)
     }
 
+    /// Judges the lines of 내 차례: the agents' when the projection
+    /// `changed`, and `own`, the lines that are no agent's.
     pub(super) fn observe_with_rest(
         &mut self,
         projection: &Projection,
+        own: &OwnLines,
         at: Instant,
         resting: bool,
+        changed: bool,
     ) -> (Vec<Notice>, BTreeSet<AgentKey>) {
-        let (announced, mut close) = self.judge(projection, at);
-        let ledger = &self.ledger;
+        let (mut announced, mut close) = if changed {
+            self.judge(projection, at)
+        } else {
+            (Vec::new(), BTreeSet::new())
+        };
+        let (came, left) = self.judge_own(own);
+        announced.extend(came);
         // A root absent from the projection keeps its notice through the
         // ledger's disappearance grace, whose end the ledger reports in
-        // `close` itself.
-        close.extend(
-            self.standing
-                .iter()
-                .filter(|key| ledger.present(key) && !ledger.waits_on_operator(key))
-                .cloned(),
-        );
+        // `close` itself; a line that is no agent's closes when it leaves.
+        let stopped: BTreeSet<AgentKey> = self
+            .standing
+            .iter()
+            .filter(|key| {
+                left.contains(*key)
+                    || (self.ledger.present(key) && !self.ledger.waits_on_operator(key))
+            })
+            .cloned()
+            .collect();
+        close.extend(stopped);
         self.standing.retain(|key| !close.contains(key));
         self.rested.retain(|key| !close.contains(key));
-        self.pending.retain(|key, _| {
-            !close.contains(key) && (!ledger.present(key) || ledger.waits_on_operator(key))
-        });
+        let pending = std::mem::take(&mut self.pending);
+        self.pending = pending
+            .into_iter()
+            .filter(|(key, _)| {
+                !close.contains(key)
+                    && !left.contains(key)
+                    && (!self.present(key) || self.waits(key))
+            })
+            .collect();
         for notice in announced {
             // A finished turn, a View to look at or anything else the ledger
             // announces for the desktop is no phone notice.
-            if !self.ledger.waits_on_operator(&notice.key) {
+            if !self.waits(&notice.key) {
                 continue;
             }
             // Resting creates no candidate and leaves any existing pending
@@ -610,8 +818,13 @@ impl PhoneNotices {
     }
 
     /// Seeds the ledger with what already waits, which is never announced.
-    pub fn seed(&mut self, projection: &Projection, at: Instant) {
-        self.judge(projection, at);
+    pub fn seed(&mut self, projection: &Projection, own: &OwnLines, at: Instant) {
+        if !self.ledger.seeded() {
+            self.judge(projection, at);
+        }
+        if self.own.is_none() {
+            self.judge_own(own);
+        }
     }
 
     /// The notices whose moment is up at `at`, each worded from its root's
@@ -620,7 +833,7 @@ impl PhoneNotices {
         let due: Vec<AgentKey> = self
             .pending
             .iter()
-            .filter(|(key, pending)| self.ledger.present(key) && pending.due <= at)
+            .filter(|(key, pending)| self.present(key) && pending.due <= at)
             .map(|(key, _)| key.clone())
             .collect();
         due.iter()
@@ -632,13 +845,18 @@ impl PhoneNotices {
     pub fn next_due(&self) -> Option<Instant> {
         self.pending
             .iter()
-            .filter(|(key, _)| self.ledger.present(key))
+            .filter(|(key, _)| self.present(key))
             .map(|(_, pending)| pending.due)
             .min()
     }
 
     fn send(&mut self, key: &AgentKey, projection: &Projection) -> Option<Notice> {
         let pending = self.pending.remove(key)?;
+        if let Some(line) = self.own_line(key) {
+            let notice = line.notice();
+            self.standing.insert(key.clone());
+            return Some(notice);
+        }
         let agent = projection.find(key)?;
         self.standing.insert(key.clone());
         self.ledger.waits_on_operator(key).then(|| {
@@ -1333,6 +1551,298 @@ mod tests {
 
     /// One root standing for the ask `key` (`RowState::ask_keys`): asking in
     /// Needs You, or, read, at rest in Seen, where a row names no ask.
+    /// A Hide Bot thread `thread` whose bot asks, under the ask id `id`.
+    fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
+        use hide_core::agent_state::phone::{PhoneBot, PhoneBotAsk};
+        PhoneBots {
+            bots: vec![PhoneBot {
+                id: "b1".into(),
+                name: "배포 점검".into(),
+                default: false,
+                look: None,
+                agent: None,
+                model: None,
+                effort: None,
+                unread: true,
+                turn: true,
+                counts: Default::default(),
+                more: false,
+            }],
+            asks: asks
+                .iter()
+                .map(|(id, thread)| PhoneBotAsk {
+                    id: (*id).into(),
+                    thread: *thread,
+                    bot: "b1".into(),
+                    title: "1.3.1 서명 확인해 줘".into(),
+                    since_unix_ms: 1,
+                    ask: PhoneBotAskKind::Question {
+                        line: "서명 키를 새로 만들까요?".into(),
+                    },
+                })
+                .collect(),
+            ..PhoneBots::default()
+        }
+    }
+
+    fn own(bots: &PhoneBots, missions: &PhoneMissions, automations: &PhoneAutomations) -> OwnLines {
+        OwnLines::of(bots, missions, automations)
+    }
+
+    /// A notice as a phone shows it: its tag, its title and its words.
+    type Rung = (String, String, Option<String>);
+
+    /// One pass over `own` with no agent moving, then the notices due after
+    /// `SETTLE`: what reached the phones, by tag and title.
+    fn rings(phone: &mut PhoneNotices, own: &OwnLines, at: Instant) -> (Vec<Rung>, Vec<String>) {
+        let empty = project(&rest(json!([])), "local");
+        let (now, closed) = phone.observe_with_rest(&empty, own, at, false, false);
+        assert!(now.is_empty(), "nothing rings before its moment");
+        let due = phone.due(&empty, at + SETTLE);
+        (
+            due.iter()
+                .map(|notice| {
+                    (
+                        notice.key.tag(),
+                        notice.title.clone(),
+                        notice.detail.clone(),
+                    )
+                })
+                .collect(),
+            closed.iter().map(AgentKey::tag).collect(),
+        )
+    }
+
+    fn seeded(own: &OwnLines, at: Instant) -> PhoneNotices {
+        let mut phone = PhoneNotices::default();
+        phone.seed(&project(&rest(json!([])), "local"), own, at);
+        assert!(phone.seeded());
+        phone
+    }
+
+    /// PRD Hide Bot 2 B37: a thread's question rings once, titled with the
+    /// thread's first post and saying the bot and its question; a new
+    /// question rings again; an answered one closes on the phones.
+    #[test]
+    fn a_bot_ask_rings_once_a_new_ask_again_and_an_answered_one_closes() {
+        let (missions, automations) = (PhoneMissions::default(), PhoneAutomations::default());
+        let t0 = Instant::now();
+        let mut phone = seeded(&own(&PhoneBots::default(), &missions, &automations), t0);
+        let first = own(&bot_asks(&[("desk:12:40", 12)]), &missions, &automations);
+        assert_eq!(
+            rings(&mut phone, &first, t0 + SETTLE),
+            (
+                vec![(
+                    "hide:bot|desk:12:40".to_owned(),
+                    "1.3.1 서명 확인해 줘".to_owned(),
+                    Some("배포 점검 · 서명 키를 새로 만들까요?".to_owned())
+                )],
+                vec![]
+            )
+        );
+        assert_eq!(
+            rings(&mut phone, &first, t0 + SETTLE * 3),
+            (vec![], vec![]),
+            "once"
+        );
+        let next = own(&bot_asks(&[("desk:12:44", 12)]), &missions, &automations);
+        assert_eq!(
+            rings(&mut phone, &next, t0 + SETTLE * 5),
+            (
+                vec![(
+                    "hide:bot|desk:12:44".to_owned(),
+                    "1.3.1 서명 확인해 줘".to_owned(),
+                    Some("배포 점검 · 서명 키를 새로 만들까요?".to_owned())
+                )],
+                vec!["hide:bot|desk:12:40".to_owned()]
+            ),
+            "a new question rings, and the one it replaced closes"
+        );
+        let answered = own(&PhoneBots::default(), &missions, &automations);
+        assert_eq!(
+            rings(&mut phone, &answered, t0 + SETTLE * 7),
+            (vec![], vec!["hide:bot|desk:12:44".to_owned()])
+        );
+    }
+
+    /// What already asked when the phones' notices began rings nothing, and
+    /// a question answered inside its moment rings nothing either.
+    #[test]
+    fn a_bot_ask_already_there_or_answered_at_once_rings_nothing() {
+        let (missions, automations) = (PhoneMissions::default(), PhoneAutomations::default());
+        let t0 = Instant::now();
+        let asking = own(&bot_asks(&[("desk:3:9", 3)]), &missions, &automations);
+        let mut phone = seeded(&asking, t0);
+        assert_eq!(rings(&mut phone, &asking, t0 + SETTLE), (vec![], vec![]));
+        let quick = own(
+            &bot_asks(&[("desk:3:9", 3), ("desk:4:2", 4)]),
+            &missions,
+            &automations,
+        );
+        let empty = project(&rest(json!([])), "local");
+        phone.observe_with_rest(&empty, &quick, t0 + SETTLE * 2, false, false);
+        phone.observe_with_rest(&empty, &asking, t0 + SETTLE * 2, false, false);
+        assert!(phone.due(&empty, t0 + SETTLE * 4).is_empty());
+        assert_eq!(phone.next_due(), None);
+    }
+
+    /// While the Mac is in use a new line rests on it, as an agent's does,
+    /// and still closes on the phones once it is answered.
+    #[test]
+    fn a_line_that_is_no_agents_rests_while_the_mac_is_in_use() {
+        let (missions, automations) = (PhoneMissions::default(), PhoneAutomations::default());
+        let t0 = Instant::now();
+        let mut phone = seeded(&own(&PhoneBots::default(), &missions, &automations), t0);
+        let empty = project(&rest(json!([])), "local");
+        let asking = own(&bot_asks(&[("desk:5:1", 5)]), &missions, &automations);
+        phone.observe_with_rest(&empty, &asking, t0, true, false);
+        assert!(phone.due(&empty, t0 + SETTLE * 2).is_empty(), "rested");
+        let (_, closed) = phone.observe_with_rest(
+            &empty,
+            &own(&PhoneBots::default(), &missions, &automations),
+            t0 + SETTLE * 3,
+            false,
+            false,
+        );
+        assert_eq!(
+            closed.iter().map(AgentKey::tag).collect::<Vec<_>>(),
+            ["hide:bot|desk:5:1"]
+        );
+    }
+
+    /// The operator's decision of 2026-12-03: a mission that is its own item
+    /// of 내 차례 rings the phones once with its title, and closes when it
+    /// leaves.
+    #[test]
+    fn a_mission_ask_rings_once_and_closes_when_it_leaves() {
+        let (bots, automations) = (PhoneBots::default(), PhoneAutomations::default());
+        let rest_of = |asks: Value| {
+            json!({
+                "navigator": {"agent_scope": {"mission_asks": asks}},
+                "missions": {"items": [{
+                    "id": "m1", "title": "1.3.0 원격 안정화", "device_id": "local", "status": "running",
+                    "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude",
+                                  "present": true, "takes_answers": true},
+                    "created_at_unix_ms": 1,
+                }]},
+            })
+        };
+        let missions = |asks: Value| {
+            let rest = rest_of(asks);
+            PhoneMissions::project(&rest, "local", &project(&rest, "local"))
+        };
+        let t0 = Instant::now();
+        let mut phone = seeded(&own(&bots, &missions(json!([])), &automations), t0);
+        let asking = own(&bots, &missions(json!(["m1"])), &automations);
+        assert_eq!(
+            rings(&mut phone, &asking, t0 + SETTLE),
+            (
+                vec![(
+                    "hide:mission|m1".to_owned(),
+                    "1.3.0 원격 안정화".to_owned(),
+                    None
+                )],
+                vec![]
+            )
+        );
+        assert_eq!(
+            rings(&mut phone, &asking, t0 + SETTLE * 3),
+            (vec![], vec![])
+        );
+        assert_eq!(
+            rings(
+                &mut phone,
+                &own(&bots, &missions(json!([])), &automations),
+                t0 + SETTLE * 5
+            ),
+            (vec![], vec!["hide:mission|m1".to_owned()])
+        );
+    }
+
+    /// The operator's decision of 2026-12-03: an automation that stopped for
+    /// a person rings once with its name, its once run that ended and waits
+    /// to be opened rings again, and each closes when it leaves 내 차례.
+    #[test]
+    fn an_automation_ask_rings_once_and_its_ended_run_rings_again() {
+        use hide_core::automations::{
+            AgentChoice, AutomationSnapshot, AutomationsSnapshot, Folder,
+        };
+        let item = |done: bool| AutomationSnapshot {
+            id: "nightly".into(),
+            name: "밤마다 PR 정리".into(),
+            task: "Look".into(),
+            schedule: serde_json::from_value(json!({"kind": "daily", "time": "09:00"})).unwrap(),
+            reads_as: serde_json::from_value(json!({"kind": "daily", "time": "09:00"})).unwrap(),
+            next_run_at_unix_ms: None,
+            agent: AgentChoice {
+                kind: "claude".into(),
+                profile: None,
+                model: None,
+                effort: None,
+            },
+            folder: Folder {
+                path: "/srv/notes".into(),
+                default: true,
+                worktree: false,
+            },
+            paused: None,
+            running: false,
+            done,
+            look_run: done.then_some(4),
+            unseen: 0,
+            recent_spend: None,
+            records: Vec::new(),
+        };
+        let automations = |done: bool, asks: &[&str], looks: &[&str]| {
+            let section = AutomationsSnapshot {
+                items: vec![item(done)],
+                ..AutomationsSnapshot::default()
+            };
+            let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+            PhoneAutomations::project(Some(&section), &owned(asks), &owned(looks))
+        };
+        let (bots, missions) = (PhoneBots::default(), PhoneMissions::default());
+        let t0 = Instant::now();
+        let mut phone = seeded(&own(&bots, &missions, &automations(false, &[], &[])), t0);
+        let stopped = own(&bots, &missions, &automations(false, &["nightly"], &[]));
+        assert_eq!(
+            rings(&mut phone, &stopped, t0 + SETTLE),
+            (
+                vec![(
+                    "hide:automation|nightly".to_owned(),
+                    "밤마다 PR 정리".to_owned(),
+                    None
+                )],
+                vec![]
+            )
+        );
+        assert_eq!(
+            rings(&mut phone, &stopped, t0 + SETTLE * 3),
+            (vec![], vec![])
+        );
+        let ended = own(&bots, &missions, &automations(true, &[], &["nightly"]));
+        assert_eq!(
+            rings(&mut phone, &ended, t0 + SETTLE * 5),
+            (
+                vec![(
+                    "hide:automation|nightly".to_owned(),
+                    "밤마다 PR 정리".to_owned(),
+                    None
+                )],
+                vec![]
+            ),
+            "its ended run asks something else"
+        );
+        assert_eq!(
+            rings(
+                &mut phone,
+                &own(&bots, &missions, &automations(true, &[], &[])),
+                t0 + SETTLE * 7
+            ),
+            (vec![], vec!["hide:automation|nightly".to_owned()])
+        );
+    }
+
     fn standing(group: &str, key: &str) -> Projection {
         let mut agent = row("w1:p1", group, "question", None);
         agent["status_code"] = json!("question");
@@ -1346,7 +1856,11 @@ mod tests {
     /// The phone sent the root's ask `key` once, at `t0`.
     fn sent_once(key: &str, t0: Instant) -> PhoneNotices {
         let mut phone = PhoneNotices::default();
-        phone.seed(&rested("working", "none", "working", ""), t0);
+        phone.seed(
+            &rested("working", "none", "working", ""),
+            &OwnLines::default(),
+            t0,
+        );
         let asking = standing("needs_you", key);
         phone.observe(&asking, t0);
         assert_eq!(said(&phone.due(&asking, t0 + SETTLE)), [question()]);
@@ -1421,7 +1935,7 @@ mod tests {
         assert!(phone.due(&asking, back + SETTLE * 2).is_empty());
 
         phone.reset();
-        phone.seed(&empty, back + SETTLE * 3);
+        phone.seed(&empty, &OwnLines::default(), back + SETTLE * 3);
         phone.observe(&asking, back + SETTLE * 4);
         assert!(phone.due(&asking, back + SETTLE * 6).is_empty());
     }
@@ -1739,7 +2253,11 @@ mod tests {
     fn a_stop_then_a_question_is_one_notice_of_the_question() {
         let t0 = Instant::now();
         let mut phone = PhoneNotices::default();
-        phone.seed(&rested("working", "none", "working", ""), t0);
+        phone.seed(
+            &rested("working", "none", "working", ""),
+            &OwnLines::default(),
+            t0,
+        );
         let stopped = rested("done", "none", "stopped", "");
         assert_eq!(phone.observe(&stopped, t0).0, Vec::new());
         assert_eq!(phone.next_due(), None, "a stop never waits to be sent");
@@ -1761,7 +2279,11 @@ mod tests {
     fn an_ask_answered_inside_its_moment_sends_nothing() {
         let t0 = Instant::now();
         let mut phone = PhoneNotices::default();
-        phone.seed(&rested("working", "none", "working", ""), t0);
+        phone.seed(
+            &rested("working", "none", "working", ""),
+            &OwnLines::default(),
+            t0,
+        );
         let asking = rested("needs_you", "approval", "approval", "Run tests?");
         phone.observe(&asking, t0);
         let working = rested("working", "none", "working", "");
@@ -1776,7 +2298,11 @@ mod tests {
     fn a_notice_goes_out_on_time_with_the_rows_latest_ask() {
         let t0 = Instant::now();
         let mut phone = PhoneNotices::default();
-        phone.seed(&rested("working", "none", "working", ""), t0);
+        phone.seed(
+            &rested("working", "none", "working", ""),
+            &OwnLines::default(),
+            t0,
+        );
         phone.observe(
             &rested("needs_you", "approval", "approval", "Run tests?"),
             t0,
@@ -1815,7 +2341,7 @@ mod tests {
         let seed = rested("working", "none", "working", "");
         let mut phone = PhoneNotices::default();
         let mut desktop = Transitions::default();
-        phone.seed(&seed, t0);
+        phone.seed(&seed, &OwnLines::default(), t0);
         desktop.observe_at(&seed, t0);
         let (mut sent, mut announced) = (Vec::new(), Vec::new());
         for (n, step) in steps.iter().enumerate() {
@@ -1864,7 +2390,7 @@ mod tests {
         };
         let t0 = Instant::now();
         let mut phone = PhoneNotices::default();
-        phone.seed(&root(&["agent-3.1"]), t0);
+        phone.seed(&root(&["agent-3.1"]), &OwnLines::default(), t0);
         let both = root(&["agent-3.1", "agent-4.2"]);
         assert!(phone.observe(&both, t0).0.is_empty());
         let notices = phone.due(&both, t0 + SETTLE);
@@ -1897,7 +2423,7 @@ mod tests {
         };
         let t0 = Instant::now();
         let mut phone = PhoneNotices::default();
-        phone.seed(&rows("working", "none"), t0);
+        phone.seed(&rows("working", "none"), &OwnLines::default(), t0);
         let asking = rows("needs_you", "question");
         let (now, _) = phone.observe(&asking, t0);
         assert_eq!(now.len(), 1, "one over the cap goes out at once");
@@ -1911,7 +2437,7 @@ mod tests {
         let t0 = Instant::now();
         let asking = rested("needs_you", "question", "question", "Ship it?");
         let mut phone = PhoneNotices::default();
-        phone.seed(&asking, t0);
+        phone.seed(&asking, &OwnLines::default(), t0);
         assert!(phone.observe(&asking, t0).0.is_empty());
         assert_eq!(phone.next_due(), None);
         assert!(phone.due(&asking, t0 + SETTLE).is_empty());
@@ -1941,7 +2467,7 @@ mod tests {
                 if seed_by_observe {
                     assert_eq!(phone.observe(&asking, t0), (Vec::new(), BTreeSet::new()));
                 } else {
-                    phone.seed(&asking, t0);
+                    phone.seed(&asking, &OwnLines::default(), t0);
                 }
                 let (now, close) = phone.observe(&after, t0 + SETTLE);
                 assert!(now.is_empty(), "{label}");
@@ -1968,7 +2494,7 @@ mod tests {
         let asking = rested("needs_you", "question", "question", "Ship it?");
         let done = rested("done", "none", "done", "");
         let mut phone = PhoneNotices::default();
-        phone.seed(&working, t0);
+        phone.seed(&working, &OwnLines::default(), t0);
         phone.observe(&asking, t0);
         assert!(
             phone
@@ -1988,7 +2514,7 @@ mod tests {
         let t0 = Instant::now();
         let asking = rested("needs_you", "question", "question", "Ship it?");
         let mut phone = PhoneNotices::default();
-        phone.seed(&asking, t0);
+        phone.seed(&asking, &OwnLines::default(), t0);
         let gone = project(&rest(json!([])), "local");
         assert_eq!(
             phone.observe(&gone, t0 + SETTLE),
@@ -2025,7 +2551,7 @@ mod tests {
     fn a_withdrawn_declaration_still_sends_once_if_its_root_keeps_waiting() {
         let t0 = Instant::now();
         let mut phone = PhoneNotices::default();
-        phone.seed(&declared(&["agent-1.1"]), t0);
+        phone.seed(&declared(&["agent-1.1"]), &OwnLines::default(), t0);
         phone.observe(&declared(&["agent-1.1", "agent-2.2"]), t0);
         let back = declared(&["agent-1.1"]);
         phone.observe(&back, t0 + Duration::from_secs(2));
@@ -2046,7 +2572,11 @@ mod tests {
     fn a_new_wait_whose_added_turn_is_taken_back_says_its_rows_ask() {
         let t0 = Instant::now();
         let mut phone = PhoneNotices::default();
-        phone.seed(&rested("working", "none", "working", ""), t0);
+        phone.seed(
+            &rested("working", "none", "working", ""),
+            &OwnLines::default(),
+            t0,
+        );
         phone.observe(&declared(&["agent-1.1"]), t0);
         phone.observe(
             &declared(&["agent-1.1", "agent-2.2"]),

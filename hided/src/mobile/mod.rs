@@ -3127,6 +3127,7 @@ impl Mobile {
             if !phone_on {
                 self.withdraw_waiting();
             }
+            let own = push::OwnLines::of(&self.bots(), &self.missions(), &self.automations());
             let judged = {
                 let mut inner = self.lock();
                 let phone_mode = phone_on.then_some(inner.settings.push_mode);
@@ -3134,7 +3135,10 @@ impl Mobile {
                     &mut inner.phone_notices,
                     phone_mode,
                     &self.config.desktop,
-                    &current,
+                    push::TurnLines {
+                        agents: &current,
+                        own: &own,
+                    },
                     changed,
                     cursor != 0,
                     std::time::Instant::now(),
@@ -3177,6 +3181,7 @@ impl Mobile {
                         }
                         let current = Arc::clone(&self.projection.borrow());
                         let phone_on = self.keep_alive();
+                        let own = push::OwnLines::of(&self.bots(), &self.missions(), &self.automations());
                         let judged = {
                             let mut inner = self.lock();
                             let phone_mode = phone_on.then_some(inner.settings.push_mode);
@@ -3184,7 +3189,7 @@ impl Mobile {
                                 &mut inner.phone_notices,
                                 phone_mode,
                                 &self.config.desktop,
-                                &current,
+                                push::TurnLines { agents: &current, own: &own },
                                 false,
                                 false,
                                 std::time::Instant::now(),
@@ -3369,19 +3374,22 @@ fn judge_pass(
     phone: &mut push::PhoneNotices,
     phone_mode: Option<PushMode>,
     desktop: &crate::desktop_notices::DesktopNotices,
-    current: &Projection,
+    lines: push::TurnLines<'_>,
     changed: bool,
     read: bool,
     at: std::time::Instant,
 ) -> Option<Judged> {
+    let (current, own) = (lines.agents, lines.own);
     let phone_on = phone_mode.is_some();
     let (mut notices, mut seen, mut placed) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
     // What another computer was handed and did not take by now goes to its
     // next place first (B71), so the phones' rest is read as it stands then.
     let mut fallen = desktop.expire(at);
     let resting = || phone_mode.is_some_and(|mode| !push::mode_allows(mode, desktop.rests_phone()));
-    if changed && phone_on {
-        (notices, seen) = phone.observe_with_rest(current, at, resting());
+    // The lines of 내 차례 that are no agent's come from the phones' own
+    // frames, so they are judged when they moved though no agent did.
+    if phone_on && (changed || phone.own_moved(own)) {
+        (notices, seen) = phone.observe_with_rest(current, own, at, resting(), changed);
     }
     if changed && desktop.judging() {
         fallen.extend(desktop.observe(current, at));
@@ -3389,7 +3397,7 @@ fn judge_pass(
     if !phone_on {
         phone.reset();
     } else if read && !phone.seeded() {
-        phone.seed(current, at);
+        phone.seed(current, own, at);
     }
     if read && desktop.seed_pending() {
         desktop.observe(current, at);
@@ -3692,7 +3700,10 @@ mod tests {
                     phone,
                     phone_on.then_some(PushMode::AppClosed),
                     desktop,
-                    current,
+                    push::TurnLines {
+                        agents: current,
+                        own: &push::OwnLines::default(),
+                    },
                     changed,
                     true,
                     at,
@@ -3731,7 +3742,10 @@ mod tests {
                 &mut phone,
                 Some(PushMode::AppClosed),
                 &desktop,
-                current,
+                push::TurnLines {
+                    agents: current,
+                    own: &push::OwnLines::default(),
+                },
                 changed,
                 true,
                 at,
@@ -3817,7 +3831,10 @@ mod tests {
                 &mut inner.phone_notices,
                 Some(PushMode::AppClosed),
                 desktop,
-                current,
+                push::TurnLines {
+                    agents: current,
+                    own: &push::OwnLines::default(),
+                },
                 true,
                 true,
                 at,
@@ -3978,7 +3995,10 @@ mod tests {
                 &mut phone,
                 Some(PushMode::AppClosed),
                 &desktop,
-                &waiting,
+                push::TurnLines {
+                    agents: &waiting,
+                    own: &push::OwnLines::default()
+                },
                 false,
                 true,
                 std::time::Instant::now()
@@ -4009,7 +4029,10 @@ mod tests {
                 &mut phone,
                 Some(PushMode::AppClosed),
                 &desktop,
-                &waiting,
+                push::TurnLines {
+                    agents: &waiting,
+                    own: &push::OwnLines::default()
+                },
                 false,
                 true,
                 std::time::Instant::now()

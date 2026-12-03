@@ -665,7 +665,10 @@ impl RestFixture {
             &mut inner.phone_notices,
             Some(mode),
             &mobile.config.desktop,
-            projection,
+            push::TurnLines {
+                agents: projection,
+                own: &push::OwnLines::default(),
+            },
             changed,
             true,
             at,
