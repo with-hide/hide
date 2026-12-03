@@ -6,13 +6,28 @@
 // the daemon's and the page's alone. It also serves the built phone app (`web/phone-dist`), the origin the page opens on.
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "@playwright/test";
 import { WebSocket, WebSocketServer } from "ws";
 
-const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../phone-dist");
+let dist: string | null = null;
+
+/**
+ * The built phone app, found from where the run started: `web/` itself, or a folder beside it such as `desktop/`. Read from the
+ * working folder rather than this module's URL, because the desktop suite loads this file as CommonJS, where `import.meta` does
+ * not parse. Looked up on the first page served, so a spec that only relays never needs the build.
+ */
+function phoneDist(): string {
+  if (dist) return dist;
+  for (let folder = process.cwd(); ; folder = path.dirname(folder)) {
+    for (const candidate of [path.join(folder, "phone-dist"), path.join(folder, "web", "phone-dist")]) {
+      if (existsSync(path.join(candidate, "index.html"))) return (dist = candidate);
+    }
+    if (path.dirname(folder) === folder) throw new Error(`no web/phone-dist above ${process.cwd()}: build the phone app first`);
+  }
+}
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json", ".css": "text/css", ".png": "image/png", ".woff2": "font/woff2" };
 /** What the production relay's address is, which the page dials and the spec routes here. */
 export const PRODUCTION_RELAY = "wss://relay.withhide.dev/ws";
@@ -23,8 +38,9 @@ const PHONES_PER_ROOM = 4;
 export function servePhoneDist(request: IncomingMessage, response: ServerResponse): void {
   void (async () => {
     const pathname = new URL(request.url!, "http://localhost").pathname;
-    const file = path.resolve(dist, "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname));
-    if (!file.startsWith(dist + path.sep)) { response.writeHead(403).end(); return; }
+    const root = phoneDist();
+    const file = path.resolve(root, "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname));
+    if (!file.startsWith(root + path.sep)) { response.writeHead(403).end(); return; }
     response.setHeader("Content-Type", TYPES[path.extname(file)] ?? "application/octet-stream");
     response.setHeader("Cache-Control", "no-store");
     response.end(await readFile(file));
