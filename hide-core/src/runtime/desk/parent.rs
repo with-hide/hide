@@ -1628,17 +1628,6 @@ pub(super) mod tests {
             request: Option<(u64, u64, u64)>,
             now: u64,
         ) -> (u64, Option<u64>) {
-            self.codex_requests(status, seq, request, None, now)
-        }
-
-        fn codex_requests(
-            &mut self,
-            status: &str,
-            seq: u64,
-            request: Option<(u64, u64, u64)>,
-            other: Option<(u64, u64)>,
-            now: u64,
-        ) -> (u64, Option<u64>) {
             let mut payload: crate::sidebar::SessionSnapshotPayload =
                 serde_json::from_value(json!({"agents": [{
                     "pane_id": CHILD_PANE, "agent": "codex", "agent_status": status,
@@ -1662,13 +1651,6 @@ pub(super) mod tests {
                         }))
                         .unwrap(),
                     ),
-                    other_request: other.map(|(offset, at)| {
-                        serde_json::from_value(json!({
-                            "text": "the first task", "offset": offset, "at_unix_ms": at,
-                            "requester": {"kind": "named", "name": "parent"}
-                        }))
-                        .unwrap()
-                    }),
                     record: crate::agent_state::agent_turn::Record::read(
                         Some(read),
                         None,
@@ -3191,73 +3173,48 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_request_finished_during_restart_gets_its_own_end() {
+    fn a_rewritten_request_after_restart_cannot_repeat_an_end() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::stored(root.path());
         bot.codex("idle", 1, None, 1);
-        bot.letter("report", "first task");
         bot.codex("working", 2, None, 20);
-        let (first, _) = bot.codex("working", 3, Some(5), 21);
-        assert!(bot.end_lines().is_empty());
+        let (first, _) = bot.codex_read("done", 3, Some((3, 100, 22)), 30);
+        assert_eq!(bot.end_lines().len(), 1);
+        let wakes = bot.sends();
+        assert_eq!(wakes.len(), 1);
+        ended(&mut bot.runtime, 0, wakes[0].0);
 
         let mut bot = bot.restart(root.path());
         bot.read_in();
-        assert_eq!(bot.codex_read("done", 1, Some((1, 5, 8)), 50).0, first);
-        assert!(
-            bot.end_lines().is_empty(),
-            "same request with corrected time"
-        );
-        assert_eq!(bot.codex_read("done", 2, Some((1, 40, 40)), 55).0, first);
-        let (next, start) = bot.codex("done", 2, Some(40), 60);
+        // The rewrite moved the request. A later read also changes its time
+        // to after the saved rest, though no new work began.
+        for (seq, at, now) in [(1, 22, 50), (2, 52, 55)] {
+            let (replayed, _) = bot.codex_read("done", seq, Some((seq, 200, at)), now);
+            assert_eq!(bot.end_lines().len(), 1, "the existing end appears once");
+            assert!(bot.sends().is_empty(), "a replay does not wake the bot");
+            assert_eq!(replayed, first);
+        }
+
+        let (next, _) = bot.codex("working", 3, None, 60);
         assert!(next > first);
-        assert_eq!(start, Some(40));
-        assert_eq!(
-            bot.end_lines().len(),
-            1,
-            "the first task's report is separate"
-        );
-        assert_eq!(bot.codex("done", 2, Some(40), 70).0, next);
-        assert_eq!(bot.end_lines().len(), 1);
+        assert_eq!(bot.codex_read("done", 4, Some((4, 300, 62)), 70).0, next);
+        assert_eq!(bot.end_lines().len(), 2, "new work has its own end");
+        assert_eq!(bot.sends().len(), 1);
     }
 
     #[test]
-    fn a_saved_provisional_turn_needs_two_new_request_offsets_to_prove_another_turn() {
-        for (other, request_at) in [(None, 40_000), (Some((20, 39_000)), 40)] {
-            let root = tempfile::tempdir().unwrap();
-            let mut bot = Bot::stored(root.path());
-            bot.codex("idle", 1, Some(1), 5);
-            let (first, _) = bot.codex("working", 2, None, 20);
-            bot.letter_at("report", "first task", 30);
+    fn a_late_request_does_not_split_a_restored_provisional_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        bot.codex("idle", 1, Some(1), 5);
+        let (first, _) = bot.codex("working", 2, None, 20);
+        bot.letter_at("report", "first task", 30);
 
-            let mut bot = bot.restart(root.path());
-            bot.read_in();
-            assert_eq!(bot.codex("done", 1, None, 50).0, first);
-            assert_eq!(
-                bot.codex_requests("done", 2, Some((1, 40, request_at)), other, 55)
-                    .0,
-                first
-            );
-            assert!(bot.end_lines().is_empty());
-            let (number, start) =
-                bot.codex_requests("done", 2, Some((2, 40, request_at)), other, 60);
-            assert_eq!(start, Some(request_at));
-            if other.is_none() {
-                assert_eq!(number, first, "a later timestamp proves no new turn");
-                assert!(bot.end_lines().is_empty());
-            } else {
-                assert!(
-                    number > first,
-                    "two requests after the last confirmed offset"
-                );
-                assert_eq!(bot.end_lines().len(), 1);
-                assert_eq!(
-                    bot.codex_requests("done", 2, Some((2, 40, 41)), other, 70)
-                        .0,
-                    number
-                );
-                assert_eq!(bot.end_lines().len(), 1);
-            }
-        }
+        let mut bot = bot.restart(root.path());
+        bot.read_in();
+        assert_eq!(bot.codex("done", 1, None, 50).0, first);
+        assert_eq!(bot.codex("done", 2, Some(40_000), 55).0, first);
+        assert!(bot.end_lines().is_empty());
     }
 
     #[test]
@@ -3297,8 +3254,9 @@ pub(super) mod tests {
         assert_eq!(bot.end_lines().len(), 1);
         assert!(bot.sends().is_empty());
 
-        let (next, _) = bot.codex("done", 3, Some(7_000), 8_000);
-        assert!(next > number, "a request after rest is another turn");
+        let (next, _) = bot.codex("working", 3, None, 7_000);
+        assert!(next > number, "new work after rest starts another turn");
+        assert_eq!(bot.codex("done", 4, Some(7_050), 8_000).0, next);
         assert_eq!(bot.end_lines().len(), 2);
         assert_eq!(bot.sends().len(), 1);
     }

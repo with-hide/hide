@@ -1003,19 +1003,9 @@ impl NativeRequest {
             _ => self.at.cmp(&previous.at),
         }
     }
-
-    fn follows(self, previous: Self) -> bool {
-        self.offset
-            .zip(previous.offset)
-            .is_some_and(|(at, before)| at > before)
-    }
 }
 
 fn session_request(agent: &SessionAgentPayload) -> Option<NativeRequest> {
-    session_requests(agent).max_by(|left, right| left.order(*right))
-}
-
-fn session_requests(agent: &SessionAgentPayload) -> impl Iterator<Item = NativeRequest> + '_ {
     agent
         .facts
         .iter()
@@ -1030,6 +1020,7 @@ fn session_requests(agent: &SessionAgentPayload) -> impl Iterator<Item = NativeR
             at: request.at_unix_ms,
             offset: request.offset,
         })
+        .max_by(|left, right| left.order(*right))
 }
 
 /// Whether the row's work has not finished: its turn works, or rests
@@ -1157,8 +1148,7 @@ pub(crate) struct Turns {
 }
 
 /// The part of a delegated session's turn its registration keeps across
-/// restarts. The number identifies it. The times are evidence for when a
-/// word belongs to it and when a newly read request starts another one.
+/// restarts. The number identifies it. The times help attribute a report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct TurnCheckpoint {
     pub number: u64,
@@ -1199,7 +1189,7 @@ struct Pane {
     request: Option<NativeRequest>,
     previous_request: Option<NativeRequest>,
     previous_rest: Option<u64>,
-    /// Compare with the saved request at the first fresh read after a gap.
+    /// Session reads alone cannot replace the turn restored after a gap.
     restoring: bool,
     /// A saved wait still applies until the pane is read again.
     restored_wait: bool,
@@ -1502,7 +1492,7 @@ impl Turns {
             let native = session_request(agent);
             if !first {
                 let request = native.filter(|request| {
-                    (!kept.restoring || fresh)
+                    !kept.restoring
                         && kept
                             .request
                             .or(kept.previous_request)
@@ -1510,31 +1500,13 @@ impl Turns {
                 });
                 let asked = Asked {
                     typed: kept.typed,
-                    request_at: request
-                        .filter(|_| !kept.restoring)
-                        .map(|request| request.at),
+                    request_at: request.map(|request| request.at),
                 };
                 // An unreadable pass proves no new work. In particular a
                 // pane restored at rest can first be listed as unknown.
                 let moment = Moment::of(turn.shown.phase);
-                let after_gap = request.filter(|request| {
-                    kept.restoring
-                        && match (kept.request, kept.previous_request) {
-                            (Some(saved), _) => request.follows(saved),
-                            // One request after the last confirmed offset may
-                            // be the saved provisional turn. Two prove new work.
-                            (None, Some(previous)) => session_requests(agent)
-                                .any(|seen| seen.follows(previous) && request.follows(seen)),
-                            (None, None) => false,
-                        }
-                });
                 let before = kept.kept;
-                let (next, began) = if let Some(NativeRequest { at, .. }) = after_gap {
-                    (
-                        Kept::Seen { at, rested: None }.follow(moment, now_unix_ms, false),
-                        true,
-                    )
-                } else if turn.shown.phase == TurnPhase::Unknown {
+                let (next, began) = if turn.shown.phase == TurnPhase::Unknown {
                     (kept.kept, false)
                 } else {
                     kept.kept.step(
@@ -1549,11 +1521,7 @@ impl Turns {
                     kept.restored_wait = false;
                 }
                 if began {
-                    kept.began = if after_gap.is_some() {
-                        None
-                    } else {
-                        agent.state_change_seq
-                    };
+                    kept.began = agent.state_change_seq;
                     kept.number = next_number(kept.number, now_unix_ms);
                     kept.previous_request = kept.request.or(kept.previous_request);
                     kept.previous_rest = match before {
@@ -1568,8 +1536,7 @@ impl Turns {
                         } => at,
                         _ => None,
                     };
-                    kept.request =
-                        after_gap.or(request.filter(|request| Some(request.at) == kept.word_since));
+                    kept.request = request.filter(|request| Some(request.at) == kept.word_since);
                     kept.took_input_at = Some(now_unix_ms);
                 }
                 kept.restoring &= !began;

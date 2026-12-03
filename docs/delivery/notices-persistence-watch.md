@@ -44,7 +44,8 @@ The confirmed request gives the start used to attribute a report.
 An end is judged on the next coordinator pass unless the request is still unconfirmed and the report came after the previous rest but before the core saw work.
 After the reader's usual three-second follow-up from rest, an unresolved report counts as reported because the parent already received it.
 The checkpoint keeps the report seen at that rest while the read is pending, even across a restart.
-A fresh read after a restart identifies a separate turn when it shows a request beyond the saved turn's request position in the session file, or shows two requests beyond the previous confirmed position when the saved turn's own request was still unconfirmed.
+After a restart, the core keeps the saved number until it observes a new turn begin.
+A later read of the session file can add detail to the restored turn, including when its request was recorded.
 The end's display time comes from the core's observation of rest, or when it recorded an end with no saved rest time.
 The core hands each end to the delivery store, which records it on the registration (`AgentRecord::end`: the turn number, how it ended, when, and whether the child spoke; `coordination::turn_end`), each session's earliest waiting end first; at most one a registration of the ledger's waits in memory (2048), and past it a session's older end goes before another session's (`child_end.seen_dropped`).
 The records are their registration's, so they go only when a full ledger makes room and drops the ended record itself (`coordination::room`: `AGENT_LIMIT`, 2048 registrations, or the file's size cap, oldest ended records nothing names first); an end not yet told then is not told.
@@ -67,7 +68,7 @@ A label outside the ledger name limit uses the session's registered name for the
 Once drawn, at most 16 ends wait for the bot to read, with an end superseded by a newer end of the same session going before the oldest (`child_end.unread_dropped`).
 So a restart neither writes a told end twice nor loses one owed, with these limits (Conductor decisions, 2026-12-04).
 A word the child sends in its next turn before the core first saw the turn before rest, within about one tick, makes that turn read as spoken: its parent gets that very report.
-A request sent and completed during a restart can miss its end line when a later read cannot distinguish it from the restored turn by its position in the session file.
+Work that begins and ends while the core is restarting or reattaching can miss an end line if the core saw no new turn begin.
 Like the letters a thread's turn read, which the ledger confirms as its intake only after the turn: a stop after the store recorded a session's next end and before the index holding the one before reached disk loses that one, and a stop after a turn that read the ends ended done and before the index saved it hands them to the thread once more.
 A newer turn supersedes an end not told yet: an end the store recorded once the child had started its next turn is never posted to a pane parent, and an end held while work below it ran is replaced by the child's next one.
 And a restart can give a pane parent's cell once more when it lands after the bell was typed and before the store saved that the parent saw the cell, the limit every status cell shares, since what a receiver was rung for is memory only.
