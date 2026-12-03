@@ -1,12 +1,12 @@
 # Notices, persistence and watches
 
-- Code: `hide-core/src/runtime/status_cells.rs`, `hide-core/src/delivery/store.rs`, `hide-core/src/delivery/ledger.rs`, `hide-core/src/delivery/watch.rs`, `hide-core/src/delivery/worker.rs`
+- Code: `hide-core/src/runtime/status_cells.rs`, `hide-core/src/runtime/child_ends.rs`, `hide-core/src/delivery/store.rs`, `hide-core/src/delivery/ledger.rs`, `hide-core/src/delivery/watch.rs`, `hide-core/src/delivery/worker.rs`
 - Index: [delivery.md](../delivery.md)
 
 ## Hide's notices are status cells
 
 What Hide itself has to tell an agent is never a letter: it is the state of one subject, held once for the party responsible for it (`hide-core/src/runtime/status_cells.rs`, with-hide/hide-private `docs/missions.md` for a mission's).
-A subject is a mission node or the mission itself (`node:<mission>:<node>`, `mission:<mission>`) for its Conductor, or a mission node for its worker or a checker of it (its check to review, a failed result, a conflict, a fix the operator asked for), a child agent (`child:<pane>`) for the agent that answers for it (its row's parent, [Commands and caller identity](commands.md#commands-and-caller-identity)) or its watch observer, a letter (`letter:<id>`) for its sender, or a heal (`heal:go-on:<agent>` for the resumed agent itself, `heal:children:<parent>:<batch>` for its parent, [ARCHITECTURE.md](../ARCHITECTURE.md), the heal).
+A subject is a mission node or the mission itself (`node:<mission>:<node>`, `mission:<mission>`) for its Conductor, or a mission node for its worker or a checker of it (its check to review, a failed result, a conflict, a fix the operator asked for), a child agent (`child:<pane>`) for the agent that answers for it (its row's parent, [Commands and caller identity](commands.md#commands-and-caller-identity)) or its watch observer, a child's end (`end:<pane>`, [A child that ends without a word](#a-child-that-ends-without-a-word)) for its parent, a letter (`letter:<id>`) for its sender, or a heal (`heal:go-on:<agent>` for the resumed agent itself, `heal:children:<parent>:<batch>` for its parent, [ARCHITECTURE.md](../ARCHITECTURE.md), the heal).
 Each subject has one cell, computed from facts Hide already holds: a mission's recorded wakes (CI, review, merge, raise, warning, a line that opened again, a worker's fix), a watch's warnings, a blocked child, and the notices about a letter or brief whose input is unconfirmed, whose bells are spent, whose session cannot be read or whose recipient's wake failed, and what a heal owes (the line to go on and what became of a parent's children).
 A new fact about the same subject updates its cell, so one cause is one cell however often it is evaluated, and the cell is gone once its cause resolves: a passed CI or a merge ends a failed CI's cell, a child that moves ends its blocked cell, activity ends a watch's warning.
 A cell is standing (a warning, a failed CI, changes requested, a raise, a blocked child) or news (a merge, a revival, a letter that ended); news is shown once and then gone.
@@ -27,6 +27,21 @@ Whom the operator is told about follows from the cells: an observer that did not
 What the operator reads, the safety-net card's row and the phone, words the cell's typed fact in the operator's language; the English line is for agents only.
 
 Known limit: the cells of the notices judged in memory (a blocked child, an unconfirmed input, a spent bell, an unreadable session, a failed wake) are memory only, so a restart of hided loses their news, while the facts behind a standing one are judged again and stand again.
+
+## A child that ends without a word
+
+A delegated child whose turn finished or stopped with nothing of its own still running (`agent_state::turn::turn_end`, over the rest rule `rests_on_nothing` a mission's stopped worker shares), and that sent its parent no report, request, block or reply since that turn began (`Letter::rings`), is told to its parent at once, once per turn (`hide-core/src/runtime/child_ends.rs`, operator decision 2026-12-03); the watch's quiet warning twenty minutes on stays as it is.
+A program that ended mid-turn counts too: the pane read that finds a registration's pane gone while its turn worked marks the registration in the ledger (`AgentRecord::left`: the turn's start and when the pane went, written only by `coordination::end_gone`), and the end is told as exited; a ledger an older build wrote has no mark, so its ended children tell nothing.
+The mark is its record's, so it goes only when a full ledger makes room and drops the ended record itself (`coordination::room`: `AGENT_LIMIT`, 2048 registrations, or the file's size cap, oldest ended records nothing names first); an exit not yet told then is not told.
+A mission's Conductor, workers and checkers (read from the mission book, never from a brief), a session with no parent, and a child still at work or asking are left out.
+
+An agent parent in a pane gets one standing cell, `end:<pane>`, whose revision is the turn's start, and is rung once while it rests; its first line is the end as a conversation draws it (`✓ <name>`, or `■ <name> (<reason>)` with `interrupted`, `error`, `limit` or `exited`), and the rest says what happened and the commands to read the child's screen, send it the next step or end it.
+The cell is taken back once the end is no longer owed: the child moved, wrote its parent, or went.
+A Hide Bot thread parent gets a `session_end` item in its conversation, which wakes it at rest the way a request letter does; a thread at work reads every unread end with its next turn, together, and the ends are marked read in the thread's file once a turn that read them ended done ([Hide Bot](../ui-behavior/hide-bot.md)).
+
+Nothing owed is stored: the core reads the ends again whenever the rows or the ledger moved.
+What was told is kept where the parent reads it, the cell's seen revision in the ledger's `seen` table and the thread's item with its `read` mark in the thread's file, so a restart neither repeats a told end (it reads the turn's start as the session's request, never later than before) nor loses one owed.
+Each pass logs a newly told end once (`child_end.told`, with the child's registration and pane, the parent's pane or thread, and the end).
 
 ## Persistence, clocks and limits
 
