@@ -11,7 +11,7 @@ The rest of the room (the session beside it, its desk, 개요, the composer's me
 
 ## The sidebar's bots and 내 차례
 
-While Settings › Labs › Hide Bot is on, the sidebar's bot section stands under the tool rows and over the 프로젝트 | 태스크 | PR switch (PRD Hide Bot 2 D-07, B1): a `봇 ⌄` head and a `+`, then a square tile per bot of the device in front, Hide first, its face (`--size-bot-face-tile`) over its name, at least `--size-bot-tile-min` wide and `--size-bot-tile` tall, as many columns as the sidebar's width holds (`SidebarBots` in `web/src/components/sidebar-bots.tsx`).
+While Settings › Labs › Hide Bot is on, the sidebar's bot section stands under the tool rows and over the 프로젝트 | 태스크 | PR switch (PRD Hide Bot 2 D-07, B1): a `봇 ⌄` head and a `+`, then a square tile per bot of the device in front, Hide first, its face (`--size-bot-face-tile`) over its name, at least `--size-bot-tile-min` wide and `--size-bot-tile` tall, as many columns as the sidebar's width holds (`SidebarBots` in `web/src/components/sidebar-bots.tsx`); while a device in front is not connected the section is not drawn, since that device's bots are not known then.
 A long name folds by words to two lines and ends in `…` past them, the whole name in the tile's hint, and every tile keeps the same height (B5).
 A tile carries no state words: a blue dot while one of its threads holds a reply no window has read, orange while a line of its threads stands in 내 차례 (`desk_threads.bots[].unread`, `turn`, B2).
 A press opens that bot's room, and the tile stays selected while its room is in front; pressed again it leaves Hide Bot for the place before it, as the hint says (B7; PRD desk-2-ui D-32).

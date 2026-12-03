@@ -192,7 +192,9 @@ export function Sidebar({ actions }: { actions: Actions }) {
           {status ? (
             <div className="border-b border-border px-md py-sm text-caption text-muted-foreground">{status}</div>
           ) : null}
-          {deskShown ? <SidebarBotSection actions={actions} selected={deskSelected} off={deskSelected ? null : direct?.desk} /> : null}
+          {/* A device in front that is not connected shows none of its bots, which are its own and unknown now; this
+              machine's are not drawn as if they were that device's (review round 1). */}
+          {deskShown && body !== "disconnected" ? <SidebarBotSection actions={actions} selected={deskSelected} off={deskSelected ? null : direct?.desk} /> : null}
           <SidebarLensSwitch actions={actions} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-content="true">
             {/* The list's slot fills the column above the lines and the footer, whichever list it holds and however
