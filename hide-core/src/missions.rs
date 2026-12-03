@@ -406,6 +406,11 @@ pub enum WaitingOn {
     Below {
         node: String,
     },
+    /// A waiting node's target, while its wait is open (PRD core-wait
+    /// D-02): what moves it is outside the mission, never its Conductor.
+    Target {
+        target: crate::waits::WaitTarget,
+    },
     /// Every line is met and nothing waits on GitHub: the Conductor's move.
     Conductor,
 }

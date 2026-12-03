@@ -524,6 +524,17 @@ fn waiting_on(
             })
         }
         NodeStatus::Working => {
+            // A waiting node has no worker and no lines: while its wait is
+            // open it waits on its target; one that failed is raised
+            // above, and a raise handled leaves it the Conductor's.
+            if view.kind == NodeKind::Wait
+                && view.wait_outcome.is_none()
+                && let Some(target) = &view.wait_target
+            {
+                return Some(WaitingOn::Target {
+                    target: target.clone(),
+                });
+            }
             if view
                 .criteria
                 .iter()
