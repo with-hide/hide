@@ -1,5 +1,6 @@
 - Open known computers faster and reconnect sooner when you return to the app.
-- Switch between computers without reloading the app when they use the same phone version.
+- Switch computers on the same phone version without reloading the app.
 - See every agent group across your computers in the All tab.
 - Read tool runs, letters and questions in conversations, and tap links to open them.
 - See mission progress and review results, and tap a reviewer's mark to open their conversation.
+- Status marks match the computer: a breathing grey dot for work, an orange dot for your turn.
