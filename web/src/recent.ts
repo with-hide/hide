@@ -22,6 +22,8 @@
 // and saves it, so the cycle survives a reload and a restart.
 
 import { deskOn } from "./desk";
+import { botOf } from "./deskBots";
+import { DEFAULT_BOT } from "./deskRoom";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { allProjectsCount } from "./navigation";
 import { cardTitle } from "./cardTitle";
@@ -29,9 +31,9 @@ import { translate } from "./i18n/client";
 import { remoteContext, remoteView } from "./remote";
 import { missionProjectLabel } from "./missionList";
 import { machineName, windowDeviceId } from "./screenMachine";
-import { listedWorkspaces, type AgentRow, type Checkout, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
+import { listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
-import type { Screen } from "./ui";
+import { useUiStore, type Screen } from "./ui";
 import { activeDisplay, areasOf } from "./viewLayout";
 import { workspaceViewOf } from "./workspace";
 
@@ -429,8 +431,8 @@ export type CycleDetail =
   | { kind: "mission"; project: string; status: MissionStatus }
   /** The automation kind's word, then how many of its runs were not looked at. */
   | { kind: "automation"; unseen: number }
-  /** How many of Desk's sessions ask the operator. */
-  | { kind: "desk"; unread: boolean }
+  /** Whether a thread of the room's bot holds an unread reply, and the bot, whose face the row wears (PRD Hide Bot 2 D-19). */
+  | { kind: "desk"; unread: boolean; bot: DeskBot | null }
   | { kind: "text"; text: string };
 
 /** What a switcher row draws and what committing it names. */
@@ -541,7 +543,10 @@ export function placeItem(rest: SnapshotRest | null, place: RecentPlace): CycleI
     case "desk": {
       const state = useShellStore.getState();
       if (!deskOn(state.desk)) return null;
-      return { key, title: "", detail: { kind: "desk", unread: state.deskThreads?.unread ?? false }, kind: "desk", chip: null, agent: null, target: { kind: "desk" } };
+      // Desk opens on the bot room last in front, so the row is that bot's: its name and its face.
+      const bot = botOf(state.desk, useUiStore.getState().deskRoom.bot ?? DEFAULT_BOT);
+      const unread = (bot ? state.deskThreads?.bots?.find((one) => one.bot === bot.id)?.unread : undefined) ?? state.deskThreads?.unread ?? false;
+      return { key, title: bot?.name ?? "", detail: { kind: "desk", unread, bot }, kind: "desk", chip: null, agent: null, target: { kind: "desk" } };
     }
   }
 }

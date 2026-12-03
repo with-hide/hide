@@ -85,15 +85,16 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
 
-    // The row carries the dot alone; the question stands in 내 차례 with the Hide face.
-    const row = page.locator("[data-desk-sidebar-row]");
-    await expect(row.locator("[data-desk-sidebar-unread]")).toBeVisible();
-    await expect(row).toContainText("Hide Bot");
+    // The Hide tile carries its dot alone, orange while its question stands in 내 차례 with the Hide face (PRD Hide Bot 2 B2).
+    const row = page.locator('[data-sidebar-bot="hide"]');
+    await expect(row).toHaveAttribute("data-sidebar-bot-dot", "turn");
+    await expect(row).toContainText("Hide");
     const ask = page.locator('[data-desk-ask="1"]');
     await expect(ask).toHaveAttribute("data-desk-ask-kind", "question");
     await expect(ask.locator("[data-hide-bot-face]")).toBeVisible();
     await expect(ask).toContainText("어제 머지된 PR 요약해 줘");
-    await expect(ask.locator("[data-desk-ask-line]")).toHaveText(QUESTION);
+    // Its line names the bot that asks before the question (PRD Hide Bot 2 B18, drawing ①).
+    await expect(ask.locator("[data-desk-ask-line]")).toHaveText(`Hide · ${QUESTION}`);
 
     // Its press opens Hide Bot on the thread's replies tab, from the Workspace.
     await page.locator('[data-desk-ask-open="1"]').click();
@@ -104,7 +105,7 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
     await expect(page.locator('[data-desk-thread-row="1"]')).toHaveAttribute("data-desk-thread-selected", "true");
 
     // Read there, the dot and the 내 차례 line go.
-    await expect(row.locator("[data-desk-sidebar-unread]")).toHaveCount(0);
+    await expect(row).not.toHaveAttribute("data-sidebar-bot-dot");
     await expect(ask).toHaveCount(0);
   } finally {
     daemon.stop();
@@ -140,7 +141,7 @@ test("a thread's row shows Hide AI's line, an unread question's dot and its post
     await enterWorkspace(page, "fixture");
 
     // Hide Bot's room with no thread open: the row is unread and asks.
-    await page.locator("[data-desk-sidebar-row]").click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
     const row = page.locator('[data-desk-thread-row="1"]');
     await expect(row).toHaveAttribute("data-desk-thread-unread", "asking");
     await expect(row.locator('[data-desk-thread-dot="asking"]')).toBeVisible();

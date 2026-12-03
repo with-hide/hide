@@ -1,0 +1,199 @@
+import { useEffect, useRef } from "react";
+import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
+import type { DeskSelection } from "../../desk";
+import { composingKey } from "../../keys";
+import type { BotDraft } from "../../deskBots";
+import { useInterfaceTranslation } from "../../i18n/client";
+import { cn } from "../../lib/utils";
+import type { DeskAgent, DeskAgentId, DeskBot } from "../../snapshot";
+import { BotFace } from "../bot-mark";
+import { Note } from "../settings-rows";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
+import { Button } from "../ui/button";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { DeskAgentBar } from "./desk-composer";
+
+/** A bot's name, in characters (`DESK_BOT_NAME_CHARS`). */
+export const BOT_NAME_CHARS = 24;
+/** The Select's value for no default project; a project's id is never empty. */
+const NO_PROJECT = "none";
+
+/**
+ * The bot settings window (PRD Hide Bot 2 D-09, B4, B6, B8, B9, B29; drawing ⑤): the name with its count, the face
+ * (the animal and tile colour picked, a picture, or the ones the name gives), the agent and model a new post takes,
+ * the default project, the words always added and the Memory switch, then `봇 지우기…` (dimmed with its reason for the
+ * default bot) and the one primary action. A refusal is said under the fields; the window stays until the core
+ * takes the save. Drawn from props: the caller owns the core calls (`BotWindows`).
+ */
+export function BotSettingsDialog({ open, bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onClose, onAgentSettings }: {
+  open: boolean;
+  /** The bot whose settings these are; null makes a new one. */
+  bot: DeskBot | null;
+  /** `이름 바꾸기`: the name field takes the keyboard with its words selected. */
+  rename?: boolean;
+  draft: BotDraft;
+  agents: readonly DeskAgent[];
+  /** The registered projects of this machine, a bot's default project among them. */
+  projects: readonly { id: string; name: string }[];
+  busy: boolean;
+  /** The refusal's words, or null. */
+  error: string | null;
+  onDraft: (draft: BotDraft) => void;
+  onPhoto: () => void;
+  onSave: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+  onAgentSettings: () => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  const name = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open || !rename) return;
+    const frame = requestAnimationFrame(() => name.current?.select());
+    return () => cancelAnimationFrame(frame);
+  }, [open, rename]);
+  const set = (part: Partial<BotDraft>) => onDraft({ ...draft, ...part });
+  const look = draft.look ?? botLook(draft.name.trim() || bot?.name || "");
+  const photo = draft.photo.kind === "new" ? { url: draft.photo.url } : draft.photo.kind === "keep" && bot?.photo && draft.look === (bot.look_picked ? bot.look : null) ? { stored: bot.photo } : null;
+  const isDefault = bot?.default ?? false;
+  const gone = bot?.project?.gone ? bot.project : null;
+  // What keeps Memory from working, said while the switch is on: one condition for the note's words and its tone.
+  const memoryProblem = draft.memory ? (bot?.memory_problem ?? null) : null;
+  const chars = [...draft.name].length;
+  const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort };
+  const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogContent showCloseButton initialFocus={rename ? "container" : "first"} className="w-(--size-add-device-sheet-w)" data-bot-settings={bot ? "edit" : "create"}>
+        <DialogHeader>
+          <DialogTitle>{bot ? t("deskBots.settings.editTitle", { name: bot.name }) : t("deskBots.settings.createTitle")}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="flex flex-col gap-md">
+          <section className="flex flex-col gap-sm" aria-label={t("deskBots.settings.nameFace")}>
+            <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.nameFace")}</span>
+            <div className="flex items-center gap-sm">
+              {isDefault ? <BotFace bot={{ default: true, name: draft.name, look: null, photo: null }} size="large" />
+                : photo && "url" in photo ? <img src={photo.url} alt="" aria-hidden="true" data-bot-face="photo" className="size-(--size-bot-face-large) shrink-0 rounded-lg object-cover" />
+                : <BotFace bot={{ default: false, name: draft.name, look, photo: photo?.stored ?? null }} size="large" />}
+              <Input ref={name} aria-label={t("deskBots.settings.name")} placeholder={t("deskBots.settings.name")} value={draft.name} maxLength={BOT_NAME_CHARS * 2} onChange={(event) => set({ name: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !composingKey(event) && !busy) { event.preventDefault(); onSave(); }
+                }}
+                data-bot-settings-name="true" className="flex-1" />
+              <span className={cn("shrink-0 text-caption tabular-nums", chars > BOT_NAME_CHARS ? "text-destructive" : "text-muted-foreground")} data-bot-settings-count={chars}>{t("deskBots.settings.count", { count: chars, max: BOT_NAME_CHARS })}</span>
+            </div>
+            {isDefault ? null : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-sm">
+                  <ToggleGroup type="single" variant="swatch" aria-label={t("deskBots.settings.animal")} value={photo ? "" : look.animal} onValueChange={(value) => (value ? pickLook({ animal: value as BotAnimal }) : undefined)} data-bot-settings-animals="true">
+                    {BOT_ANIMALS.map((animal) => (
+                      <ToggleGroupItem key={animal} value={animal} variant="swatch" size="swatch" aria-label={t(`deskBots.animal.${animal}`)} data-bot-settings-animal={animal}>
+                        <span aria-hidden="true" className={cn("flex size-(--size-control) overflow-hidden rounded-md", BOT_COLOR_CLASS[look.color])}>
+                          <img src={BOT_ANIMAL_SRC[animal]} alt="" draggable={false} className="size-full select-none" />
+                        </span>
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                  <span className="flex items-center gap-sm">
+                    <Button variant="text" size="inline" className="text-caption" onClick={onPhoto} data-bot-settings-photo="true">{t("deskBots.settings.photo")}</Button>
+                    {draft.look !== null || photo ? <Button variant="text" size="inline" className="text-caption" onClick={() => set({ look: null, photo: { kind: "none" } })} data-bot-settings-from-name="true">{t("deskBots.settings.fromName")}</Button> : null}
+                  </span>
+                </div>
+                <ToggleGroup type="single" variant="swatch" aria-label={t("deskBots.settings.color")} value={photo ? "" : look.color} onValueChange={(value) => (value ? pickLook({ color: value as BotColor }) : undefined)} data-bot-settings-colors="true">
+                  {BOT_COLORS.map((color) => (
+                    <ToggleGroupItem key={color} value={color} variant="swatch" size="swatch" aria-label={t(`deskBots.color.${color}`)} data-bot-settings-color={color} className="rounded-full">
+                      <span aria-hidden="true" className={cn("block size-(--size-icon-lg) rounded-full", BOT_COLOR_CLASS[color])} />
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </>
+            )}
+          </section>
+          <section className="flex flex-col gap-xs">
+            <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
+            <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
+              <DeskAgentBar agents={agents} selection={selection}
+                onAgent={(agent: DeskAgentId) => set({ agent, model: null, effort: null })}
+                onModel={(model) => set({ model })}
+                onEffort={(effort) => set({ effort })}
+                onAgentSettings={onAgentSettings} />
+            </div>
+            <Note>{t("deskBots.settings.agentNote")}</Note>
+          </section>
+          <section className="flex flex-col gap-xs">
+            <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.project")}</span>
+            <Select value={draft.project ?? NO_PROJECT} onValueChange={(value) => set({ project: value === NO_PROJECT ? null : value })}>
+              <SelectTrigger aria-label={t("deskBots.settings.project")} data-bot-settings-project="true" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_PROJECT}>{t("deskBots.settings.projectNone")}</SelectItem>
+                <SelectSeparator />
+                {projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}
+                {gone && draft.project === gone.id ? <SelectItem value={gone.id} disabled>{gone.name}</SelectItem> : null}
+              </SelectContent>
+            </Select>
+            {gone && draft.project === gone.id ? <Note tone="warn" data-bot-settings-project-gone="true">{t("deskBots.settings.projectGone", { name: gone.name })}</Note> : <Note>{t("deskBots.settings.projectNote")}</Note>}
+          </section>
+          <section className="flex flex-col gap-xs">
+            <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.words")}</span>
+            <Textarea aria-label={t("deskBots.settings.words")} placeholder={t("deskBots.settings.wordsPlaceholder")} value={draft.words} onChange={(event) => set({ words: event.target.value })} rows={3} data-bot-settings-words="true" />
+          </section>
+          <section className="flex items-start justify-between gap-md">
+            <span className="flex min-w-0 flex-col gap-xxs">
+              <span className="text-body text-foreground">{t("deskBots.settings.memory")}</span>
+              {memoryProblem ? <Note tone="warn" data-bot-settings-memory-problem={memoryProblem}>{t(`deskBots.settings.memory.${memoryProblem}`)}</Note> : <Note>{t("deskBots.settings.memoryNote")}</Note>}
+            </span>
+            <Switch checked={draft.memory} onCheckedChange={(memory) => set({ memory })} aria-label={t("deskBots.settings.memory")} data-bot-settings-memory="true" />
+          </section>
+          {error ? <Note tone="error" data-bot-settings-error="true">{error}</Note> : null}
+        </DialogBody>
+        <DialogFooter className={bot ? "justify-between" : undefined}>
+          {bot ? (
+            isDefault
+              ? <span className="text-caption text-muted-foreground opacity-(--opacity-disabled)" data-bot-settings-delete="unavailable">{t("deskBots.menu.defaultKept")}</span>
+              : <Button variant="text" size="inline" className="text-destructive" onClick={onDelete} data-bot-settings-delete="true">{t("deskBots.settings.delete")}</Button>
+          ) : null}
+          <Button disabled={busy} onClick={onSave} data-bot-settings-save="true">{busy ? t("deskBots.settings.saving") : bot ? t("deskBots.settings.save") : t("deskBots.settings.create")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Deleting a bot asks once (B28, drawing ⑤): its threads' count and its memory are gone and that cannot be undone;
+ * the sessions it started and that still run keep running as the operator's own, said when there are any.
+ */
+export function BotDeleteDialog({ bot, busy, error, onConfirm, onClose }: { bot: DeskBot | null; busy: boolean; error: string | null; onConfirm: () => void; onClose: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <AlertDialog open={bot !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
+      {bot ? (
+        <AlertDialogContent data-bot-delete={bot.id}>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-sm"><BotFace bot={bot} size="tile" />{t("deskBots.delete.title", { name: bot.name })}</AlertDialogTitle>
+            <AlertDialogDescription className="break-keep">
+              {t("deskBots.delete.body", { count: bot.threads })}
+              {bot.running > 0 ? <> {t("deskBots.delete.running", { count: bot.running })}</> : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {error ? <Note tone="error" data-bot-delete-error="true">{error}</Note> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("deskBots.delete.cancel")}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={busy} onClick={(event) => {
+              // The window stays until the core answers, so a refusal is said here.
+              event.preventDefault();
+              onConfirm();
+            }} data-bot-delete-confirm="true">{t("deskBots.delete.confirm")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      ) : null}
+    </AlertDialog>
+  );
+}

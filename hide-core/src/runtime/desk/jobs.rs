@@ -377,6 +377,15 @@ impl Runtime {
             .map(|workspace| workspace.label.clone())
     }
 
+    /// The bot whose room thread `thread` is in (PRD Hide Bot 2 D-06), none
+    /// for a thread no line holds any more or one whose bot is being
+    /// deleted, so what it started is in no room's 개요 (B21, B50, B51).
+    pub(in crate::runtime) fn desk_thread_bot(&self, thread: u64) -> Option<String> {
+        let line = self.desk.threads.line(thread)?;
+        let bot = line.bot.as_deref();
+        (!self.desk.bots.leaving(bot)).then(|| self.desk.bots.owner(bot).to_owned())
+    }
+
     /// The thread whose line holds the session `intent` (D-28).
     pub(in crate::runtime) fn desk_intent_thread(&self, intent: &str) -> Option<u64> {
         self.desk
@@ -1059,9 +1068,11 @@ impl Runtime {
             });
         let worktree = path.is_some_and(|path| path != repo);
         let mark = self.desk_mark(intent);
+        let thread = index.threads.get(intent).copied();
         DeskJobSnapshot {
             id: intent.to_owned(),
-            thread: index.threads.get(intent).copied(),
+            thread,
+            bot: thread.and_then(|thread| self.desk_thread_bot(thread)),
             agent_id: None,
             pane_id: None,
             title: name.to_owned(),
@@ -2340,6 +2351,72 @@ pub(super) mod tests {
         assert_eq!((listed.len(), more), (MAX_OUTPUTS, false));
     }
 
+    /// PRD Hide Bot 2 B10, B21: a thread's session names its thread and
+    /// that thread's bot on its card, and the registered project it went
+    /// to is on the thread's row, kept once its card is gone; one
+    /// cancelled while it waited went nowhere.
+    #[test]
+    fn a_thread_s_row_names_the_projects_its_sessions_went_to_and_keeps_them() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 1, &["a"]);
+        let app = crate::runtime::tests::checkout("ws-app", "ws-app", "/repo", None);
+        runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+            "ws-app",
+            "app",
+            "/repo",
+            vec![app],
+        )];
+        let thread = runtime.test_seated_thread().expect("a seated thread");
+        admit(&mut runtime, "b").expect("queued");
+        admit(&mut runtime, "c").expect("queued");
+        runtime.compose_desk_sections();
+        let queued = card(&runtime, "b");
+        assert_eq!(queued.thread, Some(thread));
+        assert_eq!(queued.bot.as_deref(), Some("hide"));
+        let row = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .unwrap()
+                .rows
+                .iter()
+                .find(|row| row.number == thread)
+                .unwrap()
+                .clone()
+        };
+        let app = crate::model::DeskThreadProject {
+            id: "ws-app".into(),
+            label: "app".into(),
+        };
+        assert_eq!(
+            row(&runtime).projects,
+            std::slice::from_ref(&app),
+            "named once"
+        );
+
+        // Cancelled while it waited, `c` went nowhere; `b` still did.
+        assert!(runtime.desk_job_cancel("intent-c"));
+        runtime.compose_desk_sections();
+        let line = runtime.desk.threads.line(thread).unwrap();
+        let project = |intent: &str| {
+            line.spawned
+                .iter()
+                .find(|spawned| spawned.intent == intent)
+                .unwrap()
+                .project
+                .clone()
+        };
+        assert_eq!(project("intent-c"), None);
+        assert!(project("intent-b").is_some());
+
+        // Its card gone, the row still names where it went.
+        runtime.desk.stored.queue.clear();
+        runtime.snapshot.navigator.workspaces.clear();
+        runtime.compose_desk_sections();
+        assert_eq!(row(&runtime).projects, [app]);
+    }
+
     #[test]
     fn a_spawn_past_the_cap_waits_in_order_and_cancel_moves_the_rest_up() {
         let root = tempfile::tempdir().unwrap();
@@ -3256,7 +3333,7 @@ pub(super) mod tests {
 
     /// A row of session `session` in `pane`, asking or working or at rest.
     fn session_row(pane: &str, session: &str, asking: bool, working: bool) -> SidebarAgentSnapshot {
-        let mut row = row(pane, "working");
+        let mut row = row(pane, if working { "working" } else { "done" });
         row.session_id = Some(session.into());
         row.state.asking = asking;
         row.state.working = working;
@@ -3319,6 +3396,45 @@ pub(super) mod tests {
         let (state, asking, active, rested) = read(&runtime);
         assert_eq!((state, asking, active), (DeskThreadState::Done, 0, 0));
         assert!(rested > asked);
+    }
+
+    /// Operator 2026-12-03: a session whose own turn ended while its
+    /// children or its subagents still work is work in progress, as every
+    /// parent row reads it (`has_work_in_progress`), so its thread stays
+    /// working and never draws the resting ring meanwhile.
+    #[test]
+    fn a_thread_and_its_session_s_card_stay_working_while_its_turn_children_or_subagents_work() {
+        use crate::model::DeskThreadState;
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 4, &["b0"]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        let state = |runtime: &mut Runtime, row: SidebarAgentSnapshot| {
+            runtime.snapshot.navigator.agents = vec![row];
+            runtime.refresh_desk_jobs();
+            thread_row(runtime, thread).state
+        };
+
+        let mut children = session_row("p0", "s-b0", false, false);
+        children.children_moving = true;
+        assert_eq!(state(&mut runtime, children), DeskThreadState::Working);
+        let mut subagents = session_row("p0", "s-b0", false, false);
+        subagents.subagents = 2;
+        assert_eq!(state(&mut runtime, subagents), DeskThreadState::Working);
+        // Its own turn works while a file it opened waits to be seen, so its
+        // row stands in Needs You: the thread and the session's card both read
+        // it working, and 개요 lists it at work, not behind 끝남.
+        let mut looking = session_row("p0", "s-b0", false, false);
+        looking.group = "needs_you".into();
+        looking.turn.phase = crate::model::TurnPhase::Working;
+        assert_eq!(state(&mut runtime, looking), DeskThreadState::Working);
+        let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+        assert_eq!(card.activity, Some(DeskJobActivity::Working));
+        let rested = session_row("p0", "s-b0", false, false);
+        assert_eq!(state(&mut runtime, rested), DeskThreadState::Done);
+        let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+        assert_eq!(card.activity, Some(DeskJobActivity::Done));
     }
 
     /// D-30: a thread whose session asks draws a filled `!` while that ask

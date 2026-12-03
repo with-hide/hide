@@ -1,6 +1,6 @@
 import { UserIcon } from "lucide-react";
 import { useMemo } from "react";
-import hideBotFace from "../../../design/brand/hide-icon-blinking.svg";
+import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, type BotModeKind } from "../bots";
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
@@ -8,16 +8,19 @@ import { useSentPictures } from "../sentPictures";
 import type { DeskAttachment } from "../snapshot";
 
 /**
- * `app` is the phone bot tab's tile, an app icon's size; `tile` a device
- * tile's (the rail, Settings' rows and the sidebar's bot tiles, the phone's
- * room head), `row` a menu row's mark and a bot room's head, `line` a mark
- * inside a line of text, `badge` the corner of an agent's logo (where Hide
- * AI's owl sits) and `mark` an agent mark's own size, standing in for the
- * logo while logos are hidden.
+ * `large` is the head of a bot's settings window, `app` the phone bot tab's
+ * tile, an app icon's size, `tile` a device tile's size (the rail, Settings'
+ * rows and the phone's room head), `face` a sidebar bot tile's and the
+ * settings window's animal picker, `row` a menu row's mark and a bot room's
+ * head, `line` a mark inside a line of text, `badge` the corner of an agent's
+ * logo (where Hide AI's owl sits) and `mark` an agent mark's own size,
+ * standing in for the logo while logos are hidden.
  */
 const SIZE = {
+  large: "size-(--size-bot-face-large) rounded-lg",
   app: "size-(--size-mobile-app-icon) rounded-xl",
   tile: "size-(--size-icon-button-standard) rounded-md",
+  face: "size-(--size-bot-face-tile) rounded-lg",
   row: "size-(--size-icon-lg) rounded-sm",
   line: "size-(--size-icon) rounded-xs",
   badge: "size-(--size-hide-badge) rounded-xs",
@@ -85,10 +88,11 @@ function BotPhoto({ photo, look, size, className }: { photo: DeskAttachment; loo
 }
 
 /**
- * Hide Bot's face (PRD hide-bot-threads D-01): the blinking Hide icon
- * (`design/brand/hide-icon-blinking.svg`) wherever Hide Bot is named, the
- * sidebar row, the room's head, a reply's line, a Needs You row, the `@`
- * menu's thread and Settings › Bots; decorative, since `Hide Bot` stands
+ * The default bot's face, Hide (PRD hide-bot-threads D-01; Hide Bot 2 B6,
+ * D-19): the Hide icon at rest (`design/brand/hide-icon.svg`, never the
+ * blinking one, since a face at rest does not move) wherever Hide is named,
+ * its sidebar tile, the room's head, a reply's line, a Needs You row, the
+ * `@` menu's thread and Settings › Bots; decorative, since its name stands
  * beside it. `HideMark` stays the Hide AI mark.
  */
 export function HideBotFace({ className = "" }: { className?: string }) {

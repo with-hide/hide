@@ -13,6 +13,7 @@ import { RowButton, RowOverlayButton } from "./components/ui/row-button";
 import { FoldRow, PROJECT_COLUMN } from "./components/fold-row";
 import { EntryContextMenu, EntryDropdown } from "./components/entry-menu";
 import { SidebarHeader, type DeviceMenu } from "./components/sidebar-header";
+import { SidebarBots } from "./components/sidebar-bots";
 import { deskOn } from "./desk";
 import { Hint } from "./components/ui/tooltip";
 import { CHECKOUT_KIND_ICON } from "./components/checkout-icon";
@@ -75,7 +76,7 @@ import { PracticeInvite } from "./components/practice-invite";
 import { HerdrImportLine } from "./HerdrImport";
 import { SidebarMenus } from "./components/sidebar-menus";
 import { useShellStore } from "./store";
-import { deskReturn, deskReturnWords, pressDeskRow } from "./keyboard";
+import { deskReturn, deskReturnWords, pressBotTile } from "./keyboard";
 import { GroupMark } from "./components/group-mark";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
 import { useUiStore } from "./ui";
@@ -121,7 +122,6 @@ export function Sidebar({ actions }: { actions: Actions }) {
   // Hide Bot's row stands only while Settings › Labs › Hide Bot has it on (PRD hide-bot-threads B1, B10; desk-2-ui D-32).
   const deskShown = useShellStore((s) => deskOn(s.desk));
   const deskSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "desk");
-  const deskUnread = useShellStore((s) => s.deskThreads?.unread ?? false);
   // The runs no one has looked at yet (B1); a tool's cell keeps the operator's numbers off its screen (B41).
   const operatorAutomationsCount = useShellStore((s) => s.automations?.unseen ?? 0);
   const automationsCount = tool ? 0 : operatorAutomationsCount;
@@ -183,15 +183,6 @@ export function Sidebar({ actions }: { actions: Actions }) {
           <SidebarHeader
             compact={(preview ?? storedWidth ?? tokenPx("--size-sidebar-ideal")) < tokenPx("--size-sidebar-ideal")}
             overview={{ selected: overviewSelected, chord: overviewChord || null, onOpen: () => actions.openOverviewEntry() }}
-            desk={deskShown ? {
-              selected: deskSelected,
-              unread: deskUnread,
-              // In front, the row says where leaving goes and the chord that also leaves.
-              chord: deskSelected ? commandLabel("recent_area_tab") || null : null,
-              leaveTo: deskSelected ? deskReturnWords(deskReturn(useShellStore.getState().rest)) : null,
-              off: deskSelected ? null : direct?.desk,
-              onOpen: () => pressDeskRow(actions),
-            } : undefined}
             missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
             automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
             start={tool ? undefined : { chord: startChord || null, onOpen: () => actions.openStartPanel() }}
@@ -201,6 +192,9 @@ export function Sidebar({ actions }: { actions: Actions }) {
           {status ? (
             <div className="border-b border-border px-md py-sm text-caption text-muted-foreground">{status}</div>
           ) : null}
+          {/* A device in front that is not connected shows none of its bots, which are its own and unknown now; this
+              machine's are not drawn as if they were that device's (review round 1). */}
+          {deskShown && body !== "disconnected" ? <SidebarBotSection actions={actions} selected={deskSelected} off={deskSelected ? null : direct?.desk} /> : null}
           <SidebarLensSwitch actions={actions} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-content="true">
             {/* The list's slot fills the column above the lines and the footer, whichever list it holds and however
@@ -306,6 +300,51 @@ export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMen
     };
   }, [devices, frontId, remoteStatus, tools, tool, actions, t, viewer]);
   return { title, deviceMenu, shown };
+}
+
+/**
+ * The bot section under the tool rows (PRD Hide Bot 2 D-07, B1-B3, B12): this machine's bots with their dots, the
+ * one whose room is in front selected while Hide Bot is, folded to its head as the core keeps it.
+ */
+function SidebarBotSection({ actions, selected, off }: { actions: Actions; selected: boolean; off: readonly string[] | null | undefined }) {
+  const bots = useShellStore((s) => s.desk?.bots);
+  const totals = useShellStore((s) => s.deskThreads?.bots);
+  const folded = useShellStore((s) => s.desk?.lane.bots_folded ?? false);
+  const room = useUiStore((s) => s.deskRoom.bot);
+  const tiles = useMemo(() => (bots ?? []).map((bot) => {
+    const own = totals?.find((one) => one.bot === bot.id);
+    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false };
+  }), [bots, totals]);
+  const { t } = useInterfaceTranslation();
+  if (!bots) return null;
+  const ui = () => useUiStore.getState();
+  const leaveTo = selected ? deskReturnWords(deskReturn(useShellStore.getState().rest)) : null;
+  return (
+    <SidebarBots
+      tiles={tiles}
+      selected={selected ? room : null}
+      leave={selected ? { label: [t("desk.leave.hint"), leaveTo ? t("desk.leave.to", { place: leaveTo }) : null].filter(Boolean).join(" · "), chord: commandLabel("recent_area_tab") || null } : null}
+      folded={folded}
+      off={off}
+      onOpen={(bot) => pressBotTile(actions, bot)}
+      onFold={(next) => actions.deskBotsFold(next)}
+      onAdd={() => ui().setBotSettings({ kind: "create" })}
+      onAction={(bot, action) => {
+        switch (action) {
+          case "open":
+            return actions.openDeskBot(bot);
+          case "settings":
+            return ui().setBotSettings({ kind: "edit", id: bot });
+          case "rename":
+            return ui().setBotSettings({ kind: "edit", id: bot, rename: true });
+          case "read_all":
+            return actions.deskBotSeen(bot);
+          case "delete":
+            return ui().setBotDelete(bot);
+        }
+      }}
+    />
+  );
 }
 
 function tokenPx(name: string): number {
@@ -803,7 +842,7 @@ function RaisedAgentRow({ listed: { agent, device, chip }, context }: { listed: 
       depth={0}
       ask={agent.state.needs_you}
       selected={agent.pane_id === context.focusRowPane}
-      onOpen={(id, how) => context.actions.openSidebarRow(id, how)}
+      onOpen={(id) => context.actions.openSidebarRow(id)}
       onOpenPullRequest={(pull, external) => openRowPullRequest(context.actions, agent.pane_id, pull, external)}
       inset={PROJECT_COLUMN}
       number={context.numberOf?.(agent.pane_id, null) ?? null}
@@ -1813,7 +1852,7 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
             tree={tree}
             remote={remote}
             selected={agent.pane_id === context.focusRowPane}
-            onOpen={depth === 0 || !parent ? (id, how) => context.actions.openSidebarRow(id, how) : (id, how) => (context.actions.rowOpensBesideDesk(how) ? context.actions.openDeskSession(id) : context.actions.followRelation(parent.pane_id, id, agent.identity_label))}
+            onOpen={depth === 0 || !parent ? (id) => context.actions.openSidebarRow(id) : (id) => context.actions.followRelation(parent.pane_id, id, agent.identity_label)}
             onOpenPullRequest={(pull, external) => openRowPullRequest(context.actions, agent.pane_id, pull, external)}
             inset={inset}
             // A tree row is one line with no branch (B14); the popover names a differing branch.

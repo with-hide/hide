@@ -48,6 +48,7 @@ The macOS app icon at `desktop/resources/hide-icon-1024.png` is the mark inside 
 `design/brand/hide-icon-blinking.svg` is that app icon drawn as vectors and set moving in a three-second loop: the face rises six pixels and settles, the eyes look left and then right with the lime shape and beak following a little, and the eyes blink twice along the face's tilt.
 It was drawn in LottieFiles Creator over a trace of `hide-icon-1024.png` and exported as SVG with SMIL animation, so it plays inside an `<img>` with no script, GitHub's README included.
 The site header and the repository README show it; it is the mark at ease, so it never stands for loading, progress or an agent's state, and inside the app it appears only where a PRD puts it.
+`design/brand/hide-icon.svg` is the same file with its `<animateTransform>` elements removed, the resting pose, which the app draws as Hide's face wherever a bot's face stands, since a face at rest does not move (PRD Hide Bot 2 B6, `HideBotFace` in `web/src/components/bot-mark.tsx`); `site/public/assets/hide-icon.svg` is a copy of it.
 The mobile web icons in `web/public/m/` are size derivatives of the full square mark.
 
 ## The owl character

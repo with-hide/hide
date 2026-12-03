@@ -4,15 +4,39 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAttachment, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
-/** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back. */
+/** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
+export type AskWay = "choice" | "direct";
+
+/** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back; `intent` keys a new post, so one sent again makes one thread (B52). */
 export type DeskThreadCall =
-  | { send: { thread?: number; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay } }
   | { read: { thread: number; before?: number } | { pane: string; before?: number } }
-  | { list: { before: number } }
-  | { cancel: { thread: number } };
+  | { list: { before: number; bot?: string } }
+  | { cancel: { thread: number } }
+  | { bot_create: DeskBotEdit }
+  | { bot_edit: DeskBotEdit & { id: string } }
+  | { bot_delete: { id: string } };
+
+/**
+ * A bot's settings as a window sends them (PRD Hide Bot 2 B4, B6, B8, B9): each field named is set and each left out
+ * stays; `look: null` reads the face from the name again, `photo` is the stage of a picture the window uploaded, and
+ * `project: null` clears it. `intent` keys a create, so one sent again makes no second bot.
+ */
+export type DeskBotEdit = {
+  name?: string;
+  look?: DeskBotLook | null;
+  photo?: string;
+  agent?: DeskAgentId | null;
+  model?: string | null;
+  effort?: string | null;
+  project?: string | null;
+  words?: string;
+  memory?: boolean;
+  intent?: string;
+};
 
 type Answer<C> = C extends { send: unknown }
   ? { thread: number }
@@ -20,7 +44,11 @@ type Answer<C> = C extends { send: unknown }
     ? DeskThreadPage
     : C extends { list: unknown }
       ? DeskThreadListPage
-      : DeskThreadCancelled;
+      : C extends { cancel: unknown }
+        ? DeskThreadCancelled
+        : C extends { bot_delete: unknown }
+          ? { bot: string }
+          : { bot: string };
 
 export type { CallAnswer } from "./windowCall";
 

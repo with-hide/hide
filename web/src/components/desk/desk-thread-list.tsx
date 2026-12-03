@@ -7,13 +7,16 @@
 // dot at its left edge. The rows are the core's (`desk_threads`); a press
 // opens the thread at the right.
 
-import { Fragment, type ReactNode } from "react";
+import { ChevronDownIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
-import { HideBotFace } from "../bot-mark";
+import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
+import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
+import { mentionWords } from "../../desk";
 import { THREAD_STATE, sameDay, threadStateWord } from "../../deskThreads";
 import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
@@ -22,18 +25,24 @@ import { StatusMark } from "../status-mark";
 import { PicturePreview } from "../conversation/image-preview";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
+import { Hint } from "../ui/tooltip";
 import { SentFiles } from "./desk-chat";
+import { useOverflowing } from "./useOverflowing";
+import { callDeskThreads } from "../../deskThreadCall";
+import { useShellStore } from "../../store";
 
 /**
  * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
  * else the session its reply started, else the letter it handed.
  */
 /**
- * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`), read over the preview's
+ * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`) and its mentions read as
+ * their names (`mentionWords`), read over the preview's
  * first 200 characters so a line of marks alone (a code fence's opening) gives way to the words after it; a reply of
  * marks alone and no words shows its first line as written, the only thing it has to show.
  */
-function firstWords(text: string): string {
+function firstWords(reply: string): string {
+  const text = mentionWords(reply);
   return markdownPlainText(text).split("\n")[0] || text.split("\n").find((line) => line.trim())?.trim() || text;
 }
 
@@ -74,7 +83,18 @@ function countsText(row: Pick<DeskThreadRow, "replies" | "sessions">, t: ReturnT
  * read even while a card or a native question still waits; no row has a fill or dims as a whole. The last line is
  * `답글 n · 세션 n`, a stopped thread's red `멈춤` before it, and `취소` on a post still waiting for a seat (B8, B10, B24).
  */
-export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; cancelFailed?: boolean; onOpen: () => void; onCancel?: () => void }) {
+export function DeskThreadRowView({ row, selected, jobs, bot = null, cancelFailed = false, onOpen, onCancel, onFilter }: {
+  row: DeskThreadRow;
+  selected: boolean;
+  jobs: Readonly<Record<string, DeskJob>>;
+  /** The room's bot, whose face stands for a reply with no agent named (PRD Hide Bot 2 B6); Hide's when null. */
+  bot?: DeskBotFaceOf | null;
+  cancelFailed?: boolean;
+  onOpen: () => void;
+  onCancel?: () => void;
+  /** A press on the project at the end of the last line: the room shows that project's threads (B11). */
+  onFilter?: (project: string) => void;
+}) {
   const { t } = useInterfaceTranslation();
   const preview = previewText(row, jobs, t);
   const counts = countsText(row, t);
@@ -86,6 +106,7 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
     ? { kind: preview.summary ? "summary" : "line", text: preview.text }
     : row.state === "done" || stopped ? null : { kind: "state", text: threadStateWord(row.state, row.wait, t) };
   const shownFiles = row.attachments.length;
+  const projects = row.projects ?? [];
   return (
     <div
       className={cn("group/thread relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md hover:bg-accent", selected && "bg-accent shadow-[inset_2px_0_0_var(--primary)]")}
@@ -101,7 +122,7 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
           <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
           <ThreadClock at={row.at_unix_ms} />
         </div>
-        {row.text ? <p className={cn("mt-xxs min-w-0 truncate text-subhead text-foreground", row.unread && "font-semibold")} data-desk-thread-text="true">{row.text}</p> : null}
+        {row.text ? <RowPost thread={row.number} text={row.text} cut={row.text_cut} unread={row.unread} /> : null}
         {shownFiles > 0 ? (
           <div className="mt-xs self-start [&_button]:pointer-events-auto" data-desk-thread-files={row.files}>
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
@@ -110,14 +131,15 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
         {line ? (
           <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-muted-foreground" data-desk-thread-preview={line.kind}>
             <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
-            {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex shrink-0"><AgentMark kind={row.agent} className="size-(--size-tree-mark)" /></span> : <HideBotFace className="size-(--size-tree-mark)" />}
+            {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex shrink-0"><AgentMark kind={row.agent} className="size-(--size-tree-mark)" /></span> : bot ? <BotFace bot={bot} size="mark" /> : <HideBotFace className="size-(--size-tree-mark)" />}
             <span className="min-w-0 truncate">{line.text}</span>
           </p>
         ) : null}
-        {stopped || counts || cancelFailed || (row.state === "waiting" && onCancel) ? (
+        {stopped || counts || projects.length > 0 || cancelFailed || (row.state === "waiting" && onCancel) ? (
           <div className="mt-sm flex min-w-0 items-center gap-md text-caption text-muted-foreground">
             {stopped ? <span className={cn("font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
             {counts ? <span data-desk-thread-replies={row.replies} data-desk-thread-sessions={row.sessions}>{counts}</span> : null}
+            {projects.length > 0 ? <RowProjects projects={projects} onFilter={onFilter} /> : null}
             {row.state === "waiting" && onCancel ? (
               <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>
             ) : null}
@@ -127,6 +149,78 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
       </div>
     </div>
   );
+}
+
+/**
+ * The thread's first post on its row (operator 2026-12-03): up to six lines, and past them `더 보기`, which shows it whole
+ * on the row, and `접기`, which folds it again. The row holds only the post's first 1 KiB, which ends in `…` when there is
+ * more; `더 보기` then reads the post whole from its thread, as `첫 글 복사` does, keeping it while the row is drawn, and
+ * shows the row's part until it comes. The rest of the row still opens the thread.
+ */
+function RowPost({ thread, text, cut, unread }: { thread: number; text: string; cut: boolean; unread: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const block = useRef<HTMLParagraphElement>(null);
+  const [whole, setWhole] = useState(false);
+  const [full, setFull] = useState<string | null>(null);
+  const long = useOverflowing(block, !whole, text) || cut;
+  const unfold = () => {
+    setWhole(!whole);
+    if (whole || !cut || full !== null) return;
+    void callDeskThreads({ read: { thread } }).then((page) => {
+      if (page.ok) setFull(page.value.head.text);
+      else useShellStore.getState().noteDiagnostic(`desk thread post: ${page.code}`);
+    });
+  };
+  return (
+    <>
+      <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? (full !== null || !cut ? "whole" : "reading") : long ? "folded" : "short"}>
+        {whole && full !== null ? full : cut ? `${text}…` : text}
+      </p>
+      {long || whole ? (
+        <Button variant="text" size="inline" className="pointer-events-auto self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>
+          {t(whole ? "desk.list.postLess" : "desk.list.postMore")}
+          {whole ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Where a thread's sessions went (PRD Hide Bot 2 D-14, B10): the first registered project's name with `+n` for the
+ * rest, after the counts; a press shows that project's threads alone (B11), the rest in its hint.
+ */
+function RowProjects({ projects, onFilter }: { projects: readonly { id: string; label: string }[]; onFilter?: (project: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const first = projects[0]!;
+  const rest = projects.length - 1;
+  const words = (
+    <>
+      <FolderIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      <span className="min-w-0 truncate">{first.label}</span>
+      {rest > 0 ? <span className="shrink-0 tabular-nums">+{rest}</span> : null}
+    </>
+  );
+  const all = projects.map((project) => project.label).join(", ");
+  return onFilter ? (
+    <Hint label={rest > 0 ? all : t("deskBots.project.filter", { name: first.label })}>
+      <Button variant="text-link" size="inline" className="pointer-events-auto min-w-0 gap-xxs text-caption font-normal text-muted-foreground" data-desk-thread-project={first.id} onClick={() => onFilter(first.id)}>{words}</Button>
+    </Hint>
+  ) : <span className="flex min-w-0 items-center gap-xxs" title={all} data-desk-thread-project={first.id}>{words}</span>;
+}
+
+/** What a thread row's right-click offers (PRD Hide Bot 2 D-13, B12, drawing ③). */
+export type ThreadRowAction = "open" | "unread" | "mention" | "copy" | "stop" | "cancel";
+
+function rowMenu(row: DeskThreadRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
+  return [
+    { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
+    { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread ? t("deskBots.row.unreadAlready") : null },
+    { id: "mention", label: t("deskBots.row.mention"), unavailable: null, separated: true },
+    { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
+    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" ? null : t("deskBots.row.stopNone"), separated: true },
+    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" ? null : t("deskBots.row.cancelNone") },
+  ];
 }
 
 /** One day's caption over its first post, the newest day `오늘` (frame ①): words and a line, no box. */
@@ -148,9 +242,16 @@ function DayCaption({ at }: { at: number }) {
 /** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
 export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
 
-export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, empty, onMore, onOpen, onCancel }: {
+export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, empty, filtered = null, onMore, onOpen, onCancel, onFilter, onAction }: {
   rows: readonly DeskThreadRow[];
   more: boolean;
+  /** The room's bot (PRD Hide Bot 2 D-06). */
+  bot?: DeskBotFaceOf | null;
+  /** The room's project filter left no row: the list says so with the way back to every project (B11). */
+  filtered?: { onClear: () => void } | null;
+  onFilter?: (project: string) => void;
+  /** A row's right-click (B12); absent, a row has no menu. */
+  onAction?: (row: DeskThreadRow, action: ThreadRowAction) => void;
   loading?: boolean;
   failure?: ListFailure | null;
   open: number | null;
@@ -161,6 +262,14 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   onCancel: (thread: number) => void;
 }) {
   const { t } = useInterfaceTranslation();
+  if (filtered && rows.length === 0 && !more) {
+    return (
+      <p className="flex flex-col items-center gap-xs px-xl pt-xxl text-body text-muted-foreground" data-desk-thread-filtered-empty="true">
+        {t("deskBots.filter.empty")}
+        <Button variant="text-link" size="inline" onClick={filtered.onClear} data-desk-thread-filter-clear="true">{t("deskBots.filter.clear")}</Button>
+      </p>
+    );
+  }
   if (rows.length === 0 && !more) return <>{empty}</>;
   return (
     <PicturePreview>
@@ -174,7 +283,11 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
       {rows.map((row, index) => (
         <Fragment key={row.number}>
           {index === 0 || !sameDay(rows[index - 1]!.at_unix_ms, row.at_unix_ms) ? <DayCaption at={row.at_unix_ms} /> : null}
-          <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} />
+          {onAction ? (
+            <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => rowMenu(row, t)} onSelect={(action) => onAction(row, action)} data-desk-thread-menu={String(row.number)}>
+              <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />
+            </EntryContextMenu>
+          ) : <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />}
         </Fragment>
       ))}
     </div>

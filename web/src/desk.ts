@@ -756,6 +756,34 @@ export const markedMention = (mention: DeskMention) => `@${mention.kind}(${menti
 /** A mention as a session's own words say it. */
 export const namedMention = (mention: DeskMention) => `@${mention.name}`;
 
+/** Every mention token a Desk message's text holds (`markedMention`): its kind and what is between its brackets. */
+const MARKED = /@(session|project|thread)\(([^)]*)\)/g;
+
+/**
+ * The name a marked mention's chip shows, read from the token alone (`<id> <name>`), for words read without their
+ * mentions: a session's and a thread's id hold no space, and a project's id is its path, whose last folder is its
+ * name, so a path or a name with spaces still splits where the chip's name starts.
+ */
+function markedName(kind: string, inside: string): string {
+  if (kind === "project") {
+    for (let at = inside.indexOf(" "); at >= 0; at = inside.indexOf(" ", at + 1)) {
+      const path = inside.slice(0, at);
+      const name = inside.slice(at + 1);
+      if (path === name || path.endsWith(`/${name}`) || path.endsWith(`\\${name}`)) return name;
+    }
+  }
+  const space = inside.indexOf(" ");
+  return space < 0 ? inside : inside.slice(space + 1);
+}
+
+/**
+ * A Desk message's words with each mention token as the name its chip shows, for a line that draws words alone (a
+ * thread row's last reply, drawing ①), where a chip has no place and the token's id or path would read as noise.
+ */
+export function mentionWords(text: string): string {
+  return text.replace(MARKED, (_, kind: string, inside: string) => markedName(kind, inside));
+}
+
 /** An agent Desk cannot be given (B4, D-79): one Settings › Agents switched off. One not ready or not signed in can be picked and says so (B6). */
 export function agentPickable(agent: DeskAgent): boolean {
   return agent.state !== "off";

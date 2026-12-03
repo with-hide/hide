@@ -8,6 +8,8 @@ import { createActions } from "../actions";
 import { DeskScreen } from "../DeskScreen";
 import { DeskSettingsTab } from "../components/desk/desk-settings";
 import { SidebarHeader } from "../components/sidebar-header";
+import { SidebarBots } from "../components/sidebar-bots";
+import { SCENE_TILES } from "./botFixtures";
 import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
@@ -24,7 +26,7 @@ import { AGENTS, CLAUDE_OPTIONS, storyJobs } from "./deskSceneData";
 export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
   { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
-  { state: "tabs", label: "③ A thread whose sessions overflow the strip fold into +n (B13, B52)" },
+  { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, a Conductor's tab wears the mission mark, and the replies tab gathers their chips (PRD Hide Bot 2 B39, B47, B48)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
@@ -120,7 +122,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
 
   useLayoutEffect(() => {
     const thread = OPEN[state] ?? null;
-    const extra = state === "tabs" ? ["gallery", "release", "record", "1b"] : [];
+    const extra = state === "tabs" ? ["conductor", "gallery", "release", "record", "1b"] : [];
     const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread }));
     const opened = list.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {
@@ -146,7 +148,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
 
   const body = state === "needs-you" ? (
     <aside className="flex h-full w-(--size-sidebar-ideal) flex-col border-r border-sidebar-border bg-sidebar" data-hide-bot-scene-sidebar="true">
-      <SidebarHeader desk={{ selected: false, unread: true, chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
+      <SidebarHeader searchChord={null} onSearch={noop} />
+      <SidebarBots tiles={SCENE_TILES} selected={null} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       <ul className="py-xs">
         {[...asks].sort((a, b) => a.since_unix_ms - b.since_unix_ms).map((ask) => <SidebarDeskAskRow key={ask.thread} ask={{ ...ask, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />)}
       </ul>

@@ -37,7 +37,7 @@ function press(host: HTMLElement, selector: string) {
   act(() => button!.click());
 }
 
-/** B18, B46: a choice sends its words; `직접 답하기` opens one line under the choices whose words go the same way. */
+/** B18, B46, B52: a choice sends its words as a choice; `직접 답하기` opens one line under the choices whose words go as the operator's own. */
 it("sends a choice's words or the operator's own, and goes to the session it is about", async () => {
   const onAnswer = vi.fn(() => Promise.resolve(true));
   const onSession = vi.fn();
@@ -48,7 +48,7 @@ it("sends a choice's words or the operator's own, and goes to the session it is 
   expect(onSession).toHaveBeenCalledWith("w1:p4");
 
   press(host, "[data-desk-ask-choice='1']");
-  expect(onAnswer).toHaveBeenLastCalledWith("Not yet");
+  expect(onAnswer).toHaveBeenLastCalledWith("Not yet", "choice");
 
   const again = await render(<DeskBotAskCard item={ask} onAnswer={onAnswer} onSession={onSession} />);
   expect(again.querySelector("[data-desk-ask-own]")).toBeNull();
@@ -59,7 +59,15 @@ it("sends a choice's words or the operator's own, and goes to the session it is 
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
   press(again, "[data-desk-ask-send]");
-  expect(onAnswer).toHaveBeenLastCalledWith("Wait for Monday");
+  expect(onAnswer).toHaveBeenLastCalledWith("Wait for Monday", "direct");
+});
+
+// Verifier round 2 (O1): a made bot's card said Hide Bot asked.
+it("is headed by the asking bot's name, and Hide Bot's with none given", async () => {
+  const made = await render(<DeskBotAskCard item={ask} who="Release" onAnswer={() => Promise.resolve(true)} onSession={() => undefined} />);
+  expect(made.querySelector("[data-desk-ask-card]")?.getAttribute("aria-label")).toBe("Release asks you");
+  const hide = await render(<DeskBotAskCard item={ask} onAnswer={() => Promise.resolve(true)} onSession={() => undefined} />);
+  expect(hide.querySelector("[data-desk-ask-card]")?.getAttribute("aria-label")).toBe("Hide Bot asks you");
 });
 
 /** A refused answer leaves the card to answer again; an answered card, or one the agent's next question replaced, is one dim line with nothing to press. */

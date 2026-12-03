@@ -20,7 +20,7 @@ import { DeskPaneReturn } from "../components/desk/desk-entry";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
-import { GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
+import { botGlance, GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
 import { LineButton } from "../LinkSessions";
 import { OutputShelf } from "../components/desk/output-shelf";
 import { FileDropZone } from "../components/desk/file-drop";
@@ -29,6 +29,8 @@ import { PreviewTileView, type TileFile } from "../components/desk/preview-tile"
 import type { Preview } from "../filePreview";
 import { MarkdownText } from "../MarkdownText";
 import { SidebarHeader } from "../components/sidebar-header";
+import { SidebarBots } from "../components/sidebar-bots";
+import { SCENE_TILES } from "./botFixtures";
 import { DeskMentionMenu } from "../components/desk/desk-mention-menu";
 import { DeskCommandMenu, type DeskCommandPanel } from "../components/desk/desk-command-menu";
 import { DeskOutputs } from "../components/desk/desk-outputs";
@@ -49,7 +51,7 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { DeskCommand, DeskGlanceFile, DeskRecord, GlanceFolds, GlanceTab, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { missionFixture } from "./MissionScene";
 import {
   AGENTS, AGENTS_PREPARING, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
@@ -63,11 +65,9 @@ export const DESK_SCENES = [
   { state: "s2b", label: "2-1 현황 묻기 (B7, D-24)" },
   { state: "s3", label: "3 카드 상태 모음 (B16-B24, B36-B39)" },
   { state: "s4", label: "4 Desk 옆에 연 세션 (B2, B6, B8, B9)" },
-  { state: "glance", label: "한눈에: 세션 탭, 끝남은 접힘" },
-  { state: "glance-open", label: "한눈에: 세 묶음을 모두 편 세션 탭" },
-  { state: "glance-files", label: "한눈에: 파일 탭" },
-  { state: "glance-opener", label: "한눈에: 접힌 데스크를 여는 ‹ 뷰 n" },
-  { state: "glance-crumb", label: "한눈에: 세션 위 길 표시 ‹ 한눈에 ›" },
+  { state: "glance", label: "개요: 미션, 세션, 파일, 끝난 것과 나머지는 접힘" },
+  { state: "glance-empty", label: "개요: 모을 것이 없는 봇은 한 줄" },
+  { state: "glance-crumb", label: "개요: 세션 위 길 표시 ‹ 개요 ›" },
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
   { state: "s8", label: "8 Desk 대화도 세션과 같은 줄 (글 ●, 회색 도구 줄, 새 세션, 편지 띠)" },
@@ -131,7 +131,8 @@ function SceneSidebar({ jobs, selected }: { jobs: readonly DeskJob[]; selected: 
   const projects = [...new Set(jobs.map((job) => job.project.label))];
   return (
     <aside className="flex w-(--size-sidebar-ideal) shrink-0 flex-col gap-xs border-r border-sidebar-border bg-sidebar px-xs py-sm text-sidebar-foreground" data-desk-scene-sidebar="true">
-      <SidebarHeader desk={{ selected: selected === null, unread: false, chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
+      <SidebarHeader searchChord={null} onSearch={noop} />
+      <SidebarBots tiles={SCENE_TILES} selected={selected === null ? "hide" : null} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       {projects.map((project) => {
         const rows = jobs.filter((job) => job.project.label === project && job.state !== "moved_out");
         return (
@@ -332,13 +333,13 @@ const S7_DESK = [
 const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: { kind: "mission", mission: "mission-1" } })];
 
 /** Desk's room as a scene sets it. */
-function Room({ chat, session = null, glance = false, panel = null, opener = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode; opener?: number | null }) {
-  return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} opener={opener} onOpener={noop} onDim={noop} onWidth={noop} />;
+function Room({ chat, session = null, glance = false, panel = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode }) {
+  return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
-/** 한눈에 over the story's jobs: their Views, a file Desk's agent opened, and more than the list shows. */
-function SceneGlance({ jobs, tab = "sessions", folds }: { jobs: Record<string, DeskJob>; tab?: GlanceTab; folds?: GlanceFolds }) {
-  const cards = Object.values(jobs);
+/** 개요 over the story's jobs: the mission a thread started, the sessions, their Views and a file the bot opened, past the newest three (drawing ⑬). */
+function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; empty?: boolean }) {
+  const cards = Object.values(jobs).map((card, at) => ({ ...card, thread: 6 + at }));
   const listed = ["gallery", "release", "mention", "record"].map((id) => jobs[id]!);
   const files: DeskGlanceFile[] = [
     { ...OUTPUTS.compareLight, pane_id: jobs.gallery!.pane_id },
@@ -347,8 +348,10 @@ function SceneGlance({ jobs, tab = "sessions", folds }: { jobs: Record<string, D
     { ...OUTPUTS.galleryPage, pane_id: jobs.gallery!.pane_id },
     { ...OUTPUTS.notes, pane_id: jobs.release!.pane_id },
     ...[1, 2, 3, 4].map((at) => ({ ...OUTPUTS.light1, id: `light-${at}`, label: `light-${at}.png`, pane_id: jobs.gallery!.pane_id })),
-  ];
-  return <GlancePanel glance={{ sessions: listed.map((job) => job.pane_id!), files, files_more: 2 }} cards={cards} tab={tab} folds={folds} onTab={noop} onGroup={noop} onSession={noop} onFile={noop} onFold={noop} />;
+  ].map((file, at) => ({ ...file, opened_at_unix_ms: Date.now() - (3 + at * 9) * 60_000 }));
+  const glance = { sessions: empty ? [] : listed.map((job) => job.pane_id!), files: empty ? [] : files, files_more: empty ? 0 : 2, ...(empty ? {} : { bot_files_more: { hide: 2 } }) } satisfies DeskGlance;
+  const titles = ["1.3.1 릴리스 준비됐어?", "Windows 설치 확인", "1.3.1 서명 확인", "TestFlight 빌드 번호 정리"];
+  return <GlancePanel glance={botGlance(glance, empty ? [] : cards, "hide")} threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />;
 }
 
 export function DeskScene({ params }: { params: URLSearchParams }) {
@@ -418,14 +421,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "glance":
       body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} />} />;
       break;
-    case "glance-open":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} folds={{ turn: false, working: false, ended: false }} />} />;
-      break;
-    case "glance-files":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} tab="files" />} />;
-      break;
-    case "glance-opener":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} />} opener={3} />;
+    case "glance-empty":
+      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} empty />} />;
       break;
     case "glance-crumb": {
       const thread = galleryThread();

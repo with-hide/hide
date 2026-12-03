@@ -1,28 +1,33 @@
 // A Hide Bot thread at the room's right (PRD hide-bot-threads D-15, B11-B16,
 // B21, B31, B52; Doop ThreadTop, ThreadTab): the thread's first post, a tab
 // strip of its replies and of each session it started, in the order they
-// started, folded into `+n` past the panel's width, and under it the replies
+// started, the session tabs sliding past the panel's width, and under it the replies
 // with the thread's own box or the session tab's panel. The thread's body is
 // read by `desk_thread_call` `read`, again whenever its row's `rev` moves;
 // the reply being written comes through `desk_live`.
 
-import { ChevronDownIcon, XIcon } from "lucide-react";
+import { EntryContextMenu, type MenuEntry } from "../entry-menu";
+import { commandLabel } from "../../shortcutLabels";
+import { WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
 import { callDeskThreads } from "../../deskThreadCall";
-import { fitTabs } from "../../deskThreads";
+import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskItem, DeskJob, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { RowOverlayButton } from "../ui/row-button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
 import { PicturePreview } from "../conversation/image-preview";
 import { MentionText, SentFiles } from "./desk-chat";
+import { PostMenu, type DeskPostMenu, type QuotedPost } from "./post-menu";
+
+/** What the head's menu names before the thread's page is read; no menu is drawn then. */
+const NO_POST: QuotedPost = { item: 0, who: null, at_ms: 0, text: "", mentions: [] };
 import { ThreadClock } from "./desk-thread-list";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
@@ -106,12 +111,29 @@ export function sessionTabs(page: DeskThreadPage | null, cards: Readonly<Record<
   return (page?.spawned ?? []).map((one) => ({ job: one.job_id, pane: cards[one.job_id]?.pane_id ?? one.pane_id, card: cards[one.job_id] ?? one.card }));
 }
 
-/** A session tab's face: its agent, its name, its mark, and a dot while its card is unread (B14). */
+/** What a session tab's right-click offers (PRD Hide Bot 2 D-13, B12, drawing ⑥). */
+export type SessionTabAction = "go" | "terminal" | "mention" | "copy_name";
+
+function sessionTabMenu(tab: ThreadSessionTab, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<SessionTabAction>[] {
+  const gone = tab.pane === null ? t("deskBots.tab.gone") : null;
+  return [
+    { id: "go", label: t("deskBots.tab.go"), unavailable: gone },
+    { id: "terminal", label: t("deskBots.tab.terminal"), unavailable: gone, shortcut: commandLabel("desk_terminal") || undefined },
+    { id: "mention", label: t("deskBots.row.mention"), unavailable: gone },
+    { id: "copy_name", label: t("deskBots.tab.copyName"), unavailable: null },
+  ];
+}
+
+/**
+ * A session tab's face: its agent, or the mission mark for a Conductor (PRD Hide Bot 2 D-44, B48), its name, its mark,
+ * and a dot while its card is unread (B14).
+ */
 function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
   const card = tab.card;
   return (
     <>
-      {card ? <AgentMark kind={card.agent_kind} className="size-(--size-icon)" /> : null}
+      {card?.mission ? <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" data-desk-thread-tab-mission={card.mission.id} />
+        : card ? <AgentMark kind={card.agent_kind} className="size-(--size-icon)" /> : null}
       <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
       {card?.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
       {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-primary" data-desk-thread-tab-new="true" /> : null}
@@ -119,90 +141,88 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
   );
 }
 
-/**
- * The tab strip (Doop ThreadTab): `답글 n` first, then a tab per session the thread started; the tabs past the strip's
- * width fold into `+n`, and one picked from there comes into the strip (`fitTabs`, B13, B52). An ended session's tab
- * stays, dimmed, and opens its record.
- */
-/** The `+n` fold's button, drawn and measured alike. */
-const MORE_CLASS = "mb-xxs h-(--size-control-compact) gap-xxs px-sm text-caption text-muted-foreground";
+/** The session tabs' edges faded where a tab is hidden past them, as a code block's are. */
+const SLIDE_FADE: Record<string, string | undefined> = {
+  "true-false": "[mask-image:linear-gradient(to_right,transparent,currentColor_var(--spacing-xl))]",
+  "false-true": "[mask-image:linear-gradient(to_left,transparent,currentColor_var(--spacing-xl))]",
+  "true-true": "[mask-image:linear-gradient(to_right,transparent,currentColor_var(--spacing-xl),currentColor_calc(100%-var(--spacing-xl)),transparent)]",
+};
 
-export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: { replies: number; tabs: readonly ThreadSessionTab[]; active: string | null; onReplies: () => void; onSession: (tab: ThreadSessionTab) => void }) {
+/** How far one wheel notch slides the session tabs, past which the browser's own wheel step would jump a whole page. */
+const WHEEL_LINE = 40;
+
+/**
+ * The tab strip (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html): `답글 n` stands at the left, and a tab
+ * per session the thread started follows; past the strip's width the session tabs slide under it, by two fingers or
+ * the wheel, with no scrollbar, a fade at the edge that hides more, and the chosen tab sliding into sight by itself
+ * (`revealedScroll`, as a work area's tab strip does). An ended session's tab stays, dimmed, and opens its record.
+ */
+export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, onAction }: {
+  replies: number;
+  tabs: readonly ThreadSessionTab[];
+  active: string | null;
+  onReplies: () => void;
+  onSession: (tab: ThreadSessionTab) => void;
+  /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
+  onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
+}) {
   const { t } = useInterfaceTranslation();
-  const strip = useRef<HTMLDivElement>(null);
-  const measure = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState<{ shown: number[]; folded: number[] }>({ shown: tabs.map((_, index) => index), folded: [] });
-  const chosen = active === null ? null : tabs.findIndex((tab) => tab.job === active);
+  const slide = useRef<HTMLDivElement>(null);
+  // Which ends hide a tab, each faded where it does.
+  const [hidden, setHidden] = useState({ start: false, end: false });
+  const edges = useCallback(() => {
+    const box = slide.current;
+    if (!box) return;
+    const start = box.scrollLeft > 0;
+    const end = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
+    setHidden((now) => (now.start === start && now.end === end ? now : { start, end }));
+  }, []);
   useLayoutEffect(() => {
-    const box = strip.current;
-    const sizes = measure.current;
-    if (!box || !sizes) return;
-    // Each width is a real tab's, borders included, with the gap before it; the room is the strip's inside its padding.
-    const place = () => {
-      const strip = getComputedStyle(box);
-      const list = sizes.querySelector<HTMLElement>("[data-slot='tabs-list']");
-      if (!list) return;
-      const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
-      const [repliesTab, ...sessionTabs] = Array.from(list.children) as HTMLElement[];
-      const more = (sizes.querySelector<HTMLElement>("[data-measure-more]")?.offsetWidth ?? 0) + (parseFloat(strip.columnGap) || 0);
-      const room = box.clientWidth - (parseFloat(strip.paddingLeft) || 0) - (parseFloat(strip.paddingRight) || 0) - (repliesTab?.offsetWidth ?? 0);
-      setFit(fitTabs(sessionTabs.map((tab) => tab.offsetWidth + gap), room, more, chosen === -1 ? null : chosen));
+    const box = slide.current;
+    if (!box) return;
+    const reveal = () => {
+      const tab = active === null ? null : [...box.querySelectorAll<HTMLElement>("[data-desk-thread-tab]")].find((one) => one.dataset.deskThreadTab === active);
+      if (tab) box.scrollLeft = revealedScroll(box.scrollLeft, box.clientWidth, tab.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft, tab.offsetWidth);
+      edges();
     };
-    place();
-    const resized = new ResizeObserver(place);
+    reveal();
+    const resized = new ResizeObserver(reveal);
     resized.observe(box);
     return () => resized.disconnect();
-  }, [tabs, chosen]);
+  }, [active, tabs.length, edges]);
+  useEffect(() => {
+    const box = slide.current;
+    if (!box) return;
+    // A wheel turned up or down slides the tabs sideways while they overflow; React's own wheel cannot keep the panel from scrolling too.
+    const wheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || box.scrollWidth <= box.clientWidth) return;
+      event.preventDefault();
+      box.scrollLeft += event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY) * WHEEL_LINE;
+    };
+    box.addEventListener("wheel", wheel, { passive: false });
+    return () => box.removeEventListener("wheel", wheel);
+  }, []);
   return (
-    <div ref={strip} className="relative flex min-w-0 items-end gap-xxs border-b border-border px-sm" data-desk-thread-tabs={tabs.length}>
-      {/* The tabs as they would draw, unseen, so the strip knows each one's width before it folds any. */}
-      <div ref={measure} aria-hidden="true" inert className="invisible pointer-events-none absolute left-0 top-0 flex">
-        <Tabs value="" className="gap-0">
-          <TabsList variant="folder">
-            <TabsTrigger value="replies">{t("desk.panel.replies", { count: replies })}</TabsTrigger>
-            {tabs.map((tab) => <TabsTrigger key={tab.job} value={tab.job}><SessionTabFace tab={tab} /></TabsTrigger>)}
-          </TabsList>
-        </Tabs>
-        <Button variant="ghost" size="sm" className={MORE_CLASS} data-measure-more="true">{t("desk.panel.more", { count: tabs.length })}<ChevronDownIcon className="size-(--size-icon-sm)" /></Button>
-      </div>
-      <Tabs value={active ?? "replies"} className="min-w-0 gap-0">
-        <TabsList variant="folder" aria-label={t("desk.panel.title")}>
-          <TabsTrigger value="replies" data-desk-thread-tab="replies" onClick={onReplies}>{t("desk.panel.replies", { count: replies })}</TabsTrigger>
-          {fit.shown.map((index) => {
-            const tab = tabs[index];
-            if (!tab) return null;
+    <Tabs value={active ?? "replies"} className="min-w-0 gap-0 border-b border-border px-sm" data-desk-thread-tabs={tabs.length}>
+      <TabsList variant="folder" className="w-full min-w-0" aria-label={t("desk.panel.title")}>
+        <TabsTrigger value="replies" data-desk-thread-tab="replies" onClick={onReplies}>{t("desk.panel.replies", { count: replies })}</TabsTrigger>
+        <div ref={slide} className={cn("flex min-w-0 flex-1 items-end gap-xxs overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden", SLIDE_FADE[`${hidden.start}-${hidden.end}`])} data-desk-thread-slide={hidden.start || hidden.end ? "overflow" : "fits"} onScroll={edges}>
+          {tabs.map((tab) => {
             const ended = tab.card === null || ENDED.has(tab.card.state);
-            return (
-              <TabsTrigger key={tab.job} value={tab.job} disabled={tab.pane === null} className={cn(ended && "opacity-(--opacity-secondary)")} data-desk-thread-tab={tab.job} data-desk-thread-tab-ended={ended ? "true" : undefined} onClick={() => onSession(tab)}>
+            const trigger = (
+              <TabsTrigger key={tab.job} value={tab.job} disabled={tab.pane === null} className={cn("shrink-0", ended && "opacity-(--opacity-secondary)")} data-desk-thread-tab={tab.job} data-desk-thread-tab-ended={ended ? "true" : undefined} onClick={() => onSession(tab)}>
                 <SessionTabFace tab={tab} />
               </TabsTrigger>
             );
+            return onAction ? (
+              <EntryContextMenu key={tab.job} label={t("deskBots.tab.menu")} title={tab.card?.title ?? undefined} items={() => sessionTabMenu(tab, t)} onSelect={(action) => onAction(tab, action)} data-desk-tab-menu={tab.job}>
+                {trigger}
+              </EntryContextMenu>
+            ) : trigger;
           })}
-        </TabsList>
-      </Tabs>
-      {fit.folded.length > 0 ? (
-        <DropdownMenu>
-          <Hint label={t("desk.panel.moreHint", { count: fit.folded.length })}>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className={MORE_CLASS} data-desk-thread-more={fit.folded.length}>
-                {t("desk.panel.more", { count: fit.folded.length })}
-                <ChevronDownIcon className="size-(--size-icon-sm)" />
-              </Button>
-            </DropdownMenuTrigger>
-          </Hint>
-          <DropdownMenuContent align="end">
-            {fit.folded.map((index) => {
-              const tab = tabs[index]!;
-              return (
-                <DropdownMenuItem key={tab.job} disabled={tab.pane === null} className="gap-xs" data-desk-thread-folded={tab.job} onSelect={() => onSession(tab)}>
-                  <SessionTabFace tab={tab} />
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
-    </div>
+        </div>
+      </TabsList>
+    </Tabs>
   );
 }
 
@@ -211,13 +231,22 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: 
  * most, which a press opens whole with its chips (B12), its files under it whether it is open or not (D-31), who
  * wrote it, when and on which agent, then the tab strip.
  */
-export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: DeskThreadRow; page: DeskThreadPage | null; tabs: ReactNode; onClose: () => void; onMention: Parameters<typeof MentionText>[0]["onMention"] }) {
+export function DeskThreadTop({ row, page, tabs, posts = null, onClose, onMention }: {
+  row: DeskThreadRow;
+  page: DeskThreadPage | null;
+  tabs: ReactNode;
+  /** The thread's posts' right-click, which the first post and its files carry as every post of the thread does (B12). */
+  posts?: DeskPostMenu | null;
+  onClose: () => void;
+  onMention: Parameters<typeof MentionText>[0]["onMention"];
+}) {
   const { t } = useInterfaceTranslation();
   const [whole, setWhole] = useState(false);
   useEffect(() => setWhole(false), [row.number]);
   const head = page?.head ?? null;
   // Before the page is read, the row's first files stand in for the post's.
   const files = head?.attachments ?? row.attachments;
+  const menu = head && posts ? { post: { item: head.item, who: null, at_ms: head.at_unix_ms, text: head.text, mentions: head.mentions }, actions: posts } : undefined;
   return (
     <div className="flex shrink-0 flex-col bg-sidebar" data-desk-thread-top={row.number}>
       <div className="flex h-(--size-tab-strip) items-center px-lg text-body font-semibold text-foreground">
@@ -227,14 +256,16 @@ export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: De
         </Hint>
       </div>
       {/* The opened post keeps its chips and files pressable, so the fold is a button behind it, not around it. */}
+      <PostMenu post={menu?.post ?? NO_POST} menu={menu?.actions}>
       <div className="relative flex min-w-0 px-lg">
         <RowOverlayButton hover={false} className="rounded-none" aria-label={row.title} aria-expanded={whole} data-desk-thread-head="true" onClick={() => setWhole((now) => !now)} />
         <span className="pointer-events-none relative flex min-w-0 flex-col gap-xs text-body text-foreground [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
           {whole && head ? <span className="whitespace-pre-wrap break-words"><MentionText text={head.text} mentions={head.mentions} onMention={onMention} /></span>
             : row.text || !files.length ? <span className="line-clamp-2 min-w-0">{row.text || row.title}</span> : null}
-          {files.length ? <div className="pointer-events-auto self-start" data-desk-thread-head-files={files.length}><PicturePreview><SentFiles attachments={files} small /></PicturePreview></div> : null}
+          {files.length ? <div className="pointer-events-auto self-start" data-desk-thread-head-files={files.length}><PicturePreview><SentFiles attachments={files} small menu={menu} /></PicturePreview></div> : null}
         </span>
       </div>
+      </PostMenu>
       <p className="flex items-center gap-xxs px-lg pt-xs pb-sm text-micro text-muted-foreground">
         <span>{t("desk.list.me")}</span>
         <span aria-hidden="true">·</span>

@@ -4,7 +4,7 @@ import { THREAD_STATE, threadStateWord } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
 import { FileMark } from "../file-mark";
 import { AgentMark } from "../../AgentMark";
-import { HideBotFace } from "../bot-mark";
+import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Elapsed } from "../elapsed";
@@ -35,8 +35,10 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  * folds it here. A session's box lists its project's files that match above
  * the sessions (`files`, mission-106), each its mark, its name and its folder.
  */
-export function DeskMentionMenu({ tree, files = [], searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onFold, onBack }: {
+export function DeskMentionMenu({ tree, threadFace = null, files = [], searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onFold, onBack }: {
   tree: MentionTree;
+  /** The bot whose threads the menu lists, whose face each wears (PRD Hide Bot 2 B6, B15); Hide's when null. */
+  threadFace?: DeskBotFaceOf | null;
   files?: readonly MentionFile[];
   /** Words follow `@`: the session group is the search's. */
   searching?: boolean;
@@ -134,7 +136,7 @@ export function DeskMentionMenu({ tree, files = [], searching = false, entered =
               <CommandGroup heading={t("desk.mention.threads")} data-desk-mention-group="threads">
                 {tree.threads.map((thread) => (
                   <CommandItem key={thread.number} value={`thread:${thread.number}`} onSelect={() => onThread?.(thread)} data-desk-mention-thread={thread.number}>
-                    <HideBotFace className="size-(--size-icon-sm)" />
+                    {threadFace ? <BotFace bot={threadFace} size="line" /> : <HideBotFace className="size-(--size-icon-sm)" />}
                     <span className="shrink-0 font-mono text-micro text-muted-foreground">{thread.number}</span>
                     <span className="min-w-0 flex-1 truncate">{thread.title}</span>
                     <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{threadStateWord(thread.state, null, t)}</span>
