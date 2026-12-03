@@ -1945,6 +1945,11 @@ pub struct DeskBotEdit {
     /// or after a restart, answers the bot the first one made (B52).
     #[serde(default)]
     pub intent: Option<String>,
+    /// hided's own ask before it commits a create's picture: the bot `intent`
+    /// already made, or an empty id, and nothing changes. A window never
+    /// sends it.
+    #[serde(default)]
+    pub check: bool,
 }
 
 /// A field that is `null` is `Some(None)`, one left out `None`.

@@ -48,11 +48,7 @@ pub(super) enum Step {
     /// Its Memory as the bot wants it now: on, by the project it was turned
     /// on as or, the first time, the one its folder is; off, by that
     /// project, when there is one.
-    Memory {
-        on: bool,
-        folder: PathBuf,
-        memory: Option<BotMemory>,
-    },
+    Memory { on: bool, memory: Option<BotMemory> },
     /// The bot is being deleted.
     Delete,
 }
@@ -225,8 +221,18 @@ fn turn(places: &Places, bot: &str) {
     };
     match step {
         Step::Nothing => {}
-        Step::Memory { on, folder, memory } => {
-            let switched = switch(places, on, folder, memory);
+        Step::Memory { on, memory } => {
+            let switched = match memory {
+                Some(memory) => switch(places, on, memory),
+                None if !on => Switched::Off,
+                // The first time on: the project its folder is, kept on the
+                // bot and on disk before Memory turns on, so a stop after it
+                // leaves the next start the project to switch off or delete.
+                None => match identify(places, bot) {
+                    Ok(memory) => switch(places, on, memory),
+                    Err(switched) => switched,
+                },
+            };
             places
                 .handle
                 .apply(|runtime| runtime.desk_bot_memory_switched(bot, switched));
@@ -243,57 +249,79 @@ fn turn(places: &Places, bot: &str) {
 }
 
 /// What a Memory turn did: the project it was turned on as, or why on
-/// was refused (a code a window shows) or failed.
+/// was refused (a code a window shows) or failed, or that the bot moved on
+/// meanwhile, which its next turn reads.
 pub(super) enum Switched {
     On(BotMemory),
     Off,
     Refused(&'static str),
     Failed(String),
+    Moved,
 }
 
-fn switch(places: &Places, on: bool, folder: PathBuf, memory: Option<BotMemory>) -> Switched {
-    if !on {
-        return match memory {
-            None => Switched::Off,
-            Some(memory) => match switch_memory(places, &memory, MemoryAction::Disable) {
-                Ok(()) => Switched::Off,
-                Err(error) => Switched::Failed(error),
-            },
-        };
-    }
-    let memory = match memory {
-        Some(memory) => memory,
-        None => match own_project(places, &folder) {
-            Ok(memory) => memory,
-            Err(code) => return code,
-        },
+/// Bot memory `memory` turned on or off.
+fn switch(places: &Places, on: bool, memory: BotMemory) -> Switched {
+    let action = if on {
+        MemoryAction::Enable
+    } else {
+        MemoryAction::Disable
     };
-    match switch_memory(places, &memory, MemoryAction::Enable) {
-        Ok(()) => Switched::On(memory),
+    match switch_memory(places, &memory, action) {
+        Ok(()) if on => Switched::On(memory),
+        Ok(()) => Switched::Off,
         Err(error) => Switched::Failed(error),
     }
 }
 
-/// The project the bot's folder is, made first: only a folder that is its
-/// own project keeps the bot's Memory, so a state folder inside another
-/// project's repository never turns that project's Memory on, and a delete
+/// The project bot `bot`'s folder is, kept on the bot and on disk: only a
+/// folder of its own, no link, that is a project by itself keeps the bot's
+/// Memory, so a state folder inside another project's repository, or a link
+/// to another folder, never turns that project's Memory on, and a delete
 /// never reaches it.
-fn own_project(places: &Places, folder: &std::path::Path) -> Result<BotMemory, Switched> {
-    crate::desk::bots::make_folder(folder).map_err(Switched::Failed)?;
+fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
+    let real = crate::desk::bots::own_folder(&places.desk, bot)
+        .map_err(Switched::Failed)?
+        .ok_or(Switched::Refused("desk_bot_memory_not_own"))?;
     let identity = crate::memory_hook::project_identity(
         places.link.as_ref(),
         &places.node,
-        &hide_platform::path::to_wire_lossy(folder),
+        &hide_platform::path::to_wire_lossy(&real),
         PROJECT_WAIT,
     )
     .map_err(Switched::Failed)?;
-    if identity.kind != hide_project::ProjectKind::Folder {
+    if identity.kind != hide_project::ProjectKind::Folder || identity.root != real {
         return Err(Switched::Refused("desk_bot_memory_not_own"));
     }
-    Ok(BotMemory {
+    let memory = BotMemory {
         id: identity.id,
         root: hide_platform::path::to_wire_lossy(&identity.root),
-    })
+    };
+    let kept = places
+        .handle
+        .change(|runtime| runtime.desk_bot_memory_identified(bot, memory.clone()))
+        .flatten()
+        .ok_or_else(|| Switched::Failed("its Memory's project could not be kept".to_owned()))?;
+    kept.map_err(Switched::Refused)?
+        .wait(DISK_WAIT)
+        .map_err(|error| Switched::Failed(format!("a write it waited for: {error}")))?;
+    // A newer write also ends the wait: Memory turns on only while the bot
+    // still wants it, is not being deleted and kept this project.
+    let still = places
+        .handle
+        .read(|runtime| runtime.desk_bot_memory_still(bot, &memory))
+        .unwrap_or(false);
+    if !still {
+        return Err(Switched::Moved);
+    }
+    Ok(memory)
+}
+
+/// Whether `memory` is bot `bot`'s own: the project of its folder at its
+/// place under Desk's folder, so a delete resumed from the disk never
+/// reaches another folder's Memory.
+fn owned(places: &Places, bot: &str, memory: &BotMemory) -> bool {
+    crate::desk::bots::owned_place(&places.desk, bot)
+        .is_some_and(|place| hide_platform::path::to_wire_lossy(&place) == memory.root)
 }
 
 fn wait_all(waits: Vec<Written>) -> Result<(), String> {
@@ -324,7 +352,14 @@ fn delete(places: &Places, bot: &str) -> Result<(), String> {
     // 3. Its Memory by the project it was turned on as, its folder and its
     // picture.
     if let Some(memory) = &gone.memory {
-        switch_memory(places, memory, MemoryAction::Delete)?;
+        if owned(places, bot, memory) {
+            switch_memory(places, memory, MemoryAction::Delete)?;
+        } else {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.bot_memory_not_own",
+                "bot": bot,
+            }));
+        }
     }
     crate::desk::bots::remove_folder(&places.desk, bot)?;
     if let Some(photo) = &gone.photo {

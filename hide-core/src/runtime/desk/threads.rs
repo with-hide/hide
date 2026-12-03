@@ -62,7 +62,7 @@ pub(super) struct Threads {
     over_cap: bool,
     /// What runs once the next index write is on disk: a count a statistic
     /// makes only of a thread or an answer that was kept (B52).
-    after_index: std::sync::Mutex<Vec<crate::latest_file::After>>,
+    after_index: crate::latest_file::AfterWrites,
     /// The index writes asked for, which a test counts.
     #[cfg(test)]
     index_saves: std::sync::atomic::AtomicU64,
@@ -115,7 +115,7 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             over_cap: false,
-            after_index: std::sync::Mutex::default(),
+            after_index: crate::latest_file::AfterWrites::default(),
             #[cfg(test)]
             index_saves: Default::default(),
         }
@@ -423,12 +423,7 @@ impl Threads {
         self.index_saves
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.store.as_ref().map(|store| {
-            let after = std::mem::take(
-                &mut *self
-                    .after_index
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
+            let after = self.after_index.hand();
             store.save_index_then(
                 ThreadIndex {
                     next_number: self.next_number,
@@ -452,10 +447,7 @@ impl Threads {
             after();
             return;
         }
-        self.after_index
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(after);
+        self.after_index.add(after);
     }
 
     /// The thread a post with key `intent` made, if one did.
