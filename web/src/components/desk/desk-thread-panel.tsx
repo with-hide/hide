@@ -12,7 +12,7 @@ import { commandLabel } from "../../shortcutLabels";
 import { WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
-import { callDeskThreads } from "../../deskThreadCall";
+import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -48,15 +48,14 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * chips point to that are gone (`gone_threads`), and a thread once gone
  * stays gone, so the held page keeps every read's.
  *
- * A sweep keeps the earlier replies where the reader is and checks their
- * chips again (review rounds 2 and 3, C3): its own chain of reads, from the
- * newest page down, each before the oldest item the last one brought, until
- * one reaches the oldest reply held. It is bounded by what the window holds,
- * each read older than the last, so pages the core cut short by bytes are
- * covered too. The newest reads do not end it; a failed read leaves it
- * pending, and the hook's next read starts it again; a newer sweep starts it
- * over. An earlier read asked before a sweep is dropped when it answers after
- * it, and the next scroll up asks again.
+ * A sweep keeps the earlier replies where the reader is and checks the
+ * threads their chips name (review rounds 2 and 3, C3): each number once,
+ * less the ones known gone, a hundred a `gone` call, one call after another,
+ * which reaches replies on pages cut short by bytes and replies the core no
+ * longer keeps alike. The newest reads do not end it; a failed call leaves
+ * it pending, and the hook's next read starts it again; a newer sweep starts
+ * it over and another thread drops it. An earlier read asked before a sweep
+ * is dropped when it answers after it, and the next scroll up asks again.
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
@@ -68,9 +67,9 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   // Which sweep the reads answer for: a read asked under an older one is dropped.
   const swept = useRef(sweep);
   const sweeps = useRef(0);
-  // The oldest item held, which a sweep's check reads back to.
-  const oldest = useRef<number | null>(null);
-  // The sweep whose check of the held earlier replies is still to do, and the one whose check is on its way.
+  // The page held, whose chips a sweep's check reads.
+  const page = useRef<DeskThreadPage | null>(null);
+  // The sweep whose check of the held chips is still to do, and the one whose check is on its way.
   const pending = useRef<number | null>(null);
   const checking = useRef<number | null>(null);
   useEffect(() => {
@@ -81,20 +80,21 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     setHeld({ page: null, state: "reading" });
   }, [thread]);
   useEffect(() => {
-    oldest.current = held.page?.items[0]?.id ?? null;
+    page.current = held.page;
   }, [held.page]);
-  const check = (round: number, before: number | undefined) => {
-    checking.current = round;
-    void callDeskThreads({ read: before === undefined ? { thread } : { thread, before } }).then((answer) => {
-      if (current.current !== thread || round !== sweeps.current) return;
-      // Still to do: the hook's next read starts it again from the newest page.
-      if (!answer.ok) return void (checking.current = null);
-      setHeld((now) => (now.page ? { ...now, page: { ...now.page, gone_threads: goneOf(now.page, answer.value) } } : now));
-      const next = answer.value.items[0]?.id;
-      const back = oldest.current;
-      if (answer.value.more && next !== undefined && back !== null && next > back && (before === undefined || next < before)) return check(round, next);
+  const check = (round: number, numbers: readonly number[]) => {
+    if (numbers.length === 0) {
       pending.current = null;
       checking.current = null;
+      return;
+    }
+    checking.current = round;
+    void callDeskThreads({ gone: { threads: numbers.slice(0, DESK_THREAD_GONE_MAX) } }).then((answer) => {
+      if (current.current !== thread || round !== sweeps.current) return;
+      // Still to do: the hook's next read starts it again.
+      if (!answer.ok) return void (checking.current = null);
+      setHeld((now) => (now.page ? { ...now, page: { ...now.page, gone_threads: goneOf(now.page, { gone_threads: answer.value.gone }) } } : now));
+      check(round, numbers.slice(DESK_THREAD_GONE_MAX));
     });
   };
   useEffect(() => {
@@ -115,7 +115,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
       });
     });
     // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
-    if (pending.current === sweeps.current && checking.current !== sweeps.current) check(sweeps.current, undefined);
+    if (pending.current === sweeps.current && checking.current !== sweeps.current && page.current) check(sweeps.current, namedThreads(page.current));
   }, [thread, rev, sweep]);
   const earlier = useCallback(() => {
     const before = held.page?.items[0]?.id;
@@ -140,6 +140,22 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
   return { ...held, earlier };
+}
+
+/** The threads the chips of a held page name, each once, less the ones it already knows are gone. */
+function namedThreads(page: DeskThreadPage): number[] {
+  const known = new Set(page.gone_threads);
+  const named = new Set<number>();
+  const take = (mentions: readonly { kind: string; id: string }[]) => {
+    for (const mention of mentions) {
+      const number = Number(mention.id);
+      if (mention.kind === "thread" && Number.isInteger(number) && number > 0 && !known.has(number)) named.add(number);
+    }
+  };
+  take(page.head.mentions);
+  for (const item of page.items) if (item.kind === "user") take(item.mentions);
+  for (const message of page.queued) take(message.mentions);
+  return [...named];
 }
 
 /** The gone threads two reads of one thread name together, each once. */

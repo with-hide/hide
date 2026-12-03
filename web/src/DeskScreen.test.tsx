@@ -1423,8 +1423,9 @@ describe("Hide Bot's room", () => {
     expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
   });
 
-  // Review round 2 (C3): a chip on an earlier page is dimmed from that page's read; a sweep keeps the earlier replies
-  // where the reader is and reads their page again, so a chip to a thread the sweep took dims there too.
+  // Review rounds 2 and 3 (C3): a chip on an earlier page is dimmed from that page's read; a sweep keeps the earlier
+  // replies where the reader is and asks which threads their chips name are gone (`gone`), each number once, a hundred
+  // a call, one call after another, so replies on pages cut short and replies the core no longer keeps are checked.
   const naming: DeskItem = { kind: "user", id: 5, text: "@thread(7 old) 처럼 고쳐 줘", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }] };
   const newest: DeskItem = { kind: "reply", id: 10, agent: "claude", text: "newest", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
   const sweepOnce = async () => {
@@ -1432,86 +1433,124 @@ describe("Hide Bot's room", () => {
     await settle();
   };
   const chipGone = () => document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`);
-  it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
-    let gone: number[] = [];
+  /** Answers reads with the newest page and `earlier` before it, and `gone` calls from `gone`, recording each. */
+  const fakeThreads = (earlier: (before: number) => unknown, gone: () => ReadonlySet<number>, asks: number[][] = []) => {
     const answer = threadCalls.answer;
     threadCalls.answer = (call) => {
       const one = call as DeskThreadCall;
+      if ("gone" in one) {
+        asks.push(one.gone.threads);
+        return { ok: true, value: { gone: one.gone.threads.filter((number) => gone().has(number)) } };
+      }
       if (!("read" in one)) return answer(call);
       const page = pageOf(thread([newest]), rev);
-      return one.read.before === undefined ? { ok: true, value: { ...page, more: true, gone_threads: [] } } : { ok: true, value: { ...page, items: [naming], more: false, gone_threads: gone } };
+      return one.read.before === undefined ? { ok: true, value: { ...page, more: true, gone_threads: [] } } : earlier(one.read.before);
     };
+    return asks;
+  };
+  const earlierPage = (items: DeskItem[], more = false) => ({ ok: true, value: { ...pageOf(thread([newest]), rev), items, more, gone_threads: [] } });
+
+  it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
+    let gone = new Set<number>();
+    fakeThreads(() => earlierPage([naming]), () => gone);
     await render(desk(), undefined, thread([newest]));
     await press("[data-desk-thread-earlier]");
     await settle();
     expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier reply is held").not.toBeNull();
     expect(chipGone(), "its thread is kept").toBeNull();
-    gone = [7];
+    gone = new Set([7]);
     await sweepOnce();
     expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the sweep keeps it where the reader is").not.toBeNull();
-    expect(chipGone(), "its page read again names the thread gone").not.toBeNull();
+    expect(chipGone(), "its thread is named gone").not.toBeNull();
   });
 
-  // Review round 3 (C3): the core cuts a page by bytes as well as items, so a page can carry one reply; a sweep reads
-  // every held page again down to the oldest reply held, however many there are.
-  it("checks every held earlier page after a sweep, however short the core cut them", async () => {
-    let gone: number[] = [];
+  it("checks every held earlier reply after a sweep, however short the core cut their pages", async () => {
+    let gone = new Set<number>();
     const post = (id: number): DeskItem => (id === 1 ? { ...naming, id: 1 } : { kind: "user", id, text: `post ${id}`, at_ms: 0, mentions: [] });
     const earlierOf: Record<number, number> = { 10: 6, 6: 5, 5: 4, 4: 3, 3: 2, 2: 1 };
-    const answer = threadCalls.answer;
-    threadCalls.answer = (call) => {
-      const one = call as DeskThreadCall;
-      if (!("read" in one)) return answer(call);
-      const page = pageOf(thread([newest]), rev);
-      const before = one.read.before;
-      if (before === undefined) return { ok: true, value: { ...page, more: true, gone_threads: [] } };
-      const id = earlierOf[before]!;
-      return { ok: true, value: { ...page, items: [post(id)], more: id > 1, gone_threads: id === 1 ? gone : [] } };
-    };
+    fakeThreads((before) => earlierPage([post(earlierOf[before]!)], earlierOf[before]! > 1), () => gone);
     await render(desk(), undefined, thread([newest]));
     for (let page = 0; page < 6; page += 1) {
       await press("[data-desk-thread-earlier]");
       await settle();
     }
     expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='1']`), "six earlier pages held").not.toBeNull();
-    expect(chipGone()).toBeNull();
-    gone = [7];
+    gone = new Set([7]);
     await sweepOnce();
-    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='1']`)).not.toBeNull();
-    expect(chipGone(), "the sixth earlier page was read again").not.toBeNull();
+    expect(chipGone(), "the sixth earlier page's chip is checked").not.toBeNull();
   });
 
-  // Review round 3 (C3): a newer read of the thread overtaking the sweep's own newest read, or a failed read in the
-  // check, does not end the check: the hook's next read starts it again.
-  it("checks the held earlier replies after a sweep even when a newer read overtakes it or a check read fails", async () => {
-    let gone: number[] = [];
+  it("checks a reply the core no longer keeps by the threads its chips name, a dimmed one and a live one", async () => {
+    let gone = new Set<number>();
+    const both: DeskItem = { kind: "user", id: 4, text: "@thread(7 old) @thread(8 alive)", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }, { kind: "thread", id: "8", name: "alive" }] };
+    let kept = true;
+    const asks = fakeThreads(() => (kept ? earlierPage([both, naming]) : { ok: false, code: "item_not_found" }), () => gone);
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    // Newer replies pushed these out of what the core keeps; the window still shows them.
+    kept = false;
+    gone = new Set([7]);
+    await sweepOnce();
+    expect(asks, "each number once, in one call").toEqual([[7, 8]]);
+    const chips = Array.from(document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-scroll-anchor='4'] [data-desk-thread-chip-gone]`));
+    expect(chips.map((chip) => chip.textContent), "the deleted one dims").toEqual(["7 old"]);
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='4'] button`)?.textContent, "the kept one still opens").toContain("8 alive");
+  });
+
+  it("asks about a hundred threads a call, one call after the other", async () => {
+    const many: DeskItem[] = Array.from({ length: 10 }, (_, at) => ({ kind: "user", id: at + 1, text: "chips", at_ms: 0, mentions: Array.from({ length: 15 }, (_, one) => ({ kind: "thread", id: String(100 + at * 15 + one), name: "t" })) }));
+    const asks = fakeThreads(() => earlierPage(many), () => new Set([249]));
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    await sweepOnce();
+    expect(asks.map((one) => one.length)).toEqual([100, 50]);
+    expect(new Set(asks.flat()).size, "no number twice").toBe(150);
+  });
+
+  it("checks the held earlier replies after a sweep even when a newer read overtakes it or a check call fails", async () => {
+    let gone = new Set<number>();
     let newestReads = 0;
     let sweptAt: number | null = null;
+    let failOnce = false;
+    const asks: number[][] = [];
     const answer = threadCalls.answer;
     threadCalls.answer = (call) => {
       const one = call as DeskThreadCall;
+      if ("gone" in one) {
+        asks.push(one.gone.threads);
+        if (failOnce) {
+          failOnce = false;
+          return { ok: false, code: "desk_unavailable" };
+        }
+        return { ok: true, value: { gone: one.gone.threads.filter((number) => gone.has(number)) } };
+      }
       if (!("read" in one)) return answer(call);
       const page = pageOf(thread([newest]), rev);
-      if (one.read.before !== undefined) return { ok: true, value: { ...page, items: [naming], more: false, gone_threads: gone } };
+      if (one.read.before !== undefined) return earlierPage([naming]);
       newestReads += 1;
-      // After the sweep: its own newest read never answers, and the check's first read fails.
+      // The sweep's own newest read never answers: a newer one overtakes it.
       if (sweptAt !== null && newestReads === sweptAt + 1) return new Promise(() => undefined);
-      if (sweptAt !== null && newestReads === sweptAt + 2) return { ok: false, code: "desk_unavailable" };
       return { ok: true, value: { ...page, more: true, gone_threads: [] } };
     };
     await render(desk(), undefined, thread([newest]));
     await press("[data-desk-thread-earlier]");
     await settle();
-    expect(chipGone()).toBeNull();
-    gone = [7];
+    gone = new Set([7]);
     sweptAt = newestReads;
+    failOnce = true;
     await sweepOnce();
-    expect(chipGone(), "the check's read failed").toBeNull();
+    expect(chipGone(), "the check's call failed").toBeNull();
     // The thread changes: a newer read, which starts the check again.
     await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, rows: [threadRowOf(thread([newest]), rev + 1)] } }));
     await settle();
     expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier reply stays").not.toBeNull();
     expect(chipGone(), "the check ran again").not.toBeNull();
+    // Once done, a further change asks nothing more.
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, rows: [threadRowOf(thread([newest]), rev + 2)] } }));
+    await settle();
+    expect(asks).toEqual([[7], [7]]);
   });
 
   it("drops an earlier read asked before a sweep, and the next scroll up reads it again", async () => {
