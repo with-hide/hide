@@ -2,7 +2,7 @@ import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
 import { askPlace } from "../../desk";
-import { HideBotFace } from "../bot-mark";
+import { HideBotFace, MyFace } from "../bot-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownMark } from "../../MarkdownText";
@@ -24,7 +24,10 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
-import { AgentText } from "../conversation/agent-text";
+import { messageGroups, MessageAside, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
+import { PostTools, type PostAction } from "./post-menu";
+import { AgentMark } from "../../AgentMark";
+import { agentProductName } from "../../agentAdapters";
 import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { QuestionLineView } from "../conversation/question-line";
@@ -137,7 +140,7 @@ function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActi
 }
 
 /**
- * The agent's words (mockup v3 section 2), always shown and led by ● (`AgentText`): Markdown at chat size, `복사` of
+ * The agent's words (mockup v3 section 2), always shown in the agent's message (`ThreadMessage`): Markdown at chat size, `복사` of
  * the original words on every code block, its file paths as chips once the turn has said them. `lit` is the sentence
  * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가).
  */
@@ -145,11 +148,11 @@ function AgentWords({ line, words, lit, live }: { line: Extract<ThreadLine, { ki
   // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]).
   const chips = useFilePathChips(line.text, words.place, live, words.file);
   return (
-    <AgentText data-desk-thread-line="agent" data-desk-thread-message={line.id} data-desk-thread-lit={lit ? "true" : undefined}>
+    <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" data-desk-thread-line="agent" data-desk-thread-message={line.id} data-desk-thread-lit={lit ? "true" : undefined}>
       <div className="-mx-xs min-w-0 rounded-md px-xs">
         <MarkdownText text={line.text} size="chat" chips={chips} copyCode={words.copy} mark={lit} />
       </div>
-    </AgentText>
+    </div>
   );
 }
 
@@ -174,7 +177,11 @@ export function foundMark(text: string, term: string): MarkdownMark | null {
   return from < 0 ? null : { from, to: from + needle.length };
 }
 
-/** The operator's words, the one thing drawn as a bubble (D-75); the first one carries `Desk가 맡김` when Desk handed the task. `found` lights a find's term in them. */
+/**
+ * The operator's words in their message at the left, as every message stands (`ThreadMessage`; D-75), the words then the
+ * files and pictures they sent; the first one carries `Desk가 맡김` when Desk handed the task. `found` lights a find's
+ * term in them.
+ */
 function UserLine({ line, handed, found = null, device }: { line: Extract<ThreadLine, { kind: "user" }>; handed: boolean; found?: string | null; device: string | null }) {
   const { t } = useInterfaceTranslation();
   // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41); a picture
@@ -188,12 +195,12 @@ function UserLine({ line, handed, found = null, device }: { line: Extract<Thread
   // Whatever an agent records when its turn was cut short is one quiet word, never the operator's bubble (D-75).
   if (line.origin === "interrupted") return <p className="text-micro text-muted-foreground" data-desk-thread-line="interrupted">{t("desk.thread.interrupted")}</p>;
   return (
-    <div className="flex min-w-0 flex-col items-end gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
+    <div className="flex min-w-0 flex-col items-start gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {handed ? <span className="inline-flex items-center gap-xxs text-micro text-muted-foreground" data-desk-thread-handed="true"><HideBotFace className="size-(--size-icon-sm)" />{t("desk.thread.handedByDesk")}</span> : null}
-      <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {sent.words ? (
-        <p data-desk-thread-bubble="true" className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><LitWords words={sent.words} mark={found === null ? null : foundMark(sent.words, found)} /></p>
+        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><LitWords words={sent.words} mark={found === null ? null : foundMark(sent.words, found)} /></p>
       ) : null}
+      <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
     </div>
   );
@@ -240,6 +247,39 @@ function RowBody({ row, words, lit, found, actions, open, onToggle, foot }: { ro
     case "foot":
       return foot(row.live);
   }
+}
+
+/**
+ * Who writes a row of a session's conversation: the operator's words are mine; the agent's words, its calls and
+ * their lines, what Hide did, the Views, a question and the foot are the agent's message; a letter from another session,
+ * a background task's end and the word an interrupted turn leaves stand in the messages' column as no one's.
+ */
+function rowWriter(row: ConversationRow): MessageWriter | null {
+  switch (row.kind) {
+    case "user":
+      return row.line.origin === "interrupted" ? null : { key: "me", at: row.line.atMs };
+    case "text":
+      return { key: "agent", at: row.line.atMs };
+    case "letter":
+    case "background":
+      return null;
+    case "run":
+    case "work":
+    case "part":
+    case "views":
+    case "question":
+    case "foot":
+      return { key: "agent", at: null };
+  }
+}
+
+/** A session's message offers its words copied; its box takes no quote (operator 2026-12-03). */
+const COPY_ONLY: readonly PostAction[] = ["copy"];
+
+/** The words a message's `글 복사` puts on the clipboard: the operator's as they read them, the agent's as written. */
+function copiedWords(row: ConversationRow): string | null {
+  if (row.kind === "user") return row.line.origin === "interrupted" ? null : sentWords(row.line.text).words || null;
+  return row.kind === "text" ? row.line.text : null;
 }
 
 /** How near an end of the conversation still counts as at it, in pixels. */
@@ -593,8 +633,10 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
+export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
   job: DeskJob | null;
+  /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
+  agent?: string | null;
   /** The session's agent works now, as its sidebar row says (`ThreadPanel` decides it): the working line and the live fold follow it. */
   running?: boolean;
   /** When the session's running turn started (its row's last prompt), for the working line's time. */
@@ -672,6 +714,9 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
   }, [rows]);
+  // Every row's message, decided over all the rows so a drawn row groups as it would with every row drawn.
+  const groups = useMemo(() => messageGroups(rows, rowWriter), [rows]);
+  const agentName = agentProductName(agent) ?? t("desk.thread.agent");
   // A selection's rows stay drawn while it stands, and so does the message a question lights while it is lit.
   const litId = lit?.id ?? null;
   const shownId = found?.id ?? null;
@@ -742,24 +787,39 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   return (
     <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""}>
-      <div ref={box} onScroll={scroller.onScroll} onWheel={scroller.onWheel} onKeyDown={scroller.onKeyDown} onPointerDown={scroller.onPointerDown} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-md [overflow-anchor:none]">
+      <div ref={box} onScroll={scroller.onScroll} onWheel={scroller.onWheel} onKeyDown={scroller.onKeyDown} onPointerDown={scroller.onPointerDown} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]">
         {listed ? (
           // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
           // A wide panel reads in a centered column of the editor's measure (mockup v3 section 6); a narrow one fills.
           <ol ref={scroller.list} className="relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0" style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
             {scroller.virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index]!;
-              // A line of an opened run keeps its room inside the rail, so the rail runs on unbroken.
+              const { writer, grouped, at } = groups[item.index]!;
+              // A line of an opened run keeps its room inside the rail, so the rail runs on unbroken; a message's first
+              // row takes the message's own room.
               const inRail = row.kind === "work" && row.gap === "member";
+              const body = <RowBody row={row} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />;
+              const copy = copiedWords(row);
               return (
-                <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className={cn("absolute inset-x-0 flex min-w-0 flex-col", !inRail && GAP[row.gap])} style={{ top: item.start }}>
-                  <RowBody row={row} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />
+                <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className={cn("absolute inset-x-0 flex min-w-0 flex-col", grouped && !inRail && GAP[row.gap])} style={{ top: item.start }}>
+                  {writer === null ? <MessageAside>{body}</MessageAside> : (
+                    <ThreadMessage
+                      face={writer.key === "me" ? <MyFace /> : <AgentMark kind={agent} className="size-(--size-control)! rounded-md" />}
+                      name={writer.key === "me" ? t("desk.list.me") : agentName}
+                      at={at}
+                      grouped={grouped}
+                      tools={copy ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
+                      data-desk-message={writer.key}
+                    >
+                      {body}
+                    </ThreadMessage>
+                  )}
                 </li>
               );
             })}
           </ol>
         ) : (
-          <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 shrink-0 flex-col gap-md py-md">
+          <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 shrink-0 flex-col gap-md px-md py-md">
             {failure ? (
               <p role="alert" className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" data-desk-thread-failure={failure}>
                 <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" />

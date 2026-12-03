@@ -18,6 +18,9 @@ import { Button } from "../ui/button";
 export type QuotedPost = { item: number; who: string | null; at_ms: number; text: string; mentions: readonly DeskMention[] };
 
 export type PostAction = "copy" | "quote";
+
+/** What a Hide Bot thread's post offers: its words copied, or quoted over the thread's box. */
+const POST_ACTIONS: readonly PostAction[] = ["copy", "quote"];
 export type FileAction = "open" | "reveal_external" | "copy_path";
 
 /** What a thread's conversation does with a post's menu; absent, its posts have none. */
@@ -66,17 +69,17 @@ export function PostMenu({ post, menu, children }: { post: QuotedPost; menu: Des
 }
 
 /**
- * A post's tools over its top right while the message is hovered or holds the keyboard (Doop page `가독성 (Slack처럼)
- * 12-03`, HoverTools): `글 복사`, `인용해 답글`, and `⋯`, the post's right-click as a menu. The message carries
- * `group/message` and `relative`.
+ * A message's tools over its top right while it is hovered or holds the keyboard (Doop page `가독성 (Slack처럼)
+ * 12-03`, HoverTools): `글 복사`, `인용해 답글` where the box takes a quote (a Hide Bot thread's; a session's box takes
+ * none), and `⋯`, the same as a menu. The message carries `group/message` and `relative` (`ThreadMessage`).
  */
-export function PostTools({ post, menu }: { post: QuotedPost; menu: DeskPostMenu }) {
+export function PostTools({ actions = POST_ACTIONS, onAction }: { actions?: readonly PostAction[]; onAction: (action: PostAction) => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <span className="absolute -top-xs right-md z-10 hidden h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs shadow-overlay ring-1 ring-border group-focus-within/message:flex group-hover/message:flex" data-desk-post-tools={post.item}>
-      <Button variant="ghost" size="sm" className="gap-xxs px-xs text-caption" onClick={() => menu.onPost(post, "copy")} data-desk-post-tool="copy"><CopyIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.copy")}</Button>
-      <Button variant="ghost" size="sm" className="gap-xxs px-xs text-caption" onClick={() => menu.onPost(post, "quote")} data-desk-post-tool="quote"><ReplyIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.quote")}</Button>
-      <EntryDropdown label={t("deskBots.post.menu")} hint={t("deskBots.post.menu")} items={() => postEntries(t)} onSelect={(action) => menu.onPost(post, action as PostAction)}
+    <span className="absolute -top-xs right-md z-10 hidden h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs shadow-overlay ring-1 ring-border group-focus-within/message:flex group-hover/message:flex" data-desk-post-tools="true">
+      <Button variant="ghost" size="sm" className="gap-xxs px-xs text-caption" onClick={() => onAction("copy")} data-desk-post-tool="copy"><CopyIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.copy")}</Button>
+      {actions.includes("quote") ? <Button variant="ghost" size="sm" className="gap-xxs px-xs text-caption" onClick={() => onAction("quote")} data-desk-post-tool="quote"><ReplyIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.quote")}</Button> : null}
+      <EntryDropdown label={t("deskBots.post.menu")} hint={t("deskBots.post.menu")} items={() => postEntries(t).filter((entry) => actions.includes(entry.id as PostAction))} onSelect={(action) => onAction(action as PostAction)}
         trigger={<Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.menu")} data-desk-post-tool="more"><EllipsisIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>} />
     </span>
   );

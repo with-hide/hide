@@ -878,7 +878,7 @@ it("draws an image the session showed as its tile's picture, made from the file'
   expect(drawPreview).toHaveBeenCalledWith("image", new Uint8Array([1, 2]), "/repo/shots/dark.png", expect.any(AbortSignal));
 });
 
-it("draws a turn an agent recorded as interrupted as one quiet line, never as the operator's bubble", async () => {
+it("draws a turn an agent recorded as interrupted as one quiet line, never as the operator's message", async () => {
   const { container } = await mount();
   const interrupted = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "[Request interrupted by user]" }, _meta: { hide: { origin: "interrupted" } } };
   const tail = { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "다크도 찍어줘" } }, said("라이트는"), interrupted], parts: {}, sessions: {} };
@@ -886,8 +886,34 @@ it("draws a turn an agent recorded as interrupted as one quiet line, never as th
   const line = container.querySelector('[data-desk-thread-line="interrupted"]');
   expect(line?.textContent).toBe("Interrupted");
   expect(container.textContent).not.toContain("Request interrupted");
-  // The only bubble is the operator's own words.
-  expect(Array.from(container.querySelectorAll('[data-desk-thread-line="user"] [data-desk-thread-bubble]')).map((one) => one.textContent)).toEqual(["다크도 찍어줘"]);
+  // The only message of mine is the operator's own words; the quiet line stands in no one's message.
+  expect(Array.from(container.querySelectorAll('[data-desk-message="me"] [data-desk-thread-words]')).map((one) => one.textContent)).toEqual(["다크도 찍어줘"]);
+  expect(line?.closest("[data-desk-message]")).toBeNull();
+});
+
+it("draws a session's turns as a bot thread's messages: mine as 나 at the left, the agent's under its logo and name, a writer's lines minutes apart grouped, and 글 복사 alone on hover", async () => {
+  const copied: string[] = [];
+  const { container } = await mount(job, null, { onCopy: async (text) => { copied.push(text); return true; } });
+  const at = new Date(2026, 11, 3, 13, 0).getTime();
+  const mine = (text: string, ms: number) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { at_ms: ms } } });
+  const theirs = (text: string, id: string, ms: number) => ({ ...said(text), messageId: id, _meta: { hide: { at_ms: ms } } });
+  const tail = { record: "r1", start: 0, updates: [mine("다크도 찍어줘", at), theirs("라이트는 찍었어요.", "m1", at + 60_000), theirs("다크도 찍었어요.", "m2", at + 3 * 60_000), theirs("한 시간 뒤에 다시 봤어요.", "m3", at + 70 * 60_000)], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
+  // Each line's writer and whether it joins the one before: the agent's second line is two minutes on, its third an hour.
+  expect(messages.map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["me", null], ["agent", null], ["agent", "true"], ["agent", null]]);
+  const heads = messages.map((one) => one.querySelector("[data-desk-message-head]")?.querySelector("b")?.textContent ?? null);
+  expect(heads).toEqual(["Me", "Claude Code", null, "Claude Code"]);
+  // My words stand at the left with no bubble; the agent's face is its logo, not a bot's.
+  expect(container.querySelector("[data-desk-thread-bubble]")).toBeNull();
+  expect(messages[0]!.querySelector("[data-my-face]")).not.toBeNull();
+  expect(messages[1]!.querySelector('[data-agent-mark="claude"]')).not.toBeNull();
+  expect(messages[1]!.querySelector("[data-bot-face-agent]")).toBeNull();
+  // A session's box takes no quote: its tools copy the words and nothing else.
+  expect(Array.from(messages[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).map((one) => one.dataset.deskPostTool)).toEqual(["copy", "more"]);
+  await act(async () => messages[1]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
+  await act(async () => messages[0]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
+  expect(copied).toEqual(["라이트는 찍었어요.", "다크도 찍어줘"]);
 });
 
 const operator = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });

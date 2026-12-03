@@ -33,8 +33,7 @@ import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
-import { groupsWith } from "../../deskThreads";
-import { ThreadClock } from "./thread-clock";
+import { messageGroups, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
 import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { useSentPictures } from "../../sentPictures";
@@ -164,43 +163,6 @@ export function DeskUserMessage({ text, mentions, token = markedMention, attachm
           <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button>
         </p>
       ) : null}
-    </div>
-  );
-}
-
-/** Who writes a row of a thread's conversation (Doop ThreadMsg): `나`, the bot with the agent it answered on, and when; none for a line between messages. */
-export type ThreadWriter = { who: "me" | "bot"; at: number | null; agent: string | null } | null;
-
-/**
- * One message of a thread (Doop ThreadMsg): a face column, `나` or the bot's face with the answering agent's badge, then
- * the writer's name and time over the message. One `grouped` with the message before it, by the same writer under five
- * minutes on, drops its face and head and shows its time in the face's column on hover. `tools` stand over its top
- * right on hover; a hovered message lights.
- */
-export function ThreadMessage({ writer, grouped, bot, tools = null, children }: {
-  writer: NonNullable<ThreadWriter>;
-  grouped: boolean;
-  /** The bot its replies are written as: its face and name. */
-  bot: { face: DeskBotFaceOf; name: string };
-  tools?: ReactNode;
-  children: ReactNode;
-}) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <div className={cn("group/message relative grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[calc(var(--spacing-sm)+var(--spacing-xxs))] px-lg pb-xs hover:bg-accent", grouped ? "pt-xxs" : "pt-sm")} data-desk-message={writer.who} data-desk-message-grouped={grouped ? "true" : undefined}>
-      {grouped ? (
-        <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{writer.at !== null ? <ThreadClock at={writer.at} /> : null}</span>
-      ) : writer.who === "me" ? <MyFace /> : <BotFace bot={bot.face} size="message" agent={writer.agent} />}
-      <div className="flex min-w-0 flex-col">
-        {grouped ? null : (
-          <div className="flex min-w-0 items-baseline gap-sm" data-desk-message-head="true">
-            <b className="min-w-0 truncate text-body font-semibold text-foreground">{writer.who === "me" ? t("desk.list.me") : bot.name}</b>
-            {writer.at !== null ? <ThreadClock at={writer.at} /> : null}
-          </div>
-        )}
-        {children}
-      </div>
-      {tools}
     </div>
   );
 }
@@ -716,44 +678,42 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const context: RowContext = { jobs, open, onToggle, items: built.items, working, actions, post: (key) => replyPosts.get(key) };
   const writer = bot ?? { face: HIDE_FACE, name: t("desk.name"), agent: null };
   const replyOf = useMemo(() => new Map<string, Extract<DeskItem, { kind: "reply" }>>(items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, item] as const] : []))), [items]);
-  const writerOf = (row: DeskRow): ThreadWriter => {
+  // Each row's writer: mine, or the bot's with the agent it answered on; an answer's calls, sessions, letters, cards
+  // and notices stand in the bot's message, and a model change is a line between messages.
+  const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null }) | null => {
     if (row.kind !== "item") {
       const reply = replyOf.get(row.kind === "segment" ? row.segment.source.key : row.source.key);
-      return { who: "bot", at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent };
+      return { key: "bot", at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent };
     }
     const item = row.item;
     switch (item.kind) {
       case "user":
-        return { who: "me", at: item.at_ms, agent: null };
+        return { key: "me", at: item.at_ms, agent: null };
       case "model":
         return null;
       case "reply":
-        return { who: "bot", at: item.at_ms, agent: item.agent };
+        return { key: "bot", at: item.at_ms, agent: item.agent };
       case "letter":
       case "answered":
       case "ask":
-        return { who: "bot", at: item.at_ms, agent: writer.agent };
+        return { key: "bot", at: item.at_ms, agent: writer.agent };
       case "approval":
       case "notice":
       case "handed":
       case "job":
-        return { who: "bot", at: null, agent: writer.agent };
+        return { key: "bot", at: null, agent: writer.agent };
     }
   };
-  // Each row's writer and whether it joins the message before it: the same writer under five minutes on, a row with
-  // no time of its own (a card, a notice) with the bot's message it follows; a line between messages ends a group.
-  let last: { who: "me" | "bot"; at: number | null } | null = null;
-  const drawn = built.rows.map((row) => {
-    const by = writerOf(row);
-    const grouped = by !== null && last !== null && last.who === by.who && (by.at === null || last.at === null || groupsWith(last.at, by.at));
-    last = by === null ? null : { who: by.who, at: by.at ?? (grouped ? (last?.at ?? null) : null) };
-    return { row, by, grouped };
-  });
+  const writers = built.rows.map(writerOf);
+  const groups = messageGroups(writers, (one) => one);
+  const faceOf = (by: { key: string; agent: string | null }) => (by.key === "me" ? <MyFace /> : <BotFace bot={writer.face} size="message" agent={by.agent} />);
+  const nameOf = (by: { key: string }) => (by.key === "me" ? t("desk.list.me") : writer.name);
+  const quoteTools = (post: QuotedPost, menu: DeskPostMenu) => <PostTools onAction={(action) => menu.onPost(post, action)} />;
   const toolsOf = (row: DeskRow): ReactNode => {
     if (!posts) return null;
-    if (row.kind === "item" && row.item.kind === "user") return <PostTools post={{ item: row.item.id, who: null, at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions }} menu={posts} />;
+    if (row.kind === "item" && row.item.kind === "user") return quoteTools({ item: row.item.id, who: null, at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions }, posts);
     const reply = row.kind === "segment" ? replyPosts.get(row.segment.source.key) : undefined;
-    return reply ? <PostTools post={reply.post} menu={reply.actions} /> : null;
+    return reply ? quoteTools(reply.post, reply.actions) : null;
   };
   const head = first ? { item: first.item, who: null, at_ms: first.at_ms, text: first.text, mentions: first.mentions } : null;
   const own = (item: DeskItem, index: number): ReactNode => {
@@ -804,7 +764,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       {first && head ? (
         <>
           <li className="flex min-w-0 flex-col" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
-            <ThreadMessage writer={{ who: "me", at: first.at_ms, agent: null }} grouped={false} bot={writer} tools={posts ? <PostTools post={head} menu={posts} /> : null}>
+            <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={first.at_ms} grouped={false} tools={posts ? quoteTools(head, posts) : null} data-desk-message="me">
               <DeskUserMessage text={first.text} mentions={first.mentions} token={namedMention} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} />
             </ThreadMessage>
           </li>
@@ -814,7 +774,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         </>
       ) : null}
       {earlier ? <li className="flex justify-center py-sm">{earlier}</li> : null}
-      {drawn.map(({ row, by, grouped }) => {
+      {built.rows.map((row, index) => {
+        const by = writers[index]!;
+        const { grouped, at } = groups[index]!;
         const body = row.kind === "item" ? own(row.item, row.index)
           : row.kind === "segment" ? row.segment.rows.map((one) => (
             <div key={one.key} className={cn("flex min-w-0 flex-col", !(one.kind === "work" && one.gap === "member") && GAP[one.gap])} data-thread-row={one.key}>
@@ -824,8 +786,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           : row.kind === "cut" ? <ToolRunLine run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
           : <DeskReply text={row.source.text} stopped={row.source.stopped} />;
         return (
-          <li key={row.key} className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            {by === null ? body : <ThreadMessage writer={by} grouped={grouped} bot={writer} tools={toolsOf(row)}>{body}</ThreadMessage>}
+          // A grouped message of mine or a card stands a step under the one before; a reply's rows carry their own gaps.
+          <li key={row.key} className={cn("flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found", grouped && row.kind === "item" && "pt-xs")} data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
+            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
           </li>
         );
       })}

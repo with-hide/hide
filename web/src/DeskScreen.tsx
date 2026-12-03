@@ -50,7 +50,9 @@ import { leaveDesk } from "./keyboard";
 import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
-import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, ThreadMessage, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
+import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
+import { ThreadMessage } from "./components/conversation/thread-message";
+import { MyFace } from "./components/bot-mark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
 import { Separator } from "./components/ui/separator";
@@ -1011,7 +1013,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col pb-sm" data-desk-thread-queue={queued.length}>
                 {queued.map((one, index) => (
                   <li key={one.id}>
-                    <ThreadMessage writer={{ who: "me", at: null, agent: null }} grouped={index > 0} bot={writer}>
+                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} data-desk-message="me">
                       <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>
