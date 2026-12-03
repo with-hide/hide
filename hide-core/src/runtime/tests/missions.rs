@@ -67,12 +67,25 @@ pub(super) fn command(
         session: None,
     };
     let command: MissionCommand = serde_json::from_value(command).unwrap();
-    runtime.mission_command(
+    let answer = runtime.mission_command(
         crate::node::TEST_NODE,
         pane,
         &authority(&actor).context,
         command,
-    )
+    );
+    // Whatever the command changed, each mission's blueprint copy reads back
+    // from its file as the core keeps it (ADR 0067): only a plan writes a
+    // line's definition, so a run's lines never drift from it.
+    for mission in &runtime.missions.book.missions {
+        let bytes = crate::missions::encode_mission(mission).unwrap();
+        let read = crate::missions::decode(&bytes)
+            .unwrap()
+            .book
+            .missions
+            .remove(0);
+        assert_eq!(read.blueprint, mission.blueprint, "{}", mission.id);
+    }
+    answer
 }
 
 fn plan() -> Value {
@@ -2215,7 +2228,8 @@ fn a_result_told_on_a_commit_is_never_told_again() {
     let fix = |runtime: &mut Runtime| {
         let mission = runtime.missions.book.get_mut("mission-1").unwrap();
         mission
-            .nodes_mut()
+            .nodes
+            .iter_mut()
             .find(|node| node.key == "fix")
             .unwrap()
             .pushed_at_unix_ms = Some(1);
@@ -7712,8 +7726,17 @@ fn landing_case(case: &LandingCase, status: MissionStatus) -> Fixture {
         let mission = runtime.missions.book.get_mut("mission-1").unwrap();
         // Every line met, so only the landing, a node's state and whether
         // the mission is gated decide the close.
-        for mut node in mission.nodes_mut() {
-            node.criteria = if node.plan.delivery == Some(crate::missions::Delivery::Pr) {
+        for (node, plan) in mission
+            .nodes
+            .iter_mut()
+            .zip(mission.blueprint.nodes.iter_mut())
+        {
+            // The plan holds no lines of its own then, as a plan that
+            // named none would.
+            plan.criteria.clear();
+            plan.checks.clear();
+            plan.gate = None;
+            node.criteria = if plan.delivery == Some(crate::missions::Delivery::Pr) {
                 vec![
                     serde_json::from_value(json!({"key": "ci", "kind": "ci", "state": "pass"}))
                         .unwrap(),
@@ -8813,7 +8836,8 @@ fn a_raise_is_on_a_row_only_while_a_row_shown_carries_it() {
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission
-        .nodes_mut()
+        .nodes
+        .iter_mut()
         .find(|node| node.key == "fix")
         .unwrap()
         .agent_id = Some("agent-2".into());
@@ -9389,7 +9413,7 @@ fn the_operator_opens_a_closed_mission_again_from_the_map() {
     command(&mut runtime, "sender", criteria_plan()).unwrap();
     let closed = runtime.missions.book.get_mut("mission-1").unwrap();
     closed.status = MissionStatus::Done;
-    for mut node in closed.nodes_mut() {
+    for node in closed.nodes.iter_mut() {
         node.status = NodeStatus::Dropped;
     }
     assert!(runtime.mission_reopen_event("mission-1"));
@@ -9434,7 +9458,7 @@ fn a_reopened_mission_whose_node_worked_and_finished_again_closes_again() {
     command(&mut runtime, "sender", criteria_plan()).unwrap();
     let closed = runtime.missions.book.get_mut("mission-1").unwrap();
     closed.status = MissionStatus::Done;
-    for mut node in closed.nodes_mut() {
+    for node in closed.nodes.iter_mut() {
         node.status = NodeStatus::Dropped;
     }
     // The operator sets a dropped node to work again: the mission opens.
@@ -16268,7 +16292,8 @@ fn a_put_away_mission_row_comes_back_only_for_a_newer_raise() {
     }
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission
-        .nodes_mut()
+        .nodes
+        .iter_mut()
         .find(|node| node.key == "n1")
         .unwrap()
         .attention = None;
@@ -16819,7 +16844,8 @@ fn a_closed_missions_map_draws_after_its_ended_workers_registration_was_dropped(
     assert!(runtime.delivery_held().unwrap().agents.contains("agent-2"));
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission
-        .nodes_mut()
+        .nodes
+        .iter_mut()
         .find(|node| node.key == "fix")
         .unwrap()
         .agent_id = Some("agent-2".into());
@@ -16859,7 +16885,11 @@ fn an_open_mission_holds_its_conductor_worker_reviewer_and_verifier() {
     ));
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission.conductor.agent_id = Some("agent-conductor".into());
-    let mut node = mission.nodes_mut().find(|node| node.key == "fix").unwrap();
+    let node = mission
+        .nodes
+        .iter_mut()
+        .find(|node| node.key == "fix")
+        .unwrap();
     node.agent_id = Some("agent-worker".into());
     for (kind, agent) in [("review", "agent-reviewer"), ("verify", "agent-verifier")] {
         node.criteria.push(
@@ -18493,7 +18523,11 @@ fn an_operator_merge_report_names_all_open_held_pull_requests() {
         (true, false, "PR #31"),
         (false, true, "PR #31"),
     ] {
-        let mut node = mission.nodes_mut().find(|node| node.key == "fix").unwrap();
+        let node = mission
+            .nodes
+            .iter_mut()
+            .find(|node| node.key == "fix")
+            .unwrap();
         node.status = NodeStatus::Done;
         node.prs = vec![31, 37];
         node.pr_seen.clear();
@@ -19198,7 +19232,8 @@ fn warn_stopped(runtime: &mut Runtime, node: &str, since: u64, cell_since: Optio
     use crate::missions::{NodeWarning, PendingWake, WarningKind};
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission
-        .nodes_mut()
+        .nodes
+        .iter_mut()
         .find(|known| known.key == node)
         .unwrap()
         .warnings
@@ -19344,7 +19379,8 @@ fn the_safety_net_is_one_card_whose_rows_are_what_only_the_conductor_moves() {
     assert_eq!(rows(&runtime), Some(vec![cause]));
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission
-        .nodes_mut()
+        .nodes
+        .iter_mut()
         .find(|node| node.key == "cause")
         .unwrap()
         .attention = None;
@@ -19387,7 +19423,11 @@ fn a_stopped_worker_holds_the_safety_net_only_after_twenty_minutes() {
     warn_stopped(&mut runtime, "fix", now - 19 * MINUTE, None);
     assert_eq!(net(&runtime), None, "19 minutes after the stop");
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-    let mut fix = mission.nodes_mut().find(|node| node.key == "fix").unwrap();
+    let fix = mission
+        .nodes
+        .iter_mut()
+        .find(|node| node.key == "fix")
+        .unwrap();
     for warning in &mut fix.warnings {
         warning.since_unix_ms = now - 21 * MINUTE;
     }
@@ -21349,7 +21389,11 @@ fn a_workers_unread_conflict_cell_keeps_its_round_failure_too() {
     wake.to = Some("agent-2".into());
     wake.why = Some(FixReason::Conflict);
     crate::runtime::missions::record(mission, wake).unwrap();
-    let mut node = mission.nodes_mut().find(|node| node.key == "fix").unwrap();
+    let node = mission
+        .nodes
+        .iter_mut()
+        .find(|node| node.key == "fix")
+        .unwrap();
     node.woken.push(Woken {
         pr: 7,
         why: FixReason::Conflict,

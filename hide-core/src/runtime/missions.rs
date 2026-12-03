@@ -1140,14 +1140,10 @@ fn ci_news(pull: &crate::model::PullRequestSnapshot, result: CiResult) -> CiNews
 /// was told on the head it holds, once its letter is recorded.
 fn tell_ci(mission: &mut Mission, node: &str, number: u32, result: CiResult) {
     let Some(seen) = mission
-        .nodes_mut()
+        .nodes
+        .iter_mut()
         .find(|held| held.key == node)
-        .and_then(|node| {
-            node.state
-                .pr_seen
-                .iter_mut()
-                .find(|seen| seen.number == number)
-        })
+        .and_then(|node| node.pr_seen.iter_mut().find(|seen| seen.number == number))
     else {
         return;
     };
@@ -3897,7 +3893,7 @@ impl Runtime {
         target.status = MissionStatus::Running;
         target.closed_at_unix_ms = None;
         target.reopened_on = Some(target.node_marks());
-        for mut node in target.nodes_mut() {
+        for node in target.nodes.iter_mut() {
             node.in_main = None;
             node.branch_ahead = None;
         }
@@ -4113,7 +4109,7 @@ impl Runtime {
             .iter_mut()
             .filter(|mission| mission.status.open())
         {
-            for mut node in mission.nodes_mut() {
+            for node in mission.nodes.iter_mut() {
                 moved |= bound(&mut node.agent_id);
                 for criterion in &mut node.criteria {
                     // The recorder too: a node with no worker bound reads its

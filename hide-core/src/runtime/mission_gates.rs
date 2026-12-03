@@ -604,11 +604,11 @@ impl Runtime {
             }
         }
         if let Some(line) = target
-            .nodes_mut()
+            .nodes
+            .iter_mut()
             .find(|node| node.key == key)
             .and_then(|node| {
-                node.state
-                    .criteria
+                node.criteria
                     .iter_mut()
                     .find(|line| line.kind == CriterionKind::Human)
             })
@@ -733,13 +733,13 @@ impl Runtime {
         }
         let target = self.missions.book.get_mut(id).expect("read above");
         let cause = crate::missions::cause_key(AttentionReason::HumanGate, None, None);
-        for mut node in target.nodes_mut() {
+        for node in target.nodes.iter_mut() {
             let raised = node
                 .attention
                 .as_ref()
                 .is_some_and(|attention| attention.reason == AttentionReason::HumanGate);
             if raised && (present || !open.contains(&node.key)) {
-                super::mission_health::settle(id, &mut node, "hide");
+                super::mission_health::settle(id, node, "hide");
                 node.handled.retain(|handled| *handled != cause);
                 changed = true;
             }
@@ -840,11 +840,11 @@ impl Runtime {
             material_asked: false,
         });
         if let Some(line) = target
-            .nodes_mut()
+            .nodes
+            .iter_mut()
             .find(|node| node.key == key)
             .and_then(|node| {
-                node.state
-                    .criteria
+                node.criteria
                     .iter_mut()
                     .find(|line| line.kind == CriterionKind::Human)
             })

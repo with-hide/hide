@@ -222,7 +222,7 @@ pub(super) fn raise_for(
 pub(super) fn lower_not_started(mission: &mut Mission, now: u64) -> bool {
     let id = mission.id.clone();
     let mut lowered = false;
-    for mut node in mission.nodes_mut() {
+    for node in mission.nodes.iter_mut() {
         let Some(cause) = node
             .attention
             .as_ref()
@@ -231,7 +231,7 @@ pub(super) fn lower_not_started(mission: &mut Mission, now: u64) -> bool {
         else {
             continue;
         };
-        settle(&id, &mut node, "hide");
+        settle(&id, node, "hide");
         node.handled.retain(|handled| *handled != cause);
         lowered = true;
     }
@@ -326,7 +326,7 @@ pub(super) fn settle(mission: &str, node: &mut NodeState, by: &str) {
 /// after the mission is opened again is asked anew.
 pub(super) fn settle_refused_close(mission: &mut Mission, by: &str) {
     let id = mission.id.clone();
-    for mut node in mission.nodes_mut() {
+    for node in mission.nodes.iter_mut() {
         let Some(cause) = node
             .attention
             .as_ref()
@@ -335,7 +335,7 @@ pub(super) fn settle_refused_close(mission: &mut Mission, by: &str) {
         else {
             continue;
         };
-        settle(&id, &mut node, by);
+        settle(&id, node, by);
         node.handled.retain(|handled| *handled != cause);
     }
     prune_attention_wakes(mission);
@@ -928,7 +928,7 @@ impl Runtime {
             .map(|one| one.key.clone())
             .collect();
         for key in &waiting {
-            if let Some(mut held) = target.nodes_mut().find(|one| one.key == *key) {
+            if let Some(held) = target.nodes.iter_mut().find(|one| one.key == *key) {
                 for warning in held.warnings.drain(..) {
                     crate::diagnostic!(json!({
                         "component": "missions", "kind": "mission.warning_cleared",

@@ -403,10 +403,9 @@ impl Runtime {
         let cleared_after_answer = line.is_none() && mission.decision.is_some();
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         if let Some(line) = gate
-            .and_then(|key| target.nodes_mut().find(|node| node.key == key))
+            .and_then(|key| target.nodes.iter_mut().find(|node| node.key == key))
             .and_then(|node| {
-                node.state
-                    .criteria
+                node.criteria
                     .iter_mut()
                     .find(|line| line.kind == crate::mission_criteria::CriterionKind::Human)
             })

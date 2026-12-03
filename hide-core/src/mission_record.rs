@@ -99,7 +99,7 @@ pub(crate) struct StoredNode {
     key: String,
     title: String,
     kind: NodeKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     preset: Option<Preset>,
     #[serde(default)]
     depends_on: Vec<Dependency>,
@@ -110,7 +110,7 @@ pub(crate) struct StoredNode {
     worker: Option<Worker>,
     #[serde(default)]
     agent_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     prs: Vec<u32>,
     #[serde(default)]
     base_pr: Option<u32>,
@@ -118,29 +118,29 @@ pub(crate) struct StoredNode {
     branch: Option<String>,
     #[serde(default)]
     attempts: u8,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     views: Vec<ViewLink>,
     #[serde(default)]
     line: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     reported: Option<String>,
     #[serde(default)]
     change: Option<String>,
     #[serde(default)]
     review: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     criteria: Vec<Criterion>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     steps: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     brief: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     wait_target: Option<crate::waits::WaitTarget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     wait_until_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     wait_outcome: Option<crate::waits::WaitOutcome>,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default)]
     reopened: u8,
     #[serde(default)]
     issues: Vec<u32>,
@@ -150,53 +150,53 @@ pub(crate) struct StoredNode {
     started_at_unix_ms: Option<u64>,
     #[serde(default)]
     finished_at_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pr_seen: Vec<PrSeen>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     commit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     folder: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     remote_folder: Option<(String, String)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     done_head: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     in_main: Option<Landed>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     branch_ahead: Option<String>,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    #[serde(default)]
     outside_round: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     verdict: Option<Verdict>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     checks: Option<Checks>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     attention: Option<Attention>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     handled: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     resumed: Option<String>,
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    #[serde(default)]
     round: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     hide: Option<HideMark>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     lines_met: Vec<Dependency>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     woken: Vec<Woken>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     launched: Option<NodeLaunch>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pushed_at_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     worked_at_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     own_met_at_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     warnings: Vec<NodeWarning>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     hold: Option<NodeHold>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     operator_merge: Option<String>,
 }
 
@@ -211,22 +211,22 @@ pub(crate) struct StoredMission {
     workspace_id: String,
     #[serde(default)]
     checkout_path: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     plain_folder: bool,
     device_id: String,
     conductor: Conductor,
     status: MissionStatus,
     scope: MissionScope,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     destination: Option<String>,
     cap: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     strength: Option<Strength>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     checkers: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     exempt: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     decided: Vec<Decided>,
     #[serde(default)]
     nodes: Vec<StoredNode>,
@@ -238,27 +238,27 @@ pub(crate) struct StoredMission {
     github: Option<String>,
     #[serde(default)]
     decision: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     question: Option<Question>,
     #[serde(default)]
     question_seq: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     conductor_views: Vec<ViewLink>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     answer: Option<Answer>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     answer_failed: Option<AnswerFailure>,
     #[serde(default)]
     delay: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     delay_until_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     put_away_unix_ms: Option<u64>,
     #[serde(default)]
     report: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     folder_line: Option<FolderLine>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     origin_report: Option<OriginReport>,
     created_at_unix_ms: u64,
     updated_at_unix_ms: u64,
@@ -266,19 +266,19 @@ pub(crate) struct StoredMission {
     started_at_unix_ms: Option<u64>,
     #[serde(default)]
     closed_at_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     wakes: Vec<PendingWake>,
     #[serde(default)]
     wake_seq: u64,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    #[serde(default)]
     round_seq: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     end_asked_at_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    #[serde(default)]
     attention_seq: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     reopened_on: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     handover: Option<Handover>,
 }
 
@@ -446,113 +446,229 @@ struct MissionOut<'a> {
 
 impl<'a> NodeOut<'a> {
     fn new(plan: &'a NodePlan, state: &'a NodeState) -> Self {
+        // Every field of both halves is named, so a field added to either
+        // fails to build until the record writes it. A plan's key and its
+        // lines' definitions are written from the run (`criteria`).
+        let NodePlan {
+            key: _,
+            title,
+            kind,
+            preset,
+            depends_on,
+            delivery,
+            worker,
+            criteria: _,
+            checks: _,
+            gate: _,
+            steps,
+            wait_target,
+            wait_until_unix_ms,
+            issues,
+            paths,
+            change,
+            operator_merge,
+        } = plan;
+        let NodeState {
+            key,
+            status,
+            agent_id,
+            prs,
+            base_pr,
+            branch,
+            attempts,
+            views,
+            line,
+            reported,
+            review,
+            criteria,
+            brief,
+            wait_outcome,
+            reopened,
+            started_at_unix_ms,
+            finished_at_unix_ms,
+            pr_seen,
+            commit,
+            folder,
+            remote_folder,
+            done_head,
+            in_main,
+            branch_ahead,
+            outside_round,
+            verdict,
+            checks,
+            attention,
+            handled,
+            resumed,
+            round,
+            hide,
+            lines_met,
+            woken,
+            launched,
+            pushed_at_unix_ms,
+            worked_at_unix_ms,
+            own_met_at_unix_ms,
+            warnings,
+            hold,
+        } = state;
         Self {
-            key: &state.key,
-            title: &plan.title,
-            kind: &plan.kind,
-            preset: plan.preset.as_ref(),
-            depends_on: &plan.depends_on,
-            status: &state.status,
-            delivery: plan.delivery.as_ref(),
-            worker: plan.worker.as_ref(),
-            agent_id: state.agent_id.as_ref(),
-            prs: &state.prs,
-            base_pr: state.base_pr.as_ref(),
-            branch: state.branch.as_ref(),
-            attempts: state.attempts,
-            views: &state.views,
-            line: state.line.as_ref(),
-            reported: state.reported.as_ref(),
-            change: plan.change.as_ref(),
-            review: state.review.as_ref(),
-            criteria: &state.criteria,
-            steps: &plan.steps,
-            brief: state.brief.as_ref(),
-            wait_target: plan.wait_target.as_ref(),
-            wait_until_unix_ms: plan.wait_until_unix_ms.as_ref(),
-            wait_outcome: state.wait_outcome.as_ref(),
-            reopened: state.reopened,
-            issues: &plan.issues,
-            paths: &plan.paths,
-            started_at_unix_ms: state.started_at_unix_ms.as_ref(),
-            finished_at_unix_ms: state.finished_at_unix_ms.as_ref(),
-            pr_seen: &state.pr_seen,
-            commit: state.commit.as_ref(),
-            folder: state.folder.as_ref(),
-            remote_folder: state.remote_folder.as_ref(),
-            done_head: state.done_head.as_ref(),
-            in_main: state.in_main.as_ref(),
-            branch_ahead: state.branch_ahead.as_ref(),
-            outside_round: state.outside_round,
-            verdict: state.verdict.as_ref(),
-            checks: state.checks.as_ref(),
-            attention: state.attention.as_ref(),
-            handled: &state.handled,
-            resumed: state.resumed.as_ref(),
-            round: state.round,
-            hide: state.hide.as_ref(),
-            lines_met: &state.lines_met,
-            woken: &state.woken,
-            launched: state.launched.as_ref(),
-            pushed_at_unix_ms: state.pushed_at_unix_ms.as_ref(),
-            worked_at_unix_ms: state.worked_at_unix_ms.as_ref(),
-            own_met_at_unix_ms: state.own_met_at_unix_ms.as_ref(),
-            warnings: &state.warnings,
-            hold: state.hold.as_ref(),
-            operator_merge: plan.operator_merge.as_ref(),
+            key,
+            title,
+            kind,
+            preset: preset.as_ref(),
+            depends_on,
+            status,
+            delivery: delivery.as_ref(),
+            worker: worker.as_ref(),
+            agent_id: agent_id.as_ref(),
+            prs,
+            base_pr: base_pr.as_ref(),
+            branch: branch.as_ref(),
+            attempts: *attempts,
+            views,
+            line: line.as_ref(),
+            reported: reported.as_ref(),
+            change: change.as_ref(),
+            review: review.as_ref(),
+            criteria,
+            steps,
+            brief: brief.as_ref(),
+            wait_target: wait_target.as_ref(),
+            wait_until_unix_ms: wait_until_unix_ms.as_ref(),
+            wait_outcome: wait_outcome.as_ref(),
+            reopened: *reopened,
+            issues,
+            paths,
+            started_at_unix_ms: started_at_unix_ms.as_ref(),
+            finished_at_unix_ms: finished_at_unix_ms.as_ref(),
+            pr_seen,
+            commit: commit.as_ref(),
+            folder: folder.as_ref(),
+            remote_folder: remote_folder.as_ref(),
+            done_head: done_head.as_ref(),
+            in_main: in_main.as_ref(),
+            branch_ahead: branch_ahead.as_ref(),
+            outside_round: *outside_round,
+            verdict: verdict.as_ref(),
+            checks: checks.as_ref(),
+            attention: attention.as_ref(),
+            handled,
+            resumed: resumed.as_ref(),
+            round: *round,
+            hide: hide.as_ref(),
+            lines_met,
+            woken,
+            launched: launched.as_ref(),
+            pushed_at_unix_ms: pushed_at_unix_ms.as_ref(),
+            worked_at_unix_ms: worked_at_unix_ms.as_ref(),
+            own_met_at_unix_ms: own_met_at_unix_ms.as_ref(),
+            warnings,
+            hold: hold.as_ref(),
+            operator_merge: operator_merge.as_ref(),
         }
     }
 }
 
 impl<'a> MissionOut<'a> {
     fn new(mission: &'a Mission) -> Self {
+        // Every field is named, so one added fails to build until the
+        // record writes it.
+        let Mission {
+            id,
+            project,
+            workspace_id,
+            checkout_path,
+            plain_folder,
+            device_id,
+            conductor,
+            status,
+            checkers,
+            exempt,
+            decided,
+            blueprint,
+            nodes,
+            decision,
+            question,
+            question_seq,
+            conductor_views,
+            answer,
+            answer_failed,
+            delay,
+            delay_until_unix_ms,
+            put_away_unix_ms,
+            report,
+            folder_line,
+            origin_report,
+            created_at_unix_ms,
+            updated_at_unix_ms,
+            started_at_unix_ms,
+            closed_at_unix_ms,
+            wakes,
+            wake_seq,
+            round_seq,
+            end_asked_at_unix_ms,
+            attention_seq,
+            reopened_on,
+            handover,
+        } = mission;
+        let Blueprint {
+            title,
+            scope,
+            destination,
+            cap,
+            strength,
+            github,
+            check,
+            merge_order,
+            nodes: plans,
+        } = blueprint;
         Self {
-            id: &mission.id,
-            title: &mission.blueprint.title,
-            project: &mission.project,
-            workspace_id: &mission.workspace_id,
-            checkout_path: &mission.checkout_path,
-            plain_folder: mission.plain_folder,
-            device_id: &mission.device_id,
-            conductor: &mission.conductor,
-            status: &mission.status,
-            scope: &mission.blueprint.scope,
-            destination: mission.blueprint.destination.as_ref(),
-            cap: mission.blueprint.cap,
-            strength: mission.blueprint.strength.as_ref(),
-            checkers: mission.checkers.as_ref(),
-            exempt: mission.exempt,
-            decided: &mission.decided,
-            nodes: mission
-                .nodes()
-                .map(|node| NodeOut::new(node.plan, node.state))
+            id,
+            title,
+            project,
+            workspace_id,
+            checkout_path,
+            plain_folder: *plain_folder,
+            device_id,
+            conductor,
+            status,
+            scope,
+            destination: destination.as_ref(),
+            cap: *cap,
+            strength: strength.as_ref(),
+            checkers: checkers.as_ref(),
+            exempt: *exempt,
+            decided,
+            nodes: plans
+                .iter()
+                .zip(nodes)
+                .map(|(plan, state)| NodeOut::new(plan, state))
                 .collect(),
-            merge_order: &mission.blueprint.merge_order,
-            check: mission.blueprint.check.as_ref(),
-            github: mission.blueprint.github.as_ref(),
-            decision: mission.decision.as_ref(),
-            question: mission.question.as_ref(),
-            question_seq: mission.question_seq,
-            conductor_views: &mission.conductor_views,
-            answer: mission.answer.as_ref(),
-            answer_failed: mission.answer_failed.as_ref(),
-            delay: mission.delay.as_ref(),
-            delay_until_unix_ms: mission.delay_until_unix_ms.as_ref(),
-            put_away_unix_ms: mission.put_away_unix_ms.as_ref(),
-            report: mission.report.as_ref(),
-            folder_line: mission.folder_line.as_ref(),
-            origin_report: mission.origin_report.as_ref(),
-            created_at_unix_ms: mission.created_at_unix_ms,
-            updated_at_unix_ms: mission.updated_at_unix_ms,
-            started_at_unix_ms: mission.started_at_unix_ms.as_ref(),
-            closed_at_unix_ms: mission.closed_at_unix_ms.as_ref(),
-            wakes: &mission.wakes,
-            wake_seq: mission.wake_seq,
-            round_seq: mission.round_seq,
-            end_asked_at_unix_ms: mission.end_asked_at_unix_ms.as_ref(),
-            attention_seq: mission.attention_seq,
-            reopened_on: mission.reopened_on.as_ref(),
-            handover: mission.handover.as_ref(),
+            merge_order,
+            check: check.as_ref(),
+            github: github.as_ref(),
+            decision: decision.as_ref(),
+            question: question.as_ref(),
+            question_seq: *question_seq,
+            conductor_views,
+            answer: answer.as_ref(),
+            answer_failed: answer_failed.as_ref(),
+            delay: delay.as_ref(),
+            delay_until_unix_ms: delay_until_unix_ms.as_ref(),
+            put_away_unix_ms: put_away_unix_ms.as_ref(),
+            report: report.as_ref(),
+            folder_line: folder_line.as_ref(),
+            origin_report: origin_report.as_ref(),
+            created_at_unix_ms: *created_at_unix_ms,
+            updated_at_unix_ms: *updated_at_unix_ms,
+            started_at_unix_ms: started_at_unix_ms.as_ref(),
+            closed_at_unix_ms: closed_at_unix_ms.as_ref(),
+            wakes,
+            wake_seq: *wake_seq,
+            round_seq: *round_seq,
+            end_asked_at_unix_ms: end_asked_at_unix_ms.as_ref(),
+            attention_seq: *attention_seq,
+            reopened_on: reopened_on.as_ref(),
+            handover: handover.as_ref(),
         }
     }
 }

@@ -1437,39 +1437,6 @@ impl std::ops::Deref for Node<'_> {
     }
 }
 
-/// One node of a mission whose run changes: its plan to read, its run to
-/// change (`DerefMut`). A plan changes only through `apply_plan` and the
-/// patches that edit the blueprint copy.
-#[derive(Debug)]
-pub struct NodeMut<'a> {
-    pub plan: &'a crate::workflow::NodePlan,
-    pub state: &'a mut NodeState,
-}
-
-impl NodeMut<'_> {
-    /// The node read as it is now.
-    pub fn as_node(&self) -> Node<'_> {
-        Node {
-            plan: self.plan,
-            state: self.state,
-        }
-    }
-}
-
-impl std::ops::Deref for NodeMut<'_> {
-    type Target = NodeState;
-
-    fn deref(&self) -> &NodeState {
-        self.state
-    }
-}
-
-impl std::ops::DerefMut for NodeMut<'_> {
-    fn deref_mut(&mut self) -> &mut NodeState {
-        self.state
-    }
-}
-
 /// The longest reason a plan gives for the operator merging a node
 /// (`NodePlan::operator_merge`): one line, as long as a gate's.
 pub const OPERATOR_MERGE_CHARS: usize = 80;
@@ -2146,15 +2113,6 @@ impl Mission {
         self.nodes().find(|node| node.key == key)
     }
 
-    /// Each node, its plan to read and its run to change, in plan order.
-    pub(crate) fn nodes_mut(&mut self) -> impl DoubleEndedIterator<Item = NodeMut<'_>> {
-        self.blueprint
-            .nodes
-            .iter()
-            .zip(&mut self.nodes)
-            .map(|(plan, state)| NodeMut { plan, state })
-    }
-
     /// What a replan reads of this run (`workflow::RunSummary`).
     pub(crate) fn run_summary(&self) -> crate::workflow::RunSummary {
         crate::workflow::RunSummary {
@@ -2783,7 +2741,7 @@ impl MissionBook {
             if !mission.conductor.actor.same_identity(recipient) {
                 continue;
             }
-            for mut node in mission.nodes_mut() {
+            for node in mission.nodes.iter_mut() {
                 if node.agent_id.as_deref() == Some(worker)
                     && node.reported.as_deref() != Some(line.as_str())
                 {
@@ -3441,9 +3399,7 @@ impl NodePatch {
             plan.worker.clone_from(worker);
         }
     }
-}
 
-impl NodePatch {
     /// Whether it sets only what a node's worker may set on its own node
     /// (with-hide/hide#2302): the pull request and the branch it delivers
     /// on, and the node's one line. Its status, stack base, agents, words
@@ -3678,7 +3634,7 @@ pub(crate) fn apply_plan(
     // What Hide read of each branch was read against the destination
     // before; the next read answers for this one.
     if changes.destination {
-        for mut node in next.nodes_mut() {
+        for node in next.nodes.iter_mut() {
             node.in_main = None;
         }
     }
@@ -4467,13 +4423,13 @@ struct Stored {
 /// core move or a device rename rewrites in a book (`node_migration`'s
 /// `/missions/*/…` rows) is where it is in the book.
 #[derive(Serialize)]
-struct StoredMission<'a> {
+struct MissionFile<'a> {
     schema_version: u32,
     missions: [&'a Mission; 1],
 }
 
 pub(crate) fn encode_mission(mission: &Mission) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&StoredMission {
+    serde_json::to_vec(&MissionFile {
         schema_version: SCHEMA_VERSION,
         missions: [mission],
     })
@@ -4802,7 +4758,12 @@ fn saved_size(mission: &Mission, limit: usize) -> usize {
         }
     }
     let mut counter = Counter(0, limit);
-    let _ = serde_json::to_writer(&mut counter, mission);
+    let written = serde_json::to_writer(&mut counter, mission);
+    // A mission that cannot be encoded at all, not one cut off at the
+    // budget, fits nowhere, so the change that made it is refused.
+    if written.is_err() && counter.0 <= limit {
+        return usize::MAX;
+    }
     counter.0
 }
 
@@ -5148,6 +5109,27 @@ pub(crate) mod tests {
         );
     }
 
+    /// A change that leaves a mission whose run is not its blueprint's is
+    /// refused where it is made, before any save could meet it.
+    #[test]
+    fn a_change_that_splits_a_run_from_its_blueprint_is_not_kept() {
+        let planned = apply_plan(
+            &mission(),
+            &plan(vec![node("a", NodeKind::Change, &[])]),
+            2,
+            InterfaceLanguage::Korean,
+        )
+        .unwrap();
+        let before = MissionBook {
+            missions: vec![planned.clone()],
+            ..MissionBook::default()
+        };
+        let mut after = before.clone();
+        after.missions[0].nodes.push(NodeState::planned("b"));
+        assert!(!may_keep(&before, &after));
+        assert!(!may_keep(&MissionBook::default(), &after));
+    }
+
     /// B3: a replan that changes a node's gate takes the gate's raise and
     /// the question it asked with it; one that keeps the gate keeps both.
     #[test]
@@ -5279,7 +5261,12 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(planned.blueprint, judged.blueprint);
+        let read = decode(&encode_mission(&planned).unwrap())
+            .unwrap()
+            .book
+            .missions
+            .remove(0);
+        assert_eq!(read.blueprint, judged.blueprint);
 
         let mut running = planned.clone();
         running.nodes[1].hold = Some(NodeHold {
