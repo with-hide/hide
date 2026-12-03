@@ -16498,7 +16498,9 @@ fn a_put_away_mission_row_comes_back_when_a_newer_merge_becomes_due() {
     docs["title"] = json!("Docs");
     nodes[1] = docs;
     // Open, so the mission keeps running after both merges are due.
-    nodes.push(json!({"key": "more", "title": "More", "kind": "research", "criteria": ["it is known"]}));
+    nodes.push(
+        json!({"key": "more", "title": "More", "kind": "research", "criteria": ["it is known"]}),
+    );
     command(&mut runtime, "sender", plan).unwrap();
     command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
     with_worker_and_reviewer(&mut runtime);
@@ -16518,7 +16520,14 @@ fn a_put_away_mission_row_comes_back_when_a_newer_merge_becomes_due() {
     let approved = |runtime: &mut Runtime, prs: &[u32]| {
         let read = github(
             prs.iter()
-                .map(|pr| pull(*pr, HEAD, PullRequestBadge::Open, Some(ReviewDecision::Approved)))
+                .map(|pr| {
+                    pull(
+                        *pr,
+                        HEAD,
+                        PullRequestBadge::Open,
+                        Some(ReviewDecision::Approved),
+                    )
+                })
                 .collect(),
             false,
         );
@@ -16538,7 +16547,10 @@ fn a_put_away_mission_row_comes_back_when_a_newer_merge_becomes_due() {
     meet(&mut runtime, "fix", 7);
     approved(&mut runtime, &[7]);
     let fix_done = node_view(&runtime, "fix").finished_at_unix_ms.unwrap();
-    assert_eq!(merge_ask(&runtime), Some((vec!["fix".to_owned()], fix_done)));
+    assert_eq!(
+        merge_ask(&runtime),
+        Some((vec!["fix".to_owned()], fix_done))
+    );
     assert!(mission_asked(&mut runtime));
 
     // Put away, and nothing new due: it stays away.
