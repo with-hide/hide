@@ -126,6 +126,7 @@ export const PaneView = memo(function PaneView({
   markStatus = null,
   markTone,
   lettersWaiting = 0,
+  noticesWaiting = 0,
   lettersUnreadable = false,
   paneCount,
   zoomed,
@@ -149,6 +150,8 @@ export const PaneView = memo(function PaneView({
   markTone: string;
   /** Letters the core shows waiting on this pane for a possible draft or an unreadable composer; 0 draws no pill. */
   lettersWaiting?: number;
+  /** Hide's own notices the core shows waiting there for the same reasons, counted on the same pill. */
+  noticesWaiting?: number;
   /** They wait because the pane is too narrow, or covered, for its composer to be read: the pill says so and offers no press. */
   lettersUnreadable?: boolean;
   /** Panes in the tab, a zoomed pane's hidden siblings included. */
@@ -479,7 +482,7 @@ export const PaneView = memo(function PaneView({
         <PaneSplit paneId={paneId} name={title} actions={actions} />
         {agentKind ? <PaneAskMark paneId={paneId} header={header} actions={actions} /> : null}
         {agentKind ? <PaneOpenAsksMark paneId={paneId} header={header} actions={actions} /> : null}
-        {agentKind && lettersWaiting > 0 ? <PaneLetterButton paneId={paneId} letters={lettersWaiting} unreadable={lettersUnreadable} onDeliver={actions.deliverLettersNow} /> : null}
+        {agentKind && lettersWaiting + noticesWaiting > 0 ? <PaneLetterButton paneId={paneId} letters={lettersWaiting} notices={noticesWaiting} unreadable={lettersUnreadable} onDeliver={actions.deliverLettersNow} /> : null}
         <span data-pane-move-blank="true" className="h-full flex-1" />
         </div>
         {/* The zoom shows only on the pane that holds the keyboard or is pointed at, so it leads the right side: the controls

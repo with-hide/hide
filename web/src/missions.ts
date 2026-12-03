@@ -901,9 +901,16 @@ export function missionNumber(id: string): string | null {
   return found ? `M${found[1]}` : null;
 }
 
-/** `Conductor에게 편지 N통 대기 · <what to do>`: the Conductor's held letters as 내 차례 and the Mission tool's row say them. */
+/** `Conductor에게 편지 N통 대기 · <what to do>`, `알림 M개` for Hide's notices alone and `편지 N통 · 알림 M개` for both: the Conductor's held letters and notices as 내 차례 and the Mission tool's row say them. */
 export function heldLettersText(letters: MissionHeldLetters, t: TFunction<"translation">): string {
-  return `${t("mission.letters.waiting", { count: letters.count })} · ${t(`mission.letters.reason.${letters.reason}`)}`;
+  const notices = letters.notices ?? 0;
+  const waiting = notices === 0 ? t("mission.letters.waiting", { count: letters.count }) : letters.count === 0 ? t("mission.letters.noticesWaiting", { count: notices }) : t("mission.letters.bothWaiting", { letters: letters.count, notices });
+  return `${waiting} · ${t(`mission.letters.reason.${letters.reason}`)}`;
+}
+
+/** The safety net card's second line: that the Conductor has not got Hide's notice and why, while the core says it is held on the operator (`notice_held`), else that it has not settled what is held. */
+export function safetyNetUnsettledText(net: MissionSafetyNet, t: TFunction<"translation">): string {
+  return net.notice_held ? t("mission.net.untold", { why: t(`mission.net.heldFor.${net.notice_held}`) }) : t("mission.net.unsettled");
 }
 
 /**
