@@ -1924,6 +1924,11 @@ pub enum DeskThreadCall {
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
+    /// Which of the threads named are gone, at most
+    /// [`DESK_THREAD_GONE_MAX`]: a window checks the chips of the replies
+    /// it holds after a sweep, older ones the core no longer keeps too
+    /// (review round 3, C3).
+    Gone(DeskThreadGone),
     /// A bot made (PRD Hide Bot 2 B4); answered with its id.
     BotCreate(DeskBotEdit),
     /// A bot's settings changed; only the fields it names change.
@@ -2087,6 +2092,15 @@ pub struct DeskThreadCancel {
 pub struct DeskThreadDelete {
     pub thread: u64,
 }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadGone {
+    pub threads: Vec<u64>,
+}
+
+/// Thread numbers one `gone` call asks about at most.
+pub const DESK_THREAD_GONE_MAX: usize = 100;
 
 /// The answer to a send: the thread it is in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

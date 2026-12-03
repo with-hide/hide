@@ -18,6 +18,8 @@ export type DeskThreadCall =
   | { cancel: { thread: number } }
   /** `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's. */
   | { delete: { thread: number } }
+  /** Which of `threads` have no thread now, at most `DESK_THREAD_GONE_MAX` a call (review round 3, C3). */
+  | { gone: { threads: number[] } }
   | { bot_create: DeskBotEdit }
   | { bot_edit: DeskBotEdit & { id: string } }
   | { bot_delete: { id: string } };
@@ -50,11 +52,16 @@ type Answer<C> = C extends { send: unknown }
         ? DeskThreadCancelled
         : C extends { delete: unknown }
           ? { thread: number }
+          : C extends { gone: unknown }
+          ? { gone: number[] }
           : C extends { bot_delete: unknown }
           ? { bot: string }
           : { bot: string };
 
 export type { CallAnswer } from "./windowCall";
+
+/** Thread numbers one `gone` call asks about at most (`DESK_THREAD_GONE_MAX` in hide-core). */
+export const DESK_THREAD_GONE_MAX = 100;
 
 const calls = windowCalls("desk_thread_call", "desk_thread_unavailable");
 

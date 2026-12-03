@@ -41,6 +41,7 @@ impl Runtime {
             }),
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
             DeskThreadCall::Delete(_)
+            | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
@@ -115,6 +116,10 @@ impl Runtime {
             DeskThreadCall::Cancel(cancel) => {
                 let cancelled = self.desk_thread_cancel(cancel.thread)?;
                 Ok((encode(serde_json::to_value(cancelled))?, true, Vec::new()))
+            }
+            DeskThreadCall::Gone(gone) => {
+                let gone = self.desk_threads_gone(&gone.threads)?;
+                Ok((json!({"gone": gone}), false, Vec::new()))
             }
             DeskThreadCall::Delete(delete) => {
                 let saving = self
@@ -644,6 +649,25 @@ impl Runtime {
         Ok(saving)
     }
 
+    /// Which of `threads` are gone, each once, as a page names its chips'
+    /// (`gone_threads`): no line in the index. At most
+    /// [`crate::model::DESK_THREAD_GONE_MAX`] a call, so a window holding more
+    /// asks again for the rest.
+    fn desk_threads_gone(&self, threads: &[u64]) -> Result<Vec<u64>, &'static str> {
+        if threads.len() > crate::model::DESK_THREAD_GONE_MAX {
+            return Err("invalid_request");
+        }
+        if self.desk.threads.unreadable() {
+            return Err("desk_threads_unreadable");
+        }
+        let gone: BTreeSet<u64> = threads
+            .iter()
+            .copied()
+            .filter(|number| self.desk.threads.line(*number).is_none())
+            .collect();
+        Ok(gone.into_iter().collect())
+    }
+
     fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
         let waits = self.desk.seats.of(thread).is_none()
             && self.desk.threads.body(thread).is_some_and(|body| {
@@ -855,6 +879,27 @@ pub(super) mod tests {
         assert!(
             layout::desk_thread_file(&threads, 2).exists(),
             "its file stays"
+        );
+    }
+
+    /// Review round 3, C3: `gone` names which of the numbers asked have no
+    /// thread now, each once, so a window checks chips its pages no longer
+    /// reach; past a hundred numbers a call is refused.
+    #[test]
+    fn a_gone_call_names_the_threads_asked_that_are_gone_each_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "첫 글"}})).unwrap();
+        call(&mut runtime, json!({"send": {"text": "둘째 글"}})).unwrap();
+        call(&mut runtime, json!({"delete": {"thread": 1}})).unwrap();
+        assert_eq!(
+            call(&mut runtime, json!({"gone": {"threads": [2, 1, 9, 1]}})),
+            Ok(json!({"gone": [1, 9]}))
+        );
+        let many: Vec<u64> = (1..=101).collect();
+        assert_eq!(
+            call(&mut runtime, json!({"gone": {"threads": many}})),
+            Err("invalid_request".into())
         );
     }
 
