@@ -911,6 +911,9 @@ it("draws a session's turns as a bot thread's messages: mine as 나 at the left,
   expect(messages[1]!.querySelector("[data-bot-face-agent]")).toBeNull();
   // A session's box takes no quote: its tools copy the words and nothing else.
   expect(Array.from(messages[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).map((one) => one.dataset.deskPostTool)).toEqual(["copy", "more"]);
+  // Icons only (operator 2026-12-04): each tool says its words in its name and tooltip, never beside its icon.
+  expect(messages[1]!.querySelector("[data-desk-post-tools]")!.textContent).toBe("");
+  expect(Array.from(messages[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).every((one) => one.getAttribute("aria-label"))).toBe(true);
   await act(async () => messages[1]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
   await act(async () => messages[0]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
   expect(copied).toEqual(["라이트는 찍었어요.", "다크도 찍어줘"]);
