@@ -56,6 +56,19 @@ class CoreTouchesNoMachine(unittest.TestCase):
                                             'fn advice() -> &\'static str { "see std::fs" }\n'})
         self.assertEqual(check.findings(root / 'hide-core/src/name.rs'), [])
 
+    def test_classifying_a_folder_error_performs_no_machine_access(self):
+        root, check = self.tree({
+            'store.rs': 'fn classify(error: std::io::Error) -> bool {\n'
+                        '    hide_platform::fs::below::is_refusal(&error)\n'
+                        '}\n'
+                        'fn remove(desk: &Path) {\n'
+                        '    hide_platform::fs::below::remove_dir_below(desk, &["bots", "b1"]);\n'
+                        '}\n',
+        })
+        found = check.findings(root / 'hide-core/src/store.rs')
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('remove_dir_below', found[0])
+
     def test_http_clients_are_machine_access_even_through_an_import_alias(self):
         clients = ('ureq', 'reqwest', 'hyper', 'attohttpc', 'isahc', 'curl')
         root, check = self.tree({'network.rs': '\n'.join(

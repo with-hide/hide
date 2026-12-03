@@ -39,7 +39,8 @@ BANNED = [
      "reads the file system; ask a node"),
     (r"\bcap_std\b", "opens a directory capability; ask a node"),
     (r"\bhide_host::", "calls node code in process; go through `NodeLink`"),
-    (r"\bhide_platform::(process|watch|ipc|fs)\b",
+    # Checking the type of an already returned folder error does no I/O.
+    (r"\bhide_platform::(?:(?:process|watch|ipc)\b|fs\b(?!::below::is_refusal\b))",
      "uses the platform layer's machine access; that is a node's"),
     (r"\bhide_project::(resolve|facts|git)\b",
      "reads a folder; ask a node for `Call::Project`"),
