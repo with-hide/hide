@@ -68,6 +68,11 @@ export class RelaySocket implements PhoneSocket {
   private openedAt = performance.now();
   /** The road this attempt is on now. */
   road: "direct" | "relay" = "relay";
+  /**
+   * The direct door carried a message of this session. Only that proves the door: a session that opens there and ends before
+   * its first message (a door that drops every session) rests the door like one that never opened.
+   */
+  private directProven = false;
 
   constructor(private host: SocketHost, private versionMismatch: (protocol: number) => void,
     private refused: (reason: string) => void) {
@@ -108,7 +113,11 @@ export class RelaySocket implements PhoneSocket {
     this.ws = ws;
     ws.binaryType = "arraybuffer";
     // Whatever goes wrong on the direct door before the session opened, the relay takes the attempt.
-    const failed = (reason: string) => (this.road === "direct" && this.handshaking ? this.fallBack() : this.fail(reason));
+    const failed = (reason: string) => {
+      if (this.road === "direct" && this.handshaking) return this.fallBack();
+      this.restUnproven();
+      this.fail(reason);
+    };
     ws.onopen = () => ws.send(encodeClient({ type: "phone", version: 1, room: this.host.room }));
     ws.onmessage = (event) => {
       try {
@@ -131,19 +140,29 @@ export class RelaySocket implements PhoneSocket {
         if (this.handshaking) {
           this.noise.read_handshake(frame);
           this.handshaking = false;
-          if (this.road === "direct") {
-            this.clearDirectTimer();
-            directFailed.delete(this.host.room);
-          }
+          if (this.road === "direct") this.clearDirectTimer();
           this.readyState = WebSocket.OPEN;
           this.onopen?.(new Event("open"));
         } else {
           const message = this.noise.recv_message(frame, BigInt(Math.floor(performance.now())));
+          if (message && this.road === "direct" && !this.directProven) {
+            this.directProven = true;
+            directFailed.delete(this.host.room);
+          }
           if (message) this.onmessage?.(new MessageEvent("message", { data: new TextDecoder("utf-8", { fatal: true }).decode(message) }));
         }
       } catch { failed("invalid_frame"); }
     };
-    ws.onerror = ws.onclose = () => (this.road === "direct" && this.handshaking ? this.fallBack() : this.close());
+    ws.onerror = ws.onclose = () => {
+      if (this.road === "direct" && this.handshaking) return this.fallBack();
+      this.restUnproven();
+      this.close();
+    };
+  }
+
+  /** A direct session ended before the door carried its first message: the door rests, and the next attempt takes the relay. */
+  private restUnproven(): void {
+    if (this.road === "direct" && !this.handshaking && !this.directProven) directFailedNow(this.host.room);
   }
 
   send(text: string): void {

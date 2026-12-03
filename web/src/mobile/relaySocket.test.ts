@@ -141,6 +141,22 @@ it("takes the relay at once when the door closes or refuses before the session o
   expect(second.refused).not.toHaveBeenCalled();
 });
 
+it("rests the door when a session opened there ends before its first message, and not once a message came through", async () => {
+  await socket();
+  FakeSocket.all[0]!.accept();
+  FakeSocket.all[0]!.onclose?.();
+  await socket();
+  expect(FakeSocket.all.map((ws) => ws.url)).toEqual([DOOR, "wss://relay.test/ws"]);
+  vi.resetModules();
+  FakeSocket.all = [];
+  await socket();
+  FakeSocket.all[0]!.accept();
+  FakeSocket.all[0]!.onmessage?.({ data: new Uint8Array([123, 125]).buffer });
+  FakeSocket.all[0]!.onclose?.();
+  await socket();
+  expect(FakeSocket.all.map((ws) => ws.url)).toEqual([DOOR, DOOR]);
+});
+
 it("goes by the relay alone on the hosted page, for a computer with no door, and for a door that is not a tailnet name", async () => {
   app = false;
   await socket();
