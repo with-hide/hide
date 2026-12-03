@@ -550,6 +550,11 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-quote='3']");
     expect(document.body.querySelector("[data-scroll-anchor='3']")?.getAttribute("data-desk-quoted")).toBe("true");
     expect(document.body.querySelector("[data-scroll-anchor='4'] [data-desk-item='user']")?.textContent).toContain("이걸로 문장까지 써 줘");
+
+    // Review round 1 (C7): a reply quoting the first post finds it at the head.
+    await show(desk(), thread([{ kind: "user", id: 5, text: "> [나 · 09:00](#item-1)\n> first post\n\n이어서", at_ms: 0, mentions: [] }]));
+    await press("[data-desk-quote='1']");
+    expect(document.body.querySelector("[data-desk-thread-first='1']")?.getAttribute("data-desk-quoted")).toBe("true");
   });
 
   it("holds a session tab's menu, whose @로 넣기 puts the session's chip in the thread's box written last (B12, B13)", async () => {

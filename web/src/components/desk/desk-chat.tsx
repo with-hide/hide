@@ -659,7 +659,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   // A reply's quote pressed: the quoted post's row comes into view and lights once (B14).
   const list = useRef<HTMLOListElement>(null);
   const [found, setFound] = useState<number | null>(null);
-  const shownIds = useMemo(() => new Set(items.map((item) => item.id)), [items]);
+  // The posts a quote can find: the replies drawn, and the first post at the head (review round 1, C7).
+  const shownIds = useMemo(() => new Set([...items.map((item) => item.id), ...(first ? [first.item] : [])]), [items, first]);
   const find = (item: number) => {
     const row = list.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${item}"]`);
     if (!row) return;
@@ -762,7 +763,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     <ol ref={list} className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col py-sm text-subhead" aria-label={t("desk.name")} data-desk-chat={items.length}>
       {first && head ? (
         <>
-          <li className="flex min-w-0 flex-col" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
+          <li className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found === first.item ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
             <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={first.at_ms} grouped={false} tools={posts ? quoteTools(head, posts) : null} data-desk-message="me">
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} />
             </ThreadMessage>
