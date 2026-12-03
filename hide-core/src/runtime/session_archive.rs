@@ -2195,7 +2195,7 @@ mod tests {
             ended: true,
             forked: false,
             successor: None,
-            left: None,
+            end: None,
         }
     }
 

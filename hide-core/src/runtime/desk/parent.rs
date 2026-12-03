@@ -37,7 +37,7 @@ use super::threads::Facts;
 use crate::coordination::started::BotWork;
 use crate::delivery::Actor;
 use crate::delivery::mailbox::Command;
-use crate::desk::thread_store::ThreadLine;
+use crate::desk::thread_store::{ThreadLine, UNREAD_ENDS};
 use crate::model::{DeskItem, SidebarAgentSnapshot};
 
 /// Letters a turn reads at most, past which the rest wait for the next
@@ -55,9 +55,9 @@ pub(super) struct Parent {
     unanswered: BTreeMap<u64, Vec<Owed>>,
     /// What the roots of each thread's work ask now.
     asks: BTreeMap<u64, Vec<SessionAsk>>,
-    /// The sessions of each thread that ended their turn without a letter
-    /// to it (`runtime::child_ends`), which its conversation holds as Hide's
-    /// lines.
+    /// The ends each thread is owed that it does not hold yet
+    /// (`runtime::child_ends`), kept until its conversation holds them, the
+    /// body read in for it.
     ends: BTreeMap<u64, Vec<ChildEnd>>,
     /// What each thread's turns already read; memory only.
     told: BTreeMap<u64, Told>,
@@ -118,9 +118,10 @@ struct Told {
     /// them while the ledger has not confirmed them yet.
     taken: BTreeSet<String>,
     asks: BTreeSet<(String, u64)>,
-    /// The end lines (by item) handed to a turn: they wake the thread no
-    /// more; one a turn that ended done read is marked read in the file.
-    ends: BTreeSet<u64>,
+    /// The unread ends (by session and turn) handed to a turn: they wake the
+    /// thread no more; a turn that read them and ended done lets them go
+    /// from the thread's record, and from here.
+    ends: BTreeSet<(String, u64)>,
 }
 
 /// What a thread's next turn reads besides the operator's post: the words
@@ -137,7 +138,7 @@ pub(super) struct Fold {
 #[derive(Default)]
 pub(in crate::runtime) struct Read {
     pub(super) letters: Vec<String>,
-    pub(super) ends: Vec<u64>,
+    pub(super) ends: Vec<(String, u64)>,
 }
 
 impl Runtime {
@@ -599,8 +600,19 @@ impl Runtime {
         for number in moved {
             self.desk.threads.moved(*number);
         }
-        self.desk.parent.told.retain(|_, told| {
-            !(told.letters.is_empty() && told.asks.is_empty() && told.ends.is_empty())
+        let threads = &self.desk.threads;
+        self.desk.parent.told.retain(|number, told| {
+            // What a turn was handed of the ends leaves once they are read.
+            let unread = threads.line(*number).map(|line| &line.ends.unread);
+            told.ends.retain(|(agent, turn)| {
+                unread.is_some_and(|unread| {
+                    unread
+                        .iter()
+                        .any(|end| end.agent_id == *agent && end.turn == *turn)
+                })
+            });
+            threads.line(*number).is_some()
+                && !(told.letters.is_empty() && told.asks.is_empty() && told.ends.is_empty())
         });
         self.desk_load_owed_bodies();
         if self.desk_dispatch() {
@@ -610,18 +622,38 @@ impl Runtime {
     }
 
     /// The ends each thread is owed now (`runtime::child_ends`): each one
-    /// its conversation does not hold yet joins it at once as Hide's line,
-    /// saved with the thread, and a thread with one no turn has read wakes
-    /// (or reads it with its next turn when it works), several together.
+    /// its record does not hold yet (`ThreadEnds::holds`) is kept until it
+    /// joins its conversation as Hide's line, saved with the thread, at once
+    /// when its body is in memory, else once a read brings it in, whoever
+    /// asked for that read; and a thread with one no turn has read wakes (or
+    /// reads it with its next turn when it works), several together.
     pub(in crate::runtime) fn desk_note_session_ends(
         &mut self,
         ends: BTreeMap<u64, Vec<ChildEnd>>,
     ) {
-        let moved = moved_threads(&self.desk.parent.ends, &ends);
+        let mut owed = std::mem::take(&mut self.desk.parent.ends);
+        for (number, ends) in ends {
+            let kept = owed.entry(number).or_default();
+            for end in ends {
+                if !kept
+                    .iter()
+                    .any(|kept| kept.agent_id == end.agent_id && kept.turn == end.turn)
+                {
+                    kept.push(end);
+                }
+            }
+        }
+        // A thread that left, or no longer hears its sessions, is owed none.
+        owed.retain(|number, ends| {
+            let line = self.desk.threads.line(*number);
+            ends.retain(|end| line.is_some_and(|line| !line.ends.holds(&end.agent_id, end.turn)));
+            !ends.is_empty() && self.desk_thread_hears(*number)
+        });
+        let moved = moved_threads(&self.desk.parent.ends, &owed);
+        self.desk.parent.ends = owed;
         if moved.is_empty() {
             return;
         }
-        self.desk.parent.ends = ends;
         for number in &moved {
             self.desk_write_ends(*number);
         }
@@ -629,24 +661,33 @@ impl Runtime {
     }
 
     /// Writes into thread `number`'s conversation, when its body is in
-    /// memory, each end it is owed that it does not hold yet: one it holds
-    /// is a line of the same session dated at or after the turn began, so a
-    /// restart, which may read the turn's start as its session's request
-    /// rather than the moment Hide saw it begin, never writes it twice.
-    fn desk_write_ends(&mut self, number: u64) -> bool {
-        let Some(ends) = self.desk.parent.ends.get(&number).cloned() else {
+    /// memory, each end it is owed: Hide's line, and in the same file its
+    /// record, so the end is never written twice and a turn reads it until
+    /// one that read it ends done. Ends of registrations the ledger no longer
+    /// has leave the record, and past [`UNREAD_ENDS`] unread the oldest goes.
+    pub(in crate::runtime) fn desk_write_ends(&mut self, number: u64) -> bool {
+        if !self.desk.parent.ends.contains_key(&number) || self.desk.threads.body(number).is_none()
+        {
             return false;
-        };
+        }
+        let ends = self.desk.parent.ends.remove(&number).unwrap_or_default();
+        let known: BTreeSet<String> = self
+            .delivery_ledger
+            .as_deref()
+            .map(|ledger| {
+                ledger
+                    .agents
+                    .iter()
+                    .map(|record| record.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let Some(body) = self.desk.threads.body_mut(number) else {
             return false;
         };
-        let mut written = Vec::new();
+        let mut written = 0;
         for end in ends {
-            let held = body.conversation.items.iter().any(|item| {
-                matches!(item, DeskItem::SessionEnd { agent_id, at_ms, .. }
-                    if *agent_id == end.agent_id && *at_ms >= end.turn)
-            });
-            if held {
+            if body.ends.holds(&end.agent_id, end.turn) {
                 continue;
             }
             let id = body.conversation.next_id();
@@ -657,61 +698,70 @@ impl Runtime {
                 name: end.name.clone(),
                 end: end.end,
                 turn: end.turn,
-                at_ms: end.at_ms.max(end.turn),
-                read: false,
+                at_ms: end.at_ms,
             });
             crate::diagnostic!(json!({
                 "component": "desk", "kind": "child_end.told", "thread": number,
                 "agent_id": end.agent_id, "pane_id": end.pane_id, "end": end.end,
             }));
-            written.push(id);
+            body.ends.told.insert(end.agent_id.clone(), end.turn);
+            body.ends.unread.push(end);
+            written += 1;
         }
-        if written.is_empty() {
+        if written == 0 {
             return false;
         }
-        for id in written {
-            self.desk_mark_item(number, id);
+        if !known.is_empty() {
+            body.ends.told.retain(|agent, _| known.contains(agent));
+        }
+        let over = body.ends.unread.len().saturating_sub(UNREAD_ENDS);
+        for dropped in body.ends.unread.drain(..over) {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "child_end.unread_dropped", "thread": number,
+                "agent_id": dropped.agent_id, "cap": UNREAD_ENDS,
+            }));
         }
         self.desk.threads.changed(number);
         self.request_republish();
         true
     }
 
-    /// Whether thread `number` has an end line no turn read that wakes it:
-    /// one in its conversation not read and not handed to a running turn,
-    /// or, while its body is not in memory, one it is owed (the body is read
-    /// in to see).
+    /// Whether thread `number` has an end that wakes it: one it is owed and
+    /// does not hold yet (its body is read in to write it), or one its record
+    /// holds unread that no running turn was handed. Read off its line.
     fn desk_ends_owed(&self, number: u64) -> bool {
-        let Some(body) = self.desk.threads.body(number) else {
-            return self.desk.parent.ends.contains_key(&number);
+        if self.desk.parent.ends.contains_key(&number) {
+            return true;
+        }
+        let Some(line) = self.desk.threads.line(number) else {
+            return false;
         };
         let told = self.desk.parent.told.get(&number);
-        body.conversation.items.iter().any(|item| {
-            matches!(item, DeskItem::SessionEnd { id, read: false, .. }
-                if told.is_none_or(|told| !told.ends.contains(id)))
+        line.ends.unread.iter().any(|end| {
+            told.is_none_or(|told| !told.ends.contains(&(end.agent_id.clone(), end.turn)))
         })
     }
 
-    /// A turn of thread `number` that read the end lines `ends` ended done:
-    /// they are marked read, saved with the thread, so they wake it no more.
-    fn desk_ends_read(&mut self, number: u64, ends: &[u64]) {
+    /// A turn of thread `number` that read the ends `ends` ended done: they
+    /// leave its record of unread ends, saved with the thread, so they wake
+    /// it no more.
+    fn desk_ends_read(&mut self, number: u64, ends: &[(String, u64)]) {
         if ends.is_empty() {
             return;
+        }
+        if let Some(told) = self.desk.parent.told.get_mut(&number) {
+            told.ends.retain(|key| !ends.contains(key));
         }
         let Some(body) = self.desk.threads.body_mut(number) else {
             return;
         };
-        let mut changed = false;
-        for item in &mut body.conversation.items {
-            if let DeskItem::SessionEnd { id, read, .. } = item
-                && ends.contains(id)
-                && !*read
-            {
-                *read = true;
-                changed = true;
-            }
-        }
-        if changed {
+        let before = body.ends.unread.len();
+        body.ends.unread.retain(|end| {
+            !ends
+                .iter()
+                .any(|(agent, turn)| *agent == end.agent_id && *turn == end.turn)
+        });
+        if body.ends.unread.len() != before {
             self.desk.threads.changed(number);
         }
     }
@@ -876,39 +926,11 @@ impl Runtime {
             .get(&number)
             .map(|asks| asks.iter().filter(|ask| !ask.human).cloned().collect())
             .unwrap_or_default();
-        let ends: Vec<(u64, ChildEnd)> = self
+        let ends: Vec<ChildEnd> = self
             .desk
             .threads
-            .body(number)
-            .map(|body| {
-                body.conversation
-                    .items
-                    .iter()
-                    .filter_map(|item| match item {
-                        DeskItem::SessionEnd {
-                            id,
-                            agent_id,
-                            pane_id,
-                            name,
-                            end,
-                            turn,
-                            at_ms,
-                            read: false,
-                        } => Some((
-                            *id,
-                            ChildEnd {
-                                agent_id: agent_id.clone(),
-                                pane_id: pane_id.clone(),
-                                name: name.clone(),
-                                end: *end,
-                                turn: *turn,
-                                at_ms: *at_ms,
-                            },
-                        )),
-                        _ => None,
-                    })
-                    .collect()
-            })
+            .line(number)
+            .map(|line| line.ends.unread.clone())
             .unwrap_or_default();
         if !letters_open && asks.is_empty() && ends.is_empty() {
             return None;
@@ -951,7 +973,7 @@ impl Runtime {
             ));
             text.push('\n');
         }
-        for (_, end) in &ends {
+        for end in &ends {
             if !text.is_empty() {
                 text.push('\n');
             }
@@ -965,7 +987,10 @@ impl Runtime {
             text,
             read: Read {
                 letters,
-                ends: ends.into_iter().map(|(id, _)| id).collect(),
+                ends: ends
+                    .into_iter()
+                    .map(|end| (end.agent_id, end.turn))
+                    .collect(),
             },
             asks: asks.into_iter().map(|ask| ask.key).collect(),
         })
@@ -1031,7 +1056,7 @@ impl Runtime {
         let told = self.desk.parent.told.entry(number).or_default();
         told.letters.extend(fold.read.letters.iter().cloned());
         told.asks.extend(fold.asks.iter().cloned());
-        told.ends.extend(fold.read.ends.iter().copied());
+        told.ends.extend(fold.read.ends.iter().cloned());
     }
 
     /// A turn of thread `number` that was handed `read` ended done: its
@@ -1154,8 +1179,6 @@ impl Runtime {
         if self.desk_thread_read_in(Some(read)).is_none() {
             return false;
         }
-        // The ends it is owed join it now that its conversation is here.
-        self.desk_write_ends(number);
         let changed = self.desk_dispatch();
         if changed {
             self.compose_desk_live();
@@ -1299,7 +1322,16 @@ pub(super) mod tests {
 
     impl Bot {
         pub(in crate::runtime::desk) fn new(root: &std::path::Path) -> Self {
-            let (mut runtime, received) = runtime(root);
+            Self::of(runtime(root))
+        }
+
+        /// [`Bot::new`] over threads its store keeps on disk under `root`,
+        /// which [`Bot::restart`] reads back.
+        fn stored(root: &std::path::Path) -> Self {
+            Self::of(super::super::thread_call::tests::started(root))
+        }
+
+        fn of((mut runtime, received): (Runtime, Receiver<Order>)) -> Self {
             event(&mut runtime, "desk_select", json!({"agent": "claude"}));
             assert!(say(&mut runtime, json!({"text": "fix it"})));
             let tag = sent(&received).tag;
@@ -1489,18 +1521,88 @@ pub(super) mod tests {
                     row
                 })
                 .collect();
+            self.settle();
+        }
+
+        /// The core stops and starts again over the same files: the desk as
+        /// its store wrote it, no body in memory, and the ledger as its file
+        /// reads back.
+        fn restart(self, root: &std::path::Path) -> Self {
+            let Self {
+                runtime,
+                received,
+                ledger,
+                thread,
+                child,
+                grant,
+            } = self;
+            drop((runtime, received));
+            let (runtime, received) = super::super::thread_call::tests::started(root);
+            let ledger: Ledger =
+                serde_json::from_value(serde_json::to_value(&ledger).unwrap()).unwrap();
+            let mut bot = Self {
+                runtime,
+                received,
+                ledger,
+                thread,
+                child,
+                grant,
+            };
+            bot.install();
+            bot
+        }
+
+        /// Thread 1's body read in off the lock, as any reader brings it
+        /// (`Runtime::desk_thread_read_in`).
+        fn read_in(&mut self) {
+            let dir = self
+                .runtime
+                .desk
+                .threads
+                .dir()
+                .expect("the threads' folder");
+            let body = crate::desk::thread_store::read_body(&dir, 1);
+            self.runtime
+                .desk_thread_read_in(Some(crate::runtime::DeskBodyRead { thread: 1, body }));
+        }
+
+        /// A pass, and the store recording the ends it saw, as its worker
+        /// does (`coordination::turn_end::record`); then the pass that tells.
+        fn settle(&mut self) {
+            self.runtime.drive_child_ends();
+            let seen = self.runtime.delivery_child_ends();
+            if !crate::coordination::turn_end::record(&mut self.ledger, &seen, 1_000).is_empty() {
+                self.install();
+            }
             self.runtime.drive_child_ends();
         }
 
         /// The end lines the thread holds: how each ended and whether a
-        /// turn read it.
+        /// turn read it (its record no longer holds it unread).
         fn end_lines(&self) -> Vec<(String, crate::model::SessionEnd, bool)> {
+            let unread = self
+                .runtime
+                .desk
+                .threads
+                .line(1)
+                .map(|line| line.ends.unread.clone())
+                .unwrap_or_default();
             self.items()
                 .into_iter()
                 .filter_map(|item| match item {
                     DeskItem::SessionEnd {
-                        pane_id, end, read, ..
-                    } => Some((pane_id, end, read)),
+                        agent_id,
+                        pane_id,
+                        end,
+                        turn,
+                        ..
+                    } => Some((
+                        pane_id,
+                        end,
+                        !unread
+                            .iter()
+                            .any(|end| end.agent_id == agent_id && end.turn == turn),
+                    )),
                     _ => None,
                 })
                 .collect()
@@ -2658,5 +2760,92 @@ pub(super) mod tests {
             "{}",
             sends[0].1
         );
+    }
+
+    /// S2 (review round 1): an end owed while the thread's body is not in
+    /// memory is the ledger's, so it waits through a restart and through the
+    /// session's next turn, and joins the conversation once whoever reads the
+    /// body in does.
+    #[test]
+    fn an_end_owed_while_the_body_is_away_is_written_when_any_read_brings_it_in() {
+        use crate::model::{SessionEnd, TurnEnd};
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path()).restart(root.path());
+        let child = bot.child.clone();
+        assert!(
+            bot.runtime.desk.threads.body(1).is_none(),
+            "the body is away"
+        );
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        assert!(bot.runtime.desk.threads.body(1).is_none());
+
+        let mut bot = bot.restart(root.path());
+        bot.ends(&[(CHILD_PANE, &child, None, 30)]);
+        bot.read_in();
+        assert_eq!(
+            bot.end_lines(),
+            [(CHILD_PANE.to_owned(), SessionEnd::Done, false)],
+            "written once the body came, the session at work again"
+        );
+        bot.read_in();
+        bot.ends(&[(CHILD_PANE, &child, None, 30)]);
+        assert_eq!(bot.end_lines().len(), 1, "once");
+    }
+
+    /// S3 (review round 1): the thread's record of its ends outlives the
+    /// conversation's oldest lines, so a restart after the line was let go
+    /// writes it again no more and wakes nothing; one not read yet is still
+    /// read whole.
+    #[test]
+    fn an_end_the_conversation_let_go_is_neither_written_again_nor_lost_unread() {
+        use crate::model::{SessionEnd, TurnEnd};
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        let child = bot.child.clone();
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        let (tag, _) = bot.sends().pop().expect("it woke the thread");
+        ended(&mut bot.runtime, 0, tag);
+        let flood = |bot: &mut Bot| {
+            let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+            for turn in 0..crate::desk::MAX_ITEMS as u64 + 10 {
+                let id = body.conversation.next_id();
+                body.conversation.push(DeskItem::SessionEnd {
+                    id,
+                    agent_id: "agent-other".into(),
+                    pane_id: "w9:p9".into(),
+                    name: "other".into(),
+                    end: SessionEnd::Done,
+                    turn,
+                    at_ms: turn,
+                });
+            }
+            body.conversation.trim();
+            bot.runtime.desk.threads.changed(1);
+        };
+        flood(&mut bot);
+        let mine = |bot: &Bot| {
+            bot.end_lines()
+                .into_iter()
+                .filter(|(pane, ..)| pane == CHILD_PANE)
+                .count()
+        };
+        assert_eq!(mine(&bot), 0, "the conversation let the line go");
+
+        let mut bot = bot.restart(root.path());
+        bot.read_in();
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 18)]);
+        assert_eq!(mine(&bot), 0, "not written again");
+        assert!(bot.sends().is_empty(), "and nothing wakes");
+
+        // A new end, its line let go before any turn read it: still read.
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "status?"})));
+        let (tag, _) = bot.sends().pop().expect("the reply went");
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Interrupted), 40)]);
+        flood(&mut bot);
+        assert_eq!(mine(&bot), 0);
+        ended(&mut bot.runtime, 0, tag);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        assert!(sends[0].1.contains("(interrupted)"), "{}", sends[0].1);
     }
 }

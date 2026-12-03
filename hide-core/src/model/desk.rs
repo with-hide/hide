@@ -1133,10 +1133,6 @@ pub enum DeskItem {
         /// When the turn that ended began: with `agent_id`, which end this is.
         turn: u64,
         at_ms: u64,
-        /// A turn of the thread's agent that read it ended done: it wakes the
-        /// thread no more, after a restart too.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        read: bool,
     },
     /// The thread's agent asks the operator (PRD Hide Bot 2 D-22, B18,
     /// B46): `hide thread ask`. It waits until the operator answers, across

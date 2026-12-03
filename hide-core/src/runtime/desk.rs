@@ -801,6 +801,9 @@ impl Runtime {
                 return None;
             }
         }
+        // The ends it is owed join it now that its conversation is here,
+        // whoever read it in (`parent::desk_write_ends`).
+        self.desk_write_ends(thread);
         Some(thread)
     }
 
@@ -1058,6 +1061,7 @@ impl Runtime {
             conversation: Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            ends: Default::default(),
         };
         let id = body.conversation.next_id();
         body.head.item = id;
@@ -3370,6 +3374,7 @@ impl Runtime {
                 conversation: Conversation::default(),
                 queued: Vec::new(),
                 settled_ask: 0,
+                ends: Default::default(),
             },
         )
     }

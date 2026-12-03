@@ -860,41 +860,18 @@ impl Runtime {
         let previous = read
             .panes
             .replace(panes.into_iter().map(str::to_owned).collect());
-        let gone: Vec<(String, crate::coordination::PaneGone)> =
-            crate::coordination::gone_registrations(&ledger, device, read, previous.as_ref())
-                .into_iter()
-                .filter(|(id, _)| !held.contains(id))
-                .collect();
+        let gone =
+            crate::coordination::gone_registrations(&ledger, device, read, previous.as_ref());
         // The rows are still the ones before this read, so a pane that left
-        // mid-turn says so: its program ended while it worked
-        // (`runtime::child_ends`).
-        let gone: Vec<_> = gone
-            .into_iter()
-            .map(|(id, reason)| {
-                let reason = match reason {
-                    crate::coordination::PaneGone::Left { .. } => {
-                        crate::coordination::PaneGone::Left {
-                            working_since: self.working_since(&ledger, &id),
-                        }
-                    }
-                    other => other,
-                };
-                (id, reason)
-            })
-            .collect();
-        self.registrations_gone.extend(gone);
-    }
-
-    /// When the turn of registration `id` began, while its row, as the
-    /// rows stand, shows it still at work.
-    fn working_since(&self, ledger: &crate::delivery::ledger::Ledger, id: &str) -> Option<u64> {
-        let record = ledger.agents.iter().find(|record| record.id == id)?;
-        let row = self
-            .agent_row(&record.pane_on(self.node.as_str()))
-            .filter(|row| row.lineage_session == record.actor.session)?;
-        crate::agent_state::turn::has_work_in_progress(row)
-            .then_some(row.turn.started_at_unix_ms)
-            .flatten()
+        // mid-turn says so, one Reopen closed carries included: its program
+        // ended while it worked (`runtime::child_ends`).
+        for (id, reason) in &gone {
+            if *reason == crate::coordination::PaneGone::Left {
+                self.child_exited(&ledger, id);
+            }
+        }
+        self.registrations_gone
+            .extend(gone.into_iter().filter(|(id, _)| !held.contains(id)));
     }
 
     /// The registrations Hide carries over to a pane of their own agent's,
@@ -4557,7 +4534,7 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
-                left: None,
+                end: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         }
@@ -4634,7 +4611,7 @@ pub(crate) mod tests {
                     terminal_id: Some(format!("{pane}-terminal")),
                     forked: false,
                     successor: None,
-                    left: None,
+                    end: None,
                 });
             }
             ledger.next_id = 3;
@@ -4743,7 +4720,7 @@ pub(crate) mod tests {
                     terminal_id: None,
                     forked: false,
                     successor: None,
-                    left: None,
+                    end: None,
                 });
             }
             ledger.next_id = 3;
@@ -4831,7 +4808,7 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
-                left: None,
+                end: None,
             });
             ledger.next_id = 2;
             let reserve = Mutation::Reserve {
@@ -4988,7 +4965,7 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
-                left: None,
+                end: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         };
@@ -6156,7 +6133,7 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
-                left: None,
+                end: None,
             });
         }
         ledger.next_id = 3;

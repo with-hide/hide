@@ -1446,11 +1446,9 @@ impl Runtime {
                     .is_some_and(|panes| !panes.contains(&record.pane))
             });
         if gone {
-            self.registrations_gone.entry(id.to_owned()).or_insert(
-                crate::coordination::PaneGone::Left {
-                    working_since: None,
-                },
-            );
+            self.registrations_gone
+                .entry(id.to_owned())
+                .or_insert(crate::coordination::PaneGone::Left);
         }
     }
 

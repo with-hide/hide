@@ -261,6 +261,9 @@ impl Threads {
         // (`ThreadLine::settle_ask`), whatever a stop left between their
         // writes.
         let settled = line.settle_ask(&mut body);
+        // The body's record of its ends is the one its line summarizes: the
+        // body is written first, so it is never the older of the two.
+        line.ends = body.ends.clone();
         let number = body.number;
         self.bodies.insert(number, body);
         if settled {
@@ -1611,6 +1614,7 @@ mod tests {
             paused: false,
             stopped: None,
             ask: None,
+            ends: Default::default(),
         }
     }
 
@@ -1798,6 +1802,7 @@ mod tests {
                 conversation: crate::desk::Conversation::default(),
                 queued: Vec::new(),
                 settled_ask: 0,
+                ends: Default::default(),
             };
             threads.create(ThreadLine { bot, ..line(0) }, body);
         }

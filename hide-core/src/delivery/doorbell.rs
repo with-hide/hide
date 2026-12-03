@@ -4829,7 +4829,7 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
-            left: None,
+            end: None,
         });
         assert_eq!(
             line(&ledger, &letter),

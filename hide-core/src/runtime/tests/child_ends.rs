@@ -1,9 +1,10 @@
 //! A delegated child that ends its turn without a word to its parent
 //! (docs/delivery/notices-persistence-watch.md, A child that ends without a
-//! word; operator decision 2026-12-03): an agent in a pane gets one Hide cell
-//! about it at once, which its doorbell rings and a restart neither repeats
-//! nor loses; a mission's own, a parentless session and a child still at
-//! work or asking give none. The Hide Bot thread's side is in
+//! word; operator decision 2026-12-03): the store records the end on its
+//! registration, judged once (`coordination::turn_end`), and an agent in a
+//! pane gets one Hide cell about it, which its doorbell rings and a restart
+//! neither repeats nor loses; a mission's own, a parentless session and a
+//! child still at work or asking give none. The Hide Bot thread's side is in
 //! `runtime/desk/parent.rs`.
 
 use std::collections::BTreeMap;
@@ -15,12 +16,16 @@ use super::*;
 use crate::coordination::started::tests::{Child, pane_on, register, spawn};
 use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
+use crate::model::SessionEnd;
 use crate::model::{SidebarAgentSnapshot, TurnEnd};
 
 const NODE: &str = crate::node::TEST_NODE;
 const PARENT: &str = "w1:p1";
 const CHILD: &str = "w1:p2";
+const GRAND: &str = "w1:p3";
 const SUBJECT: &str = "end:w1:p2";
+/// The store's clock in these tests, well within a day of every turn.
+const NOW: u64 = 1_000;
 
 /// A parent in `w1:p1` that delegated a child in `w1:p2`, as the ledger
 /// keeps them.
@@ -85,8 +90,62 @@ impl Family {
     ) {
         let mut row = row(CHILD, &self.child, end, turn);
         doing(&mut row);
-        self.runtime.snapshot.navigator.agents = vec![row];
+        self.runtime
+            .snapshot
+            .navigator
+            .agents
+            .retain(|row| row.pane_id != CHILD);
+        self.runtime.snapshot.navigator.agents.push(row);
+        self.settle();
+    }
+
+    /// A pass; the store records the ends it saw and ends the registrations
+    /// whose pane went, as its worker does; then the pass that tells.
+    fn settle(&mut self) {
         self.runtime.drive_child_ends();
+        let seen = self.runtime.delivery_child_ends();
+        let gone = self.runtime.delivery_registrations_gone();
+        let recorded = crate::coordination::turn_end::record(&mut self.ledger, &seen, NOW);
+        let ended = crate::coordination::end_gone(&mut self.ledger, &gone, NOW);
+        if !recorded.is_empty() || !ended.is_empty() {
+            self.install();
+        }
+        self.runtime.drive_child_ends();
+    }
+
+    /// The child's pane goes while its row, as `doing` leaves it, worked on
+    /// a turn that began at 30; then the store and the pass.
+    fn pane_goes(&mut self, doing: impl FnOnce(&mut SidebarAgentSnapshot)) {
+        let mut working = row(CHILD, &self.child, None, 30);
+        doing(&mut working);
+        self.leaves(working);
+        self.settle();
+    }
+
+    /// The child's pane goes while its row is `last`: the read before lists
+    /// it, the read after does not, and its row goes with it.
+    fn leaves(&mut self, last: SidebarAgentSnapshot) {
+        let rows = &mut self.runtime.snapshot.navigator.agents;
+        rows.retain(|row| row.pane_id != CHILD);
+        rows.push(last);
+        let read = |panes: &[&str]| -> crate::sidebar::SessionSnapshotPayload {
+            serde_json::from_value(json!({
+                "agents": [],
+                "panes": panes.iter().map(|pane| json!({"pane_id": pane})).collect::<Vec<_>>(),
+            }))
+            .unwrap()
+        };
+        let _ = self
+            .runtime
+            .observe_delivery(NODE, &read(&[PARENT, CHILD, GRAND]), None, None);
+        let _ = self
+            .runtime
+            .observe_delivery(NODE, &read(&[PARENT, GRAND]), None, None);
+        self.runtime
+            .snapshot
+            .navigator
+            .agents
+            .retain(|row| row.pane_id != CHILD);
     }
 
     /// The child writes its parent a letter of `kind` at `at`.
@@ -133,7 +192,12 @@ impl Family {
 
 /// An agent row in `pane` running `actor`'s session: at rest after a turn
 /// that began at `turn` and ended `end`, or at work in it.
-fn row(pane: &str, actor: &Actor, end: Option<TurnEnd>, turn: u64) -> SidebarAgentSnapshot {
+pub(super) fn row(
+    pane: &str,
+    actor: &Actor,
+    end: Option<TurnEnd>,
+    turn: u64,
+) -> SidebarAgentSnapshot {
     let mut row = crate::sidebar::project_agents(
         serde_json::from_value(json!({"agents": [{
             "pane_id": pane, "agent": "claude", "agent_status": "idle", "state_change_seq": 1,
@@ -162,7 +226,8 @@ fn row(pane: &str, actor: &Actor, end: Option<TurnEnd>, turn: u64) -> SidebarAge
 /// c2: a child that ends its turn without a word gives its parent one cell
 /// at once, which rings the resting parent and is given once; its first line
 /// is the shape the conversation draws as the end's line. A stop of its next
-/// turn is a new cell, and a report afterwards takes the cell back.
+/// turn is a new cell; its next turn takes the cell back, and gives none
+/// when it reports.
 #[test]
 fn a_pane_parent_is_told_once_when_its_child_ends_without_a_word() {
     let mut family = Family::new();
@@ -197,9 +262,11 @@ fn a_pane_parent_is_told_once_when_its_child_ends_without_a_word() {
         told[0]
     );
 
+    family.child_row(None, 55, |_| {});
+    assert!(!family.stands(), "at work again, the cell goes");
     family.letter("report", 60);
-    family.runtime.drive_child_ends();
-    assert!(!family.stands(), "its report is its word");
+    family.child_row(Some(TurnEnd::Done), 55, |_| {});
+    assert!(!family.stands(), "its report that turn is its word");
 }
 
 /// c2: no cell for a child that wrote its parent this turn (a report, a
@@ -262,10 +329,10 @@ fn no_cell_for_a_child_that_spoke_works_asks_or_takes_part_in_a_mission() {
     );
 }
 
-/// c3: what the parent saw is the ledger's (`status_seen`), so a core
-/// started again reads the same end again and gives nothing, even when it
-/// reads the turn's start as the session's earlier request; a core whose
-/// ledger never kept it being seen gives it.
+/// c3: what the parent saw is the ledger's (`status_seen`), and the end is
+/// the ledger's too, so a core started again reads the same end again and
+/// gives nothing, even when it reads the turn's start as the session's
+/// earlier request; a core whose ledger never kept it being seen gives it.
 #[test]
 fn a_restart_neither_repeats_a_told_end_nor_loses_one_owed() {
     let mut family = Family::new();
@@ -295,94 +362,97 @@ fn a_restart_neither_repeats_a_told_end_nor_loses_one_owed() {
     assert_eq!(family.told().len(), 1, "an end never seen is given");
 }
 
-/// c2, c3 (Conductor's condition): a child whose pane went while its turn
-/// worked is marked so in the ledger (`AgentRecord::left`) and told as
-/// exited from it, after a restart too; an ended child an older ledger kept
-/// without the mark, or one that wrote its parent that turn, tells nothing.
+/// c2, c3, review round 1 (S5): a child whose pane goes while its turn works
+/// and asks nothing has its exit recorded by the store and its parent told
+/// from it, once nothing it delegated still works; a ledger without the
+/// record (an older build's) tells nothing, nor does a child that wrote its
+/// parent that turn or asked as its pane went.
 #[test]
-fn a_child_whose_pane_went_mid_turn_is_told_from_the_ledger_and_an_older_ledger_tells_nothing() {
+fn a_child_whose_pane_went_mid_turn_is_told_once_what_it_started_rests() {
     let mut family = Family::new();
-    let gone = [(
-        family.child_id.clone(),
-        crate::coordination::PaneGone::Left {
-            working_since: Some(30),
-        },
-    )]
-    .into();
-    assert_eq!(
-        crate::coordination::end_gone(&mut family.ledger, &gone, 50).len(),
-        1
-    );
+    let at = Child {
+        machine: NODE,
+        pane: GRAND,
+        session: "grand-session",
+    };
+    let child = family.child.clone();
+    let child_id = family.child_id.clone();
+    spawn(&mut family.ledger, &child, &child_id, true, None, "sub", at).unwrap();
     family.install();
-    family.runtime.snapshot.navigator.agents.clear();
-    family.runtime.drive_child_ends();
+    let grand = pane_on(NODE, GRAND, "grand-session");
+    family
+        .runtime
+        .snapshot
+        .navigator
+        .agents
+        .push(row(GRAND, &grand, None, 25));
+    family.pane_goes(|_| {});
+    let end = family
+        .ledger
+        .agents
+        .iter()
+        .find(|record| record.id == family.child_id)
+        .and_then(|record| record.end);
+    assert!(
+        end.is_some_and(|end| end.end == SessionEnd::Exited && end.turn == 30 && !end.spoke),
+        "{end:?}"
+    );
+    assert!(!family.stands(), "what it delegated still works");
+
+    family.runtime.snapshot.navigator.agents = vec![row(GRAND, &grand, Some(TurnEnd::Done), 25)];
+    family.settle();
     let told = family.told();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].starts_with("■ "), "{}", told[0]);
     assert!(
         told[0].lines().next().unwrap().ends_with("(exited)"),
         "{}",
         told[0]
     );
 
-    // The same ledger as a build before the mark wrote it: no mark.
+    // The same ledger as a build before the record wrote it.
     let mut older = family.ledger.clone();
     for record in &mut older.agents {
         let mut encoded = serde_json::to_value(&*record).unwrap();
-        encoded.as_object_mut().unwrap().remove("left");
+        encoded.as_object_mut().unwrap().remove("end");
         *record = serde_json::from_value(encoded).unwrap();
     }
-    assert!(older.agents.iter().all(|record| record.left.is_none()));
     family.ledger = older;
     family.runtime = runtime();
     family.install();
-    family.runtime.drive_child_ends();
+    family.settle();
     let ledger = family.runtime.delivery_ledger.clone().ok();
     assert!(family.runtime.status_cells(ledger.as_deref()).is_empty());
 
     let mut family = Family::new();
     family.letter("report", 40);
-    let gone = [(
-        family.child_id.clone(),
-        crate::coordination::PaneGone::Left {
-            working_since: Some(30),
-        },
-    )]
-    .into();
-    crate::coordination::end_gone(&mut family.ledger, &gone, 50);
-    family.install();
-    family.runtime.drive_child_ends();
+    family.pane_goes(|_| {});
     assert!(!family.stands(), "its report that turn was its word");
+
+    let mut family = Family::new();
+    family.pane_goes(|row| row.demand = "approval".into());
+    assert!(
+        family.runtime.delivery_child_ends().is_empty(),
+        "it asked as its pane went"
+    );
+    assert!(!family.stands());
 }
 
-/// The pane read that finds a working child's pane gone names when its turn
-/// began, from the rows as they stood before the read; one at rest names none.
+/// The pane read that finds a working child's pane gone hands the store its
+/// exit, from the rows as they stood before the read; one at rest hands
+/// none.
 #[test]
-fn a_pane_that_goes_mid_turn_carries_its_turns_start_to_the_ledger() {
+fn a_pane_that_goes_mid_turn_hands_the_store_its_exit() {
     for (working, expected) in [(true, Some(30)), (false, None)] {
         let mut family = Family::new();
         let end = (!working).then_some(TurnEnd::Done);
-        family.runtime.snapshot.navigator.agents = vec![row(CHILD, &family.child, end, 30)];
-        let both: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
-            "agents": [], "panes": [{"pane_id": PARENT}, {"pane_id": CHILD}],
-        }))
-        .unwrap();
-        let one: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
-            "agents": [], "panes": [{"pane_id": PARENT}],
-        }))
-        .unwrap();
-        let _ = family.runtime.observe_delivery(NODE, &both, None, None);
-        let _ = family.runtime.observe_delivery(NODE, &one, None, None);
-        assert_eq!(
-            family
-                .runtime
-                .delivery_registrations_gone()
-                .get(&family.child_id),
-            Some(&crate::coordination::PaneGone::Left {
-                working_since: expected
-            }),
-            "working {working}"
-        );
+        family.leaves(row(CHILD, &family.child, end, 30));
+        let exit = family
+            .runtime
+            .delivery_child_ends()
+            .get(&family.child_id)
+            .filter(|end| end.end == SessionEnd::Exited)
+            .map(|end| end.turn);
+        assert_eq!(exit, expected, "working {working}");
     }
 }
 

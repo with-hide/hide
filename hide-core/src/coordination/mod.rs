@@ -9,6 +9,7 @@ pub(crate) mod lineage;
 pub(crate) mod naming;
 pub(crate) mod room;
 pub(crate) mod started;
+pub(crate) mod turn_end;
 
 pub(crate) use room::{Held, Holds, dropped, shed_finished_briefs};
 
@@ -618,18 +619,12 @@ pub struct AgentRecord {
     /// handed its pending letters, children, watches and mission roles
     /// (`succeed`). An answer to this agent goes there (`live_successor`).
     pub successor: Option<String>,
-    /// It ended because its pane went while its turn still worked: its
-    /// program ended mid-turn (`end_gone`), which its parent is told once
-    /// (`runtime::child_ends`). None for every other end, and on a record
-    /// an older build wrote, which reads and drops it.
-    pub left: Option<LeftMidTurn>,
-}
-
-/// When a registration's pane went mid-turn, and when that turn began.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct LeftMidTurn {
-    pub at_unix_ms: u64,
-    pub turn_unix_ms: u64,
+    /// How its last turn ended, as the store judged it once
+    /// (`turn_end::record`): what its parent is told from
+    /// (`runtime::child_ends`). None before its first end, for a registration
+    /// with no parent, and on a record an older build wrote, which reads and
+    /// drops it.
+    pub end: Option<turn_end::TurnEnd>,
 }
 
 /// `AgentRecord` as the ledger file spells it, with the wire name in `name`.
@@ -656,7 +651,7 @@ struct AgentRecordOnDisk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     successor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    left: Option<LeftMidTurn>,
+    end: Option<turn_end::TurnEnd>,
 }
 
 impl From<AgentRecord> for AgentRecordOnDisk {
@@ -678,7 +673,7 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             ended: record.ended,
             forked: record.forked,
             successor: record.successor,
-            left: record.left,
+            end: record.end,
         }
     }
 }
@@ -705,7 +700,7 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             ended: disk.ended,
             forked: disk.forked,
             successor: disk.successor,
-            left: disk.left,
+            end: disk.end,
         };
         record.forget_pane_name();
         record
@@ -3247,9 +3242,7 @@ fn end_record(ledger: &mut Ledger, id: &str, now: u64) -> bool {
 pub(crate) enum PaneGone {
     /// The pane was in the host's previous in-sync read and is not in this
     /// one: the engine closed it, or moved it to another tab under a new id.
-    /// `working_since` is when the turn its agent was in began, when that
-    /// turn still worked as the pane went (`Runtime::observe_registration_panes`).
-    Left { working_since: Option<u64> },
+    Left,
     /// The registration was made before this read's snapshot was asked for,
     /// and the snapshot lacks its pane.
     Absent,
@@ -3262,7 +3255,7 @@ pub(crate) enum PaneGone {
 impl PaneGone {
     pub(crate) fn reason(self) -> &'static str {
         match self {
-            Self::Left { .. } => "pane_left",
+            Self::Left => "pane_left",
             Self::Absent => "pane_absent",
             Self::NotResumed => "agent_not_resumed",
         }
@@ -3313,12 +3306,7 @@ pub(crate) fn gone_registrations(
         })
         .filter_map(|record| {
             if previous.is_some_and(|previous| previous.contains(&record.pane)) {
-                return Some((
-                    record.id.clone(),
-                    PaneGone::Left {
-                        working_since: None,
-                    },
-                ));
+                return Some((record.id.clone(), PaneGone::Left));
             }
             let sequence = record
                 .id
@@ -3372,8 +3360,7 @@ pub(crate) fn not_resumed_registrations(
 }
 
 /// Ends each registration the core found gone that is still live, with the
-/// watches on it, and marks one whose pane went while its turn worked as
-/// left mid-turn (`AgentRecord::left`). Returns the ones it ended.
+/// watches on it. Returns the ones it ended.
 pub(crate) fn end_gone(
     ledger: &mut Ledger,
     gone: &std::collections::BTreeMap<String, PaneGone>,
@@ -3386,17 +3373,8 @@ pub(crate) fn end_gone(
             .iter()
             .any(|record| &record.id == id && !record.ended)
             && end_record(ledger, id, now)
-            && let Some(record) = ledger.agents.iter_mut().find(|record| &record.id == id)
+            && let Some(record) = ledger.agents.iter().find(|record| &record.id == id)
         {
-            if let PaneGone::Left {
-                working_since: Some(turn),
-            } = reason
-            {
-                record.left = Some(LeftMidTurn {
-                    at_unix_ms: now,
-                    turn_unix_ms: *turn,
-                });
-            }
             ended.push((record.clone(), *reason));
         }
     }
@@ -3750,7 +3728,7 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
-            left: None,
+            end: None,
         }
     }
     fn register(ledger: &mut Ledger, record: AgentRecord, caller: &Actor) -> String {
@@ -3796,7 +3774,7 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
-            left: None,
+            end: None,
         };
         let gone_id = register(&mut ledger, tool_record(&gone), &gone);
         let kept_id = register(&mut ledger, tool_record(&kept), &kept);
@@ -4070,13 +4048,7 @@ mod tests {
             let from_b = ask(&mut ledger, &b.actor, &c.actor, "from-b");
             let elsewhere = ask(&mut ledger, &a.actor, &c.actor, "elsewhere");
             if by_pane {
-                let gone = [(
-                    b_id,
-                    PaneGone::Left {
-                        working_since: None,
-                    },
-                )]
-                .into();
+                let gone = [(b_id, PaneGone::Left)].into();
                 assert_eq!(end_gone(&mut ledger, &gone, 10).len(), 1);
             } else {
                 apply(

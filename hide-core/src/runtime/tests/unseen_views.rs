@@ -1384,7 +1384,7 @@ fn registration(id: &str, pane: &str, session: &str) -> crate::coordination::Age
         ended: true,
         forked: false,
         successor: None,
-        left: None,
+        end: None,
     }
 }
 

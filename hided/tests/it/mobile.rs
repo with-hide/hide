@@ -1412,7 +1412,7 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
             ended: true,
             forked: false,
             successor: None,
-            left: None,
+            end: None,
         }],
         ..Default::default()
     };

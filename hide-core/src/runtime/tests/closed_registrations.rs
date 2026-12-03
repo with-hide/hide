@@ -244,9 +244,7 @@ fn a_closed_agent_pushed_off_the_list_unreopened_ends_its_registration() {
     let gone = runtime.delivery_registrations_gone();
     assert_eq!(
         gone.get(AGENT),
-        Some(&crate::coordination::PaneGone::Left {
-            working_since: None
-        }),
+        Some(&crate::coordination::PaneGone::Left),
         "{gone:?}"
     );
     assert_eq!(gone.len(), 1, "the agents left open stay: {gone:?}");
@@ -262,9 +260,7 @@ fn a_reopen_that_starts_a_new_conversation_ends_the_closed_registration() {
     assert!(runtime.reopen_continuations.is_empty());
     assert_eq!(
         runtime.delivery_registrations_gone().get(AGENT),
-        Some(&crate::coordination::PaneGone::Left {
-            working_since: None
-        })
+        Some(&crate::coordination::PaneGone::Left)
     );
 }
 
@@ -498,4 +494,70 @@ fn a_reopen_before_the_stores_pass_still_ends_the_letters_the_close_owed() {
     assert_eq!(store.letter("waiting"), (NoRecipient, pane.clone()));
     assert_eq!(store.letter("late"), (NoRecipient, pane.clone()));
     assert_eq!(store.letter("after"), (Pending, pane));
+}
+
+/// Operator decision 2026-12-03 (review round 1): closing the pane of a
+/// session still at work is its program ending mid-turn, though Reopen
+/// closed keeps its registration: the store records its exit, and its
+/// parent's cell says so once.
+#[test]
+fn closing_a_working_childs_pane_tells_its_parent_it_exited() {
+    let mut runtime = registered_tree();
+    let ledger = runtime.delivery_state().unwrap();
+    let child = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == AGENT)
+        .unwrap()
+        .actor
+        .clone();
+    // Its turn began a minute ago: the store judges what it can read.
+    let turn = crate::delivery::worker::now() - 60_000;
+    runtime.snapshot.navigator.agents = vec![super::child_ends::row(PANE, &child, None, turn)];
+    close_pane(&mut runtime, PANE);
+    capture_started(&mut runtime);
+    // The engine's read without the pane is observed before its rows move,
+    // as one session pass does (`ingest_observed_session`).
+    observe_open(&mut runtime, None);
+    leave(&mut runtime, &OPEN);
+    observe_open(&mut runtime, None);
+    assert!(runtime.close_operations.is_empty(), "the close settled");
+    assert_eq!(
+        life_of(&runtime, AGENT),
+        Life::Closed,
+        "Reopen closed keeps it"
+    );
+    let seen = runtime.delivery_child_ends();
+    assert_eq!(
+        seen.get(AGENT).map(|end| (end.end, end.turn)),
+        Some((crate::model::SessionEnd::Exited, turn))
+    );
+
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let now = crate::delivery::worker::now();
+    assert_eq!(
+        crate::coordination::turn_end::record(&mut ledger, &seen, now).len(),
+        1
+    );
+    runtime.delivery_ledger = Ok(std::sync::Arc::new(ledger));
+    runtime.snapshot.navigator.agents.clear();
+    runtime.drive_child_ends();
+    let ledger = runtime.delivery_state().unwrap();
+    let cells = runtime.status_cells(Some(&ledger));
+    let told: Vec<_> = cells
+        .iter()
+        .filter(|cell| cell.cell.subject == format!("end:{PANE}"))
+        .collect();
+    assert_eq!(told.len(), 1, "{cells:?}");
+    assert_eq!(told[0].recipient, "agent-1");
+    assert!(
+        told[0].cell.line.contains("(exited)"),
+        "{}",
+        told[0].cell.line
+    );
+    runtime.drive_child_ends();
+    assert!(
+        runtime.delivery_child_ends().is_empty(),
+        "recorded, so no longer seen"
+    );
 }

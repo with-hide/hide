@@ -1051,6 +1051,7 @@ pub(super) mod tests {
             conversation: Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            ends: Default::default(),
         };
         let number = runtime
             .desk

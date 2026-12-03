@@ -1394,7 +1394,7 @@ pub(in crate::runtime) mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
-            left: None,
+            end: None,
         });
         runtime.delivery_ledger = Ok(Arc::new(ledger));
         for key in ["agent-7", "reviewer"] {
