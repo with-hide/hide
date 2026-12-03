@@ -158,6 +158,8 @@ export function pauseReasonText(reason: AutomationPauseReason, t: Translate): st
       return t("automation.pause.machineChanged");
     case "folder_in_repository":
       return t("automation.pause.folderInRepository");
+    case "bot_deleted":
+      return t("automation.pause.botDeleted");
   }
 }
 
@@ -169,16 +171,23 @@ const PAUSE_CODES: Record<string, AutomationPauseReason> = {
   automation_folder_detached: "folder_detached",
   automation_machine_changed: "machine_changed",
   automation_folder_in_repository: "folder_in_repository",
+  automation_bot_deleted: "bot_deleted",
 };
 
-/** How a record's mark reads (B3, B16, B20, B22): ✓, ✗, –, ● or ■. */
-export type RecordTone = "ok" | "failed" | "skipped" | "running" | "stopped";
+/** How a record's mark reads (B3, B16, B20, B22): ✓, ✗, –, ● or ■; a bot automation's run whose thread asks the operator, ! (PRD bot-automation B13). */
+export type RecordTone = "ok" | "failed" | "skipped" | "running" | "stopped" | "asking";
 
 /** A record's mark and its words after the time: `✓ 12분`, `✗ 실패 · 3번 시도`, `✗ 로그인 만료`, `■ 멈춤 · 사람이 끝냄`, `– 건너뜀 · Claude 사용 한도`, `– 건너뜀 · 이전 회차 진행 중 · 12번 · 오늘 14:00–18:55`, `– 어제 10:00 ~ 오늘 08:00 · 놓침 24회 · Hide가 꺼져 있었음`. */
-export type RecordText = { tone: RecordTone; text: string };
+export type RecordText = {
+  tone: RecordTone;
+  text: string;
+  /** A bot automation's run: the thread its mark opens, absent once the thread is gone, when the mark is dimmed and opens nothing (B13). */
+  thread?: number;
+  gone?: boolean;
+};
 
 /** The fields of a run its words are read from; the phone's frame carries only these, never a path, a branch, a pane or a conversation. */
-export type RunFacts = Pick<AutomationRun, "state" | "attempt" | "reason" | "started_at_unix_ms" | "ended_at_unix_ms">;
+export type RunFacts = Pick<AutomationRun, "state" | "attempt" | "reason" | "started_at_unix_ms" | "ended_at_unix_ms" | "thread">;
 /** A record as its words read it: a run's facts, a skipped time or the times missed. */
 export type AutomationRecordLike = ({ kind: "run" } & RunFacts) | Exclude<AutomationRecord, { kind: "run" }>;
 
@@ -189,7 +198,9 @@ export function recordText(record: AutomationRecordLike, now: number, zone: stri
     case "skipped": {
       const what = record.reason.kind === "previous_running"
         ? t("automation.record.skippedPrevious")
-        : t("automation.record.skippedLimit", { agent: agentProductName(record.reason.agent) });
+        : record.reason.kind === "bot_off"
+          ? t("automation.record.skippedBotOff")
+          : t("automation.record.skippedLimit", { agent: agentProductName(record.reason.agent) });
       if (!skippedFolded(record)) return { tone: "skipped", text: what };
       const span = spanText(record.at_unix_ms, record.last_unix_ms, now, zone, language, t);
       return { tone: "skipped", text: t("automation.record.skippedFolded", { what, times: record.count, span }) };
@@ -252,6 +263,11 @@ function spanText(first: number, last: number, now: number, zone: string | undef
 
 /** A run's mark and words (B16, B22, B24): its length when it finished the task, else why it did not. */
 export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate): RecordText {
+  if (run.thread) return threadRunText(run.thread, t);
+  // A bot automation's post that could not be placed names why (PRD bot-automation B13): the room's own words for a full line.
+  if (run.state === "failed" && run.reason && !PAUSE_CODES[run.reason] && run.attempt <= 1 && POST_REFUSALS.has(run.reason)) {
+    return { tone: "failed", text: t("automation.record.postFailed", { reason: postRefusalText(run.reason, t) }), gone: true };
+  }
   switch (run.state) {
     case "starting":
     case "running":
@@ -266,6 +282,36 @@ export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate
     case "stopped":
       // A person ended it, or the core of another machine read it and stopped it.
       return { tone: "stopped", text: run.reason === "automation_machine_changed" ? t("automation.record.stoppedMachine") : t("automation.record.stopped") };
+  }
+}
+
+/** The refusals a bot automation's post ends its run with when the post could not be placed (`desk_automation_post`). */
+const POST_REFUSALS = new Set(["desk_posts_full", "desk_threads_unreadable", "desk_command_left_out", "message_size", "desk_off"]);
+
+function postRefusalText(code: string, t: Translate): string {
+  return code === "desk_posts_full" ? t("desk.send.desk_posts_full") : t("automationScreen.refusal.other");
+}
+
+/**
+ * A bot automation's run (PRD bot-automation B13, D-28): its mark is its thread's state now, `#57 · 진행 중` grey while the bot
+ * or a session it started works or waits for a seat, `!` while it asks the operator, ✓ once all is done, ✗ when it failed; a
+ * thread no longer kept dims and opens nothing.
+ */
+export function threadRunText(thread: NonNullable<AutomationRun["thread"]>, t: Translate): RecordText {
+  const number = { thread: thread.number };
+  switch (thread.state) {
+    case null:
+      return { tone: "skipped", text: t("automation.record.threadGone", number), gone: true };
+    case "asking":
+      return { tone: "asking", text: t("automation.record.threadAsking", number), thread: thread.number };
+    case "done":
+      return { tone: "ok", text: t("automation.record.threadDone", number), thread: thread.number };
+    case "stopped":
+      return { tone: "failed", text: t("automation.record.threadStopped", number), thread: thread.number };
+    case "thinking":
+    case "waiting":
+    case "working":
+      return { tone: "running", text: t("automation.record.threadWorking", number), thread: thread.number };
   }
 }
 

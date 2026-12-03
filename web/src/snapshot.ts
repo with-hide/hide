@@ -3703,7 +3703,16 @@ export type AutomationSchedule =
 export type AutomationAgent = { kind: string; profile?: string; model?: string; effort?: string };
 
 /** Why an automation does not run on schedule (`automation_pause_reason`): only `operator` is quiet; the rest are its own Needs You line (D-12). */
-export type AutomationPauseReason = "operator" | "login_expired" | "folder_missing" | "agent_missing" | "folder_detached" | "machine_changed" | "folder_in_repository";
+export type AutomationPauseReason = "operator" | "login_expired" | "folder_missing" | "agent_missing" | "folder_detached" | "machine_changed" | "folder_in_repository" | "bot_deleted";
+
+/**
+ * A bot automation's bot and its own picks (PRD bot-automation B1, D-04, D-15): the agent, model and effort its posts take,
+ * absent to follow the bot's settings, and a registered project's id, absent to follow the bot's default project.
+ */
+export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null }; project?: string };
+
+/** A bot automation's run's thread and its state now (PRD bot-automation B13); `state` null once the thread is gone. */
+export type AutomationRunThread = { number: number; state: DeskThreadState | null };
 
 export type AutomationRunState = "starting" | "running" | "succeeded" | "failed" | "stopped";
 
@@ -3735,6 +3744,8 @@ export type AutomationRun = {
   results?: AutomationRunResult[];
   /** Its agent opened something for the operator, which put the run in Needs You (B15); said for every run, absent when it opened nothing. */
   has_results?: boolean;
+  /** A bot automation's run: the thread its post opened, whose state is its mark (PRD bot-automation B13). */
+  thread?: AutomationRunThread;
 };
 
 /** One row of a run's 결과: the View's kind and name, and the key a press names it by (`automation_run_result_open`). */
@@ -3752,7 +3763,7 @@ export type AutomationSpend = { tokens: number; micro_usd: number; unpriced: boo
  */
 export type AutomationRecord =
   | ({ kind: "run" } & AutomationRun)
-  | { kind: "skipped"; at_unix_ms: number; last_unix_ms: number; count: number; reason: { kind: "previous_running" } | { kind: "usage_limit"; agent: string } }
+  | { kind: "skipped"; at_unix_ms: number; last_unix_ms: number; count: number; reason: { kind: "previous_running" } | { kind: "usage_limit"; agent: string } | { kind: "bot_off" } }
   | { kind: "missed"; first_unix_ms: number; last_unix_ms: number; count: number; reason: "core_off" | "asleep" };
 
 export type Automation = {
@@ -3765,9 +3776,12 @@ export type Automation = {
   reads_as: AutomationSchedule;
   /** None while it is paused, and for a once automation from the start of its run on. */
   next_run_at_unix_ms: number | null;
+  /** The agent its runs start; a bot automation's is what its next post takes, its own pick or its bot's settings (PRD bot-automation B4). */
   agent: AutomationAgent;
-  /** Its own folder (`default`) or a project's; `worktree` makes one per run. */
-  folder: { path: string; default: boolean; worktree: boolean };
+  /** An agent automation's own folder (`default`) or a project's; `worktree` makes one per run. Absent for a bot automation. */
+  folder?: { path: string; default: boolean; worktree: boolean };
+  /** A bot automation's bot (PRD bot-automation B1); absent for an agent automation. */
+  bot?: AutomationBot;
   paused?: { reason: AutomationPauseReason; at_unix_ms: number };
   /** A run goes now: [지금 실행] is refused (B19). */
   running: boolean;
@@ -3938,12 +3952,15 @@ export type DeskThreadBlocked = "agent_off" | "not_installed" | "signed_out" | "
 /** The last reply's preview: its first line of words, else its session card or the letter it handed. */
 export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; job_id: string } | { kind: "handed"; name: string; line: string };
 
+export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: string; name: string; day: string };
+
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
 export type DeskThreadRow = {
   number: number;
   /** The bot whose room it is in (PRD Hide Bot 2 D-06); absent from a core before many bots, which is the default bot's. */
   bot?: string;
-  opener: { kind: "operator" };
+  /** Who wrote its post: the operator, or an automation, with its name and the day it posted (PRD bot-automation D-07, D-16). */
+  opener: DeskThreadOpener;
   at_unix_ms: number;
   last_at_unix_ms: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */

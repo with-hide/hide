@@ -52,8 +52,10 @@ export function botGlance(glance: DeskGlance, cards: readonly DeskJob[], bot: st
  * and the files past the newest three fold behind one line that opens them in place, a section with nothing is not
  * drawn, and with nothing at all one line says so. `▯|` folds the whole panel, so the room's list takes the room.
  */
-export function GlancePanel({ glance, threadLabel, onMission, onSession, onFile, onFold }: {
+export function GlancePanel({ glance, automations = null, threadLabel, onMission, onSession, onFile, onFold }: {
   glance: BotGlance;
+  /** The bot's `자동화 N` part, drawn between its sessions and its files (PRD bot-automation B5, Doop ③). */
+  automations?: ReactNode;
   /** A thread as a row names it, `#9 1.3.1 릴리스 준비됐어?`. */
   threadLabel: (thread: number) => string;
   /** A mission row: its Conductor's card, whose thread opens with that tab in front and the map beside it (B50). */
@@ -75,7 +77,7 @@ export function GlancePanel({ glance, threadLabel, onMission, onSession, onFile,
         </Hint>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-xs py-sm">
-        {nothing ? <Quiet data-desk-glance-empty="true">{t("desk.glance.empty")}</Quiet> : null}
+        {nothing && !automations ? <Quiet data-desk-glance-empty="true">{t("desk.glance.empty")}</Quiet> : null}
         {missions.length > 0 ? (
           <Part label={t("desk.glance.missions", { count: missions.length })} kind="missions">
             <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
@@ -90,6 +92,7 @@ export function GlancePanel({ glance, threadLabel, onMission, onSession, onFile,
             </Folded>
           </Part>
         ) : null}
+        {automations}
         {files.length > 0 ? (
           <Part label={t("desk.glance.files", { count: files.length + filesMore })} kind="files">
             <FileRows files={files} more={filesMore} names={names} onFile={onFile} />

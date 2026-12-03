@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, CornerDownRightIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { AutomationFace, BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
 import { approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
@@ -622,7 +622,7 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
 export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, ...actions }: {
   items: readonly DeskItem[];
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
-  first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number } | null;
+  first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** The automation that wrote it, whose name it stands under (PRD bot-automation B9); none for the operator's. */ automation?: string | null } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
   bot?: { face: DeskBotFaceOf; name: string; agent: string | null } | null;
   /** The way to replies older than the page, between the first post and them. */
@@ -780,7 +780,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       {first && head ? (
         <>
           <li className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found === first.item ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={first.at_ms} grouped={false} tools={posts ? quoteTools(head, posts) : null} data-desk-message="me">
+            <ThreadMessage face={first.automation ? <AutomationFace /> : <MyFace />} name={first.automation ?? t("desk.list.me")} at={first.at_ms} grouped={false} tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.automation ? "automation" : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} />
             </ThreadMessage>
           </li>

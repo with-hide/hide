@@ -283,6 +283,8 @@ function call(model: AutomationModel, request: AutomationCall): Answered {
     case "add": {
       // The practice holds one automation.
       if (model.made) return refused("automation_cap");
+      // The practice's automation runs an agent; a bot's room is not part of it.
+      if (!request.agent) return refused("automation_agent_unknown");
       const reading = read(request.schedule);
       if (!reading.ok) return refused(reading.code);
       const made: Made = { name: request.name, task: request.task, schedule: request.schedule, agent: request.agent, folder: request.folder ?? ownFolder(request.name), paused: false, next: nextAfter(reading.reads_as, Date.now()) };

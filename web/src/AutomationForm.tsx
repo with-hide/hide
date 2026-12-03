@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
 import { callAutomations, type SchedulePreview } from "./automationCall";
-import { addCall, datePlus, draftOf, draftSchedule, editCall, emptyField, exampleDraft, ONCE_QUICK_DAYS, refusalField, refusalKey, shownOwnFolder, type AutomationExample, type FormDraft, type ScheduleDraft, type ScheduleKind } from "./automationDraft";
+import { addCall, botDraftFor, datePlus, draftOf, type Runner, draftSchedule, editCall, emptyField, exampleDraft, ONCE_QUICK_DAYS, refusalField, refusalKey, shownOwnFolder, type AutomationExample, type FormDraft, type ScheduleDraft, type ScheduleKind } from "./automationDraft";
 import { onceText, scheduleText, untilText, wallDay, whenText, WEEKDAYS, weekdayText } from "./automationWords";
+import { BotRunnerFields } from "./AutomationBotFields";
 import { AgentPicker } from "./components/agent-picker";
 import { useMinuteClock } from "./components/elapsed";
 import { Button } from "./components/ui/button";
@@ -16,6 +17,8 @@ import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { selectKind } from "./agentPicker";
 import { startItems } from "./agentProfiles";
 import { effortsOf } from "./conductorSettings";
+import { deskOn } from "./desk";
+import { botsOf } from "./deskBots";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { listedWorkspaces, localDeviceId, type Automation, type AutomationSchedule, type AutomationsSection, type AutomationWeekday, type Workspace } from "./snapshot";
@@ -24,7 +27,9 @@ import { useUiStore } from "./ui";
 
 // The automation form (PRD automations B4-B8, B26): name, task, the agent
 // as an agent start lists it, the folder, the schedule with what it reads as
-// and when it runs next. The schedule is read by the core as it is typed
+// and when it runs next. While Hide Bot is on, 실행할 것 picks an agent or a
+// bot, whose fields take the agent's and the folder's place (PRD
+// bot-automation B1, B2, D-17). The schedule is read by the core as it is typed
 // (`preview`); a value the core refuses is one red line under its field and
 // [만들기] waits until it reads. A make opens the new automation's detail,
 // with its manual run's terminal when it was asked to run now (B8).
@@ -69,12 +74,12 @@ function useFolders(): Workspace[] {
   return useMemo(() => listedWorkspaces(workspaces ?? []).filter((workspace) => workspace.device_id === local && !workspace.temporary), [workspaces, local]);
 }
 
-export function AutomationForm({ section, automation, example = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; actions: Actions }) {
+export function AutomationForm({ section, automation, example = null, bot = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; /** A new automation opened from this bot's 개요 (PRD bot-automation B6). */ bot?: string | null; actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const [draft, setDraft] = useState<FormDraft>(() => (example && !automation
     ? exampleDraft(example, section.last_choice, { name: t(EXAMPLE_WORDS[example].name), task: t(EXAMPLE_WORDS[example].task) })
-    : draftOf(automation, section.last_choice)));
+    : bot && !automation ? botDraftFor(bot, section.last_choice) : draftOf(automation, section.last_choice)));
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [sending, setSending] = useState(false);
   const [touched, setTouched] = useState({ name: false, task: false });
@@ -87,6 +92,14 @@ export function AutomationForm({ section, automation, example = null, actions }:
     };
   }, []);
   const { preview, ownFolder } = usePreview(draft.schedule, draft.name);
+  const desk = useShellStore((s) => s.desk);
+  // 봇 is offered only while Hide Bot is on; a bot automation opened while it is off keeps its choice drawn (D-17).
+  const runners = deskOn(desk) || draft.runner === "bot";
+  const setRunner = (runner: Runner) => {
+    if (runner === draft.runner) return;
+    const first = botsOf(desk)[0]?.id ?? null;
+    change({ runner, bot: runner === "bot" && draft.bot.id === null ? { ...draft.bot, id: first } : draft.bot });
+  };
   const folders = useFolders();
   const chosen = draft.folder === null ? null : folders.find((workspace) => workspace.path === draft.folder) ?? null;
   const git = chosen?.is_git === true;
@@ -154,10 +167,24 @@ export function AutomationForm({ section, automation, example = null, actions }:
             <Input id="automation-name" autoFocus value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={() => setTouched((now) => ({ ...now, name: true }))} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
             {field("name")}
           </Field>
-          <Field label={t("automationScreen.form.task")} htmlFor="automation-task">
-            <Textarea id="automation-task" rows={4} value={draft.task} placeholder={t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={() => setTouched((now) => ({ ...now, task: true }))} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
+          {runners ? (
+            <Field label={t("automationScreen.form.runner")}>
+              <ToggleGroup type="single" variant="pill" className="self-start" value={draft.runner} onValueChange={(value) => value && setRunner(value as Runner)} data-automation-field="runner">
+                <ToggleGroupItem value="agent" data-automation-runner="agent">{t("automationScreen.form.runnerAgent")}</ToggleGroupItem>
+                <ToggleGroupItem value="bot" data-automation-runner="bot">{t("automationScreen.form.runnerBot")}</ToggleGroupItem>
+              </ToggleGroup>
+            </Field>
+          ) : null}
+          {draft.runner === "bot" && desk ? (
+            <Field label="">
+              <BotRunnerFields desk={desk} bot={draft.bot} folders={folders} change={(bot) => change({ bot })} actions={actions} field={field} />
+            </Field>
+          ) : null}
+          <Field label={draft.runner === "bot" ? t("automationScreen.form.botTask") : t("automationScreen.form.task")} htmlFor="automation-task">
+            <Textarea id="automation-task" rows={4} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={() => setTouched((now) => ({ ...now, task: true }))} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
             {field("task")}
           </Field>
+          {draft.runner === "agent" ? (<>
           <Field label={t("automationScreen.form.agent")}>
             <AgentFields draft={draft} change={change} actions={actions} />
             <p className="text-caption text-muted-foreground">{t("automationScreen.form.agentHint")}</p>
@@ -183,6 +210,7 @@ export function AutomationForm({ section, automation, example = null, actions }:
             ) : null}
             {field("folder")}
           </Field>
+          </>) : null}
           <Field label={t("automationScreen.form.schedule")}>
             <ScheduleFields schedule={draft.schedule} change={changeSchedule} language={language} zone={section.zone} />
             {scheduleRefusal ? <RefusalLine code={scheduleRefusal} field="schedule" /> : keptPast && automation?.schedule.kind === "once" ? <DoneLine schedule={automation.schedule} /> : <PreviewLine preview={preview} />}

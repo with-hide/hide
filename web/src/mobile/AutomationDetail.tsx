@@ -3,7 +3,7 @@
 // and its runs, newest first, each with its mark, time, tags and result.
 // The rest of a run (its terminal, its conversation) stays on the desktop.
 
-import { CheckIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
 import { lineTime, onceTaken, recordText, spendText, whenText, type RecordTone } from "../automationWords";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
@@ -120,6 +120,7 @@ const TONE: Record<Exclude<RecordTone, "running">, { icon: typeof CheckIcon; cla
   failed: { icon: XIcon, className: "text-destructive" },
   skipped: { icon: MinusIcon, className: "text-muted-foreground" },
   stopped: { icon: SquareIcon, className: "text-muted-foreground" },
+  asking: { icon: CircleAlertIcon, className: "text-warning" },
 };
 
 /** When a record happened, in the computer's zone: a run's start, a skipped or missed line's one time; a line of several times says its own span. */

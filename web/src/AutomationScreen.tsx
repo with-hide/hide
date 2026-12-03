@@ -14,6 +14,9 @@ import { sayViewing } from "./terminalViewing";
 import { automationGroups } from "./automationGroups";
 import { isOnce, lastResult, onceTaken, onceText, untilText, pauseReasonText, recentSpendText, lineTime, recordText, scheduleText, scheduleWithDate, spendText, whenText } from "./automationWords";
 import { AgentLogo } from "./components/agent-logo";
+import { BotFace } from "./components/bot-mark";
+import { deskAgentText } from "./AutomationBotFields";
+import { deskOn } from "./desk";
 import { LookChip } from "./components/linked-view";
 import { EmptyWelcome } from "./components/empty-welcome";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
@@ -66,7 +69,7 @@ export function AutomationScreen({ actions }: { actions: Actions }) {
           <Skeleton />
         </>
       ) : place.form === "new" || (place.form === "edit" && editing) ? (
-        <AutomationForm key={editing?.id ?? `new-${place.example ?? ""}`} section={section} automation={editing} example={place.example} actions={actions} />
+        <AutomationForm key={editing?.id ?? `new-${place.example ?? ""}-${place.bot ?? ""}`} section={section} automation={editing} example={place.example} bot={place.bot} actions={actions} />
       ) : selected ? (
         <Detail key={selected.id} automation={selected} run={place.run} actions={actions} />
       ) : (
@@ -295,12 +298,16 @@ function AutomationCard({ automation, actions }: { automation: Automation; actio
   const { t } = words;
   const agent = agentProductName(automation.agent.kind);
   const once = isOnce(automation);
+  const runner = useRunner(automation);
+  // A bot automation rests while Hide Bot is off, dimmed with that one word (PRD bot-automation D-17).
+  const resting = automation.paused?.reason === "operator" || runner?.off === true;
   return (
-    <div className={cn("relative flex min-w-0 flex-col gap-sm rounded-lg border border-border bg-card p-md", automation.paused?.reason === "operator" && "opacity-(--opacity-dimmed)")} data-automation-row={automation.id} data-automation-row-once={once ? "true" : undefined} data-automation-row-paused={automation.paused ? automation.paused.reason : undefined}>
+    <div className={cn("relative flex min-w-0 flex-col gap-sm rounded-lg border border-border bg-card p-md", resting && "opacity-(--opacity-dimmed)")} data-automation-runner={runner ? "bot" : "agent"} data-automation-row={automation.id} data-automation-row-once={once ? "true" : undefined} data-automation-row-paused={automation.paused ? automation.paused.reason : undefined}>
       <RowOverlayButton className="rounded-lg" aria-label={t("automationScreen.open", { name: automation.name })} onClick={() => actions.openAutomation(automation.id)} data-automation-open={automation.id} />
       <span className="pointer-events-none relative flex min-w-0 items-center gap-xs">
-        <AgentLogo agent={automation.agent.kind} label={agent} />
+        {runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} label={agent} />}
         <span className="min-w-0 truncate text-body font-semibold text-foreground" title={automation.name}>{automation.name}</span>
+        {runner?.off ? <Badge data-automation-state="bot-off">{t("automationScreen.botOff")}</Badge> : null}
         {automation.unseen > 0 ? <span role="img" aria-label={t("automationScreen.unseen")} className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-primary" data-automation-unseen={automation.unseen} /> : null}
         <StateBadge automation={automation} />
         <span className="pointer-events-auto ml-auto flex shrink-0"><RunNowButton automation={automation} actions={actions} icon /></span>
@@ -316,8 +323,12 @@ function AutomationCard({ automation, actions }: { automation: Automation; actio
       <span className="pointer-events-none relative line-clamp-2 break-words text-caption text-muted-foreground" title={automation.task}>{automation.task}</span>
       {once ? null : <span className="pointer-events-none relative mt-auto flex min-w-0 items-center gap-sm border-t border-border pt-sm text-caption text-subtle-foreground">
         <span className="sr-only">{t("automationScreen.recent")}</span>
-        <span className="flex min-w-0 flex-1"><RecentRuns automation={automation} words={words} /></span>
-        <span className="flex min-w-0 shrink items-center gap-xs text-muted-foreground"><Where automation={automation} /><span className="sr-only">, {agent}</span></span>
+        <span className="flex min-w-0 flex-1"><RecentRuns automation={automation} words={words} actions={runner ? actions : null} /></span>
+        {runner ? (
+          <span className="flex min-w-0 shrink items-center gap-xs text-muted-foreground" data-automation-bot={runner.id}><RunnerFace runner={runner} /><span className="shrink-0 truncate font-medium text-subtle-foreground">{runner.name}</span>{runner.agent ? <span className="min-w-0 truncate">· {runner.agent}</span> : null}</span>
+        ) : (
+          <span className="flex min-w-0 shrink items-center gap-xs text-muted-foreground"><Where automation={automation} /><span className="sr-only">, {agent}</span></span>
+        )}
       </span>}
     </div>
   );
@@ -369,16 +380,32 @@ function NextTime({ automation, words, large = false }: { automation: Automation
 /** How many of the newest results the list draws as marks. */
 const RECENT_MARKS = 5;
 
-/** The newest results as marks, oldest first (✓ ✗ – ■, ● while one goes), then the newest one's words (B3). */
-function RecentRuns({ automation, words }: { automation: Automation; words: Words }) {
+/**
+ * The newest results as marks, oldest first (✓ ✗ – ■, ● while one goes), then the newest one's words (B3). A bot automation's
+ * mark is its thread's state and opens that thread in its bot's room (`actions`); a thread no longer kept dims and opens nothing
+ * (PRD bot-automation B13).
+ */
+function RecentRuns({ automation, words, actions = null }: { automation: Automation; words: Words; actions?: Actions | null }) {
   const recent = automation.records.filter((record) => record.kind !== "missed").slice(0, RECENT_MARKS);
   if (recent.length === 0) return <span className="text-caption text-muted-foreground">{words.t("automationScreen.noRunYet")}</span>;
   const last = lastResult(automation);
   const lastWords = last ? recordText(last, words.now, words.zone, words.language, words.t) : null;
+  const bot = automation.bot?.id;
   return (
     <span className="flex min-w-0 items-center gap-xs" data-automation-recent={recent.length}>
-      <span aria-hidden="true" className="flex shrink-0 items-center">
-        {[...recent].reverse().map((record, index) => <ToneMark key={index} tone={recordText(record, words.now, words.zone, words.language, words.t).tone} />)}
+      <span aria-hidden={actions ? undefined : true} className={cn("flex shrink-0 items-center", actions && "pointer-events-auto")}>
+        {[...recent].reverse().map((record, index) => {
+          const shown = recordText(record, words.now, words.zone, words.language, words.t);
+          if (!actions || shown.thread === undefined) return shown.gone ? <span key={index} className="flex opacity-(--opacity-dimmed)" data-automation-thread-gone="true"><ToneMark tone={shown.tone} quiet /></span> : <ToneMark key={index} tone={shown.tone} />;
+          const thread = shown.thread;
+          return (
+            <Hint key={index} label={shown.text}>
+              <button type="button" className="flex rounded-xs" aria-label={words.t("automationScreen.run.openThread", { thread })} onClick={(event) => { event.stopPropagation(); actions.openDeskThread(thread, bot); }} data-automation-thread={thread}>
+                <ToneMark tone={shown.tone} />
+              </button>
+            </Hint>
+          );
+        })}
       </span>
       {lastWords ? <span className={cn("min-w-0 truncate text-caption", lastWords.tone === "failed" ? "text-destructive" : "text-subtle-foreground")} title={lastWords.text}>{lastWords.text}</span> : null}
     </span>
@@ -386,9 +413,32 @@ function RecentRuns({ automation, words }: { automation: Automation; words: Word
 }
 
 
+/** A bot automation's bot as its card draws it: its face, name, the agent its posts take, and whether Hide Bot is off. */
+type RunnerView = { id: string; name: string; face: import("./snapshot").DeskBot | null; agent: string | null; off: boolean };
+
+/** The bot a bot automation writes to, read from Hide Bot's section; none for an agent automation (PRD bot-automation B2, B5). */
+function useRunner(automation: Automation): RunnerView | null {
+  const desk = useShellStore((s) => s.desk);
+  const { t } = useInterfaceTranslation();
+  return useMemo(() => {
+    const bot = automation.bot;
+    if (!bot) return null;
+    const face = desk?.bots?.find((one) => one.id === bot.id) ?? null;
+    const own = face?.agent ? { agent: face.agent, model: face.model } : (desk?.selection ?? null);
+    const pick = bot.agent?.agent ? { agent: bot.agent.agent, model: bot.agent.model } : own;
+    const agent = desk && pick ? deskAgentText(desk.agents, pick.agent, pick.model) : null;
+    return { id: bot.id, name: face?.name ?? t("automationScreen.botGone"), face, agent, off: !deskOn(desk) };
+  }, [automation.bot, desk, t]);
+}
+
+function RunnerFace({ runner }: { runner: RunnerView }) {
+  return runner.face ? <BotFace bot={runner.face} size="line" /> : <BotFace name={runner.name} size="line" />;
+}
+
 /** `기본 폴더`, `hide · 새 워크트리`: where a run works; the row's logo names the agent. */
 function Where({ automation }: { automation: Automation }) {
   const { t } = useInterfaceTranslation();
+  if (!automation.folder) return null;
   const folder = automation.folder.default ? t("automationScreen.ownFolder") : lastName(automation.folder.path);
   return (
     <>
@@ -456,7 +506,9 @@ function BackButton({ label, onBack }: { label: string; onBack: () => void }) {
 function Facts({ automation, actions }: { automation: Automation; actions: Actions }) {
   const words = useWords();
   const { t } = words;
-  const canOpenFolder = hostBridge() !== null && actions.onCoreMachine();
+  const folder = automation.folder;
+  const runner = useRunner(automation);
+  const canOpenFolder = folder !== undefined && hostBridge() !== null && actions.onCoreMachine();
   const agent = [agentProductName(automation.agent.kind), automation.agent.model ?? t("automationScreen.detail.agentDefault"), automation.agent.effort].filter(Boolean).join(" · ");
   const runCount = automation.records.filter((record) => record.kind === "run").length;
   // Its own folder reads `~/hide/automations/<이름>-<id>` as the form named it, so the name at its end is not cut (B5).
@@ -491,7 +543,7 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
             {t("automationScreen.edit")}
           </Button>
           {canOpenFolder ? (
-            <Button variant="secondary" size="sm" onClick={() => actions.openOwnedFile(automation.folder.path)} data-automation-open-folder={automation.id}>
+            <Button variant="secondary" size="sm" onClick={() => folder && actions.openOwnedFile(folder.path)} data-automation-open-folder={automation.id}>
               <FolderOpenIcon aria-hidden="true" />
               {t("automationScreen.openFolder")}
             </Button>
@@ -502,7 +554,7 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
       {/* Narrow: one column that scrolls as a whole (name, facts, the task cut short, runs). Wide: the runs in the left column and the facts with the task in the fixed right one, each scrolling on its own (operator choice 2026-12-02). */}
       <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto px-lg pb-lg missions-split:grid missions-split:grid-cols-[minmax(0,1fr)_var(--size-mission-list)] missions-split:grid-rows-[auto_minmax(0,1fr)] missions-split:gap-x-lg missions-split:overflow-hidden" data-automation-detail-body="true">
         <div className="flex min-w-0 shrink-0 items-start gap-md missions-split:col-start-1 missions-split:row-start-1" data-automation-detail-head="true">
-          <span className="flex pt-xxs"><AgentLogo agent={automation.agent.kind} label={agentProductName(automation.agent.kind)} /></span>
+          <span className="flex pt-xxs">{runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} label={agentProductName(automation.agent.kind)} />}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-xs">
             <h1 className="flex min-w-0 items-center gap-xs">
               <span className="min-w-0 truncate text-headline font-semibold text-foreground" title={automation.name}>{automation.name}</span>
@@ -520,15 +572,28 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
               </span>
             </Fact>
             <Fact label={t("automationScreen.detail.next")}><NextTime automation={automation} words={words} /></Fact>
-            <Fact label={t("automationScreen.detail.folder")}>
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate">{automation.folder.default ? t("automationScreen.ownFolder") : lastName(automation.folder.path)}{automation.folder.worktree ? ` · ${t("automationScreen.worktree")}` : ""}</span>
-                <span className="truncate font-mono text-micro text-muted-foreground" title={automation.folder.path} data-automation-folder-path="true">{shownOwnFolder(ownRoot, automation.folder.path)}</span>
-              </span>
-            </Fact>
-            <Fact label={t("automationScreen.detail.agent")}>
-              <span className="flex min-w-0 items-center gap-xs"><AgentMark kind={automation.agent.kind} /><span className="truncate">{agent}</span></span>
-            </Fact>
+            {runner ? (
+              <>
+                <Fact label={t("automationScreen.detail.bot")}>
+                  <span className="flex min-w-0 items-center gap-xs" data-automation-bot={runner.id}><RunnerFace runner={runner} /><span className="truncate">{runner.name}</span>{runner.off ? <Badge>{t("automationScreen.botOff")}</Badge> : null}</span>
+                </Fact>
+                <Fact label={t("automationScreen.detail.agent")}>
+                  <span className="truncate">{automation.bot?.agent ? runner.agent : `${t("automationScreen.detail.botOwn")}${runner.agent ? ` · ${runner.agent}` : ""}`}</span>
+                </Fact>
+              </>
+            ) : folder ? (
+              <>
+                <Fact label={t("automationScreen.detail.folder")}>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{folder.default ? t("automationScreen.ownFolder") : lastName(folder.path)}{folder.worktree ? ` · ${t("automationScreen.worktree")}` : ""}</span>
+                    <span className="truncate font-mono text-micro text-muted-foreground" title={folder.path} data-automation-folder-path="true">{shownOwnFolder(ownRoot, folder.path)}</span>
+                  </span>
+                </Fact>
+                <Fact label={t("automationScreen.detail.agent")}>
+                  <span className="flex min-w-0 items-center gap-xs"><AgentMark kind={automation.agent.kind} /><span className="truncate">{agent}</span></span>
+                </Fact>
+              </>
+            ) : null}
           </dl>
           <TaskBox task={automation.task} />
         </div>
@@ -642,12 +707,15 @@ function RunRow({ automation, record, actions, words }: { automation: Automation
     </>
   );
   const data = { "data-automation-record": record.kind, "data-automation-record-number": record.kind === "run" ? record.number : undefined, "data-automation-run-state": record.kind === "run" ? record.state : undefined, "data-automation-run-reason": record.kind === "run" ? record.reason : undefined };
-  if (record.kind !== "run") return <div className="flex min-w-0 items-center gap-md px-md py-sm" {...data}>{body}</div>;
+  // A bot automation's run is its post: it opens its thread in the bot's room, and one whose thread is gone opens nothing (PRD bot-automation B13).
+  const thread = automation.bot ? shown.thread : undefined;
+  if (record.kind !== "run" || (automation.bot && thread === undefined)) return <div className={cn("flex min-w-0 items-center gap-md px-md py-sm", shown.gone && "opacity-(--opacity-dimmed)")} {...data}>{body}</div>;
   // The run's view opens a finished run's conversation again as it arrives (B17).
-  const open = () => actions.openAutomation(automation.id, record.number);
+  const open = () => (thread !== undefined ? actions.openDeskThread(thread, automation.bot?.id) : actions.openAutomation(automation.id, record.number));
+  const label = thread !== undefined ? t("automationScreen.run.openThread", { thread }) : t("automationScreen.run.open", { when: whenWords ?? "" });
   return (
     <div className="relative flex min-w-0" {...data}>
-      <RowOverlayButton className="rounded-none" aria-label={t("automationScreen.run.open", { when: whenWords ?? "" })} onClick={open} data-automation-run-open={record.number} />
+      <RowOverlayButton className="rounded-none" aria-label={label} onClick={open} data-automation-run-open={record.number} data-automation-thread={thread} />
       <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-md px-md py-sm">
         {body}
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />

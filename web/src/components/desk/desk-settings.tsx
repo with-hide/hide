@@ -2,6 +2,7 @@ import type { DeskAgent, DeskAgentId, DeskLocation, DeskSettings } from "../../d
 import { agentPickable } from "../../desk";
 import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { useShellStore } from "../../store";
 import { Group, Row } from "../settings-rows";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
@@ -21,6 +22,8 @@ const CAP_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8];
  */
 export function DeskSettingsTab({ settings, agents, onChange }: { settings: DeskSettings; agents: readonly DeskAgent[]; onChange: (settings: DeskSettings) => void }) {
   const { t } = useInterfaceTranslation();
+  // While Hide Bot is off its automations rest, said once under the switch (PRD bot-automation D-17).
+  const resting = useShellStore((s) => (s.automations?.items ?? []).filter((automation) => automation.bot !== undefined).length);
   return (
     <div className="flex min-w-0 flex-col" data-desk-settings="true" data-desk-enabled={String(settings.enabled)}>
       <Group data-settings-group="desk-use">
@@ -29,6 +32,7 @@ export function DeskSettingsTab({ settings, agents, onChange }: { settings: Desk
             <span className="flex min-w-0 flex-col gap-xxs">
               <span>{t("desk.settings.use")}</span>
               <span className="text-body text-muted-foreground">{t("desk.settings.useDescription")}</span>
+              {!settings.enabled && resting > 0 ? <span className="text-body text-muted-foreground" data-desk-bot-automations-rest={resting}>{t("desk.settings.automationsRest", { count: resting })}</span> : null}
             </span>
           }
         >

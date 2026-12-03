@@ -43,6 +43,7 @@ import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from
 import { OutputShelf } from "./components/desk/output-shelf";
 import { DeskMissionChip } from "./components/mission-chip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
+import { botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
@@ -1011,7 +1012,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
           <>
             <DeskChat
               items={shown}
-              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies }}
+              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, automation: row.opener?.kind === "automation" ? row.opener.name : null }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
               jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions}
@@ -1148,6 +1149,9 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
+  const automationItems = useShellStore((s) => s.automations?.items);
+  const desk = useShellStore((s) => s.desk);
+  const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
   if (!glance) return null;
   const threadLabel = (number: number) => {
     const row = threadRow(number, threads, older);
@@ -1161,6 +1165,7 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   return (
     <GlancePanel
       glance={glance}
+      automations={<GlanceAutomations automations={automations} desk={desk} onOpen={(id) => actions.openAutomation(id)} onNew={() => actions.newBotAutomation(bot)} />}
       threadLabel={threadLabel}
       onMission={(card, mission) => {
         openCard(card);

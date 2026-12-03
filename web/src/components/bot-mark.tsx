@@ -1,4 +1,4 @@
-import { UserIcon } from "lucide-react";
+import { RepeatIcon, UserIcon } from "lucide-react";
 import { useMemo } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
@@ -136,6 +136,18 @@ export function HideBotFace({ className = "" }: { className?: string }) {
 export function MyFace({ className }: { className?: string }) {
   const { t } = useInterfaceTranslation();
   return <span aria-hidden="true" data-my-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground", className)}>{t("desk.list.me")}</span>;
+}
+
+/**
+ * An automation's face where its post stands in a bot's room (PRD bot-automation B9, Doop ①): the repeat mark on the
+ * quiet tile `나` stands on, so the post reads as the automation's, not the operator's. Decorative: its name stands beside it.
+ */
+export function AutomationFace({ className }: { className?: string }) {
+  return (
+    <span aria-hidden="true" data-automation-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md bg-secondary text-subtle-foreground", className)}>
+      <RepeatIcon className="size-(--size-icon)" />
+    </span>
+  );
 }
 
 /**
