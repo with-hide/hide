@@ -3,7 +3,8 @@
 `hide-relay-protocol` owns the routing messages, bounded binary envelope, Noise sessions and QR v2 format.
 The Rust library and its WebAssembly build execute the same implementation.
 It starts no sockets, timers, workers or persistence and makes no phone admission decision.
-The mobile transport and phone loader integrate this library separately; adding it does not switch the current Tailscale transport on its own.
+The mobile transport and phone loader integrate this library separately.
+hided carries each session on one of two roads: the relay, or its direct door over Tailscale (`hided/src/mobile/direct.rs`), which speaks the phone half of the routing messages below, so the phone's Noise session and everything in it are the same on both ([0059, The direct road](adr/0059-mobile-companion/transport-and-app.md#the-direct-road)).
 
 ## Device admission and routing
 
@@ -404,7 +405,7 @@ Whether iOS passes the fragment of a universal link to the app is a platform beh
 
 [BUILD.md](BUILD.md#the-hosted-phone-release) owns the hosted phone release: main CI uploads the matching `/p/<phone_protocol>/` before desktop release preparation, keeps every older protocol bundle and stops the release on upload or production-check failure.
 The relay's `phone_protocol` is only a routing hint for selecting that bundle; it grants no credential and does not bypass the Noise handshake or hided's phone admission.
-The hosted app loads no external scripts or analytics, and its production CSP permits connections only to its own origin and the relay.
+The hosted app loads no external scripts or analytics, and its production CSP permits connections only to its own origin, the relay and a computer's direct door (`wss://*.ts.net:47443`), which only the current bundle's policy names, a retained older one keeping the policy it was built with.
 The relay forwards encrypted content without reading it; the phone-site build and its host remain trusted endpoints because the browser executes that site's code.
 
 [BUILD.md](BUILD.md#mobile-relay-webassembly) owns the reproducible source build and browser import.

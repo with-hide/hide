@@ -5,11 +5,12 @@
 
 ## Mobile companion
 
-The default connection works the same way on macOS, Windows and Linux: enable Mobile, show the QR and scan it with the phone camera.
+Every phone connects the same way on macOS, Windows and Linux: open the QR from Add device › 폰 and scan it with the phone (mission-127).
 The phone and the computer are the only endpoints that can read their messages; Hide's relay cannot read the content it forwards.
 No Hide account, login, payment or Tailscale setup appears in this connection flow.
 
-The hosted phone app at `app.withhide.dev` and the advanced Tailscale app at `/m/` share every list, detail and command screen.
+The phone app is the one at `app.withhide.dev`, which the iOS and Android apps carry; a computer serves no phone page of its own.
+Inside the iOS and Android apps, a computer that named its tailnet door in its last hello is tried there first for up to 3 s, and otherwise, or when that fails, the same session goes by the relay; a door that failed is not tried again for 10 minutes, or until the phone is back online or in the foreground, and the phone shows nothing of which road it took.
 The hosted start page shows the paired-device list; choosing a device opens the bundle matching its phone protocol at `/p/<n>/`, and until it opens the page shows the blinking owl over the device name, `연결 중…` and 다른 기기 고르기 (`DeviceConnecting`, `web/src/mobile/HostList.tsx`).
 With exactly one saved device that has not refused this phone, the start page skips the list and opens that device as if its row had been chosen, so the phone app opens on it at launch (`hostToOpen`, `web/src/mobile/hosts.ts`); two or more devices, or one marked 연결 해제됨, keep the list.
 That device's own screen reaches the list through the header's device sheet and the Settings tab, which keep 기기 추가; the demo stays on the list and the first screen only.
@@ -31,43 +32,37 @@ The browser holds at most sixteen devices: a full browser says so above `QR 스�
 기기 지우기 is a device row's menu, opened by a long press (or a right-click or the menu key), never a button on the row; it asks for confirmation before removing that browser's saved connection and its notification subscription; scanning a fresh QR connects it again.
 A device that refused this phone's credential (`revoked`) stays listed as a dimmed row marked 연결 해제됨, with the one line 7일 동안 쓰지 않았거나 이 기기에서 해제했어요 and 다시 연결, which opens the QR scanner, and 기기 지우기 in its long-press menu.
 The browser keeps that device's name and room but not the refused credential, opens no status check, reconnect or notification worker for it, and a link to it shows the revoked guidance without dialing; a fresh QR from the same device clears the mark.
-When a relay device is unreachable, the list stays dimmed and the list, detail and start sheet say `<device>의 Hide가 꺼져 있거나 잠자고 있어요 · 다시 시도 중`, with no Tailscale wording.
+When a device is unreachable, the list stays dimmed and the list, detail and start sheet say `<device>의 Hide가 꺼져 있거나 잠자고 있어요 · 다시 시도 중`, with no Tailscale wording.
 The existing automatic reconnect resumes when the device answers.
 
 The first hosted pairing offers the home-screen hint until dismissed, once per browser storage, and keeps the existing 알림 켜기 action, denied-permission line and Safari-tab installation line.
 Each saved device owns its own notification subscription; tapping a notification selects that device and opens its agent even when another device was last shown, on 볼 것 while the agent has a View to look at, as its 볼 것 row does.
 The hosted app asks for no account, login or payment and loads no external script or analytics.
-The following Tailscale-specific address and transport guidance remains for the advanced direct connection; the list, conversation, reply, quick keys, start and wake behavior is common to both transports.
+The list, conversation, reply, quick keys, start and wake behavior is the same on either road.
 
 ### Settings › Devices' phones
 
 A phone is one more device: Settings has no page of its own for phones, and Settings › Devices lists them in a group `폰` after `다른 기기와 연결` (operator review 2026-11-23; `web/src/settings/PhoneRows.tsx`, the rules in `web/src/mobileSettings.ts`).
-The group's head carries only the switch 폰에서 Hide 열기, off at first; the default method is Hide's Tokyo relay, without a login, account or payment step.
-An upgraded setup that already used Tailscale keeps its method and paired phones until the operator changes it.
-While off, no relay link or phone connection remains and retry cannot create one.
+The group has nothing to turn on and no way to choose: every phone pairs with the relay's one QR, without a login, account or payment step.
+The relay link runs only while a phone is paired or the QR window wants a code; with neither, no relay link remains and retry cannot create one.
+A phone an older Hide paired through Tailscale can no longer connect: its row says `예전 방식으로 연결된 폰이에요 · QR을 다시 찍어야 연결돼요` in place of its line, with `QR 보기`, which opens the QR window, and keeps ⋯; it counts toward no limit and leaves by the seven-day revoke or `연결 해제`.
 Each paired phone is one row drawn as a computer's is: its name, a line under it with when it was last seen while it is away, whether notifications are on or off, and the days left before the seven-day revoke once it has been away a day, one state (`● 연결됨` or `연결 안 됨`), and ⋯ with `이름 바꾸기`, `연결 정보…` and, after a line, `연결 해제…`.
 The pairing record carries no system of the phone's own, so the row shows none; the name it paired with comes from what the phone said it is (`iPhone`, `Android`).
 `이름 바꾸기` opens the devices' rename field: `저장` keeps the operator's name beside the one the phone paired with in this computer's phone records (`mobile_rename`, saved before any list shows it), every list and `hide phone list` show it, and an empty field gives the phone its own name back; `hide phone rename <phone> <name>` does the same from a terminal.
-`연결 정보…` says the way it connects, when it was last seen, its notifications and, once renamed, the name it paired with; `연결 해제…` asks `<name> 연결을 해제할까요?` with `바로 끊겨요. 다시 쓰려면 QR을 새로 찍어야 해요.` and `연결 해제`, which closes that phone at once.
+`연결 정보…` says, while the phone is connected, the road its session came by (`직접 · Tailscale` or `Hide 중계 (도쿄)`), then when it was last seen, its notifications and, once renamed, the name it paired with, over the note that only the phone and this device can read the contents; `연결 해제…` asks `<name> 연결을 해제할까요?` with `바로 끊겨요. 다시 쓰려면 QR을 새로 찍어야 해요.` and `연결 해제`, which closes that phone at once.
 With no phone the group says `연결한 폰이 없어요. + 기기 추가로 연결하세요.`, which holds on another computer's screen too, where + 기기 추가 opens the QR at once.
-One row at the group's foot, `폰 연결 방식`, names the method (`Hide 중계 (도쿄)` or `Tailscale로 직접 연결`) and opens a window with the relay's one connection row (연결 중…, 연결됨 · Hide 중계 (도쿄), 중계에 닿지 않아요 · 다시 시도 중 with 지금 다시, 이 Hide가 너무 오래됐어요 with 업데이트, or the relay's capacity refusal reason) over the note that only the phone and this device can read the contents, and under 고급 Tailscale로 직접 연결.
-Only while 폰에서 Hide 열기 is on (or a removal is still owed) and the method is down or refused does one line over the phone rows say why, with 지금 다시 or 업데이트 where they help (`phoneProblem`); a relay still connecting, or one that works, says nothing there.
-A removed Tailscale CLI cannot block relay pairing; its unfinished cleanup is that line while the connected relay's QR remains available.
+Only while the relay is down or refused does one line over the phone rows say why, with 지금 다시 or 업데이트 where they help (`phoneProblem`); a relay still connecting, one that works, or one not running because nothing needs it says nothing there.
+Tailscale is never a step: when this computer runs Tailscale, signed in with HTTPS certificates on, Hide puts its phone door on the tailnet (`tailscale serve` on port 47443, only while the relay link would run) and, once its own check through the door answers, tells each phone's app the address.
+Any Tailscale trouble on the way, a foreign serve entry on that port included, is a diagnostic record only: the relay carries the phone and no screen says so.
 The update action opens Settings > About; failures stay in that line without a banner or popup.
 Opening the page makes no code and voids none.
-Add device › 폰 opens the QR window: it turns 폰에서 Hide 열기 on when it is off, shows the method's connection row or Tailscale's failing steps until the way is ready, then makes one code and shows the QR, 폰으로 스캔하세요, app.withhide.dev and the code's m:ss countdown; on the relay two lines say how each phone scans it: `iPhone: App Store에서 Hide 앱을 받아 ‘QR 스캔’을 누르세요.` with an App Store link that opens outside Hide, and `다른 폰: 카메라로 스캔하고 열리는 페이지에서 ‘연결’을 누르세요.` with Add to Home Screen after it (Tailscale keeps its one line); an expired code offers QR 보기 for a fresh one, a phone that pairs closes the window, and closing it takes the code with it.
+Add device › 폰 opens the QR window: it shows the relay's one connection row (연결 중…, 연결됨 · Hide 중계 (도쿄), 중계에 닿지 않아요 · 다시 시도 중 with 지금 다시, 이 Hide가 너무 오래됐어요 with 업데이트, or the relay's capacity refusal reason) until the relay is up, then makes one code and shows the QR, 폰으로 스캔하세요, app.withhide.dev and the code's m:ss countdown; two lines say how each phone scans it: `iPhone: App Store에서 Hide 앱을 받아 ‘QR 스캔’을 누르세요.` with an App Store link that opens outside Hide, and `다른 폰: 카메라로 스캔하고 열리는 페이지에서 ‘연결’을 누르세요.` with Add to Home Screen after it; an expired code offers QR 보기 for a fresh one, a phone that pairs closes the window, and closing it takes the code with it.
 Pairing spends the five-minute code; a fifth phone is refused on the phone with the limit.
 
-Switching Tailscale로 직접 연결 selects that method and closes the previous method's phone connections.
-Only the selected method's phones appear and count toward its four-phone limit; switching back restores its previous phones.
-Tailscale's checks, troubleshooting links and owned-serve failures stay in the 폰 연결 방식 window and the QR window, and the first failing step is the line over the phone rows.
-Tailscale runs on the core's machine, so its failing steps name that machine.
-The page rechecks Tailscale every three seconds while open; passed checks collapse to Tailscale is ready.
-A foreign HTTPS entry or Funnel is refused; a failed removal remains visible until cleanup finishes, including after switch-off.
 The phone pause switch is on Settings > Notifications, and its choice survives a restart.
 A phone is told only when an agent waits on the operator’s answer, a question, an approval or a block, never when it finishes (status-model.md, Phone notices).
-A paired computer's screen in another window, and a linked computer's screen the older node link relays, draws the same group as this computer's own window, a paired computer's grant being already the owner's whole account (operator decision 2026-12-01; PRD device-connect-iroh D-70, D-76) and a linked computer reaching this one over the owner's own SSH login, where `hide phone pair` already runs: its switch, its way, its phones' ⋯ with `이름 바꾸기`, `연결 정보` and `연결 해제`, and its QR, which the page's `+ 기기 추가` opens at once, with no choice of a computer, since that screen adds no computer; it watches the group as a window here does, so the code it shows is this computer's one code, shown on every window watching, ended for all by the switch off on any of them and ended when the last one watching leaves, that screen's connection dropping included; a phone paired from there stays paired when that computer is unpaired from this one, and nothing marks it apart.
-A computer with no window pairs a phone from its terminal with `hide phone pair`, which turns phones on when they are off, draws the same QR in the terminal and says which phone connected, every line and every refusal (a window too small for the QR, a run inside Hide's panes) one sentence in the operator's interface language; `hide phone list`, `hide phone rename <phone> <name>` and `hide phone remove <phone>` are this group's list, 이름 바꾸기 and 연결 해제 ([INSTALL.md](../../INSTALL.md#connect-your-phone)).
+A paired computer's screen in another window, and a linked computer's screen the older node link relays, draws the same group as this computer's own window, a paired computer's grant being already the owner's whole account (operator decision 2026-12-01; PRD device-connect-iroh D-70, D-76) and a linked computer reaching this one over the owner's own SSH login, where `hide phone pair` already runs: its phones' ⋯ with `이름 바꾸기`, `연결 정보` and `연결 해제`, and its QR, which the page's `+ 기기 추가` opens at once, with no choice of a computer, since that screen adds no computer; it watches the group as a window here does, so the code it shows is this computer's one code, shown on every window watching and ended when the last one watching leaves, that screen's connection dropping included; a phone paired from there stays paired when that computer is unpaired from this one, and nothing marks it apart.
+A computer with no window pairs a phone from its terminal with `hide phone pair`, which draws the same QR in the terminal and says which phone connected, every line and every refusal (a window too small for the QR, a run inside Hide's panes) one sentence in the operator's interface language; `hide phone list`, `hide phone rename <phone> <name>` and `hide phone remove <phone>` are this group's list, 이름 바꾸기 and 연결 해제 ([INSTALL.md](../../INSTALL.md#connect-your-phone)).
 When a new phone pairs, each phone already paired with this computer is told once, 새 폰이 연결됐어요 under the computer's name with the new phone's, whether or not the computer is in use, so a pairing the operator did not make is seen.
 Each connected computer that may open this one is told once too: its window shows a notification titled 새 폰이 연결됐어요 with this computer's name and the phone's, whichever of its notification switches is on, even over a focused Hide window, and clicking it selects this computer's tile.
 
@@ -106,7 +101,6 @@ Web owner: `web/src/mobile/demoSocket.ts` (the sample host), `demoData.ts` (its 
 A person with no computer running Hide can look around every screen of the phone app with sample data.
 The start page that lists the paired devices ends with `체험해 보기` and one line under it, `샘플 데이터로 둘러보세요. 컴퓨터가 없어도 돼요.`; one tap opens the hosted phone at `/p/<protocol>/?demo=1`.
 The entry is a plain row of the page, not a hidden switch, and it is there whether or not a device is paired.
-Only the hosted phone takes `?demo`; the page the desktop serves at `/m/` does not.
 The sample host is a socket the phone's connection opens in place of the relay's, so the store and every screen read the frames a real host sends and no screen branches on it.
 It sends the lists, a conversation per agent, 볼 것 and the content of its Views, the start sheet's catalog and a card per pull request, and answers each request the way a Mac would, a moment later.
 The list shows 내 차례, 끝남, 다시 볼 것 (one starred task), 작업 중 and 확인함 in the core's order with a parent's children under it and a folded `더 보기`, the first agent as the release mission's Conductor with its chip, and a working agent with its pull request's mark; an agent's detail shows its conversation, and a reply gets a sample answer in the same conversation.
