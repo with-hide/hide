@@ -288,7 +288,9 @@ case "$command" in
         elif [[ "${HIDE_IOS_LAUNCH_SCREEN:-}" == 1 ]]; then
             xcrun simctl launch --wait-for-debugger "$id" "$bundle_id" > /dev/null
         else
-            SIMCTL_CHILD_HIDE_DEBUG_PAIR_LINK=${HIDE_PAIR_LINK:-} SIMCTL_CHILD_HIDE_DEBUG_TAPS=${HIDE_TAPS:-} xcrun simctl launch "$id" "$bundle_id"
+            # A stand-in scan opens the scanner, whose camera question would cover the capture: the simulator answers it first.
+            if [[ -n "${HIDE_SCAN:-}" ]]; then xcrun simctl privacy "$id" grant camera "$bundle_id"; fi
+            SIMCTL_CHILD_HIDE_DEBUG_PAIR_LINK=${HIDE_PAIR_LINK:-} SIMCTL_CHILD_HIDE_DEBUG_TAPS=${HIDE_TAPS:-} SIMCTL_CHILD_HIDE_DEBUG_SCAN=${HIDE_SCAN:-} xcrun simctl launch "$id" "$bundle_id"
         fi
         sleep "$settle"
         xcrun simctl io "$id" screenshot "$shots/run.png" 2>&1 | tail -1

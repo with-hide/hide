@@ -16,6 +16,7 @@
 #   run    install the built app in a simulator of its own on the mini, launch it, wait, capture the screen
 #          (HIDE_IOS_PAIR_LINK=<link> makes the debug build follow that pairing link at launch;
 #           HIDE_IOS_TAPS='<css selector>;;<css selector>' presses those on the page, in order, once each is there;
+#           HIDE_IOS_SCAN=<text> is the code the scanner reads, in place of the camera the simulator does not have;
 #           HIDE_IOS_APPEARANCE=light|dark sets the simulator's appearance; HIDE_IOS_HOME=1 captures the home screen with the
 #           icon; HIDE_IOS_LAUNCH_SCREEN=1 holds the app on its launch screen and captures that;
 #           HIDE_IOS_CAPTURE=<file.png> copies the capture back here; HIDE_IOS_RECORD=<file.mp4> records the launch;
@@ -137,6 +138,7 @@ remote_status=0
     if [[ "$command" == run && -n "${HIDE_IOS_PAIR_LINK:-}" ]]; then printf 'HIDE_PAIR_LINK=%q\n' "$HIDE_IOS_PAIR_LINK"; fi
     if [[ "$command" == push ]]; then printf 'HIDE_PUSH_B64=%q\n' "$(base64 < "$HIDE_IOS_PUSH_BODY" | tr -d '\n')"; fi
     if [[ ( "$command" == run || "$command" == allow ) && -n "${HIDE_IOS_TAPS:-}" ]]; then printf 'HIDE_TAPS=%q\n' "$HIDE_IOS_TAPS"; fi
+    if [[ "$command" == run && -n "${HIDE_IOS_SCAN:-}" ]]; then printf 'HIDE_SCAN=%q\n' "$HIDE_IOS_SCAN"; fi
     if [[ "$command" == store-shots ]]; then
         printf 'HIDE_STORE_PLAN=%q\n' "$store_plan"
         printf 'HIDE_STORE_CLOCK=%q\n' "$(node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('mobile/store/shots.json','utf8')).clock)")"

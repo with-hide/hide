@@ -368,9 +368,9 @@ test("a revoked device stays listed as disconnected, never dials again and pairs
   expect(relay.plaintext).toEqual([]);
   await page.goto(relay.origin + "/");
   await row.getByRole("button", { name: "Reconnect" }).click();
-  // 다시 연결 knows it adds a computer, so it skips 기기 추가's choice.
-  await expect(page).toHaveURL(relay.origin + "/?add=computer");
-  await expect(page.getByRole("heading", { name: "Connect your computer" })).toBeVisible();
+  // 다시 연결 opens 컴퓨터 추가, the add page every 기기 추가 opens.
+  await expect(page).toHaveURL(relay.origin + "/?add=1");
+  await expect(page.getByRole("heading", { name: "Add a computer" })).toBeVisible();
   relay.state.refusal = "";
   await pair(page, relay);
   await expect.poll(hosts).toEqual([expect.objectContaining({ room: relay.pairing.room, credential: relay.credential })]);
@@ -415,13 +415,13 @@ test("the in-app link scanner adds a device and CSP refuses external scripts", a
   await expect(page.locator("script[src^='https://']")).toHaveCount(1); // Only the rejected test script.
 });
 
-test("the in-app camera decodes a QR inside its frame and releases its video track", async ({ page, relay }) => {
-  const qr = qrcode(0, "M"); qr.addData(relay.qr); qr.make();
+/** The browser's camera shows `text` as a QR where the scanner's frame is, as a person aims it; the track is kept to check it ends. */
+async function aimCameraAt(page: Page, text: string) {
+  const qr = qrcode(0, "M"); qr.addData(text); qr.make();
   const matrix = Array.from({ length: qr.getModuleCount() }, (_, row) =>
     Array.from({ length: qr.getModuleCount() }, (_, column) => qr.isDark(row, column)));
   await page.addInitScript((cells) => {
     navigator.mediaDevices.getUserMedia = async () => {
-      // A wide camera picture with the code where the frame is, as a person aims it.
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 1920;
       const context = canvas.getContext("2d")!;
@@ -434,11 +434,38 @@ test("the in-app camera decodes a QR inside its frame and releases its video tra
       return stream;
     };
   }, matrix);
-  await page.goto(`${relay.origin}/?add=computer`);
+}
+
+test("the in-app camera decodes a QR inside its frame and releases its video track", async ({ page, relay }) => {
+  await aimCameraAt(page, relay.qr);
+  await page.goto(`${relay.origin}/?add=1`);
   await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
   await expect(page.getByRole("heading", { name: relay.pairing.name, exact: true })).toBeVisible();
   await expect(page.locator("video")).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { cameraTrack: MediaStreamTrack }).cameraTrack.readyState)).toBe("ended");
+});
+
+test("a code that is not a Hide QR closes the camera with why and 다시 스캔, and an older Hide's QR asks for an update", async ({ page, relay }) => {
+  // The QR a Mac on Tailscale showed before one QR served every phone: its own address and the /m/ page.
+  const cases = [
+    ["https://mac.tail1234.ts.net/m/#pair=eyJ2IjoxLCJlbmRwb2ludCI6Imh0dHBzOi8vbWFjIiwiY29kZSI6ImMwZGUifQ", "oldHideQr", "This QR is from an older Hide."],
+    ["WIFI:S:home;T:WPA;P:secret;;", "notHideQr", "This isn't a Hide QR."],
+  ] as const;
+  for (const [code, why, words] of cases) {
+    await aimCameraAt(page, code);
+    await page.goto(`${relay.origin}/?add=1`);
+    await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
+    const notice = page.locator(`[data-phone-scan-error="${why}"]`);
+    await expect(notice).toContainText(words);
+    await expect(page.locator("video")).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { cameraTrack: MediaStreamTrack }).cameraTrack.readyState)).toBe("ended");
+    await expect(page.locator("[data-phone-scan]")).toHaveText("Scan again");
+  }
+  // 다시 스캔 opens the camera again, and a Hide QR then connects.
+  await aimCameraAt(page, relay.qr);
+  await page.reload();
+  await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
+  await expect(page.getByRole("heading", { name: relay.pairing.name, exact: true })).toBeVisible();
 });
 
 test("the detail keeps its newest line above the keyboard, unless the reader scrolled up", async ({ page, relay }) => {
@@ -852,13 +879,11 @@ test("기기 추가 asks first, in the language the Mac chose, and a device reac
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "기기 추가" }).click();
   await expect(page).toHaveURL(relay.origin + "/?add=1");
-  await expect(page.getByRole("heading", { name: "기기 추가" })).toBeVisible();
-  await expect(page.locator('[data-phone-add-kind="server"]')).toContainText("설정\u00a0› 기기\u00a0› 기기 추가\u00a0› 컴퓨터");
-  await page.locator('[data-phone-add-kind="computer"]').click();
-  await expect(page.getByRole("heading", { name: "컴퓨터를 연결하세요" })).toBeVisible();
+  // 기기 추가 is 컴퓨터 추가 at once, with no choice first: the computer's path in step 1 and SSH as one line under the scan.
+  await expect(page.getByRole("heading", { name: "컴퓨터 추가" })).toBeVisible();
+  await expect(page.locator("ol > li").first()).toContainText("설정\u00a0› 기기\u00a0› 기기 추가\u00a0› 폰");
+  await expect(page.locator("[data-phone-add-server]")).toHaveText("SSH 서버는 컴퓨터의 Hide에서 추가하면 그 컴퓨터 밑에 저절로 보여요.");
   await page.locator("[data-phone-add-back]").click();
-  await expect(page.locator("[data-phone-add-choice]")).toBeVisible();
-  await page.locator('[data-phone-back="add-choice"]').click();
   await expect(page).toHaveURL(relay.origin + "/?list=1");
   await expect(page.locator("[data-phone-add]")).toHaveText("기기 추가");
 });

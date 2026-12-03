@@ -33,7 +33,7 @@ A folder the app cannot read fails a `list` (`keychain_failed`) as the iOS Keych
 The folder and the key go with the app when it is deleted, so nothing of an earlier install is left to clear; the app also turns backup off (`allowBackup` false and data extraction rules that exclude every domain from cloud backup and device transfer).
 `PairingStoreKeystoreTest` runs on a device against the real Keystore.
 
-`HideScanner` uses Google's code scanner (`play-services-code-scanner`): Google Play services draws the camera view, so the app asks for no camera permission, and the call returns only the text of a code that is a Hide pairing link (`PairLink.accept`), scanning again when it is not.
+`HideScanner` uses Google's code scanner (`play-services-code-scanner`): Google Play services draws the camera view, so the app asks for no camera permission, and the call returns only the text of a code that is a Hide pairing link (`PairLink.accept`); any other code closes the scanner with only which kind it is (`PairLink.refusal`: `not_hide_qr`, or `old_hide_qr` for an older Mac's Tailscale QR), which the page words, as the iOS scanner does.
 A pairing link opens the app as an App Link (`https://app.withhide.dev`, path `/`, `autoVerify`), verified by the `assetlinks.json` the hosted phone site serves, which `scripts/phone-release.mjs` publishes and checks: the package and the certificate Google Play signs every install with, not part of this app; `ShellActivity` hands it to `PairLinkInbox` and takes it off the intent before Capacitor sees it, on a launch and on a new intent alike.
 The inbox is iOS's: the exact link form, at most 1024 bytes, kept one minute and given out once, to the page's `takeLink`.
 
