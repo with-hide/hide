@@ -1082,42 +1082,48 @@ impl Doorbell {
         if count < WORK_PER_PASS && !stop.load(Ordering::Acquire) {
             self.composer.check(owner, now);
         }
-        // The holds are copied, outside the lock, only when they moved
-        // since the last publish; an unchanged pass hands over nothing.
-        let moved = self.holds_moved().then(|| {
-            self.published = super::held::Holds {
-                letters: self
-                    .held
-                    .iter()
-                    .map(|(id, hold)| (id.clone(), *hold))
-                    .collect(),
-                notices: self
-                    .status_held
-                    .iter()
-                    .map(|(recipient, held)| (recipient.clone(), held.clone()))
-                    .collect(),
-            };
-            self.published.clone()
-        });
+        // Each part of the holds is copied, outside the lock, only when it
+        // moved since the last publish; an unchanged pass hands over nothing.
+        let mut moved = super::held::HoldsMoved::default();
+        if self.letters_moved() {
+            self.published.letters = self
+                .held
+                .iter()
+                .map(|(id, hold)| (id.clone(), *hold))
+                .collect();
+            moved.letters = Some(self.published.letters.clone());
+        }
+        if self.notices_moved() {
+            self.published.notices = self
+                .status_held
+                .iter()
+                .map(|(recipient, held)| (recipient.clone(), held.clone()))
+                .collect();
+            moved.notices = Some(self.published.notices.clone());
+        }
         let mut guard = owner.lock().unwrap_or_else(|error| error.into_inner());
         guard.publish_delivery_holds(moved, now);
     }
 
-    /// Whether the letters' and the rings' holds differ from the last ones
-    /// published, compared in place with no copy: bounded by the open
-    /// letters and the due rings.
-    fn holds_moved(&self) -> bool {
-        let published = &self.published;
-        self.held.len() != published.letters.len()
-            || self.status_held.len() != published.notices.len()
+    /// Whether the letters' holds differ from the last ones published,
+    /// compared in place with no copy: bounded by the open letters.
+    fn letters_moved(&self) -> bool {
+        let published = &self.published.letters;
+        self.held.len() != published.len()
             || self
                 .held
                 .iter()
-                .any(|(id, hold)| published.letters.get(id) != Some(hold))
+                .any(|(id, hold)| published.get(id) != Some(hold))
+    }
+
+    /// `letters_moved` for the rings' holds, bounded by the due rings.
+    fn notices_moved(&self) -> bool {
+        let published = &self.published.notices;
+        self.status_held.len() != published.len()
             || self
                 .status_held
                 .iter()
-                .any(|(recipient, held)| published.notices.get(recipient) != Some(held))
+                .any(|(recipient, held)| published.get(recipient) != Some(held))
     }
 
     /// Types the operator's answers to a mission's decision into its

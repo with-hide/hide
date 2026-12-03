@@ -50,7 +50,7 @@ const SHOWN_BYTES: usize = 3 * 1_024;
 /// The most text one cell shows; a longer one is cut.
 const CELL_BYTES: usize = 700;
 /// What the changed cells open with in a prompt's context.
-const HEADING: &str = "Hide status, changed since you last looked:\n";
+pub(super) const HEADING: &str = "Hide status, changed since you last looked:\n";
 /// The most cells `hide inbox` gives at once.
 const INBOX_CELLS: usize = 64;
 /// The most cells posted by memory-only passes; the oldest goes first
@@ -78,6 +78,25 @@ fn bound(subjects: &mut BTreeMap<String, u64>, live: &BTreeSet<String>) -> bool 
         subjects.remove(&subject);
     }
     true
+}
+
+/// Whether `recipient` saw or was rung for `subject`'s `episode` or a later
+/// one: an update rings nothing, a recurrence (a later episode) rings again
+/// (B10, B12). The one rule a ring is due by and a held notice stays by.
+fn ring_known(
+    seen: &BTreeMap<String, BTreeMap<String, u64>>,
+    rung: &BTreeMap<String, BTreeMap<String, u64>>,
+    recipient: &str,
+    subject: &str,
+    episode: u64,
+) -> bool {
+    let reached = |memory: &BTreeMap<String, BTreeMap<String, u64>>| {
+        memory
+            .get(recipient)
+            .and_then(|memory| memory.get(subject))
+            .is_some_and(|&at| at >= episode)
+    };
+    reached(seen) || reached(rung)
 }
 
 /// One subject's status for the party responsible for it.
@@ -532,7 +551,7 @@ impl Runtime {
         // What it took is no longer a held notice, at once: the mark, the
         // counts and the safety net read the same holds.
         if !given.is_empty() {
-            self.delivery_holds_taken(recipient);
+            self.delivery_holds_taken(recipient, &given);
         }
         given
     }
@@ -618,16 +637,13 @@ impl Runtime {
             };
             // Seen or rung for this episode: an update rings nothing, a
             // recurrence (a later episode) rings again (B10, B12).
-            let episode = addressed.cell.episode;
-            let known = seen
-                .get(&addressed.recipient)
-                .and_then(|seen| seen.get(&addressed.cell.subject))
-                .is_some_and(|&looked| looked >= episode)
-                || rung
-                    .get(&addressed.recipient)
-                    .and_then(|rung| rung.get(&addressed.cell.subject))
-                    .is_some_and(|&rang| rang >= episode);
-            if known {
+            if ring_known(
+                &seen,
+                rung,
+                &addressed.recipient,
+                &addressed.cell.subject,
+                addressed.cell.episode,
+            ) {
                 continue;
             }
             fresh
@@ -941,25 +957,38 @@ impl Runtime {
         }
     }
 
-    /// Drops from the published holds the notices `only` (or every
-    /// receiver) took, as what they saw now records (`Holds::drop_received`):
-    /// a received notice is never counted, marked or named as held, between
-    /// a take and the doorbell's next pass as much as after it. Whether any
-    /// went.
-    pub(super) fn drop_received_notices(
+    /// Keeps in a doorbell's held notices only the cells still due, by
+    /// the rule a ring is due by (`status_rings_due`): the recipient's cell
+    /// of that subject stands with the same episode, and that episode is
+    /// neither seen nor rung. A pass read its rings before it publishes
+    /// them, and a take in between (a prompt pull or `hide inbox`) can have
+    /// given the cell and, for a news cell, forgotten it at once: what it
+    /// gave never comes back as held. Called only for notices that moved.
+    pub(super) fn keep_notices_still_due(
         &mut self,
-        holds: Option<&mut crate::delivery::held::Holds>,
-        only: Option<&str>,
-    ) -> bool {
-        // Read from the ledger the first time, as the take reads it.
-        self.status_seen();
-        let Some(seen) = self.status_cells.seen.as_ref() else {
-            return false;
-        };
-        match holds {
-            Some(holds) => holds.drop_received(seen, only),
-            None => self.delivery_holds.drop_received(seen, only),
+        notices: &mut BTreeMap<String, crate::delivery::held::NoticeHold>,
+    ) {
+        if notices.is_empty() {
+            return;
         }
+        let ledger = self.delivery_ledger.clone().ok();
+        let mut standing: BTreeMap<(String, String), u64> = BTreeMap::new();
+        for addressed in self.status_cells(ledger.as_deref()) {
+            if notices.contains_key(&addressed.recipient) {
+                standing.insert(
+                    (addressed.recipient, addressed.cell.subject),
+                    addressed.cell.episode,
+                );
+            }
+        }
+        let Some(seen) = self.status_seen().cloned() else {
+            return;
+        };
+        let rung = &self.status_cells.rung;
+        crate::delivery::held::retain_notices(notices, |recipient, subject, episode| {
+            standing.get(&(recipient.to_owned(), subject.to_owned())) == Some(&episode)
+                && !ring_known(&seen, rung, recipient, subject, episode)
+        });
     }
 }
 

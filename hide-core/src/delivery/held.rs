@@ -25,6 +25,26 @@ pub(crate) struct Holds {
     pub notices: BTreeMap<String, NoticeHold>,
 }
 
+/// What one doorbell pass hands the runtime: each part only when it moved
+/// since the pass before, so a pass that moved letters alone leaves the
+/// runtime's notices, already cut by what their receivers took, as they are.
+#[derive(Debug, Default)]
+pub(crate) struct HoldsMoved {
+    pub letters: Option<BTreeMap<String, Hold>>,
+    pub notices: Option<BTreeMap<String, NoticeHold>>,
+}
+
+/// A whole pass in a test: both parts handed over.
+#[cfg(test)]
+impl From<Holds> for HoldsMoved {
+    fn from(holds: Holds) -> Self {
+        Self {
+            letters: Some(holds.letters),
+            notices: Some(holds.notices),
+        }
+    }
+}
+
 /// Why one receiver's status ring waits, and since when.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NoticeHold {
@@ -109,32 +129,24 @@ impl Holds {
         Some((held_for(notice.hold)?, notice.since_unix_ms))
     }
 
-    /// Drops from each notice the cells its receiver took (what it saw
-    /// covers the cell's episode, `Ledger::status_seen`), and a notice left
-    /// with none, for every receiver or only `only`: a notice the receiver
-    /// got is no longer held, whatever the doorbell last read. Whether any
-    /// went.
-    pub(crate) fn drop_received(
+    /// Drops from `recipient`'s notice the cells it was just given
+    /// (`taken`: each subject with the episode given), an earlier episode of
+    /// a subject with it, and the notice when none is left; the cells it did
+    /// not take stay held. Read from the cells given, not from what the
+    /// receiver's seen memory keeps after, which forgets a news cell at
+    /// once. Whether any went.
+    pub(crate) fn drop_taken<'a>(
         &mut self,
-        seen: &BTreeMap<String, BTreeMap<String, u64>>,
-        only: Option<&str>,
+        recipient: &str,
+        taken: impl IntoIterator<Item = (&'a str, u64)>,
     ) -> bool {
-        let mut dropped = false;
-        self.notices.retain(|recipient, notice| {
-            if only.is_some_and(|only| only != recipient) {
-                return true;
-            }
-            let Some(looked) = seen.get(recipient) else {
-                return true;
-            };
-            let before = notice.subjects.len();
-            notice
-                .subjects
-                .retain(|(subject, episode)| looked.get(subject).is_none_or(|&at| at < *episode));
-            dropped |= notice.subjects.len() != before;
-            !notice.subjects.is_empty()
-        });
-        dropped
+        let taken: Vec<(&str, u64)> = taken.into_iter().collect();
+        retain_notices(&mut self.notices, |to, subject, episode| {
+            to != recipient
+                || !taken
+                    .iter()
+                    .any(|(given, at)| *given == subject && episode <= *at)
+        })
     }
 
     /// Whether any hold is one a pane's mark shows (`doorbell::letters_waiting`):
@@ -169,6 +181,25 @@ impl Holds {
         self.hash_operator_part(&mut hasher);
         std::hash::Hasher::finish(&hasher)
     }
+}
+
+/// Keeps each notice's cells `keep` answers true for (its recipient,
+/// subject and episode), and a notice only while one is left. Whether
+/// any went.
+pub(crate) fn retain_notices(
+    notices: &mut BTreeMap<String, NoticeHold>,
+    mut keep: impl FnMut(&str, &str, u64) -> bool,
+) -> bool {
+    let mut dropped = false;
+    notices.retain(|recipient, notice| {
+        let before = notice.subjects.len();
+        notice
+            .subjects
+            .retain(|(subject, episode)| keep(recipient, subject, *episode));
+        dropped |= notice.subjects.len() != before;
+        !notice.subjects.is_empty()
+    });
+    dropped
 }
 
 /// What the operator does to let held letters through, for the holds only
@@ -470,20 +501,14 @@ mod tests {
                 },
             )]),
         };
-        let seen = |subject: &str, at: u64| {
-            BTreeMap::from([(
-                "agent-1".to_owned(),
-                BTreeMap::from([(subject.to_owned(), at)]),
-            )])
-        };
-        assert!(!bundle.drop_received(&seen("node:mission-1:bots", 2), None));
-        assert!(!bundle.drop_received(&seen("node:mission-1:bots", 3), Some("agent-2")));
-        assert!(bundle.drop_received(&seen("node:mission-1:bots", 3), None));
+        assert!(!bundle.drop_taken("agent-1", [("node:mission-1:bots", 2)]));
+        assert!(!bundle.drop_taken("agent-2", [("node:mission-1:bots", 3)]));
+        assert!(bundle.drop_taken("agent-1", [("node:mission-1:bots", 3)]));
         assert_eq!(
             bundle.notices["agent-1"].subjects,
             [("node:mission-1:docs".to_owned(), 5)]
         );
-        assert!(bundle.drop_received(&seen("node:mission-1:docs", 5), Some("agent-1")));
+        assert!(bundle.drop_taken("agent-1", [("node:mission-1:docs", 6)]));
         assert!(bundle.notices.is_empty());
     }
 }

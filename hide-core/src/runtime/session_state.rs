@@ -409,26 +409,38 @@ impl Runtime {
     /// ring after a pass at `now`: `None` when they did not move since its
     /// last publish, which leaves the runtime's copy, already cut by what
     /// the receivers took since (`delivery_holds_taken`), as it is. A
-    /// changed payload is cut by what the receivers saw before it is kept,
-    /// so a pass that read its rings before a take never brings a taken
-    /// notice back. A pass that moves neither a raise nor a waiting mark
+    /// changed payload keeps only the notice cells still due
+    /// (`keep_notices_still_due`), so a pass that read its rings before a
+    /// take never brings a taken notice back, news forgotten at the take
+    /// included, and only a payload that moved is hashed for the mission
+    /// views. A pass that moves neither a raise nor a waiting mark
     /// publishes nothing, so the mark costs one publish when it shows and
     /// one when it goes, never one per pass; the mark is read no further
     /// while no hold is one a mark shows (`Holds::any_shown`).
     pub(crate) fn publish_delivery_holds(
         &mut self,
-        holds: Option<crate::delivery::held::Holds>,
+        moved: crate::delivery::held::HoldsMoved,
         now: u64,
     ) {
-        let operator = self.delivery_holds.operator_digest();
-        let mut moved = false;
-        if let Some(mut holds) = holds {
-            self.drop_received_notices(Some(&mut holds), None);
-            moved = holds != self.delivery_holds;
-            self.delivery_holds = holds;
+        // Only a pass that handed a part over is compared and hashed, and
+        // the mission views hear only of a change in what they read.
+        let digest = (moved.letters.is_some() || moved.notices.is_some())
+            .then(|| self.delivery_holds.operator_digest());
+        let mut changed = false;
+        if let Some(letters) = moved.letters {
+            changed |= letters != self.delivery_holds.letters;
+            self.delivery_holds.letters = letters;
         }
+        if let Some(mut notices) = moved.notices {
+            self.keep_notices_still_due(&mut notices);
+            changed |= notices != self.delivery_holds.notices;
+            self.delivery_holds.notices = notices;
+        }
+        let missions =
+            changed && digest.is_some_and(|before| before != self.delivery_holds.operator_digest());
+        let moved = changed;
         let inputs_moved = self.publish_input_asks(now);
-        if !self.settle_delivery_holds(moved, operator, now)
+        if !self.settle_delivery_holds(moved, missions, now)
             && inputs_moved
             && let Some(context) = &self.worker_context
         {
@@ -436,22 +448,36 @@ impl Runtime {
         }
     }
 
-    /// `recipient` took status cells: the notices it received leave the
-    /// published holds now, and the marks and the mission views follow.
-    pub(super) fn delivery_holds_taken(&mut self, recipient: &str) {
-        let operator = self.delivery_holds.operator_digest();
-        if self.drop_received_notices(None, Some(recipient)) {
-            self.settle_delivery_holds(true, operator, unix_milliseconds());
+    /// `recipient` took `given`: the notices it received leave the
+    /// published holds now, and the marks and the mission views follow. A
+    /// recipient that holds no notice costs nothing more.
+    pub(super) fn delivery_holds_taken(
+        &mut self,
+        recipient: &str,
+        given: &[super::status_cells::Cell],
+    ) {
+        if !self.delivery_holds.notices.contains_key(recipient) {
+            return;
+        }
+        let before = self.delivery_holds.operator_digest();
+        if self.delivery_holds.drop_taken(
+            recipient,
+            given
+                .iter()
+                .map(|cell| (cell.subject.as_str(), cell.episode)),
+        ) {
+            let missions = self.delivery_holds.operator_digest() != before;
+            self.settle_delivery_holds(true, missions, unix_milliseconds());
         }
     }
 
     /// Lays the published holds (`moved` when they changed) on the panes'
     /// marks and the rows, and announces the change when a row or a scope
-    /// moved, or when the part the mission views read moved from
-    /// `operator_before` (`Holds::operator_digest`): an approval or a
-    /// notice held on a Conductor marks no pane, and an idle Mission screen
-    /// still has to hear of it. Whether it announced.
-    fn settle_delivery_holds(&mut self, moved: bool, operator_before: u64, now: u64) -> bool {
+    /// moved, or when `missions` says the part the mission views read moved
+    /// (`Holds::operator_digest`): an approval or a notice held on a
+    /// Conductor marks no pane, and an idle Mission screen still has to
+    /// hear of it. Whether it announced.
+    fn settle_delivery_holds(&mut self, moved: bool, missions: bool, now: u64) -> bool {
         let waiting = self
             .delivery_ledger
             .as_ref()
@@ -470,7 +496,6 @@ impl Runtime {
         }
         self.set_letters_waiting(waiting);
         let rows = self.sync_session_state() | self.refresh_agent_scopes();
-        let missions = self.delivery_holds.operator_digest() != operator_before;
         if (rows || missions)
             && let Some(context) = &self.worker_context
         {
