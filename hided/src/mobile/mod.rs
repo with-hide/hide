@@ -2436,17 +2436,26 @@ impl Mobile {
         }
     }
 
-    pub fn set_subscription(&self, phone_id: &str, push: PushSubscription) -> bool {
+    pub fn set_subscription(
+        &self,
+        phone_id: &str,
+        push: PushSubscription,
+        opens_own: bool,
+    ) -> bool {
         if !push::subscription_valid(&push) {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.refused", "phone_id": phone_id,
             }));
             return false;
         }
-        let changed = self.lock().phones.set_way(phone_id, phones::Way::Web(push));
+        let changed =
+            self.lock()
+                .phones
+                .set_registration(phone_id, phones::Way::Web(push), opens_own);
         if changed {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.stored", "phone_id": phone_id,
+                "opens_own": opens_own,
             }));
             self.publish();
         }
@@ -2456,30 +2465,45 @@ impl Mobile {
     /// Stores an iOS app phone's APNs registration, given inside its
     /// encrypted session; `false` when its shape is wrong. Neither the token
     /// nor the key reaches a log.
-    pub fn set_apns(&self, phone_id: &str, registration: ApnsRegistration) -> bool {
+    pub fn set_apns(
+        &self,
+        phone_id: &str,
+        registration: ApnsRegistration,
+        opens_own: bool,
+    ) -> bool {
         let valid = push::registration_valid(&registration);
-        self.set_app(phone_id, "apns", valid, phones::Way::Apns(registration))
+        self.set_app(
+            phone_id,
+            "apns",
+            valid,
+            phones::Way::Apns(registration),
+            opens_own,
+        )
     }
 
     /// Stores an Android app phone's FCM registration, as `set_apns` stores
     /// an iOS app's.
-    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration) -> bool {
+    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration, opens_own: bool) -> bool {
         let valid = push::fcm_registration_valid(&registration);
-        self.set_app(phone_id, "fcm", valid, phones::Way::Fcm(registration))
+        self.set_app(
+            phone_id,
+            "fcm",
+            valid,
+            phones::Way::Fcm(registration),
+            opens_own,
+        )
     }
 
-    /// Whether the phone's app opens a notice of a line that is no agent's,
-    /// as the registration it just gave said (PRD Hide Bot 2 B37).
-    pub fn set_opens_own(&self, phone_id: &str, opens_own: bool) {
-        if self.lock().phones.set_opens_own(phone_id, opens_own) {
-            hide_core::diagnostic!(json!({
-                "component": "mobile_push", "kind": "registration.opens_own", "phone_id": phone_id,
-                "opens_own": opens_own,
-            }));
-        }
-    }
-
-    fn set_app(&self, phone_id: &str, service: &str, valid: bool, way: phones::Way) -> bool {
+    /// `opens_own`: the app opens a notice of a line that is no agent's, as
+    /// the registration said (PRD Hide Bot 2 B37); stored with the way.
+    fn set_app(
+        &self,
+        phone_id: &str,
+        service: &str,
+        valid: bool,
+        way: phones::Way,
+        opens_own: bool,
+    ) -> bool {
         if !valid {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.refused", "phone_id": phone_id,
@@ -2487,11 +2511,14 @@ impl Mobile {
             }));
             return false;
         }
-        let changed = self.lock().phones.set_way(phone_id, way);
+        let changed = self
+            .lock()
+            .phones
+            .set_registration(phone_id, way, opens_own);
         if changed {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.stored", "phone_id": phone_id,
-                "service": service,
+                "service": service, "opens_own": opens_own,
             }));
             self.publish();
         }
@@ -2566,6 +2593,12 @@ impl Mobile {
         let (registration, link) = {
             let inner = self.lock();
             let phone = inner.phones.current().find(|phone| phone.id == phone_id);
+            // Judged with the registration it goes by: a phone that registered
+            // again from an older app since the notice was made is not sent a
+            // line that is no agent's.
+            if push::payload_is_own(payload) && !phone.is_some_and(|phone| phone.opens_own) {
+                return Err("not_opened");
+            }
             let registration = phone
                 .and_then(|phone| {
                     (phone.apns.clone().map(AppRegistration::Apns))
@@ -3337,6 +3370,22 @@ impl Mobile {
                 }
             };
             let payload = notice.payload;
+            // As `push_to_app` judges it, by the registration it goes by: the
+            // subscription this job carries must still be the phone's, and
+            // that registration must say its app opens the notice.
+            if push::payload_is_own(&payload)
+                && !self.lock().phones.current().any(|phone| {
+                    phone.id == phone_id
+                        && phone.opens_own
+                        && phone.push.as_ref() == Some(&subscription)
+                })
+            {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_push", "kind": "push.failed", "phone_id": phone_id,
+                    "reason": "not_opened",
+                }));
+                continue;
+            }
             let Some(vapid) = self.vapid.as_ref() else {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_push", "kind": "push.failed", "phone_id": phone_id,

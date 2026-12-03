@@ -644,8 +644,9 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 
 /** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
 export type PhoneItem =
-  | { kind: "user"; id: number; text: string; at_ms: number; mentions: PhoneMention[]; files: string[] }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[] }
+  /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
+  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[] }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   | { kind: "answered"; id: number; name: string; sent: string; at_ms: number }
@@ -657,7 +658,7 @@ export type PhoneItem =
 /** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
 export type PhoneThreadPage = {
   row: PhoneThreadRow;
-  head: { item: number; text: string; mentions: PhoneMention[]; files: string[]; at_unix_ms: number };
+  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: string[]; at_unix_ms: number };
   items: PhoneItem[];
   /** Older items of the thread exist before `items`. */
   more: boolean;

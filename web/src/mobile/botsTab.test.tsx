@@ -156,6 +156,8 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
   try {
     await serve(BOTS);
     expect(q("[data-phone-bot-ask]")!.textContent).toContain("Make a new signing key?");
+    // Its press says the question too.
+    expect(q("[data-phone-bot-ask] button")!.getAttribute("aria-label")).toContain("Make a new signing key?");
     // 내 차례 has a line, so the list is not empty though no agent runs.
     expect(q("[data-phone-empty]")).toBeNull();
     await click("[data-phone-bot-ask] button");
@@ -183,6 +185,8 @@ it("answers a card in the operator's own words, and says why the core refused a 
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
     await click("[data-phone-bot-own-open]");
+    // The press is gone; its field has the focus.
+    expect(document.activeElement).toBe(q("[data-phone-bot-own]"));
     await type("[data-phone-bot-own]", "Rotate it next week");
     await submit("[data-phone-bot-own]");
     expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, text: "Rotate it next week", ask: 40, way: "direct" } });
@@ -374,8 +378,11 @@ it("says when a thread could not be read, keeps a page already shown, and reads 
     await click("[data-phone-bot-read-again]");
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
     const older = { kind: "user" as const, id: 39, text: "Before that", at_ms: NOW - 40_000, mentions: [], files: [] };
-    await answer({ ok: true, value: { ...page(), items: [older, ...page().items], more: true, queued: [{ id: 50, text: "Then tag it…" }], queued_cut: 1 } });
+    const cut = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "A very long report", truncated: true, at_ms: NOW - 20_000, state: "done" as const, sessions: [], missions: [] };
+    await answer({ ok: true, value: { ...page(), items: [older, ...page().items, cut], more: true, queued: [{ id: 50, text: "Then tag it…" }], queued_cut: 1 } });
     expect(q("[data-phone-bot-page-failed]")).toBeNull();
+    // A reply cut on the computer says so, as the agent conversation does.
+    expect(q("[data-phone-bot-reply] [data-phone-bot-truncated]")).not.toBeNull();
     expect(q("[data-phone-bot-queued-cut]")!.getAttribute("data-phone-bot-queued-cut")).toBe("1");
     // Its row moved; the read fails: the page stays, said to be old, and can be read again.
     await serve({ ...BOTS, rows: [row(12, { rev: 4 })] } as ServerFrame);

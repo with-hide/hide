@@ -144,7 +144,7 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
   const connected = usePhone((s) => s.connected);
   return (
     <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
-      <Mine text={page.head.text} files={page.head.files} at={page.head.at_unix_ms} />
+      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} />
       {olderMore && items.length > 0 ? (
         <div className="flex flex-col items-center gap-xs">
           <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
@@ -166,11 +166,13 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
 }
 
 /** The operator's words: a bubble at the right, its files by name, its time under it. */
-function Mine({ text, files, at }: { text: string; files: string[]; at: number }) {
-  const { i18n } = useInterfaceTranslation();
+/** `truncated`: the words were cut on the computer to fit the phone, as the agent conversation cuts a long message. */
+function Mine({ text, truncated = false, files, at }: { text: string; truncated?: boolean; files: string[]; at: number }) {
+  const { t, i18n } = useInterfaceTranslation();
   return (
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
       <p className={OPERATOR_BUBBLE}>{text}</p>
+      {truncated ? <p className="text-caption text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       {files.length > 0 ? <p className="max-w-5/6 truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
       <span className="text-caption text-muted-foreground">{clock(i18n.language, at)}</span>
     </div>
@@ -215,7 +217,7 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
   const { t, i18n } = useInterfaceTranslation();
   switch (item.kind) {
     case "user":
-      return <Mine text={item.text} files={item.files} at={item.at_ms} />;
+      return <Mine text={item.text} truncated={item.truncated === true} files={item.files} at={item.at_ms} />;
     case "reply":
       return <Reply item={item} language={i18n.language} t={t} />;
     case "letter":
@@ -278,6 +280,7 @@ function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply"
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
       {item.text ? <div className="min-w-0 space-y-sm break-keep text-title text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
+      {item.truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       <span className="text-caption text-muted-foreground">
         {clock(language, item.at_ms)}
         {item.state === "stopped" ? ` · ${t("desk.reply.stopped")}` : null}
@@ -295,6 +298,8 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
   const { t } = useInterfaceTranslation();
   const [picked, setPicked] = useState<string | null>(null);
   const [own, setOwn] = useState<boolean>(item.choices.length === 0);
+  // Opened by its press, the field takes the focus the vanished press had; a card with no choices opens it without taking it.
+  const [pressed, setPressed] = useState(false);
   const connected = usePhone((s) => s.connected);
   const choiceBox = boxKey({ kind: "answer", thread, ask: item.id, way: "choice" });
   const sending = usePhone((s) => s.botSending?.box === choiceBox);
@@ -329,7 +334,7 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
             ))}
           </RadioGroup>
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-sm">
-            {!own ? <Button variant="text" className="min-h-(--size-touch-target)" disabled={disabled} data-phone-bot-own-open="true" onClick={() => setOwn(true)}>{t("desk.botAsk.own")}</Button> : null}
+            {!own ? <Button variant="text" className="min-h-(--size-touch-target)" disabled={disabled} data-phone-bot-own-open="true" onClick={() => { setPressed(true); setOwn(true); }}>{t("desk.botAsk.own")}</Button> : null}
             <Button className="min-h-(--size-touch-target)" disabled={disabled || picked === null} data-phone-bot-answer={sending ? "sending" : "true"} onClick={() => picked !== null && answer(item.choices[Number(picked)]!, "choice")}>
               {t("desk.job.answer")}
             </Button>
@@ -339,6 +344,7 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
       {own ? (
         <form className="flex min-w-0 items-center gap-xs" onSubmit={(event) => { event.preventDefault(); answer(ownWords, "direct"); }}>
           <Input
+            autoFocus={pressed}
             value={ownWords}
             maxLength={DESK_ANSWER_MAX}
             disabled={!connected}

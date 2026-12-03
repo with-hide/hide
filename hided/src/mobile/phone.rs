@@ -1597,10 +1597,7 @@ async fn handle(
                 p256dh: field("/keys/p256dh"),
                 auth: field("/keys/auth"),
             };
-            let stored = mobile.set_subscription(phone_id, push);
-            if stored {
-                mobile.set_opens_own(phone_id, opens_own(message));
-            }
+            let stored = mobile.set_subscription(phone_id, push, opens_own(message));
             Some(push_state(stored))
         }
         // The iOS app's notifications: Apple's device token and the key this
@@ -1624,11 +1621,9 @@ async fn handle(
                         p256dh,
                         auth,
                     },
+                    opens_own(message),
                 )
             });
-            if stored {
-                mobile.set_opens_own(phone_id, opens_own(message));
-            }
             Some(push_state(stored))
         }
         // The Android app's notifications: Google's registration token and the
@@ -1649,10 +1644,8 @@ async fn handle(
                     p256dh,
                     auth,
                 },
+                opens_own(message),
             );
-            if stored {
-                mobile.set_opens_own(phone_id, opens_own(message));
-            }
             Some(push_state(stored))
         }
         "push_permission" => {

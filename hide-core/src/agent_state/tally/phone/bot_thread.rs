@@ -51,10 +51,30 @@ fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// The most characters one post or reply keeps on the phone, the agent
+/// conversation's own limit; past it the text is cut and marked
+/// `truncated`, so the newest item always fits a frame beside the head.
+const TEXT_CHARS: usize = hide_session::thread::TEXT_LIMIT_CHARS;
+
+/// `text` within [`TEXT_CHARS`], and whether it was cut.
+fn capped(text: String) -> (String, bool) {
+    match text.char_indices().nth(TEXT_CHARS) {
+        Some((end, _)) => (text[..end].to_owned(), true),
+        None => (text, false),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneThreadHead {
     pub item: u64,
     pub text: String,
+    /// `text` was cut at [`TEXT_CHARS`].
+    #[serde(skip_serializing_if = "is_false")]
+    pub truncated: bool,
     pub mentions: Vec<PhoneMention>,
     pub files: Vec<String>,
     pub at_unix_ms: u64,
@@ -92,6 +112,9 @@ pub enum PhoneItem {
     User {
         id: u64,
         text: String,
+        /// `text` was cut at [`TEXT_CHARS`].
+        #[serde(skip_serializing_if = "is_false")]
+        truncated: bool,
         at_ms: u64,
         mentions: Vec<PhoneMention>,
         files: Vec<String>,
@@ -102,6 +125,9 @@ pub enum PhoneItem {
         id: u64,
         agent: AdapterId,
         text: String,
+        /// `text` was cut at [`TEXT_CHARS`].
+        #[serde(skip_serializing_if = "is_false")]
+        truncated: bool,
         at_ms: u64,
         state: DeskReplyState,
         sessions: Vec<PhoneSession>,
@@ -319,11 +345,13 @@ impl PhoneThreadPage {
             .into_iter()
             .filter_map(|item| phone_item(item, &cards))
             .collect();
+        let (head_text, head_cut) = capped(plain_mentions(&page.head.text, &page.head.mentions));
         let mut page = Self {
             row: PhoneThreadRow::of(&page.row),
             head: PhoneThreadHead {
                 item: page.head.item,
-                text: plain_mentions(&page.head.text, &page.head.mentions),
+                text: head_text,
+                truncated: head_cut,
                 mentions: phone_mentions(&page.head.mentions),
                 files: page
                     .head
@@ -345,24 +373,32 @@ impl PhoneThreadPage {
                 .collect(),
             queued_cut: 0,
         };
-        // Queued posts the phone shows whole until they alone pass the
-        // budget: then each is cut to its start, the oldest first, until the
-        // page fits.
-        let mut over = wire_len(&page).saturating_sub(LIST_BUDGET);
+        // Queued posts the phone shows whole until they and the newest item
+        // pass the budget: then each is cut to its start, the oldest first,
+        // until they fit beside it, so the newest item and the page's cursor
+        // (its first item) always reach the phone. A cut that would not
+        // shorten a post's JSON (a short post in one-byte characters) leaves
+        // it whole.
+        let newest = items.last().map_or(0, |item| wire_len(item) + 1);
+        let mut over = (wire_len(&page) + newest).saturating_sub(LIST_BUDGET);
         for queued in page.queued.iter_mut() {
             if over == 0 {
                 break;
             }
-            if queued.text.chars().count() > QUEUED_CHARS {
-                let whole = wire_len(&queued.text);
-                queued.text = queued
-                    .text
-                    .chars()
-                    .take(QUEUED_CHARS)
-                    .chain(['…'])
-                    .collect();
+            if queued.text.chars().count() <= QUEUED_CHARS {
+                continue;
+            }
+            let cut: String = queued
+                .text
+                .chars()
+                .take(QUEUED_CHARS)
+                .chain(['…'])
+                .collect();
+            let (whole, now) = (wire_len(&queued.text), wire_len(&cut));
+            if now < whole {
+                queued.text = cut;
                 page.queued_cut += 1;
-                over = over.saturating_sub(whole - wire_len(&queued.text));
+                over = over.saturating_sub(whole - now);
             }
         }
         // Past the frame's budget the oldest items go first, and the page
@@ -378,11 +414,78 @@ impl PhoneThreadPage {
             .count();
         if keep < items.len() {
             page.more = true;
-            items.drain(..items.len() - keep);
+            let mut kept = items.split_off(items.len() - keep);
+            if kept.is_empty()
+                && let Some(newest) = items.pop()
+            {
+                kept.push(page.share_room(newest));
+            }
+            items = kept;
         }
         page.items = items;
         Ok(page)
     }
+
+    /// The newest item, with its words and the head's cut to share the room
+    /// the rest of the page leaves, the head's to at most half: at the text
+    /// limit in many-byte characters, or beside long mention lists, the two
+    /// can pass one frame together. The page still carries the newest item
+    /// and the cursor before it, and each cut text says so. Lists that pass
+    /// the frame by themselves are left to the frame's refusal (`too_large`).
+    fn share_room(&mut self, mut newest: PhoneItem) -> PhoneItem {
+        let head = std::mem::take(&mut self.head.text);
+        let words = newest.words().map(|(text, _)| std::mem::take(text));
+        let room = LIST_BUDGET.saturating_sub(wire_len(&*self) + wire_len(&newest) + 1);
+        self.head.text = head;
+        self.head.truncated |= cut_to(&mut self.head.text, room / 2);
+        let left = room - (wire_len(&self.head.text) - 2).min(room);
+        if let (Some(words), Some((text, truncated))) = (words, newest.words()) {
+            *text = words;
+            *truncated |= cut_to(text, left);
+        }
+        newest
+    }
+}
+
+impl PhoneItem {
+    /// A post's or a reply's words and whether they were cut; the other
+    /// items carry short lines only.
+    fn words(&mut self) -> Option<(&mut String, &mut bool)> {
+        match self {
+            PhoneItem::User {
+                text, truncated, ..
+            }
+            | PhoneItem::Reply {
+                text, truncated, ..
+            } => Some((text, truncated)),
+            _ => None,
+        }
+    }
+}
+
+/// `text` cut, with `…`, so its JSON takes at most `bytes` inside its
+/// quotes; whether it was cut.
+fn cut_to(text: &mut String, bytes: usize) -> bool {
+    if wire_len(text.as_str()) - 2 <= bytes {
+        return false;
+    }
+    let mark = '…'.len_utf8();
+    let mut end = 0;
+    if bytes >= mark {
+        let mut used = mark;
+        for (index, letter) in text.char_indices() {
+            used += wire_len(&letter) - 2;
+            if used > bytes {
+                break;
+            }
+            end = index + letter.len_utf8();
+        }
+    }
+    text.truncate(end);
+    if bytes >= mark {
+        text.push('…');
+    }
+    true
 }
 
 /// Older rows from a `list` answer, oldest first, as a room's rows.
@@ -407,13 +510,17 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             mentions,
             attachments,
-        } => PhoneItem::User {
-            id,
-            text: plain_mentions(&text, &mentions),
-            at_ms,
-            mentions: phone_mentions(&mentions),
-            files: attachments.into_iter().map(|file| file.name).collect(),
-        },
+        } => {
+            let (text, truncated) = capped(plain_mentions(&text, &mentions));
+            PhoneItem::User {
+                id,
+                text,
+                truncated,
+                at_ms,
+                mentions: phone_mentions(&mentions),
+                files: attachments.into_iter().map(|file| file.name).collect(),
+            }
+        }
         ItemIn::Reply {
             id,
             agent,
@@ -422,15 +529,19 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             state,
             mentions,
             missions,
-        } => PhoneItem::Reply {
-            id,
-            agent,
-            text,
-            at_ms,
-            state,
-            sessions: mentions,
-            missions,
-        },
+        } => {
+            let (text, truncated) = capped(text);
+            PhoneItem::Reply {
+                id,
+                agent,
+                text,
+                truncated,
+                at_ms,
+                state,
+                sessions: mentions,
+                missions,
+            }
+        }
         ItemIn::Letter {
             id,
             name,
@@ -654,9 +765,10 @@ mod tests {
     /// ones exist.
     #[test]
     fn a_page_past_the_budget_keeps_its_newest_items() {
-        // Three bytes a character: each item is three eighths of the budget.
-        let long = "가".repeat(LIST_BUDGET / 8);
-        let items: Vec<Value> = (10..14)
+        // Three bytes a character: each item, at the text limit, is near a
+        // quarter of the budget, so four of six fit.
+        let long = "가".repeat(TEXT_CHARS);
+        let items: Vec<Value> = (10..16)
             .map(|id| json!({"kind": "user", "id": id, "text": long, "at_ms": id, "mentions": []}))
             .collect();
         let page = PhoneThreadPage::of_wire(page(Value::Array(items))).unwrap();
@@ -668,7 +780,7 @@ mod tests {
                 _ => 0,
             })
             .collect();
-        assert_eq!(ids, [12, 13]);
+        assert_eq!(ids, [12, 13, 14, 15]);
         assert!(page.more);
         assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
     }
@@ -710,6 +822,138 @@ mod tests {
                 .as_u64()
                 .is_some()
         );
+    }
+
+    /// A post whose cut would not shorten its JSON (201 one-byte
+    /// characters become 200 and a three-byte `…`) stays whole, and the
+    /// posts behind it are still cut until the page fits.
+    #[test]
+    fn a_queued_post_its_cut_would_not_shorten_stays_whole() {
+        let mut wire = page(
+            json!([{"kind": "user", "id": 10, "text": "짧은 말", "at_ms": 10, "mentions": []}]),
+        );
+        let short = "a".repeat(QUEUED_CHARS + 1);
+        let long = "b".repeat(64 * 1024);
+        wire["queued"] = Value::Array(
+            std::iter::once(json!({"id": 20, "text": short, "at_ms": 20, "mentions": []}))
+                .chain(
+                    (21..25).map(|id| json!({"id": id, "text": long, "at_ms": id, "mentions": []})),
+                )
+                .collect(),
+        );
+        let page = PhoneThreadPage::of_wire(wire).unwrap();
+        assert_eq!(page.queued[0].text, short);
+        assert!(page.queued_cut > 0);
+        assert_eq!(page.items.len(), 1);
+        assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
+    }
+
+    /// The largest a page can be: a first post and a newest item each far
+    /// past the frame (the core always gives at least one item, whatever its
+    /// size) are cut at the agent conversation's limit and say so, so the
+    /// newest item and the cursor before it still reach the phone.
+    #[test]
+    fn a_post_and_a_reply_past_the_limit_are_cut_and_say_so() {
+        let huge = "가".repeat(LIST_BUDGET);
+        let mut wire = page(
+            json!([{"kind": "reply", "id": 10, "agent": "claude", "text": huge, "at_ms": 10, "state": "done", "mentions": [], "missions": []}]),
+        );
+        wire["head"]["text"] = json!(huge);
+        wire["head"]["mentions"] = json!([]);
+        let page = PhoneThreadPage::of_wire(wire).unwrap();
+        assert!(page.head.truncated);
+        assert_eq!(page.head.text.chars().count(), TEXT_CHARS);
+        match &page.items[..] {
+            [
+                PhoneItem::Reply {
+                    id: 10,
+                    text,
+                    truncated: true,
+                    ..
+                },
+            ] => assert_eq!(text.chars().count(), TEXT_CHARS),
+            other => panic!("the newest reply, cut: {other:?}"),
+        }
+        assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
+        let shown = serde_json::to_value(&page).unwrap();
+        assert_eq!(shown["items"][0]["truncated"], true);
+        // A whole one says nothing.
+        let whole = PhoneThreadPage::of_wire(self::page(json!([]))).unwrap();
+        assert!(
+            serde_json::to_value(&whole).unwrap()["head"]
+                .get("truncated")
+                .is_none()
+        );
+    }
+
+    /// Past the text limit's own reach: a head and a newest reply each at the
+    /// limit in characters JSON writes six bytes for, beside a long mention
+    /// list, still bring the reply and the cursor before it, both cut to
+    /// share the frame and saying so.
+    #[test]
+    fn a_head_and_a_reply_that_pass_the_frame_together_share_it() {
+        let wide = "\u{1}".repeat(TEXT_CHARS + 10);
+        let mut wire = page(json!([
+            {"kind": "user", "id": 9, "text": "older", "at_ms": 9, "mentions": [], "attachments": []},
+            {"kind": "reply", "id": 10, "agent": "claude", "text": wide, "at_ms": 10, "state": "done", "mentions": [], "missions": []},
+        ]));
+        wire["head"]["text"] = json!(wide);
+        // About 48 KB of names beside two 120 KB texts: past the frame together.
+        wire["head"]["mentions"] = json!((0..600)
+            .map(|index| json!({"kind": "project", "id": format!("/work/{index}"), "name": format!("project-{index:0>52}")}))
+            .collect::<Vec<_>>());
+        let page = PhoneThreadPage::of_wire(wire).unwrap();
+        assert!(wire_len(&page) <= LIST_BUDGET, "{}", wire_len(&page));
+        assert!(page.more);
+        assert!(page.head.truncated && page.head.text.ends_with('…'));
+        match &page.items[..] {
+            [
+                PhoneItem::Reply {
+                    id: 10,
+                    text,
+                    truncated: true,
+                    ..
+                },
+            ] => {
+                assert!(
+                    text.ends_with('…') && text.chars().count() > 1000,
+                    "the reply keeps its share"
+                );
+            }
+            other => panic!("the newest reply, cut to its share: {other:?}"),
+        }
+    }
+
+    /// A queue that fits the budget alone still leaves room for the newest
+    /// item, so the page always has its newest words and the first item
+    /// older ones are read before.
+    #[test]
+    fn a_long_queue_leaves_room_for_the_newest_item() {
+        let item = "c".repeat(20 * 1024);
+        let mut wire = page(Value::Array(
+            (10..13)
+                .map(|id| json!({"kind": "user", "id": id, "text": item, "at_ms": id, "mentions": []}))
+                .collect(),
+        ));
+        let queued = "d".repeat(60 * 1024);
+        wire["queued"] = Value::Array(
+            (20..24)
+                .map(|id| json!({"id": id, "text": queued, "at_ms": id, "mentions": []}))
+                .collect(),
+        );
+        let page = PhoneThreadPage::of_wire(wire).unwrap();
+        let ids: Vec<u64> = page
+            .items
+            .iter()
+            .map(|item| match item {
+                PhoneItem::User { id, .. } => *id,
+                _ => 0,
+            })
+            .collect();
+        assert_eq!(ids.last(), Some(&12), "the newest item is there");
+        assert_eq!(page.queued.len(), 4, "every queued reply is listed");
+        assert!(page.queued_cut > 0);
+        assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
     }
 
     #[test]

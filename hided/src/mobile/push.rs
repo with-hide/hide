@@ -463,6 +463,14 @@ pub fn is_own(key: &AgentKey) -> bool {
     [OWN_BOT, OWN_MISSION, OWN_AUTOMATION].contains(&key.device_id.as_str())
 }
 
+/// Whether a notice's payload ([`payload`]) is a line's that is no agent's.
+pub fn payload_is_own(payload: &Value) -> bool {
+    payload
+        .get("device_id")
+        .and_then(Value::as_str)
+        .is_some_and(|device| [OWN_BOT, OWN_MISSION, OWN_AUTOMATION].contains(&device))
+}
+
 /// A line of 내 차례 that is no agent's (PRD Hide Bot 2 B37; operator
 /// decision 2026-12-03): what its notice says and what it asks now.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -242,7 +242,7 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
   const since = useElapsed(ask.since_unix_ms);
   return (
     <li className="relative" data-phone-bot-ask={ask.id}>
-      <RowOverlayButton aria-label={`${ask.title} · ${bot.name}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <RowOverlayButton aria-label={`${ask.title} · ${bot.name} · ${deskAskLine(ask, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) flex-col justify-center gap-xs py-md">
         <TwoLineRow
           lead={<StatusMark mark="turn" />}

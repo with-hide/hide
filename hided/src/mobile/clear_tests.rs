@@ -758,12 +758,31 @@ fn topic(index: usize) -> String {
 /// PRD Hide Bot 2 B37: a line that is no agent's rings only a phone whose
 /// app said it opens one; an older app, which would open it as an agent's,
 /// keeps getting agents' notices. A registration without the word takes it
-/// back.
+/// back, also from a notice already on its way.
 #[test]
 fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
     with_runtime(async {
         let mut fixture = RestFixture::new(2).await;
-        fixture.mobile.set_opens_own("phone-1", true);
+        let register = |mobile: &Arc<Mobile>, opens_own: bool, endpoint: Option<&str>| {
+            let mut inner = mobile.lock();
+            let mut push = inner
+                .phones
+                .current()
+                .find(|phone| phone.id == "phone-1")
+                .unwrap()
+                .push
+                .clone()
+                .unwrap();
+            if let Some(endpoint) = endpoint {
+                push.endpoint = push.endpoint.replace("/phone-1", endpoint);
+            }
+            assert!(
+                inner
+                    .phones
+                    .set_registration("phone-1", phones::Way::Web(push), opens_own)
+            );
+        };
+        register(&fixture.mobile, true, None);
         // Away from the computer, so nothing rests.
         fixture.mobile.config.desktop.activity(1, false);
         let t = std::time::Instant::now();
@@ -772,6 +791,12 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
         let automations = hide_core::agent_state::phone::PhoneAutomations::default();
         let asks = |id: &str| {
             push::OwnLines::of(&push::tests::bot_asks(&[(id, 12)]), &missions, &automations)
+        };
+        let tag = |id: &str| {
+            URL_SAFE_NO_PAD.encode(
+                &ring::digest::digest(&ring::digest::SHA256, format!("hide:bot|{id}").as_bytes())
+                    .as_ref()[..24],
+            )
         };
         fixture
             .pass_with(&roots(1, &[0], &[]), &none, t, true)
@@ -787,12 +812,6 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
                 false,
             )
             .await;
-        let tag = |id: &str| {
-            URL_SAFE_NO_PAD.encode(
-                &ring::digest::digest(&ring::digest::SHA256, format!("hide:bot|{id}").as_bytes())
-                    .as_ref()[..24],
-            )
-        };
         assert_eq!(
             fixture.take(),
             [("phone-1".into(), tag("desk:12:40"))],
@@ -820,21 +839,69 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
             [("phone-0".into(), topic(0)), ("phone-1".into(), topic(0))],
             "an agent's rings every phone"
         );
-        // The same phone registers again from an older app: its next question rings nothing.
-        fixture.mobile.set_opens_own("phone-1", false);
+        // A new question's notice is on its way when the phone gives a new subscription: the one the
+        // notice carries is not the phone's any more, and it is not sent to it.
+        fixture
+            .pass_with(
+                &roots(1, &[], &[]),
+                &asks("desk:12:42"),
+                t + push::SETTLE * 2,
+                true,
+            )
+            .await;
+        let gate = block_jobs().await;
+        RestFixture::queue_with(
+            &fixture.mobile,
+            &roots(1, &[], &[]),
+            &asks("desk:12:42"),
+            t + push::SETTLE * 3,
+            false,
+        );
+        register(&fixture.mobile, true, Some("/phone-1-new"));
+        drop(gate);
+        fence().await;
+        assert!(
+            fixture.take().is_empty(),
+            "the subscription it carries is not the phone's any more"
+        );
+        // A new question's notice is on its way when the phone registers again from an older app: it is not sent.
         fixture
             .pass_with(
                 &roots(1, &[], &[]),
                 &asks("desk:12:44"),
-                t + push::SETTLE * 2,
+                t + push::SETTLE * 3,
+                true,
+            )
+            .await;
+        let gate = block_jobs().await;
+        RestFixture::queue_with(
+            &fixture.mobile,
+            &roots(1, &[], &[]),
+            &asks("desk:12:44"),
+            t + push::SETTLE * 4,
+            false,
+        );
+        register(&fixture.mobile, false, None);
+        drop(gate);
+        fence().await;
+        assert!(
+            fixture.take().is_empty(),
+            "the registration it goes by says the app does not open it"
+        );
+        // And the next one is not made for it at all.
+        fixture
+            .pass_with(
+                &roots(1, &[], &[]),
+                &asks("desk:12:48"),
+                t + push::SETTLE * 4,
                 true,
             )
             .await;
         fixture
             .pass_with(
                 &roots(1, &[], &[]),
-                &asks("desk:12:44"),
-                t + push::SETTLE * 3,
+                &asks("desk:12:48"),
+                t + push::SETTLE * 5,
                 false,
             )
             .await;
