@@ -349,6 +349,27 @@ it("draws a step its Conductor set waiting as the desktop's card does, why and h
   }
 });
 
+// B2 review, finding 4: the phone counts the Conductor's held notices and says, on its safety net, that the Conductor has not got the news and why, as the desktop does.
+it("counts the Conductor's held notices and says on the safety net that it has not got the news", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
+  const nodes = [node("a", "working")];
+  const notices = mission("m-notice", { nodes, conductor_letters: { count: 0, notices: 1, reason: "draft", since_unix_ms: now - 3 * 60_000 } });
+  const untold = mission("m-untold", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held, notice_held: "draft" } });
+  const { container, click, unmount } = await connect([notices, untold]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    expect(container.querySelector('[data-phone-mission="m-notice"] [data-phone-mission-line]')?.textContent).toBe("Notices waiting for the Conductor: 1 · unsent text in the Conductor's input: send or clear it");
+    await click('[data-phone-mission="m-untold"]');
+    await click("[data-phone-mission-map-toggle]");
+    const line = container.querySelector("[data-phone-safety-net-untold]")!;
+    expect(line.getAttribute("data-phone-safety-net-untold")).toBe("draft");
+    expect(line.textContent).toBe("The Conductor has not got this news yet · unsent text in its input");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws the raises its Conductor has not settled as one safety net card with a line per held step, and folds the lines the Conductor skipped on its own", async () => {
   const now = Date.now();
   const held = ["a", "b", "c", "d", "e"].map((key) => ({ key, title: `Step ${key}`, reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }));

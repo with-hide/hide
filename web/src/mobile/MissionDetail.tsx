@@ -15,7 +15,7 @@ import { cn } from "../lib/utils";
 import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer } from "../missionAnswer";
 import { STATE_PILL } from "../missionList";
 import { landsInDestination } from "../missionOptions";
-import { DECISION_VIEWS_SHOWN, attentionReasonText, gatesAhead, missionCells, missionOpen, skipWords } from "../missions";
+import { DECISION_VIEWS_SHOWN, attentionReasonText, gatesAhead, missionCells, missionOpen, safetyNetUnsettledText, skipWords } from "../missions";
 import { answerMission, askMissionMaterial, openDetail, reopenMissionView, settleMissionAnswer } from "./connection";
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
@@ -118,7 +118,7 @@ function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: Mi
         <StatusMark mark="turn" />
         <span className="min-w-0 break-keep wrap-anywhere" data-phone-safety-net-head="true">{head}</span>
       </p>
-      {net.conductor_present && age ? <p className="break-keep text-body text-muted-foreground wrap-anywhere">{t("mission.net.unsettled")}</p> : null}
+      {net.conductor_present && age ? <p className="break-keep text-body text-muted-foreground wrap-anywhere" data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
       <ul className="flex min-w-0 flex-col gap-xs">
         {net.nodes.map((held) => <HeldStep key={held.key} mission={mission} held={held} />)}
       </ul>

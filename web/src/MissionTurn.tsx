@@ -9,7 +9,7 @@ import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
 import { DecisionBanner } from "./MissionDecision";
-import { attentionReasonText, heldLettersText, mergePull, pullsByNumber, type TurnItem, turnItems } from "./missions";
+import { attentionReasonText, heldLettersText, mergePull, pullsByNumber, safetyNetUnsettledText, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
 import type { Mission, MissionHeldNode, MissionNode, MissionSafetyNet } from "./snapshot";
@@ -129,7 +129,7 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
         <StatusMark mark="turn" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold" title={head} data-mission-safety-net-head="true">{head}</span>
-          {net.conductor_present && age ? <span className="truncate text-caption text-muted-foreground">{t("mission.net.unsettled")}</span> : null}
+          {net.conductor_present && age ? <span className="truncate text-caption text-muted-foreground" data-mission-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</span> : null}
         </span>
         {net.conductor_present ? (
           <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">{t("mission.toTerminal")}</Button>

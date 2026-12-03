@@ -950,6 +950,7 @@ mod tests {
             revisit: None,
             escalation: None,
             letters_waiting: None,
+            notices_waiting: None,
             letters_reason: None,
             raised: Vec::new(),
             human_below: Vec::new(),

@@ -692,6 +692,12 @@ pub struct SafetyNetView {
     pub since_unix_ms: u64,
     /// The held nodes, oldest raise first.
     pub nodes: Vec<HeldNodeView>,
+    /// Why the Conductor has not got Hide's notice about a held node, when
+    /// the doorbell holds that notice for something the operator lifts
+    /// (`Runtime::conductor_notice`): the card then says the Conductor
+    /// has not heard, not that it has not settled. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_held: Option<crate::delivery::held::HeldFor>,
 }
 
 /// One node the safety net holds: what its unresolved cell is (its raise's
@@ -1051,9 +1057,13 @@ struct ViewsMadeFrom {
     /// Per mission in book order: whether its Conductor's session cannot be
     /// read, which an answer waiting on it shows.
     unreadable: Vec<bool>,
-    /// The earliest time a held letter of a Conductor or a mission's safety
-    /// net comes due.
+    /// The earliest time a held letter or notice of a Conductor or a
+    /// mission's safety net comes due.
     until: u64,
+    /// The runtime's tick announced `until` passing (`tick_mission_views`):
+    /// once per made view, so the tick repeats nothing until a snapshot
+    /// read rebuilds it, and a made view stays expired until then.
+    announced: bool,
     /// The missions' workers Hide holds asleep, which their cards read.
     sleeping: crate::coordination::RegistrationFacts,
     /// The rows carrying a core question, which decide whether a node's
@@ -3521,6 +3531,12 @@ impl Runtime {
                 let mut shown = json!(view);
                 self.name_worker_items(mission, &view, &mut shown);
                 let node = mission.node(&key).ok_or("mission_node_unknown")?;
+                // Whether the Conductor got Hide's notice about the node,
+                // which its warnings' "told" reads; absent with no warning.
+                if !view.warnings.is_empty() {
+                    shown["conductor_notice"] =
+                        json!(self.conductor_notice(mission, &key, ledger.as_deref()));
+                }
                 let mut answer = json!({
                     "mission_id": id,
                     "node": shown,
@@ -5429,9 +5445,9 @@ impl Runtime {
         let mut rests: Vec<_> = self.missions.conductor_rest_seen.iter().collect();
         rests.sort_unstable();
         rests.hash(&mut hasher);
-        for (letter, hold) in &self.delivery_holds {
-            (letter, crate::delivery::held::held_for(*hold)).hash(&mut hasher);
-        }
+        // A Conductor's held letters and notices, and which of its nodes it
+        // was not told of, by the one reading a publish announces on.
+        self.delivery_holds.hash_operator_part(&mut hasher);
         hasher.finish()
     }
 
@@ -5462,6 +5478,25 @@ impl Runtime {
         agents: &HashMap<&str, &crate::coordination::AgentRecord>,
         sleeping: &crate::coordination::RegistrationFacts,
         ledger: Option<&crate::delivery::ledger::Ledger>,
+    ) -> MissionView {
+        self.view_mission_at(
+            mission,
+            agents,
+            sleeping,
+            ledger,
+            crate::delivery::worker::now(),
+        )
+    }
+
+    /// The view of `mission` as it stands at `now`: when a held letter or
+    /// notice comes of age and a safety net comes up.
+    fn view_mission_at(
+        &self,
+        mission: &Mission,
+        agents: &HashMap<&str, &crate::coordination::AgentRecord>,
+        sleeping: &crate::coordination::RegistrationFacts,
+        ledger: Option<&crate::delivery::ledger::Ledger>,
+        now: u64,
     ) -> MissionView {
         let github = self.github_project_on(&mission.device_id, &mission.project);
         let blocked = mission.blocked();
@@ -5838,15 +5873,21 @@ impl Runtime {
                     .then_some(AnswerFailure::SessionUnreadable)
                 }),
             end_asked: mission.end_asked_at_unix_ms.is_some(),
-            conductor_letters: self
-                .conductor_letters(mission, ledger, crate::delivery::worker::now())
-                .0,
+            conductor_letters: self.conductor_letters(mission, ledger, now).0,
             delay: mission.delay.clone(),
             delay_until_unix_ms: mission.delay.as_ref().and(mission.delay_until_unix_ms),
             report: mission.report.clone(),
             safety_net: self
-                .mission_safety_net(mission, crate::delivery::worker::now())
+                .mission_safety_net(mission, now)
                 .map(|net| SafetyNetView {
+                    notice_held: net.nodes.iter().find_map(|&at| {
+                        match self.conductor_notice(mission, &mission.node_at(at).key, ledger) {
+                            super::status_cells::ConductorNotice::Held { reason, .. } => {
+                                Some(reason)
+                            }
+                            _ => None,
+                        }
+                    }),
                     conductor_present: net.conductor_present,
                     since_unix_ms: net.since_unix_ms,
                     nodes: net
@@ -5892,6 +5933,11 @@ impl Runtime {
     /// longer show, and a worker pane that moves after the close is followed
     /// on the next of those.
     pub(super) fn refresh_missions(&mut self) {
+        self.refresh_missions_at(crate::delivery::worker::now());
+    }
+
+    /// `refresh_missions` at `now`.
+    pub(super) fn refresh_missions_at(&mut self, now: u64) {
         let failed = self
             .missions
             .unreadable
@@ -5909,7 +5955,6 @@ impl Runtime {
             return;
         }
         let ledger = self.delivery_state().ok();
-        let now = crate::delivery::worker::now();
         let present: Vec<bool> = self
             .missions
             .book
@@ -6037,7 +6082,7 @@ impl Runtime {
                     Some(view) => view.clone(),
                     None => for_snapshot(MissionView {
                         destination: self.judged_destination(mission),
-                        ..self.view_mission(mission, &agents, &sleeping, ledger.as_deref())
+                        ..self.view_mission_at(mission, &agents, &sleeping, ledger.as_deref(), now)
                     }),
                 }
             })
@@ -6084,7 +6129,22 @@ impl Runtime {
             defaults,
             tools,
             made: true,
+            announced: false,
         };
+    }
+
+    /// Announces once that the published missions' next due time passed (a
+    /// Conductor's held letter or notice coming of age, a safety net coming
+    /// up) with nothing else moving, so an idle Mission screen pulls a
+    /// snapshot whose read rebuilds them (`refresh_missions`). The
+    /// runtime's existing tick calls it; it starts no timer of its own.
+    pub(super) fn tick_mission_views(&mut self, now: u64) -> bool {
+        let views = &mut self.missions.views;
+        if !views.made || views.announced || now < views.until {
+            return false;
+        }
+        views.announced = true;
+        true
     }
 }
 

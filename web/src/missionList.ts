@@ -98,8 +98,9 @@ export function turnCount(entries: readonly Pick<MissionEntry<MissionBrief>, "gr
  * The state pill's word (B6): what the operator does on a turn (`답하기`, `머지하기`), else the mission's own state.
  * A takeover turn says `이어받기`; the table's row draws that as a button beside its line and leaves the pill out, the phone, which has no button, draws it as the pill.
  */
-export function missionPillKey(mission: Pick<Mission, "status">, turn: Pick<TurnItem<MissionNodeBrief>, "kind"> & { git?: boolean } | null): MessageKey {
+export function missionPillKey(mission: Pick<Mission, "status">, turn: Pick<TurnItem<MissionNodeBrief>, "kind"> & { git?: boolean; letters?: MissionHeldLetters } | null): MessageKey {
   if (!turn) return STATE_PILL[mission.status];
+  if (turn.kind === "letters" && turn.letters?.count === 0) return "missionScreen.pill.notices";
   return turn.kind === "landing" && turn.git ? "missionScreen.pill.join" : TURN_PILL[turn.kind];
 }
 

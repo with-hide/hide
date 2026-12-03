@@ -50,7 +50,7 @@ const SHOWN_BYTES: usize = 3 * 1_024;
 /// The most text one cell shows; a longer one is cut.
 const CELL_BYTES: usize = 700;
 /// What the changed cells open with in a prompt's context.
-const HEADING: &str = "Hide status, changed since you last looked:\n";
+pub(super) const HEADING: &str = "Hide status, changed since you last looked:\n";
 /// The most cells `hide inbox` gives at once.
 const INBOX_CELLS: usize = 64;
 /// The most cells posted by memory-only passes; the oldest goes first
@@ -78,6 +78,25 @@ fn bound(subjects: &mut BTreeMap<String, u64>, live: &BTreeSet<String>) -> bool 
         subjects.remove(&subject);
     }
     true
+}
+
+/// Whether `recipient` saw or was rung for `subject`'s `episode` or a later
+/// one: an update rings nothing, a recurrence (a later episode) rings again
+/// (B10, B12). The one rule a ring is due by and a held notice stays by.
+fn ring_known(
+    seen: &BTreeMap<String, BTreeMap<String, u64>>,
+    rung: &BTreeMap<String, BTreeMap<String, u64>>,
+    recipient: &str,
+    subject: &str,
+    episode: u64,
+) -> bool {
+    let reached = |memory: &BTreeMap<String, BTreeMap<String, u64>>| {
+        memory
+            .get(recipient)
+            .and_then(|memory| memory.get(subject))
+            .is_some_and(|&at| at >= episode)
+    };
+    reached(seen) || reached(rung)
 }
 
 /// One subject's status for the party responsible for it.
@@ -529,6 +548,11 @@ impl Runtime {
         }
         // Only a registration's seen cells outlast the core.
         self.save_seen(recipient, kept);
+        // What it took is no longer a held notice, at once: the mark, the
+        // counts and the safety net read the same holds.
+        if !given.is_empty() {
+            self.delivery_holds_taken(recipient, &given);
+        }
         given
     }
 
@@ -613,16 +637,13 @@ impl Runtime {
             };
             // Seen or rung for this episode: an update rings nothing, a
             // recurrence (a later episode) rings again (B10, B12).
-            let episode = addressed.cell.episode;
-            let known = seen
-                .get(&addressed.recipient)
-                .and_then(|seen| seen.get(&addressed.cell.subject))
-                .is_some_and(|&looked| looked >= episode)
-                || rung
-                    .get(&addressed.recipient)
-                    .and_then(|rung| rung.get(&addressed.cell.subject))
-                    .is_some_and(|&rang| rang >= episode);
-            if known {
+            if ring_known(
+                &seen,
+                rung,
+                &addressed.recipient,
+                &addressed.cell.subject,
+                addressed.cell.episode,
+            ) {
                 continue;
             }
             fresh
@@ -844,7 +865,7 @@ impl Runtime {
 }
 
 /// Whom a mission's recorded wake is for: the worker it names, else the
-/// Conductor's registration, else the Conductor's pane.
+/// Conductor (`conductor_recipient`).
 fn wake_recipient(
     mission: &crate::missions::Mission,
     wake: &PendingWake,
@@ -852,8 +873,123 @@ fn wake_recipient(
 ) -> String {
     wake.to
         .clone()
-        .or_else(|| mission.conductor.agent_id.clone())
+        .unwrap_or_else(|| conductor_recipient(mission, ledger))
+}
+
+/// The key `mission`'s Conductor's cells are kept under: its registration,
+/// else its pane.
+fn conductor_recipient(mission: &crate::missions::Mission, ledger: Option<&Ledger>) -> String {
+    mission
+        .conductor
+        .agent_id
+        .clone()
         .unwrap_or_else(|| recipient_key(ledger, &mission.conductor.actor))
+}
+
+/// Whether a mission's Conductor got Hide's notice about one of its nodes
+/// (the node's cell, `node_subject`), the one verdict the safety net, `hide
+/// mission show` and the held counts read: "told" means received, never
+/// queued.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ConductorNotice {
+    /// What the Conductor saw (at a turn's prompt or in `hide inbox`)
+    /// covers the episode of the node's cell now standing.
+    Told,
+    /// The ring for that episode waits on something the operator lifts
+    /// (`delivery::held::HeldFor`), since when it first waited.
+    Held {
+        reason: crate::delivery::held::HeldFor,
+        since_unix_ms: u64,
+    },
+    /// Not received: the cell waits for the Conductor's next turn or its
+    /// ring, or no cell stands to be received (a cancelled mission tells no
+    /// one), so nothing can say it was.
+    Untold,
+}
+
+impl Runtime {
+    /// Where Hide's notice about `mission`'s node `node` stands for its
+    /// Conductor: told only once what the Conductor saw covers the episode
+    /// of the node's cell, held while the doorbell holds the ring for that
+    /// exact episode for a reason the operator lifts, untold otherwise,
+    /// with no cell standing among them.
+    pub(crate) fn conductor_notice(
+        &self,
+        mission: &crate::missions::Mission,
+        node: &str,
+        ledger: Option<&Ledger>,
+    ) -> ConductorNotice {
+        // The cell the Conductor is given is the node's newest wake to it
+        // (`status_cells` keeps the newest revision), and its episode the
+        // one that wake began with.
+        let Some(episode) = mission
+            .wakes
+            .iter()
+            .filter(|wake| wake.node == node && wake.to.is_none())
+            .max_by_key(|wake| wake.seq)
+            .map(|wake| wake.opened_seq.unwrap_or(wake.seq))
+        else {
+            return ConductorNotice::Untold;
+        };
+        let recipient = conductor_recipient(mission, ledger);
+        let subject = node_subject(&mission.id, node);
+        let seen = self
+            .status_cells
+            .seen
+            .as_ref()
+            .or(ledger.map(|ledger| &ledger.status_seen));
+        if seen
+            .and_then(|seen| seen.get(&recipient)?.get(&subject))
+            .is_some_and(|&looked| looked >= episode)
+        {
+            return ConductorNotice::Told;
+        }
+        match self
+            .delivery_holds
+            .notice_held(&recipient, &subject, episode)
+        {
+            Some((reason, since_unix_ms)) => ConductorNotice::Held {
+                reason,
+                since_unix_ms,
+            },
+            None => ConductorNotice::Untold,
+        }
+    }
+
+    /// Keeps in a doorbell's held notices only the cells still due, by
+    /// the rule a ring is due by (`status_rings_due`): the recipient's cell
+    /// of that subject stands with the same episode, and that episode is
+    /// neither seen nor rung. A pass read its rings before it publishes
+    /// them, and a take in between (a prompt pull or `hide inbox`) can have
+    /// given the cell and, for a news cell, forgotten it at once: what it
+    /// gave never comes back as held. Called only for notices that moved.
+    pub(super) fn keep_notices_still_due(
+        &mut self,
+        notices: &mut BTreeMap<String, crate::delivery::held::NoticeHold>,
+    ) {
+        if notices.is_empty() {
+            return;
+        }
+        let ledger = self.delivery_ledger.clone().ok();
+        let mut standing: BTreeMap<(String, String), u64> = BTreeMap::new();
+        for addressed in self.status_cells(ledger.as_deref()) {
+            if notices.contains_key(&addressed.recipient) {
+                standing.insert(
+                    (addressed.recipient, addressed.cell.subject),
+                    addressed.cell.episode,
+                );
+            }
+        }
+        let Some(seen) = self.status_seen().cloned() else {
+            return;
+        };
+        let rung = &self.status_cells.rung;
+        crate::delivery::held::retain_notices(notices, |recipient, subject, episode| {
+            standing.get(&(recipient.to_owned(), subject.to_owned())) == Some(&episode)
+                && !ring_known(&seen, rung, recipient, subject, episode)
+        });
+    }
 }
 
 /// Adds the caller's changed status cells to a delivery answer: for a

@@ -996,6 +996,9 @@ describe("what a stalled mission shows (hide-private issues 678, 680)", () => {
     expect(nodeWorkWords({ state: "waiting", on: { kind: "attention", to: "operator", reason: "worker_ended" } }, t)).toBe("Waiting · You");
     expect(heldLettersText({ count: 2, reason: "draft", since_unix_ms: 1 }, t)).toBe("Letters waiting for the Conductor: 2 · unsent text in the Conductor's input: send or clear it");
     expect(heldLettersText({ count: 1, reason: "unreadable", since_unix_ms: 1 }, t)).toBe("Letters waiting for the Conductor: 1 · the Conductor's pane is too narrow, or covered, to read its input: widen it");
+    // Hide's own notices held with them are counted apart (B2, mission-124).
+    expect(heldLettersText({ count: 0, notices: 1, reason: "draft", since_unix_ms: 1 }, t)).toBe("Notices waiting for the Conductor: 1 · unsent text in the Conductor's input: send or clear it");
+    expect(heldLettersText({ count: 2, notices: 1, reason: "draft", since_unix_ms: 1 }, t)).toBe("Waiting for the Conductor: letters 2 · notices 1 · unsent text in the Conductor's input: send or clear it");
   });
 
   it("folds a worker raised for its held letter into the Conductor's letters line, in 내 차례 and the summary's 확인 필요 alike, and keeps any other cause in both", () => {
@@ -1022,6 +1025,16 @@ describe("what a stalled mission shows (hide-private issues 678, 680)", () => {
     for (const cause of ["child_blocked", "observer_unconfirmed", "input_unconfirmed"] as const) {
       expect(shown(cause, true), cause).toBe(true);
       expect(turnItems(mission("m", { conductor_letters: letters, nodes }), raisedFor(cause)).map((item) => item.kind)).toEqual(["letters", "worker_blocked"]);
+    }
+    // A line of Hide's notices alone says nothing of the worker's own held letter, so the worker keeps its item on both; a line counting letters folds it (B2 review, finding 5).
+    const notices = { count: 0, notices: 1, reason: "draft" as const, since_unix_ms: 1 };
+    const mixed = { ...letters, notices: 1 };
+    for (const cause of ["draft", "parent_blocked"] as const) {
+      const kinds = (held: typeof letters) => turnItems(mission("m", { conductor_letters: held, nodes }), raisedFor(cause)).map((item) => item.kind);
+      expect(kinds(notices), cause).toEqual(["letters", "worker_blocked"]);
+      expect(holdReason(mission("m", { conductor_letters: notices, nodes }), nodes[0]!, raisedFor(cause)), cause).not.toBeNull();
+      expect(summaryGroups(mission("m", { conductor_letters: notices, nodes }), raisedFor(cause)).attention.length, cause).toBe(1);
+      expect(kinds(mixed), cause).toEqual(["letters"]);
     }
   });
 

@@ -168,6 +168,8 @@ export type AgentRow = {
   escalation?: { cause: "parent_blocked" | "draft" | "child_blocked" | "observer_unconfirmed" | "input_unconfirmed" | "human_turn"; letter_id: string | null; since_unix_ms: number | null; human_notice: boolean } | null;
   /** How many letters wait on this pane for a possible draft or a composer no read finds, once it has rested; absent while none waits (docs/delivery.md). */
   letters_waiting?: number;
+  /** How many of Hide's own notices wait there for the same reasons, on the same mark; absent while none waits. */
+  notices_waiting?: number;
   /** Why they wait: `draft`, which Deliver now lets through, or `unreadable`, a pane too narrow or covered for its composer to be read. */
   letters_reason?: MissionLettersHeldFor;
   /** On a lineage root: every raised descendant, lead first. */
@@ -1877,8 +1879,8 @@ export type MissionStopCause = { kind: "limit"; line: string } | { kind: "error"
 
 /** What the operator does to let a Conductor's held letters through (`delivery::held::HeldFor`, `contracts/snapshot-wire-enums.json`: `mission_letters_held_for`). */
 export type MissionLettersHeldFor = "approval" | "draft" | "unreadable";
-/** The letters to a running mission's Conductor only the operator can let through (`HeldLetters`, hide-private issue 678). */
-export type MissionHeldLetters = { count: number; reason: MissionLettersHeldFor; since_unix_ms: number };
+/** The letters to a running mission's Conductor only the operator can let through (`HeldLetters`, hide-private issue 678), and Hide's own notices held with them (`notices`, absent with none). */
+export type MissionHeldLetters = { count: number; notices?: number; reason: MissionLettersHeldFor; since_unix_ms: number };
 
 /** The node a node stacks on, its branch and its current pull request (`NodeStack`). */
 export type MissionNodeStack = { on: string; branch: string | null; pr: number | null };
@@ -1904,7 +1906,8 @@ export type MissionNodeWarning = { kind: MissionWarningKind; from_unix_ms: numbe
 /** One node the safety net holds (`HeldNodeView`): its unresolved cell (a raise's reason or a standing cell's fact) and since when it stands. */
 export type MissionHeldNode = { key: string; title: string; reason: MissionAttentionReason | MissionHeldCellReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; since_unix_ms: number };
 /** The safety net (`SafetyNetView`): whether a Conductor holds the mission, what its minutes count from, and the held nodes oldest first. */
-export type MissionSafetyNet = { conductor_present: boolean; since_unix_ms: number; nodes: MissionHeldNode[] };
+/** `notice_held`: why the Conductor has not got Hide's notice about a held node, when the operator lifts it; absent otherwise. */
+export type MissionSafetyNet = { conductor_present: boolean; since_unix_ms: number; nodes: MissionHeldNode[]; notice_held?: MissionLettersHeldFor };
 /** A line the Conductor skipped on its own, with no decision of the operator's (`SkippedAloneView`); `text` is the words of a line the plan wrote. */
 export type MissionSkip = { node: string; title: string; line: string; kind: MissionCriterionKind; text?: string; reason: string; by: string; at_unix_ms: number };
 
