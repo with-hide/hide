@@ -13,7 +13,7 @@ import { StatusMark } from "../status-mark";
 import { Command, CommandGroup, CommandItem, CommandSeparator, CommandShortcut } from "../ui/command";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { DeskMenuList } from "./desk-menu";
+import { DeskMenuList, MENTION_ROWS } from "./desk-menu";
 import type { MentionGroup, MentionMore } from "./composer-menus";
 import { useEffect, useRef } from "react";
 
@@ -27,8 +27,8 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
 
 /**
  * The `@` menu (D-70, D-84, B18, B48), in the panel Desk's composer menus
- * share (`desk-menu.tsx`, feedback 1 frame P 가): the sessions as a tree of two-line
- * rows, parents first with their children folded under `▸ 하위 n`, then the
+ * share (`desk-menu.tsx`, feedback 1 frame P 가): the sessions as a tree of one-line
+ * rows (its marks, its name, then its project, branch and state muted; operator 2026-12-04), parents first with their children folded under `▸ 하위 n`, then the
  * Hide Bot's threads in its own boxes (`스레드`, PRD hide-bot-threads B19: the face,
  * number, title and state), then the projects, all filtered by what follows `@`; a search adds a `하위 세션`
  * group of the children it found, each with its parent's name. `↵` on a
@@ -83,14 +83,15 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
     const one = row.session;
     const line = [one.project, one.branch, one.detail].filter((part): part is string => Boolean(part)).join(" · ");
     return (
-      <CommandItem key={one.id} value={`session:${one.id}`} onSelect={() => onSession(one)} className={cn("items-start", INDENT[Math.min(row.depth, INDENT.length - 1)])} data-desk-mention-session={one.id} data-desk-mention-depth={row.depth}>
+      <CommandItem key={one.id} value={`session:${one.id}`} onSelect={() => onSession(one)} className={INDENT[Math.min(row.depth, INDENT.length - 1)]} data-desk-mention-session={one.id} data-desk-mention-depth={row.depth}>
         <SessionRowBody
           mark={<><StatusMark mark={one.mark} /><AgentMark kind={one.agent_kind} /></>}
           head={<>
-            <span className="min-w-0 flex-auto truncate font-medium">
+            <span className="min-w-0 shrink truncate font-medium">
               {row.crumb ? <span className="font-normal text-muted-foreground" data-desk-mention-crumb="true">{t("desk.mention.crumb", { name: row.crumb })}</span> : null}
               {one.name}
             </span>
+            <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground" data-desk-mention-line={line ? "true" : undefined}>{line}</span>
             {row.children > 0 ? (
               <Button
                 variant="text"
@@ -111,16 +112,14 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
               </Button>
             ) : <Elapsed since={one.last_prompt_at_unix_ms} className="shrink-0 font-mono text-micro text-muted-foreground" />}
           </>}
-        >
-          {line ? <span className="truncate text-caption text-muted-foreground" data-desk-mention-line="true">{line}</span> : null}
-        </SessionRowBody>
+        />
       </CommandItem>
     );
   };
   const enteredRows = (entered?.sessions ?? []).map((one) => ({ session: one, depth: 0, children: 0, open: false, crumb: null }));
   return (
     <Command ref={root} value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
-      <DeskMenuList>
+      <DeskMenuList className={MENTION_ROWS}>
         {entered ? (
           <>
             <Button variant="ghost" size="sm" className="w-full justify-start gap-xs px-sm text-caption font-normal text-muted-foreground" onClick={onBack} data-desk-mention-back="true">

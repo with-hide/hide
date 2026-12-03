@@ -33,6 +33,12 @@ const ROWS =
 const FIVE_ROWS = "max-h-[calc((var(--text-body)*1.5*2+var(--spacing-sm)*2)*5+var(--spacing-md))]";
 
 /**
+ * The `@` panel's height (operator 2026-12-04): fourteen one-line rows, so its five sessions, `더 보기` and the
+ * threads under them stand on first open without a scroll; never taller than the room above the box.
+ */
+export const MENTION_ROWS = "max-h-[min(calc((var(--text-body)*1.5+var(--spacing-sm)*2)*14+var(--spacing-md)),var(--radix-popover-content-available-height))]";
+
+/**
  * The panel's list: its rows within five rows' height, and while more rows
  * wait below, the last one fades out.
  */
