@@ -233,13 +233,22 @@ fn write_latest<T>(
 /// So an owner that hands a file before the index naming it, and the
 /// index without a line before that line's file goes, finds the disk in
 /// the same order, whatever waited before (the thread store, ADR 0066).
+/// A write that fails stops the line there: nothing handed after it is
+/// written until the next save tries it again first, so a failed body is
+/// never followed on disk by the index that counts on it.
 pub(crate) struct LatestFiles<T: Send + 'static> {
     thread: &'static str,
     component: &'static str,
     subject: &'static str,
     encode: fn(&T) -> Result<Vec<u8>, String>,
-    shared: Arc<Mutex<Keyed<T>>>,
+    shared: Arc<KeyedShared<T>>,
     worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct KeyedShared<T> {
+    keyed: Mutex<Keyed<T>>,
+    /// Rung each time a write ends or the line stops, for a path's wait.
+    ended: Condvar,
 }
 
 struct Keyed<T> {
@@ -248,6 +257,9 @@ struct Keyed<T> {
     /// The path being written now.
     writing: Option<PathBuf>,
     active: bool,
+    /// Whether the line stopped at a write that failed, which waits at its
+    /// head for the next save to try it again.
+    stopped: bool,
 }
 
 impl<T> Keyed<T> {
@@ -257,6 +269,42 @@ impl<T> Keyed<T> {
     fn enqueue(&mut self, path: PathBuf, value: Option<T>) {
         self.queue.retain(|(queued, _)| *queued != path);
         self.queue.push_back((path, value));
+    }
+
+    fn pending(&self, path: &Path) -> bool {
+        self.writing.as_deref() == Some(path)
+            || self.queue.iter().any(|(queued, _)| queued == path)
+    }
+}
+
+/// A wait for one path of a [`LatestFiles`] to reach the disk as handed, or
+/// newer.
+struct PathWait<T> {
+    shared: Arc<KeyedShared<T>>,
+    path: PathBuf,
+}
+
+impl<T: Send> Ticketed for PathWait<T> {
+    fn wait(&self, _ticket: u64, limit: Duration) -> Result<(), &'static str> {
+        let keyed = self
+            .shared
+            .keyed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (keyed, _) = self
+            .shared
+            .ended
+            .wait_timeout_while(keyed, limit, |keyed| {
+                keyed.pending(&self.path) && !keyed.stopped
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        if !keyed.pending(&self.path) {
+            Ok(())
+        } else if keyed.stopped {
+            Err("save_failed")
+        } else {
+            Err("save_timeout")
+        }
     }
 }
 
@@ -272,11 +320,15 @@ impl<T: Send + 'static> LatestFiles<T> {
             component,
             subject,
             encode,
-            shared: Arc::new(Mutex::new(Keyed {
-                queue: std::collections::VecDeque::new(),
-                writing: None,
-                active: false,
-            })),
+            shared: Arc::new(KeyedShared {
+                keyed: Mutex::new(Keyed {
+                    queue: std::collections::VecDeque::new(),
+                    writing: None,
+                    active: false,
+                    stopped: false,
+                }),
+                ended: Condvar::new(),
+            }),
             worker: Mutex::new(None),
         }
     }
@@ -288,6 +340,20 @@ impl<T: Send + 'static> LatestFiles<T> {
         self.hand(path, Some(value));
     }
 
+    /// [`Self::save`], with the wait for `path` to reach the disk as handed
+    /// here or newer, refused at once while the line is stopped at a write
+    /// that failed.
+    pub(crate) fn save_written(&self, path: PathBuf, value: T) -> Written {
+        self.hand(path.clone(), Some(value));
+        Written {
+            shared: Arc::new(PathWait {
+                shared: Arc::clone(&self.shared),
+                path,
+            }),
+            ticket: 0,
+        }
+    }
+
     /// Queues `path`'s removal after everything handed before it.
     pub(crate) fn remove(&self, path: PathBuf) {
         self.hand(path, None);
@@ -296,17 +362,25 @@ impl<T: Send + 'static> LatestFiles<T> {
     /// Whether a value of `path` waits or is being written, so the file on
     /// disk may still be older than what its owner handed.
     pub(crate) fn pending(&self, path: &Path) -> bool {
-        let keyed = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        keyed.writing.as_deref() == Some(path)
-            || keyed.queue.iter().any(|(queued, _)| queued == path)
+        self.shared
+            .keyed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending(path)
     }
 
     fn hand(&self, path: PathBuf, value: Option<T>) {
-        let mut keyed = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut keyed = self
+            .shared
+            .keyed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         keyed.enqueue(path, value);
         if keyed.active {
             return;
         }
+        // A line stopped at a failed write tries it again first.
+        keyed.stopped = false;
         let mut worker = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(finished) = worker.take() {
             let _ = finished.join();
@@ -323,6 +397,7 @@ impl<T: Send + 'static> LatestFiles<T> {
             }
             Err(error) => {
                 keyed.queue.clear();
+                self.shared.ended.notify_all();
                 crate::diagnostic!(serde_json::json!({
                     "component": self.component,
                     "kind": format!("{}.save_failed", self.subject),
@@ -353,14 +428,14 @@ impl<T: Send + 'static> Drop for LatestFiles<T> {
 }
 
 fn write_each<T>(
-    shared: &Mutex<Keyed<T>>,
+    shared: &KeyedShared<T>,
     component: &str,
     subject: &str,
     encode: fn(&T) -> Result<Vec<u8>, String>,
 ) {
     loop {
         let (path, value) = {
-            let mut keyed = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut keyed = shared.keyed.lock().unwrap_or_else(PoisonError::into_inner);
             match keyed.queue.pop_front() {
                 Some((path, value)) => {
                     keyed.writing = Some(path.clone());
@@ -369,6 +444,7 @@ fn write_each<T>(
                 None => {
                     keyed.writing = None;
                     keyed.active = false;
+                    shared.ended.notify_all();
                     return;
                 }
             }
@@ -382,6 +458,8 @@ fn write_each<T>(
                 _ => Ok(()),
             },
         };
+        let mut keyed = shared.keyed.lock().unwrap_or_else(PoisonError::into_inner);
+        keyed.writing = None;
         if let Err(reason) = done {
             crate::diagnostic!(serde_json::json!({
                 "component": component,
@@ -389,7 +467,20 @@ fn write_each<T>(
                 "path": path.to_string_lossy(),
                 "message": reason,
             }));
+            // The line stops here: what was handed after it waits, so the
+            // disk never holds a later file without this one. A newer value
+            // of the same path, handed meanwhile, takes its place at the head.
+            let entry = match keyed.queue.iter().position(|(queued, _)| *queued == path) {
+                Some(newer) => keyed.queue.remove(newer).expect("its position"),
+                None => (path, value),
+            };
+            keyed.queue.push_front(entry);
+            keyed.stopped = true;
+            keyed.active = false;
+            shared.ended.notify_all();
+            return;
         }
+        shared.ended.notify_all();
     }
 }
 
@@ -508,6 +599,7 @@ mod tests {
             queue: std::collections::VecDeque::new(),
             writing: None,
             active: false,
+            stopped: false,
         };
         let path = |name: &str| PathBuf::from(name);
         keyed.enqueue(path("1.json"), Some("body 1"));
@@ -527,6 +619,38 @@ mod tests {
                 ("index.json", Some("index naming 2")),
                 ("1.json", None),
             ]
+        );
+    }
+
+    /// Review round 2, S3: a write that fails stops the line, so the index
+    /// handed after a body is not written past it, and a wait on that index
+    /// is refused at once; the next save tries the body first, then the
+    /// index, and a wait handed with an older value is answered by a newer
+    /// one.
+    #[test]
+    fn a_failed_write_holds_back_what_came_after_it_until_the_next_save() {
+        let root = tempfile::tempdir().unwrap();
+        // A file where the body's folder would be: nothing is written under it.
+        let folder = root.path().join("bodies");
+        std::fs::write(&folder, b"").unwrap();
+        let (body, index) = (folder.join("1.json"), root.path().join("index.json"));
+        let files = LatestFiles::new("test-save", "test", "test", encode);
+        files.save(body.clone(), "body 1".to_owned());
+        let held = files.save_written(index.clone(), "index naming 1".to_owned());
+        assert_eq!(held.wait(Duration::from_secs(30)), Err("save_failed"));
+        assert!(!index.exists(), "the index never goes past the failed body");
+        assert!(files.pending(&body) && files.pending(&index));
+
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let first = files.save_written(index.clone(), "index naming 1, seen".to_owned());
+        let newer = files.save_written(index.clone(), "index naming 1, seen again".to_owned());
+        assert_eq!(first.wait(Duration::from_secs(30)), Ok(()));
+        assert_eq!(newer.wait(Duration::from_secs(30)), Ok(()));
+        assert_eq!(std::fs::read_to_string(&body).unwrap(), "body 1");
+        assert_eq!(
+            std::fs::read_to_string(&index).unwrap(),
+            "index naming 1, seen again"
         );
     }
 

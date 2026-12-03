@@ -262,6 +262,10 @@ fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
     event.payload?.thread
 }
 
+/// How long `hide thread ask` waits for the index holding its question to
+/// reach the disk before it tells the agent to ask again.
+const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -1092,7 +1096,7 @@ impl Core {
         if !command.valid() {
             return Err("invalid_request".into());
         }
-        let answer = lock_recover(&self.runtime).desk_thread_ask_command(
+        let (answer, written) = lock_recover(&self.runtime).desk_thread_ask_command(
             device,
             caller,
             question,
@@ -1100,6 +1104,13 @@ impl Core {
             pane.as_deref(),
         )?;
         notify_change(self);
+        // The agent is told it asked once the index holding the question is
+        // on disk, off the lock; a question cut before it is asked again.
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_ask_unsaved".to_owned())?;
+        }
         Ok(answer)
     }
 

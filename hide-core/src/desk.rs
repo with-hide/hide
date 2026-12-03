@@ -628,6 +628,14 @@ impl Conversation {
         self.trim();
     }
 
+    /// Adds an item made elsewhere under its own id, a question card the
+    /// thread's line kept when the body lost it, so no later item takes
+    /// that id.
+    pub(crate) fn keep(&mut self, item: DeskItem) {
+        self.next_id = self.next_id.max(item.id());
+        self.push(item);
+    }
+
     /// Drops the oldest items past either cap. A question card that still
     /// waits for the operator stays wherever it stands (PRD Hide Bot 2 B18):
     /// the thread's Needs You line points at it, and the answer carries its

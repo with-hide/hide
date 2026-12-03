@@ -152,6 +152,9 @@ pub fn next_action(code: &str) -> &'static str {
             "Only a Hide Bot thread's agent asks with hide thread ask; a session asks its parent with hide letter send"
         }
         "desk_not_running" => "Your Hide Bot seat closed; the thread's next turn can ask",
+        "desk_ask_unsaved" => {
+            "Hide could not keep your question on disk; ask it again with hide thread ask, and the new one takes its place"
+        }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Run hide thread list for the threads there are",
         "item_not_found" => "Run hide thread read <n> without --before",

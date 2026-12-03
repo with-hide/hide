@@ -877,6 +877,7 @@ impl Runtime {
             },
             conversation: Conversation::default(),
             queued: Vec::new(),
+            settled_ask: 0,
         };
         let id = body.conversation.next_id();
         body.head.item = id;
@@ -3051,6 +3052,7 @@ impl Runtime {
                 },
                 conversation: Conversation::default(),
                 queued: Vec::new(),
+                settled_ask: 0,
             },
         )
     }

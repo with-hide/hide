@@ -18,7 +18,10 @@ impl Runtime {
     /// seat it sits in now, asks; a session it names is one of its own
     /// (D-34). The thread holds one question: a new one takes the place of
     /// one still waiting, whose card says so, since the agent asks what it
-    /// needs now.
+    /// needs now. With the answer comes the wait for the index holding the
+    /// question to reach the disk: the agent is told it asked only once it
+    /// did, so a question a stop cut before its index is one the agent
+    /// knows it must ask again (review round 2, S3).
     pub(crate) fn desk_thread_ask_command(
         &mut self,
         device: &str,
@@ -26,7 +29,7 @@ impl Runtime {
         question: &str,
         choices: &[String],
         session: Option<&str>,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_ask_not_bot".into());
         };
@@ -84,9 +87,9 @@ impl Runtime {
         line.ask = ThreadAsk::of(&card);
         body.conversation.push(card);
         self.desk_mark_item(thread, id);
-        self.desk.threads.changed(thread);
+        let written = self.desk.threads.changed_written(thread);
         self.desk_changed();
-        Ok(json!({"thread": thread, "item": id}))
+        Ok((json!({"thread": thread, "item": id}), written))
     }
 
     /// A reply to thread `thread` while its agent asks answers the ask: the
@@ -103,6 +106,8 @@ impl Runtime {
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         let ask = line.ask.take()?;
+        // Written with the answer, before the index lets the question go.
+        body.settled_ask = body.settled_ask.max(ask.item);
         let card = body
             .conversation
             .items
@@ -127,7 +132,7 @@ impl Runtime {
                 message,
             });
         }
-        let about = ask.pane.map_or_else(String::new, |pane| {
+        let about = ask.pane().map(str::to_owned).map_or_else(String::new, |pane| {
             let name = self
                 .agent_rows()
                 .find(|row| row.pane_id == pane)
@@ -138,7 +143,7 @@ impl Runtime {
         });
         Some(format!(
             "The operator answered your question{about}: \"{}\"\nTheir answer:\n{text}",
-            ask.line
+            ask.line()
         ))
     }
 }
@@ -167,7 +172,9 @@ mod tests {
     ) -> Result<Value, String> {
         let node = runtime.node.as_str().to_owned();
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
-        runtime.desk_thread_ask_command(&node, caller, QUESTION, &options, pane)
+        runtime
+            .desk_thread_ask_command(&node, caller, QUESTION, &options, pane)
+            .map(|(asked, _)| asked)
     }
 
     fn the_ask(items: &[DeskItem]) -> DeskItem {
@@ -550,35 +557,46 @@ mod tests {
         );
     }
 
-    /// Review round 1, S3: the line's record is the one question that
-    /// waits; a card a body holds waiting past it (its line not written
-    /// before a restart) is closed when the body is read, so the thread
-    /// and Needs You agree.
+    /// Review round 2, S3 (B18, B46): an answer is written in the body before
+    /// the index lets its question go; when a stop cut the index's write, the
+    /// body read again settles it, so Needs You drops the question, the
+    /// answer reaches the agent once, and a second press on the card is
+    /// refused.
     #[test]
-    fn a_card_waiting_past_the_lines_record_is_closed_when_the_body_is_read() {
+    fn an_answer_whose_index_a_stop_cut_is_taken_once() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         assert!(send(&mut bot.runtime, Some(1), json!({"text": "go on"})));
         let (tag, _) = bot.sends().pop().expect("the turn went");
-        ask_as(&mut bot.runtime, &desk_caller_id(bot.grant), &[], None).unwrap();
+        ask_as(&mut bot.runtime, &desk_caller_id(bot.grant), &["Merge"], None).unwrap();
         ended(&mut bot.runtime, 0, tag);
-        let mut line = bot.runtime.desk.threads.line(1).unwrap().clone();
-        let mut body = bot.runtime.desk.threads.body(1).unwrap().clone();
-        line.ask = None;
-        assert!(line.close_stray_asks(&mut body));
+        let stale = bot.runtime.desk.threads.line(1).unwrap().ask.clone();
+        let card = stale.as_ref().expect("its question waits").item;
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "Merge", "ask": card})
+        ));
+        let answered = bot.sends();
+        assert_eq!(answered.len(), 1, "the answer went once");
+
+        // The index as the stop left it, naming the question, and the body
+        // that holds the answer read again.
+        let body = bot.runtime.desk.threads.body(1).unwrap().clone();
+        assert_eq!(body.settled_ask, card);
+        bot.runtime.desk.threads.drop_body(1);
+        bot.runtime.desk.threads.line_mut(1).unwrap().ask = stale;
+        bot.runtime.desk.threads.install_body(body);
+        assert!(bot.runtime.desk.threads.line(1).unwrap().ask.is_none());
+        assert!(bot.asks().is_empty(), "Needs You no longer asks");
         assert!(
-            !body
-                .conversation
-                .items
-                .iter()
-                .any(crate::model::DeskItem::waits_for_answer),
-            "no card waits once the line keeps none"
+            !send(
+                &mut bot.runtime,
+                Some(1),
+                json!({"text": "Merge", "ask": card})
+            ),
+            "a second press on the answered card is refused"
         );
-        let kept = bot.runtime.desk.threads.line(1).unwrap().clone();
-        let mut body = bot.runtime.desk.threads.body(1).unwrap().clone();
-        assert!(
-            !kept.close_stray_asks(&mut body),
-            "the line's own card stays"
-        );
+        assert!(bot.sends().is_empty(), "nothing went again");
     }
 }

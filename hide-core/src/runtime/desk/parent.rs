@@ -567,7 +567,7 @@ impl Runtime {
         // While the thread's own question about a session waits for the
         // operator, that session's prompt is what it asked about: it wakes
         // the thread no more, after a restart too, until the answer.
-        let asked = line.ask.as_ref().and_then(|ask| ask.pane.as_deref());
+        let asked = line.ask.as_ref().and_then(|ask| ask.pane());
         letter
             || parent.asks.get(&line.number).is_some_and(|asks| {
                 asks.iter().any(|ask| {

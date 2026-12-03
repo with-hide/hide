@@ -231,18 +231,19 @@ impl Threads {
     /// A body read off the lock joins the threads, unless one is already
     /// loaded or its thread is gone.
     pub(super) fn install_body(&mut self, mut body: ThreadBody) {
-        let Some(line) = self.lines.get(&body.number) else {
+        let Some(line) = self.lines.get_mut(&body.number) else {
             return;
         };
         if self.bodies.contains_key(&body.number) {
             return;
         }
-        // The line keeps the question that waits; a card the body holds
-        // waiting past it is closed (`ThreadLine::close_stray_asks`).
-        let closed = line.close_stray_asks(&mut body);
+        // The line's question and the body's answers settle as one
+        // (`ThreadLine::settle_ask`), whatever a stop left between their
+        // writes.
+        let settled = line.settle_ask(&mut body);
         let number = body.number;
         self.bodies.insert(number, body);
-        if closed {
+        if settled {
             self.changed(number);
         }
     }
@@ -275,9 +276,14 @@ impl Threads {
     /// Thread `number` changed: its line reads its body again, its `rev`
     /// moves, and both are saved, the body before the index.
     pub(super) fn changed(&mut self, number: u64) {
-        let Some(line) = self.lines.get_mut(&number) else {
-            return;
-        };
+        let _ = self.changed_written(number);
+    }
+
+    /// [`Self::changed`], with the wait for the index holding the change to
+    /// reach the disk; none when no store keeps the threads (a test's) or the
+    /// index cannot be written over.
+    pub(super) fn changed_written(&mut self, number: u64) -> Option<crate::latest_file::Written> {
+        let line = self.lines.get_mut(&number)?;
         if let Some(body) = self.bodies.get(&number) {
             line.summarize(body);
             if let Some(store) = &self.store {
@@ -286,7 +292,7 @@ impl Threads {
         }
         self.next_rev += 1;
         self.revs.insert(number, self.next_rev);
-        self.save_index();
+        self.save_index_written()
     }
 
     /// Only a line moved (`seen`, the seat line): the index is saved.
@@ -358,19 +364,24 @@ impl Threads {
     /// Writes the index, never over one this build could not read: those
     /// threads are left for the build that can (review m5).
     fn save_index(&self) {
+        let _ = self.save_index_written();
+    }
+
+    /// [`Self::save_index`], with the wait for it to reach the disk.
+    fn save_index_written(&self) -> Option<crate::latest_file::Written> {
         if self.unreadable.is_some() {
-            return;
+            return None;
         }
         #[cfg(test)]
         self.index_saves
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some(store) = &self.store {
-            store.save_index(ThreadIndex {
+        self.store.as_ref().map(|store| {
+            store.save_index_written(ThreadIndex {
                 next_number: self.next_number,
                 migrated: self.migrated.clone(),
                 lines: self.lines.values().cloned().collect(),
-            });
-        }
+            })
+        })
     }
 
     /// Thread `number` leaves: its index line first, then its file.
@@ -966,9 +977,7 @@ impl Runtime {
                 thread: line.number,
                 title,
                 since_unix_ms: ask.at_ms,
-                ask: DeskThreadAskKind::Bot {
-                    line: ask.line.clone(),
-                },
+                ask: DeskThreadAskKind::Bot { line: ask.line() },
             });
         }
         if facts.approval {
@@ -1587,6 +1596,7 @@ mod tests {
                 },
                 conversation: crate::desk::Conversation::default(),
                 queued: Vec::new(),
+                settled_ask: 0,
             };
             threads.create(line(0), body);
         }

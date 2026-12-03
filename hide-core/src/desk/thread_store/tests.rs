@@ -433,6 +433,7 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
         },
         conversation: Conversation::default(),
         queued: Vec::new(),
+        settled_ask: 0,
     });
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
@@ -459,6 +460,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         },
         conversation,
         queued: Vec::new(),
+        settled_ask: 0,
     });
     assert_eq!(
         line.preview,
@@ -481,6 +483,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
             ..Conversation::default()
         },
         queued: Vec::new(),
+        settled_ask: 0,
     });
     assert_eq!(
         line.preview,
@@ -488,4 +491,130 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
             text: "가".repeat(PREVIEW_CHARS)
         })
     );
+}
+
+/// Review round 2, S3 (B18, B46): a question stands once its index is on
+/// disk, and its answer once its body is; whatever a stop or a failed write
+/// cut between the two files, reading the body settles them to the last
+/// whole step, at the start or later.
+#[test]
+fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
+    use crate::model::DeskAskAnswer;
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    std::fs::create_dir_all(&threads).unwrap();
+    let question = |item: u64| format!("Merge {item}?");
+    let card = |item: u64, answered: bool, replaced: bool| DeskItem::Ask {
+        id: item,
+        question: question(item),
+        choices: vec!["Merge".into()],
+        session: None,
+        at_ms: 7,
+        answer: answered.then(|| DeskAskAnswer {
+            choice: Some(0),
+            text: "Merge".into(),
+            at_ms: 9,
+            message: 99,
+        }),
+        replaced,
+    };
+    let line_asking = |asked: Option<u64>| {
+        let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+        line.number = 1;
+        line.ask = asked.and_then(|item| ThreadAsk::of(&card(item, false, false)));
+        line
+    };
+    let body_of = |items: Vec<DeskItem>, settled_ask: u64| {
+        let mut conversation = Conversation::default();
+        for item in items {
+            conversation.next_id = conversation.next_id.max(item.id());
+            conversation.items.push(item);
+        }
+        ThreadBody {
+            number: 1,
+            head: ThreadHead {
+                item: 0,
+                text: "글".into(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: 1,
+            },
+            conversation,
+            queued: Vec::new(),
+            settled_ask,
+        }
+    };
+    // Thread 1's index and body as a stop left them, read at a start.
+    let started = |asked: Option<u64>, items: Vec<DeskItem>, settled: u64| {
+        write(
+            &hide_kit::layout::desk_thread_file(&threads, 1),
+            &ThreadFile::Body(Box::new(body_of(items, settled))),
+        )
+        .unwrap();
+        write(
+            &hide_kit::layout::desk_threads_index(&threads),
+            &ThreadFile::Index(ThreadIndex {
+                next_number: 2,
+                migrated: None,
+                lines: vec![line_asking(asked)],
+            }),
+        )
+        .unwrap();
+        let mut stored = Stored::default();
+        let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+        let line = restored.index.lines[0].clone();
+        let body = restored.bodies.get(&1).cloned();
+        (line, body, restored.rebuilt)
+    };
+    let waiting = |body: &ThreadBody| {
+        body.conversation
+            .items
+            .iter()
+            .filter(|item| item.waits_for_answer())
+            .map(DeskItem::id)
+            .collect::<Vec<_>>()
+    };
+
+    // Asked, both files written: it waits, and nothing is written again.
+    let (line, body, rebuilt) = started(Some(3), vec![card(3, false, false)], 0);
+    assert_eq!(line.ask.map(|ask| ask.item), Some(3));
+    assert_eq!(waiting(&body.unwrap()), [3]);
+    assert!(rebuilt.is_empty());
+
+    // Asked, its index written and the body's write lost: the card is made
+    // again from the line, and no later item takes its id.
+    let (line, body, rebuilt) = started(Some(3), Vec::new(), 0);
+    let mut body = body.unwrap();
+    assert_eq!(line.ask.map(|ask| ask.item), Some(3));
+    assert_eq!(waiting(&body), [3]);
+    assert!(matches!(&body.conversation.items[0], DeskItem::Ask { question: asked, .. } if *asked == question(3)));
+    assert!(body.conversation.next_id() > 3);
+    assert_eq!(rebuilt, [1], "saved again once the store is in place");
+
+    // Answered, its body written and the index not: the question waits no
+    // more, so Needs You drops it and a second answer finds none.
+    let (line, body, rebuilt) = started(Some(3), vec![card(3, true, false)], 3);
+    assert!(line.ask.is_none());
+    assert!(waiting(&body.unwrap()).is_empty());
+    assert_eq!(rebuilt, [1]);
+    // The same, its card cut by the conversation's cap since.
+    let (line, body, _) = started(Some(3), vec![user(4, "고마워", 10)], 3);
+    assert!(line.ask.is_none());
+    assert!(waiting(&body.unwrap()).is_empty(), "no answered card comes back");
+
+    // Replaced, its body written and the index not: the newer question was
+    // never told to its agent, so the one the index holds waits again.
+    let (line, body, _) = started(Some(3), vec![card(3, false, true), card(4, false, false)], 0);
+    assert_eq!(line.ask.map(|ask| ask.item), Some(3));
+    assert_eq!(waiting(&body.unwrap()), [3]);
+
+    // Asked, its body written and the index not: the agent was never told
+    // it asked, a resting line reads no body at the start, and the card is
+    // closed when the body is read later.
+    let (mut line, body, _) = started(None, vec![card(4, false, false)], 0);
+    assert!(body.is_none(), "a resting line reads no body at the start");
+    let mut body = body_of(vec![card(4, false, false)], 0);
+    assert!(line.settle_ask(&mut body));
+    assert!(line.ask.is_none() && waiting(&body).is_empty());
 }
