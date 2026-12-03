@@ -15,13 +15,13 @@ Once an agent runs, the window has four places to look.
 1. **Left: what exists.** The sidebar's Tasks list has one row per task. The mark on the row tells you if it needs you.
 2. **Middle: the agent.** Each agent is the real CLI you already know, in its own pane.
 3. **Right: what it made.** Files, diffs, pull requests and pages open in the lane on the right.
-4. **Orange: your turn.** An orange ring with a dot in its centre means an agent is asking you something. It is the only state you have to answer.
+4. **Orange: your turn.** An orange dot means an agent is asking you something. It is the only state you have to answer.
 
 <iframe src="/embed/docs-embed.html?part=task-row&theme=dark" title="A task row, live component" height="140" loading="lazy"></iframe>
 
 <iframe src="/embed/docs-embed.html?part=status-colors&theme=dark" title="The four state colors, live component" height="220" loading="lazy"></iframe>
 
-Look at the row first, then the colors under it: yellow is your turn, green is finished and not looked at yet, blue is at work, and grey is seen.
+Look at the row first, then the colors under it: orange is your turn, green is finished and not looked at yet, a breathing grey dot is at work, and a faint grey ring is seen.
 The list groups the rows the same way, under **Needs You**, **Unread** and **Working**.
 
 ## Then do this
@@ -29,7 +29,7 @@ The list groups the rows the same way, under **Needs You**, **Unread** and **Wor
 1. **Install hide** for your system, and sign in to the agent CLIs you use: [macOS](/docs/start/install-macos/), [Windows](/docs/start/install-windows/) or [Linux](/docs/start/install-linux/).
 2. **Open a folder as a project.** In a terminal inside your repository, run `hide .`. Or press `⌘⇧N` (`Alt+Shift+N` on Windows and Linux) for **Add project**, then choose **Browse folder**.
 3. **Start three agents on the same task.** Press `⌘N` (`Ctrl+Shift+N` on Windows and Linux) to open the start panel. Write the task under **What should the agent do?**, choose the agent, and in the branch menu choose **Start on a new branch…** and name it. Press Enter. Do it three times with three branch names.
-4. **Watch the left list, keep the best one, and open its pull request.** Answer any yellow row, then tell the agent you like: `Commit your work and open a pull request.` Close the other two from their row's menu with **Close session**.
+4. **Watch the left list, keep the best one, and open its pull request.** Answer any orange row, then tell the agent you like: `Commit your work and open a pull request.` Close the other two from their row's menu with **Close session**.
 
 ### Notes on each step
 
@@ -55,8 +55,8 @@ A project on gitlab.com lists its merge requests in the same list, written `!12`
 
 ## What you will see
 
-- Three rows in the Tasks list, blue while the agents work.
-- A row turns yellow when its agent asks you something, and green when hide has confirmed it finished and you have not looked yet. A plain dot on a stopped row you have not read does not confirm the work is done; open it to see.
+- Three rows in the Tasks list, each with a breathing grey dot while its agent works.
+- A row turns orange when its agent asks you something, and green when hide has confirmed it finished and you have not looked yet. A plain dot on a stopped row you have not read does not confirm the work is done; open it to see.
 - After you ask for it, the row you like carries a PR mark and number.
 
 ## If it goes wrong

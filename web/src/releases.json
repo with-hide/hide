@@ -2,6 +2,58 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.3.2",
+      "date": "2026-12-03",
+      "highlights": [],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "A working agent shows a softly breathing grey dot, a waiting one a grey ring, and your turn a plain orange dot; a row slides to its new group when its state changes.",
+            "ko": "작업 중인 에이전트는 은은하게 숨 쉬는 회색 점, 기다리는 에이전트는 회색 고리, 내 차례는 주황 점으로 보이고, 상태가 바뀐 줄은 새 그룹으로 미끄러지듯 옮겨 가요.",
+            "zh-CN": "工作中的智能体显示为轻轻呼吸的灰色圆点，等待中的显示为灰色圆环，轮到你时显示为橙色圆点；状态变化的行会平滑地移到新的分组。",
+            "ja": "作業中のエージェントはゆっくり呼吸する灰色の点、待機中は灰色のリング、あなたの番はオレンジの点で表示され、状態が変わった行は新しいグループへ滑らかに移ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A Hide Bot thread answers the prompts and letters of the sessions it starts, and Needs You shows one row for the thread only when the bot asks you.",
+            "ko": "Hide Bot 스레드가 자기가 시작한 세션의 질문과 편지에 직접 답하고, 봇이 물어볼 때만 내 차례에 그 스레드 한 줄이 떠요.",
+            "zh-CN": "Hide Bot 线程会回答它启动的会话中的提问和信件，只有在机器人询问你时，“轮到你”中才会出现该线程的一行。",
+            "ja": "Hide Bot のスレッドが自分で始めたセッションの質問や手紙に答え、ボットがあなたに尋ねるときだけ「あなたの番」にそのスレッドが1行表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A subagent's approval keeps asking in Needs You until it is answered, even after the main session rests.",
+            "ko": "서브에이전트의 승인 요청은 메인 세션이 쉬어도 답할 때까지 내 차례에 남아요.",
+            "zh-CN": "即使主会话已停下，子智能体的批准请求也会一直留在“轮到你”中，直到你回答。",
+            "ja": "メインのセッションが休んでも、サブエージェントの承認依頼は答えるまで「あなたの番」に残ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A mission step that waits on another step says which one it waits on, instead of the Conductor.",
+            "ko": "다른 단계를 기다리는 미션 단계가 Conductor 대신 무엇을 기다리는지 보여 줘요.",
+            "zh-CN": "等待另一个步骤的任务步骤会显示它在等哪一步，而不再显示为在等 Conductor。",
+            "ja": "別のステップを待っているミッションのステップは、Conductor ではなく何を待っているかを表示します。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "When Hide has no session for an agent, a command's answer tells it to start again in its pane instead of retrying.",
+            "ko": "Hide가 에이전트의 세션을 찾지 못하면, 명령의 답이 다시 시도하라는 대신 패널에서 다시 시작하라고 알려 줘요.",
+            "zh-CN": "当 Hide 找不到智能体的会话时，命令的回复会让它在窗格中重新启动，而不是重试。",
+            "ja": "Hide がエージェントのセッションを見つけられないとき、コマンドの返答は再試行ではなくペインで起動し直すよう伝えます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.3.1",
       "date": "2026-12-02",
       "highlights": [],
@@ -121,6 +173,15 @@
             "ko": "패널 대화에서 우클릭하면 패널 메뉴가 열리고, 찾기 막대는 검색하는 패널 안에 떠요.",
             "zh-CN": "右键点击窗格中的对话会打开窗格菜单，查找栏会显示在正在搜索的窗格内。",
             "ja": "ペインの会話を右クリックするとペインのメニューが開き、検索バーは検索対象のペイン内に表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Scrolling up a pane conversation keeps reading older messages back to the session's first message instead of stopping after a few pages.",
+            "ko": "패널 대화에서 위로 스크롤하면 몇 페이지에서 멈추지 않고 세션의 첫 메시지까지 이전 대화를 계속 불러와요.",
+            "zh-CN": "在窗格对话中向上滚动时，会一直加载更早的消息直到会话的第一条，不再在几页后停止。",
+            "ja": "ペインの会話で上にスクロールすると、数ページで止まらずにセッションの最初のメッセージまで過去の会話を読み込み続けます。"
           }
         },
         {
