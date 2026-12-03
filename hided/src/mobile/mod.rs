@@ -606,6 +606,8 @@ impl Mobile {
         // off would otherwise connect again with nothing asked. They end
         // here, before anything can let them in, and the settings are written
         // after them, so a crash in between ends them again on the next start.
+        // A failed write does the same, and to a phone paired before the next
+        // write of the settings too: it fails closed, and the log says why.
         if settings.enabled == Some(false) {
             let ids: Vec<String> = phones.all().map(|phone| phone.id.clone()).collect();
             for id in ids {
@@ -617,7 +619,12 @@ impl Mobile {
                 }
             }
             settings.enabled = None;
-            store::write_logged(&store::settings_path(&config.state_dir), &settings);
+            if !store::write_logged(&store::settings_path(&config.state_dir), &settings) {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "phones_off.kept",
+                    "message": "the old switch stays off on disk: phones paired before the settings are written end at the next start",
+                }));
+            }
         }
         let push_mode = settings.push_mode;
         let starts = start::Desk::new({
@@ -3799,6 +3806,51 @@ mod tests {
                 assert!(again.authenticate(&credential).is_ok());
             }
         }
+    }
+
+    /// When the settings cannot be written after the switched-off phones end,
+    /// the phones still end, and the switch stays off on disk, so the next
+    /// start ends them again rather than letting one in.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn switched_off_phones_end_even_when_the_settings_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let credential = "a".repeat(64);
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let older = json!({ "enabled": false, "method": "relay", "push_mode": "always" });
+        std::fs::write(
+            store::settings_path(&state),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+        let record = json!({
+            "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+            "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+        });
+        std::fs::write(
+            store::phones_path(&state),
+            serde_json::to_vec(&json!({ "phones": [record] })).unwrap(),
+        )
+        .unwrap();
+        let writable =
+            |mode| std::fs::set_permissions(&state, std::fs::Permissions::from_mode(mode)).unwrap();
+        writable(0o500);
+        // An account that writes past permissions cannot fail the write.
+        if std::fs::write(state.join("probe"), b"").is_ok() {
+            writable(0o700);
+            return;
+        }
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = test_mobile(directory.path(), &gate);
+        let refused = mobile.authenticate(&credential).is_err();
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(store::settings_path(&state)).unwrap()).unwrap();
+        writable(0o700);
+        assert!(refused);
+        assert_eq!(mobile.lock().phones.all().count(), 0);
+        assert_eq!(saved["enabled"], false);
     }
 
     /// A notice held for the relay link is neither kept nor sent once its
