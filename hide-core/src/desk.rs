@@ -1447,6 +1447,13 @@ pub(crate) struct DeskStore {
 
 impl DeskStore {
     pub(crate) fn new(path: PathBuf) -> Self {
+        Self::with_encoder(path, encode)
+    }
+
+    pub(crate) fn with_encoder(
+        path: PathBuf,
+        encode: fn(&Stored) -> Result<Vec<u8>, String>,
+    ) -> Self {
         Self {
             file: LatestFile::new(path.clone(), "hide-desk-save", "desk", "desk_store", encode),
             path,

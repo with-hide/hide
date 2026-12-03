@@ -339,9 +339,7 @@ pub fn desk_bots_store(state_dir: &Path) -> PathBuf {
 /// (D-17), under Desk's folder `desk`; the default bot runs in Desk's own
 /// working folder (`hide_desk::adapter::work_dir`), where its stored
 /// sessions load. Never a Project (D-31).
-pub fn desk_bot_dir(desk: &Path, bot: &str) -> PathBuf {
-    desk.join("bots").join(bot)
-}
+pub const DESK_BOTS_FOLDER: &str = "bots";
 
 /// `desk.json` as it was before its conversation became thread 1, written
 /// once and readable by its owner alone, so a downgrade can be put back by
