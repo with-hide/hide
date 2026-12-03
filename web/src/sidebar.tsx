@@ -29,10 +29,10 @@ import { cn } from "./lib/utils";
 import { agentNumber, sidebarAgentNumbers } from "./numbering";
 import { checkoutAgentRows, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
-import { SidebarMissionRow, useEveryDeviceMissionAsks } from "./components/sidebar-mission-row";
-import { SidebarAutomationLookRow, SidebarAutomationRow, useEveryDeviceAutomationAsks, useEveryDeviceAutomationLooks } from "./components/sidebar-automation-row";
+import { SidebarMissionRow, useFrontMissionAsks } from "./components/sidebar-mission-row";
+import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
 import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks } from "./ownAsks";
-import { SidebarDeskAskRow, useEveryDeviceDeskAsks } from "./components/sidebar-desk-ask-row";
+import { SidebarDeskAskRow, useFrontDeskAsks } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
@@ -519,12 +519,12 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const catalogText = useShellStore((s) => (tool ? null : (catalogLineOf(s.rest, t)?.text ?? null)));
   const catalogLine = catalogState && catalogText ? { state: catalogState, text: catalogText } : null;
   const raisedOpen = useUiStore((s) => s.raisedOpen);
-  // Needs You lists every device's rows, the front device's first; the rest of the list is the front device's.
-  const missionAsks = useEveryDeviceMissionAsks(frontId);
-  const automationAsks = useEveryDeviceAutomationAsks(frontId);
-  const automationLooks = useEveryDeviceAutomationLooks(frontId);
+  // Needs You lists what the front device's tile counts (`tileDevices`): another device's turn is its own tile's number.
+  const missionAsks = useFrontMissionAsks(frontId);
+  const automationAsks = useFrontAutomationAsks(frontId);
+  const automationLooks = useFrontAutomationLooks(frontId);
   // A Hide Bot thread that asks is its own line too (PRD hide-bot-threads D-29, B54).
-  const deskAsked = useEveryDeviceDeskAsks(frontId);
+  const deskAsked = useFrontDeskAsks(frontId);
   const asks = useMemo(() => [...missionOwnAsks(missionAsks), ...automationOwnAsks(automationAsks, automationLooks), ...deskOwnAsks(deskAsked)], [missionAsks, automationAsks, automationLooks, deskAsked]);
   // It reads the devices and their connections alone, so it is read again only when those move.
   const elsewhere = useMemo(() => elsewhereNeedsYou(useShellStore.getState().rest, localAgents, frontId), [devices, remoteStatuses, localAgents, frontId]);
