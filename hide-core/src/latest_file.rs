@@ -435,9 +435,7 @@ impl<T: Send + 'static> LatestFiles<T> {
         let shared = Arc::clone(&self.shared);
         let (component, subject, encode) = (self.component, self.subject, self.encode);
         #[cfg(test)]
-        let refused = self
-            .refuse_start
-            .load(std::sync::atomic::Ordering::Relaxed);
+        let refused = self.refuse_start.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(test))]
         let refused = false;
         let started = if refused {
@@ -709,11 +707,8 @@ mod tests {
 
         std::fs::remove_file(&folder).unwrap();
         std::fs::create_dir(&folder).unwrap();
-        let first = files.save_written(
-            index.clone(),
-            "index naming 1, seen".to_owned(),
-            Tier::Root,
-        );
+        let first =
+            files.save_written(index.clone(), "index naming 1, seen".to_owned(), Tier::Root);
         let newer = files.save_written(
             index.clone(),
             "index naming 1, seen again".to_owned(),
