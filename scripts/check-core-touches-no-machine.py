@@ -126,9 +126,11 @@ STORES = {
     "hide-core/src/desk/bots.rs": (
         4,
         "Hide Bot's bots (PRD Hide Bot 2 D-17): each made bot's folder under "
-        "Desk's folder in the core's state folder, made owner-only, looked for "
-        "before its Memory is switched off, and removed with the bot's picture "
-        "from Desk's sent files when the bot is deleted",
+        "Desk's folder in the core's state folder, made owner-only before its "
+        "Memory is turned on and removed when the bot is deleted, its replaced "
+        "or deleted picture removed from Desk's sent files only, and Desk's "
+        "folder read once at start with its links followed so no spelling of "
+        "it becomes a project (B31)",
     ),
     "hide-core/src/diagnostics.rs": (7, "the core's own log file"),
     "hide-core/src/engine/own/store.rs": (
