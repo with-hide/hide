@@ -26,7 +26,7 @@ use hide_relay_protocol::{
     admission::{ClientMessage, MAX_CONTROL, Refusal, ServerMessage},
     frame::{Frame, MAX_FRAME},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::store::ServeRecord;
@@ -119,6 +119,14 @@ async fn refuse(socket: &mut WebSocket, reason: Refusal) {
 /// ends. Nothing about the caller is logged, so a request's forwarded
 /// address and tailnet login never reach a record.
 pub async fn serve(mut socket: WebSocket, mobile: Arc<Mobile>) {
+    // The door answers only while the roads run (a phone paired, or the QR
+    // window wanting a code), as the relay link does: no keys are made for
+    // a caller when no phone could be served.
+    if !mobile.wanted() {
+        refused("not_wanted");
+        refuse(&mut socket, Refusal::DeviceOffline).await;
+        return;
+    }
     let Some(_seat) = mobile.door.seat() else {
         refused("connection_limit");
         refuse(&mut socket, Refusal::ConnectionLimit).await;
@@ -249,21 +257,64 @@ async fn check(
     }
 }
 
-fn unavailable(reason: &str) {
-    hide_core::diagnostic!(json!({
-        "component": "mobile_direct", "kind": "door.unavailable", "reason": reason,
-    }));
+fn unavailable(reason: &str) -> Value {
+    json!({ "component": "mobile_direct", "kind": "door.unavailable", "reason": reason })
 }
 
-fn record_transport_failure(failure: &CommandFailure, step: &str) {
-    hide_core::diagnostic!(json!({
+fn transport_failure(failure: &CommandFailure, step: &str) -> Value {
+    json!({
         "component": "mobile_transport",
         "kind": "serve.failed",
         "step": step,
         "command": failure.command,
         "exit_code": failure.exit_code,
         "stderr": failure.stderr.chars().take(2000).collect::<String>(),
-    }));
+    })
+}
+
+/// Whether `record` says something other than the last reason the door gave,
+/// which it becomes.
+fn said_anew(said: &mut Option<Value>, record: &Value) -> bool {
+    if said.as_ref() == Some(record) {
+        return false;
+    }
+    *said = Some(record.clone());
+    true
+}
+
+/// How long the background clock waits before it asks Tailscale again, after
+/// `failures` passes in a row that could not open the door: a minute, doubled
+/// for each, up to sixteen. A change of what the roads need (the QR window
+/// opening, a phone pairing) still runs a pass at once.
+pub(super) fn door_interval(failures: u32) -> Duration {
+    super::BACKGROUND_INTERVAL * 2u32.pow(failures.min(4))
+}
+
+/// How long a loopback port may take to answer whether anything listens
+/// there; a closed port on Windows answers only after its retries.
+const LISTEN_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Whether nothing listens on loopback `port`: the connection was refused.
+/// A port that answers, or does not say within the deadline, counts as held.
+async fn nothing_listens(port: u16) -> bool {
+    matches!(
+        tokio::time::timeout(
+            LISTEN_DEADLINE,
+            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)),
+        )
+        .await,
+        Ok(Err(_))
+    )
+}
+
+/// What one pass of the door came to.
+enum Outcome {
+    /// The door stands and its own check answered: the phones are told.
+    Open(String),
+    /// Nothing is wanted, or Tailscale is not installed: no door, no fault.
+    Closed,
+    /// The door could not open, and the reason is recorded.
+    Failed,
 }
 
 impl Mobile {
@@ -290,21 +341,47 @@ impl Mobile {
                 inner.settings.serve.clone(),
             )
         };
+        let outcome = self.door_outcome(wanted, record).await;
+        {
+            let mut inner = self.lock();
+            if matches!(outcome, Outcome::Failed) {
+                inner.door_failures = inner.door_failures.saturating_add(1);
+            } else {
+                inner.door_failures = 0;
+                inner.door_said = None;
+            }
+        }
+        self.announce(match outcome {
+            Outcome::Open(name) => Some(name),
+            Outcome::Closed | Outcome::Failed => None,
+        });
+    }
+
+    /// Records why the door is not open, once per reason: a pass that fails
+    /// the same way each time (Tailscale with HTTPS certificates off is a
+    /// common resting state) adds nothing until the reason changes or the
+    /// door opens.
+    fn say(&self, record: Value) {
+        if said_anew(&mut self.lock().door_said, &record) {
+            hide_core::diagnostic!(record);
+        }
+    }
+
+    async fn door_outcome(&self, wanted: bool, record: Option<ServeRecord>) -> Outcome {
         let program = self.config.cli.resolve();
         let record = match record {
             Some(old) if !wanted || old.https_port != DIRECT_PORT => {
                 match program.as_deref() {
                     Some(program) => {
                         if self.remove_recorded(program, &old).await.is_err() {
-                            self.announce(None);
-                            return;
+                            return Outcome::Failed;
                         }
                     }
                     None => {
                         // Nothing can remove it now; a Tailscale that comes
-                        // back with the entry finds it unrecorded, someone
-                        // else's to keep or remove.
-                        unavailable("cli_missing_with_entry");
+                        // back with the entry finds it unrecorded, and judges
+                        // it by what it points at (`open_door`).
+                        self.say(unavailable("cli_missing_with_entry"));
                         self.set_record(None);
                     }
                 }
@@ -313,39 +390,34 @@ impl Mobile {
             record => record,
         };
         if !wanted {
-            self.announce(None);
-            return;
+            return Outcome::Closed;
         }
         let Some(program) = program else {
-            self.announce(None);
-            return;
+            return Outcome::Closed;
         };
         let status = match tailscale::status(&program).await {
             Ok(status) => status,
             Err(failure) => {
-                record_transport_failure(&failure, "status");
-                self.announce(None);
-                return;
+                self.say(transport_failure(&failure, "status"));
+                return Outcome::Failed;
             }
         };
         let Some(name) = status.door_name().map(str::to_owned) else {
-            unavailable(if !status.logged_in {
+            self.say(unavailable(if !status.logged_in {
                 "logged_out"
             } else if !status.magic_dns {
                 "magic_dns_off"
             } else {
                 "https_off"
-            });
-            self.announce(None);
-            return;
+            }));
+            return Outcome::Failed;
         };
         if self
             .open_door(&program, &name, record.as_ref())
             .await
             .is_err()
         {
-            self.announce(None);
-            return;
+            return Outcome::Failed;
         }
         let checked = (name.clone(), self.config.port);
         if self.lock().door_checked.as_ref() != Some(&checked) {
@@ -356,15 +428,14 @@ impl Mobile {
                 format!("wss://{name}:{DIRECT_PORT}{DOOR_PATH}")
             };
             if let Err(message) = check(&address, &mut stopping).await {
-                hide_core::diagnostic!(json!({
+                self.say(json!({
                     "component": "mobile_direct", "kind": "door.check_failed", "message": message,
                 }));
-                self.announce(None);
-                return;
+                return Outcome::Failed;
             }
             self.lock().door_checked = Some(checked);
         }
-        self.announce(Some(name));
+        Outcome::Open(name)
     }
 
     /// Sets the name the phones' `hello` carries; a change is recorded.
@@ -397,13 +468,13 @@ impl Mobile {
         record: &ServeRecord,
     ) -> Result<(), ()> {
         let serve = tailscale::serve_status(program).await.map_err(|failure| {
-            record_transport_failure(&failure, "check");
+            self.say(transport_failure(&failure, "check"));
         })?;
         match tailscale::ownership(&serve, &record.dns_name, record.https_port, Some(record)) {
             Ok(Ownership::Ours { .. }) | Ok(Ownership::Foreign { ours_too: true, .. }) => {
                 tailscale::serve_remove(program, record.https_port)
                     .await
-                    .map_err(|failure| record_transport_failure(&failure, "remove"))?;
+                    .map_err(|failure| self.say(transport_failure(&failure, "remove")))?;
                 hide_core::diagnostic!(json!({
                     "component": "mobile_transport", "kind": "serve.removed",
                     "https_port": record.https_port, "port": record.port,
@@ -416,7 +487,7 @@ impl Mobile {
                 Ok(())
             }
             Err(message) => {
-                hide_core::diagnostic!(json!({
+                self.say(json!({
                     "component": "mobile_transport", "kind": "serve.unreadable", "message": message,
                 }));
                 Err(())
@@ -436,22 +507,55 @@ impl Mobile {
         let port = self.config.port;
         let serve = tailscale::serve_status(program)
             .await
-            .map_err(|failure| record_transport_failure(&failure, "check"))?;
+            .map_err(|failure| self.say(transport_failure(&failure, "check")))?;
         let owned = tailscale::ownership(&serve, name, DIRECT_PORT, record).map_err(|message| {
-            hide_core::diagnostic!(json!({
+            self.say(json!({
                 "component": "mobile_transport", "kind": "serve.unreadable", "message": message,
             }));
         })?;
         match owned {
             Ownership::Ours { port: current } if current == port => return Ok(()),
+            // Hide's own entry for this daemon that its record lost (another
+            // Tailscale account was current for a while): taken back as is.
+            Ownership::Unclaimed { port: current } if current == port => {
+                self.set_record(Some(ServeRecord {
+                    dns_name: name.to_owned(),
+                    https_port: DIRECT_PORT,
+                    port,
+                    added_at: now_ms() / 1000,
+                }));
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_transport", "kind": "serve.adopted", "port": port,
+                }));
+                return Ok(());
+            }
+            // An entry left by a daemon that is gone (one killed with its
+            // state folder, or one whose record was lost): nothing listens
+            // where it points, so it serves no one and is replaced. One whose
+            // target answers is someone's and stays.
+            Ownership::Unclaimed { port: stray } if nothing_listens(stray).await => {
+                tailscale::serve_remove(program, DIRECT_PORT)
+                    .await
+                    .map_err(|failure| self.say(transport_failure(&failure, "remove")))?;
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_transport", "kind": "serve.replaced_stale", "port": stray,
+                }));
+            }
+            Ownership::Unclaimed { port: stray } => {
+                self.say(json!({
+                    "component": "mobile_transport", "kind": "serve.foreign",
+                    "target": tailscale::proxy_target(stray),
+                }));
+                return Err(());
+            }
             Ownership::Foreign { target, ours_too } => {
                 if ours_too {
                     match tailscale::serve_remove(program, DIRECT_PORT).await {
                         Ok(()) => self.set_record(None),
-                        Err(failure) => record_transport_failure(&failure, "remove"),
+                        Err(failure) => self.say(transport_failure(&failure, "remove")),
                     }
                 }
-                hide_core::diagnostic!(json!({
+                self.say(json!({
                     "component": "mobile_transport", "kind": "serve.foreign", "target": target,
                 }));
                 return Err(());
@@ -459,7 +563,7 @@ impl Mobile {
             Ownership::Ours { .. } => {
                 tailscale::serve_remove(program, DIRECT_PORT)
                     .await
-                    .map_err(|failure| record_transport_failure(&failure, "remove"))?;
+                    .map_err(|failure| self.say(transport_failure(&failure, "remove")))?;
                 self.set_record(None);
             }
             Ownership::Free => {}
@@ -476,7 +580,7 @@ impl Mobile {
         self.set_record(Some(record.clone()));
         self.lock().door_checked = None;
         if let Err(failure) = tailscale::serve_add(program, DIRECT_PORT, port).await {
-            record_transport_failure(&failure, "add");
+            self.say(transport_failure(&failure, "add"));
             // Cleared only when a fresh read shows the entry absent; a record
             // with no entry behind it reads as Free on the next pass.
             let absent = tailscale::serve_status(program).await.is_ok_and(|serve| {
@@ -496,11 +600,11 @@ impl Mobile {
         }));
         let confirmed = tailscale::serve_status(program)
             .await
-            .map_err(|failure| record_transport_failure(&failure, "check"))?;
+            .map_err(|failure| self.say(transport_failure(&failure, "check")))?;
         match tailscale::ownership(&confirmed, name, DIRECT_PORT, Some(&record)) {
             Ok(Ownership::Ours { port: current }) if current == port => Ok(()),
             other => {
-                hide_core::diagnostic!(json!({
+                self.say(json!({
                     "component": "mobile_transport", "kind": "serve.unconfirmed",
                     "found": format!("{other:?}"),
                 }));
@@ -543,6 +647,30 @@ mod tests {
         assert_eq!(named, Some(DIRECT_PORT));
         // Never a port Tailscale lets Funnel publish.
         assert!(![443, 8443, 10000].contains(&DIRECT_PORT));
+    }
+
+    /// A pass that fails the same way each minute records it once; another
+    /// reason is recorded at once.
+    #[test]
+    fn a_reason_is_recorded_once_until_it_changes() {
+        let mut said = None;
+        assert!(said_anew(&mut said, &unavailable("https_off")));
+        assert!(!said_anew(&mut said, &unavailable("https_off")));
+        assert!(said_anew(&mut said, &unavailable("logged_out")));
+        assert!(said_anew(&mut said, &unavailable("https_off")));
+    }
+
+    /// The background clock slows after each pass that could not open the
+    /// door, a minute doubled up to sixteen, and is a minute again once a
+    /// pass opens it.
+    #[test]
+    fn the_clock_slows_after_failed_passes_up_to_sixteen_minutes() {
+        let minutes = |failures| door_interval(failures).as_secs() / 60;
+        assert_eq!(
+            (0..7).map(minutes).collect::<Vec<_>>(),
+            [1, 2, 4, 8, 16, 16, 16]
+        );
+        assert_eq!(minutes(u32::MAX), 16);
     }
 
     #[test]

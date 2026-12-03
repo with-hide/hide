@@ -25,10 +25,14 @@ use super::store::ServeRecord;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Which tailscale CLI to run. Tailscale's serve entries belong to the
-/// machine, not to a state folder, so like the guardrails file
-/// (`Env::account_state_folder`) only the account's own core looks for the
-/// system's CLI: a core on any other folder, which is every test and every
-/// isolated run, runs one only when `HIDE_TAILSCALE_BIN` names it.
+/// machine, not to a state folder or a HOME, so only the account's own core
+/// looks for the system's CLI: one on the account's state folder
+/// (`Env::account_state_folder`, as for the guardrails file) under the
+/// account's own home as the system names it
+/// (`hide_platform::user_agents::is_account_home`, as for the login agents).
+/// Any other core, which is every test and every isolated run, whether it is
+/// isolated by HIDE_STATE_DIR or by HOME alone, runs one only when
+/// `HIDE_TAILSCALE_BIN` names it.
 #[derive(Clone, Debug)]
 pub enum CliSource {
     /// `HIDE_TAILSCALE_BIN`, the only path tried; one that does not exist
@@ -43,16 +47,20 @@ pub enum CliSource {
 }
 
 impl CliSource {
-    /// The source a core on its state folder uses: `pinned` when set, the
-    /// system's when the folder is the account's own, none otherwise.
+    /// The source a core on its state folder, with HOME `home`, uses:
+    /// `pinned` when set, the system's when the folder and the home are the
+    /// account's own, none otherwise.
     pub fn new(
         pinned: Option<PathBuf>,
         account_state_folder: bool,
+        home: &Path,
         search_path: Option<String>,
     ) -> Self {
         match pinned {
             Some(path) => Self::Pinned(path),
-            None if account_state_folder => Self::Account { search_path },
+            None if account_state_folder && hide_platform::user_agents::is_account_home(home) => {
+                Self::Account { search_path }
+            }
             None => Self::Off,
         }
     }
@@ -68,7 +76,9 @@ impl CliSource {
                 }
                 search_path
                     .as_deref()
-                    .and_then(|path| hide_platform::programs::Program::find(path.as_ref(), "tailscale"))
+                    .and_then(|path| {
+                        hide_platform::programs::Program::find(path.as_ref(), "tailscale")
+                    })
                     .map(hide_platform::programs::Program::into_path)
             }
             Self::Off => None,
@@ -261,6 +271,11 @@ pub enum Ownership {
     Free,
     /// Only the entry hide recorded, proxying to the daemon's `port`.
     Ours { port: u16 },
+    /// Only one entry, in the shape hide adds (the `/` handler on this name's
+    /// port proxying to a loopback `port`), that the record does not name:
+    /// hide's own from a daemon whose record is gone, or someone's, which
+    /// the door tells apart by whether anything listens on `port`.
+    Unclaimed { port: u16 },
     /// Something hide did not add; `target` names it for the diagnostic.
     /// `ours_too` is set when hide's recorded entry sits beside it.
     Foreign { target: String, ours_too: bool },
@@ -269,6 +284,11 @@ pub enum Ownership {
 /// The proxy target hide gives `tailscale serve` for a daemon port.
 pub fn proxy_target(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
+}
+
+/// The daemon port of a proxy target in the shape [`proxy_target`] writes.
+fn loopback_port(target: &str) -> Option<u16> {
+    target.strip_prefix("http://127.0.0.1:")?.parse().ok()
 }
 
 /// Reads `serve status --json` for HTTPS port `https_port` of `dns_name`:
@@ -290,6 +310,9 @@ pub fn ownership(
         .map(|record| record.port);
     let mut ours = None;
     let mut foreign = Vec::new();
+    // The loopback port of each foreign `/` handler on this very name, in
+    // hide's own shape, beside the list it is in.
+    let mut unclaimed = Vec::new();
     let host = format!("{dns_name}:{https_port}");
     let suffix = format!(":{https_port}");
     if let Some(web) = serve.get("Web").and_then(Value::as_object) {
@@ -306,6 +329,11 @@ pub fn ownership(
                 if is_ours {
                     ours = recorded_port;
                 } else {
+                    if key == &host && path == "/" {
+                        unclaimed.push(proxy.and_then(loopback_port));
+                    } else {
+                        unclaimed.push(None);
+                    }
                     let target = proxy
                         .map(str::to_owned)
                         .or_else(|| {
@@ -329,6 +357,10 @@ pub fn ownership(
             .and_then(Value::as_str)
             .unwrap_or("a TCP forward");
         foreign.push(format!("tcp :{https_port} → {target}"));
+        unclaimed.push(None);
+    }
+    if let ([_], [Some(port)], None) = (foreign.as_slice(), unclaimed.as_slice(), ours) {
+        return Ok(Ownership::Unclaimed { port: *port });
     }
     Ok(match (foreign.first(), ours) {
         (Some(first), ours) => Ownership::Foreign {
@@ -429,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn a_port_belongs_to_hide_only_when_it_matches_the_record() {
+    fn a_port_is_hides_by_its_record_and_unclaimed_only_in_hides_shape() {
         let ours = json!({"TCP": {"47443": {"HTTPS": true}}, "Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:4000"}}}}});
         assert_eq!(
             ownership(
@@ -441,29 +473,36 @@ mod tests {
             .unwrap(),
             Ownership::Ours { port: 4000 }
         );
-        // The same entry without a record is someone else's.
-        assert!(matches!(
-            ownership(&ours, "mac.tailnet.ts.net", 47443, None).unwrap(),
-            Ownership::Foreign {
-                ours_too: false,
-                ..
-            }
-        ));
-        // A record for another daemon port, or another HTTPS port, does not claim it either.
-        assert!(matches!(
-            ownership(
-                &ours,
-                "mac.tailnet.ts.net",
-                47443,
-                Some(&record(47443, 5000))
-            )
-            .unwrap(),
-            Ownership::Foreign { .. }
-        ));
-        assert!(matches!(
-            ownership(&ours, "mac.tailnet.ts.net", 47443, Some(&record(443, 4000))).unwrap(),
-            Ownership::Foreign { .. }
-        ));
+        // The same entry without a record, or with a record for another
+        // daemon port or HTTPS port, is unclaimed: the door asks its port.
+        for record in [None, Some(record(47443, 5000)), Some(record(443, 4000))] {
+            assert_eq!(
+                ownership(&ours, "mac.tailnet.ts.net", 47443, record.as_ref()).unwrap(),
+                Ownership::Unclaimed { port: 4000 }
+            );
+        }
+        // Anything but hide's shape is someone else's: another path, a
+        // target off loopback, or a second handler beside it.
+        for theirs in [
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/app": {"Proxy": "http://127.0.0.1:4000"}}}}}),
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/": {"Proxy": "http://192.168.1.2:4000"}}}}}),
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/": {"Path": "/srv"}}}}}),
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {
+                "/": {"Proxy": "http://127.0.0.1:4000"},
+                "/grafana": {"Proxy": "http://127.0.0.1:3000"},
+            }}}}),
+        ] {
+            assert!(
+                matches!(
+                    ownership(&theirs, "mac.tailnet.ts.net", 47443, None).unwrap(),
+                    Ownership::Foreign {
+                        ours_too: false,
+                        ..
+                    }
+                ),
+                "{theirs}"
+            );
+        }
         assert_eq!(
             ownership(
                 &json!({}),
@@ -518,27 +557,31 @@ mod tests {
         let missing = CliSource::new(
             Some(dir.path().join("tailscale")),
             true,
+            dir.path(),
             Some("/usr/bin:/bin".into()),
         );
         assert_eq!(missing.resolve(), None);
         let script = dir.path().join("tailscale");
         std::fs::write(&script, "#!/bin/sh\n").unwrap();
         assert_eq!(
-            CliSource::new(Some(script.clone()), false, None).resolve(),
+            CliSource::new(Some(script.clone()), false, dir.path(), None).resolve(),
             Some(script)
         );
     }
 
-    /// A core on a state folder other than the account's (a test's, an
-    /// isolated run's) finds no Tailscale, even with one on its search path
-    /// and the system's app installed, so it never adds a serve entry to the
-    /// machine's tailnet name; the account's own core finds it there.
+    /// A core on a state folder other than the account's, or under a HOME
+    /// other than the account's (a test's, an isolated run's), finds no
+    /// Tailscale, even with one on its search path and the system's app
+    /// installed, so it never adds a serve entry to the machine's tailnet
+    /// name; the account's own core finds it there.
     #[test]
     fn only_the_accounts_own_core_looks_for_the_systems_tailscale() {
         let dir = tempfile::tempdir().unwrap();
-        let program = dir
-            .path()
-            .join(if cfg!(windows) { "tailscale.exe" } else { "tailscale" });
+        let program = dir.path().join(if cfg!(windows) {
+            "tailscale.exe"
+        } else {
+            "tailscale"
+        });
         std::fs::write(&program, "#!/bin/sh\n").unwrap();
         #[cfg(unix)]
         {
@@ -546,7 +589,17 @@ mod tests {
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let search = Some(dir.path().to_string_lossy().into_owned());
-        assert_eq!(CliSource::new(None, false, search.clone()).resolve(), None);
-        assert!(CliSource::new(None, true, search).resolve().is_some());
+        let own = hide_platform::user_agents::account_home().unwrap();
+        assert_eq!(
+            CliSource::new(None, false, &own, search.clone()).resolve(),
+            None
+        );
+        // Isolated by HOME alone: the fake home's default folder is "the
+        // account's" by name, and still not the account's.
+        assert_eq!(
+            CliSource::new(None, true, dir.path(), search.clone()).resolve(),
+            None
+        );
+        assert!(CliSource::new(None, true, &own, search).resolve().is_some());
     }
 }

@@ -103,12 +103,12 @@ impl UserAgents {
     /// account's whatever HOME says, so a test's HOME, or an isolated run's,
     /// would otherwise install into the account's real ones.
     pub fn of_home(home: &Path) -> Self {
-        let own = account_home().and_then(|own| crate::fs::identity::canonical(&own));
-        match (own, crate::fs::identity::canonical(home)) {
-            (Ok(own), Ok(home)) if own == home => Self::current(),
-            _ => Self {
+        if is_account_home(home) {
+            Self::current()
+        } else {
+            Self {
                 system: System::None(NOT_THE_ACCOUNT_HOME),
-            },
+            }
         }
     }
 
@@ -369,6 +369,19 @@ pub struct LoginAgent<'a> {
     /// listed under the name of whoever signed its program. systemd and
     /// Task Scheduler keep no such tie and write nothing of it.
     pub app: &'a str,
+}
+
+/// Whether `home` is the account's own home as the system names it
+/// ([`account_home`]), whatever HOME says. What belongs to the machine or
+/// the account rather than to a HOME (its login agents, its Tailscale) is
+/// reached only from there, so a test's HOME, or an isolated run's, never
+/// reaches the real one.
+pub fn is_account_home(home: &Path) -> bool {
+    let own = account_home().and_then(|own| crate::fs::identity::canonical(&own));
+    matches!(
+        (own, crate::fs::identity::canonical(home)),
+        (Ok(own), Ok(home)) if own == home
+    )
 }
 
 /// The account's home from the user database, independent of HOME overrides.

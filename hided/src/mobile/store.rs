@@ -58,12 +58,17 @@ fn legacy_https_port() -> u16 {
     443
 }
 
-/// An older build also kept the phone switch (`enabled`), the connection
-/// method and the last tailnet name here; this one reads past them, since
-/// phones connect whenever one is paired and the road is chosen per
-/// connection (mission-127).
+/// An older build also kept the connection method and the last tailnet name
+/// here; this one reads past them, since phones connect whenever one is
+/// paired and the road is chosen per connection (mission-127).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MobileSettings {
+    /// An older build's phone switch, read and never written: `false` says
+    /// the operator had turned phone access off, so the phones it kept end
+    /// once at the next start (`Mobile::start`), and the write after that
+    /// drops it.
+    #[serde(default, skip_serializing)]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub relay_keys: Option<RelayKeys>,
     #[serde(default)]

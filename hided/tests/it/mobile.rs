@@ -15,7 +15,7 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use hide_relay_protocol::{
-    admission::{ClientMessage, ServerMessage},
+    admission::{ClientMessage, Refusal, ServerMessage},
     noise::Session,
     qr::PairingQr,
 };
@@ -537,7 +537,34 @@ async fn nothing_runs_without_a_phone_or_a_qr_window() {
         "no relay link"
     );
     assert_eq!(daemon.fake.calls(), "", "no tailscale command (B1)");
+    // The door answers nobody either, and makes no keys for a caller.
+    door_closed(daemon.port()).await;
+    let saved: Value = std::fs::read(dir.path().join("state/mobile.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    assert!(saved["relay_keys"].is_null(), "{saved}");
     daemon.stop();
+}
+
+/// Asserts the door refuses a caller before it names a room, as the relay
+/// says a computer is offline while its link is down.
+async fn door_closed(port: u16) {
+    let (mut door, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/phone"))
+        .await
+        .unwrap();
+    let Some(Ok(Message::Text(text))) = door.next().await else {
+        panic!("a refusal");
+    };
+    assert!(
+        matches!(
+            ServerMessage::decode(&text),
+            Ok(ServerMessage::Refused {
+                reason: Refusal::DeviceOffline
+            })
+        ),
+        "{text}"
+    );
 }
 
 /// mission-127: while a phone is paired or the QR window wants a code, hide's
@@ -570,7 +597,6 @@ async fn the_door_opens_on_its_port_and_a_phone_runs_its_session_there() {
     let (mut socket, answer) = pair(port, &qr).await;
     assert_eq!(answer["type"], "paired", "{answer}");
     assert_eq!(answer["name"], "iPhone");
-    let credential = answer["credential"].as_str().unwrap().to_owned();
     let phone_id = answer["phone_id"].as_str().unwrap().to_owned();
     let hello = loop {
         let frame = next_frame(&mut socket).await.expect("hello");
@@ -610,8 +636,8 @@ async fn the_door_opens_on_its_port_and_a_phone_runs_its_session_there() {
         revoked,
         Some(json!({"type": "refused", "reason": "revoked"}))
     );
-    let (_again, answer) = phone(port, &qr, &credential).await;
-    assert_eq!(answer, json!({"type": "refused", "reason": "revoked"}));
+    // With no phone left the door closes with the relay link.
+    door_closed(port).await;
     daemon.running.mobile.reconcile().await;
     assert!(daemon.fake.proxy(DIRECT_PORT).is_none());
     assert!(
@@ -674,8 +700,10 @@ async fn a_door_that_cannot_open_is_never_named_and_the_relay_carries_the_phone(
     let dir = tempfile::tempdir().unwrap();
     let mut daemon = Daemon::start(dir.path()).await;
     let port = daemon.port();
+    // Someone's own server, alive on the port their entry points at.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let theirs = json!({"TCP": {DIRECT_PORT.to_string(): {"HTTPS": true}},
-        "Web": {format!("{DNS}:{DIRECT_PORT}"): {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}});
+        "Web": {format!("{DNS}:{DIRECT_PORT}"): {"Handlers": {"/": {"Proxy": format!("http://127.0.0.1:{}", server.local_addr().unwrap().port())}}}}});
     daemon.fake.set_serve(theirs);
     let (_socket, qr, _phone_id, credential) = daemon.paired_phone().await;
     daemon.running.mobile.reconcile().await;
@@ -771,6 +799,61 @@ async fn a_restart_on_a_new_port_moves_hides_entry() {
     daemon.stop();
 }
 
+/// An entry in hide's shape that the record does not name is judged by what
+/// it points at: this daemon's own port is taken back as it is (a record
+/// another Tailscale account overwrote), and a port nothing listens on (a
+/// daemon killed with its state folder) is replaced, so neither leaves the
+/// door closed for good.
+#[tokio::test]
+async fn an_unrecorded_entry_is_taken_back_when_it_is_this_daemons_or_its_target_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let fake = FakeTailscale::new(dir.path());
+    fake.ready();
+    fake.add_entry(DIRECT_PORT, &format!("http://127.0.0.1:{gone}"));
+    let mut daemon = Daemon::start_with(dir.path(), fake).await;
+    let port = daemon.port();
+    daemon.show_qr().await;
+    daemon.running.mobile.reconcile().await;
+    assert_eq!(
+        daemon.fake.proxy(DIRECT_PORT),
+        Some(format!("http://127.0.0.1:{port}"))
+    );
+    let calls = daemon.fake.calls();
+    assert_eq!(calls.matches("off").count(), 1, "{calls}");
+    assert_eq!(calls.matches("--bg").count(), 1, "{calls}");
+
+    // The record lost, the entry to this daemon stays and is recorded again.
+    let mobile_json = dir.path().join("state/mobile.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&mobile_json).unwrap()).unwrap();
+    saved["serve"]["dns_name"] = json!("other.tailnet.ts.net");
+    std::fs::write(&mobile_json, saved.to_string()).unwrap();
+    daemon.running.mobile.shutdown().await;
+    daemon.stop();
+    let fake = FakeTailscale::new(dir.path());
+    fake.ready();
+    let mut daemon = Daemon::start_with(dir.path(), fake).await;
+    let port = daemon.port();
+    daemon
+        .fake
+        .add_entry(DIRECT_PORT, &format!("http://127.0.0.1:{port}"));
+    let before = daemon.fake.calls();
+    daemon.show_qr().await;
+    daemon.running.mobile.reconcile().await;
+    let calls = daemon.fake.calls();
+    let since = &calls[before.len()..];
+    assert!(!since.contains("--bg") && !since.contains("off"), "{since}");
+    let saved: Value = serde_json::from_slice(&std::fs::read(&mobile_json).unwrap()).unwrap();
+    assert_eq!(saved["serve"]["dns_name"], DNS, "{saved}");
+    assert_eq!(saved["serve"]["port"], port, "{saved}");
+    daemon.running.mobile.shutdown().await;
+    daemon.stop();
+}
+
 /// Through `tailscale serve` only the door answers: the windows' socket,
 /// the page, its assets and the health check are not there, whatever Host
 /// or Origin the caller claims, and the `/m/` page is gone everywhere.
@@ -840,7 +923,8 @@ async fn the_tailnet_reaches_only_the_phone_door() {
 #[tokio::test]
 async fn the_door_refuses_a_join_for_another_room() {
     let dir = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start(dir.path()).await;
+    let mut daemon = Daemon::start(dir.path()).await;
+    daemon.show_qr().await;
     for first in [
         ClientMessage::Phone {
             version: 1,
@@ -1117,6 +1201,11 @@ async fn a_start_from_an_unadmitted_phone_is_refused_and_nothing_reaches_the_cor
         .await;
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reason"], "revoked");
+    // The QR window keeps the roads up with no phone left, so the revoked
+    // credential is answered as revoked. The link went with the last phone,
+    // so the relay is admitted again as it redials.
+    daemon.link = None;
+    daemon.show_qr().await;
     let (_again, answer) = phone(daemon.port(), &qr, &credential).await;
     assert_eq!(answer, json!({"type": "refused", "reason": "revoked"}));
     for request_id in ["stranger-1", "revoked-1"] {

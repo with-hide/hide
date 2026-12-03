@@ -637,6 +637,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         cli: mobile::tailscale::CliSource::new(
             env.tailscale_bin.clone(),
             env.account_state_folder,
+            &env.home,
             env.search_path.clone(),
         ),
         host_name: host_name(),

@@ -299,6 +299,11 @@ struct Inner {
     direct: Option<String>,
     /// The name and daemon port whose door this daemon last opened itself.
     door_checked: Option<(String, u16)>,
+    /// The last reason the door gave for not opening, recorded once
+    /// (`Mobile::say`), and how many passes in a row it has not opened,
+    /// which slow the background clock (`direct::door_interval`).
+    door_said: Option<Value>,
+    door_failures: u32,
     relay_state: relay::State,
     relay_keys: Option<Arc<relay::Keys>>,
     /// The running relay socket's push path, while it runs; the only way an
@@ -348,6 +353,10 @@ impl PassOwed {
     /// settles by running. A forced pass (the background clock) runs whatever
     /// is owed, because it asks Tailscale again rather than act on a change
     /// of ours.
+    fn owed(&self) -> bool {
+        self.0
+    }
+
     fn take(&mut self, forced: bool) -> bool {
         let run = forced || self.0;
         if run {
@@ -592,7 +601,24 @@ impl Mobile {
                 }
             },
         };
-        let phones = Phones::load(store::phones_path(&config.state_dir));
+        let mut phones = Phones::load(store::phones_path(&config.state_dir));
+        // The switch is gone (mission-127): phones an operator had switched
+        // off would otherwise connect again with nothing asked. They end
+        // here, before anything can let them in, and the settings are written
+        // after them, so a crash in between ends them again on the next start.
+        if settings.enabled == Some(false) {
+            let ids: Vec<String> = phones.all().map(|phone| phone.id.clone()).collect();
+            for id in ids {
+                if let Some(phone) = phones.revoke(&id) {
+                    hide_core::diagnostic!(json!({
+                        "component": "mobile_phone", "kind": "phone.revoked", "phone_id": phone.id,
+                        "reason": "phones_were_off", "had_subscription": phone.reachable(),
+                    }));
+                }
+            }
+            settings.enabled = None;
+            store::write_logged(&store::settings_path(&config.state_dir), &settings);
+        }
         let push_mode = settings.push_mode;
         let starts = start::Desk::new({
             let desktop = Arc::clone(&config.desktop);
@@ -605,6 +631,8 @@ impl Mobile {
                 pairing: None,
                 direct: None,
                 door_checked: None,
+                door_said: None,
+                door_failures: 0,
                 relay_state: relay::State::Off,
                 relay_keys: None,
                 relay_link: None,
@@ -1089,6 +1117,7 @@ impl Mobile {
         let mut since_delivery = BACKGROUND_INTERVAL;
         let mut pending_delivery: Option<tokio::task::JoinHandle<()>> = None;
         let mut pending_paired: Option<tokio::task::JoinHandle<()>> = None;
+        let mut pending_pass: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             // `wait_for` reads the flag as it is now, so a stop that came
             // before this loop first ran ends it too, and `shutdown` never
@@ -1135,19 +1164,43 @@ impl Mobile {
                 }
             }
             self.expire_pairing();
-            let owed = {
-                let inner = self.lock();
-                inner.wanted(self.config.network) || inner.settings.serve.is_some()
-            };
-            if owed && since_background >= BACKGROUND_INTERVAL {
-                since_background = Duration::ZERO;
-                self.reconcile().await;
-            } else {
-                // A change of what the roads need, read within a tick.
-                self.reconcile_if_owed().await;
+            if pending_pass
+                .as_ref()
+                .is_some_and(tokio::task::JoinHandle::is_finished)
+                && let Some(pending) = pending_pass.take()
+            {
+                let _ = pending.await;
+            }
+            if pending_pass.is_none() {
+                let (background, owed, interval) = {
+                    let inner = self.lock();
+                    (
+                        inner.wanted(self.config.network) || inner.settings.serve.is_some(),
+                        inner.reconcile_owed.owed(),
+                        direct::door_interval(inner.door_failures),
+                    )
+                };
+                // The clock that asks Tailscale again, slower after passes
+                // that could not open the door; a change of what the roads
+                // need is read within a tick.
+                let forced = background && since_background >= interval;
+                if forced {
+                    since_background = Duration::ZERO;
+                }
+                if forced || owed {
+                    let mobile = Arc::clone(&self);
+                    // One pass at a time, off this loop: a pass that waits on
+                    // Tailscale (its own check of the door takes up to 30 s)
+                    // never holds the notices and the delivery pass behind it.
+                    // Joined below before this owner ends.
+                    pending_pass = Some(tokio::spawn(async move { mobile.pass(forced).await }));
+                }
             }
         }
-        for pending in [pending_delivery, pending_paired].into_iter().flatten() {
+        for pending in [pending_delivery, pending_paired, pending_pass]
+            .into_iter()
+            .flatten()
+        {
             // The stop flag prevents another channel call, and this owner
             // joins the one already started before releasing its resources.
             let _ = pending.await;
@@ -3689,6 +3742,63 @@ mod tests {
             mobile.send_jobs(vec![job(first), job(second)], "mailto:hide@localhost"),
             [Handoff::Withdrawn, Handoff::Tried]
         );
+    }
+
+    /// An older build's settings that say phone access was off end the
+    /// phones they kept at the first start: none of their credentials lets a
+    /// phone in, and the switch leaves the file, so a phone paired after it
+    /// stays through the next start. A file whose switch was on keeps its
+    /// phones (mission-127).
+    #[tokio::test]
+    async fn phones_an_operator_had_switched_off_end_at_the_first_start() {
+        let credential = "a".repeat(64);
+        let write_phone = |state: &std::path::Path| {
+            let record = json!({
+                "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+                "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+            });
+            std::fs::write(
+                store::phones_path(state),
+                serde_json::to_vec(&json!({ "phones": [record] })).unwrap(),
+            )
+            .unwrap();
+        };
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        for (enabled, method) in [
+            (false, "relay"),
+            (false, "tailscale"),
+            (true, "relay"),
+            (true, "tailscale"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let state = directory.path().join("state");
+            std::fs::create_dir_all(&state).unwrap();
+            // Every field main's `MobileSettings` wrote.
+            let older = json!({
+                "enabled": enabled, "method": method, "last_tailnet": "mac.tailnet.ts.net",
+                "relay_keys": null, "push_mode": "always", "serve": null, "vapid_pkcs8": null,
+            });
+            std::fs::write(
+                store::settings_path(&state),
+                serde_json::to_vec(&older).unwrap(),
+            )
+            .unwrap();
+            write_phone(&state);
+            let mobile = test_mobile(directory.path(), &gate);
+            assert_eq!(mobile.authenticate(&credential).is_ok(), enabled, "{older}");
+            assert_eq!(mobile.lock().phones.all().count(), usize::from(enabled));
+            let saved: Value =
+                serde_json::from_slice(&std::fs::read(store::settings_path(&state)).unwrap())
+                    .unwrap();
+            assert_eq!(saved.get("enabled"), None, "{older}");
+            assert_eq!(saved["push_mode"], "always");
+            drop(mobile);
+            if !enabled {
+                write_phone(&state);
+                let again = test_mobile(directory.path(), &gate);
+                assert!(again.authenticate(&credential).is_ok());
+            }
+        }
     }
 
     /// A notice held for the relay link is neither kept nor sent once its

@@ -34,8 +34,9 @@ const DEADLINE: Duration = Duration::from_secs(10);
 type RelayStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 /// One budget from peer arrival through Noise and the first credential message.
 const PHONE_AUTH_DEADLINE: Duration = Duration::from_secs(10);
-/// The phones one carrier serves at once: the relay link's, and the direct
-/// door's together.
+/// The phones one carrier serves at once. Each carrier has its own cap of
+/// this many: the relay link's sessions here, and the direct door's seats
+/// (`direct::Door`), so a phone can reach a full relay link by the door.
 pub(super) const MAX_PEERS: usize = 8;
 /// The frames hided takes from one phone before it reads them; a phone that
 /// sends past them is closed (`receive_limit`).
