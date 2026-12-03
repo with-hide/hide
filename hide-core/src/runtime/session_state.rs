@@ -406,10 +406,52 @@ impl Runtime {
     }
 
     /// The doorbell's reasons for each pending letter and each due status
-    /// ring after a pass at `now`. A pass that moves neither a raise nor a
-    /// waiting mark publishes nothing, so the mark costs one publish when it
-    /// shows and one when it goes, never one per pass.
-    pub(crate) fn publish_delivery_holds(&mut self, holds: crate::delivery::held::Holds, now: u64) {
+    /// ring after a pass at `now`: `None` when they did not move since its
+    /// last publish, which leaves the runtime's copy, already cut by what
+    /// the receivers took since (`delivery_holds_taken`), as it is. A
+    /// changed payload is cut by what the receivers saw before it is kept,
+    /// so a pass that read its rings before a take never brings a taken
+    /// notice back. A pass that moves neither a raise nor a waiting mark
+    /// publishes nothing, so the mark costs one publish when it shows and
+    /// one when it goes, never one per pass; the mark is read no further
+    /// while no hold is one a mark shows (`Holds::any_shown`).
+    pub(crate) fn publish_delivery_holds(
+        &mut self,
+        holds: Option<crate::delivery::held::Holds>,
+        now: u64,
+    ) {
+        let operator = self.delivery_holds.operator_digest();
+        let mut moved = false;
+        if let Some(mut holds) = holds {
+            self.drop_received_notices(Some(&mut holds), None);
+            moved = holds != self.delivery_holds;
+            self.delivery_holds = holds;
+        }
+        let inputs_moved = self.publish_input_asks(now);
+        if !self.settle_delivery_holds(moved, operator, now)
+            && inputs_moved
+            && let Some(context) = &self.worker_context
+        {
+            context.notifier.notify();
+        }
+    }
+
+    /// `recipient` took status cells: the notices it received leave the
+    /// published holds now, and the marks and the mission views follow.
+    pub(super) fn delivery_holds_taken(&mut self, recipient: &str) {
+        let operator = self.delivery_holds.operator_digest();
+        if self.drop_received_notices(None, Some(recipient)) {
+            self.settle_delivery_holds(true, operator, unix_milliseconds());
+        }
+    }
+
+    /// Lays the published holds (`moved` when they changed) on the panes'
+    /// marks and the rows, and announces the change when a row or a scope
+    /// moved, or when the part the mission views read moved from
+    /// `operator_before` (`Holds::operator_digest`): an approval or a
+    /// notice held on a Conductor marks no pane, and an idle Mission screen
+    /// still has to hear of it. Whether it announced.
+    fn settle_delivery_holds(&mut self, moved: bool, operator_before: u64, now: u64) -> bool {
         let waiting = self
             .delivery_ledger
             .as_ref()
@@ -417,26 +459,25 @@ impl Runtime {
             .map(|ledger| {
                 crate::delivery::doorbell::letters_waiting(
                     ledger,
-                    &holds,
+                    &self.delivery_holds,
                     &self.delivery_observations,
                     now,
                 )
             })
             .unwrap_or_default();
-        let inputs_moved = self.publish_input_asks(now);
-        if self.delivery_holds == holds && self.letters_waiting == waiting {
-            if inputs_moved && let Some(context) = &self.worker_context {
-                context.notifier.notify();
-            }
-            return;
+        if !moved && self.letters_waiting == waiting {
+            return false;
         }
-        self.delivery_holds = holds;
         self.set_letters_waiting(waiting);
-        if (self.sync_session_state() | self.refresh_agent_scopes())
+        let rows = self.sync_session_state() | self.refresh_agent_scopes();
+        let missions = self.delivery_holds.operator_digest() != operator_before;
+        if (rows || missions)
             && let Some(context) = &self.worker_context
         {
             context.notifier.notify();
+            return true;
         }
+        false
     }
 
     /// Logs each pane whose waiting mark appears or goes, with its counts

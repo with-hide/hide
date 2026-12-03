@@ -88,15 +88,86 @@ impl Holds {
         letters.chain(notices)
     }
 
-    /// The operator's part in why `recipient`'s notice about `subject`
-    /// waits, none while it is not held or held for a reason that ends on
-    /// its own.
-    pub(crate) fn notice_held(&self, recipient: &str, subject: &str) -> Option<(HeldFor, u64)> {
+    /// The operator's part in why `recipient`'s notice about `subject`'s
+    /// episode `episode` waits, and since when, none while it is not held,
+    /// held for another episode (a recurrence starts its own), or held for
+    /// a reason that ends on its own.
+    pub(crate) fn notice_held(
+        &self,
+        recipient: &str,
+        subject: &str,
+        episode: u64,
+    ) -> Option<(HeldFor, u64)> {
         let notice = self.notices.get(recipient)?;
-        if !notice.subjects.iter().any(|(held, _)| held == subject) {
+        if !notice
+            .subjects
+            .iter()
+            .any(|(held, at)| held == subject && *at == episode)
+        {
             return None;
         }
         Some((held_for(notice.hold)?, notice.since_unix_ms))
+    }
+
+    /// Drops from each notice the cells its receiver took (what it saw
+    /// covers the cell's episode, `Ledger::status_seen`), and a notice left
+    /// with none, for every receiver or only `only`: a notice the receiver
+    /// got is no longer held, whatever the doorbell last read. Whether any
+    /// went.
+    pub(crate) fn drop_received(
+        &mut self,
+        seen: &BTreeMap<String, BTreeMap<String, u64>>,
+        only: Option<&str>,
+    ) -> bool {
+        let mut dropped = false;
+        self.notices.retain(|recipient, notice| {
+            if only.is_some_and(|only| only != recipient) {
+                return true;
+            }
+            let Some(looked) = seen.get(recipient) else {
+                return true;
+            };
+            let before = notice.subjects.len();
+            notice
+                .subjects
+                .retain(|(subject, episode)| looked.get(subject).is_none_or(|&at| at < *episode));
+            dropped |= notice.subjects.len() != before;
+            !notice.subjects.is_empty()
+        });
+        dropped
+    }
+
+    /// Whether any hold is one a pane's mark shows (`doorbell::letters_waiting`):
+    /// with none, the mark is read no further.
+    pub(crate) fn any_shown(&self) -> bool {
+        let shown = |hold: &Hold| matches!(hold, Hold::Draft | Hold::ComposerUnreadable);
+        self.letters.values().any(shown) || self.notices.values().any(|notice| shown(&notice.hold))
+    }
+
+    /// The part of the holds the operator's mission views read: each letter
+    /// and notice held for a reason the operator lifts, with a notice's age
+    /// and cells. The one decision both the mission views' input digest and
+    /// a publish's announcement read, so a hold that changes nothing the
+    /// operator sees rebuilds and announces nothing.
+    pub(crate) fn hash_operator_part(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        for (letter, hold) in &self.letters {
+            if let Some(reason) = held_for(*hold) {
+                (letter, reason).hash(hasher);
+            }
+        }
+        for (recipient, notice) in &self.notices {
+            if let Some(reason) = held_for(notice.hold) {
+                (recipient, reason, notice.since_unix_ms, &notice.subjects).hash(hasher);
+            }
+        }
+    }
+
+    /// `hash_operator_part` on its own.
+    pub(crate) fn operator_digest(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.hash_operator_part(&mut hasher);
+        std::hash::Hasher::finish(&hasher)
     }
 }
 
@@ -367,13 +438,52 @@ mod tests {
             (None, None)
         );
         assert_eq!(
-            only_notice.notice_held("agent-1", "node:mission-1:bots"),
+            only_notice.notice_held("agent-1", "node:mission-1:bots", 3),
             Some((HeldFor::Draft, held_since))
         );
         assert_eq!(
-            only_notice.notice_held("agent-1", "node:mission-1:other"),
+            only_notice.notice_held("agent-1", "node:mission-1:bots", 4),
+            None,
+            "a recurrence is held only by a ring for its own episode"
+        );
+        assert_eq!(
+            only_notice.notice_held("agent-1", "node:mission-1:other", 3),
             None
         );
-        assert_eq!(working.notice_held("agent-1", "node:mission-1:bots"), None);
+        assert_eq!(
+            working.notice_held("agent-1", "node:mission-1:bots", 3),
+            None
+        );
+
+        // What the receiver took leaves the notice; the cells it did not
+        // take stay held, and a notice with none left goes.
+        let mut bundle = Holds {
+            letters: BTreeMap::new(),
+            notices: BTreeMap::from([(
+                "agent-1".to_owned(),
+                NoticeHold {
+                    subjects: vec![
+                        ("node:mission-1:bots".into(), 3),
+                        ("node:mission-1:docs".into(), 5),
+                    ],
+                    ..notice(Hold::Draft)
+                },
+            )]),
+        };
+        let seen = |subject: &str, at: u64| {
+            BTreeMap::from([(
+                "agent-1".to_owned(),
+                BTreeMap::from([(subject.to_owned(), at)]),
+            )])
+        };
+        assert!(!bundle.drop_received(&seen("node:mission-1:bots", 2), None));
+        assert!(!bundle.drop_received(&seen("node:mission-1:bots", 3), Some("agent-2")));
+        assert!(bundle.drop_received(&seen("node:mission-1:bots", 3), None));
+        assert_eq!(
+            bundle.notices["agent-1"].subjects,
+            [("node:mission-1:docs".to_owned(), 5)]
+        );
+        assert!(bundle.drop_received(&seen("node:mission-1:docs", 5), Some("agent-1")));
+        assert!(bundle.notices.is_empty());
     }
 }

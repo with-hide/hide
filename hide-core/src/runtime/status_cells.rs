@@ -529,6 +529,11 @@ impl Runtime {
         }
         // Only a registration's seen cells outlast the core.
         self.save_seen(recipient, kept);
+        // What it took is no longer a held notice, at once: the mark, the
+        // counts and the safety net read the same holds.
+        if !given.is_empty() {
+            self.delivery_holds_taken(recipient);
+        }
         given
     }
 
@@ -866,51 +871,42 @@ fn conductor_recipient(mission: &crate::missions::Mission, ledger: Option<&Ledge
 }
 
 /// Whether a mission's Conductor got Hide's notice about one of its nodes
-/// (the node's cell, `node_subject`): what `hide mission show` says of a
-/// node's warning, so "told" means received, not queued.
+/// (the node's cell, `node_subject`), the one verdict the safety net, `hide
+/// mission show` and the held counts read: "told" means received, never
+/// queued.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ConductorNotice {
-    /// The Conductor took the cell's episode, at a turn's prompt or in
-    /// `hide inbox`, or no cell for the node stands.
+    /// What the Conductor saw (at a turn's prompt or in `hide inbox`)
+    /// covers the episode of the node's cell now standing.
     Told,
-    /// The ring that would tell it waits on something the operator lifts
+    /// The ring for that episode waits on something the operator lifts
     /// (`delivery::held::HeldFor`), since when it first waited.
     Held {
         reason: crate::delivery::held::HeldFor,
         since_unix_ms: u64,
     },
-    /// The cell waits for the Conductor's next turn or its ring.
+    /// Not received: the cell waits for the Conductor's next turn or its
+    /// ring, or no cell stands to be received (a cancelled mission tells no
+    /// one), so nothing can say it was.
     Untold,
 }
 
 impl Runtime {
-    /// Why `mission`'s Conductor has not got Hide's notice about node
-    /// `node`, when the doorbell holds that ring for a reason the operator
-    /// lifts, and since when; none otherwise.
-    pub(crate) fn conductor_notice_held(
-        &self,
-        mission: &crate::missions::Mission,
-        node: &str,
-        ledger: Option<&Ledger>,
-    ) -> Option<(crate::delivery::held::HeldFor, u64)> {
-        self.delivery_holds.notice_held(
-            &conductor_recipient(mission, ledger),
-            &node_subject(&mission.id, node),
-        )
-    }
-
     /// Where Hide's notice about `mission`'s node `node` stands for its
-    /// Conductor: taken once what the Conductor saw covers the episode of
-    /// the node's cell, held while the doorbell holds its ring for a reason
-    /// the operator lifts, and untold otherwise.
+    /// Conductor: told only once what the Conductor saw covers the episode
+    /// of the node's cell, held while the doorbell holds the ring for that
+    /// exact episode for a reason the operator lifts, untold otherwise,
+    /// with no cell standing among them.
     pub(crate) fn conductor_notice(
         &self,
         mission: &crate::missions::Mission,
         node: &str,
         ledger: Option<&Ledger>,
     ) -> ConductorNotice {
-        // The cell the Conductor is given is the node's newest wake to it.
+        // The cell the Conductor is given is the node's newest wake to it
+        // (`status_cells` keeps the newest revision), and its episode the
+        // one that wake began with.
         let Some(episode) = mission
             .wakes
             .iter()
@@ -918,27 +914,51 @@ impl Runtime {
             .max_by_key(|wake| wake.seq)
             .map(|wake| wake.opened_seq.unwrap_or(wake.seq))
         else {
-            return ConductorNotice::Told;
+            return ConductorNotice::Untold;
         };
         let recipient = conductor_recipient(mission, ledger);
+        let subject = node_subject(&mission.id, node);
         let seen = self
             .status_cells
             .seen
             .as_ref()
             .or(ledger.map(|ledger| &ledger.status_seen));
-        let subject = node_subject(&mission.id, node);
         if seen
             .and_then(|seen| seen.get(&recipient)?.get(&subject))
             .is_some_and(|&looked| looked >= episode)
         {
             return ConductorNotice::Told;
         }
-        match self.conductor_notice_held(mission, node, ledger) {
+        match self
+            .delivery_holds
+            .notice_held(&recipient, &subject, episode)
+        {
             Some((reason, since_unix_ms)) => ConductorNotice::Held {
                 reason,
                 since_unix_ms,
             },
             None => ConductorNotice::Untold,
+        }
+    }
+
+    /// Drops from the published holds the notices `only` (or every
+    /// receiver) took, as what they saw now records (`Holds::drop_received`):
+    /// a received notice is never counted, marked or named as held, between
+    /// a take and the doorbell's next pass as much as after it. Whether any
+    /// went.
+    pub(super) fn drop_received_notices(
+        &mut self,
+        holds: Option<&mut crate::delivery::held::Holds>,
+        only: Option<&str>,
+    ) -> bool {
+        // Read from the ledger the first time, as the take reads it.
+        self.status_seen();
+        let Some(seen) = self.status_cells.seen.as_ref() else {
+            return false;
+        };
+        match holds {
+            Some(holds) => holds.drop_received(seen, only),
+            None => self.delivery_holds.drop_received(seen, only),
         }
     }
 }
