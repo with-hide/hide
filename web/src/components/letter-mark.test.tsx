@@ -91,6 +91,8 @@ it("counts Hide's held notices on the same pill and names them apart from letter
     await clientI18n.changeLanguage("en");
     await rerender(pill(0, 2));
     expect(shown().getAttribute("aria-label")).toBe("Deliver 2 waiting notices now");
+    await rerender(pill(0, 1));
+    expect(shown().getAttribute("aria-label")).toBe("Deliver 1 waiting notice now");
   } finally {
     await unmount();
   }

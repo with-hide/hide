@@ -1026,6 +1026,16 @@ describe("what a stalled mission shows (hide-private issues 678, 680)", () => {
       expect(shown(cause, true), cause).toBe(true);
       expect(turnItems(mission("m", { conductor_letters: letters, nodes }), raisedFor(cause)).map((item) => item.kind)).toEqual(["letters", "worker_blocked"]);
     }
+    // A line of Hide's notices alone says nothing of the worker's own held letter, so the worker keeps its item on both; a line counting letters folds it (B2 review, finding 5).
+    const notices = { count: 0, notices: 1, reason: "draft" as const, since_unix_ms: 1 };
+    const mixed = { ...letters, notices: 1 };
+    for (const cause of ["draft", "parent_blocked"] as const) {
+      const kinds = (held: typeof letters) => turnItems(mission("m", { conductor_letters: held, nodes }), raisedFor(cause)).map((item) => item.kind);
+      expect(kinds(notices), cause).toEqual(["letters", "worker_blocked"]);
+      expect(holdReason(mission("m", { conductor_letters: notices, nodes }), nodes[0]!, raisedFor(cause)), cause).not.toBeNull();
+      expect(summaryGroups(mission("m", { conductor_letters: notices, nodes }), raisedFor(cause)).attention.length, cause).toBe(1);
+      expect(kinds(mixed), cause).toEqual(["letters"]);
+    }
   });
 
   it("puts a running mission's held Conductor letters in 내 차례 and says a node's work only while it is in progress", () => {

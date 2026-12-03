@@ -842,11 +842,12 @@ const LETTER_CAUSES: ReadonlySet<EscalationCause> = new Set<EscalationCause>(["d
  * A node worker's escalation as the mission shows it, the one rule 내 차례
  * (`turnItems`) and the summary's 확인 필요 (`holdReason`) read: none for a
  * worker raised only because its own letter to the Conductor is held while
- * the mission shows the Conductor's held letters, since that line already
- * says the cause and what to do; any other cause stays.
+ * the mission shows the Conductor's held letters (a count of at least one),
+ * since that line already says the cause and what to do; a line of Hide's
+ * notices alone says nothing of the worker's letter, and any other cause stays.
  */
 export function shownEscalation(mission: { conductor_letters?: MissionHeldLetters | null }, escalation: WorkerEscalation | null): WorkerEscalation | null {
-  return escalation && mission.conductor_letters && LETTER_CAUSES.has(escalation.cause) ? null : escalation;
+  return escalation && (mission.conductor_letters?.count ?? 0) > 0 && LETTER_CAUSES.has(escalation.cause) ? null : escalation;
 }
 
 /** The safety net in one line, as a mission's row and a Needs You row say it: the held count with what is missing, a Conductor that has not settled them or no Conductor at all. */
