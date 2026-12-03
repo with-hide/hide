@@ -3,7 +3,7 @@ import { Button } from "./ui/button";
 import { MoonIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { RowMark } from "../snapshot";
-import { MARK_RESTING, MARK_WORKING, MarkCircle } from "./mark-shapes";
+import { MARK_RESTING, MARK_WAITING, MARK_WORKING, MarkCircle } from "./mark-shapes";
 import { Hint } from "./ui/tooltip";
 
 /**
@@ -17,7 +17,8 @@ import { Hint } from "./ui/tooltip";
  * 2026-12-03). The operator's turn is a warning dot (a question, an approval,
  * a block, a View to look at, a step only a person can take, an
  * automation's, a Hide Bot thread's unread ask); working is a grey dot that
- * breathes, waiting on proven work (D-25) the same grey dot standing still,
+ * breathes, waiting on proven work (D-25) the same grey dot held still at
+ * the faintest point of its breath, so it never reads as a filled mark to look at,
  * the agent resting while its background task, children or checks run, so
  * only the breath tells them apart; to read is a dot in the foreground colour, green
  * only when the label read the turn as finished; quiet, an agent at rest with
@@ -44,7 +45,7 @@ const LOOKS: Record<Exclude<RowMark, "unknown" | "asleep">, { filled: boolean; c
   turn: { filled: true, className: "fill-warning stroke-warning" },
   look: { filled: true, className: "fill-warning stroke-warning" },
   going: { filled: true, className: MARK_WORKING },
-  waiting: { filled: true, className: MARK_WORKING },
+  waiting: { filled: true, className: MARK_WAITING },
   done: { filled: true, className: "fill-success stroke-success" },
   unread: { filled: true, className: "fill-foreground stroke-foreground" },
   quiet: { filled: false, className: MARK_RESTING },

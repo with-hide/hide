@@ -12,6 +12,8 @@ import { cn } from "../lib/utils";
  */
 /** The two colours an agent's mark and a mission node's mark share: work that runs, and rest with nothing running. */
 export const MARK_WORKING = "fill-status-working stroke-status-working";
+/** Waiting on work it started: the working dot held still at the faintest point of its breath, so no filled mark that asks for a look (done, to read) is mistaken for it (operator decision 2026-12-03). */
+export const MARK_WAITING = `${MARK_WORKING} opacity-(--opacity-working-pulse)`;
 export const MARK_RESTING = "fill-muted-foreground stroke-muted-foreground opacity-(--opacity-quiet-mark)";
 
 const RING = 3.4;
