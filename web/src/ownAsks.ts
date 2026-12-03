@@ -1,18 +1,22 @@
 // An item that is its own line of a list, with no agent row to carry it.
 // In Needs You it is what waits on the operator: a mission's (PRD
 // mission-node-simple D-19, B14), an automation stopped for a person to fix
-// (PRD automations D-12, B23), or a once automation whose run ended and waits
-// to be opened (mission-104 S-4), or a Hide Bot thread that asks (PRD
-// hide-bot-threads D-29, B54). The device's scope names those and counts
-// them in its Needs You number, so each list that draws the number draws
-// these rows with its agents. In the 태스크 list's 쉬는 중 it is an
-// automation's run the operator looked at after it came to Needs You
-// (`automation_rest`), which the list reads from the automation's records.
+// (PRD automations D-12, B23), or a Hide Bot thread that asks (PRD
+// hide-bot-threads D-29, B54). In 읽을 것 it is a once automation whose run
+// ended and waits to be opened (mission-104 S-4), a result to read rather
+// than the operator's turn (operator decision 2026-12-03). The device's
+// scope names those, counts each in its group's number and says which group
+// that is (`own_groups`), and each item carries that group, so each list
+// that draws the number draws these rows with its agents. In the
+// 태스크 list's 쉬는 중 it is an automation's run the operator looked at
+// after it came to Needs You or 읽을 것 (`automation_rest`), which the list
+// reads from the automation's records.
 
 import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
+import type { OwnGroup, OwnGroups } from "./agentScope";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
@@ -24,23 +28,31 @@ export type AutomationLook = { automation: Automation; run: Extract<AutomationRe
 /** A Hide Bot thread that asks (D-29): its first post as the title, what it asks, since when, and the machine that runs Hide Bot. */
 export type DeskAsk = DeskThreadAsk & { device_id: string };
 
+/** Each item but a resting run carries the group its scope's core counts it in (`own_groups`); a resting run is in no group. */
 export type OwnAsk =
-  | { kind: "mission"; ask: MissionAsk }
-  | { kind: "automation"; ask: AutomationAsk }
-  | { kind: "automation_look"; ask: AutomationLook }
+  | { kind: "mission"; ask: MissionAsk; group: OwnGroup }
+  | { kind: "automation"; ask: AutomationAsk; group: OwnGroup }
+  | { kind: "automation_look"; ask: AutomationLook; group: OwnGroup }
   | { kind: "automation_rest"; ask: AutomationLook }
-  | { kind: "desk"; ask: DeskAsk };
+  | { kind: "desk"; ask: DeskAsk; group: OwnGroup };
 
-export function missionOwnAsks(asks: readonly MissionAsk[]): OwnAsk[] {
-  return asks.map((ask) => ({ kind: "mission", ask }));
+/** The items of a scope whose core published `groups`; none before a scope is published, since its lists name them. */
+export function missionOwnAsks(groups: OwnGroups | undefined, asks: readonly MissionAsk[]): OwnAsk[] {
+  return groups ? asks.map((ask) => ({ kind: "mission", ask, group: groups.mission_asks })) : [];
 }
 
-export function automationOwnAsks(asks: readonly AutomationAsk[], looks: readonly AutomationLook[] = []): OwnAsk[] {
-  return [...asks.map((ask): OwnAsk => ({ kind: "automation", ask })), ...looks.map((ask): OwnAsk => ({ kind: "automation_look", ask }))];
+export function automationOwnAsks(groups: OwnGroups | undefined, asks: readonly AutomationAsk[], looks: readonly AutomationLook[] = []): OwnAsk[] {
+  if (!groups) return [];
+  return [...asks.map((ask): OwnAsk => ({ kind: "automation", ask, group: groups.automation_asks })), ...looks.map((ask): OwnAsk => ({ kind: "automation_look", ask, group: groups.automation_looks }))];
 }
 
-export function deskOwnAsks(asks: readonly DeskAsk[]): OwnAsk[] {
-  return asks.map((ask) => ({ kind: "desk", ask }));
+export function deskOwnAsks(groups: OwnGroups | undefined, asks: readonly DeskAsk[]): OwnAsk[] {
+  return groups ? asks.map((ask) => ({ kind: "desk", ask, group: groups.desk_asks })) : [];
+}
+
+/** The group the core counts it in; null for a resting run, which stands in no group's band. */
+export function ownAskGroup(own: OwnAsk): OwnGroup | null {
+  return own.kind === "automation_rest" ? null : own.group;
 }
 
 /** When it began to wait, which orders it among the unread asks. */

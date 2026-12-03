@@ -2586,8 +2586,8 @@ pub struct SidebarAgentSnapshot {
     pub(crate) laid_read: bool,
     /// Whether the agent opened a View to look at since the operator last
     /// read the row (`PaneReadRecord::views_opened`), decided with the read
-    /// axis: news of its own beside `unread`, which a View to look at calls
-    /// with (`axes.rs::look_calls`).
+    /// axis: news of its own beside `unread`, which a View to look at waits
+    /// to be read with (`axes.rs::look_unread`).
     #[serde(skip)]
     pub(crate) views_unread: bool,
     /// How many of the questions standing on the row, the ones laid on it

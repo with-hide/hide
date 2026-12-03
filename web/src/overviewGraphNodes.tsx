@@ -173,9 +173,9 @@ export function SessionGraphNode({ id, data, selected }: NodeProps<SessionNode>)
   const { t } = useInterfaceTranslation();
   const { row, root, branch, choose, highlight, team } = data;
   const reveal = useRevealNode(id);
-  // The orb stands in the warning colour only for the operator's turn (the model's `activity`, the core's group); a read ask or a read View keeps its place on the map as an idle session.
+  // The orb stands in the warning colour only for the operator's turn (the model's `activity`, the core's group); a read ask keeps its place on the map as an idle session.
   const asking = row.activity === "turn";
-  const mark = asking || (row.agent.mark !== "turn" && row.agent.mark !== "look") ? row.agent.mark : "quiet";
+  const mark = asking || row.agent.mark !== "turn" ? row.agent.mark : "quiet";
   const launch = launchWords(row);
   return <div className="og-session" data-root={root} data-mark={mark} data-selected={selected} data-current={data.current} data-context={data.context} data-muted={data.muted} data-highlighted={data.highlighted} data-folded-turn={team?.folded === true && team.turn > 0} data-graph-session={row.agent.pane_id}>
     <Ports />

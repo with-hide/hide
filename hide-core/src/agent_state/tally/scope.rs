@@ -1,6 +1,6 @@
 //! Per-surface scope membership and counts. Physical groups, root headings
 //! and request rows deliberately have different membership.
-use crate::agent_state::RequestVerb;
+use crate::agent_state::{AgentGroup, RequestVerb};
 use crate::model::{MarkCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -21,6 +21,37 @@ impl GroupCounts {
             "seen" => self.seen += 1,
             _ => {} // An unfamiliar group is still a named section below.
         }
+    }
+}
+
+/// The group each kind of a scope's own lines, the items with no agent row
+/// to carry them, stands in: the one place it is decided (operator decision
+/// 2026-12-03). The scope counts each list in the group named here and
+/// publishes the table (`Scope::own_groups`, the phone's automations frame
+/// for an automation's lines), so the desktop and the phone place each line
+/// where its count stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct OwnGroups {
+    /// A mission's own item: a node waits on the operator.
+    pub mission_asks: AgentGroup,
+    /// An automation stopped for a person to fix.
+    pub automation_asks: AgentGroup,
+    /// A once automation's ended run, a result to read.
+    pub automation_looks: AgentGroup,
+    /// A Hide Bot thread that asks.
+    pub desk_asks: AgentGroup,
+}
+
+pub const OWN_GROUPS: OwnGroups = OwnGroups {
+    mission_asks: AgentGroup::NeedsYou,
+    automation_asks: AgentGroup::NeedsYou,
+    automation_looks: AgentGroup::Done,
+    desk_asks: AgentGroup::NeedsYou,
+};
+
+impl Default for OwnGroups {
+    fn default() -> Self {
+        OWN_GROUPS
     }
 }
 
@@ -152,9 +183,10 @@ pub struct Scope {
     pub automation_asks: Vec<String>,
     /// The once automations whose run ended and waits for the operator to
     /// open it (mission-104 O-4, `AutomationSnapshot::look_run`), each its
-    /// own Needs You line on its machine's scope, the one that ended first
-    /// first, counted as `automation_asks` are. Unlike those, no phone is
-    /// pushed for them.
+    /// own line to read on its machine's scope, the one that ended first
+    /// first, counted in `groups.done` beside the finished agents: a result
+    /// to read is not the operator's turn (operator decision 2026-12-03).
+    /// No phone is pushed for them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub automation_looks: Vec<String>,
     /// The Hide Bot threads that ask the operator, by number, each its own
@@ -163,6 +195,14 @@ pub struct Scope {
     /// counted as an automation's ask is; no phone reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub desk_asks: Vec<u64>,
+    /// The group each of the lists above stands in, which its lines are
+    /// counted in and drawn in.
+    pub own_groups: OwnGroups,
+    /// How many lines 내 차례 lists: on a device's scope its `needs_you`
+    /// `raised` rows and the own lines `own_groups` puts there; on the
+    /// navigator's scope every device's together, the one number the app
+    /// icon shows (operator decision 2026-12-03).
+    pub needs_you_lines: usize,
     pub owners: BTreeMap<String, String>,
     pub badge_total: usize,
     pub rows: Vec<RowRef>,
@@ -1488,8 +1528,8 @@ impl Cache {
         for asks in self.desk_asks.values() {
             with_desk_asks(&mut overall, asks);
         }
-        let mut changed = snapshot.navigator.agent_scope != overall;
-        snapshot.navigator.agent_scope = overall;
+        let mut changed = false;
+        overall.needs_you_lines = 0;
         for device in &mut snapshot.navigator.devices {
             let mut next = self
                 .output
@@ -1509,9 +1549,19 @@ impl Cache {
             if let Some(asks) = self.desk_asks.get(&device.id) {
                 with_desk_asks(&mut next, asks);
             }
+            next.needs_you_lines = next
+                .raised
+                .iter()
+                .filter(|raised| raised.group == "needs_you")
+                .map(|raised| raised.shown.len() + raised.more.len())
+                .sum::<usize>()
+                + next.own_lines_in(AgentGroup::NeedsYou);
+            overall.needs_you_lines += next.needs_you_lines;
             changed |= device.agent_scope != next;
             device.agent_scope = next;
         }
+        changed |= snapshot.navigator.agent_scope != overall;
+        snapshot.navigator.agent_scope = overall;
         let tools: Vec<ToolCell> = self
             .output
             .tools
@@ -1566,33 +1616,61 @@ impl Cache {
 /// agents that are, so every surface that reads the scope's Needs You
 /// number reads them too.
 fn with_mission_asks(scope: &mut Scope, asks: &[String]) {
-    scope.overview_needs_you += asks.len();
-    scope.groups.needs_you += asks.len();
+    count_own(scope, OWN_GROUPS.mission_asks, asks.len());
     scope.mission_asks.extend(asks.iter().cloned());
 }
 
 /// Counts a device's automations that stopped for a person with its
 /// agents that are Needs You, as a mission's own ask is counted.
 fn with_automation_asks(scope: &mut Scope, asks: &[String]) {
-    scope.overview_needs_you += asks.len();
-    scope.groups.needs_you += asks.len();
+    count_own(scope, OWN_GROUPS.automation_asks, asks.len());
     scope.automation_asks.extend(asks.iter().cloned());
 }
 
-/// Counts a device's once automations whose run waits to be opened as its
-/// automations stopped for a person are counted.
+/// Counts a device's once automations whose run waits to be opened with
+/// its finished agents to read, never in Needs You (operator decision
+/// 2026-12-03).
 fn with_automation_looks(scope: &mut Scope, looks: &[String]) {
-    scope.overview_needs_you += looks.len();
-    scope.groups.needs_you += looks.len();
+    count_own(scope, OWN_GROUPS.automation_looks, looks.len());
     scope.automation_looks.extend(looks.iter().cloned());
 }
 
 /// Counts the Hide Bot threads that ask with the agents that are Needs
 /// You, as an automation's ask is counted.
 fn with_desk_asks(scope: &mut Scope, asks: &[u64]) {
-    scope.overview_needs_you += asks.len();
-    scope.groups.needs_you += asks.len();
+    count_own(scope, OWN_GROUPS.desk_asks, asks.len());
     scope.desk_asks.extend(asks.iter().copied());
+}
+
+/// Counts `lines` own lines in `group`, the Overview's Needs You with the
+/// group's when it is Needs You.
+fn count_own(scope: &mut Scope, group: AgentGroup, lines: usize) {
+    match group {
+        AgentGroup::NeedsYou => {
+            scope.overview_needs_you += lines;
+            scope.groups.needs_you += lines;
+        }
+        AgentGroup::Done => scope.groups.done += lines,
+        AgentGroup::Working => scope.groups.working += lines,
+        AgentGroup::Seen => scope.groups.seen += lines,
+    }
+}
+
+impl Scope {
+    /// How many of the scope's own lines stand in `group`.
+    fn own_lines_in(&self, group: AgentGroup) -> usize {
+        let groups = self.own_groups;
+        [
+            (groups.mission_asks, self.mission_asks.len()),
+            (groups.automation_asks, self.automation_asks.len()),
+            (groups.automation_looks, self.automation_looks.len()),
+            (groups.desk_asks, self.desk_asks.len()),
+        ]
+        .into_iter()
+        .filter(|(own, _)| *own == group)
+        .map(|(_, lines)| lines)
+        .sum()
+    }
 }
 
 /// A physical source occurrence. Pane identity alone cannot distinguish
@@ -1619,4 +1697,42 @@ pub(crate) fn row_references(
             (*agent as *const _, value)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod own_group_tests {
+    use super::*;
+
+    /// Operator decision 2026-12-03: an own line is counted in, and published
+    /// with, the group the one table names; 내 차례's count holds only the
+    /// lines that table puts there, and a table that moved one would move
+    /// its count and its published group together.
+    #[test]
+    fn each_own_line_is_counted_in_the_group_the_table_names_and_published_with_it() {
+        let mut scope = Scope::default();
+        with_mission_asks(&mut scope, &["m".into()]);
+        with_automation_asks(&mut scope, &["a".into()]);
+        with_automation_looks(&mut scope, &["once".into(), "again".into()]);
+        with_desk_asks(&mut scope, &[7]);
+        assert_eq!(
+            (
+                scope.groups.needs_you,
+                scope.groups.done,
+                scope.overview_needs_you
+            ),
+            (3, 2, 3)
+        );
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 3);
+        assert_eq!(scope.own_lines_in(AgentGroup::Done), 2);
+        let wire = serde_json::to_value(&scope).unwrap();
+        assert_eq!(
+            wire["own_groups"],
+            serde_json::json!({
+                "mission_asks": "needs_you", "automation_asks": "needs_you",
+                "automation_looks": "done", "desk_asks": "needs_you",
+            })
+        );
+        scope.own_groups.automation_looks = AgentGroup::NeedsYou;
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 5);
+    }
 }

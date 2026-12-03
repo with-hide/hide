@@ -212,7 +212,7 @@ it.each([
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     await act(async () => {
-      useShellStore.setState({ connection: "live", rest: { ui_state: { desktop_notifications: needsYou, desktop_notifications_done: done }, navigator: { devices: [device("node", 2, 0)] } } } as never);
+      useShellStore.setState({ connection: "live", rest: { ui_state: { desktop_notifications: needsYou, desktop_notifications_done: done }, navigator: { agent_scope: { needs_you_lines: 2 }, devices: [device("node", 2, 0)] } } } as never);
       root.render(<Probe actions={actions} />);
     });
     await act(async () => receiveAgentNotice({ notices: [
@@ -240,7 +240,8 @@ it("counts 내 차례 across devices, moves with it alone, and counts nothing wh
   const actions = createActions(() => true);
   const saved = useShellStore.getState();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const rest = (on: boolean, needsYou: number, done = 1) => ({ ui_state: { desktop_notifications: on }, navigator: { devices: [device("node", needsYou, 0, done)] } });
+  // The core counts every device's 내 차례 lines into the navigator's scope (`needs_you_lines`); the page passes it on.
+  const rest = (on: boolean, needsYou: number, done = 1) => ({ ui_state: { desktop_notifications: on }, navigator: { agent_scope: { needs_you_lines: needsYou }, devices: [device("node", needsYou, 0, done)] } });
   await act(async () => {
     useShellStore.setState({ connection: "connecting", rest: rest(true, 2) } as never);
     root.render(<Probe actions={actions} />);
@@ -253,7 +254,7 @@ it("counts 내 차례 across devices, moves with it alone, and counts nothing wh
   await act(async () => useShellStore.setState({ rest: rest(true, 3, 0) } as never));
   await act(async () => useShellStore.setState({ rest: {
     ui_state: { desktop_notifications: true, desktop_notifications_done: true },
-    navigator: { devices: [device("node", 5, 2, 2, 1), device("mini", 1, 0, 0), device("box", 0, 0)] },
+    navigator: { agent_scope: { needs_you_lines: 8 }, devices: [device("node", 5, 2, 2, 1), device("mini", 1, 0, 0), device("box", 0, 0)] },
   } } as never));
   await act(async () => useShellStore.setState({ rest: null }));
   await act(async () => useShellStore.setState({ rest: rest(false, 3) } as never));
@@ -263,19 +264,20 @@ it("counts 내 차례 across devices, moves with it alone, and counts nothing wh
   useShellStore.setState(saved, true);
 });
 
-// Operator decision 2026-11-23: the icon says the number 내 차례 says, so a
-// mission or an automation that is its own Needs You item, a once automation's
-// ended run among them (mission-104 S-4), counts with the
-// agents, under the Needs You switch only.
-it("counts a device's own mission, automation and Hide Bot asks with its agents under Needs You", () => {
+// Operator decisions 2026-11-23, 2026-12-03: the icon says the number 내 차례
+// says, the core's one count of its lines (a device's agents and its own
+// mission, automation and Hide Bot asks), under the Needs You switch only; the
+// page adds nothing of its own, so a once automation's ended run, which is to
+// read, never counts.
+it("passes the core's one 내 차례 count to the icon and adds nothing of its own", () => {
   const rest = (needsYou: boolean) => ({
     ui_state: { desktop_notifications: needsYou, desktop_notifications_done: false },
-    navigator: { devices: [
+    navigator: { agent_scope: { needs_you_lines: 6 }, devices: [
       { id: "node", agent_scope: { ...device("node", 1, 0, 0).agent_scope, mission_asks: ["mission-1", "mission-2"], automation_asks: ["auto-1"], automation_looks: ["once-1"], desk_asks: [3] } },
       device("mini", 1, 0, 0),
     ] },
   }) as never;
-  expect(notificationBadgeCount(rest(true))).toBe(7);
+  expect(notificationBadgeCount(rest(true))).toBe(6);
   expect(notificationBadgeCount(rest(false))).toBe(0);
 });
 

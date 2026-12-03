@@ -15,12 +15,13 @@ import { Hint } from "./ui/tooltip";
  * work in progress, a coloured dot is the operator's to answer or read, and
  * the one ring is an agent at rest with nothing running (operator decision
  * 2026-12-03). The operator's turn is a warning dot (a question, an approval,
- * a block, a View to look at, a step only a person can take, an
- * automation's, a Hide Bot thread's unread ask); working is a grey dot that
+ * a block, a step only a person can take, an automation's, a Hide Bot
+ * thread's unread ask); working is a grey dot that
  * breathes, waiting on proven work (D-25) the same grey dot held still and
  * as faint as the resting ring, so it never reads as a filled mark to look at,
  * the agent resting while its background task, children or checks run; to read is a dot in the foreground colour, green
- * only when the label read the turn as finished; quiet, an agent at rest with
+ * only when the label read the turn as finished, and a stopped agent's View to look at is to read too, never the turn's
+ * colour (operator decision 2026-12-03); quiet, an agent at rest with
  * nothing running, is a faint grey ring (sidebar-quiet-mark-indent D-02).
  * Colour stays for what waits on the operator, so working is grey rather than
  * a colour that reads as something to press (designer review, operator
@@ -42,7 +43,7 @@ import { Hint } from "./ui/tooltip";
  */
 const LOOKS: Record<Exclude<RowMark, "unknown" | "asleep">, { filled: boolean; className: string }> = {
   turn: { filled: true, className: "fill-warning stroke-warning" },
-  look: { filled: true, className: "fill-warning stroke-warning" },
+  look: { filled: true, className: "fill-foreground stroke-foreground" },
   going: { filled: true, className: MARK_WORKING },
   waiting: { filled: true, className: MARK_WAITING },
   done: { filled: true, className: "fill-success stroke-success" },

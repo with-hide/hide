@@ -12,17 +12,18 @@ import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
-import { AskLine, AutomationAskRows, PhoneLookLine } from "./AutomationsScreen";
-import { BotAskRow, BotAskRows } from "./BotsScreen";
-import { MissionAskRows, OtherMissionAskRow } from "./MissionsScreen";
+import { AskLine, PhoneLookLine } from "./AutomationsScreen";
+import { BotAskRow } from "./BotsScreen";
+import { OtherMissionAskRow } from "./MissionsScreen";
+import { OwnRows } from "./OwnRows";
 import { gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredBotAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
 import { openAddress } from "./connection";
 import { automationLink, dropHostPush, hostLink, hostStore, missionLink, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, type GroupId, type PhoneMission } from "./protocol";
-import { setListScope, usePhone } from "./store";
+import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, ownMark, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
+import { setListScope, useOwnLines, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
@@ -119,16 +120,16 @@ function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, wat
   return presence;
 }
 
-/** Another computer's automation that stopped for a person, in the gathered view's 내 차례 with that computer's mark. */
+/** Another computer's automation that stopped for a person, in the gathered view in the group its core puts it in, 내 차례, with that computer's mark. */
 type OtherAsk = { host: GatheredHost; ask: GatheredAsk };
 
-/** Another computer's once automation whose run ended, in the gathered view's 내 차례 with that computer's mark. */
+/** Another computer's once automation whose run ended, in the gathered view in the group its core puts it in, 읽을 것, with that computer's mark. */
 type OtherLook = { host: GatheredHost; look: GatheredLook };
 
-/** Another computer's mission that is its own 내 차례 item, in the gathered view's 내 차례 with that computer's mark. */
+/** Another computer's mission that is its own item, in the gathered view in the group its core puts it in, 내 차례, with that computer's mark. */
 type OtherMission = { host: GatheredHost; mission: PhoneMission };
 
-/** Another computer's Hide Bot question, in the gathered view's 내 차례 with that computer's mark (PRD Hide Bot 2 B37). */
+/** Another computer's Hide Bot question, in the gathered view in the group its core puts it in, 내 차례, with that computer's mark (PRD Hide Bot 2 B37). */
 type OtherBotAsk = { host: GatheredHost } & GatheredBotAsk;
 
 /**
@@ -139,7 +140,8 @@ type OtherBotAsk = { host: GatheredHost } & GatheredBotAsk;
 export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; watch?: Watch }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
-  const asksHere = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
+  const ownHere = useOwnLines();
+  const hereGroups = usePhone((s) => s.ownLineGroups);
   const omittedHere = usePhone((s) => s.agentsOmitted);
   const unreachable = usePhone((s) => s.unreachable);
   const presence = usePresences(hosts, activeRoom, watch);
@@ -154,7 +156,16 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
   const otherLooks: OtherLook[] = listed.flatMap((host) => (presence[host.room]?.looks ?? []).map((look) => ({ host, look })));
   const otherMissions: OtherMission[] = listed.flatMap((host) => (presence[host.room]?.missions ?? []).map((mission) => ({ host, mission })));
   const otherBots: OtherBotAsk[] = listed.flatMap((host) => (presence[host.room]?.botAsks ?? []).map((ask) => ({ host, ...ask })));
-  const asks = asksHere + otherAsks.length + otherLooks.length + otherMissions.length + otherBots.length;
+  // Each computer's own lines stand in the group its own core puts them in (operator decision 2026-12-03).
+  const groupsOf = (host: GatheredHost) => presence[host.room]?.ownGroups ?? LEGACY_OWN_GROUPS;
+  const ownLines: OwnLines[] = [
+    ...ownHere,
+    ...otherBots.map(({ host }) => ({ kind: "desk_asks" as const, group: groupsOf(host).desk_asks, count: 1 })),
+    ...otherAsks.map(({ host }) => ({ kind: "automation_asks" as const, group: groupsOf(host).automation_asks, count: 1 })),
+    ...otherMissions.map(({ host }) => ({ kind: "mission_asks" as const, group: groupsOf(host).mission_asks, count: 1 })),
+    ...otherLooks.map(({ host }) => ({ kind: "automation_looks" as const, group: groupsOf(host).automation_looks, count: 1 })),
+  ];
+  const inGroup = <T extends { host: GatheredHost }>(items: readonly T[], kind: OwnLineKind, id: GroupId) => items.filter(({ host }) => groupsOf(host)[kind] === id);
   const ownLine = here ? hereLine(groups !== null, unreachable) : null;
   const lines = [
     ...(here && ownLine ? [{ host: here, line: ownLine }] : []),
@@ -170,18 +181,30 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
       return count > 0 ? [{ host, count }] : [];
     }),
   ];
-  const needs = gathered.find((group) => group.group === "needs_you");
-  const askRows = <AskRows here={here} others={otherAsks} looks={otherLooks} missions={otherMissions} bots={otherBots} />;
   return (
     <div data-phone-gathered-list="">
-      {asks > 0 && !needs ? (
-        <section className="px-xl pt-lg" data-phone-group="needs_you">
-          <GatheredHead group="needs_you" count={asks} />
-          {askRows}
-        </section>
-      ) : null}
-      {gathered.map((group) => <GatheredSection key={group.group} group={group} asks={group.group === "needs_you" ? asks : 0} askRows={askRows} dim={dim} />)}
-      {gathered.length === 0 && asks === 0 && (groups || listed.length > 0) ? (
+      {ownGroups(gathered.map((group) => group.group), ownLines).map((id) => {
+        const group = gathered.find((one) => one.group === id);
+        const own = ownCount(ownLines, id);
+        const ownRows = (
+          <OwnLineRows
+            id={id}
+            here={here}
+            hereKinds={OWN_LINE_KINDS.filter((kind) => hereGroups[kind] === id)}
+            bots={inGroup(otherBots, "desk_asks", id)}
+            asks={inGroup(otherAsks, "automation_asks", id)}
+            missions={inGroup(otherMissions, "mission_asks", id)}
+            looks={inGroup(otherLooks, "automation_looks", id)}
+          />
+        );
+        return group ? <GatheredSection key={id} group={group} own={own} ownRows={ownRows} dim={dim} /> : (
+          <section key={id} className="px-xl pt-lg" data-phone-group={id}>
+            <GatheredHead group={id} count={own} />
+            {ownRows}
+          </section>
+        );
+      })}
+      {gathered.length === 0 && ownLines.every((line) => line.count === 0) && (groups || listed.length > 0) ? (
         <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t("mobile.gather.empty")}</p>
       ) : null}
       {omitted.map(({ host, count }) => (
@@ -197,13 +220,14 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
 }
 
 /**
- * The automations that stopped for a person and the missions that are their own item, on every computer: this one's with their
- * [다시 켜기] and opening here, another's opening on that computer.
+ * Every computer's own lines in group `id`, kind by kind: this computer's those its core puts there (`hereKinds`), opening here, and
+ * another's those its own core puts there, opening on that computer.
  */
-function AskRows({ here, others, looks, missions, bots }: { here: GatheredHost | undefined; others: readonly OtherAsk[]; looks: readonly OtherLook[]; missions: readonly OtherMission[]; bots: readonly OtherBotAsk[] }) {
+function OwnLineRows({ id, here, hereKinds, bots, asks, missions, looks }: { id: GroupId; here: GatheredHost | undefined; hereKinds: readonly OwnLineKind[]; bots: readonly OtherBotAsk[]; asks: readonly OtherAsk[]; missions: readonly OtherMission[]; looks: readonly OtherLook[] }) {
+  const mine = (kind: OwnLineKind) => (hereKinds.includes(kind) ? <OwnRows kind={kind} group={id} computer={here?.name} /> : null);
   return (
     <>
-      <BotAskRows computer={here?.name} />
+      {mine("desk_asks")}
       {bots.length > 0 ? (
         <ul data-phone-gathered-bot-asks={bots.length}>
           {bots.map(({ host, ask, bot }) => (
@@ -211,18 +235,13 @@ function AskRows({ here, others, looks, missions, bots }: { here: GatheredHost |
           ))}
         </ul>
       ) : null}
-      <AutomationAskRows computer={here?.name} />
-      <MissionAskRows computer={here?.name} />
-      {others.length > 0 ? (
-        <ul className="divide-y divide-border border-b border-border" data-phone-gathered-asks={others.length}>
-          {others.map(({ host, ask }) => <OtherAskRow key={`${host.room}|${ask.id}`} host={host} ask={ask} />)}
+      {mine("automation_asks")}
+      {asks.length > 0 ? (
+        <ul className="divide-y divide-border border-b border-border" data-phone-gathered-asks={asks.length}>
+          {asks.map(({ host, ask }) => <OtherAskRow key={`${host.room}|${ask.id}`} host={host} ask={ask} />)}
         </ul>
       ) : null}
-      {looks.length > 0 ? (
-        <ul data-phone-gathered-looks={looks.length}>
-          {looks.map(({ host, look }) => <OtherLookRow key={`${host.room}|${look.id}`} host={host} look={look} />)}
-        </ul>
-      ) : null}
+      {mine("mission_asks")}
       {missions.length > 0 ? (
         <ul data-phone-gathered-missions={missions.length}>
           {missions.map(({ host, mission }) => (
@@ -230,6 +249,12 @@ function AskRows({ here, others, looks, missions, bots }: { here: GatheredHost |
               <OtherMissionAskRow mission={mission} computer={host.name} onOpen={() => openAddress(missionLink(host, mission.id))} />
             </li>
           ))}
+        </ul>
+      ) : null}
+      {mine("automation_looks")}
+      {looks.length > 0 ? (
+        <ul data-phone-gathered-looks={looks.length}>
+          {looks.map(({ host, look }) => <OtherLookRow key={`${host.room}|${look.id}`} host={host} look={look} group={id} />)}
         </ul>
       ) : null}
     </>
@@ -253,13 +278,13 @@ function OtherAskRow({ host, ask }: OtherAsk) {
   );
 }
 
-function OtherLookRow({ host, look }: OtherLook) {
+function OtherLookRow({ host, look, group }: OtherLook & { group: GroupId }) {
   const { t } = useInterfaceTranslation();
   return (
     <li className="relative" data-phone-gathered-look={`${host.room}|${look.id}`}>
       <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, look.id))} />
       <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-        <StatusMark mark="turn" />
+        <StatusMark mark={ownMark(group)} />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
           <span className="flex min-w-0 items-center gap-xs"><AutomationMark kind="once" className="size-(--size-icon)" /><span className="break-keep text-body font-medium text-foreground wrap-anywhere">{look.name}</span></span>
           <span className="break-keep text-body wrap-anywhere"><PhoneLookLine automation={look} /></span>
@@ -281,14 +306,15 @@ function GatheredHead({ group, count }: { group: GroupId; count: number }) {
   );
 }
 
-function GatheredSection({ group, asks, askRows, dim }: { group: GatheredGroup; asks: number; askRows: React.ReactNode; dim: boolean }) {
+/** `own` and `ownRows`: the lines with no agent row the core counts in the group, 내 차례's asks or 읽을 것's once automation results. */
+function GatheredSection({ group, own, ownRows, dim }: { group: GatheredGroup; own: number; ownRows: React.ReactNode; dim: boolean }) {
   const { t } = useInterfaceTranslation();
   const [opened, setOpened] = useState(false);
   const id = group.group;
   return (
     <section className="px-xl pt-lg" data-phone-group={id}>
-      <GatheredHead group={id} count={group.count + asks} />
-      {id === "needs_you" ? askRows : null}
+      <GatheredHead group={id} count={group.count + own} />
+      {ownRows}
       <ul className="divide-y divide-border border-b border-border">
         {[...group.rows, ...(opened ? group.more : [])].map((item) => <GatheredRowItem key={`${item.host.room}|${item.row.kind === "agent" ? `${item.row.device_id}|${item.row.pane_id}` : item.row.sleep_id}`} item={item} dim={dim} />)}
         {group.more.length > 0 && !opened ? (

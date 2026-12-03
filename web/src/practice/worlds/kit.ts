@@ -337,6 +337,8 @@ function rootScope(members: { pane_id: string; place: PracticePlace }[]): AgentS
   const refs = ids.map((pane_id) => ({ pane_id, occurrence: 0 }));
   return {
     overview_needs_you: 0,
+    needs_you_lines: 0,
+    own_groups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" },
     has_working: ids.length > 0,
     relations: {},
     listed: ids.map((pane_id, index) => ({ pane_id, device_id: "local", device_label: null, remote: false, index })),
@@ -640,7 +642,7 @@ export function counted(rest: SnapshotRest, as: "seen" | "needs_you", count = 1)
   const asks = as === "needs_you" ? count : 0;
   const scope = (one: AgentScope): AgentScope => ({
     ...one,
-    overview_needs_you: one.overview_needs_you + asks, has_working: one.groups.working > count,
+    overview_needs_you: one.overview_needs_you + asks, needs_you_lines: one.needs_you_lines + asks, has_working: one.groups.working > count,
     groups: { ...one.groups, [as]: one.groups[as] + count, working: one.groups.working - count },
     marks: { ...one.marks, turn: one.marks.turn + asks, going: one.marks.going - count },
     buckets: { ...one.buckets, [asks ? "turn" : "resting"]: one.buckets[asks ? "turn" : "resting"] + count, working: one.buckets.working - count },

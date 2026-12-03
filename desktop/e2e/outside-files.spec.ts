@@ -321,7 +321,7 @@ test("an agent's outside file is its open: it waits in Needs You, view list name
   await page.locator(`[data-pane-view="${other}"] .xterm-screen`).click();
   await expect(page.locator(`[data-pane-view="${other}"]`)).toHaveAttribute("data-focused", "true");
 
-  // An image opened behind the operator waits on the agent's row in Needs You as To look at.
+  // An image opened behind the operator waits on the agent's row as To look at, to read and never in Needs You.
   expect(await hide(["file", "open", shot])).toMatchObject({ ok: true });
   await expect(row.locator("[data-agent-status-mark]")).toHaveAttribute("data-agent-status-mark", "look");
   const chip = row.locator("[data-look-chip]");
@@ -333,7 +333,7 @@ test("an agent's outside file is its open: it waits in Needs You, view list name
   ]);
 
   // Pressing the row goes to the agent only: its pane takes the keyboard, and the image stays to look at, on no desk.
-  // Read, the row leaves Needs You for its project's tree, which draws no chip (operator decision 2026-11-23).
+  // Read, the row leaves 읽을 것 for its project's tree, which draws no chip (operator decision 2026-11-23).
   // The press lands on the title's line: the row's middle is the chip's, which opens the View.
   await row.locator(`[data-agent-open="${pane}"]`).click({ position: { x: 40, y: 10 } });
   await expect(page.locator(`[data-pane-view="${pane}"]`)).toHaveAttribute("data-focused", "true");

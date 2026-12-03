@@ -9,7 +9,7 @@ import { frontDeviceId, tileDevices } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { AutomationMark } from "./automation-mark";
-import { automationAsks, automationLooks, frontLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import { automationAsks, frontLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
@@ -35,14 +35,7 @@ export function useFrontAutomationAsks(frontId: string): AutomationAsk[] {
   return useMemo(() => devices.flatMap((device) => automationAsks(section, device.agent_scope.automation_asks ?? [], device.id)), [devices, section]);
 }
 
-/** The once automations whose run waits to be opened that `deviceId`'s scope names as its own Needs You items (mission-104 S-4). */
-export function useAutomationLooks(deviceId: string | null | undefined): AutomationLook[] {
-  const ids = useShellStore((s) => (deviceId ? deviceScope(s.rest, deviceId)?.automation_looks : undefined));
-  const section = useShellStore((s) => s.automations);
-  return useMemo(() => (deviceId && ids ? automationLooks(section, ids, deviceId) : []), [section, ids, deviceId]);
-}
-
-/** The once lines the front device's tile counts, as `useFrontAutomationAsks` lists the asks. */
+/** The once automations' results to read the front device's tile counts (mission-104 S-4), as `useFrontAutomationAsks` lists the asks. */
 export function useFrontAutomationLooks(frontId: string): AutomationLook[] {
   const rest = useShellStore((s) => s.rest);
   const section = useShellStore((s) => s.automations);
@@ -135,13 +128,13 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }
 }
 
 /**
- * A once automation whose run ended, its own Needs You row (mission-104 S-4):
- * `<이름>` with the turn mark and the clock in the logo's place, `자동화 · 한 번 · ✓ 끝남
- * · 4분` under it and the run's answer quoted; the row opens that run in the
- * automation screen, which puts it away. The 프로젝트 list's Needs You and the
- * 태스크 list's 내 차례 both draw it, after the automations stopped for a person.
- * With `rest` it is an automation's run looked at after it came to Needs You,
- * in the 태스크 list's 쉬는 중: the turn mark dimmed as a read ask's, the clock or
+ * A once automation whose run ended, its own row to read (mission-104 S-4,
+ * operator decision 2026-12-03): `<이름>` with the finished mark and the clock in
+ * the logo's place, `자동화 · 한 번 · ✓ 끝남 · 4분` under it and the run's answer
+ * quoted; the row opens that run in the automation screen, which puts it away.
+ * The 프로젝트 list's Done and the 태스크 list's 읽을 것 both draw it.
+ * With `rest` it is an automation's run looked at after it came to 읽을 것,
+ * in the 태스크 list's 쉬는 중: the finished mark dimmed as a read row's, the clock or
  * the repeat arrow as the automation runs, its line in a resting row's grey,
  * and its time since the run ended.
  */
@@ -168,7 +161,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
-          <StatusMark mark="turn" read={rest} />
+          <StatusMark mark="done" read={rest} />
           <AgentRowMark kind={look.automation.agent.kind} automation={once ? "once" : "repeat"} />
         </>}
         head={<>

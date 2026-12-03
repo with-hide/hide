@@ -32,11 +32,12 @@ function shape(element: HTMLElement): string[] {
 
 const outer = (element: HTMLElement) => Math.max(...[...element.querySelectorAll("circle")].map((circle) => Number(circle.getAttribute("r")) + Number(circle.getAttribute("stroke-width") ?? 0) / 2));
 
-it("draws the operator's turn as one warning dot whatever asked: a question, a View to look at, a person's step on a working row", async () => {
+it("draws the operator's turn as one warning dot whatever asked, and a View to look at as a dot to read", async () => {
   const turn = shape(await draw(<StatusMark mark="turn" />));
   expect(turn).toEqual(["dot fill-warning stroke-warning"]);
-  expect(shape(await draw(<StatusMark mark="look" />))).toEqual(turn);
   expect(shape(await draw(<StatusMark mark="going" human />))).toEqual(turn);
+  // A View to look at is to read, never the turn (operator decision 2026-12-03).
+  expect(shape(await draw(<StatusMark mark="look" />))).toEqual(shape(await draw(<StatusMark mark="unread" />)));
   // A row Hide cannot read says nothing of whose move it is, a person's step included (agentRow.ts, markWords).
   expect(shape(await draw(<StatusMark mark="unknown" human />))).toEqual([]);
   expect(shape(await draw(<StatusMark mark="unread" />))).not.toEqual(turn);
