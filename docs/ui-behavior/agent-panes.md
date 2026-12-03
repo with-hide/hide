@@ -222,7 +222,7 @@ The mark is one PR's state and `#number`, or each state's count for several, dim
 An opened root therefore repeats a child's PR that the child's own row shows too: the root's is the gathering, the child's is its own.
 A row whose pane has letters or Hide's notices waiting carries a muted envelope just before its time, with no number, the quietest mark on the row; its accessible name says `Letter waiting`, `Notice waiting` or `Letters and notices waiting` (`waitingWords`), and clicking the row goes to the pane as always, where the pill delivers them.
 A tree row that asks draws what it asks on a second line until answered, and an AI question leaves that line once read; a blocked tree row draws its cause there instead, read or not.
-A Conductor's mission decision on that line ends with an eye and how many open Views the decision links for the operator to look at (`views` on the ask; a View closed since stays on the card but leaves this count), wherever the line is drawn (the sidebar, the Overview, Desk), and with none it draws no eye; the row opens the mission's card, which lists them (`AskLine`, `web/src/components/agent-tree.tsx`).
+A mission's decision is never on an agent row's line: it stands on the mission's own row, whose card lists the Views the decision links (mission-126 A1).
 A raised row outside the tree keeps its request line until answered, dimmed after reading an AI question; an unread result line stays bright until read.
 Quiet detail lives in the tooltip, and no progress value is invented.
 Hover, focus, selection and the open popover change fill and ring without adding lines or moving adjacent rows.
