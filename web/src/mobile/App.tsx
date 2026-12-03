@@ -198,7 +198,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} watch={gathered?.watch} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
-        {groups && groups.length === 0 ? (
+        {/* Empty only when 내 차례 has no line either: an automation, a mission or a bot's question is one. */}
+        {groups && groups.length === 0 && asks === 0 ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="true">
             {t("mobile.noAgents")}
           </p>

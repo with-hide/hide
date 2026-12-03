@@ -31,6 +31,9 @@ import { closeThread, openMission, setBotDraft, usePhone } from "./store";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
+/** How near the end, in pixels, still counts as reading the newest line. */
+const AT_END_SLACK = 48;
+
 /** The row a thread's head reads: the frame's while it lists it, else the room's older one, else the page's own. */
 function useThreadRow(thread: number): PhoneThreadRow | null {
   const frame = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
@@ -59,6 +62,13 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   }, [connected, thread, through, row?.unread]);
   const scroller = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
+  // Whether the reader is at the newest line, so a reply that comes in follows into sight (as the desktop's thread does).
+  const atEnd = useRef(true);
+  const newest = items.at(-1)?.id ?? null;
+  useEffect(() => {
+    const box = scroller.current;
+    if (box && placed.current && atEnd.current) box.scrollTop = box.scrollHeight;
+  }, [newest, page?.page?.queued.length]);
   // The first page opens at its waiting card, else at its newest line (B37).
   useEffect(() => {
     const box = scroller.current;
@@ -74,11 +84,20 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
       <PageHead
         back={{ label: t("common.back"), onClick: closeThread, tag: "bot" }}
         lead={<>{row?.state === "asking" ? <StatusMark mark="turn" /> : null}<BotFace bot={bot} size="line" /></>}
-        title={title}
+        // One line, as every page's head: the whole first post is the page's first line below.
+        title={<span className="block truncate" data-phone-bot-thread-title="true">{title}</span>}
         line={bot.name}
       />
       <ConnectionLine dim={dim} waiting={false} />
-      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg py-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div
+        ref={scroller}
+        onScroll={(event) => {
+          const box = event.currentTarget;
+          atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < AT_END_SLACK;
+        }}
+        className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg py-md", dim && "opacity-(--opacity-dimmed)")}
+        aria-busy={dim}
+      >
         {!page || page.state === "reading" ? (
           <p role="status" className="py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
         ) : page.state === "gone" ? (
@@ -123,13 +142,13 @@ function Mine({ text, files, at }: { text: string; files: string[]; at: number }
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
       <p className="max-w-[85%] whitespace-pre-wrap break-keep rounded-xl bg-secondary px-lg py-md text-title text-foreground wrap-anywhere">{text}</p>
       {files.length > 0 ? <p className="max-w-[85%] truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
-      <span className="font-mono text-caption text-muted-foreground">{clock(i18n.language, at)}</span>
+      <span className="text-caption text-muted-foreground">{clock(i18n.language, at)}</span>
     </div>
   );
 }
 
 function clock(language: string, at: number): string {
-  return formatDateTime(requireInterfaceLanguage(language), at, { hour: "2-digit", minute: "2-digit" });
+  return formatDateTime(requireInterfaceLanguage(language), at, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 /** A session a line names: its mark, its agent and its name, which opens nothing on the phone (B40). */
@@ -222,7 +241,7 @@ function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply"
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
       {item.text ? <div className="min-w-0 space-y-sm break-keep text-title text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
-      <span className="font-mono text-caption text-muted-foreground">
+      <span className="text-caption text-muted-foreground">
         {clock(language, item.at_ms)}
         {item.state === "stopped" ? ` · ${t("desk.reply.stopped")}` : null}
       </span>
@@ -251,7 +270,8 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
         <MessageCircleQuestionIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
         <span className="shrink-0">{t(item.answer ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
         <span aria-hidden="true">·</span>
-        <span className="min-w-0 truncate">{item.answer ? item.answer.text : item.question}</span>
+        {/* The desktop's fold: the question, since the answer is the post right after it. */}
+        <span className="min-w-0 truncate">{item.question}</span>
       </p>
     );
   }

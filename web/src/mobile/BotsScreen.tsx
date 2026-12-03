@@ -78,7 +78,8 @@ function BotTile({ bot }: { bot: PhoneBot }) {
       />
       <span className="pointer-events-none relative">
         <BotFace bot={bot} size="tile" />
-        {dot ? <StatusMark mark={dot === "turn" ? "turn" : "unread"} className="absolute -top-xs -right-xs" /> : null}
+        {/* The desktop sidebar's dot (B2, B36): orange while a thread asks, blue while a reply is unread. */}
+        {dot ? <span aria-hidden="true" className={cn("absolute -top-xs -right-xs size-(--size-status-mark) rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : "bg-agent-working")} /> : null}
       </span>
       <span className="pointer-events-none line-clamp-2 max-w-full break-keep text-center text-subhead text-foreground wrap-anywhere">{bot.name}</span>
     </li>
@@ -184,9 +185,9 @@ function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void })
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">
           <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
-          <span className="font-mono text-caption text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit" })}</span>
+          <span className="text-caption text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
         </div>
-        <p className={cn("mt-xxs min-w-0 break-keep text-subhead text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
+        <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-subhead text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
         {row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
         {line ? (
           <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>

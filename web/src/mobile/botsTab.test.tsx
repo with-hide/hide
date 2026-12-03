@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
-import type { PhoneBot, PhoneBotAsk, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
+import type { PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 
 /** What the page scrolled into sight, which jsdom does not do itself. */
 const scrolled = vi.hoisted(() => {
@@ -142,6 +142,8 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
   try {
     await serve(BOTS);
     expect(q("[data-phone-bot-ask]")!.textContent).toContain("Make a new signing key?");
+    // 내 차례 has a line, so the list is not empty though no agent runs.
+    expect(q("[data-phone-empty]")).toBeNull();
     await click("[data-phone-bot-ask] button");
     expect(q("[data-phone-bot-thread]")!.getAttribute("data-phone-bot-thread")).toBe("12");
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
@@ -217,6 +219,28 @@ it("opens the line a tapped notice rang for: a thread at its card, a mission's p
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m1" });
     await act(async () => connection.openNoticed({ device_id: "hide:automation", pane_id: "nightly" }));
     expect(store.usePhone.getState()).toMatchObject({ tab: "automations", automationOpen: "nightly" });
+  } finally {
+    await unmount();
+  }
+});
+
+// PRD Hide Bot 2 B49: a mission a bot's reply names opens the phone's mission page, while the missions frame holds it.
+it("opens the phone's mission page from a mission a reply names", async () => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    const mission: PhoneMission = {
+      id: "m7", title: "Ship 1.3.1", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,
+      landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
+      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
+    };
+    await serve({ type: "missions", items: [mission], failed: false });
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Started @mission(m7 Ship 1.3.1) for the signing.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [{ id: "m7", title: "Ship 1.3.1" }] };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, reply] } });
+    expect(q("[data-phone-bot-mission=m7]")!.textContent).toBe("Ship 1.3.1");
+    await click("[data-phone-bot-mission=m7]");
+    expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
   } finally {
     await unmount();
   }
