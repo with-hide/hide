@@ -19916,6 +19916,8 @@ fn a_taken_news_notice_leaves_the_held_counts_at_the_take_and_a_stale_pass_never
 /// notice when the doorbell publishes it, once more when it comes of age two
 /// minutes after it first waited, through the runtime's own tick and only
 /// once per due time, and when it goes; an unchanged pass announces nothing.
+/// The screen pulls from a revision it already holds, so the row arrives as
+/// an incremental change of the missions section, not in a first snapshot.
 #[test]
 fn an_idle_mission_screen_hears_of_a_held_notice_at_its_mark_and_when_it_goes() {
     use crate::delivery::doorbell::{Hold, WAITING_MARK_REST_MS};
@@ -19949,8 +19951,28 @@ fn an_idle_mission_screen_hears_of_a_held_notice_at_its_mark_and_when_it_goes() 
             .as_ref()
             .map(|held| (held.count, held.notices))
     };
+    // What the waiting screen pulls on an announcement: the missions
+    // section rides the delta only when it moved since the screen's `have`.
+    let pulled = |runtime: &mut Runtime, have: u64| {
+        let wire: serde_json::Value = serde_json::from_slice(
+            &crate::runtime::serialize_snapshot_delta(&runtime.snapshot_delta_payload(have))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            wire["rest"]["missions"].is_object(),
+            "the missions section is sent"
+        );
+        (
+            wire["revision"].as_u64().unwrap(),
+            wire["rest"]["missions"]["items"][0]["conductor_letters"].clone(),
+        )
+    };
     runtime.refresh_missions_at(now);
     assert_eq!(row(&runtime), None);
+    // The screen is already subscribed: it holds this revision, with no row.
+    let (have, shown) = pulled(&mut runtime, 0);
+    assert_eq!(shown, serde_json::Value::Null, "no row before any hold");
 
     // The mark came due a minute ago, after the screen's last read.
     let since = now - WAITING_MARK_REST_MS - MINUTE;
@@ -19997,28 +20019,13 @@ fn an_idle_mission_screen_hears_of_a_held_notice_at_its_mark_and_when_it_goes() 
         !runtime.tick_async_operations(due + 1),
         "once, until a snapshot read rebuilds the view"
     );
-    // What the waiting screen pulls on that announcement: the missions
-    // section rides the delta only when it moved since the screen's `have`.
-    let pulled = |runtime: &mut Runtime, have: u64| {
-        let wire: serde_json::Value = serde_json::from_slice(
-            &crate::runtime::serialize_snapshot_delta(&runtime.snapshot_delta_payload(have))
-                .unwrap(),
-        )
-        .unwrap();
-        assert!(
-            wire["rest"]["missions"].is_object(),
-            "the missions section is sent"
-        );
-        (
-            wire["revision"].as_u64().unwrap(),
-            wire["rest"]["missions"]["items"][0]["conductor_letters"].clone(),
-        )
-    };
-    let (have, shown) = pulled(&mut runtime, 0);
+    // The screen pulls on that announcement from the revision it holds.
+    assert!(have > 0, "the screen holds an established revision");
+    let (have, shown) = pulled(&mut runtime, have);
     assert_eq!(
         (&shown["count"], &shown["notices"], &shown["reason"]),
         (&json!(0), &json!(1), &json!("approval")),
-        "the row comes at its mark: {shown}"
+        "the row comes at its mark, as a change since the held revision: {shown}"
     );
     assert!(
         !runtime.tick_async_operations(due + 2),
