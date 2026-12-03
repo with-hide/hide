@@ -29,10 +29,9 @@ async function openAddDeviceForm(page: Page): Promise<void> {
   await expect(page.locator('[data-settings-tab="devices"]')).toHaveAttribute("data-state", "active");
   // Every entry point opens Settings with the Add device dialog in front.
   await expect(page.locator("[data-add-device-dialog]")).toBeVisible();
-  // It asks computer or phone first; a computer opens on one that runs Hide, and a machine over SSH is the other choice.
-  await page.locator('[data-add-choice="computer"]').click();
-  await page.locator('[data-add-kind-choice="ssh"]').click();
-  await expect(page.locator("[data-add-device]")).toBeVisible();
+  // It asks which of three kinds first (Doop ③); SSH 서버 is the list of Hosts.
+  await page.locator('[data-add-choice="ssh"]').click();
+  await expect(page.locator('[data-add-device-dialog="ssh"] [data-ssh-hosts-state]')).toBeVisible();
 }
 
 /** Leaves Settings: the Add device dialog is in front, and either still is or closes itself once the device is listed. */
@@ -107,8 +106,14 @@ test("the rail follows the registered devices; a device that cannot be reached i
     // Registering a device, even an unreachable one, adds its tile; the center stays where it was.
     const centerBefore = await page.locator("[data-main-screen]").count();
     await page.locator(`[data-ssh-host="${ALIAS}"]`).click();
-    await page.locator("[data-device-label]").fill("연구실 빌드 서버 자동화 장비");
-    await page.locator("[data-add-device]").click();
+    // A Host that never answers its look is added over SSH; it takes the Host's name, renamed from its row's ⋯ (Doop ⑥).
+    await page.locator('[data-add-device="true"]').click();
+    await expect(page.locator("[data-add-device-dialog]")).toHaveCount(0, { timeout: 20_000 });
+    await page.locator(`[data-device-menu="${ALIAS}"]`).click();
+    await page.locator(`[data-device-rename="${ALIAS}"]`).click();
+    await page.locator(`[data-device-rename-input="${ALIAS}"]`).fill("연구실 빌드 서버 자동화 장비");
+    await page.locator(`[data-device-rename-go="${ALIAS}"]`).click();
+    await expect(page.locator(`[data-device-row="${ALIAS}"] [data-device-name]`)).toHaveText("연구실 빌드 서버 자동화 장비");
     await leaveSettings(page, "closes itself");
     await expect(rail.locator("[data-rail-tile]")).toHaveCount(2, { timeout: 20_000 });
     await expect(page.locator("[data-sidebar-mode]")).toHaveCount(0);

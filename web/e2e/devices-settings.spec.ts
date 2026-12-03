@@ -78,21 +78,20 @@ test("a device row is one state with a menu, Add device is one button, a rename 
     // B50: Add device opens the dialog, and the device is listed once it is registered; the dialog closes itself.
     await sheet.locator("[data-device-add-open]").click();
     await expect(page.locator("[data-add-device-dialog]")).toBeVisible();
-    // It asks computer or phone first; a computer opens on one that runs Hide, and a machine over SSH is the other choice.
-    await page.locator('[data-add-choice="computer"]').click();
-    const sshChoice = page.locator('[data-add-kind-choice="ssh"]');
-    await sshChoice.click();
+    // It asks which of three kinds first (Doop ③); SSH 서버 is the list of Hosts, and the device takes the Host's name (Doop ⑥).
+    await page.locator('[data-add-choice="ssh"]').click();
     await page.locator(`[data-ssh-host="${ALIAS}"]`).click();
-    await expect(page.locator("[data-device-label]")).toHaveValue(ALIAS);
-    await page.locator("[data-device-label]").fill("연구실 빌드 서버");
-    await page.locator("[data-add-device]").click();
+    await page.locator('[data-add-device="true"]').click();
     await expect(page.locator("[data-add-device-dialog]")).toHaveCount(0);
 
     // B54; operator review 2026-11-23: the device is one row with one state, and nothing on it says how it is reached.
     const row = sheet.locator(`[data-device-row="${ALIAS}"]`);
     await expect(row).toBeVisible({ timeout: 20_000 });
-    await expect(row.locator(`[data-device-state="${ALIAS}:unavailable"]`)).toBeVisible({ timeout: 30_000 });
-    await expect(row.locator("[data-device-state]")).toHaveCount(1);
+    await expect(row).toHaveAttribute("data-device-state", `${ALIAS}:unavailable`, { timeout: 30_000 });
+    await expect(row.locator(`[data-device-name="${ALIAS}"]`)).toHaveText(ALIAS);
+    // Doop ②: one sentence under the name says what is wrong, and nothing else states it again at the right.
+    await expect(row.locator('[data-device-line="warn"]')).toHaveCount(1);
+    await expect(row.locator("[data-device-status]")).toHaveCount(0);
     // B56: no per-device Agents line, no Coordination retirement row, no kit part list.
     await expect(row).not.toContainText(/Agents:|Coordination|hide command/);
     await expect(row.locator("[data-kit-part]")).toHaveCount(0);
@@ -141,7 +140,7 @@ test("a device row is one state with a menu, Add device is one button, a rename 
   }
 });
 
-test("the Add dialog lists the account's Hosts, fills the name from the chosen one, and has no field for a username, port or key", async ({ page }) => {
+test("Add device › SSH 서버 lists the account's Hosts, with no field for a name, a username, a port or a key", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   const engine = await startFixture();
   let daemon: Daemon | null = null;
@@ -151,11 +150,9 @@ test("the Add dialog lists the account's Hosts, fills the name from the chosen o
 
     // B52: with no Host in the config the dialog is only what to add, and there is no form.
     await sheet.locator("[data-device-add-open]").click();
-    // It asks computer or phone first; a computer opens on one that runs Hide, and a machine over SSH is the other choice.
-    await page.locator('[data-add-choice="computer"]').click();
-    const sshChoice = page.locator('[data-add-kind-choice="ssh"]');
+    const sshChoice = page.locator('[data-add-choice="ssh"]');
     await sshChoice.click();
-    const dialog = page.locator("[data-add-device-dialog]");
+    const dialog = page.locator('[data-add-device-dialog="ssh"]');
     await expect(dialog.locator('[data-ssh-hosts-state="empty"]')).toBeVisible();
     await expect(dialog.locator("[data-add-device-form], [data-add-device]")).toHaveCount(0);
     await screenshot(page, "add-device-empty");
@@ -165,31 +162,28 @@ test("the Add dialog lists the account's Hosts, fills the name from the chosen o
     // B50, B51: a Host written while the dialog was closed is listed when it opens again, with the address ssh resolves it to.
     writeSshHost(daemon, ALIAS);
     await sheet.locator("[data-device-add-open]").click();
-    await page.locator('[data-add-choice="computer"]').click();
     await sshChoice.click();
     const host = dialog.locator(`[data-ssh-host="${ALIAS}"]`);
     await expect(host).toBeVisible();
     await expect(host).toHaveAttribute("data-ssh-host-state", "available");
     await expect(host).toContainText("e2e@unreachable-e2e.invalid");
-    await expect(dialog.locator("[data-add-device]")).toBeDisabled();
-    await expect(dialog.locator("[data-device-alias]")).toHaveCount(0);
+    // Nothing to press until a Host is chosen, and no field to fill at all.
+    await expect(dialog.locator("[data-add-device]")).toHaveCount(0);
+    await expect(dialog.locator("input")).toHaveCount(0);
 
-    // B50: choosing fills the Name with the alias; once the person writes their own, a later choice leaves it.
+    // Choosing opens the card under it: hided's look at a Host ssh cannot reach finds no machine to make a server of, so the card says why and adds it over SSH.
     await host.click();
-    await expect(dialog.locator("[data-device-label]")).toHaveValue(ALIAS);
-    await expect(dialog.locator("[data-add-device]")).toBeEnabled();
-    // hided's look at a Host ssh cannot reach finds no machine to make a server of: the dialog says why and adds it over SSH.
-    await expect(dialog.locator('[data-add-way-reason="not_reached"]')).toBeVisible();
-    await expect(dialog.locator('[data-add-way="ssh"]')).toBeVisible();
-    await expect(dialog.locator("[data-add-device]")).toHaveAttribute("data-add-device", "true");
-    await expect(dialog.locator("[data-add-device-direct]")).toHaveCount(0);
+    const card = dialog.locator(`[data-add-device-card="${ALIAS}"]`);
+    await expect(card.locator('[data-add-way="ssh"]')).toBeVisible({ timeout: 30_000 });
+    await expect(card.locator("[data-add-device]")).toHaveAttribute("data-add-device", "true");
+    await expect(card.locator("[data-add-device]")).toBeEnabled();
+    await expect(card.locator("[data-add-device-over-ssh]")).toHaveCount(0);
 
-    // B53: the three install lines sit under Advanced, closed at first, and no socket is asked for.
-    const advanced = dialog.locator("[data-add-device-advanced]");
-    await expect(dialog.locator("[data-add-device-installs]")).toBeHidden();
-    await advanced.click();
-    await expect(dialog.locator("[data-add-device-installs] li")).toHaveCount(3);
-    await expect(dialog.locator("[data-device-socket]")).toHaveCount(0);
+    // B53: what Hide installs is one line away, three lines long, and no socket is asked for.
+    await expect(page.locator("[data-add-device-installs]")).toHaveCount(0);
+    await dialog.locator("[data-add-device-installs-open]").click();
+    await expect(page.locator("[data-add-device-installs] li")).toHaveCount(3);
+    await expect(page.locator("[data-device-socket]")).toHaveCount(0);
     await screenshot(page, "add-device-host");
   } finally {
     daemon?.stop();

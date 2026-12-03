@@ -5,7 +5,7 @@
 // 공유하기 is pressed. Either way the four words are compared in the window
 // a pairing opens wherever the operator is (`PairingDialogs`): this window
 // closes once the daemon took a pasted link, or once a machine pasted this
-// computer's. The link lives ten minutes and works once (hided owns both),
+// computer's. The link lives nine minutes and works once (hided owns both),
 // and closing this window keeps it.
 
 import { ArrowRightIcon, InfoIcon, LaptopIcon, MonitorIcon } from "lucide-react";

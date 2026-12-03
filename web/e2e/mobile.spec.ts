@@ -286,7 +286,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     const firstUrl = await shownPairingUrl(page, relay);
     expect(relay.rooms()).toBe(1);
     await expect(page.locator("[data-mobile-url]")).toHaveAttribute("data-mobile-url", "https://app.withhide.dev/");
-    await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Code expires in [45]:\d\d/);
+    await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Expires in [45]:\d\d · Works once/);
     await screenshot(page, "mobile-settings-qr");
 
     // B10, B58: closing the QR window takes the code out of the page, and opening it again makes a new one that voids the one before it.
@@ -318,7 +318,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
     await expect(phone.locator('[data-phone-install-hint="true"]')).toBeVisible();
     await expect(page.locator("[data-mobile-phones]")).toHaveAttribute("data-mobile-phones", "1");
-    await expect(page.locator("[data-mobile-phone-state]")).toHaveText("●connected");
+    await expect(page.locator("[data-mobile-phone-row] [data-device-status]")).toHaveText("●connected");
     // The spent code is gone with the window it closed; the next phone opens it again (B58).
     await expect(page.locator("[data-mobile-pair-dialog]")).toHaveCount(0);
     await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
@@ -466,7 +466,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(enable).toBeVisible({ timeout: 20_000 });
     await enable.tap();
     await expect(enable).toHaveAttribute("aria-checked", "true", { timeout: 20_000 }); await phone.locator('[data-phone-back="settings"]').tap();
-    await expect(page.locator("[data-mobile-phone-line]")).toHaveText("Receiving notifications");
+    await expect(page.locator("[data-mobile-phone-row] [data-device-line]")).toHaveText("Receiving notifications");
 
     // B31, B33 (always): two finishes, then asks; a finish is never pushed (2026-11-11), so the one push is the question.
     await finish(two); await ask(fixture, daemon!, two, "배포할까요?");
