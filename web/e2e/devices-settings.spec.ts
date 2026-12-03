@@ -140,7 +140,7 @@ test("a device row is one state with a menu, Add device is one button, a rename 
   }
 });
 
-test("Add device › SSH 서버 lists the account's Hosts, with no field for a name, a username, a port or a key", async ({ page }) => {
+test("Add device's SSH 서버 lists the account's Hosts, with no field for a name, a username, a port or a key", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   const engine = await startFixture();
   let daemon: Daemon | null = null;
