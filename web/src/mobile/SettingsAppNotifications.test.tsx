@@ -47,7 +47,7 @@ afterEach(async () => {
   await clientI18n.changeLanguage("en");
 });
 
-const render = () => act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen /></>));
+const render = () => act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen onBack={() => undefined} /></>));
 
 describe("the app's notification row in Settings", () => {
   it("is one switch, off, with a line saying what it is for, and no sentence that it cannot be turned on", async () => {

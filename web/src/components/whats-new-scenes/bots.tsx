@@ -1,10 +1,10 @@
 // What's new scene for bots (1.2.12): an AI outside Hide becomes a bot the
 // operator made. Settings › 봇 opens its make card with the name typed and the
-// owl it gets, 봇 공간 chosen, and the pointer presses 만들기; the bot waits for
-// its AI, then is connected, and its owl lands on the device rail. Beside it a
-// 전체 bot already connected wears a person in its owl's corner and has no rail
+// face it gets, 봇 공간 chosen, and the pointer presses 만들기; the bot waits for
+// its AI, then is connected, and its face lands on the device rail. Beside it a
+// 전체 bot already connected wears a person in its face's corner and has no rail
 // tile. Then the 전체 bot's agent asks the operator, and its row in 내 차례
-// wears that bot's owl on its logo, the line saying who started it. It is drawn
+// wears that bot's face on its logo, the line saying who started it. It is drawn
 // from the screens' own parts and words (`BotFace`, `AgentMark`,
 // `externalTools.*`, `devices.rail.*`, `common.bot.allStarted`), and the bots
 // and their work are examples, never the operator's.
@@ -27,11 +27,11 @@ const MAKE = 1_900;
 /** The bot waits for its AI, which joins; the bot is connected. */
 const WAITING = 2_300;
 const CONNECTED = 3_900;
-/** The owl lands on the rail. */
+/** The face lands on the rail. */
 const LANDED = 4_400;
-/** The 전체 bot's agent asks, and its row comes up in 내 차례 wearing the bot's owl. */
+/** The 전체 bot's agent asks, and its row comes up in 내 차례 wearing the bot's face. */
 const ASKS = 5_900;
-/** The moment a still picture shows: the made bot's owl on the rail, both bots listed, the row in 내 차례. */
+/** The moment a still picture shows: the made bot's face on the rail, both bots listed, the row in 내 차례. */
 export const BOTS_STILL_MS = 7_800;
 
 /** The bot made in the scene, and the 전체 bot already connected. */
@@ -72,7 +72,7 @@ export function BotsScene({ at }: SceneProps) {
   );
 }
 
-/** The make card as Settings › 봇 draws it: the name with the owl it gets, the two modes with its own space chosen, and 만들기. */
+/** The make card as Settings › 봇 draws it: the name with the face it gets, the two modes with its own space chosen, and 만들기. */
 function Make({ at }: { at: number }) {
   const { t } = useInterfaceTranslation();
   return (
@@ -97,7 +97,7 @@ function Make({ at }: { at: number }) {
   );
 }
 
-/** The made bot waiting for its AI: the owl dimmed, under the group's title. */
+/** The made bot waiting for its AI: the face dimmed, under the group's title. */
 function Waiting() {
   const { t } = useInterfaceTranslation();
   return (
@@ -110,7 +110,7 @@ function Waiting() {
   );
 }
 
-/** A connected bot's row: owl, name and its mode as a pill. */
+/** A connected bot's row: face, name and its mode as a pill. */
 function Connected({ name, mode, rise = false }: { name: string; mode: "own" | "all"; rise?: boolean }) {
   const { t } = useInterfaceTranslation();
   return (
@@ -122,7 +122,7 @@ function Connected({ name, mode, rise = false }: { name: string; mode: "own" | "
   );
 }
 
-/** The 전체 bot's agent as its 내 차례 row: the logo wearing the bot's owl, the question, and who started it. */
+/** The 전체 bot's agent as its 내 차례 row: the logo wearing the bot's face, the question, and who started it. */
 function AskingRow() {
   const { t } = useInterfaceTranslation();
   return (

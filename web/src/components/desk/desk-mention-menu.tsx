@@ -3,7 +3,8 @@ import type { MentionFile, MentionProject, MentionRow, MentionSession, MentionTh
 import { THREAD_STATE, threadStateWord } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
 import { FileMark } from "../file-mark";
-import { AgentMark, HideBotFace } from "../../AgentMark";
+import { AgentMark } from "../../AgentMark";
+import { HideBotFace } from "../bot-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Elapsed } from "../elapsed";

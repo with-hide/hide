@@ -18,7 +18,7 @@ use serde::Serialize;
 /// for every count of marks, so a badge that stands for folded rows says what
 /// opening them would show. The shell draws the shape and its colour; no
 /// surface draws a mark of its own.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowMark {
     /// The operator's move: a question, an approval or a block, drawn as a
@@ -306,12 +306,21 @@ pub fn any_agent_active(agents: &[SidebarAgentSnapshot], connected: bool) -> boo
 /// The phone-safe projection, built only from accepted core snapshot values.
 pub mod phone {
     mod automations;
+    mod bot_thread;
+    mod bots;
     mod missions;
     mod prs;
     mod tree;
 
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
+    };
+    pub use bot_thread::{
+        PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadPage,
+        rows_of_wire,
+    };
+    pub use bots::{
+        PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
     };
     pub use missions::{
         MAX_CLOSED, MAX_OPEN, PhoneAnswer, PhoneAttention, PhoneConductor, PhoneEscalation,

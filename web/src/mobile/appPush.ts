@@ -18,7 +18,7 @@ import { appPushAvailable } from "./appHost";
 import { nativeCode, push, type PushPermission, type PushRegistration } from "./appBridge";
 import { currentHost, send } from "./connection";
 import { hostStore } from "./hosts";
-import type { PhoneMessage } from "./protocol";
+import { NOTICE_OPENS, type PhoneMessage } from "./protocol";
 import { usePhone } from "./store";
 
 const PREF_KEY = "hide.phone.app-push";
@@ -72,8 +72,8 @@ export async function refreshAppPush(): Promise<void> {
 function registrationMessage(registration: PushRegistration): PhoneMessage {
   const key = { p256dh: registration.p256dh, auth: registration.auth };
   return registration.service === "fcm"
-    ? { type: "fcm_registration", token: registration.token, key }
-    : { type: "apns_registration", token: registration.token, environment: registration.environment, key };
+    ? { type: "fcm_registration", token: registration.token, key, opens: NOTICE_OPENS }
+    : { type: "apns_registration", token: registration.token, environment: registration.environment, key, opens: NOTICE_OPENS };
 }
 
 async function registerWith(room: string, create: boolean): Promise<boolean> {

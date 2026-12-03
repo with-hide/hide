@@ -12,7 +12,7 @@ import { useAgentLogosShown } from "./agentLogoMode";
  * agent-logo-view-mode D-04, D-05); hidden, the row draws nothing here, and a
  * Hide AI-started row stands on its owl alone, as before, and a profile
  * agent's row on its profile badge alone (PRD agent-profiles B17), and a row a
- * 전체-mode bot started (`bot`, its name) on that bot's owl. `hideAi`
+ * 전체-mode bot started (`bot`, its name) on that bot's face. `hideAi`
  * is set for a Hide AI row, which is never in a project's tree (PRD
  * hide-ai-work-home); `profile` for an agent that runs with a profile other
  * than its built-in default; `automation` for a run an automation started,

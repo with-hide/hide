@@ -9,7 +9,7 @@
 import { useMemo } from "react";
 import type { Actions } from "../actions";
 import { deviceScope } from "../agentScope";
-import { HideBotFace } from "../AgentMark";
+import { HideBotFace } from "./bot-mark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { deskAskLine, deskAsks, everyDeviceDeskAsks, type DeskAsk } from "../ownAsks";

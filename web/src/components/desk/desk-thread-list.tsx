@@ -8,7 +8,8 @@
 // opens the thread at the right.
 
 import { Fragment, type ReactNode } from "react";
-import { AgentMark, HideBotFace } from "../../AgentMark";
+import { AgentMark } from "../../AgentMark";
+import { HideBotFace } from "../bot-mark";
 import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";

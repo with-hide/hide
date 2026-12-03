@@ -14,6 +14,7 @@ import { agentSessionsCatalogs, agentSessionsEnglish } from "./resources/agentSe
 import { taskLensCatalogs, taskLensEnglish } from "./resources/taskLens";
 import { missionsCatalogs, missionsEnglish } from "./resources/missions";
 import { mobileAutomationsCatalogs, mobileAutomationsEnglish } from "./resources/mobileAutomations";
+import { mobileBotsCatalogs, mobileBotsEnglish } from "./resources/mobileBots";
 import { missionScreenCatalogs, missionScreenEnglish } from "./resources/missionScreen";
 import { automationWordsCatalogs, automationWordsEnglish } from "./resources/automationWords";
 import { whatsNewScenesCatalogs, whatsNewScenesEnglish } from "./resources/whatsNewScenes";
@@ -96,6 +97,7 @@ export const english = {
   ...taskLensEnglish,
   ...missionsEnglish,
   ...mobileAutomationsEnglish,
+  ...mobileBotsEnglish,
   ...missionScreenEnglish,
   ...automationWordsEnglish,
   ...whatsNewScenesEnglish,
@@ -184,6 +186,7 @@ export const catalogs = {
     ...taskLensCatalogs.ko,
     ...missionsCatalogs.ko,
     ...mobileAutomationsCatalogs.ko,
+    ...mobileBotsCatalogs.ko,
     ...missionScreenCatalogs.ko,
     ...automationWordsCatalogs.ko,
     ...whatsNewScenesCatalogs.ko,
@@ -267,6 +270,7 @@ export const catalogs = {
     ...taskLensCatalogs["zh-CN"],
     ...missionsCatalogs["zh-CN"],
     ...mobileAutomationsCatalogs["zh-CN"],
+    ...mobileBotsCatalogs["zh-CN"],
     ...missionScreenCatalogs["zh-CN"],
     ...automationWordsCatalogs["zh-CN"],
     ...whatsNewScenesCatalogs["zh-CN"],
@@ -350,6 +354,7 @@ export const catalogs = {
     ...taskLensCatalogs.ja,
     ...missionsCatalogs.ja,
     ...mobileAutomationsCatalogs.ja,
+    ...mobileBotsCatalogs.ja,
     ...missionScreenCatalogs.ja,
     ...automationWordsCatalogs.ja,
     ...whatsNewScenesCatalogs.ja,

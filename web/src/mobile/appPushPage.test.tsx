@@ -100,7 +100,7 @@ async function settingsOfConnectedApp() {
   socket.receive(HELLO);
   socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
   expect(usePhone.getState().connected).toBe(true);
-  await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen /></>));
+  await act(async () => root.render(<><PhoneLanguageBoundary /><SettingsScreen onBack={() => undefined} /></>));
   const row = () => document.querySelector<HTMLElement>("[data-phone-notifications]")!;
   const turnOn = () => act(async () => row().querySelector<HTMLElement>('[role="switch"]')!.click());
   const registrations = () => socket.sent.filter((message) => String(message.type).endsWith("_registration"));
@@ -112,7 +112,7 @@ it("turns the Android app's notifications on by giving the computer Google's tok
   expect(row().getAttribute("data-phone-notifications")).toBe("off");
   await turnOn();
   await vi.waitFor(() => expect(registrations()).toHaveLength(1));
-  expect(registrations()[0]).toEqual({ type: "fcm_registration", token: FCM.token, key: { p256dh: FCM.p256dh, auth: FCM.auth } });
+  expect(registrations()[0]).toEqual({ type: "fcm_registration", token: FCM.token, key: { p256dh: FCM.p256dh, auth: FCM.auth }, opens: ["own"] });
   await act(async () => socket.receive({ type: "push_state", notifications: "on" }));
   expect(row().getAttribute("data-phone-notifications")).toBe("on");
   expect(row().textContent).not.toContain("Update Hide on the computer");

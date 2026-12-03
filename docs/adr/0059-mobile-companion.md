@@ -12,7 +12,7 @@ The headings after the table keep every section name and anchor this file had, s
 | --- | --- |
 | [Transport, the phone app and pairing](0059-mobile-companion/transport-and-app.md) | `hided/src/mobile/relay.rs`, `hided/src/mobile/tailscale.rs`, `hided/src/mobile/phones.rs`, `hide-relay-protocol/`, `web/src/mobile/loader.tsx`, `web/src/mobile/hosts.ts` |
 | [Files, questions and input from the phone](0059-mobile-companion/files-and-input.md) | `hided/src/mobile/looks.rs`, `hided/src/mobile/html_look.rs`, `hided/src/mobile/ask.rs`, `hided/src/mobile/pane.rs`, `web/src/mobile/` |
-| [Missions, pull requests, automations and push](0059-mobile-companion/frames-and-push.md) | `hided/src/mobile/prs.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `web/src/mobile/appPush.ts` |
+| [Missions, pull requests, automations and push](0059-mobile-companion/frames-and-push.md) | `hided/src/mobile/prs.rs`, `hided/src/mobile/bots.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `web/src/mobile/appPush.ts` |
 
 ## Decision
 

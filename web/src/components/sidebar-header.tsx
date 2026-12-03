@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, WaypointsIcon, XIcon } from "lucide-react";
-import { BotFace } from "./bot-mark";
+import { BotFace, HideBotFace } from "./bot-mark";
 import type { FrontTitle } from "../devices";
 import { cn } from "../lib/utils";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
@@ -12,7 +12,6 @@ import { RowButton } from "./ui/row-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Hint } from "./ui/tooltip";
 import { StatusMark } from "./status-mark";
-import { HideBotFace } from "../AgentMark";
 
 
 /** A row a device in front cannot use: dimmed in its place, its reason in the hint by pointer or keyboard. It stays `aria-disabled` rather than `disabled`, whose button takes no pointer events and so could show none. */

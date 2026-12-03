@@ -231,7 +231,7 @@ export function RailTileView({ tile, selected, counts, connected, note = null, n
 
 /**
  * A bot's tile (PRD hide-external-control D-50, B39, B41): the size of a
- * device's, its owl on the colour its name chooses (`botLook`), so it never
+ * device's, its animal on the colour its name chooses (`botLook`), so it never
  * reads as a machine. Only a bot in its own space has one, so the tile marks
  * no mode. Its one mark is the grey number of what waits on the bot's answer
  * (`9+` from ten), which no Needs You, badge or notice of the operator's

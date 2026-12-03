@@ -21,7 +21,8 @@ import { DeviceTag } from "./parts";
 import { openCount, groupPrs, projectTag, prsReading, prsStatusLines, type PrEntry, type PrGroup } from "./prModel";
 import { blockedLines } from "../prWork";
 import { openPrPage } from "./connection";
-import { TabBar } from "./TabBar";
+import { SettingsButton, TabBar } from "./TabBar";
+import { ScreenHead } from "./layout";
 import { usePhone } from "./store";
 
 export function PrsScreen() {
@@ -43,14 +44,15 @@ export function PrsScreen() {
   const names = prs && prs.projects.length === 1 ? projectTag(prs.projects[0]!) : null;
   return (
     <main className="flex min-h-full flex-col" data-phone-prs="true">
-      <header className="phone-safe-top px-xl pb-sm">
-        <h1 className="pt-lg text-headline font-semibold text-foreground">{t("mobile.prs.title")}</h1>
-        {prs && count > 0 ? (
-          <p className="mt-xs break-keep text-subhead text-muted-foreground wrap-anywhere" data-phone-prs-open={count}>
+      <ScreenHead
+        title={t("mobile.prs.title")}
+        line={prs && count > 0 ? (
+          <p className="break-keep wrap-anywhere" data-phone-prs-open={count}>
             {[names, t("mobile.prs.count", { count })].filter(Boolean).join(" · ")}
           </p>
         ) : null}
-      </header>
+        action={<SettingsButton />}
+      />
       {offline ? (
         <div role="status" className="flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
           <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />

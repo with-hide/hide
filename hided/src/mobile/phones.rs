@@ -223,6 +223,7 @@ impl Phones {
             apns: None,
             fcm: None,
             origin,
+            opens_own: false,
         };
         self.file.phones.push(record.clone());
         self.save();
@@ -303,8 +304,24 @@ impl Phones {
 
     /// Stores the way a phone is reached, which replaces the other two: a
     /// phone has one way to be reached at a time, and storing one turns its
-    /// notifications on.
+    /// notifications on. What its app opens stays as it was.
     pub fn set_way(&mut self, id: &str, way: Way) -> bool {
+        let Some(opens_own) = self
+            .file
+            .phones
+            .iter()
+            .find(|phone| phone.id == id)
+            .map(|phone| phone.opens_own)
+        else {
+            return false;
+        };
+        self.set_registration(id, way, opens_own)
+    }
+
+    /// A registration as the phone gave it: the way it is reached and
+    /// whether its app opens a notice of a line that is no agent's, stored
+    /// together, so no notice is sent by one and judged by the other.
+    pub fn set_registration(&mut self, id: &str, way: Way, opens_own: bool) -> bool {
         let Some(phone) = self.file.phones.iter_mut().find(|phone| phone.id == id) else {
             return false;
         };
@@ -317,6 +334,7 @@ impl Phones {
             && phone.apns == apns
             && phone.fcm == fcm
             && phone.notifications == Notifications::On
+            && phone.opens_own == opens_own
         {
             return false;
         }
@@ -324,6 +342,7 @@ impl Phones {
         phone.apns = apns;
         phone.fcm = fcm;
         phone.notifications = Notifications::On;
+        phone.opens_own = opens_own;
         self.save();
         true
     }

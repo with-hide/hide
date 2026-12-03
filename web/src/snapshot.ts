@@ -3583,6 +3583,10 @@ export type DeskLane = {
   glance_tab?: GlanceTab;
   /** Which of 한눈에's session groups are folded; absent while 끝남 alone is, as they start. */
   glance_groups?: GlanceFolds;
+  /** The sidebar's bot section folded to its first row (PRD Hide Bot 2 B3); absent while unfolded. */
+  bots_folded?: boolean;
+  /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
+  bot_filters?: Record<string, DeskBotFilter>;
 };
 /** 한눈에's two tabs. */
 export type GlanceTab = "sessions" | "files";
@@ -3599,6 +3603,8 @@ export type DeskJob = {
   id: string;
   /** The Hide Bot thread that started it (D-28), none for a session no thread holds. */
   thread?: number | null;
+  /** That thread's bot (PRD Hide Bot 2 B21, B50). */
+  bot?: string | null;
   agent_id: string | null;
   pane_id: string | null;
   title: string;
@@ -3662,8 +3668,8 @@ export type DeskCommands = { lists: Partial<Record<DeskAgentId, DeskCommand[]>>;
 export type DeskMentions = {
   sessions: { id: string; name: string; agent_kind: string; mark: RowMark; detail: string | null; parent: string | null; project: string; branch: string | null; last_prompt_at_unix_ms: number | null }[];
   projects: { id: string; name: string; sessions: string[] }[];
-  /** Hide Bot's newest threads, at most 200, newest first (D-14). */
-  threads?: { number: number; title: string; state: DeskThreadState }[];
+  /** Each bot's newest threads, at most 200 a bot, newest first, with their bot (D-14, PRD Hide Bot 2 B15). */
+  threads?: { number: number; bot?: string; title: string; state: DeskThreadState }[];
 };
 
 /**
@@ -3802,7 +3808,48 @@ export type DeskSection = {
   settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
   lane: DeskLane;
+  /** This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot `hide` first; absent from a core before many bots. */
+  bots?: DeskBot[];
 };
+
+/** A bot's drawn face (D-19): one of seven animals (`desk_bot_animal`) on one of seven tile colours (`desk_bot_color`). */
+export type DeskBotAnimal = "fox" | "cat" | "otter" | "penguin" | "rabbit" | "frog" | "koala";
+export type DeskBotColor = "slate" | "coral" | "teal" | "lavender" | "mustard" | "sage" | "charcoal";
+export type DeskBotLook = { animal: DeskBotAnimal; color: DeskBotColor };
+
+/** One bot as its tile, its room's head, its settings and the `@` menu show it (PRD Hide Bot 2 B4-B9, B28, B29). */
+export type DeskBot = {
+  id: string;
+  name: string;
+  /** The default bot, Hide: renamed but never deleted, wearing Hide's own icon. */
+  default: boolean;
+  /** The animal and colour picked, else read from its name; null for the default bot. */
+  look: DeskBotLook | null;
+  look_picked: boolean;
+  /** The picture the operator gave it, read back as a sent file by its name; drawn over `look`. */
+  photo: DeskAttachment | null;
+  /** The agent, model and effort a new post takes unless its box picks another for that post (D-10, B8). */
+  agent: DeskAgentId | null;
+  model: string | null;
+  effort: string | null;
+  /** What its room's box picked for the next post. */
+  selection: DeskSection["selection"];
+  /** Where a session of a post that names no project starts (D-15, B9); `gone` once no registered project has its id. */
+  project: { id: string; name: string; gone: boolean } | null;
+  words: string;
+  memory: boolean;
+  /** Why its Memory is not kept while the switch is on. */
+  memory_problem?: "desk_bot_memory_not_own" | "desk_bot_memory_failed" | null;
+  /** Its threads, and its sessions still running (a mission's Conductor and workers among them), which a delete names (B28). */
+  threads: number;
+  running: number;
+};
+
+/** One bot's threads over all of them (B2, B7): its tile's dots and its room's head. */
+export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: { asking: number; active: number }; more: boolean };
+
+/** What a bot room's list shows (B11): one registered project's threads, or the threads that went to none. */
+export type DeskBotFilter = { kind: "project"; id: string } | { kind: "no_project" };
 
 /**
  * The `desk_view` rest section (PRD desk-own-desk D-01, D-02): Desk's own
@@ -3839,8 +3886,11 @@ export type DeskGlance = {
   /** How many more such Views there are than `files` holds. */
   files_more: number;
 };
-/** One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent. */
-export type DeskGlanceFile = DeskOutput & { pane_id: string | null };
+/**
+ * One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent; `thread` the thread
+ * whose agent opened it and `bot` that thread's or that session's bot (PRD Hide Bot 2 B47, B51).
+ */
+export type DeskGlanceFile = DeskOutput & { pane_id: string | null; thread?: number | null; bot?: string | null };
 /** A chip's gone pane and the pane its session runs in now (`desk_jobs.moved`). */
 export type DeskMoved = { pane_id: string; live_pane_id: string };
 /**
@@ -3889,6 +3939,8 @@ export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
 export type DeskThreadRow = {
   number: number;
+  /** The bot whose room it is in (PRD Hide Bot 2 D-06); absent from a core before many bots, which is the default bot's. */
+  bot?: string;
   opener: { kind: "operator" };
   at_unix_ms: number;
   last_at_unix_ms: number;
@@ -3907,6 +3959,8 @@ export type DeskThreadRow = {
   /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
   summary: string | null;
   replies: number;
+  /** The registered projects its sessions went to, each once, in the order they started (PRD Hide Bot 2 D-14, B10). */
+  projects?: { id: string; label: string }[];
   sessions: number;
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
@@ -3924,6 +3978,8 @@ export type DeskThreadRow = {
 export type DeskThreadAsk = {
   id: string;
   thread: number;
+  /** The bot whose thread asks, whose face its line wears (PRD Hide Bot 2 B18). */
+  bot?: string;
   title: string;
   since_unix_ms: number;
   /**
@@ -3955,6 +4011,8 @@ export type DeskThreadsSection = {
   asks: DeskThreadAsk[];
   /** The thread folder holds an index this build cannot read: nothing can be posted or read. */
   unreadable: boolean;
+  /** Each bot's threads, in `desk.bots`'s order (PRD Hide Bot 2 B2, B7). */
+  bots?: DeskBotThreads[];
 };
 
 /** A page of a thread (`desk_thread_call` `read`). */

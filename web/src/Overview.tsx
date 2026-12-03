@@ -86,7 +86,7 @@ export function useOverviewTool(): ToolCell | null {
   return picked === null ? tool : null;
 }
 
-/** A bot's cell in place of the device switch: its owl, its name and that it is a bot. */
+/** A bot's cell in place of the device switch: its face, its name and that it is a bot. */
 function ToolLabelChip({ name }: { name: string }) {
   const { t } = useInterfaceTranslation();
   return <span className="flex min-w-0 items-center gap-xs text-caption" data-overview-tool-name="true">

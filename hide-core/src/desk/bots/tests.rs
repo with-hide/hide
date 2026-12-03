@@ -129,7 +129,7 @@ fn a_bot_being_deleted_reads_back_as_it_was_written() {
 }
 
 /// B6: a face from the name is the one every screen reads from the same
-/// hash `web/src/bots.ts` reads an outside bot's owl with (expected values
+/// hash `web/src/bots.ts` reads an outside bot's face with (expected values
 /// from that function in node), and the one picked wins.
 #[test]
 fn a_bot_s_face_is_its_name_s_until_one_is_picked() {

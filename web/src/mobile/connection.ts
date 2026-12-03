@@ -19,6 +19,7 @@ import {
   missionAnswerFailure,
   missionMaterialFailure,
   missionReopenFailure,
+  ownTarget,
   parseFragment,
   prFailure,
   refusalOf,
@@ -42,14 +43,15 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, resetForHost, setListScope, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openBotAsk, openMission, openPr, patch, resetForHost, setListScope, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
-import { browserPushResult, forgetPush, forgetPushResult, syncPush } from "./push";
+import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, type PhoneSocket } from "./relaySocket";
+import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
 import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
@@ -273,6 +275,7 @@ export function send(message: PhoneMessage): boolean {
   catch { if (socket) lose(socket); return false; }
 }
 bindUploads(send);
+bindBotThreads(send, () => newRequestId());
 
 function scheduleRetry(): void {
   if (stopped || retryTimer !== null) return;
@@ -353,6 +356,7 @@ function connect(): void {
     if (frame.type === "pong") return;
     if (frame.type === "hello") {
       attempt = 0;
+      pushConnected();
       if (relayHost) {
         // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
         relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
@@ -410,6 +414,10 @@ function connect(): void {
       onAutomationResult(frame);
       return;
     }
+    if (frame.type === "bot_thread_result") {
+      onBotThreadResult(frame);
+      return;
+    }
     if (frame.type === "missions") {
       applyFrame(frame);
       settleMissionReopen();
@@ -453,6 +461,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   failPendingSleep();
   failLoadingLook();
   uploadsLost(null);
+  refuseWaitingBotCalls();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
   if (state.missionReopen) patch({ missionReopen: null, missionAnswerError: { mission: state.missionReopen.mission, notice: missionReopenFailure("offline") } });
   // A choice on its way may have landed: each is answered in the terminal from now on.
@@ -492,9 +501,21 @@ function openPending(): void {
   openNoticed(pending);
 }
 
-/** A tapped notification opens its agent as the row does: on 볼 것 while it has a View to look at (B11, status-model.md A View to look at). */
+/**
+ * A tapped notification opens what its line opens: an agent as the row does, on 볼 것 while it has a View to look at (B11,
+ * status-model.md A View to look at); a Hide Bot thread at its card (PRD Hide Bot 2 B37), a mission's page and an automation's
+ * page, as their lines of 내 차례 do.
+ */
 export function openNoticed(key: AgentKey): void {
-  openDetail(key, agentOf(usePhone.getState().groups, key)?.mark === "look" ? "looks" : "conversation");
+  const own = ownTarget(key);
+  if (!own) {
+    openDetail(key, agentOf(usePhone.getState().groups, key)?.mark === "look" ? "looks" : "conversation");
+    return;
+  }
+  if (usePhone.getState().detail) closeDetail();
+  if (own.kind === "bot") openBotAsk(own.id);
+  else if (own.kind === "mission") openMission(own.id);
+  else openAutomation(own.id);
 }
 
 function reopenDetail(): void {

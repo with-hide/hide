@@ -37,6 +37,7 @@
       "title": "Missions, pull requests, automations and push",
       "code": [
         "hided/src/mobile/prs.rs",
+        "hided/src/mobile/bots.rs",
         "hided/src/mobile/push.rs",
         "hided/src/mobile/mod.rs",
         "web/src/mobile/appPush.ts"

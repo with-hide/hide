@@ -17,6 +17,7 @@
 //! change; what it asks is one of the `mobile_*` events.
 
 pub mod ask;
+mod bots;
 pub mod calls;
 pub mod command;
 pub mod conversation;
@@ -51,7 +52,7 @@ use hide_core::delivery::worker::{HumanNotice, HumanNoticeKind};
 use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
-use projection::{AgentKey, PhoneAutomations, PhoneMissions, PhonePrs, Projection};
+use projection::{AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection};
 use store::{
     ApnsRegistration, FcmRegistration, Method, MobileSettings, Notifications, PhoneOrigin,
     PhoneRecord, PushMode, PushSubscription, ServeRecord,
@@ -484,6 +485,9 @@ pub struct Mobile {
     prs: watch::Sender<Arc<PhonePrs>>,
     /// The automations a phone lists, built from the core's own section.
     automations: watch::Sender<Arc<PhoneAutomations>>,
+    /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
+    /// built from the core's own `desk` and `desk_threads` sections.
+    bots: watch::Sender<Arc<PhoneBots>>,
     /// What the start sheet lists, republished when it changes.
     catalog: watch::Sender<Arc<start::Catalog>>,
     /// The core's answers to start requests, for the requests waiting on them.
@@ -611,6 +615,7 @@ impl Mobile {
             missions: watch::channel(Arc::new(PhoneMissions::default())).0,
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
+            bots: watch::channel(Arc::new(PhoneBots::default())).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
             starts,
@@ -810,6 +815,26 @@ impl Mobile {
         });
     }
 
+    /// Republishes Hide Bot's bots when they changed, and records when the
+    /// rows first go over the frame's budget, not on every change while they
+    /// stay over (the count is in the frame).
+    fn publish_bots(&self, bots: PhoneBots) {
+        self.bots.send_if_modified(|current| {
+            if **current == bots {
+                return false;
+            }
+            if bots.omitted > 0 && current.omitted == 0 {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "bots.capped",
+                    "omitted": bots.omitted,
+                    "budget": hide_core::agent_state::phone::LIST_BUDGET,
+                }));
+            }
+            *current = Arc::new(bots);
+            true
+        });
+    }
+
     /// A desktop window turned its notifications on: the follower starts if
     /// it was resting, or seeds the windows' transitions on its next pass.
     pub fn wake_follower(&self) {
@@ -854,6 +879,15 @@ impl Mobile {
     /// The automations a phone may name in a request now.
     pub fn automations(&self) -> Arc<PhoneAutomations> {
         Arc::clone(&self.automations.borrow())
+    }
+
+    pub fn subscribe_bots(&self) -> watch::Receiver<Arc<PhoneBots>> {
+        self.bots.subscribe()
+    }
+
+    /// The bots and threads a phone may name in a request now.
+    pub fn bots(&self) -> Arc<PhoneBots> {
+        Arc::clone(&self.bots.borrow())
     }
 
     pub fn subscribe_catalog(&self) -> watch::Receiver<Arc<start::Catalog>> {
@@ -2402,17 +2436,26 @@ impl Mobile {
         }
     }
 
-    pub fn set_subscription(&self, phone_id: &str, push: PushSubscription) -> bool {
+    pub fn set_subscription(
+        &self,
+        phone_id: &str,
+        push: PushSubscription,
+        opens_own: bool,
+    ) -> bool {
         if !push::subscription_valid(&push) {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.refused", "phone_id": phone_id,
             }));
             return false;
         }
-        let changed = self.lock().phones.set_way(phone_id, phones::Way::Web(push));
+        let changed =
+            self.lock()
+                .phones
+                .set_registration(phone_id, phones::Way::Web(push), opens_own);
         if changed {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.stored", "phone_id": phone_id,
+                "opens_own": opens_own,
             }));
             self.publish();
         }
@@ -2422,19 +2465,45 @@ impl Mobile {
     /// Stores an iOS app phone's APNs registration, given inside its
     /// encrypted session; `false` when its shape is wrong. Neither the token
     /// nor the key reaches a log.
-    pub fn set_apns(&self, phone_id: &str, registration: ApnsRegistration) -> bool {
+    pub fn set_apns(
+        &self,
+        phone_id: &str,
+        registration: ApnsRegistration,
+        opens_own: bool,
+    ) -> bool {
         let valid = push::registration_valid(&registration);
-        self.set_app(phone_id, "apns", valid, phones::Way::Apns(registration))
+        self.set_app(
+            phone_id,
+            "apns",
+            valid,
+            phones::Way::Apns(registration),
+            opens_own,
+        )
     }
 
     /// Stores an Android app phone's FCM registration, as `set_apns` stores
     /// an iOS app's.
-    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration) -> bool {
+    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration, opens_own: bool) -> bool {
         let valid = push::fcm_registration_valid(&registration);
-        self.set_app(phone_id, "fcm", valid, phones::Way::Fcm(registration))
+        self.set_app(
+            phone_id,
+            "fcm",
+            valid,
+            phones::Way::Fcm(registration),
+            opens_own,
+        )
     }
 
-    fn set_app(&self, phone_id: &str, service: &str, valid: bool, way: phones::Way) -> bool {
+    /// `opens_own`: the app opens a notice of a line that is no agent's, as
+    /// the registration said (PRD Hide Bot 2 B37); stored with the way.
+    fn set_app(
+        &self,
+        phone_id: &str,
+        service: &str,
+        valid: bool,
+        way: phones::Way,
+        opens_own: bool,
+    ) -> bool {
         if !valid {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.refused", "phone_id": phone_id,
@@ -2442,11 +2511,14 @@ impl Mobile {
             }));
             return false;
         }
-        let changed = self.lock().phones.set_way(phone_id, way);
+        let changed = self
+            .lock()
+            .phones
+            .set_registration(phone_id, way, opens_own);
         if changed {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.stored", "phone_id": phone_id,
-                "service": service,
+                "service": service, "opens_own": opens_own,
             }));
             self.publish();
         }
@@ -2521,6 +2593,12 @@ impl Mobile {
         let (registration, link) = {
             let inner = self.lock();
             let phone = inner.phones.current().find(|phone| phone.id == phone_id);
+            // Judged with the registration it goes by: a phone that registered
+            // again from an older app since the notice was made is not sent a
+            // line that is no agent's.
+            if push::payload_is_own(payload) && !phone.is_some_and(|phone| phone.opens_own) {
+                return Err("not_opened");
+            }
             let registration = phone
                 .and_then(|phone| {
                     (phone.apns.clone().map(AppRegistration::Apns))
@@ -2887,6 +2965,10 @@ impl Mobile {
         // read from `rest`: the list is projected again only when either moves.
         let mut automations: Option<Arc<hide_core::automations::AutomationsSnapshot>> = None;
         let mut asks: (Vec<String>, Vec<String>) = Default::default();
+        // Hide Bot's two sections as last sent: the bots are projected again
+        // only when either moves.
+        let mut desk = None;
+        let mut desk_threads = None;
         // Whatever ends the follower, no waiting notice it handed out is sent or held after it.
         let _withdraw = WithdrawOnExit(Arc::clone(&self));
         loop {
@@ -2898,6 +2980,8 @@ impl Mobile {
                 rest = Value::Null;
                 automations = None;
                 asks = Default::default();
+                desk = None;
+                desk_threads = None;
                 self.withdraw_waiting();
                 self.catalog
                     .send_replace(Arc::new(start::Catalog::default()));
@@ -2931,6 +3015,14 @@ impl Mobile {
                         false
                     } else {
                         *current = Arc::new(PhoneAutomations::default());
+                        true
+                    }
+                });
+                self.bots.send_if_modified(|current| {
+                    if **current == PhoneBots::default() {
+                        false
+                    } else {
+                        *current = Arc::new(PhoneBots::default());
                         true
                     }
                 });
@@ -2973,6 +3065,16 @@ impl Mobile {
                     &asks.0,
                     &asks.1,
                 ));
+            }
+            let desk_moved = payload.desk.is_some() || payload.desk_threads.is_some();
+            if let Some(section) = &payload.desk {
+                desk = Some(Arc::clone(section));
+            }
+            if let Some(section) = &payload.desk_threads {
+                desk_threads = Some(Arc::clone(section));
+            }
+            if desk_moved {
+                self.publish_bots(PhoneBots::project(desk.as_deref(), desk_threads.as_deref()));
             }
             match rest_moved {
                 Err(error) => {
@@ -3069,6 +3171,7 @@ impl Mobile {
             if !phone_on {
                 self.withdraw_waiting();
             }
+            let own = push::OwnLines::of(&self.bots(), &self.missions(), &self.automations());
             let judged = {
                 let mut inner = self.lock();
                 let phone_mode = phone_on.then_some(inner.settings.push_mode);
@@ -3076,7 +3179,10 @@ impl Mobile {
                     &mut inner.phone_notices,
                     phone_mode,
                     &self.config.desktop,
-                    &current,
+                    push::TurnLines {
+                        agents: &current,
+                        own: &own,
+                    },
                     changed,
                     cursor != 0,
                     std::time::Instant::now(),
@@ -3119,6 +3225,7 @@ impl Mobile {
                         }
                         let current = Arc::clone(&self.projection.borrow());
                         let phone_on = self.keep_alive();
+                        let own = push::OwnLines::of(&self.bots(), &self.missions(), &self.automations());
                         let judged = {
                             let mut inner = self.lock();
                             let phone_mode = phone_on.then_some(inner.settings.push_mode);
@@ -3126,7 +3233,7 @@ impl Mobile {
                                 &mut inner.phone_notices,
                                 phone_mode,
                                 &self.config.desktop,
-                                &current,
+                                push::TurnLines { agents: &current, own: &own },
                                 false,
                                 false,
                                 std::time::Instant::now(),
@@ -3171,10 +3278,14 @@ impl Mobile {
                 }
                 Self::close_waiting(&mut inner, &seen);
             }
-            let targets: Vec<(String, Route)> = inner
+            // A line that is no agent's goes only to a phone whose app opens
+            // it; an older app would open it as an agent's.
+            let targets: Vec<(String, Route, bool)> = inner
                 .phones
                 .current()
-                .filter_map(|phone| Route::of(phone).map(|route| (phone.id.clone(), route)))
+                .filter_map(|phone| {
+                    Route::of(phone).map(|route| (phone.id.clone(), route, phone.opens_own))
+                })
                 .collect();
             let subject = inner
                 .settings
@@ -3193,7 +3304,11 @@ impl Mobile {
                 continue;
             }
             let generation = self.lock().live.stamp(notice.key.tag());
-            for (phone_id, route) in &targets {
+            let own = push::is_own(&notice.key);
+            for (phone_id, route, opens_own) in &targets {
+                if own && !opens_own {
+                    continue;
+                }
                 // A withdrawable job or held notice must never own a close.
                 match self.push_payload(&notice, &BTreeSet::new()) {
                     Ok(mut payload) => {
@@ -3255,6 +3370,22 @@ impl Mobile {
                 }
             };
             let payload = notice.payload;
+            // As `push_to_app` judges it, by the registration it goes by: the
+            // subscription this job carries must still be the phone's, and
+            // that registration must say its app opens the notice.
+            if push::payload_is_own(&payload)
+                && !self.lock().phones.current().any(|phone| {
+                    phone.id == phone_id
+                        && phone.opens_own
+                        && phone.push.as_ref() == Some(&subscription)
+                })
+            {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_push", "kind": "push.failed", "phone_id": phone_id,
+                    "reason": "not_opened",
+                }));
+                continue;
+            }
             let Some(vapid) = self.vapid.as_ref() else {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_push", "kind": "push.failed", "phone_id": phone_id,
@@ -3311,19 +3442,22 @@ fn judge_pass(
     phone: &mut push::PhoneNotices,
     phone_mode: Option<PushMode>,
     desktop: &crate::desktop_notices::DesktopNotices,
-    current: &Projection,
+    lines: push::TurnLines<'_>,
     changed: bool,
     read: bool,
     at: std::time::Instant,
 ) -> Option<Judged> {
+    let (current, own) = (lines.agents, lines.own);
     let phone_on = phone_mode.is_some();
     let (mut notices, mut seen, mut placed) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
     // What another computer was handed and did not take by now goes to its
     // next place first (B71), so the phones' rest is read as it stands then.
     let mut fallen = desktop.expire(at);
     let resting = || phone_mode.is_some_and(|mode| !push::mode_allows(mode, desktop.rests_phone()));
-    if changed && phone_on {
-        (notices, seen) = phone.observe_with_rest(current, at, resting());
+    // The lines of 내 차례 that are no agent's come from the phones' own
+    // frames, so they are judged when they moved though no agent did.
+    if phone_on && (changed || phone.own_moved(own)) {
+        (notices, seen) = phone.observe_with_rest(current, own, at, resting(), changed);
     }
     if changed && desktop.judging() {
         fallen.extend(desktop.observe(current, at));
@@ -3331,7 +3465,7 @@ fn judge_pass(
     if !phone_on {
         phone.reset();
     } else if read && !phone.seeded() {
-        phone.seed(current, at);
+        phone.seed(current, own, at);
     }
     if read && desktop.seed_pending() {
         desktop.observe(current, at);
@@ -3634,7 +3768,10 @@ mod tests {
                     phone,
                     phone_on.then_some(PushMode::AppClosed),
                     desktop,
-                    current,
+                    push::TurnLines {
+                        agents: current,
+                        own: &push::OwnLines::default(),
+                    },
                     changed,
                     true,
                     at,
@@ -3673,7 +3810,10 @@ mod tests {
                 &mut phone,
                 Some(PushMode::AppClosed),
                 &desktop,
-                current,
+                push::TurnLines {
+                    agents: current,
+                    own: &push::OwnLines::default(),
+                },
                 changed,
                 true,
                 at,
@@ -3759,7 +3899,10 @@ mod tests {
                 &mut inner.phone_notices,
                 Some(PushMode::AppClosed),
                 desktop,
-                current,
+                push::TurnLines {
+                    agents: current,
+                    own: &push::OwnLines::default(),
+                },
                 true,
                 true,
                 at,
@@ -3920,7 +4063,10 @@ mod tests {
                 &mut phone,
                 Some(PushMode::AppClosed),
                 &desktop,
-                &waiting,
+                push::TurnLines {
+                    agents: &waiting,
+                    own: &push::OwnLines::default()
+                },
                 false,
                 true,
                 std::time::Instant::now()
@@ -3951,7 +4097,10 @@ mod tests {
                 &mut phone,
                 Some(PushMode::AppClosed),
                 &desktop,
-                &waiting,
+                push::TurnLines {
+                    agents: &waiting,
+                    own: &push::OwnLines::default()
+                },
                 false,
                 true,
                 std::time::Instant::now()
