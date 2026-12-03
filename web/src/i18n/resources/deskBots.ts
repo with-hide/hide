@@ -102,6 +102,9 @@ export const deskBotsEnglish = {
   "deskBots.tab.go": "Go to session",
   "deskBots.tab.terminal": "Terminal in place",
   "deskBots.tab.copyName": "Copy session name",
+  "deskBots.quick.back": "Back to {{thread}}",
+  "deskBots.quick.word": "Quick look",
+  "deskBots.quick.ownTab": "Open its tab",
   "deskBots.tab.gone": "The session has ended",
 };
 
@@ -204,6 +207,9 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.tab.go": "세션으로 가기",
   "deskBots.tab.terminal": "이 자리에서 터미널로",
   "deskBots.tab.copyName": "세션 이름 복사",
+  "deskBots.quick.back": "{{thread}}로 돌아가기",
+  "deskBots.quick.word": "잠깐 보기",
+  "deskBots.quick.ownTab": "탭으로",
   "deskBots.tab.gone": "세션이 끝났어요",
 };
 
@@ -306,6 +312,9 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.tab.go": "前往会话",
   "deskBots.tab.terminal": "在此处显示终端",
   "deskBots.tab.copyName": "复制会话名称",
+  "deskBots.quick.back": "返回 {{thread}}",
+  "deskBots.quick.word": "快速查看",
+  "deskBots.quick.ownTab": "转到标签页",
   "deskBots.tab.gone": "会话已结束",
 };
 
@@ -408,6 +417,9 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.tab.go": "セッションへ移動",
   "deskBots.tab.terminal": "この場所でターミナルに",
   "deskBots.tab.copyName": "セッション名をコピー",
+  "deskBots.quick.back": "{{thread}} に戻る",
+  "deskBots.quick.word": "クイックビュー",
+  "deskBots.quick.ownTab": "タブへ",
   "deskBots.tab.gone": "セッションは終了しました",
 };
 

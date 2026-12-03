@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -262,5 +262,23 @@ describe("deskOpener", () => {
     expect(deskOpener(DESK_ROOM_CLOSED, 0)).toBeNull();
     // A desk shown only for the Explorer's column holds no tab: nothing to open.
     expect(deskOpener(toggleExplorer(beside, 0), 0)).toBeNull();
+  });
+});
+
+describe("stepBack (PRD Hide Bot 2 D-28, B23, B24)", () => {
+  it("goes one step back to where the right side came from", () => {
+    const quick = openSession(openThread(DESK_ROOM_CLOSED, 4), "p9", { from: 4 });
+    expect(quick).toMatchObject({ thread: null, session: "p9", from: 4 });
+    expect(stepBack(quick)).toMatchObject({ thread: 4, session: null, from: null });
+    expect(stepBack(openSession(DESK_ROOM_CLOSED, "p2", { thread: 4 }))).toMatchObject({ thread: 4, session: null });
+    expect(stepBack(openThread(DESK_ROOM_CLOSED, 4))).toMatchObject({ thread: null, session: null });
+    expect(stepBack(openSession(DESK_ROOM_CLOSED, "p2"))).toMatchObject({ thread: null, session: null });
+  });
+
+  it("forgets the thread a quick view came from on any other open", () => {
+    const quick = openSession(DESK_ROOM_CLOSED, "p9", { from: 4 });
+    expect(openSession(quick, "p9").from).toBeNull();
+    expect(openSession(quick, "p9", { thread: 6 }).from).toBeNull();
+    expect(closeSession(quick).from).toBeNull();
   });
 });

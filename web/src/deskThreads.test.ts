@@ -64,7 +64,7 @@ describe("leftLive and freshRows (structure 4.2, review round 1 O2)", () => {
 
 describe("threadShelf (PRD Hide Bot 2 D-43, B47)", () => {
   const view = (id: string, extra: Partial<DeskOutput> = {}): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen: true, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null, ...extra });
-  const pull = (number: number): SessionPull => ({ url: `https://example.test/pr/${number}`, number, title: `PR ${number}`, state: "open", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+  const pull = (number: number): SessionPull => ({ url: `https://example.test/pr/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
   const mission: DeskMission = { id: "mission-126", title: "1.3.1 릴리스", status: "running", done: 1, total: 3, turn: null, delay: null };
   const card = (pane: string, extra: Partial<DeskJob>) => ({ id: `pane:${pane}`, pane_id: pane, project: { workspace_id: `w-${pane}`, label: pane }, outputs: [], mission: null, ...extra }) as DeskJob;
   // A row's pull requests are its family's, a Conductor's workers' among them.

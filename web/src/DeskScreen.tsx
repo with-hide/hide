@@ -42,7 +42,7 @@ import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
 import { OutputShelf } from "./components/desk/output-shelf";
 import { DeskMissionChip } from "./components/mission-chip";
-import { botGlance, GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
+import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
@@ -838,8 +838,9 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
   if (mention.kind === "session") {
     // A session that moved panes is opened where it runs now, as the room's own session follows it.
     const pane = livePane(useShellStore.getState().deskJobs?.moved, mention.id);
+    // One the thread started is its tab; any other opens as a quick view that `‹` brings back from (PRD Hide Bot 2 B23).
     const tab = tabs.find((one) => one.pane === pane);
-    return actions.openDeskSession(pane, tab ? { thread } : {});
+    return actions.openDeskSession(pane, tab ? { thread } : { from: thread });
   }
   const rest = useShellStore.getState().rest;
   const project = catalogWorkspaces(rest).find((row) => row.checkouts.some((checkout) => checkout.path === mention.id));
@@ -1182,8 +1183,17 @@ function DeskSessionPanel({ paneId, actions, deskActions, room, thread = null }:
     : <DeskLivePanel thread={thread} paneId={paneId} identity={identity ?? (record && asleep ? { title: asleep.identity_label, node: asleep.node_id, checkout: asleep.checkout_path, session: asleep.session_id ?? null } : null)} asleep={asleep} actions={actions} deskActions={deskActions} room={room} />;
 }
 
-/** The way back to 한눈에 above the session beside Desk, naming it as its head does: each panel hands it the title it gives its head. */
-function SessionCrumb({ title, kind, actions }: { title: string; kind: string | null; actions: Actions }) {
+/**
+ * The way back above the session beside the room, naming it as its head does: each panel hands it the title it gives
+ * its head. A quick view goes back to the thread whose chip opened it, naming that thread (PRD Hide Bot 2 B23, B24).
+ */
+function SessionCrumb({ title, kind, pane, actions }: { title: string; kind: string | null; pane: string; actions: Actions }) {
+  const from = useUiStore((s) => s.deskRoom.from);
+  const threads = useShellStore((s) => s.deskThreads);
+  if (from !== null) {
+    const row = threadRow(from, threads);
+    return <QuickViewCrumb thread={row ? `#${from} ${row.title}` : `#${from}`} onBack={() => actions.deskStepBack()} onOwnTab={() => actions.openListedAgent(pane)} />;
+  }
   return <GlanceCrumb title={title} lead={kind ? <AgentMark kind={kind} /> : null} onBack={() => actions.deskGlanceBack()} />;
 }
 
@@ -1235,7 +1245,7 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
   );
   return (
     <>
-    {inThread ? null : <SessionCrumb title={record.title} kind={record.agent_kind} actions={actions} />}
+    {inThread ? null : <SessionCrumb title={record.title} kind={record.agent_kind} pane={record.pane_id} actions={actions} />}
     <ThreadPanel
       job={job}
       paneId={record.pane_id}
@@ -1345,7 +1355,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
   );
   return (
     <>
-    {inThread ? null : <SessionCrumb title={title} kind={row?.agent_kind ?? job?.agent_kind ?? null} actions={actions} />}
+    {inThread ? null : <SessionCrumb title={title} kind={row?.agent_kind ?? job?.agent_kind ?? null} pane={paneId} actions={actions} />}
     {terminal ? (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-session-terminal-panel={paneId}>
         {head}

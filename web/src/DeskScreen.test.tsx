@@ -1536,19 +1536,26 @@ describe("Hide Bot's room", () => {
     expect(chip("agent-8")?.tagName).toBe("SPAN");
 
     await act(async () => chip(record.title)!.click());
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p9");
+    // The thread did not start it, so it opens as a quick view out of the thread (PRD Hide Bot 2 B23).
+    const from = useUiStore.getState().deskRoom.from;
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: "w1:p9", thread: null });
+    expect(from).not.toBeNull();
     expect(sent("session_thread_open")).toEqual([{ pane_id: "w1:p9" }]);
     const head = document.body.querySelector("[data-desk-session-head]");
     expect(head?.getAttribute("data-desk-session-head")).toBe("ended");
     expect(head?.textContent).toContain(record.title);
     expect(head?.querySelector('[data-desk-session-pr="2930"]')).not.toBeNull();
-    // It has no pane: no terminal, files, own tab or menu; `‹ 한눈에` above it is the way back.
+    // It has no pane: no terminal, files, own tab or menu; `‹ #n` above it, naming the thread, is the way back (B24).
     expect(head?.querySelector("[data-desk-session-terminal], [data-desk-session-files], [data-desk-session-own-tab], [data-desk-session-menu]")).toBeNull();
-    expect(document.body.querySelector("[data-desk-glance-crumb]")?.textContent).toContain(record.title);
+    expect(document.body.querySelector("[data-desk-quick-back]")?.textContent).toContain(`#${from}`);
+    expect(document.body.querySelector("[data-desk-quick-word]")?.textContent).toBe("Quick look");
     // Its worktree is gone: the app's one line takes `이어서 하기`'s place, and no input box stands.
     expect(document.body.querySelector("[data-desk-session-record-foot]")?.getAttribute("data-desk-session-record-foot")).toBe("blocked");
     expect(document.body.querySelector("[data-desk-session-resume-blocked]")?.textContent).toBe("The worktree was cleaned up, so this session can't resume");
     expect(document.body.querySelector("[data-desk-session-panel] [data-desk-composer-input]")).toBeNull();
+    // `‹` goes back to the thread whose chip opened it.
+    await act(async () => document.body.querySelector<HTMLElement>("[data-desk-quick-back]")!.click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: from, session: null, from: null });
   });
 
   // Review round 1 (second reviewer), D-28 and B13: an ended session the

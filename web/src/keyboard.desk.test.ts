@@ -98,6 +98,16 @@ describe("Desk with a session open beside it", () => {
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, session: null });
   });
 
+  // PRD Hide Bot 2 B23, B24: a quick view, a session chip of another session pressed in thread 4's replies, steps back to
+  // that thread, whose name its head shows, and the thread to 개요.
+  it("goes from a quick view back to the thread whose chip opened it, then to 개요", () => {
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2", from: 4 } });
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 4, session: null, from: null });
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, session: null });
+  });
+
   // Operator decision 2026-12-01: the session's terminal shown in place of its conversation (`터미널 ⌘J`) keeps
   // Escape, which is the agent's there (Claude's stop); `‹ 한눈에` closes the panel.
   it("leaves Escape to the session's terminal shown in the panel", () => {
