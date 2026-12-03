@@ -1117,6 +1117,23 @@ pub enum DeskItem {
         sent: String,
         at_ms: u64,
     },
+    /// A session the thread started ended its turn without a letter to the
+    /// thread (operator decision 2026-12-03, `runtime::child_ends`): Hide's
+    /// line, its status mark, the session, how it ended and when, drawn as a
+    /// divider whose press opens the session; it wakes a resting thread and
+    /// is read with the thread's next turn. An older Hide drops the item and
+    /// keeps the rest of the conversation.
+    SessionEnd {
+        id: u64,
+        /// The session's registration and pane, where its row is.
+        agent_id: String,
+        pane_id: String,
+        name: String,
+        end: crate::model::SessionEnd,
+        /// When the turn that ended began: with `agent_id`, which end this is.
+        turn: u64,
+        at_ms: u64,
+    },
     /// The thread's agent asks the operator (PRD Hide Bot 2 D-22, B18,
     /// B46): `hide thread ask`. It waits until the operator answers, across
     /// restarts, or the agent asks again in its place, and the answer goes
@@ -1223,6 +1240,7 @@ impl DeskItem {
             | Self::Handed { id, .. }
             | Self::Letter { id, .. }
             | Self::Answered { id, .. }
+            | Self::SessionEnd { id, .. }
             | Self::Ask { id, .. }
             | Self::Job { id, .. }
             | Self::Approval { id, .. }
@@ -1308,6 +1326,12 @@ impl DeskItem {
                     + body.len()
             }
             Self::Job { job_id, .. } => job_id.len(),
+            Self::SessionEnd {
+                agent_id,
+                pane_id,
+                name,
+                ..
+            } => agent_id.len() + pane_id.len() + name.len(),
             Self::Letter {
                 agent_id,
                 pane_id,
@@ -1764,6 +1788,11 @@ pub struct DeskThreadRow {
     pub projects: Vec<DeskThreadProject>,
     /// The sessions it started, the cancelled left out.
     pub sessions: u32,
+    /// Its sessions that still run (a mission's Conductor one of them
+    /// became, and its workers, among them), which keep running as the
+    /// operator's own when the thread is deleted; none from a core before it.
+    #[serde(default)]
+    pub running: u32,
     pub state: DeskThreadState,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
@@ -1916,6 +1945,14 @@ pub enum DeskThreadCall {
     Read(DeskThreadRead),
     List(DeskThreadListCall),
     Cancel(DeskThreadCancel),
+    /// A thread deleted for good with its conversation; the sessions it
+    /// started keep running as the operator's own.
+    Delete(DeskThreadDelete),
+    /// Which of the threads named are gone, at most
+    /// [`DESK_THREAD_GONE_MAX`]: a window checks the chips of the replies
+    /// it holds after a sweep, older ones the core no longer keeps too
+    /// (review round 3, C3).
+    Gone(DeskThreadGone),
     /// A bot made (PRD Hide Bot 2 B4); answered with its id.
     BotCreate(DeskBotEdit),
     /// A bot's settings changed; only the fields it names change.
@@ -2072,6 +2109,22 @@ pub struct DeskThreadListCall {
 pub struct DeskThreadCancel {
     pub thread: u64,
 }
+
+/// A thread deleted from its row's right-click (`스레드 지우기…`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadDelete {
+    pub thread: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadGone {
+    pub threads: Vec<u64>,
+}
+
+/// Thread numbers one `gone` call asks about at most.
+pub const DESK_THREAD_GONE_MAX: usize = 100;
 
 /// The answer to a send: the thread it is in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

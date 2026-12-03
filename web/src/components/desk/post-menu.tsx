@@ -2,7 +2,7 @@
 // 글 · 첨부`): the post's words copied or quoted over the thread's reply box, a file's own open, reveal and path, the
 // quote waiting over the box, and the quote block a sent reply carries.
 
-import { XIcon } from "lucide-react";
+import { CopyIcon, EllipsisIcon, ReplyIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { DeskMention } from "../../desk";
 import type { DeskQuote, SentQuote } from "../../deskQuote";
@@ -11,13 +11,17 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { revealExternalEntry, type RevealHost } from "../../revealExternal";
 import type { DeskAttachment } from "../../snapshot";
-import { EntryContextMenu, type MenuEntry } from "../entry-menu";
+import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
+import { Hint } from "../ui/tooltip";
 
 /** A post of a thread as its menu and its quote read it; `who` is null for the operator's own. */
 export type QuotedPost = { item: number; who: string | null; at_ms: number; text: string; mentions: readonly DeskMention[] };
 
 export type PostAction = "copy" | "quote";
+
+/** What a Hide Bot thread's post offers: its words copied, or quoted over the thread's box. */
+const POST_ACTIONS: readonly PostAction[] = ["copy", "quote"];
 export type FileAction = "open" | "reveal_external" | "copy_path";
 
 /** What a thread's conversation does with a post's menu; absent, its posts have none. */
@@ -62,6 +66,30 @@ export function PostMenu({ post, menu, children }: { post: QuotedPost; menu: Des
     <EntryContextMenu label={t("deskBots.post.menu")} items={() => postEntries(t)} onSelect={(action) => menu.onPost(post, action as PostAction)} data-desk-post-menu={String(post.item)}>
       {children}
     </EntryContextMenu>
+  );
+}
+
+/**
+ * A message's tools over its top right while it is hovered, the keyboard is in it (`:focus-visible`, never after a
+ * mouse press) or its `⋯` is open; at rest they are clear but stay in the tab order, so Tab reaches them and shows them (Doop page `가독성 (Slack처럼) 12-03`, HoverTools): icons only, each named in its
+ * tooltip (operator 2026-12-04): `글 복사`, `인용해 답글` where the box takes a quote (a Hide Bot thread's; a session's
+ * box takes none), and `⋯`, the same as a menu. The message carries `group/message` and `relative` (`ThreadMessage`).
+ */
+export function PostTools({ actions = POST_ACTIONS, onAction }: { actions?: readonly PostAction[]; onAction: (action: PostAction) => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <span className="pointer-events-none absolute -top-xs right-md z-10 flex h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs opacity-0 shadow-overlay ring-1 ring-border group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-has-[:focus-visible]/message:pointer-events-auto group-has-[:focus-visible]/message:opacity-100 group-has-[[data-state=open]]/message:pointer-events-auto group-has-[[data-state=open]]/message:opacity-100" data-desk-post-tools="true">
+      <Hint label={t("deskBots.post.copy")}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.copy")} onClick={() => onAction("copy")} data-desk-post-tool="copy"><CopyIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
+      </Hint>
+      {actions.includes("quote") ? (
+        <Hint label={t("deskBots.post.quote")}>
+          <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.quote")} onClick={() => onAction("quote")} data-desk-post-tool="quote"><ReplyIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
+        </Hint>
+      ) : null}
+      <EntryDropdown label={t("deskBots.post.menu")} hint={t("deskBots.post.menu")} items={() => postEntries(t).filter((entry) => actions.includes(entry.id as PostAction))} onSelect={(action) => onAction(action as PostAction)}
+        trigger={<Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.menu")} data-desk-post-tool="more"><EllipsisIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>} />
+    </span>
   );
 }
 

@@ -2586,8 +2586,8 @@ pub struct SidebarAgentSnapshot {
     pub(crate) laid_read: bool,
     /// Whether the agent opened a View to look at since the operator last
     /// read the row (`PaneReadRecord::views_opened`), decided with the read
-    /// axis: news of its own beside `unread`, which a View to look at calls
-    /// with (`axes.rs::look_calls`).
+    /// axis: news of its own beside `unread`, which a View to look at waits
+    /// to be read with (`axes.rs::look_unread`).
     #[serde(skip)]
     pub(crate) views_unread: bool,
     /// How many of the questions standing on the row, the ones laid on it
@@ -3606,6 +3606,38 @@ pub enum TurnEnd {
     /// The agent was given the turn and recorded nothing of it: a prompt
     /// cancelled before its first output.
     NeverRan,
+}
+
+/// How a delegated session's turn ended, as the parent that started it is
+/// told when the session ended it without a word to that parent
+/// (`runtime::child_ends`): done, or stopped and why. A Hide Bot thread's
+/// line (`DeskItem::SessionEnd`) and a pane parent's Hide cell carry it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEnd {
+    Done,
+    /// A key in its terminal or Hide's stop ended the turn, or it was
+    /// cancelled before it did anything.
+    Interrupted,
+    /// The provider failed or refused the turn.
+    Error,
+    /// The account's usage limit refused the turn.
+    Limit,
+    /// Its program ended and its pane went with it.
+    Exited,
+}
+
+impl SessionEnd {
+    /// The word an agent reads for a stop, none for a finished turn.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Done => None,
+            Self::Interrupted => Some("interrupted"),
+            Self::Error => Some("error"),
+            Self::Limit => Some("limit"),
+            Self::Exited => Some("exited"),
+        }
+    }
 }
 
 /// The work a turn left running.
@@ -12520,6 +12552,18 @@ mod wire_enum_tests {
             ],
         );
         checked.insert("desk_notice");
+        assert_wire(
+            &contract,
+            "session_end",
+            &[
+                SessionEnd::Done,
+                SessionEnd::Interrupted,
+                SessionEnd::Error,
+                SessionEnd::Limit,
+                SessionEnd::Exited,
+            ],
+        );
+        checked.insert("session_end");
         assert_wire(
             &contract,
             "desk_location",

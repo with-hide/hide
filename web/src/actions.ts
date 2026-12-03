@@ -2993,13 +2993,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /**
      * A Hide Bot thread opened at the right on its replies tab (PRD hide-bot-threads B9, B12, B19, B54), from any
      * screen: a row of the center list, a head count, a chip, a Needs You row or its notice; in its bot's room
-     * (PRD Hide Bot 2 B7, B18).
+     * (PRD Hide Bot 2 B7, B18). `reply` puts the keyboard in its reply box once it stands: a press on its line in
+     * 내 차례 is the operator's turn to answer it (operator 2026-12-03).
      */
-    openDeskThread(thread: number, bot?: string) {
+    openDeskThread(thread: number, bot?: string, options: { reply?: boolean } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().screen?.kind !== "desk") this.openDesk();
       const owner = bot ?? knownThreadBot(thread) ?? undefined;
-      ui().setDeskRoom((room) => openDeskThread(room, thread, owner));
+      ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
     },
 
     /** A bot's room (PRD Hide Bot 2 B7), from any screen; the sidebar's tile leaves it when pressed again (`pressBotTile`). */

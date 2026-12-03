@@ -178,7 +178,7 @@ enum Command {
     DeskThreadCall {
         call: hide_core::DeskThreadCall,
         surface: hide_core::product_analytics::ActiveSurface,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::DeskThreadAnswer, String>>,
     },
     DeskThread {
         device: String,
@@ -1075,9 +1075,12 @@ impl CoreHandle {
                 reply,
             })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        // A thread delete answers once its files are on disk, waited here
+        // rather than on the owner thread (review round 1, C1).
         result
             .recv()
-            .map_err(|_| "desk_thread_unavailable".to_owned())?
+            .map_err(|_| "desk_thread_unavailable".to_owned())??
+            .settle()
     }
 
     /// `hide thread list|read|ask`, answered on the core's owner thread; an

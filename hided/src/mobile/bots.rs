@@ -300,6 +300,7 @@ mod tests {
             json!({"send": {"thread": 1, "text": "x", "mentions": []}}),
             json!({"cancel": {"thread": 1}}),
             json!({"bot_delete": {"id": "b1"}}),
+            json!({"delete": {"thread": 1}}),
         ] {
             assert!(call(refused.clone()).is_err(), "{refused}");
         }

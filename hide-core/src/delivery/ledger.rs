@@ -1346,6 +1346,9 @@ mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
         }
         for n in 0..CORE_STARTS {

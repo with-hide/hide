@@ -896,6 +896,9 @@ pub(crate) fn registration(
         terminal_id: native.terminal_id,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     }
 }
 
@@ -1163,6 +1166,9 @@ pub(crate) fn register_code_owned(
         terminal_id: None,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     };
     let registered = mutate(
         client,
@@ -3712,6 +3718,9 @@ mod tests {
                         terminal_id: None,
                         forked: false,
                         successor: None,
+                        end: None,
+                        said_at: None,
+                        child_turn: None,
                         actor: actor.clone(),
                     },
                     check: false,
@@ -3947,6 +3956,9 @@ mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
                 actor: Actor {
                     pane_id: "sender".into(),
                     name: "sender".into(),
@@ -4060,6 +4072,9 @@ mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             };
             let child_id = super::super::apply(
                 &mut state,

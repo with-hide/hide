@@ -97,6 +97,19 @@ fn needs_you(runtime: &mut Runtime) -> (Vec<String>, usize) {
     (scope.automation_asks.clone(), scope.overview_needs_you)
 }
 
+/// The navigator's one 내 차례 count, the app icon's, and the lines its
+/// 읽을 것 count holds beside its agent rows.
+fn lines(runtime: &mut Runtime) -> (usize, usize) {
+    runtime.snapshot_delta_payload(0);
+    let scope = &runtime.snapshot.navigator.agent_scope;
+    let rows = scope
+        .group_rows
+        .iter()
+        .find(|group| group.group == "done")
+        .map_or(0, |group| group.rows.len());
+    (scope.needs_you_lines, scope.groups.done - rows)
+}
+
 /// An account read at `used` percent with its reset at `resets_at_ms`, or
 /// signed out.
 fn limits(
@@ -326,6 +339,7 @@ fn an_agent_failing_while_signed_out_stops_the_automation_with_its_own_needs_you
     let mut harness = Harness::new(&state);
     let id = harness.run_now();
     let before = needs_you(&mut harness.runtime.lock().unwrap()).1;
+    let (lines_before, _) = lines(&mut harness.runtime.lock().unwrap());
     harness
         .runtime
         .lock()
@@ -345,8 +359,12 @@ fn an_agent_failing_while_signed_out_stops_the_automation_with_its_own_needs_you
     let mut runtime = harness.runtime.lock().unwrap();
     assert_eq!(show(&mut runtime, &id)["paused"]["reason"], "login_expired");
     assert_eq!(needs_you(&mut runtime), (vec![id.clone()], before + 1));
+    // It is the operator's to fix, so it is one line of 내 차례 the app
+    // icon counts (operator decision 2026-12-03).
+    assert_eq!(lines(&mut runtime).0, lines_before + 1);
     call(&mut runtime, json!({"call": "resume", "id": id})).unwrap();
     assert_eq!(needs_you(&mut runtime), (Vec::new(), before));
+    assert_eq!(lines(&mut runtime).0, lines_before);
 }
 
 /// B5: the form names the own folder an automation of its name would work
@@ -1015,6 +1033,9 @@ fn lay_start(
         terminal_id: None,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     };
     let apply = |ledger: &mut crate::delivery::ledger::Ledger, mutation: &Mutation| {
         crate::coordination::apply(ledger, &hide, mutation, 1).unwrap()
@@ -2456,6 +2477,114 @@ fn a_runs_pane_is_the_runs_row_before_its_agent_registers() {
     assert_eq!(needs_you(&mut runtime), (Vec::new(), 0));
 }
 
+/// Operator decision 2026-12-03 (mission-126): a View a repeating
+/// automation's run opened is its result, published to the operator's lists
+/// as any agent's View is: in Working with its chip while the run works, in
+/// 읽을 것 once it stopped, and never in 내 차례; read, the run is Hide's
+/// again and leaves the lists.
+#[test]
+fn a_repeating_runs_view_is_listed_while_it_works_and_to_read_once_it_stops() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.tick(1);
+    harness.show(&pane, working);
+    harness.focus_in_own_folder(&pane);
+    // The row as the lists and the phone read it: its group, the phone's
+    // group that lists it (none when the phone leaves it out), the scope's
+    // working and done counts, and the navigator's one 내 차례 count.
+    let published = |harness: &Harness| {
+        let mut runtime = harness.runtime.lock().unwrap();
+        runtime.refresh_agent_lineage();
+        let (needs_you, _) = lines(&mut runtime);
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == pane)
+            .unwrap();
+        let phone = crate::agent_state::phone::project(
+            &json!({"navigator": {"agents": [serde_json::to_value(row).unwrap()]}}),
+            crate::labels::store::LOCAL_TARGET,
+        );
+        let on_phone = phone
+            .agents()
+            .find(|agent| agent.pane_id == pane)
+            .map(|agent| agent.group.clone());
+        let groups = &runtime.snapshot.navigator.agent_scope.groups;
+        (
+            row.group.clone(),
+            on_phone,
+            (groups.working, groups.done),
+            needs_you,
+        )
+    };
+    let (group, on_phone, (working_before, done_before), needs_before) = published(&harness);
+    assert_eq!(
+        (group.as_str(), on_phone),
+        ("seen", None),
+        "a run is Hide's"
+    );
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        runtime.snapshot.navigator.focused_checkout_id = None;
+        let own = runtime.snapshot.navigator.workspaces.last_mut().unwrap();
+        own.checkouts[0].tabs[0].panes[0].terminal_id = Some(format!("terminal-{pane}"));
+        super::unseen_views::open(&mut runtime, &pane, "report.html");
+    }
+    assert_eq!(
+        published(&harness),
+        (
+            "working".to_owned(),
+            Some("working".to_owned()),
+            (working_before + 1, done_before),
+            needs_before
+        ),
+        "working, the run's View stands with the working rows"
+    );
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter_mut()
+            .find(|row| row.pane_id == pane)
+            .unwrap();
+        row.set_activity("stopped");
+    }
+    assert_eq!(
+        published(&harness),
+        (
+            "done".to_owned(),
+            Some("done".to_owned()),
+            (working_before, done_before + 1),
+            needs_before
+        ),
+        "stopped, it is to read and never the operator's turn"
+    );
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter_mut()
+            .find(|row| row.pane_id == pane)
+            .unwrap();
+        row.unread = false;
+        row.views_unread = false;
+    }
+    let (group, on_phone, _, needs) = published(&harness);
+    assert_eq!(
+        (group.as_str(), on_phone, needs),
+        ("seen", None, needs_before),
+        "read, the run is Hide's again"
+    );
+}
+
 /// Verify round 2 (N1): a finished run's terminal in the tab the core has
 /// in front is on screen only while a window draws it; with no window
 /// attached it closes, so the core can go idle.
@@ -2954,10 +3083,11 @@ impl Harness {
 /// mission-104 O-1, O-3, O-4 (the wire the screens draw): a once time named
 /// from now is kept as the date and time it falls on, and reads back as
 /// that; its run, once ended, leaves the automation done with no next time
-/// and stands in Needs You on the automation's own line, on the desktop's
-/// scope and the phone's alike, until a window shows the run.
+/// and stands to read on the automation's own line, never in Needs You
+/// (operator decision 2026-12-03), on the desktop's scope and the phone's
+/// alike, until a window shows the run.
 #[test]
-fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_opened() {
+fn a_once_automation_is_kept_as_its_date_and_its_end_waits_to_be_read_until_opened() {
     let state = tempfile::tempdir().unwrap();
     let mut harness = Harness::new(&state);
     let before = unix_milliseconds();
@@ -2989,6 +3119,8 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_op
     );
     assert_eq!(item["records"][0]["trigger"], "scheduled");
     assert!(harness.looks().is_empty());
+    let (needs_before, done_before) = lines(&mut harness.runtime.lock().unwrap());
+    let overview_before = needs_you(&mut harness.runtime.lock().unwrap()).1;
 
     harness.show(&pane_of(&intent(&id, 1, 1)), answered);
     harness.tick(1);
@@ -3010,11 +3142,18 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_op
         )
     );
     assert_eq!(harness.looks(), std::slice::from_ref(&id));
+    {
+        let mut runtime = harness.runtime.lock().unwrap();
+        let (needs, done) = lines(&mut runtime);
+        assert_eq!(needs, needs_before, "no line of 내 차례");
+        assert_eq!(needs_you(&mut runtime).1, overview_before);
+        assert_eq!((done_before, done), (0, 1), "counted with the rows to read");
+    }
     let phone = harness.phone();
     assert_eq!(
         phone.looks,
         std::slice::from_ref(&id),
-        "the phone's 내 차례 counts it too"
+        "the phone's 읽을 것 lists it too"
     );
     let listed = phone.find(&id).unwrap();
     assert_eq!((listed.done, listed.look_run), (true, Some(1)));
@@ -3051,9 +3190,9 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_in_needs_you_until_op
 /// mission-104 review O2: the screen's word that it shows a run holds for a
 /// while after the window went, so a once run that ends in front of an
 /// attached window is seen there and raises nothing, while one that ends
-/// after the window went stands in Needs You.
+/// after the window went waits to be read.
 #[test]
-fn a_once_run_that_ends_after_the_window_went_still_stands_in_needs_you() {
+fn a_once_run_that_ends_after_the_window_went_still_waits_to_be_read() {
     for attached in [true, false] {
         let state = tempfile::tempdir().unwrap();
         let mut harness = Harness::new(&state);

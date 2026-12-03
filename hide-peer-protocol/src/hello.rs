@@ -91,6 +91,12 @@ pub struct Hello {
     /// none and keeps the name it paired under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The system the sender runs on, spelled as a device's `host.platform`
+    /// (`macos aarch64`, `windows x86_64`, `linux x86_64`), so a paired
+    /// machine's row names it, kept beside [`Hello::name`] for while the
+    /// two are not connected. A sender that predates it says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
     /// The dialer's name for this connection, drawn at random for each one
     /// it dials; the accepting side sends none. Both ends read it from the
     /// dialer's hello, so both name the connection alike for its life.
@@ -132,6 +138,7 @@ impl Hello {
             contract: (!release).then(crate::contract::hash),
             update: false,
             name: None,
+            system: None,
             dial: 0,
             replaces: 0,
             supersedes: Vec::new(),
@@ -295,6 +302,7 @@ mod tests {
             contract: contract.map(str::to_owned),
             update: false,
             name: None,
+            system: None,
             dial: 0,
             replaces: 0,
             supersedes: Vec::new(),
@@ -356,8 +364,11 @@ mod tests {
         assert!(!read.update);
         assert!(!String::from_utf8_lossy(&bytes).contains("update"));
         assert_eq!(read.name, None, "a hello from before names says none");
+        assert_eq!(read.system, None, "a hello from before systems says none");
+        assert!(!String::from_utf8_lossy(&bytes).contains("system"));
         let named = Hello {
             name: Some("작업용 MacBook Pro".to_owned()),
+            system: Some("windows x86_64".to_owned()),
             ..ours.clone()
         };
         let bytes = named.encode().unwrap();

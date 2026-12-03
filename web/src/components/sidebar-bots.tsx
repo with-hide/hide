@@ -2,7 +2,7 @@ import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
-import { BotFace } from "./bot-mark";
+import { BotDot, BotFace } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
@@ -68,9 +68,12 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                   <Button variant="ghost" aria-current={selected === bot.id ? "page" : undefined} aria-label={label} aria-disabled={reason ? true : undefined}
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
                     className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-center gap-xxs whitespace-normal rounded-md px-xxs py-xs font-normal", selected === bot.id ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-                    <BotFace bot={bot} size="face" />
+                    {/* The dot sits on the face's upper-right corner, in a ring of the sidebar (operator 2026-12-03). */}
+                    <span className="relative flex shrink-0">
+                      <BotFace bot={bot} size="face" />
+                      {dot ? <BotDot dot={dot} className="absolute -top-xxs -right-xxs ring-sidebar" /> : null}
+                    </span>
                     <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
-                    {dot ? <span aria-hidden="true" data-bot-dot={dot} className={cn("absolute top-xs right-xs size-(--size-status-mark) rounded-full", dot === "turn" ? "bg-warning" : "bg-agent-working")} /> : null}
                   </Button>
                 </Hint>
               </span>

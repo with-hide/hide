@@ -549,6 +549,7 @@ fn pane_facts(pane: &str, facts: Facts) -> PaneFacts {
             LineEditing::Unknown => None,
         }),
         foreground_unread: facts.foreground_unread == Some(true),
+        shell_foreground: facts.foreground_unread == Some(false) && facts.foreground.is_none(),
         alternate_screen: facts.alternate_screen.unwrap_or(false),
         foreground: facts.foreground.map(|program| ForegroundProgram {
             pid: program.pid,
@@ -659,5 +660,16 @@ mod tests {
             hide_holder_protocol::MAX_ARGV_BYTES,
             MAX_FOREGROUND_ARGV_BYTES
         );
+    }
+
+    #[test]
+    fn only_a_confirmed_empty_foreground_means_the_shell() {
+        for (read, shell) in [(None, false), (Some(true), false), (Some(false), true)] {
+            let facts = Facts {
+                foreground_unread: read,
+                ..Facts::default()
+            };
+            assert_eq!(pane_facts("w1:p1", facts).shell_foreground, shell);
+        }
     }
 }

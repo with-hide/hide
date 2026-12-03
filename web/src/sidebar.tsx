@@ -564,7 +564,8 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const automationLooks = useFrontAutomationLooks(frontId);
   // A Hide Bot thread that asks is its own line too (PRD hide-bot-threads D-29, B54).
   const deskAsked = useFrontDeskAsks(frontId);
-  const asks = useMemo(() => [...missionOwnAsks(missionAsks), ...automationOwnAsks(automationAsks, automationLooks), ...deskOwnAsks(deskAsked)], [missionAsks, automationAsks, automationLooks, deskAsked]);
+  const ownGroups = useShellStore((s) => deviceScope(s.rest, frontId)?.own_groups);
+  const asks = useMemo(() => [...missionOwnAsks(ownGroups, missionAsks), ...automationOwnAsks(ownGroups, automationAsks, automationLooks), ...deskOwnAsks(ownGroups, deskAsked)], [ownGroups, missionAsks, automationAsks, automationLooks, deskAsked]);
   // It reads the devices and their connections alone, so it is read again only when those move.
   const elsewhere = useMemo(() => elsewhereNeedsYou(useShellStore.getState().rest, localAgents, frontId), [devices, remoteStatuses, localAgents, frontId]);
   // A tool's cell raises nothing: its Needs You and Done would be the operator's (PRD hide-external-control B41).

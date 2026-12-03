@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { LetterBand } from "./letter-band";
 import { QuestionLineView } from "./question-line";
+import { SessionEndLine } from "./session-end-line";
 import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
 import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
@@ -145,4 +146,21 @@ it("is the phone's failure line by its kind and result alone, with no chevron", 
   const line = host.querySelector("[data-conversation-background-line]")!;
   expect(line.getAttribute("data-conversation-background-line")).toBe("still");
   expect(line.textContent).toBe("Background command failed");
+});
+
+// The screen's chip stands for the session's name when it hands one in.
+it("draws a session's end as its mark, the session, how it ended and when", async () => {
+  const session = { name: "fix-login", mark: null, agent_kind: null, pane_id: "w1:p2" };
+  const host = await render(
+    <>
+      <SessionEndLine end={{ session, stopped: false, reason: null, atMs: Date.UTC(2026, 11, 3, 12, 27) }} />
+      <SessionEndLine end={{ session, stopped: true, reason: "error", atMs: null }} name={<b>deploy</b>} />
+      <SessionEndLine end={{ session, stopped: true, reason: "exited", atMs: null }} />
+    </>,
+  );
+  const lines = Array.from(host.querySelectorAll<HTMLElement>("[data-conversation-end]"));
+  expect(lines.map((line) => line.dataset.conversationEnd)).toEqual(["done", "stopped", "exited"]);
+  expect(lines[0]?.textContent).toMatch(/^✓fix-loginEnded · \d\d:\d\d$/);
+  expect(lines[1]?.textContent).toBe("■deployStopped · error");
+  expect(lines[2]?.textContent).toBe("■fix-loginExited");
 });

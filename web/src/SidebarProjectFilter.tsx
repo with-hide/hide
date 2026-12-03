@@ -66,7 +66,7 @@ export function projectCounts(tasks: TaskList, prs: PrListModel, prTurn = true):
 
 function deviceCounts(rest: SnapshotRest | null, localAgents: AgentRow[], deviceId: string): Map<string, ProjectCount> {
   const byPane = agentsByPane(allAgents(localAgents, rest?.status?.remote));
-  const tasks = taskList(deviceScope(rest, deviceId)?.tasks, deviceId, byPane, listedCatalog(rest), "status", [], missionOwnAsks(deviceMissionAsks(rest, deviceId)));
+  const tasks = taskList(deviceScope(rest, deviceId)?.tasks, deviceId, byPane, listedCatalog(rest), "status", [], missionOwnAsks(deviceScope(rest, deviceId)?.own_groups, deviceMissionAsks(rest, deviceId)));
   return projectCounts(tasks, prListModel(boardProjects(rest, localAgents, deviceId), null, Date.now()));
 }
 

@@ -306,11 +306,13 @@ fn note_agents_omitted(phone_id: &str, before: &mut usize, omitted: usize) {
 }
 
 /// The missions the phone lists (PRD mobile-companion-ui B28, B31-B36): the
-/// record's trimmed projection, republished when it changes.
+/// record's trimmed projection, republished when it changes, with the group
+/// its own items (`asks`) stand in (`own_groups`, the core's one table).
 fn missions_frame(missions: &PhoneMissions) -> Value {
     json!({
         "type": "missions", "items": missions.items, "failed": missions.failed,
         "omitted": missions.omitted, "asks": missions.asks,
+        "own_groups": missions.own_groups,
     })
 }
 
@@ -329,13 +331,14 @@ fn prs_frame(prs: &PhonePrs) -> Value {
 /// changes.
 /// The phone's automations frame: the list, the ones stopped for a person
 /// (`asks`) and the once automations whose run ended and waits to be opened
-/// (`looks`, mission-104 O-4), each one line of the phone's Needs You as on
-/// the desktop. An older bundle ignores `looks`.
+/// (`looks`, mission-104 O-4), each one line of the phone's list in the
+/// group `own_groups` names, as on the desktop. An older bundle ignores
+/// `looks` and `own_groups`.
 pub(super) fn automations_frame(automations: &PhoneAutomations) -> Value {
     json!({
         "type": "automations", "items": automations.items, "omitted": automations.omitted,
         "zone": automations.zone, "asks": automations.asks, "looks": automations.looks,
-        "unreadable": automations.unreadable,
+        "own_groups": automations.own_groups, "unreadable": automations.unreadable,
     })
 }
 
@@ -4395,6 +4398,7 @@ mod tests {
         PhoneAutomations {
             asks: Vec::new(),
             looks: Vec::new(),
+            own_groups: Default::default(),
             unreadable: false,
             items: vec![hide_core::agent_state::phone::PhoneAutomation {
                 id: "auto-1".into(),
@@ -4448,6 +4452,25 @@ mod tests {
         assert_eq!(repeating["looks"], json!([]));
         assert_eq!(repeating["items"][0]["done"], json!(false));
         assert_eq!(repeating["items"][0].get("look_run"), None);
+    }
+
+    /// Operator decision 2026-12-03: every frame that carries own lines (a
+    /// mission's items, an automation's asks and results, a Hide Bot thread's
+    /// question) carries the core's one table of the group each stands in,
+    /// so no frame the phone takes after another sets its lines back to an
+    /// older build's places.
+    #[test]
+    fn every_frame_with_own_lines_carries_the_cores_table_of_their_groups() {
+        let table = json!({
+            "mission_asks": "needs_you", "automation_asks": "needs_you",
+            "automation_looks": "done", "desk_asks": "needs_you",
+        });
+        let missions = missions_frame(&PhoneMissions::default());
+        let automations = automations_frame(&listed_automations(false));
+        let bots = super::super::bots::bots_frame(&Default::default());
+        for frame in [&missions, &automations, &bots] {
+            assert_eq!(frame["own_groups"], table, "{}", frame["type"]);
+        }
     }
 
     /// A phone's [지금 실행], [멈춤] and [다시 켜기] are the desktop's own

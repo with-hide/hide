@@ -9,6 +9,7 @@ pub(crate) mod lineage;
 pub(crate) mod naming;
 pub(crate) mod room;
 pub(crate) mod started;
+pub(crate) mod turn_end;
 
 pub(crate) use room::{Held, Holds, dropped, shed_finished_briefs};
 
@@ -505,17 +506,17 @@ pub enum TaskHome {
     Suggestions,
     /// The automation screen, on the automation the task's target names
     /// (PRD automations D-11): its run list shows the work and opens its
-    /// terminal. Unlike the 제안 tab's work, a View the agent opened calls
-    /// the operator too (B15).
+    /// terminal. Unlike the 제안 tab's work, a View the agent opened is
+    /// the operator's to read too (B15).
     Automations,
 }
 
 impl TaskHome {
     /// Whether a View the agent opened and the operator has not looked at
-    /// brings its row to Needs You (PRD automations B15): the automation's
-    /// home shows no result of its own, so what its run opened is the
-    /// result.
-    pub fn calls_on_look(self) -> bool {
+    /// brings its row to the results to read once its run stopped (PRD
+    /// automations B15, operator decision 2026-12-03): the automation's home
+    /// shows no result of its own, so what its run opened is the result.
+    pub fn reads_on_look(self) -> bool {
         matches!(self, Self::Automations)
     }
 }
@@ -618,6 +619,19 @@ pub struct AgentRecord {
     /// handed its pending letters, children, watches and mission roles
     /// (`succeed`). An answer to this agent goes there (`live_successor`).
     pub successor: Option<String>,
+    /// How its last turn ended, as the store judged it once
+    /// (`turn_end::record`): what its parent is told from
+    /// (`runtime::child_ends`). None before its first end, for a registration
+    /// with no parent, and on a record an older build wrote, which reads and
+    /// drops it.
+    pub end: Option<turn_end::TurnEnd>,
+    /// When it last sent its parent a ringing letter (`Letter::rings`),
+    /// written in the same ledger change as the letter
+    /// (`turn_end::note_said`), so whether a turn spoke is read from it
+    /// however long the turn ran or the letter stays.
+    pub said_at: Option<u64>,
+    /// The delegated session's last turn, from the core's one turn reader.
+    pub child_turn: Option<crate::agent_state::agent_turn::TurnCheckpoint>,
 }
 
 /// `AgentRecord` as the ledger file spells it, with the wire name in `name`.
@@ -643,6 +657,12 @@ struct AgentRecordOnDisk {
     forked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     successor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end: Option<turn_end::TurnEnd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    child_turn: Option<crate::agent_state::agent_turn::TurnCheckpoint>,
 }
 
 impl From<AgentRecord> for AgentRecordOnDisk {
@@ -664,6 +684,9 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             ended: record.ended,
             forked: record.forked,
             successor: record.successor,
+            end: record.end,
+            said_at: record.said_at,
+            child_turn: record.child_turn,
         }
     }
 }
@@ -690,6 +713,9 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             ended: disk.ended,
             forked: disk.forked,
             successor: disk.successor,
+            end: disk.end,
+            said_at: disk.said_at,
+            child_turn: disk.child_turn,
         };
         record.forget_pane_name();
         record
@@ -3625,17 +3651,25 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
     // The report of a start the old agent asked another machine for is the
     // successor's to take.
     ledger.hand_core_starts(&old.id, successor);
+    let mut adopted = std::collections::BTreeSet::new();
     for record in &mut ledger.agents {
         if record.id == successor {
             continue;
         }
         if record.parent.as_deref() == Some(old.id.as_str()) {
             record.parent = Some(successor.to_owned());
+            if let Some(turn) = &mut record.child_turn {
+                turn.report_at_rest = None;
+            }
+            adopted.insert(record.id.clone());
         }
         if record.origin.as_deref() == Some(old.id.as_str()) {
             record.origin = Some(successor.to_owned());
         }
     }
+    // A child's word to its old parent was not said to this one, unless
+    // its letter was handed on above.
+    turn_end::said_from_letters(ledger, &adopted);
     for watch in &mut ledger.watches {
         let mut moved = false;
         for party in [&mut watch.parent, &mut watch.target] {
@@ -3717,6 +3751,9 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         }
     }
     fn register(ledger: &mut Ledger, record: AgentRecord, caller: &Actor) -> String {
@@ -3762,6 +3799,9 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         };
         let gone_id = register(&mut ledger, tool_record(&gone), &gone);
         let kept_id = register(&mut ledger, tool_record(&kept), &kept);
@@ -7299,6 +7339,65 @@ mod tests {
         let settled = ledger.clone();
         assert!(succeed(&mut ledger, &successions, 6, &Held::default()).is_empty());
         assert_eq!(ledger, settled);
+    }
+
+    /// Review round 3 (S1): a child's word to the parent a hand-over
+    /// replaced was not said to the successor, unless its letter was handed
+    /// on with it.
+    #[test]
+    fn a_hand_over_reads_a_childs_word_again_for_its_new_parent() {
+        for handed in [false, true] {
+            let (mut ledger, parent, child, _) = succession_fixture();
+            let report = crate::delivery::mailbox::send(
+                &mut ledger,
+                &child.actor,
+                &parent.actor,
+                "done",
+                "body",
+                "report",
+                None,
+                3,
+            )
+            .unwrap()
+            .id;
+            let said = |ledger: &Ledger| {
+                ledger
+                    .agents
+                    .iter()
+                    .find(|record| record.id == child.id)
+                    .unwrap()
+                    .said_at
+            };
+            assert_eq!(said(&ledger), Some(3));
+            let child_record = ledger.agents.iter_mut().find(|r| r.id == child.id).unwrap();
+            child_record.child_turn = Some(crate::agent_state::agent_turn::TurnCheckpoint {
+                number: 2,
+                started_at: Some(4),
+                request: None,
+                previous_request: None,
+                previous_rest: None,
+                report_at_rest: Some(3),
+                rested_at: Some(4),
+                waiting: false,
+            });
+            if !handed {
+                let letter = ledger.letters.iter_mut().find(|l| l.id == report).unwrap();
+                letter.state = crate::delivery::ledger::State::Delivered;
+                letter.hook_confirmed = Some(true);
+            }
+            let next = record("p1", "second-conversation", None);
+            let successions = std::collections::BTreeMap::from([(
+                parent.id.clone(),
+                Succession { successor: next },
+            )]);
+            assert_eq!(
+                succeed(&mut ledger, &successions, 5, &Held::default()).len(),
+                1
+            );
+            assert_eq!(said(&ledger), handed.then_some(3), "handed on: {handed}");
+            let child_record = ledger.agents.iter().find(|r| r.id == child.id).unwrap();
+            assert_eq!(child_record.child_turn.unwrap().report_at_rest, None);
+        }
     }
 
     /// PRD letters-missions-simplify D-24, B2: the next agent in a pane

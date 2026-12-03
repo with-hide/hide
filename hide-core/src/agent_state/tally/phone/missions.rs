@@ -42,10 +42,13 @@ pub struct PhoneMissions {
     /// The listed missions that are their own 내 차례 item, no Conductor's or
     /// worker's row carrying it (a merge due, a safety net, a raise), oldest
     /// first as the core counts them in Needs You
-    /// (`navigator.agent_scope.mission_asks`): the phone's 내 차례 draws and
-    /// counts them as the desktop's does, so the two show one number.
+    /// (`navigator.agent_scope.mission_asks`): the phone draws and counts
+    /// them in the group `own_groups.mission_asks` names, as the desktop
+    /// does, so the two show one number.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<String>,
+    /// The group each own line stands in, the scope's one table.
+    pub own_groups: crate::agent_state::tally::scope::OwnGroups,
 }
 
 impl PhoneMissions {
@@ -1093,6 +1096,7 @@ impl PhoneMissions {
             failed,
             omitted,
             asks,
+            own_groups: crate::agent_state::tally::scope::OWN_GROUPS,
         }
     }
 
@@ -1497,9 +1501,10 @@ mod tests {
         );
         assert!(projected(&rest).asks.is_empty());
         assert!(
-            !serde_json::to_string(&projected(&rest))
+            serde_json::to_value(projected(&rest))
                 .unwrap()
-                .contains("asks")
+                .get("asks")
+                .is_none()
         );
         rest["navigator"]["agent_scope"] = json!({"mission_asks": ["m2", "gone", "m1"]});
         let missions = projected(&rest);
