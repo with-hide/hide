@@ -8,10 +8,22 @@ import type { DeskCommand, DeskCommandsUnread, DeskMentions } from "../../snapsh
 import { DeskCommandMenu, type DeskCommandPanel } from "./desk-command-menu";
 import { DeskMentionMenu } from "./desk-mention-menu";
 
-/** Where the `@` menu stands: the `@` Esc closed, the project ⇥ entered, the highlighted row and the operator's folds. */
-type MenuPlace = { dismissed: number | null; entered: string | null; active: string; folds: Record<string, boolean> };
+/** How many rows each group of the `@` menu shows before its `더 보기 n` while nothing follows `@` (operator 2026-12-03). */
+export const MENTION_GROUP_CAP = 5;
 
-const NO_PLACE: MenuPlace = { dismissed: null, entered: null, active: "", folds: {} };
+/** A group of the `@` menu, in the order it lists them. */
+export type MentionGroup = "files" | "sessions" | "threads" | "projects";
+
+/** What a group's last row says: `더 보기 n` for the rows it holds back, `접기` once it is open, none when it shows whole. */
+export type MentionMore = number | "open";
+
+/**
+ * Where the `@` menu stands: the `@` Esc closed, the project ⇥ entered, the highlighted row, the operator's folds and
+ * the groups whose `더 보기` was pressed.
+ */
+type MenuPlace = { dismissed: number | null; entered: string | null; active: string; folds: Record<string, boolean>; more: readonly MentionGroup[] };
+
+const NO_PLACE: MenuPlace = { dismissed: null, entered: null, active: "", folds: {}, more: [] };
 const NO_COMMANDS: readonly DeskCommand[] = [];
 
 /** What one composer's `/` and `@` menus read, and what a pick writes into its box. */
@@ -72,10 +84,30 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: source.threads ? found.threads.filter((thread) => rowBot(thread) === source.threads?.id) : [] } : found;
   const shownFiles = at && !source.projects ? files : [];
   const enteredSessions = entered && mentions ? mentions.sessions.filter((session) => entered.sessions.includes(session.id)) : [];
+  // With nothing after `@`, each group shows its first rows and `더 보기 n`, which opens it in place, so a long list of
+  // recent sessions leaves the threads, files and projects in reach; a search lists every match.
+  const searching = at !== null && at.query !== "";
+  // An opened group keeps its row at its end as `접기`, which folds it back to five.
+  const cap = <T,>(group: MentionGroup, rows: readonly T[]): { rows: T[]; more: MentionMore } =>
+    searching || rows.length <= MENTION_GROUP_CAP ? { rows: [...rows], more: 0 }
+      : menu.more.includes(group) ? { rows: [...rows], more: "open" }
+      : { rows: rows.slice(0, MENTION_GROUP_CAP), more: rows.length - MENTION_GROUP_CAP };
+  const fileRows = cap("files", shownFiles);
+  const sessionRows = cap("sessions", tree?.rows ?? []);
+  const threadRows = cap("threads", tree?.threads ?? []);
+  const projectRows = cap("projects", tree?.projects ?? []);
+  const shownTree = tree ? { ...tree, rows: sessionRows.rows, threads: threadRows.rows, projects: projectRows.rows } : null;
+  const more: Record<MentionGroup, MentionMore> = { files: fileRows.more, sessions: sessionRows.more, threads: threadRows.more, projects: projectRows.more };
+  const moreValue = (group: MentionGroup) => (more[group] !== 0 ? [`more:${group}`] : []);
   const values = entered
     ? [`new:${entered.id}`, ...enteredSessions.map((session) => `session:${session.id}`)]
-    : tree
-      ? [...shownFiles.map((file) => `file:${file.relative_path}`), ...[...tree.rows, ...tree.found].map((row) => `session:${row.session.id}`), ...tree.threads.map((thread) => `thread:${thread.number}`), ...tree.projects.map((project) => `project:${project.id}`)]
+    : shownTree
+      ? [
+        ...fileRows.rows.map((file) => `file:${file.relative_path}`), ...moreValue("files"),
+        ...[...shownTree.rows, ...shownTree.found].map((row) => `session:${row.session.id}`), ...moreValue("sessions"),
+        ...shownTree.threads.map((thread) => `thread:${thread.number}`), ...moreValue("threads"),
+        ...shownTree.projects.map((project) => `project:${project.id}`), ...moreValue("projects"),
+      ]
       : [];
 
   // The `/` menu: open while the box starts with a `/` word the caret is in. It lists the agent's commands that match;
@@ -127,10 +159,22 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     setMenu(NO_PLACE);
     source.onFile?.(at, file);
   };
+  // `더 보기 n` opens its group in place, with the first row it brought in highlighted; `접기` folds it again and stays
+  // highlighted.
+  const openGroup = (group: MentionGroup) => {
+    if (menu.more.includes(group)) return setMenu({ ...menu, more: menu.more.filter((one) => one !== group), active: `more:${group}` });
+    const next = group === "files" ? (shownFiles[MENTION_GROUP_CAP] ? `file:${shownFiles[MENTION_GROUP_CAP].relative_path}` : null)
+      : group === "sessions" ? (tree?.rows[MENTION_GROUP_CAP] ? `session:${tree.rows[MENTION_GROUP_CAP].session.id}` : null)
+      : group === "threads" ? (tree?.threads[MENTION_GROUP_CAP] ? `thread:${tree.threads[MENTION_GROUP_CAP].number}` : null)
+      : (tree?.projects[MENTION_GROUP_CAP] ? `project:${tree.projects[MENTION_GROUP_CAP].id}` : null);
+    setMenu({ ...menu, more: [...menu.more, group], active: next ?? menu.active });
+  };
   const choose = (value: string) => {
     const [kind, ...rest] = value.split(":");
     const id = rest.join(":");
-    if (kind === "session") {
+    if (kind === "more") {
+      openGroup(id as MentionGroup);
+    } else if (kind === "session") {
       const session = mentions?.sessions.find((one) => one.id === id);
       if (session) pickSession(session);
     } else if (kind === "thread") {
@@ -217,12 +261,14 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
       onActive={(name) => setCommandMenu({ ...commandMenu, active: name })}
       onPick={(command) => pickCommandRow(command.name)}
     />
-  ) : menuOpen && at && tree ? (
+  ) : menuOpen && at && shownTree ? (
     <DeskMentionMenu
-      tree={tree}
+      tree={shownTree}
       threadFace={source.threads ?? null}
-      files={shownFiles}
-      searching={at.query !== ""}
+      files={fileRows.rows}
+      more={more}
+      onMore={openGroup}
+      searching={searching}
       entered={entered ? { project: entered, sessions: enteredSessions } : null}
       active={active}
       onActive={(value) => setMenu({ ...menu, active: value })}

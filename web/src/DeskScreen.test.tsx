@@ -1094,6 +1094,43 @@ describe("Hide Bot's room", () => {
     expect(listed()).toEqual(["w1:lead", "w1:child", "w1:other"]);
   });
 
+  // Operator 2026-12-03: a long list of recent sessions pushed the other groups far below, and the arrow keys moved
+  // the highlight out of sight. With nothing after `@` each group shows five rows and `더 보기 n` at its end, which ↵
+  // opens in place; every move brings the highlighted row into view; a search lists every match.
+  it("shows five rows a group with 더 보기 n while nothing is searched, opens it in place, and keeps the highlight in view", async () => {
+    const many: DeskMentions = { sessions: Array.from({ length: 8 }, (_, at) => session(`w1:s${at}`, `s${at}`)), projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }] };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] } } });
+    await render(desk(), many);
+    expect(listed()).toEqual(["w1:s0", "w1:s1", "w1:s2", "w1:s3", "w1:s4"]);
+    const more = () => document.body.querySelector<HTMLElement>("[data-desk-mention-more='sessions']");
+    expect(more()?.textContent).toBe("3 more");
+    // The projects stay in reach under the sessions' five rows.
+    expect(document.body.querySelector("[data-desk-mention-project]")).not.toBeNull();
+    for (let step = 0; step < 5; step += 1) await key("ArrowDown");
+    expect(more()?.getAttribute("aria-selected")).toBe("true");
+    expect(shown.at(-1), "the highlighted row is brought into view going down").toBe(more());
+    await key("ArrowUp");
+    expect(shown.at(-1), "and going up").toBe(document.body.querySelector("[data-desk-mention-session='w1:s4']"));
+    await key("ArrowDown");
+    await key("Enter");
+    expect(listed()).toHaveLength(8);
+    expect(document.body.querySelector("[data-desk-mention-session='w1:s5']")?.getAttribute("aria-selected"), "the first row it brought in").toBe("true");
+    expect(useUiStore.getState().deskDrafts.hide?.text, "opening a group writes nothing").toBe("@");
+    // The open group's last row folds it again.
+    expect(more()?.textContent).toBe("Show fewer");
+    await press("[data-desk-mention-more='sessions']");
+    expect(listed()).toHaveLength(5);
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    useUiStore.setState({ deskDrafts: { hide: { text: "@s", mentions: [] } } });
+    await render(desk(), many);
+    expect(listed(), "a search lists every match").toHaveLength(8);
+    expect(more()).toBeNull();
+  });
+
   it("says in one row that nothing matches what follows @ and still sends the words with ↵ (Doop MentionMenu empty)", async () => {
     useUiStore.setState({ deskDrafts: { hide: { text: "@zzzz", mentions: [] } } });
     await render(desk(), tree);

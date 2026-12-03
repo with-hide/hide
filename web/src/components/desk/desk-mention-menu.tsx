@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HouseIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, HouseIcon, PlusIcon } from "lucide-react";
 import type { MentionFile, MentionProject, MentionRow, MentionSession, MentionThread, MentionTree } from "../../deskComposer";
 import { THREAD_STATE, threadStateWord } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
@@ -14,6 +14,11 @@ import { Command, CommandGroup, CommandItem, CommandSeparator, CommandShortcut }
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { DeskMenuList } from "./desk-menu";
+import type { MentionGroup, MentionMore } from "./composer-menus";
+import { useEffect, useRef } from "react";
+
+/** A menu whose groups all show whole. */
+const NO_MORE: Readonly<Record<MentionGroup, MentionMore>> = { files: 0, sessions: 0, threads: 0, projects: 0 };
 
 export type { MentionFile, MentionProject, MentionSession } from "../../deskComposer";
 
@@ -35,8 +40,11 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  * folds it here. A session's box lists its project's files that match above
  * the sessions (`files`, mission-106), each its mark, its name and its folder.
  */
-export function DeskMentionMenu({ tree, threadFace = null, files = [], searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onFold, onBack }: {
+export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack }: {
   tree: MentionTree;
+  /** Each group's last row: the rows it holds past the ones shown, which `더 보기 n` opens in place, or `접기` once open (`MENTION_GROUP_CAP`). */
+  more?: Readonly<Record<MentionGroup, MentionMore>>;
+  onMore?: (group: MentionGroup) => void;
   /** The bot whose threads the menu lists, whose face each wears (PRD Hide Bot 2 B6, B15); Hide's when null. */
   threadFace?: DeskBotFaceOf | null;
   files?: readonly MentionFile[];
@@ -54,6 +62,23 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
   onBack: () => void;
 }) {
   const { t } = useInterfaceTranslation();
+  // The composer moves the highlight from the box, past cmdk's own keys, so the highlighted row is brought into view
+  // here, whichever way it moved.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = [...(root.current?.querySelectorAll<HTMLElement>("[cmdk-item]") ?? [])].find((one) => one.getAttribute("data-value") === active);
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
+  const moreRow = (group: MentionGroup) => {
+    const held = more[group];
+    if (held === 0) return null;
+    return (
+      <CommandItem key={`more:${group}`} value={`more:${group}`} onSelect={() => onMore?.(group)} className="text-caption text-muted-foreground" data-desk-mention-more={group} data-desk-mention-more-open={held === "open" ? "true" : undefined}>
+        {held === "open" ? <ChevronUpIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
+        <span className="flex-1">{held === "open" ? t("desk.mention.less") : t("desk.mention.more", { count: held })}</span>
+      </CommandItem>
+    );
+  };
   const session = (row: MentionRow) => {
     const one = row.session;
     const line = [one.project, one.branch, one.detail].filter((part): part is string => Boolean(part)).join(" · ");
@@ -94,7 +119,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
   };
   const enteredRows = (entered?.sessions ?? []).map((one) => ({ session: one, depth: 0, children: 0, open: false, crumb: null }));
   return (
-    <Command value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
+    <Command ref={root} value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
       <DeskMenuList>
         {entered ? (
           <>
@@ -127,10 +152,11 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
                     </CommandItem>
                   );
                 })}
+                {moreRow("files")}
               </CommandGroup>
             ) : null}
             {files.length && (tree.rows.length || tree.found.length) ? <CommandSeparator /> : null}
-            {tree.rows.length ? <CommandGroup heading={t(searching ? "desk.mention.matched" : "desk.mention.sessions")} data-desk-mention-group="sessions">{tree.rows.map(session)}</CommandGroup> : null}
+            {tree.rows.length ? <CommandGroup heading={t(searching ? "desk.mention.matched" : "desk.mention.sessions")} data-desk-mention-group="sessions">{tree.rows.map(session)}{moreRow("sessions")}</CommandGroup> : null}
             {tree.found.length ? <CommandGroup heading={t("desk.mention.childSessions")} data-desk-mention-group="children">{tree.found.map(session)}</CommandGroup> : null}
             {tree.threads.length ? (
               <CommandGroup heading={t("desk.mention.threads")} data-desk-mention-group="threads">
@@ -142,6 +168,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
                     <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{threadStateWord(thread.state, null, t)}</span>
                   </CommandItem>
                 ))}
+                {moreRow("threads")}
               </CommandGroup>
             ) : null}
             {files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
@@ -156,6 +183,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
                     <Kbd>⇥</Kbd>
                   </CommandItem>
                 ))}
+                {moreRow("projects")}
               </CommandGroup>
             ) : null}
           </>
