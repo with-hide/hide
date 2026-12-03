@@ -25,10 +25,10 @@ import type { SurfaceKind } from "./recent";
 import { commandLabel } from "./shortcutLabels";
 import { displayMark } from "./ViewAreas";
 import { AgentMark } from "./AgentMark";
+import { HideBotFace } from "./components/bot-mark";
 import { agentProductName } from "./agentAdapters";
 import { closeScope, closeSheet, stopWorkCopy, subtreeTitle, type StopWork, type Subtree } from "./close";
 import { RowMark, SubtreeList } from "./components/subtree-list";
-import { HideBotFace } from "./AgentMark";
 import { STATE_PILL } from "./missionList";
 import { composingKey } from "./keys";
 

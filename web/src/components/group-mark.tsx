@@ -2,7 +2,7 @@ import { BriefcaseBusinessIcon } from "lucide-react";
 import type { AgentGroup } from "../agentLayout";
 import type { MenuSymbol } from "./menu-symbols";
 import { cn } from "../lib/utils";
-import { HideBotFace } from "../AgentMark";
+import { HideBotFace } from "./bot-mark";
 
 /**
  * A tab group's mark wherever the group is named (the tab bar's group

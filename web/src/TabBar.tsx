@@ -61,7 +61,7 @@ export function AgentTab({ entry, checkout, interaction, actions, renaming, onCa
  * An agent tab's mark: its status, then its logo while logos are shown or an
  * ⌥ hold peeks at them (PRD agent-logo-view-mode B7, B13), wearing the profile
  * badge of a profile agent, which stands alone while logos are hidden (PRD
- * agent-profiles B17), or the owl of the 전체-mode bot that started the agent
+ * agent-profiles B17), or the face of the 전체-mode bot that started the agent
  * in front (`bot`), which stands alone the same way; a tab with no agent is the neutral `>_` in both modes.
  */
 function TabMark({ agent, bot }: { agent: TabAgent | null | undefined; bot: string | null }) {
