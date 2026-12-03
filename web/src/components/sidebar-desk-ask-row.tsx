@@ -12,7 +12,7 @@ import { deviceScope } from "../agentScope";
 import { HideBotFace } from "./bot-mark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { deskAskLine, deskAsks, everyDeviceDeskAsks, type DeskAsk } from "../ownAsks";
+import { deskAskLine, deskAsks, frontDeskAsks, type DeskAsk } from "../ownAsks";
 import { useShellStore } from "../store";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
@@ -21,11 +21,11 @@ import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 
-/** Every device's Hide Bot asks, the front device's first (`everyDeviceDeskAsks`). */
-export function useEveryDeviceDeskAsks(frontId: string): DeskAsk[] {
+/** The Hide Bot asks the front device's tile counts (`frontDeskAsks`). */
+export function useFrontDeskAsks(frontId: string): DeskAsk[] {
   const rest = useShellStore((s) => s.rest);
   const section = useShellStore((s) => s.deskThreads);
-  return useMemo(() => everyDeviceDeskAsks(rest, section, frontId), [rest, section, frontId]);
+  return useMemo(() => frontDeskAsks(rest, section, frontId), [rest, section, frontId]);
 }
 
 /** One device's Hide Bot asks, as a map of that device lists them beside its automations. */

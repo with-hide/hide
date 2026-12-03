@@ -288,7 +288,7 @@ A row whose only call is the View draws the chip too, under the agent's own line
 A row whose change of state moves it to another group, or to another band of its project in 프로젝트별, slides there from where it stood while the rows it passes make room, and lands with a light that fades; one that leaves a folded `쉬는 중` comes out of the fold's own line, and its mark changes colour and fill on the way (`ListMotion`, `web/src/components/list-motion.tsx`; operator decision 2026-12-03); a reduced-motion setting moves it at once.
 Pressing the row, or its number, goes to the agent's pane only and opens no View; pressing the chip opens the View in focus mode with the keyboard on it ([Focus mode](areas.md#focus-mode)).
 The 태스크 list's 내 차례 draws the missions that are their own Needs You item with the same row and choices as the 프로젝트 list's Needs You, counted in its head with the tasks; with-hide/hide-private `docs/tasks-and-pr-list.md`, 내 차례, says where they stand.
-Its 내 차례 lists every connected device's as the 프로젝트 list's Needs You does, by the same operator decision of 2026-11-08 ([Sidebar hierarchy](sidebar.md#sidebar-hierarchy) for the rule; `elsewhereTasks` in `web/src/taskList.ts`); the same private document says where they stand in each view.
+Its 내 차례 lists what the front device's tile counts as the 프로젝트 list's Needs You does, by the same operator decision of 2026-12-03 ([Sidebar hierarchy](sidebar.md#sidebar-hierarchy) for the rule; `elsewhereTasks` in `web/src/taskList.ts`); the same private document says where they stand in each view.
 
 ## Code hosts
 

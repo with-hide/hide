@@ -4,11 +4,12 @@ import { deviceScope } from "../agentScope";
 import { LookLine } from "../automationMarks";
 import { isOnce, pauseReasonText } from "../automationWords";
 import { AgentRowMark } from "../AgentRowMark";
-import { frontDeviceId } from "../devices";
+import { useShallow } from "zustand/react/shallow";
+import { frontDeviceId, tileDevices } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { AutomationMark } from "./automation-mark";
-import { automationAsks, automationLooks, everyDeviceLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import { automationAsks, automationLooks, frontLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
@@ -27,15 +28,11 @@ export function useAutomationAsks(deviceId: string | null | undefined): Automati
   return useMemo(() => (deviceId && ids ? automationAsks(section, ids, deviceId) : []), [section, ids, deviceId]);
 }
 
-/** Every device's, the front device's first, as the sidebar's Needs You lists every device's rows. */
-export function useEveryDeviceAutomationAsks(frontId: string): AutomationAsk[] {
-  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+/** The automations the front device's tile counts (`tileDevices`), its own first, which the sidebar's Needs You lists. */
+export function useFrontAutomationAsks(frontId: string): AutomationAsk[] {
+  const devices = useShellStore(useShallow((s) => tileDevices(s.rest, frontId)));
   const section = useShellStore((s) => s.automations);
-  return useMemo(() => {
-    if (!devices) return [];
-    const ordered = [...devices.filter((device) => device.id === frontId), ...devices.filter((device) => device.id !== frontId)];
-    return ordered.flatMap((device) => automationAsks(section, device.agent_scope.automation_asks ?? [], device.id));
-  }, [devices, section, frontId]);
+  return useMemo(() => devices.flatMap((device) => automationAsks(section, device.agent_scope.automation_asks ?? [], device.id)), [devices, section]);
 }
 
 /** The once automations whose run waits to be opened that `deviceId`'s scope names as its own Needs You items (mission-104 S-4). */
@@ -45,11 +42,11 @@ export function useAutomationLooks(deviceId: string | null | undefined): Automat
   return useMemo(() => (deviceId && ids ? automationLooks(section, ids, deviceId) : []), [section, ids, deviceId]);
 }
 
-/** Every device's, the front device's first, as `useEveryDeviceAutomationAsks` lists the asks. */
-export function useEveryDeviceAutomationLooks(frontId: string): AutomationLook[] {
+/** The once lines the front device's tile counts, as `useFrontAutomationAsks` lists the asks. */
+export function useFrontAutomationLooks(frontId: string): AutomationLook[] {
   const rest = useShellStore((s) => s.rest);
   const section = useShellStore((s) => s.automations);
-  return useMemo(() => everyDeviceLooks(rest, section, frontId), [rest, section, frontId]);
+  return useMemo(() => frontLooks(rest, section, frontId), [rest, section, frontId]);
 }
 
 /** `useAutomationAsks` read once from a snapshot, for a count drawn outside a render's subscription. */
