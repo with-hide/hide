@@ -1398,9 +1398,13 @@ pub(crate) fn decode_for_test(bytes: &[u8]) -> Result<Stored, String> {
 pub(crate) struct Restored {
     /// Desk's folder (`hide_kit::layout::desk_dir`).
     pub folder: std::path::PathBuf,
+    /// Desk's sent files (`hide_kit::layout::desk_attachments`), where a
+    /// bot's picture is kept.
+    pub files: std::path::PathBuf,
+    /// Desk's folder with its links followed, when it is there.
+    pub folder_canonical: Option<std::path::PathBuf>,
     pub store: DeskStore,
     pub stored: Stored,
-    pub bots: bots::BotStore,
     pub bots_restored: bots::BotsRestored,
     pub threads: thread_store::ThreadStore,
     pub threads_restored: thread_store::ThreadsRestored,
@@ -1425,11 +1429,12 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     );
     Restored {
         folder: layout::desk_dir(state_dir),
+        files: layout::desk_attachments(state_dir),
+        folder_canonical: bots::canonical_folder(&layout::desk_dir(state_dir)),
         store,
         stored,
-        bots: bots::BotStore::new(bots_path),
         bots_restored,
-        threads: thread_store::ThreadStore::new(threads_dir),
+        threads: thread_store::ThreadStore::new(threads_dir, bots_path),
         threads_restored,
     }
 }

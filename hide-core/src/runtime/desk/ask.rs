@@ -103,6 +103,7 @@ impl Runtime {
         thread: u64,
         text: &str,
         message: u64,
+        way: Option<crate::model::DeskAnswerWay>,
         surface: crate::product_analytics::ActiveSurface,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
@@ -125,9 +126,11 @@ impl Runtime {
         }) = card
         {
             named = session.as_ref().map(|session| session.name.clone());
-            let choice = choices
-                .iter()
-                .position(|choice| choice == text)
+            // Words of the operator's own stay theirs, even when they spell
+            // a choice; a window that does not say is read by the words.
+            let choice = (way != Some(crate::model::DeskAnswerWay::Direct))
+                .then(|| choices.iter().position(|choice| choice == text))
+                .flatten()
                 .and_then(|at| u32::try_from(at).ok());
             chose = choice.is_some();
             *answer = Some(DeskAskAnswer {
@@ -137,18 +140,23 @@ impl Runtime {
                 message,
             });
         }
-        // Counted once: the question left its line with this answer.
+        // Counted once the index that let the question go is on disk, so
+        // an answer a stop lost and the operator gave again counts once
+        // (B52).
         let way = if chose {
             crate::product_analytics::AnswerWay::Choice
         } else {
             crate::product_analytics::AnswerWay::Direct
         };
-        if let Some(sink) = &self.product_analytics {
-            sink.capture(crate::product_analytics::Event::DeskAskAnswered {
+        if let Some(sink) = self.product_analytics.clone() {
+            let event = crate::product_analytics::Event::DeskAskAnswered {
                 bot: self.desk_bot_kind(bot.as_deref()),
                 way,
                 surface,
-            });
+            };
+            self.desk
+                .threads
+                .after_next_index(Box::new(move || sink.capture(event)));
         }
         let about = ask
             .pane()

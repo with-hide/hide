@@ -125,6 +125,34 @@ impl Runtime {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off");
         }
+        // A deleted bot's thread is leaving and takes no message (B28).
+        if let Some(thread) = send.thread
+            && self
+                .desk
+                .threads
+                .line(thread)
+                .is_some_and(|line| self.desk.bots.leaving(line.bot.as_deref()))
+        {
+            return Err("thread_not_found");
+        }
+        if send.thread.is_none() {
+            if send
+                .intent
+                .as_ref()
+                .is_some_and(|intent| intent.len() > crate::model::DESK_BOT_VALUE_BYTES)
+            {
+                return Err("invalid_request");
+            }
+            // A post sent again answers the thread it made, before or after
+            // a restart, and changes nothing (B52).
+            if let Some(made) = send
+                .intent
+                .as_deref()
+                .and_then(|intent| self.desk.threads.by_intent(intent))
+            {
+                return Ok(DeskThreadSent { thread: made });
+            }
+        }
         let text = send.text.trim().to_owned();
         let mut files = send.files;
         // Read from their hold, and taken out of it only once the message
@@ -159,17 +187,22 @@ impl Runtime {
                     send.mentions,
                     files,
                     send.again,
-                    send.ask,
-                    surface,
+                    super::Answering {
+                        ask: send.ask,
+                        way: send.way,
+                        surface,
+                    },
                 )?;
                 thread
             }
-            None => {
-                let thread =
-                    self.desk_thread_post(send.bot.as_deref(), &text, send.mentions, files)?;
-                self.desk_count_thread(thread, surface);
-                thread
-            }
+            None => self.desk_thread_post(
+                send.bot.as_deref(),
+                &text,
+                send.mentions,
+                files,
+                send.intent,
+                surface,
+            )?,
         };
         self.desk_kept_files(&send.kept, false)?;
         self.desk_changed();

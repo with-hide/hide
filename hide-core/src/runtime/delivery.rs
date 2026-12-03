@@ -1725,7 +1725,7 @@ impl Runtime {
     /// caller's own checkout. A Git project keeps both required, since its
     /// agent works in a worktree of its own. A machine the caller cannot
     /// start on is refused as such before any folder there is judged.
-    fn spawn_place(
+    pub(super) fn spawn_place(
         &mut self,
         caller: &Context,
         machine: Option<&str>,
@@ -2153,7 +2153,12 @@ impl Runtime {
             let place = match admitted {
                 Some(folder) => folder,
                 None => {
-                    self.spawn_place(&context, machine.as_deref(), repo.take(), branch.as_deref())?
+                    // A Hide Bot thread's spawn that names no project starts
+                    // where its operator's words or its bot point (B9).
+                    let asked = repo
+                        .take()
+                        .or_else(|| self.desk_bot_place(&actor, machine.as_deref()));
+                    self.spawn_place(&context, machine.as_deref(), asked, branch.as_deref())?
                 }
             };
             *repo = Some(place);

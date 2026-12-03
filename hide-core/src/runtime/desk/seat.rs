@@ -376,7 +376,9 @@ pub(super) struct SeatBot {
 pub(super) struct SeatMemory {
     pub database: PathBuf,
     pub node: crate::node::NodeId,
-    pub folder: PathBuf,
+    /// The project the bot's Memory was turned on as, read as it is, never
+    /// by the folder's path again (review round 1).
+    pub memory: crate::desk::bots::BotMemory,
 }
 
 /// The longest a new session waits for its bot's Memory, as an agent's own
@@ -386,25 +388,23 @@ const MEMORY_READ: std::time::Duration = std::time::Duration::from_secs(2);
 impl SeatMemory {
     /// What the bot's Memory gives session `session_id` of `adapter`; none
     /// when it holds nothing or cannot be read in time.
-    fn context(
-        &self,
-        link: &dyn crate::node_access::NodeLink,
-        adapter: AdapterId,
-        session_id: &str,
-    ) -> Option<String> {
+    fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
         let until = std::time::Instant::now() + MEMORY_READ;
-        let identity = crate::memory_hook::project_identity(
-            link,
-            &self.node,
-            &hide_platform::path::to_wire_lossy(&self.folder),
-            MEMORY_READ,
-        )
-        .inspect_err(|error| {
-            crate::diagnostic!(json!({
-                "component": "desk", "kind": "desk.bot_memory_unread", "error": error,
-            }));
-        })
-        .ok()?;
+        let root = hide_platform::path::from_wire(&self.memory.root)
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.bot_memory_unread",
+                    "error": error.to_string(),
+                }));
+            })
+            .ok()?;
+        let identity = hide_project::ProjectIdentity {
+            id: self.memory.id.clone(),
+            checkout_root: root.clone(),
+            root,
+            device_id: self.node.as_str().to_owned(),
+            kind: hide_project::ProjectKind::Folder,
+        };
         hide_memory::hook::context_until(
             &self.database,
             &identity,
@@ -697,9 +697,11 @@ impl SeatWorker {
         }
         if send.resume.is_none() || resume_failed {
             let mut brief = send.bot.brief.clone();
-            brief.memory = send.bot.memory.as_ref().and_then(|memory| {
-                memory.context(send.node.as_ref(), send.adapter, &running.session_id)
-            });
+            brief.memory = send
+                .bot
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.context(send.adapter, &running.session_id));
             running.guide =
                 hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
                     .with_bot(brief);

@@ -1091,7 +1091,7 @@ pub(super) mod tests {
     pub(in crate::runtime::desk) struct Bot {
         pub(in crate::runtime::desk) runtime: Runtime,
         received: Receiver<Order>,
-        ledger: Ledger,
+        pub(in crate::runtime::desk) ledger: Ledger,
         thread: Actor,
         child: Actor,
         /// The grant thread 1's process in seat 0 acts under.

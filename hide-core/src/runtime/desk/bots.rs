@@ -1,7 +1,9 @@
 //! Hide Bot's bots in the runtime (PRD Hide Bot 2 D-06, D-09, D-15, D-16,
-//! D-17, D-36, ADR 0066 Bots): the list the bot store keeps, a bot made,
-//! changed and deleted from a window's `desk_thread_call`, its face, and its
-//! folder's Memory switched off the lock.
+//! D-17, D-36, ADR 0066 Bots): the list the thread store writes with the
+//! threads, a bot made, changed and deleted from a window's
+//! `desk_thread_call`, its face, and what the one bot files worker
+//! (`bot_files`) changes off the lock: its folder's Memory, its pictures and
+//! a delete's steps.
 //!
 //! A bot owns its threads by name (`ThreadLine::bot`) and nothing else: the
 //! seats, the seat line, the conversation cap and the 1,000 threads are
@@ -10,76 +12,93 @@
 //! rule a thread that left already follows (`Runtime::bot_work_kept`): they
 //! keep running in their own tabs and ask the operator (B28).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
 use super::super::Runtime;
-use crate::desk::bots::{Bot, BotList, BotProject, BotStore, BotsRestored, DEFAULT_BOT};
+use super::bot_files::{BotFiles, Dropped, Places, Step, Switched};
+use crate::desk::bots::{Bot, BotList, BotProject, BotsRestored, DEFAULT_BOT, RECORDS_MAX};
+use crate::latest_file::{After, Written};
 use crate::model::{
-    DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_WORDS_BYTES, DESK_BOTS_MAX, DeskAgentState,
-    DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved, DeskBotSnapshot, DeskBotThreads,
-    DeskSelection, DeskThreadState, MemoryAction,
+    DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_VALUE_BYTES, DESK_BOT_WORDS_BYTES,
+    DESK_BOTS_MAX, DeskAgentState, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved,
+    DeskBotSnapshot, DeskBotThreads, DeskSelection, DeskThreadState,
 };
 
 /// The bots as the runtime holds them.
 pub(in crate::runtime) struct Bots {
-    store: Option<BotStore>,
     /// Desk's folder (`hide_kit::layout::desk_dir`), where made bots'
     /// folders are; none before the store is installed.
     folder: Option<PathBuf>,
+    /// Desk's folder as given and with its links followed, normalized, for
+    /// the one check that keeps it from being a project (B31).
+    spellings: Vec<String>,
+    /// Desk's sent files, where a bot's picture is.
+    files_dir: Option<PathBuf>,
     pub(super) list: BotList,
     /// `bots.json` could not be read: no bot is made, changed or deleted,
     /// and the file is never written over.
     unreadable: Option<String>,
-    /// One bot folder's Memory change at a time, each applying what its bot
-    /// wants when it runs, so changes asked one after another end on the
-    /// last one (engineering principle 11).
-    memory_gate: Arc<Mutex<()>>,
+    /// The one worker that changes each bot's Memory, folder and pictures.
+    pub(super) files: BotFiles,
+    /// Why a bot's Memory could not be turned on (a code a window shows),
+    /// until a turn of it succeeds; in memory, since every start switches
+    /// each bot again.
+    memory_problems: HashMap<String, &'static str>,
 }
 
 impl Default for Bots {
     fn default() -> Self {
         Self {
-            store: None,
             folder: None,
+            spellings: Vec::new(),
+            files_dir: None,
             list: BotList::of(&crate::desk::Stored::default()),
             unreadable: None,
-            memory_gate: Arc::default(),
+            files: BotFiles::default(),
+            memory_problems: HashMap::new(),
         }
     }
 }
 
 impl Bots {
-    pub(super) fn install(&mut self, folder: PathBuf, store: BotStore, restored: BotsRestored) {
+    /// The list read at the start; whether it is to be written.
+    pub(super) fn install(
+        &mut self,
+        folder: PathBuf,
+        canonical: Option<PathBuf>,
+        files_dir: PathBuf,
+        restored: BotsRestored,
+    ) -> bool {
+        self.spellings = std::iter::once(&folder)
+            .chain(canonical.as_ref())
+            .map(|folder| lexical(&hide_platform::path::to_wire_lossy(folder)))
+            .collect();
+        self.spellings.dedup();
         let BotsRestored {
             list,
             unreadable,
             changed,
+            ..
         } = restored;
         self.list = list;
         self.unreadable = unreadable;
-        self.store = Some(store);
         self.folder = Some(folder);
-        if changed {
-            self.save();
-        }
-    }
-
-    /// Writes the list, never over a file this build could not read.
-    pub(super) fn save(&self) {
-        if self.unreadable.is_some() {
-            return;
-        }
-        if let Some(store) = &self.store {
-            store.save(self.list.clone());
-        }
+        self.files_dir = Some(files_dir);
+        changed
     }
 
     /// The bot a thread naming `bot` belongs to ([`BotList::owner`]).
     pub(super) fn owner<'a>(&'a self, bot: Option<&'a str>) -> &'a str {
         self.list.owner(bot)
+    }
+
+    /// Whether a thread naming `bot` is its deleted bot's, leaving: it is
+    /// in no list and takes no message, while the delete lets it go.
+    pub(super) fn leaving(&self, bot: Option<&str>) -> bool {
+        bot.is_some_and(|bot| self.list.get(bot).is_some_and(|bot| bot.deleting))
     }
 
     /// The bot a post to `bot` goes to: a live one, none being the default.
@@ -89,6 +108,119 @@ impl Bots {
             .filter(|bot| !bot.deleting)
             .ok_or("desk_bot_unknown")
     }
+}
+
+impl Runtime {
+    /// Writes the bots through the thread store, before any thread file
+    /// waiting, never over a file this build could not read; `after` runs
+    /// once the list is on disk.
+    pub(super) fn desk_bots_save(&self, after: Vec<After>) -> Option<Written> {
+        if self.desk.bots.unreadable.is_some() {
+            return None;
+        }
+        self.desk
+            .threads
+            .save_bots(self.desk.bots.list.clone(), after)
+    }
+
+    /// Starts the bot files worker once Desk's handle exists, and gives
+    /// every bot one turn: a Memory switch the last run did not finish is
+    /// made again, and a delete a stop cut short goes on (B25, B28).
+    pub(super) fn desk_bots_start(&mut self, handle: super::jobs::DeskHandle) {
+        let (Some(desk), Some(files)) = (
+            self.desk.bots.folder.clone(),
+            self.desk.bots.files_dir.clone(),
+        ) else {
+            return;
+        };
+        if !self.desk.bots.files.installed() {
+            self.desk.bots.files.install(Places {
+                handle,
+                desk,
+                files,
+                database: self.memory_database_path(),
+                node: self.node.clone(),
+                link: self.own_node(),
+            });
+        }
+        for bot in &self.desk.bots.list.bots {
+            self.desk.bots.files.want(&bot.id);
+        }
+    }
+
+    /// What bot `bot`'s next files turn does, as it stands now: nothing
+    /// while either store cannot be read, so a delete never runs on threads
+    /// it could not see.
+    pub(super) fn desk_bot_files_step(&self, bot: &str) -> Step {
+        let Some(found) = self.desk.bots.list.get(bot) else {
+            return Step::Nothing;
+        };
+        if self.desk.bots.unreadable.is_some() || self.desk.threads.unreadable() {
+            return Step::Nothing;
+        }
+        if found.deleting {
+            return Step::Delete;
+        }
+        let Some(folder) = self.desk_bot_dir(bot) else {
+            return Step::Nothing;
+        };
+        Step::Memory {
+            on: found.memory,
+            folder,
+            memory: found.memory_project.clone(),
+        }
+    }
+
+    /// A Memory turn of bot `bot` ended: the project it was turned on as is
+    /// kept on the bot, so every later switch, delete and read uses it, and
+    /// a refusal stands on the bot until a turn succeeds.
+    pub(super) fn desk_bot_memory_switched(&mut self, bot: &str, switched: Switched) -> bool {
+        let problem = match &switched {
+            Switched::On(_) | Switched::Off => None,
+            Switched::Refused(code) => Some(*code),
+            Switched::Failed(error) => {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.bot_memory_failed",
+                    "bot": bot, "error": error,
+                }));
+                Some("desk_bot_memory_failed")
+            }
+        };
+        let mut changed = match problem {
+            Some(code) => self.desk.bots.memory_problems.insert(bot.to_owned(), code) != Some(code),
+            None => self.desk.bots.memory_problems.remove(bot).is_some(),
+        };
+        if let Switched::On(memory) = switched
+            && let Some(found) = self.desk.bots.list.get_mut(bot)
+            && found.memory_project.as_ref() != Some(&memory)
+        {
+            found.memory_project = Some(memory);
+            self.desk_bots_save(Vec::new());
+            changed = true;
+        }
+        if changed {
+            self.compose_desk();
+        }
+        changed
+    }
+}
+
+/// A wire path with its `.` and `..` names read and repeated `/` joined,
+/// without the machine: `a/./b/../c/` is `a/c`. A root keeps its `/`.
+fn lexical(path: &str) -> String {
+    let rooted = path.starts_with('/');
+    let mut names: Vec<&str> = Vec::new();
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => {
+                names.pop();
+            }
+            name => names.push(name),
+        }
+    }
+    let joined = names.join("/");
+    if rooted { format!("/{joined}") } else { joined }
 }
 
 /// A trimmed name within [`DESK_BOT_NAME_CHARS`], or why not (B4).
@@ -133,20 +265,74 @@ impl Runtime {
             project,
             memory: None,
         };
-        let memory =
-            bot.memory
-                .then(|| folder.clone())
-                .flatten()
-                .map(|folder| super::seat::SeatMemory {
-                    database: self.memory_database_path(),
-                    node: self.node.clone(),
-                    folder,
-                });
+        let memory = bot
+            .memory_project
+            .clone()
+            .filter(|_| bot.memory)
+            .map(|memory| super::seat::SeatMemory {
+                database: self.memory_database_path(),
+                node: self.node.clone(),
+                memory,
+            });
         super::seat::SeatBot {
             work: folder.filter(|_| !bot.is_default()),
             brief,
             memory,
         }
+    }
+
+    /// Where a Hide Bot thread's session works when its spawn names no
+    /// project (B9): the newest project the operator's words in the thread
+    /// name with `@`, else its bot's default project, each while it is a
+    /// registered project of this machine, where a bot runs; none for any
+    /// other caller, or a spawn on another machine.
+    pub(in crate::runtime) fn desk_bot_place(
+        &self,
+        actor: &crate::delivery::Actor,
+        machine: Option<&str>,
+    ) -> Option<String> {
+        let thread = actor.desk_thread_number()?;
+        let node = self.node.as_str();
+        if machine.is_some_and(|machine| machine != node) {
+            return None;
+        }
+        // A project chip names its folder; a bot's default project its id.
+        let registered = |found: &dyn Fn(&crate::model::WorkspaceSnapshot) -> bool| {
+            self.catalog_workspaces()
+                .find(|workspace| {
+                    workspace.registered && workspace.device_id == node && found(workspace)
+                })
+                .map(|workspace| workspace.path.clone())
+        };
+        if let Some(body) = self.desk.threads.body(thread) {
+            let words = body
+                .conversation
+                .items
+                .iter()
+                .rev()
+                .filter_map(|item| match item {
+                    crate::model::DeskItem::User { mentions, .. } => Some(mentions),
+                    _ => None,
+                })
+                .chain(std::iter::once(&body.head.mentions));
+            for mentions in words {
+                if let Some(path) = mentions
+                    .iter()
+                    .filter(|mention| mention.kind == crate::model::DeskMentionKind::Project)
+                    .find_map(|mention| registered(&|workspace| workspace.path == mention.id))
+                {
+                    return Some(path);
+                }
+            }
+        }
+        let line = self.desk.threads.line(thread)?;
+        let bot = self
+            .desk
+            .bots
+            .list
+            .get(self.desk.bots.owner(line.bot.as_deref()))?;
+        let project = &bot.project.as_ref()?.id;
+        registered(&|workspace| workspace.id == *project)
     }
 
     /// Which kind of bot a line naming `bot` is of, as the usage
@@ -156,24 +342,6 @@ impl Runtime {
             crate::product_analytics::DeskBotKind::Hide
         } else {
             crate::product_analytics::DeskBotKind::Made
-        }
-    }
-
-    /// Thread `thread` was started by a post from `surface`: counted once,
-    /// as the post made it (D-48).
-    pub(super) fn desk_count_thread(
-        &self,
-        thread: u64,
-        surface: crate::product_analytics::ActiveSurface,
-    ) {
-        let Some(line) = self.desk.threads.line(thread) else {
-            return;
-        };
-        if let Some(sink) = &self.product_analytics {
-            sink.capture(crate::product_analytics::Event::DeskThreadStarted {
-                bot: self.desk_bot_kind(line.bot.as_deref()),
-                surface,
-            });
         }
     }
 
@@ -191,8 +359,28 @@ impl Runtime {
         if edit.id.is_some() {
             return Err("invalid_request");
         }
+        // A create sent again, before or after a restart, answers the bot
+        // it made (B52).
+        if let Some(intent) = edit.intent.as_deref() {
+            if let Some(made) = self
+                .desk
+                .bots
+                .list
+                .bots
+                .iter()
+                .find(|bot| bot.intent.as_deref() == Some(intent))
+            {
+                if made.deleting {
+                    return Err("desk_bot_unknown");
+                }
+                return Ok(DeskBotSaved {
+                    bot: made.id.clone(),
+                });
+            }
+        }
         let name = bot_name(edit.name.as_deref().unwrap_or_default())?;
-        if self.desk.bots.list.live().count() >= DESK_BOTS_MAX {
+        let list = &self.desk.bots.list;
+        if list.live().count() >= DESK_BOTS_MAX || list.bots.len() >= RECORDS_MAX {
             return Err("desk_bots_full");
         }
         let mut bot = Bot {
@@ -209,10 +397,16 @@ impl Runtime {
             memory: false,
             at_ms: crate::links::now_ms(),
             deleting: false,
+            threads: Vec::new(),
+            memory_project: None,
+            intent: edit.intent.clone(),
         };
         self.desk_bot_apply(&mut bot, &edit)?;
         let list = &mut self.desk.bots.list;
         bot.id = format!("b{}", list.next_id);
+        if list.encoded_bound() + bot.encoded_bound() > crate::desk::bots::READ_CAP as usize {
+            return Err("desk_bots_large");
+        }
         list.next_id += 1;
         bot.selection = bot.own_selection();
         if list.first_thread.is_none() {
@@ -223,15 +417,19 @@ impl Runtime {
         let memory = bot.memory;
         list.bots.push(bot);
         let bots = list.live().count();
-        self.desk.bots.save();
-        if memory {
-            self.desk_bot_memory_sync(&id);
-        }
-        if let Some(sink) = &self.product_analytics {
-            sink.capture(crate::product_analytics::Event::DeskBotCreated {
+        // Counted once the bot is on disk, so a create a stop cut short and
+        // the window sent again counts once (B52).
+        let mut after: Vec<After> = Vec::new();
+        if let Some(sink) = self.product_analytics.clone() {
+            let event = crate::product_analytics::Event::DeskBotCreated {
                 agent: agent.and_then(|agent| hide_session::Agent::from_kind(agent.as_str())),
                 bots: crate::product_analytics::BotCount::of(bots),
-            });
+            };
+            after.push(Box::new(move || sink.capture(event)));
+        }
+        self.desk_bots_save(after);
+        if memory {
+            self.desk.bots.files.want(&id);
         }
         crate::diagnostic!(json!({"component": "desk", "kind": "desk.bot_created", "bot": id}));
         self.compose_desk();
@@ -269,6 +467,12 @@ impl Runtime {
         if bot == before {
             return Ok(DeskBotSaved { bot: id });
         }
+        let list = &self.desk.bots.list;
+        if list.encoded_bound() - before.encoded_bound() + bot.encoded_bound()
+            > crate::desk::bots::READ_CAP as usize
+        {
+            return Err("desk_bots_large");
+        }
         let own =
             (bot.agent, &bot.model, &bot.effort) != (before.agent, &before.model, &before.effort);
         if bot.is_default() {
@@ -286,16 +490,16 @@ impl Runtime {
         if let Some(kept) = self.desk.bots.list.get_mut(&id) {
             *kept = bot;
         }
-        self.desk.bots.save();
+        self.desk_bots_save(Vec::new());
         // A new agent, model or effort is the box's next pick too (D-10).
         if own {
             self.desk_selection_reset(&id);
         }
         if memory {
-            self.desk_bot_memory_sync(&id);
+            self.desk.bots.files.want(&id);
         }
         if let Some(photo) = dropped {
-            remove_off_lock(PathBuf::from(photo.path));
+            self.desk.bots.files.drop_photo(PathBuf::from(photo.path));
         }
         self.compose_desk();
         Ok(DeskBotSaved { bot: id })
@@ -315,6 +519,18 @@ impl Runtime {
             .is_some_and(|words| words.len() > DESK_BOT_WORDS_BYTES)
         {
             return Err("desk_bot_words_long");
+        }
+        if [&edit.model, &edit.effort]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|value| value.len() > DESK_BOT_VALUE_BYTES)
+            || edit
+                .intent
+                .as_ref()
+                .is_some_and(|intent| intent.len() > DESK_BOT_VALUE_BYTES)
+        {
+            return Err("desk_bot_value_long");
         }
         let project = match &edit.project {
             Some(Some(id)) => Some(Some(self.desk_bot_project(id)?)),
@@ -381,14 +597,26 @@ impl Runtime {
             .ok_or("desk_bot_project_unknown")
     }
 
-    /// A bot deleted for good (B28, B29): it leaves every list at once, its
-    /// threads leave with their seats and files, and its Memory and folder
-    /// go off the lock, after which its record goes. The record is kept as
-    /// `deleting` until then, so a start that finds it finishes the delete.
+    /// A bot deleted for good (B28, B29): it leaves every list at once and
+    /// its record turns `deleting` with the threads it takes, written before
+    /// any of them goes; the bot files worker then lets its threads go, then
+    /// its Memory, folder and picture, and last its record, each step after
+    /// the disk holds the one before, so a start that finds it `deleting`
+    /// goes on from what is on disk.
     pub(super) fn desk_bot_delete(&mut self, delete: DeskBotDelete) -> Result<Value, &'static str> {
         if self.desk.bots.unreadable.is_some() {
             return Err("desk_bots_unreadable");
         }
+        if self.desk.threads.unreadable() {
+            return Err("desk_threads_unreadable");
+        }
+        let numbers: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.bot.as_deref() == Some(delete.id.as_str()))
+            .map(|line| line.number)
+            .collect();
         let bot = self
             .desk
             .bots
@@ -400,26 +628,36 @@ impl Runtime {
             return Err("desk_bot_default");
         }
         bot.deleting = true;
-        self.desk.bots.save();
+        bot.threads = numbers;
+        self.desk_bots_save(Vec::new());
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
         );
-        self.desk_bot_finish_delete(&delete.id);
+        self.desk.bots.files.want(&delete.id);
         self.desk_changed();
         Ok(json!({"bot": delete.id}))
     }
 
-    /// The rest of a delete, which a start that finds a bot `deleting`
-    /// runs again: each step converges, so a stop between any two of them
-    /// loses no other bot's thread and leaves nothing of this one.
-    pub(super) fn desk_bot_finish_delete(&mut self, id: &str) {
-        let numbers: Vec<u64> = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| line.bot.as_deref() == Some(id))
-            .map(|line| line.number)
-            .collect();
+    /// A delete's second step, once its mark is on disk: the threads it
+    /// takes (the ones its mark names, and any line naming it) leave with
+    /// their seats, in one index write and then their files; the writes to
+    /// wait for, and what goes after them.
+    pub(super) fn desk_bot_drop_threads(&mut self, id: &str) -> (Option<Dropped>, bool) {
+        let Some(bot) = self.desk.bots.list.get(id).filter(|bot| bot.deleting) else {
+            return (None, false);
+        };
+        let memory = bot.memory_project.clone();
+        let photo = bot.photo.as_ref().map(|photo| PathBuf::from(&photo.path));
+        let mut numbers = bot.threads.clone();
+        numbers.extend(
+            self.desk
+                .threads
+                .lines()
+                .filter(|line| line.bot.as_deref() == Some(id))
+                .map(|line| line.number),
+        );
+        numbers.sort_unstable();
+        numbers.dedup();
         // A turn under way stops and its seat closes, as Labs off closes it.
         let seats: Vec<(usize, bool)> = self
             .desk
@@ -437,7 +675,9 @@ impl Runtime {
         for number in &numbers {
             self.desk.cleared.remove(number);
         }
-        self.desk.threads.remove_all(&numbers);
+        let Some(waits) = self.desk.threads.remove_all_written(&numbers) else {
+            return (None, false);
+        };
         crate::diagnostic!(json!({
             "component": "desk", "kind": "desk.bot_threads_deleted",
             "bot": id, "threads": numbers.len(),
@@ -447,72 +687,30 @@ impl Runtime {
         if !self.hide_started.bot_work.is_empty() {
             self.refresh_agent_lineage();
         }
-        let Some(bot) = self.desk.bots.list.get(id) else {
-            return;
-        };
-        let photo = bot.photo.as_ref().map(|photo| PathBuf::from(&photo.path));
-        let id = id.to_owned();
-        let (Some(job), Some(handle)) = (self.desk_bot_folder_job(&id), self.desk.handle.clone())
-        else {
-            // No folder and no worker (a runtime without Desk's store): the
-            // bot has nothing on disk but its record.
-            self.desk_bot_deleted(&id, Ok(()));
-            return;
-        };
-        let folder = job.folder.clone();
-        let named = id.clone();
-        let started = std::thread::Builder::new()
-            .name("hide-desk-bot-delete".into())
-            .spawn(move || {
-                let gone = job
-                    .run(MemoryAction::Delete)
-                    .and_then(|()| crate::desk::bots::remove_files(&folder, photo.as_deref()));
-                handle.apply(move |runtime| runtime.desk_bot_deleted(&id, gone));
-            });
-        if let Err(error) = started {
-            crate::diagnostic!(json!({
-                "component": "desk", "kind": "desk.bot_delete_failed",
-                "bot": named, "error": error.to_string(),
-            }));
-        }
+        self.compose_desk_sections();
+        (
+            Some(Dropped {
+                waits,
+                memory,
+                photo,
+            }),
+            true,
+        )
     }
 
-    /// A delete's Memory and folder are gone: its record goes. One that
-    /// failed keeps the record `deleting`, out of every list, and the next
-    /// start tries again.
-    fn desk_bot_deleted(&mut self, id: &str, gone: Result<(), String>) -> bool {
-        if let Err(error) = gone {
-            crate::diagnostic!(json!({
-                "component": "desk", "kind": "desk.bot_delete_failed",
-                "bot": id, "error": error,
-            }));
-            return false;
-        }
+    /// A delete's last step, once its threads, Memory, folder and picture
+    /// are gone: its record goes.
+    pub(super) fn desk_bot_deleted(&mut self, id: &str) -> bool {
         let list = &mut self.desk.bots.list;
         let before = list.bots.len();
         list.bots.retain(|bot| !(bot.id == id && bot.deleting));
         if list.bots.len() == before {
             return false;
         }
-        self.desk.bots.save();
+        self.desk.bots.memory_problems.remove(id);
+        self.desk_bots_save(Vec::new());
         crate::diagnostic!(json!({"component": "desk", "kind": "desk.bot_deleted", "bot": id}));
         false
-    }
-
-    /// Every delete a stop cut short, finished at the start (B28).
-    pub(super) fn desk_bots_finish_deletes(&mut self) {
-        let deleting: Vec<String> = self
-            .desk
-            .bots
-            .list
-            .bots
-            .iter()
-            .filter(|bot| bot.deleting)
-            .map(|bot| bot.id.clone())
-            .collect();
-        for id in deleting {
-            self.desk_bot_finish_delete(&id);
-        }
     }
 
     /// The folder bot `id`'s threads run in ([`crate::desk::bots::bot_dir`]);
@@ -523,80 +721,18 @@ impl Runtime {
     }
 
     /// Whether this machine's `path` is Desk's folder or inside it, where
-    /// every bot's folder is (B31).
+    /// every bot's folder is (B31): compared name by name after `.` and `..`
+    /// are read, against the folder as given and with its links followed.
+    /// The one check every way of registering a project of this machine
+    /// asks; another machine's folder of the same spelling is its own.
     pub(in crate::runtime) fn desk_folder_holds(&self, path: &str) -> bool {
-        let Some(desk) = self.desk.bots.folder.as_deref() else {
-            return false;
-        };
-        let desk = hide_platform::path::to_wire_lossy(desk);
-        let desk = desk.trim_end_matches('/');
-        let path = path.trim_end_matches('/');
-        path == desk
-            || path
-                .strip_prefix(desk)
-                .is_some_and(|rest| rest.starts_with('/'))
-    }
-
-    /// The Memory change of bot `id`'s folder, to run off the lock.
-    fn desk_bot_folder_job(&self, id: &str) -> Option<FolderJob> {
-        Some(FolderJob {
-            folder: self.desk_bot_dir(id)?,
-            database: self.memory_database_path(),
-            node: self.node.clone(),
-            link: self.own_node(),
-            gate: Arc::clone(&self.desk.bots.memory_gate),
+        let path = lexical(path);
+        self.desk.bots.spellings.iter().any(|desk| {
+            path == *desk
+                || path
+                    .strip_prefix(desk.as_str())
+                    .is_some_and(|rest| rest.starts_with('/') || desk.ends_with('/'))
         })
-    }
-
-    /// Switches bot `id`'s folder's Memory to what the bot wants when the
-    /// change runs (B25): on keeps what its conversations teach, off adds
-    /// nothing and keeps what is there.
-    fn desk_bot_memory_sync(&self, id: &str) {
-        let (Some(job), Some(handle)) = (self.desk_bot_folder_job(id), self.desk.handle.clone())
-        else {
-            return;
-        };
-        let id = id.to_owned();
-        let wanted_of = {
-            let handle = handle.clone();
-            let id = id.clone();
-            move || {
-                handle.read(|runtime| {
-                    runtime
-                        .desk
-                        .bots
-                        .list
-                        .get(&id)
-                        .filter(|bot| !bot.deleting)
-                        .map(|bot| bot.memory)
-                })
-            }
-        };
-        let named = id.clone();
-        let started = std::thread::Builder::new()
-            .name("hide-desk-bot-memory".into())
-            .spawn(move || {
-                let Some(Some(on)) = wanted_of() else {
-                    return;
-                };
-                let action = if on {
-                    MemoryAction::Enable
-                } else {
-                    MemoryAction::Disable
-                };
-                if let Err(error) = job.run(action) {
-                    crate::diagnostic!(json!({
-                        "component": "desk", "kind": "desk.bot_memory_failed",
-                        "bot": id, "on": on, "error": error,
-                    }));
-                }
-            });
-        if let Err(error) = started {
-            crate::diagnostic!(json!({
-                "component": "desk", "kind": "desk.bot_memory_failed",
-                "bot": named, "error": error.to_string(),
-            }));
-        }
     }
 
     /// The bots as `desk.bots` shows them, the default first.
@@ -607,8 +743,11 @@ impl Runtime {
                 .entry(self.desk.bots.owner(line.bot.as_deref()))
                 .or_default() += 1;
         }
+        // Every live session under the bot's threads, a mission's Conductor
+        // and its workers among them, which keep running after a delete
+        // (B28).
         let mut running = std::collections::HashMap::<&str, u32>::new();
-        for work in self.bot_work_kept() {
+        for work in &self.hide_started.bot_work {
             if let Some(line) = self.desk.threads.line(work.thread) {
                 *running
                     .entry(self.desk.bots.owner(line.bot.as_deref()))
@@ -643,6 +782,7 @@ impl Runtime {
                 }),
                 words: bot.words.clone(),
                 memory: bot.memory,
+                memory_problem: self.desk.bots.memory_problems.get(&bot.id).copied(),
                 threads: threads.get(bot.id.as_str()).copied().unwrap_or(0),
                 running: running.get(bot.id.as_str()).copied().unwrap_or(0),
             })
@@ -670,7 +810,13 @@ impl Runtime {
             })
             .collect();
         let mut states_by_bot: Vec<Vec<DeskThreadState>> = vec![Vec::new(); by_bot.len()];
-        for (at, (line, (_, state))) in self.desk.threads.lines().zip(states).enumerate() {
+        // The lines `states` was read from: a leaving bot's are not there.
+        let shown = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()));
+        for (at, (line, (_, state))) in shown.zip(states).enumerate() {
             let owner = self.desk.bots.owner(line.bot.as_deref());
             let Some(index) = by_bot.iter().position(|entry| entry.bot == owner) else {
                 continue;
@@ -686,55 +832,6 @@ impl Runtime {
         }
         by_bot
     }
-}
-
-/// A bot folder's Memory change, run off the lock: the folder is made
-/// first, then switched through the same change a Project's Memory switch
-/// makes (`project_memory::switch_folder_memory`), one change at a time.
-/// Turning off or deleting a store that was never made makes none.
-struct FolderJob {
-    folder: PathBuf,
-    database: PathBuf,
-    node: crate::node::NodeId,
-    link: Arc<dyn crate::node_access::NodeLink>,
-    gate: Arc<Mutex<()>>,
-}
-
-impl FolderJob {
-    fn run(&self, action: MemoryAction) -> Result<(), String> {
-        let _one = self
-            .gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if action == MemoryAction::Enable {
-            crate::desk::bots::make_folder(&self.folder)?;
-        } else if !crate::desk::bots::folder_made(&self.folder)
-            || !hide_memory::MemoryStore::exists(&self.database)
-        {
-            return Ok(());
-        }
-        super::super::project_memory::switch_folder_memory(
-            &self.node,
-            self.link.as_ref(),
-            &self.database,
-            &hide_platform::path::to_wire_lossy(&self.folder),
-            action,
-        )
-    }
-}
-
-/// Removes a file off the lock, said in the log when it fails.
-fn remove_off_lock(path: PathBuf) {
-    let _ = std::thread::Builder::new()
-        .name("hide-desk-bot-photo".into())
-        .spawn(move || {
-            if let Err(error) = crate::desk::bots::remove_photo(&path) {
-                crate::diagnostic!(json!({
-                    "component": "desk", "kind": "desk.bot_photo_remove_failed",
-                    "error": error,
-                }));
-            }
-        });
 }
 
 #[cfg(test)]

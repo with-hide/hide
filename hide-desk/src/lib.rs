@@ -147,7 +147,7 @@ fn bot_block(brief: &BotBrief) -> Option<String> {
     }
     if let Some(project) = &brief.project {
         block.push_str(&format!(
-            "\nThis bot's default project: {} at `{}`. A session you start for a message that names no project starts there; a project the message names wins.\n",
+            "\nThis bot's default project: {} at `{}`. A `hide agent spawn` without `--repo` starts in the project the operator's message names with @, else here; give `--branch <name>` when the project is a Git repository.\n",
             recent_line(&project.name),
             recent_line(&project.path)
         ));

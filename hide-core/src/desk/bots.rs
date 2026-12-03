@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{AdapterId, Stored};
-use crate::latest_file::{LatestFile, read_capped};
+use crate::latest_file::read_capped;
 use crate::model::{
     DESK_BOT_NAME_CHARS, DESK_BOT_WORDS_BYTES, DESK_BOTS_MAX, DeskAttachment, DeskBotLook,
     DeskSelection,
@@ -31,8 +31,24 @@ pub(crate) const DEFAULT_BOT: &str = "hide";
 pub(crate) const DEFAULT_NAME: &str = "Hide";
 
 const SCHEMA_VERSION: u32 = 1;
-/// The file's cap: [`DESK_BOTS_MAX`] bots of words at their cap, with room.
-const READ_CAP: u64 = 2 * 1024 * 1024;
+/// The file's cap, both ends (review round 1): a read takes no more, and a
+/// change whose list could be more is refused before it is made
+/// ([`BotList::encoded_bound`]).
+pub(crate) const READ_CAP: u64 = 2 * 1024 * 1024;
+/// The records the file keeps, live bots and bots being deleted together:
+/// [`DESK_BOTS_MAX`] live ones, and as many again whose delete has not
+/// finished, past which no bot is made until one does.
+pub(crate) const RECORDS_MAX: usize = 2 * DESK_BOTS_MAX;
+
+/// The Memory a bot's folder keeps (D-17): the project it was turned on as,
+/// once its folder was found to be its own project, and then used as it is
+/// by every switch, delete and read, wherever the folder's path later
+/// resolves (review round 1).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct BotMemory {
+    pub id: String,
+    pub root: String,
+}
 
 /// A bot's default project (D-15): the registered Project's id, with the
 /// name and folder it had when it was picked, so a Project that is gone
@@ -80,6 +96,17 @@ pub(crate) struct Bot {
     /// folder are going, and a start that finds it finishes the delete.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleting: bool,
+    /// The threads its delete takes, written with `deleting` before any of
+    /// them goes: an older Hide that wrote a thread again without its bot
+    /// leaves it here, so the delete takes the same threads and no other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_project: Option<BotMemory>,
+    /// The window's key for the create that made it, so a create sent
+    /// again, before or after a restart, answers this bot (B52).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
 }
 
 impl Bot {
@@ -91,6 +118,37 @@ impl Bot {
     pub(crate) fn face(&self) -> DeskBotLook {
         self.look
             .unwrap_or_else(|| DeskBotLook::of_name(&self.name))
+    }
+
+    /// The most bytes its record takes in the file, its texts as escaped.
+    pub(crate) fn encoded_bound(&self) -> usize {
+        let texts = [
+            Some(self.id.as_str()),
+            Some(self.name.as_str()),
+            Some(self.words.as_str()),
+            self.model.as_deref(),
+            self.effort.as_deref(),
+            self.selection.model.as_deref(),
+            self.selection.effort.as_deref(),
+            self.intent.as_deref(),
+        ];
+        let project = self.project.as_ref().map_or(0, |project| {
+            json_text(&project.id) + json_text(&project.name) + json_text(&project.path)
+        });
+        let photo = self
+            .photo
+            .as_ref()
+            .map_or(0, |photo| json_text(&photo.name) + json_text(&photo.path));
+        let memory = self
+            .memory_project
+            .as_ref()
+            .map_or(0, |memory| json_text(&memory.id) + json_text(&memory.root));
+        RECORD_FIELDS
+            + texts.into_iter().flatten().map(json_text).sum::<usize>()
+            + project
+            + photo
+            + memory
+            + NUMBER * self.threads.len()
     }
 
     /// The selection a post leaves behind: the bot's own agent, model and
@@ -115,6 +173,22 @@ pub(crate) fn bot_dir(desk: &Path, bot: &str) -> PathBuf {
     }
 }
 
+/// Desk's folder as the machine spells it, links followed, so a project
+/// path that reaches it another way is still known as its (B31): before
+/// the folder is made, its nearest folder that is there, with the rest
+/// after it; none when no part of it is there.
+pub(crate) fn canonical_folder(desk: &Path) -> Option<PathBuf> {
+    let mut rest = Vec::new();
+    let mut at = desk;
+    loop {
+        if let Ok(found) = hide_platform::fs::identity::canonical(at) {
+            return Some(rest.iter().rev().fold(found, |path, name| path.join(name)));
+        }
+        rest.push(at.file_name()?);
+        at = at.parent()?;
+    }
+}
+
 /// Makes a made bot's folder, owner-only. It sits under Desk's folder in the
 /// core's state folder, beside the thread store, so the core keeps it.
 pub(crate) fn make_folder(folder: &Path) -> Result<(), String> {
@@ -122,14 +196,12 @@ pub(crate) fn make_folder(folder: &Path) -> Result<(), String> {
         .map_err(|error| format!("its folder could not be made: {error}"))
 }
 
-/// Whether a made bot's folder was ever made.
-pub(crate) fn folder_made(folder: &Path) -> bool {
-    folder.is_dir()
-}
-
-/// Removes a bot's picture from Desk's sent files; one already gone is
-/// removed.
-pub(crate) fn remove_photo(path: &Path) -> Result<(), String> {
+/// Removes a bot's picture, a file directly in Desk's sent files `files`;
+/// a path anywhere else is no bot's and stays. One already gone is removed.
+pub(crate) fn remove_photo(files: &Path, path: &Path) -> Result<(), String> {
+    if path.parent() != Some(files) || path.file_name().is_none() {
+        return Err("its photo is not among Desk's sent files".to_owned());
+    }
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(format!("its photo could not be removed: {error}"))
@@ -138,19 +210,38 @@ pub(crate) fn remove_photo(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Removes a deleted bot's picture, then its folder with everything its
-/// sessions left there; what is already gone is removed.
-pub(crate) fn remove_files(folder: &Path, photo: Option<&Path>) -> Result<(), String> {
-    if let Some(photo) = photo {
-        remove_photo(photo)?;
+/// Removes made bot `bot`'s folder under Desk's folder `desk`, with
+/// everything its sessions left there; the default bot's folder is Desk's
+/// own and is never removed. One already gone is removed.
+pub(crate) fn remove_folder(desk: &Path, bot: &str) -> Result<(), String> {
+    if bot == DEFAULT_BOT || bot.is_empty() || bot.contains(['/', '\\', '.']) {
+        return Err(format!("{bot} names no made bot's folder"));
     }
-    match std::fs::remove_dir_all(folder) {
+    match std::fs::remove_dir_all(hide_kit::layout::desk_bot_dir(desk, bot)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(format!("its folder could not be removed: {error}"))
         }
         _ => Ok(()),
     }
 }
+
+/// The most bytes `text` takes as a JSON string: serde_json escapes a
+/// quote, a backslash and each control character, and nothing else.
+fn json_text(text: &str) -> usize {
+    2 + text
+        .bytes()
+        .map(|byte| match byte {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+            0..=0x1f => 6,
+            _ => 1,
+        })
+        .sum::<usize>()
+}
+
+/// Every key, number, mark and punctuation of one record, with room.
+const RECORD_FIELDS: usize = 1024;
+/// A thread number and its comma, at most.
+const NUMBER: usize = 21;
 
 /// Every bot, the default first.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -195,8 +286,18 @@ impl BotList {
                 memory: false,
                 at_ms: 0,
                 deleting: false,
+                threads: Vec::new(),
+                memory_project: None,
+                intent: None,
             }],
         }
+    }
+
+    /// The most bytes the file takes, every record's own bound and the
+    /// list's: a change that would pass [`READ_CAP`] is refused before it
+    /// is made, so a list a start cannot read is never written.
+    pub(crate) fn encoded_bound(&self) -> usize {
+        256 + self.bots.iter().map(Bot::encoded_bound).sum::<usize>()
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&Bot> {
@@ -261,6 +362,7 @@ impl BotList {
             live += 1;
             live <= DESK_BOTS_MAX
         });
+        self.bots.truncate(RECORDS_MAX);
     }
 }
 
@@ -275,12 +377,21 @@ struct File<T> {
     value: T,
 }
 
-fn encode(list: &BotList) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&File {
+/// The file's bytes, never past the cap its read takes: a list the read
+/// would refuse is not written, and the file before it stays.
+pub(crate) fn encode(list: &BotList) -> Result<Vec<u8>, String> {
+    let bytes = serde_json::to_vec(&File {
         schema_version: SCHEMA_VERSION,
         value: list,
     })
-    .map_err(|error| format!("could not be encoded: {error}"))
+    .map_err(|error| format!("could not be encoded: {error}"))?;
+    if bytes.len() as u64 > READ_CAP {
+        return Err(format!(
+            "is {} bytes, past the {READ_CAP} a read takes",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Reads the list, each bot on its own: a bot whose agent this build does
@@ -346,6 +457,8 @@ pub(crate) struct BotsRestored {
     /// The list was made or settled here and differs from the file: it is
     /// saved once the store is in place.
     pub changed: bool,
+    /// The file was not there: this is the first start of many bots.
+    pub made: bool,
 }
 
 /// Reads `bots.json` before the lock, the default bot made from `stored`
@@ -361,12 +474,14 @@ pub(crate) fn restore(path: &Path, stored: &Stored) -> BotsRestored {
                 list,
                 unreadable: None,
                 changed,
+                made: false,
             }
         }
         Ok(None) => BotsRestored {
             list: BotList::of(stored),
             unreadable: None,
             changed: true,
+            made: true,
         },
         Err(reason) => {
             crate::diagnostic!(serde_json::json!({
@@ -376,26 +491,9 @@ pub(crate) fn restore(path: &Path, stored: &Stored) -> BotsRestored {
                 list: BotList::of(stored),
                 unreadable: Some(reason),
                 changed: false,
+                made: false,
             }
         }
-    }
-}
-
-/// `bots.json`'s writer, kept by the runtime; every write runs on its save
-/// thread, never under the lock.
-pub(crate) struct BotStore {
-    file: LatestFile<BotList>,
-}
-
-impl BotStore {
-    pub(crate) fn new(path: PathBuf) -> Self {
-        Self {
-            file: LatestFile::new(path, "hide-desk-bots-save", "desk", "desk_bots", encode),
-        }
-    }
-
-    pub(crate) fn save(&self, list: BotList) {
-        self.file.save(list);
     }
 }
 

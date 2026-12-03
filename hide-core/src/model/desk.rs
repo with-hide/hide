@@ -39,6 +39,11 @@ pub const DESK_BOT_WORDS_BYTES: usize = 8 * 1024;
 /// A bot's photo, in bytes: a larger one is refused `desk_bot_photo_size`,
 /// and a file that is no picture `desk_bot_photo_type`.
 pub const DESK_BOT_PHOTO_BYTES: u64 = 1024 * 1024;
+/// A bot's model, effort or a create's intent, in bytes: a longer one is
+/// refused `desk_bot_value_long`. With every other field's cap it keeps
+/// `bots.json` within what a start reads, and a change that would still
+/// pass it is refused `desk_bots_large`.
+pub const DESK_BOT_VALUE_BYTES: usize = 128;
 
 /// One bot as Settings, the sidebar's tiles, the room's head and the `@`
 /// menu show it (PRD Hide Bot 2 B4-B9, B28, B29).
@@ -71,8 +76,12 @@ pub struct DeskBotSnapshot {
     pub words: String,
     /// Its Memory switch (B25).
     pub memory: bool,
-    /// Its threads, and its sessions still running, which a delete names
-    /// (B28).
+    /// Why its Memory is not kept while the switch is on:
+    /// `desk_bot_memory_not_own` (its folder is inside another project) or
+    /// `desk_bot_memory_failed`; none when it is, or the switch is off.
+    pub memory_problem: Option<&'static str>,
+    /// Its threads, and its sessions still running, a mission's Conductor
+    /// and workers among them, which a delete names (B28).
     pub threads: u32,
     pub running: u32,
 }
@@ -1881,6 +1890,10 @@ pub struct DeskBotEdit {
     pub words: Option<String>,
     #[serde(default)]
     pub memory: Option<bool>,
+    /// A create's key from its window: a create sent again with it, before
+    /// or after a restart, answers the bot the first one made (B52).
+    #[serde(default)]
+    pub intent: Option<String>,
 }
 
 /// A field that is `null` is `Some(None)`, one left out `None`.
@@ -1931,12 +1944,30 @@ pub struct DeskThreadSend {
     /// card a newer question replaced never answers the newer one.
     #[serde(default)]
     pub ask: Option<u64>,
+    /// How the card was answered: a choice pressed, or words of the
+    /// operator's own, which stay theirs even when they spell a choice
+    /// (B52). A window that does not say is read by the words.
+    #[serde(default)]
+    pub way: Option<DeskAnswerWay>,
+    /// A new thread's key from its window: a post sent again with it,
+    /// before or after a restart, answers the thread the first one made
+    /// (B52).
+    #[serde(default)]
+    pub intent: Option<String>,
     #[serde(default)]
     pub check: bool,
     /// How many staged files the check stands for, which `files` holds
     /// once hided committed them.
     #[serde(default)]
     pub staged: usize,
+}
+
+/// How a question card was answered (`DeskThreadSend::way`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskAnswerWay {
+    Choice,
+    Direct,
 }
 
 /// A page of a thread, by number or by a pane one of its sessions runs in
