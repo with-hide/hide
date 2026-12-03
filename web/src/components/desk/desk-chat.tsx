@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, CornerDownRightIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { HideBotFace } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
 import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
@@ -41,6 +41,7 @@ import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { deskRows, replyMentions, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { DeskBotAskCard } from "./bot-ask-card";
+import { useOverflowing } from "./useOverflowing";
 
 /**
  * Words with their mentions drawn as chips (B18, B26): a session and a
@@ -332,16 +333,7 @@ function ApprovalCommand({ command }: { command: string }) {
   const { t } = useInterfaceTranslation();
   const block = useRef<HTMLSpanElement>(null);
   const [whole, setWhole] = useState(false);
-  const [long, setLong] = useState(false);
-  useLayoutEffect(() => {
-    const element = block.current;
-    if (!element || whole) return;
-    const measure = () => setLong(element.scrollHeight > element.clientHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [command, whole]);
+  const long = useOverflowing(block, !whole, command);
   return (
     <div className="flex min-w-0 flex-col items-start gap-xxs">
       {/* The clamp sits inside the padding, so a folded block ends on its second line. */}

@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { DeskThreadRow } from "../../snapshot";
+import { TooltipProvider } from "../ui/tooltip";
+import { DeskThreadRowView } from "./desk-thread-list";
+
+let root: Root;
+// What the clamped post holds past its three lines; jsdom lays nothing out, so each test says it.
+let overflow = 0;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => 60 + overflow);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => 60);
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+const post = (text: string): DeskThreadRow => ({ number: 4, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: text, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1 });
+
+async function render(row: DeskThreadRow): Promise<string[]> {
+  const opened: string[] = [];
+  await act(async () => root.render(<TooltipProvider><DeskThreadRowView row={row} selected={false} jobs={{}} onOpen={() => opened.push("open")} /></TooltipProvider>));
+  return opened;
+}
+const text = () => document.querySelector<HTMLElement>("[data-desk-thread-text]")!;
+const toggle = () => document.querySelector<HTMLElement>("[data-desk-thread-text-toggle]");
+
+// Operator 2026-12-03: the row showed the post on one line only.
+it("shows a post in up to three lines, and past them unfolds and folds it on the row without opening the thread", async () => {
+  overflow = 40;
+  const opened = await render(post("1.3.1 릴리스 전에 서명, Windows 설치, TestFlight 빌드 번호까지 한 번에 확인해 줘.\n둘째 줄\n셋째 줄\n넷째 줄"));
+  expect(text().className).toContain("line-clamp-3");
+  expect(text().dataset.deskThreadText).toBe("folded");
+  await act(async () => toggle()!.click());
+  expect(text().className).not.toContain("line-clamp-3");
+  expect(toggle()!.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => toggle()!.click());
+  expect(text().dataset.deskThreadText).toBe("folded");
+  expect(opened).toEqual([]);
+});
+
+it("offers no fold for a post that fits its three lines", async () => {
+  overflow = 0;
+  await render(post("배포 점검해 줘"));
+  expect(text().dataset.deskThreadText).toBe("short");
+  expect(toggle()).toBeNull();
+});

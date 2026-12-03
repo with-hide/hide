@@ -7,8 +7,8 @@
 // dot at its left edge. The rows are the core's (`desk_threads`); a press
 // opens the thread at the right.
 
-import { FolderIcon } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { ChevronDownIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu, type MenuEntry } from "../entry-menu";
@@ -26,6 +26,7 @@ import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { SentFiles } from "./desk-chat";
+import { useOverflowing } from "./useOverflowing";
 
 /**
  * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
@@ -118,7 +119,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, cancelFaile
           <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
           <ThreadClock at={row.at_unix_ms} />
         </div>
-        {row.text ? <p className={cn("mt-xxs min-w-0 truncate text-subhead text-foreground", row.unread && "font-semibold")} data-desk-thread-text="true">{row.text}</p> : null}
+        {row.text ? <RowPost text={row.text} cut={row.text_cut} unread={row.unread} /> : null}
         {shownFiles > 0 ? (
           <div className="mt-xs self-start [&_button]:pointer-events-auto" data-desk-thread-files={row.files}>
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
@@ -144,6 +145,30 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, cancelFaile
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * The thread's first post on its row (operator 2026-12-03): up to three lines, and past them `더 보기`, which shows it
+ * whole on the row, and `접기`, which folds it again; the rest of the row still opens the thread.
+ */
+function RowPost({ text, cut, unread }: { text: string; cut: boolean; unread: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const block = useRef<HTMLParagraphElement>(null);
+  const [whole, setWhole] = useState(false);
+  const long = useOverflowing(block, !whole, text);
+  return (
+    <>
+      <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead text-foreground", !whole && "line-clamp-3", unread && "font-semibold")} data-desk-thread-text={whole ? "whole" : long ? "folded" : "short"}>
+        {whole && cut ? `${text}…` : text}
+      </p>
+      {long || whole ? (
+        <Button variant="text" size="inline" className="pointer-events-auto self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={() => setWhole(!whole)}>
+          {t(whole ? "desk.list.postLess" : "desk.list.postMore")}
+          {whole ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
+        </Button>
+      ) : null}
+    </>
   );
 }
 
