@@ -721,12 +721,16 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   // A row keeps the key it was drawn with while one of its keys still names it (`carryKeys`), so the list keeps its
   // measured height and the place being read when a run grows at its start; only the last drawing's keys are kept.
   const drawnKeys = useRef<ReadonlySet<string>>(new Set());
-  const rows = useMemo(() => (listed ? carryKeys(conversationRows(turns, { working, open, handed: startedByDesk, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS), [listed, turns, working, open, startedByDesk, ask !== null]);
+  // Every row's message is decided in the same pass, over all the rows, so a drawn row groups as it would with every
+  // row drawn; the grouping is one constant step a row (0.06 ms for 5,000 rows, review round 2 L1), run only when the
+  // rows are built again.
+  const { rows, groups } = useMemo(() => {
+    const built = listed ? carryKeys(conversationRows(turns, { working, open, handed: startedByDesk, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
+    return { rows: built, groups: messageGroups(built, rowWriter) };
+  }, [listed, turns, working, open, startedByDesk, ask !== null]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
   }, [rows]);
-  // Every row's message, decided over all the rows so a drawn row groups as it would with every row drawn.
-  const groups = useMemo(() => messageGroups(rows, rowWriter), [rows]);
   const agentName = agentProductName(agent) ?? t("desk.thread.agent");
   // A selection's rows stay drawn while it stands, and so does the message a question lights while it is lit.
   const litId = lit?.id ?? null;
