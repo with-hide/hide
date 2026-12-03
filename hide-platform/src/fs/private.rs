@@ -50,6 +50,25 @@ pub enum OwnDir {
     Restricted,
 }
 
+/// A directory entry was found outside the caller's ownership boundary.
+#[derive(Debug)]
+pub(super) struct DirectoryRefusal(String);
+
+impl std::fmt::Display for DirectoryRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for DirectoryRefusal {}
+
+pub(super) fn directory_refused(path: &Path, why: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        DirectoryRefusal(format!("{} {why}", path.display())),
+    )
+}
+
 /// Makes `path` a private folder of this account, whatever an earlier
 /// program left there: a missing one is made as [`create_dir_all`] makes it,
 /// and an existing folder this account owns that others can reach, such as
@@ -82,19 +101,19 @@ pub fn own_dir(path: &Path) -> io::Result<OwnDir> {
     // it first, the way an earlier build did.
     let metadata = fs::symlink_metadata(path).map_err(at)?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(refused("is a link or not a folder"));
+        return Err(directory_refused(path, "is a link or not a folder"));
     }
     let folder = match sys::open_entry_dir(path) {
         Ok(folder) => folder,
         // Swapped for a link or a file since the look above.
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
-            return Err(refused("is a link or not a folder"));
+            return Err(directory_refused(path, "is a link or not a folder"));
         }
         // A folder this account may not open: another account's, or its
         // own closed even to it, which only its owner can open again.
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             return Err(match owned_by_current_user(path) {
-                Ok(false) => refused("belongs to another account"),
+                Ok(false) => directory_refused(path, "belongs to another account"),
                 Ok(true) => refused(sys::CLOSED_TO_ITS_OWNER),
                 Err(_) => refused("cannot be read by this account"),
             });
@@ -102,7 +121,7 @@ pub fn own_dir(path: &Path) -> io::Result<OwnDir> {
         Err(error) => return Err(at(error)),
     };
     if !handle_owned_by_current_user(&folder).map_err(at)? {
-        return Err(refused("belongs to another account"));
+        return Err(directory_refused(path, "belongs to another account"));
     }
     if !sys::handle_access_of_others(&folder, false).map_err(at)? {
         return Ok(if made { OwnDir::Made } else { OwnDir::Private });

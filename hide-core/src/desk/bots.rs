@@ -29,6 +29,20 @@ use crate::model::{
 pub(crate) const DEFAULT_BOT: &str = "hide";
 /// The default bot's first name (D-16); the operator may rename it.
 pub(crate) const DEFAULT_NAME: &str = "Hide";
+const MADE_BOT_PREFIX: char = 'b';
+
+pub(crate) fn made_id(number: u64) -> String {
+    format!("{MADE_BOT_PREFIX}{number}")
+}
+
+/// The canonical decimal spelling a made bot receives, and one folder name.
+fn made_number(id: &str) -> Option<u64> {
+    let decimal = id.strip_prefix(MADE_BOT_PREFIX)?;
+    if !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9')) {
+        return None;
+    }
+    decimal.parse().ok()
+}
 
 const SCHEMA_VERSION: u32 = 1;
 /// The file's cap, both ends (review round 1): a read takes no more, and a
@@ -202,33 +216,23 @@ pub(crate) fn bot_folder(
     make: bool,
 ) -> Result<Option<PathBuf>, FolderRefused> {
     let names = folder_names(bot)?;
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     hide_platform::fs::below::dir_below(desk, &names, make).map_err(FolderRefused::of)
 }
 
 /// The names from Desk's folder to made bot `bot`'s, as the layout names
 /// them; the default bot's folder is Desk's own and no made bot's.
-fn folder_names(bot: &str) -> Result<Vec<String>, FolderRefused> {
-    if bot == DEFAULT_BOT {
-        return Err(FolderRefused::Failed(format!(
-            "{bot} names no made bot's folder"
-        )));
+fn folder_names(bot: &str) -> Result<[&str; 2], FolderRefused> {
+    if made_number(bot).is_none() {
+        return Err(FolderRefused::Failed("invalid made bot id".to_owned()));
     }
-    hide_kit::layout::desk_bot_dir(Path::new(""), bot)
-        .iter()
-        .map(|name| {
-            name.to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| FolderRefused::Failed(format!("{bot} names no made bot's folder")))
-        })
-        .collect()
+    Ok([hide_kit::layout::DESK_BOTS_FOLDER, bot])
 }
 
 impl FolderRefused {
     /// A name refused below Desk's folder is not the bot's; any other
     /// failure is one to try again.
     fn of(error: std::io::Error) -> Self {
-        if error.kind() == std::io::ErrorKind::PermissionDenied {
+        if hide_platform::fs::below::is_refusal(&error) {
             Self::NotOwn(error.to_string())
         } else {
             Self::Failed(error.to_string())
@@ -260,7 +264,6 @@ pub(crate) fn remove_photo(files: &Path, path: &Path) -> Result<(), String> {
 /// one already gone is removed.
 pub(crate) fn remove_folder(desk: &Path, bot: &str) -> Result<(), FolderRefused> {
     let names = folder_names(bot)?;
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     hide_platform::fs::below::remove_dir_below(desk, &names).map_err(FolderRefused::of)
 }
 
@@ -410,8 +413,25 @@ impl BotList {
     /// the ones being deleted.
     fn settle(&mut self, stored: &Stored) {
         let mut seen = std::collections::HashSet::new();
-        self.bots
-            .retain(|bot| !bot.id.is_empty() && seen.insert(bot.id.clone()));
+        let mut invalid = 0;
+        let mut next_id = self.next_id.max(1);
+        self.bots.retain(|bot| {
+            if !bot.is_default() {
+                let Some(number) = made_number(&bot.id) else {
+                    invalid += 1;
+                    return false;
+                };
+                next_id = next_id.max(number.saturating_add(1));
+            }
+            seen.insert(bot.id.clone())
+        });
+        self.next_id = next_id;
+        if invalid > 0 {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk", "kind": "desk_bots.invalid_ids",
+                "dropped": invalid,
+            }));
+        }
         match self.bots.iter().position(Bot::is_default) {
             Some(0) => {}
             Some(at) => {
