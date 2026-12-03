@@ -48,13 +48,15 @@ impl Runtime {
         }
     }
 
-    /// Answers a call made from `surface`: its value, and whether the
-    /// screen changed.
+    /// Answers a call made from `surface`: its value, whether the screen
+    /// changed, and the writes its answer must see on disk first (a thread
+    /// delete's), which the caller waits for off the owner thread
+    /// (`DeskThreadAnswer::settle`).
     pub(crate) fn desk_thread_call(
         &mut self,
         call: DeskThreadCall,
         surface: ActiveSurface,
-    ) -> Result<(Value, bool), String> {
+    ) -> Result<(Value, bool, Vec<crate::latest_file::Written>), String> {
         if self.desk.worker.is_none() {
             return Err("desk_unavailable".into());
         }
@@ -85,39 +87,40 @@ impl Runtime {
                     }
                     code.to_owned()
                 })?;
-                Ok((encode(serde_json::to_value(sent))?, !check))
+                Ok((encode(serde_json::to_value(sent))?, !check, Vec::new()))
             }
             DeskThreadCall::Read(read) => {
                 let page = self.desk_thread_page(&read, DESK_THREAD_PAGE_BYTES)?;
-                Ok((encode(serde_json::to_value(page))?, false))
+                Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
             DeskThreadCall::List(list) => {
                 let page = self.desk_thread_list(list.bot.as_deref(), list.before);
-                Ok((encode(serde_json::to_value(page))?, false))
+                Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
             // A bot's settings window, answered to it alone with the
             // refusal's code (PRD Hide Bot 2 B4, B28, B29).
             DeskThreadCall::BotCreate(edit) => {
                 let check = edit.check;
                 let saved = self.desk_bot_create(edit).map_err(str::to_owned)?;
-                Ok((encode(serde_json::to_value(saved))?, !check))
+                Ok((encode(serde_json::to_value(saved))?, !check, Vec::new()))
             }
             DeskThreadCall::BotEdit(edit) => {
                 let saved = self.desk_bot_edit(edit).map_err(str::to_owned)?;
-                Ok((encode(serde_json::to_value(saved))?, true))
+                Ok((encode(serde_json::to_value(saved))?, true, Vec::new()))
             }
             DeskThreadCall::BotDelete(delete) => {
                 let deleted = self.desk_bot_delete(delete).map_err(str::to_owned)?;
-                Ok((deleted, true))
+                Ok((deleted, true, Vec::new()))
             }
             DeskThreadCall::Cancel(cancel) => {
                 let cancelled = self.desk_thread_cancel(cancel.thread)?;
-                Ok((encode(serde_json::to_value(cancelled))?, true))
+                Ok((encode(serde_json::to_value(cancelled))?, true, Vec::new()))
             }
             DeskThreadCall::Delete(delete) => {
-                self.desk_thread_delete(delete.thread)
+                let saving = self
+                    .desk_thread_delete(delete.thread)
                     .map_err(str::to_owned)?;
-                Ok((json!({"thread": delete.thread}), true))
+                Ok((json!({"thread": delete.thread}), true, saving))
             }
         }
     }
@@ -603,24 +606,36 @@ impl Runtime {
     /// its conversation go at once, a turn under way stopped, as a bot's
     /// delete takes its threads (`desk_threads_leave`); the sessions it
     /// started run on as the operator's own, a mission stays as it is, and
-    /// its bot and that bot's Memory stay.
-    fn desk_thread_delete(&mut self, thread: u64) -> Result<(), &'static str> {
+    /// its bot and that bot's Memory stay. The answer waits for the index
+    /// without its line and the removal of its file (review round 1, C1),
+    /// and the same delete asked again, after a write failed or took too
+    /// long, writes both again: a thread with no line left is deleted.
+    fn desk_thread_delete(
+        &mut self,
+        thread: u64,
+    ) -> Result<Vec<crate::latest_file::Written>, &'static str> {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
         }
-        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
-        // A deleted bot's thread is already leaving with it (B28).
-        if self.desk.bots.leaving(line.bot.as_deref()) {
-            return Err("thread_not_found");
+        let listed = match self.desk.threads.line(thread) {
+            // A deleted bot's thread is already leaving with it (B28).
+            Some(line) if self.desk.bots.leaving(line.bot.as_deref()) => {
+                return Err("thread_not_found");
+            }
+            listed => listed.is_some(),
+        };
+        // The line is gone from every list now; its file follows its index
+        // line as a swept thread's does.
+        let saving = self
+            .desk_threads_leave(&[thread], super::seats::Close::ThreadDeleted)
+            .unwrap_or_default();
+        if listed {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_deleted", "thread": thread,
+            }));
+            self.compose_desk_sections();
         }
-        // Nothing waits on the writes: the line is gone from every list
-        // now, and its file follows its index line as a swept thread's does.
-        let _ = self.desk_threads_leave(&[thread], super::seats::Close::ThreadDeleted);
-        crate::diagnostic!(json!({
-            "component": "desk", "kind": "desk.thread_deleted", "thread": thread,
-        }));
-        self.compose_desk_sections();
-        Ok(())
+        Ok(saving)
     }
 
     fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
@@ -702,7 +717,8 @@ pub(super) mod tests {
         let answered =
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_let_go(loaded);
-        answered.map(|(value, _)| value)
+        // As hided does, off the lock: the answer once its files are on disk.
+        answered.and_then(|(value, _, saving)| crate::DeskThreadAnswer::new(value, saving).settle())
     }
 
     pub(in crate::runtime::desk) fn rows(runtime: &Runtime) -> Vec<Value> {
@@ -718,7 +734,7 @@ pub(super) mod tests {
     /// once with its seat and its conversation, a chip that names it reads
     /// as gone, the session it started runs on as the operator's own (its
     /// row said it still ran), a mission it took stays as it is, and its bot
-    /// stays; a second delete finds nothing.
+    /// stays; a second delete answers as the first did (review round 1, C1).
     #[test]
     fn a_deleted_thread_leaves_every_list_and_its_sessions_run_on_as_the_operator_s() {
         let root = tempfile::tempdir().unwrap();
@@ -770,8 +786,42 @@ pub(super) mod tests {
         );
         assert_eq!(
             call(runtime, json!({"delete": {"thread": 1}})),
-            Err("thread_not_found".into())
+            Ok(json!({"thread": 1}))
         );
+    }
+
+    /// Review round 1, C1: a thread delete answers once its file is gone
+    /// from the disk; a removal that fails answers `desk_thread_unsaved`,
+    /// and the same delete asked again removes the file and answers as the
+    /// first would have.
+    #[test]
+    fn a_thread_delete_whose_file_stays_is_refused_and_done_when_asked_again() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "지울 글"}})).unwrap();
+        let file =
+            layout::desk_thread_file(&layout::desk_threads_dir(&root.path().join("state")), 1);
+        // The index is written after the file it names.
+        let index = runtime.desk.threads.changed_written(1).expect("a store");
+        assert_eq!(index.wait(crate::latest_file::DISK_WAIT), Ok(()));
+        assert!(file.exists(), "its file is written");
+        // A folder where its file was: no removal takes it.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("kept"), b"").unwrap();
+
+        assert_eq!(
+            call(&mut runtime, json!({"delete": {"thread": 1}})),
+            Err("desk_thread_unsaved".into())
+        );
+        assert!(rows(&runtime).is_empty(), "it left the room at once");
+        std::fs::remove_dir_all(&file).unwrap();
+        std::fs::write(&file, b"{}").unwrap();
+        assert_eq!(
+            call(&mut runtime, json!({"delete": {"thread": 1}})),
+            Ok(json!({"thread": 1}))
+        );
+        assert!(!file.exists(), "the delete asked again removed it");
     }
 
     /// A thread deleted while its agent answers stops that turn before its
