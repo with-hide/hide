@@ -937,6 +937,21 @@ describe("missionTurn", () => {
       expect(missionPillKey(failed, entry.lead)).toBe("missionScreen.pill.answer");
       expect(turnCount(missionEntries([phoneOf(failed)]))).toBe(1);
     }
+    // Answering takes away only the decision's demand: raises the Conductor left unsettled, or a mission no Conductor holds, stay the operator's beside the banner.
+    const net = { conductor_present: true, since_unix_ms: 1, nodes: [{ key: "a", title: "A", reason: "worker_ended" as const, pr: null, since_unix_ms: 1 }] };
+    const withNet = answered("waiting", { safety_net: net });
+    const gone = answered("waiting", { conductor: { ...asked.conductor, present: false } });
+    for (const [name, one, kind] of [["safety net", withNet, "safety_net"], ["no Conductor", gone, "takeover"]] as const) {
+      expect(turnItems(one, () => null).map((item) => item.kind), name).toEqual(["decision", kind]);
+      expect(missionTurn(one), name).toBe("attention");
+      expect(missionTone(one), name).toBe("hold");
+      const entry = missionEntry(one, () => null);
+      expect([entry.group, entry.turn.map((item) => item.kind), entry.lead?.kind], name).toEqual(["turn", [kind], kind]);
+      expect(missionPillKey(one, entry.lead), name).not.toBe("missionScreen.pill.sent");
+      expect(turnCount(missionEntries([phoneOf(one)])), name).toBe(1);
+    }
+    // Unanswered, the decision still stands alone, as before.
+    expect(turnItems(mission("m", { decision: "Which base?", question, safety_net: net }), () => null).map((item) => item.kind)).toEqual(["decision"]);
     // An answer kept for an earlier question answers nothing of the one asked now.
     expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }))).toBe("decision");
   });

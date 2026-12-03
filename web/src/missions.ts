@@ -887,9 +887,13 @@ export function turnItems<N extends MissionNodeBrief>(mission: MissionBrief<N>, 
   if (!missionOpen(mission)) return [];
   const items: TurnItem<N>[] = [];
   const net = mission.safety_net ?? null;
-  if (mission.decision) items.push({ kind: "decision", answered: decisionAnswered(mission) });
-  else if (!mission.conductor.present) items.push({ kind: "takeover", net });
-  else if (net) items.push({ kind: "safety_net", net });
+  const answered = Boolean(mission.decision) && decisionAnswered(mission);
+  if (mission.decision) items.push({ kind: "decision", answered });
+  // An answered decision asks nothing more, so a mission no Conductor holds or the raises it left unsettled stand beside its banner (B3).
+  if (!mission.decision || answered) {
+    if (!mission.conductor.present) items.push({ kind: "takeover", net });
+    else if (net) items.push({ kind: "safety_net", net });
+  }
   // Letters the Conductor has not got stop the mission as surely as a decision (hide-private issue 678); the core counts only what the operator can lift.
   if (mission.conductor_letters) items.push({ kind: "letters", letters: mission.conductor_letters });
   // A gate the decision asks now is answered on its card, never as an item of its own too (PRD mission-human-gate D-25); one no decision asks says what to look at here (D-23).
