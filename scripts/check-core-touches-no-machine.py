@@ -123,6 +123,13 @@ STORES = {
         "through the store's one writer, and at start the thread files no index "
         "line names, listed and removed",
     ),
+    "hide-core/src/desk/bots.rs": (
+        4,
+        "Hide Bot's bots (PRD Hide Bot 2 D-17): each made bot's folder under "
+        "Desk's folder in the core's state folder, made owner-only, looked for "
+        "before its Memory is switched off, and removed with the bot's picture "
+        "from Desk's sent files when the bot is deleted",
+    ),
     "hide-core/src/diagnostics.rs": (7, "the core's own log file"),
     "hide-core/src/engine/own/store.rs": (
         8,

@@ -763,11 +763,11 @@ impl SeatWorker {
         }
         let work = match &send.bot.work {
             Some(work) => {
-                if let Err(error) = hide_platform::fs::private::create_dir_all(work) {
+                if let Err(error) = crate::desk::bots::make_folder(work) {
                     return Err(close(
                         &self.platform,
                         host,
-                        OpenError::Failed(format!("the bot's folder could not be made: {error}")),
+                        OpenError::Failed(format!("the bot's folder: {error}")),
                     ));
                 }
                 work.clone()

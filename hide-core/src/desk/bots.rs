@@ -115,6 +115,43 @@ pub(crate) fn bot_dir(desk: &Path, bot: &str) -> PathBuf {
     }
 }
 
+/// Makes a made bot's folder, owner-only. It sits under Desk's folder in the
+/// core's state folder, beside the thread store, so the core keeps it.
+pub(crate) fn make_folder(folder: &Path) -> Result<(), String> {
+    hide_platform::fs::private::create_dir_all(folder)
+        .map_err(|error| format!("its folder could not be made: {error}"))
+}
+
+/// Whether a made bot's folder was ever made.
+pub(crate) fn folder_made(folder: &Path) -> bool {
+    folder.is_dir()
+}
+
+/// Removes a bot's picture from Desk's sent files; one already gone is
+/// removed.
+pub(crate) fn remove_photo(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("its photo could not be removed: {error}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Removes a deleted bot's picture, then its folder with everything its
+/// sessions left there; what is already gone is removed.
+pub(crate) fn remove_files(folder: &Path, photo: Option<&Path>) -> Result<(), String> {
+    if let Some(photo) = photo {
+        remove_photo(photo)?;
+    }
+    match std::fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("its folder could not be removed: {error}"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Every bot, the default first.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct BotList {

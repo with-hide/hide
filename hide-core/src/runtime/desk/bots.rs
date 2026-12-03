@@ -464,20 +464,9 @@ impl Runtime {
         let started = std::thread::Builder::new()
             .name("hide-desk-bot-delete".into())
             .spawn(move || {
-                let gone = job.run(MemoryAction::Delete).and_then(|()| {
-                    if let Some(photo) = &photo
-                        && let Err(error) = std::fs::remove_file(photo)
-                        && error.kind() != std::io::ErrorKind::NotFound
-                    {
-                        return Err(format!("its photo could not be removed: {error}"));
-                    }
-                    match std::fs::remove_dir_all(&folder) {
-                        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                            Err(format!("its folder could not be removed: {error}"))
-                        }
-                        _ => Ok(()),
-                    }
-                });
+                let gone = job
+                    .run(MemoryAction::Delete)
+                    .and_then(|()| crate::desk::bots::remove_files(&folder, photo.as_deref()));
                 handle.apply(move |runtime| runtime.desk_bot_deleted(&id, gone));
             });
         if let Err(error) = started {
@@ -718,9 +707,10 @@ impl FolderJob {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if action == MemoryAction::Enable {
-            hide_platform::fs::private::create_dir_all(&self.folder)
-                .map_err(|error| format!("its folder could not be made: {error}"))?;
-        } else if !self.folder.is_dir() || !hide_memory::MemoryStore::exists(&self.database) {
+            crate::desk::bots::make_folder(&self.folder)?;
+        } else if !crate::desk::bots::folder_made(&self.folder)
+            || !hide_memory::MemoryStore::exists(&self.database)
+        {
             return Ok(());
         }
         super::super::project_memory::switch_folder_memory(
@@ -738,12 +728,10 @@ fn remove_off_lock(path: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("hide-desk-bot-photo".into())
         .spawn(move || {
-            if let Err(error) = std::fs::remove_file(&path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
+            if let Err(error) = crate::desk::bots::remove_photo(&path) {
                 crate::diagnostic!(json!({
                     "component": "desk", "kind": "desk.bot_photo_remove_failed",
-                    "error": error.to_string(),
+                    "error": error,
                 }));
             }
         });
