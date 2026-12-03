@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { botStarter } from "../bots";
-import { memo, useCallback, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useRef, type KeyboardEvent } from "react";
 import { AgentRowMark } from "../AgentRowMark";
 import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -9,7 +9,7 @@ import { sleepWaitWords } from "../sleepWait";
 import { branchChip, forkLabel, lineParts, lineTone, markTone, markWords, rowAccessibleName, rowDimmed, rowSentence, sidebarLine, projectTreeLine } from "../agentRow";
 import { agentWithProfile, recordWords, withoutLook } from "../agentRow";
 import { AgentRecordTitle } from "./agent-record-title";
-import { SessionNameField } from "./session-name-field";
+import { SessionNameField, useSessionRename } from "./session-name-field";
 import { sessionOfAgent } from "../sessionWork";
 import { RowLineText } from "./row-line-text";
 import { automationBadge, automationNames, automationRun, homeTurnLine, originLine } from "../hideAiOrigin";
@@ -18,7 +18,7 @@ import { RevisitStar, starred } from "./revisit-mark";
 import { RowLetterMark } from "./letter-mark";
 import { cn } from "../lib/utils";
 import type { AgentRow } from "../snapshot";
-import type { AgentMenuItem } from "../workspaceManage";
+import type { SessionRowMenuId } from "../sessionRowMenu";
 import { AskLine, TreeChevron, TreeRails, type TreePlace } from "./agent-tree";
 import { AgentPrHover, PrHoverCard } from "./pr-mark";
 import { pullsStaleness, rowPulls } from "../prMark";
@@ -54,14 +54,15 @@ export const REVEALED_CONTROL =
   "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 group-data-[state=open]/row:opacity-100 focus-visible:opacity-100 hoverless:opacity-100";
 
 /**
- * An agent row's right-click menu (PRD sidebar-context-menus D-04): its items
- * are read when it opens, and the choice names the row it was opened on. One
+ * An agent row's right-click menu, the one every list draws for a session
+ * (`sessionRowMenu.ts`): its items are read when it opens, with whether the
+ * row's device answers, and the choice names the row it was opened on. One
  * object serves every row of a list, so the rows stay memoized. `Rename…`
  * turns the row's title into a field, which saves through `rename`.
  */
 export type AgentRowMenu = {
-  items: (agent: AgentRow) => MenuEntry<AgentMenuItem["id"]>[];
-  onSelect: (agent: AgentRow, id: AgentMenuItem["id"]) => void;
+  items: (agent: AgentRow, disabled: boolean) => MenuEntry<SessionRowMenuId>[];
+  onSelect: (agent: AgentRow, id: Exclude<SessionRowMenuId, "rename_session">) => void;
   rename: Actions["renameSession"];
 };
 
@@ -164,12 +165,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const { t } = useInterfaceTranslation();
   const main = useRef<HTMLButtonElement>(null);
   // `Rename…` names the row's session in its title's place (docs/ui-behavior/sidebar.md).
-  const [renaming, setRenaming] = useState(false);
   const session = sessionOfAgent(agent);
-  const endRename = useCallback(() => {
-    setRenaming(false);
-    main.current?.focus();
-  }, []);
+  const rename = useSessionRename(session, main);
   // Each row reads only the facts it draws, so a snapshot that moves nothing here renders nothing.
   const closing = useShellStore((s) => agentClosing(s.rest?.status?.async_operations, agent.pane_id));
   // The session open beside Desk reads as the selected row while Desk is in front, and its hint says where it is (PRD desk-2-ui B4).
@@ -265,8 +262,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
       asChild
       label={t("common.entryActions", { name: agent.identity_label })}
       title={agent.identity_label}
-      items={() => menu.items(agent)}
-      onSelect={(id) => (id === "rename_session" ? setRenaming(session !== null) : menu.onSelect(agent, id))}
+      items={() => menu.items(agent, unreachable)}
+      onSelect={(id) => (id === "rename_session" ? rename.start() : menu.onSelect(agent, id))}
       data-agent-menu={agent.pane_id}
     >
     <li
@@ -310,8 +307,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
         head={<>
           {/* The row button's name already reads all of this out. */}
           {paired ? <PairMark className="pointer-events-none" data-pair-row={agent.pane_id} /> : null}
-          {renaming && session ? (
-            <SessionNameField session={session} name={agent.identity_label} onRename={menu.rename} onDone={endRename} />
+          {rename.renaming && session ? (
+            <SessionNameField session={session} name={agent.identity_label} onRename={menu.rename} onDone={rename.end} />
           ) : (
             <AgentRecordTitle agent={agent} className={cn("pointer-events-none", titleTone)} />
           )}

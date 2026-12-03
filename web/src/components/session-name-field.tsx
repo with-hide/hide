@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { composingKey } from "../keys";
 import type { WorkSession } from "../snapshot";
@@ -8,8 +8,23 @@ import { Input } from "./ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /**
- * A session's name as a field in the place that showed it, a sidebar row or
- * an agent pane's head, opened by that place's `Rename…`
+ * A row's `Rename…` (`sessionRowMenu.ts`): whether the row's title is the
+ * field now, what opens it (nothing while the agent has reported no session),
+ * and what closes it, handing the keyboard back to the row's own control.
+ */
+export function useSessionRename(session: WorkSession | null, row: RefObject<HTMLElement | null>) {
+  const [renaming, setRenaming] = useState(false);
+  const start = useCallback(() => setRenaming(session !== null), [session]);
+  const end = useCallback(() => {
+    setRenaming(false);
+    row.current?.focus();
+  }, [row]);
+  return { renaming: renaming && session !== null, start, end };
+}
+
+/**
+ * A session's name as a field in the place that showed it, a session's row
+ * in any list or an agent pane's head, opened by that place's `Rename…`
  * (docs/ui-behavior/sidebar.md, agent-panes.md): Enter saves the one name
  * every screen calls the session by, an empty name goes back to the automatic
  * one, and Enter on the name it opened with, Escape or leaving the field

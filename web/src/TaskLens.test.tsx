@@ -429,6 +429,24 @@ it("opens a task's pane on a press, its record on Space, and resolves it from th
   expect(sent[0]!.payload).toEqual({ item: { kind: "record", session: { device_id: "local", agent: "claude", session_id: "s-a" } }, at: { pane: "a" } });
 });
 
+it("offers the session menu every list draws on a right-click, and its 이름 바꾸기 names the session in the row", async () => {
+  const agents = [row("a")];
+  const { container, sent } = await render(snapshot(agents, [card("a", "working", "hide-main")]), agents);
+  const task = container.querySelector<HTMLElement>('[data-task-row="a"]')!;
+  await act(async () => { task.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  // The project tree's agent row draws the same ids (sessionRowMenu.test.ts); a working task cannot be resolved.
+  expect(items.map((item) => item.getAttribute("data-menu-item"))).toEqual(["record", "pane", "revisit", "rename_session", "copy_reference", "copy_session_id", "archive", "close"]);
+  await act(async () => items[3]!.click());
+  const field = task.querySelector<HTMLInputElement>("[data-session-renaming]")!;
+  expect(field.value).toBe("작업 a");
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => { setValue.call(field, "결제 버그 고치기"); field.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const renamed = sent.filter((event) => event.kind === "session_rename").map((event) => ({ ...event.payload, request_id: undefined }));
+  expect(renamed).toEqual([{ request_id: undefined, session: { device_id: "local", agent: "claude", session_id: "s-a" }, name: "결제 버그 고치기" }]);
+});
+
 it("selects the row of the pane with the keyboard, and its nearest drawn ancestor while it is folded away (B13)", async () => {
   const agents = [row("parent", { lineage_child_pane_ids: ["child"] }), row("child", { lineage_parent_pane_id: "parent", delegated: true }), row("other")];
   const cards = [card("parent", "working", "hide-main", ["parent", "child"]), card("other", "working", "hide-main")];

@@ -1,4 +1,5 @@
 import { AgentRecordTitle } from "./components/agent-record-title";
+import { SessionNameField, useSessionRename } from "./components/session-name-field";
 import { botStarter } from "./bots";
 import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FileTextIcon, GitBranchIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
 import { useBesideDesk } from "./components/sidebar-agent-row";
@@ -9,7 +10,7 @@ import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
 import { useAgentLogosShown } from "./agentLogoMode";
 import { agentProductName } from "./agentAdapters";
-import { agentWithProfile, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, turnWorks, withoutLook, type LineParts } from "./agentRow";
+import { agentWithProfile, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
 import { AgentForkMark } from "./components/fork-mark";
 import { RevisitStar, starred } from "./components/revisit-mark";
 import { AskLine, askParts, DecisionViewsCount, TreeChevron, TreeRails, type TreePlace } from "./components/agent-tree";
@@ -33,7 +34,7 @@ import { Keycap } from "./components/ui/keycap";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "./components/entry-menu";
 import { PartsMark } from "./components/pr-mark";
-import { archivedProject, archivedRows, archiveOffer } from "./archive";
+import { archivedProject, archivedRows } from "./archive";
 import { SidebarProjectFilter, ToolProjectFilter, useSidebarProject } from "./SidebarProjectFilter";
 import { prMarkParts } from "./prMark";
 import { Hint } from "./components/ui/tooltip";
@@ -46,6 +47,7 @@ import { allAgents as everyPaneAgent, agentsByPane } from "./paneAgents";
 import { rowPulls } from "./prMark";
 import { machineName } from "./screenMachine";
 import { checkoutPathOfPane, sessionTreeLines } from "./sessionTree";
+import { runSessionRowItem, sessionRowItems, type SessionRowMenuId } from "./sessionRowMenu";
 import { sessionOfAgent } from "./sessionWork";
 import { commandLabel } from "./shortcutLabels";
 import { revealRow, sidebarFocusPane } from "./sidebarFocus";
@@ -548,10 +550,10 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   // Pressed on the row, the record opens in this agent's own slot (operator decision 2026-11-09).
   const record = session ? () => actions.openSessionRecord(session, { pane: agent.pane_id }) : null;
   const toggle = () => actions.toggleSessionTree(agent.pane_id);
+  const focus = useRef<HTMLButtonElement>(null);
+  const rename = useSessionRename(session, focus);
   // The ⋯ and a right-click on the row open the same menu (PRD session-archive B1, D-27).
-  // The core refuses to resolve work that runs or waits, or an approval prompt (`sessions::resolve_refusal`), so the menu does not offer it.
-  const resolvable = !agent.resolved && !turnWorks(agent) && agent.group !== "working" && agent.demand !== "approval";
-  const menu = useTaskMenu(agent, record, go, resolvable, disabled, actions, true);
+  const menu = useTaskMenu(agent, disabled, actions, rename.start);
   // The row's own mark words, as the sidebar row says them (status-marks B3, B33); a fold's rows say the fold.
   // A task waiting in 다시 볼 것 wears the ★ in its mark's slot (PRD revisit-group B6). A read ask rests in
   // 쉬는 중 with a dimmed turn mark and a resting row's grey line; the mark says it was read, so no word repeats it
@@ -572,17 +574,20 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
       <TreeChevron name={agent.identity_label} open={open} onToggle={toggle} hangs={false} disabled={disabled} data-task-chevron={agent.pane_id} />
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
         <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
-          <button type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined} aria-label={name}
+          <button ref={focus} type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined} aria-label={name}
             title={[beside ? t("desk.room.besideHint") : null, agent.identity_label, agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, words, sentence].filter(Boolean).join("\n")}
             onClick={(event) => { event.stopPropagation(); go(event); }}
             onKeyDown={(event) => rowKey(event, open, toggle, record)}
-            className="flex min-w-0 flex-1 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50">
+            className={cn("flex min-w-0 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50", rename.renaming ? "shrink-0" : "flex-1")}>
             {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
             <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
-            <AgentRecordTitle agent={agent} className="text-caption font-medium" />
-            <AgentForkMark agent={agent} />
-            {starred(agent) && !starMark ? <RevisitStar className="group-hover/task:hidden group-focus-within/task:hidden hoverless:hidden" /> : null}
+            {rename.renaming ? null : <>
+              <AgentRecordTitle agent={agent} className="text-caption font-medium" />
+              <AgentForkMark agent={agent} />
+              {starred(agent) && !starMark ? <RevisitStar className="group-hover/task:hidden group-focus-within/task:hidden hoverless:hidden" /> : null}
+            </>}
           </button>
+          {rename.renaming && session ? <SessionNameField session={session} name={agent.identity_label} onRename={actions.renameSession} onDone={rename.end} /> : null}
           {entry.device ? <DeviceChip label={entry.device} className="max-w-2/5" /> : null}
           <AgentPrMark agent={agent} pulls={rowPulls(agent)} disabled={disabled} onOpen={(pull) => actions.openSessionPullRequest({ workspace_id: project?.id ?? null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: agent.pane_id })} onExternal={(pull) => actions.openLink(pull.url, true)} />
           <MissionChip agent={agent} onOpen={(id) => actions.openMission(id, { pane: agent.pane_id })} />
@@ -675,56 +680,19 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
   );
 }
 
-type TaskMenuId = "record" | "pane" | "revisit" | "put_away" | "resolve" | "archive" | "close";
-type TaskMenu = { items: () => MenuEntry<TaskMenuId>[]; select: (id: TaskMenuId) => void };
+type TaskMenu = { items: () => MenuEntry<SessionRowMenuId>[]; select: (id: SessionRowMenuId) => void };
 
 /**
- * A row's menu (B15, B18; PRD session-archive B1): 기록 보기 · pane으로 ·
- * Resolve and, on a root task, 세션 보관, disabled with why where Hide cannot
- * archive it now; last, 세션 닫기, the pane menu's close for the row's pane.
+ * A row's menu, the one every list draws for a session (`sessionRowMenu.ts`;
+ * B15, B18), with the keys this list binds: Space opens the record and ↩ the
+ * terminal. `Rename…` turns the row's title into its field (`onRename`).
  */
-function useTaskMenu(agent: AgentRow, record: (() => void) | null, onPane: () => void, resolvable: boolean, disabled: boolean, actions: Actions, root: boolean): TaskMenu {
+function useTaskMenu(agent: AgentRow, disabled: boolean, actions: Actions, onRename: () => void): TaskMenu {
   const { t } = useInterfaceTranslation();
-  const items = (): MenuEntry<TaskMenuId>[] => {
-    const entries: MenuEntry<TaskMenuId>[] = [
-      { id: "record", icon: "record", label: t("taskLens.menu.record"), unavailable: record ? null : "", shortcut: "Space" },
-      { id: "pane", icon: "terminal", label: t("taskLens.menu.pane"), unavailable: disabled ? "" : null, shortcut: "↩" },
-    ];
-    // Before 해결 and 세션 보관 on a root task (PRD revisit-group D-08, B9); a read ask also offers 치우기, which
-    // puts it away until the agent asks something new, the row then resting like any other (needs-you-cleanup B15).
-    if (root) entries.push(revisitEntry(agent, disabled, t));
-    if (root && readAsk(agent)) entries.push({ id: "put_away", icon: "put_away", label: t("taskLens.menu.putAway"), unavailable: disabled ? "" : null });
-    if (resolvable) entries.push({ id: "resolve", icon: "check", label: t("agentSessions.resolve"), unavailable: disabled ? "" : null });
-    const archive = root ? archiveOffer(useShellStore.getState().rest, agent, t) : { kind: "hidden" as const };
-    if (archive.kind === "offered") entries.push({ id: "archive", icon: "archive", label: t("archive.menu.archive"), unavailable: archive.unavailable, separated: true });
-    entries.push({ id: "close", icon: "close", label: t("taskLens.menu.close"), unavailable: disabled ? "" : null, separated: archive.kind !== "offered" });
-    return entries;
+  return {
+    items: () => sessionRowItems(agent, useShellStore.getState().rest, { recordKey: "Space", paneKey: "↩", disabled }, t),
+    select: (id) => (id === "rename_session" ? onRename() : runSessionRowItem(actions, agent, id)),
   };
-  const select = (id: TaskMenuId) => {
-    if (id === "record") return record?.();
-    if (id === "pane") return onPane();
-    if (id === "revisit") return revisitOn(agent) ? actions.finishRevisit(agent.pane_id) : actions.starSession(agent.pane_id);
-    if (id === "put_away") return actions.finishRevisit(agent.pane_id);
-    if (id === "resolve") return actions.resolveSession(agent.pane_id);
-    if (id === "close") return actions.closeSession(agent.pane_id);
-    return actions.archiveSession(agent.pane_id);
-  };
-  return { items, select };
-}
-
-/** Whether the task wears the ★: its menu and button then say 다시 볼 것에서 빼기. */
-function revisitOn(agent: AgentRow): boolean {
-  return agent.revisit?.starred === true;
-}
-
-/** An ask the operator read and has not answered, not put off with ☆: it rests in 쉬는 중 (operator decision 2026-11-23). */
-function readAsk(agent: AgentRow): boolean {
-  return agent.revisit?.read_ask === true && !agent.revisit.starred;
-}
-
-function revisitEntry(agent: AgentRow, disabled: boolean, t: TFunction<"translation">): MenuEntry<TaskMenuId> {
-  const on = revisitOn(agent);
-  return { id: "revisit", icon: on ? "unstar" : "star", label: t(on ? "taskLens.menu.revisitDone" : "taskLens.menu.revisit"), unavailable: disabled ? "" : null, separated: true };
 }
 
 /**
@@ -878,7 +846,9 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
   const beside = useBesideDesk(child.pane_id);
   const record = session ? () => actions.openSessionRecord(session, { pane: child.pane_id }) : null;
   const toggle = () => actions.toggleSessionTree(child.pane_id);
-  const menu = useTaskMenu(child, record, go, false, disabled, actions, false);
+  const focus = useRef<HTMLButtonElement>(null);
+  const rename = useSessionRename(session, focus);
+  const menu = useTaskMenu(child, disabled, actions, rename.start);
   const quiet = !child.state.title_emphasized && !(selected && child.state.selection_emphasizes_title);
   return (
     <li className={cn("group/task group/turn flex min-w-0 items-stretch rounded-xs pr-xs", !disabled && "cursor-pointer", selected ? "bg-selected" : "hover:bg-accent focus-within:bg-accent", rowDimmed(child) && "opacity-(--opacity-dimmed)")}
@@ -887,16 +857,19 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
       <TreeChevron name={child.identity_label} open={open} onToggle={toggle} hangs chain={place.chain} disabled={disabled} data-task-chevron={child.pane_id} />
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
         <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
-          <button type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined}
+          <button ref={focus} type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined}
             aria-label={[child.identity_label, forkLabel(t, child), agentWithProfile(t, child), recordWords(t, child), child.record_summary, markWords(t, child), child.state.branch_badge, device].filter(Boolean).join(", ")}
             title={[beside ? t("desk.room.besideHint") : null, child.identity_label, agentWithProfile(t, child), recordWords(t, child), child.record_summary, markWords(t, child), rowSentence(t, child)].filter(Boolean).join("\n")}
             onClick={(event) => { event.stopPropagation(); go(event); }}
             onKeyDown={(event) => rowKey(event, open, toggle, record)}
-            className="flex min-w-0 flex-1 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50">
+            className={cn("flex min-w-0 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50", rename.renaming ? "shrink-0" : "flex-1")}>
             <StatusMark mark={child.mark} human={child.human_turn !== undefined} className={markTone(child)} /><AgentRowMark kind={child.agent_kind} profile={child.profile} />
-            <AgentRecordTitle agent={child} className={cn("text-caption", quiet ? "text-subtle-foreground" : "text-foreground")} />
-            <AgentForkMark agent={child} />
+            {rename.renaming ? null : <>
+              <AgentRecordTitle agent={child} className={cn("text-caption", quiet ? "text-subtle-foreground" : "text-foreground")} />
+              <AgentForkMark agent={child} />
+            </>}
           </button>
+          {rename.renaming && session ? <SessionNameField session={session} name={child.identity_label} onRename={actions.renameSession} onDone={rename.end} /> : null}
           {device ? <span className="flex shrink-0 items-center gap-xxs rounded-xs border border-border px-xxs text-micro text-muted-foreground" data-task-device={device}><ServerIcon aria-hidden="true" className="size-(--size-icon-sm)" />{device}</span> : null}
           <AgentPrMark agent={child} pulls={rowPulls(child)} disabled={disabled} onOpen={(pull) => actions.openSessionPullRequest({ workspace_id: workspace, url: pull.url, number: pull.number, reference: pull.reference }, { pane: child.pane_id })} onExternal={(pull) => actions.openLink(pull.url, true)} />
           <TimeSlot agent={child} record={record} menu={menu} />
