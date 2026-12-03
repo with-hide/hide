@@ -150,8 +150,9 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, cancelFaile
 }
 
 /**
- * The thread's first post on its row (operator 2026-12-03): up to three lines, and past them `더 보기`, which shows it
- * whole on the row, and `접기`, which folds it again; the rest of the row still opens the thread.
+ * The thread's first post on its row (operator 2026-12-03): up to six lines, and past them `더 보기`, which shows what the
+ * row holds of it, and `접기`, which folds it again; a post longer than the row holds ends in `…`, and the rest of the
+ * row still opens the thread, which holds it whole.
  */
 function RowPost({ text, cut, unread }: { text: string; cut: boolean; unread: boolean }) {
   const { t } = useInterfaceTranslation();
@@ -160,8 +161,8 @@ function RowPost({ text, cut, unread }: { text: string; cut: boolean; unread: bo
   const long = useOverflowing(block, !whole, text);
   return (
     <>
-      <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead text-foreground", !whole && "line-clamp-3", unread && "font-semibold")} data-desk-thread-text={whole ? "whole" : long ? "folded" : "short"}>
-        {whole && cut ? `${text}…` : text}
+      <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? "whole" : long ? "folded" : "short"}>
+        {cut ? `${text}…` : text}
       </p>
       {long || whole ? (
         <Button variant="text" size="inline" className="pointer-events-auto self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={() => setWhole(!whole)}>

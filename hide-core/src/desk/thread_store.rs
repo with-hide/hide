@@ -41,8 +41,10 @@ pub(crate) const MAX_THREADS: usize = 1000;
 /// The sessions a thread's line remembers (D-28): past it the oldest ended
 /// one goes, and one still waiting or holding a place never does.
 pub(crate) const MAX_SPAWNED: usize = 64;
-/// The first post's words a line keeps for the list (D-16).
-pub(crate) const LINE_TEXT_BYTES: usize = 400;
+/// The first post's words a line keeps for the list (D-16): past the six
+/// lines its row shows before `더 보기` in any script (operator 2026-12-03),
+/// the thread itself holding the whole post.
+pub(crate) const LINE_TEXT_BYTES: usize = 1024;
 /// The first line of the last reply a line keeps as its preview (B7).
 pub(crate) const PREVIEW_CHARS: usize = 200;
 /// The first post's files a line keeps for its row (D-31): the row draws

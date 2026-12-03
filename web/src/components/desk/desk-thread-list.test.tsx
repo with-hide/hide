@@ -7,7 +7,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { DeskThreadRowView } from "./desk-thread-list";
 
 let root: Root;
-// What the clamped post holds past its three lines; jsdom lays nothing out, so each test says it.
+// What the clamped post holds past its six lines; jsdom lays nothing out, so each test says it.
 let overflow = 0;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -36,22 +36,29 @@ const text = () => document.querySelector<HTMLElement>("[data-desk-thread-text]"
 const toggle = () => document.querySelector<HTMLElement>("[data-desk-thread-text-toggle]");
 
 // Operator 2026-12-03: the row showed the post on one line only.
-it("shows a post in up to three lines, and past them unfolds and folds it on the row without opening the thread", async () => {
+it("shows a post in up to six lines, and past them unfolds and folds it on the row without opening the thread", async () => {
   overflow = 40;
   const opened = await render(post("1.3.1 릴리스 전에 서명, Windows 설치, TestFlight 빌드 번호까지 한 번에 확인해 줘.\n둘째 줄\n셋째 줄\n넷째 줄"));
-  expect(text().className).toContain("line-clamp-3");
+  expect(text().className).toContain("line-clamp-6");
   expect(text().dataset.deskThreadText).toBe("folded");
   await act(async () => toggle()!.click());
-  expect(text().className).not.toContain("line-clamp-3");
+  expect(text().className).not.toContain("line-clamp-6");
   expect(toggle()!.getAttribute("aria-expanded")).toBe("true");
   await act(async () => toggle()!.click());
   expect(text().dataset.deskThreadText).toBe("folded");
   expect(opened).toEqual([]);
 });
 
-it("offers no fold for a post that fits its three lines", async () => {
+it("offers no fold for a post that fits its six lines", async () => {
   overflow = 0;
   await render(post("배포 점검해 줘"));
   expect(text().dataset.deskThreadText).toBe("short");
+  expect(toggle()).toBeNull();
+});
+
+it("ends a post the row holds only part of in … even when that part fits its six lines", async () => {
+  overflow = 0;
+  await render({ ...post("배포 점검해 줘"), text_cut: true });
+  expect(text().textContent).toBe("배포 점검해 줘…");
   expect(toggle()).toBeNull();
 });
