@@ -8,7 +8,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { humanTurnText } from "./humanTurn";
-import { attentionReasonText, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, pullsByNumber, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
+import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, pullsByNumber, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
 import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
 
@@ -59,20 +59,29 @@ export function listedMissions<M extends MissionBrief>(groups: readonly { group:
   return groups.flatMap(({ group, entries }) => (group === "closed" && !closedAll ? entries.slice(0, CLOSED_SHOWN) : entries));
 }
 
-/** One mission as the list draws it: its group and, open, what waits on the operator. The phone's trimmed mission is one too (`MissionBrief`). */
-export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group: MissionGroup; turn: TurnItem<M["nodes"][number]>[] };
+/**
+ * One mission as the list draws it: its group, what waits on the operator
+ * (`turn`, a decision they answered left out), and the item its row leads with
+ * (`lead`): the first of `turn`, else a decision answered and on its way to the
+ * Conductor, which the row says in grey as `보냄 · 전달 대기` (B3). The phone's
+ * trimmed mission is one too (`MissionBrief`).
+ */
+export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group: MissionGroup; turn: TurnItem<M["nodes"][number]>[]; lead: TurnItem<M["nodes"][number]> | null };
 
 /**
  * A mission's group (B5): an open mission with anything in its `내 차례`
  * stands there, so the group's count is the sidebar row's number (B1); else a
  * plan or a running mission is 진행 중, a merge wait with nothing for the
- * operator is 머지 기다림, and a finished or cancelled one is 끝남.
+ * operator is 머지 기다림, and a finished or cancelled one is 끝남. A decision
+ * the operator answered is no longer theirs, so it puts no mission there.
  */
 export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null): MissionEntry<M> {
-  const turn = turnItems(mission, escalationOf);
-  if (!missionOpen(mission)) return { mission, group: "closed", turn };
-  if (turn.length > 0) return { mission, group: "turn", turn };
-  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn };
+  const items = turnItems(mission, escalationOf);
+  const turn = items.filter(awaitsOperator);
+  const lead = turn[0] ?? items[0] ?? null;
+  if (!missionOpen(mission)) return { mission, group: "closed", turn, lead };
+  if (turn.length > 0) return { mission, group: "turn", turn, lead };
+  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn, lead };
 }
 
 /**
@@ -98,8 +107,9 @@ export function turnCount(entries: readonly Pick<MissionEntry<MissionBrief>, "gr
  * The state pill's word (B6): what the operator does on a turn (`답하기`, `머지하기`), else the mission's own state.
  * A takeover turn says `이어받기`; the table's row draws that as a button beside its line and leaves the pill out, the phone, which has no button, draws it as the pill.
  */
-export function missionPillKey(mission: Pick<Mission, "status">, turn: Pick<TurnItem<MissionNodeBrief>, "kind"> & { git?: boolean; letters?: MissionHeldLetters } | null): MessageKey {
+export function missionPillKey(mission: Pick<Mission, "status">, turn: Pick<TurnItem<MissionNodeBrief>, "kind"> & { git?: boolean; letters?: MissionHeldLetters; answered?: boolean } | null): MessageKey {
   if (!turn) return STATE_PILL[mission.status];
+  if (turn.kind === "decision" && turn.answered) return "missionScreen.pill.sent";
   if (turn.kind === "letters" && turn.letters?.count === 0) return "missionScreen.pill.notices";
   return turn.kind === "landing" && turn.git ? "missionScreen.pill.join" : TURN_PILL[turn.kind];
 }

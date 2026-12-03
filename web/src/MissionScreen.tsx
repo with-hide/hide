@@ -39,7 +39,7 @@ import {
   type MissionGroup,
   type MissionProject,
 } from "./missionList";
-import { mergePull, gatesAhead, heldNodes, missionCells, missionCounts, type TurnItem } from "./missions";
+import { awaitsOperator, mergePull, gatesAhead, heldNodes, missionCells, missionCounts, type TurnItem } from "./missions";
 import { MissionNumber } from "./missionParts";
 import { useWorkerEscalation } from "./missionWorkers";
 import { machineName } from "./screenMachine";
@@ -332,7 +332,7 @@ const TABLE_ACTION = "-my-px h-auto rounded-xs px-xs text-caption leading-normal
 
 function TableRow({ entry, connected, project, actions }: { entry: MissionEntry; connected: boolean; project: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const { mission, group, turn } = entry;
+  const { mission, group, lead } = entry;
   const closed = group === "closed";
   const stale = mission.stale || !connected;
   return (
@@ -341,15 +341,15 @@ function TableRow({ entry, connected, project, actions }: { entry: MissionEntry;
       <span className="pointer-events-none relative flex min-w-0 flex-col gap-xxs">
         <span className="flex min-w-0 items-center gap-xs">
           <MissionNumber mission={mission} className="text-caption" />
-          {closed ? <ClosedMark mission={mission} /> : <Pill mission={mission} turn={turn[0] ?? null} />}
+          {closed ? <ClosedMark mission={mission} /> : <Pill mission={mission} turn={lead} />}
           <span className={cn("min-w-0 truncate text-body", closed ? "text-subtle-foreground" : "font-semibold text-foreground")} title={mission.title}>{mission.title}</span>
           <AwayDevice mission={mission} />
           <ToolMark tool={mission.tool} className="max-w-2/5" />
         </span>
         {closed ? null : (
           <span className="flex min-w-0 items-center gap-xs">
-            <RowLine mission={mission} turn={turn[0] ?? null} />
-            {turn[0]?.kind === "takeover" ? <span className={cn("shrink-0", stale ? "pointer-events-none" : "pointer-events-auto")}><MissionTakeOver mission={mission} actions={actions} disabled={stale} className={TABLE_ACTION} /></span> : null}
+            <RowLine mission={mission} turn={lead} />
+            {lead?.kind === "takeover" ? <span className={cn("shrink-0", stale ? "pointer-events-none" : "pointer-events-auto")}><MissionTakeOver mission={mission} actions={actions} disabled={stale} className={TABLE_ACTION} /></span> : null}
           </span>
         )}
       </span>
@@ -424,14 +424,14 @@ function ClosedMark({ mission }: { mission: Mission }) {
     : <XIcon aria-label={t("mission.pill.cancelled")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />;
 }
 
-/** The state pill: what the operator does on their turn, in the decision colour, else the map head's own pill; a takeover row draws none, since its 이어받기 button is the action. */
+/** The state pill: what the operator does on their turn, in the decision colour, a sent answer's `보냄 · 전달 대기` in grey, else the map head's own pill; a takeover row draws none, since its 이어받기 button is the action. */
 function Pill({ mission, turn }: { mission: Mission; turn: TurnItem | null }) {
   const { t } = useInterfaceTranslation();
   const tool = useContext(InToolCell);
   const held = useDelayPill(mission);
   if (turn?.kind === "takeover") return null;
   if (turn) {
-    return <span className={cn("flex shrink-0 items-center rounded-full px-sm text-caption font-semibold", tool ? PILL_TONE.quiet : PILL_TONE.hold)} data-mission-row-pill={turn.kind}>{t(missionPillKey(mission, turn))}</span>;
+    return <span className={cn("flex shrink-0 items-center rounded-full px-sm text-caption font-semibold", tool || !awaitsOperator(turn) ? PILL_TONE.quiet : PILL_TONE.hold)} data-mission-row-pill={awaitsOperator(turn) ? turn.kind : "sent"}>{t(missionPillKey(mission, turn))}</span>;
   }
   // A delay holds every new start: the pill says so, with how long, in place of 진행 중.
   if (held) {
@@ -546,7 +546,7 @@ function AwayDevice({ mission }: { mission: Mission }) {
 
 function ListRow({ entry, selected, connected, actions }: { entry: MissionEntry; selected: boolean; connected: boolean; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const { mission, group, turn } = entry;
+  const { mission, group, lead } = entry;
   const stale = mission.stale || !connected;
   return (
     <RowButton
@@ -564,10 +564,10 @@ function ListRow({ entry, selected, connected, actions }: { entry: MissionEntry;
         <ToolMark tool={mission.tool} className="max-w-2/5" />
         <span className="shrink-0 text-caption text-muted-foreground"><Time mission={mission} /></span>
       </span>
-      {group !== "closed" && ((group === "turn" && turn[0]) || mission.nodes.length > 0) ? (
+      {group !== "closed" && (lead || mission.nodes.length > 0) ? (
         <span className="flex min-w-0 items-center gap-xs pl-[calc(var(--size-icon-sm)+var(--spacing-xs))]">
-          {group === "turn" && turn[0] ? (
-            <span className="min-w-0 flex-1 truncate text-caption text-mission-hold">{t(missionPillKey(mission, turn[0]))}</span>
+          {lead ? (
+            <span className={cn("min-w-0 flex-1 truncate text-caption", awaitsOperator(lead) ? "text-mission-hold" : "text-muted-foreground")} data-mission-list-lead={awaitsOperator(lead) ? lead.kind : "sent"}>{t(missionPillKey(mission, lead))}</span>
           ) : (
             <span className="min-w-0 flex-1"><ProgressCells tones={missionCells(mission)} size="chip" /></span>
           )}

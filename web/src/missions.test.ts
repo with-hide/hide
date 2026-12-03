@@ -5,8 +5,9 @@ import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { heldLettersText, heldNodes, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
+import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
 import { kindWord } from "./missionLine";
-import { missionEntry, rowLine, rowLineText } from "./missionList";
+import { missionEntry, missionPillKey, rowLine, rowLineText, turnCount } from "./missionList";
 import { missionEntries } from "./mobile/missionModel";
 import type { PhoneMission } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
@@ -216,11 +217,13 @@ describe("the Conductor pane's chip (PRD mission-pane-chip B2, B10)", () => {
 const raised = (to: "conductor" | "operator", reason: MissionAttention["reason"] = "worker_ended", pr: number | null = null): MissionAttention => ({ reason, pr, to, since_unix_ms: 10, on_row: false, item: to === "operator", choices: ["leave", "drop"] });
 
 describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () => {
-  it("reads each status as waiting, in progress or done, a node someone has to look at in the decision colour, a blocked node waiting and a cancelled mission's unfinished node cancelled", () => {
+  it("reads each status as waiting, in progress or done, a node raised to the operator in the decision colour and one raised to the Conductor in grey, a blocked node waiting and a cancelled mission's unfinished node cancelled", () => {
     const m = mission("m");
     const tones = (["planned", "working", "done", "dropped"] as const).map((status) => nodeTone(m, node("n", { status })));
     expect(tones).toEqual(["waiting", "working", "done", "dropped"]);
-    expect([nodeTone(m, node("n", { status: "working", attention: raised("conductor") })), nodeTone(m, node("n", { status: "done", attention: raised("operator", "conductor_failed") }))]).toEqual(["hold", "hold"]);
+    expect([nodeTone(m, node("n", { status: "working", attention: raised("conductor") })), nodeTone(m, node("n", { status: "done", attention: raised("operator", "conductor_failed") }))]).toEqual(["conductor", "hold"]);
+    // Orange is only for what the operator does: the Conductor's raise fills its cell in the quiet grey, never the decision colour (B1).
+    expect([TONE_FILL.conductor, TONE_FILL.hold]).toEqual(["bg-mission-waiting", "bg-mission-hold"]);
     expect(nodeTone(m, node("n", { blocked: "upstream_dropped" }))).toBe("waiting");
     const cancelled = mission("m", { status: "cancelled" });
     expect(["done", "working", "planned"].map((status) => nodeTone(cancelled, node("n", { status: status as MissionNode["status"], attention: raised("operator") })))).toEqual(["done", "cancelled", "cancelled"]);
@@ -234,8 +237,10 @@ describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () =>
   it("draws the mission page's head cells as its cards: finished work one green whether or not it reached main, an outside node waiting (PRD mission-map-git-criteria B26)", () => {
     const m = mission("m", { nodes: [node("spec", { status: "done", kind: "general", preset: "research", delivery: null }), node("api", { status: "done", pr: 3, pr_state: "merged" }), node("ui", { status: "done", pr: 4, pr_state: "mergeable", depends_on: ["api"] }), node("out", { kind: "wait", delivery: null, external: { pr: 9 } }), node("old", { status: "dropped" })] });
     expect(missionHeadCells(m)).toEqual(["done", "done", "external", "done"]);
-    // A node someone has to look at is the decision colour's cell whatever its shape (PRD mission-node-simple B5).
-    expect(missionHeadCells(mission("m", { nodes: [node("a", { status: "done", attention: raised("conductor", "close_refused") }), node("b", { status: "working" })] }))).toEqual(["attention", "working"]);
+    // A node raised to the operator is the decision colour's cell whatever its shape (PRD mission-node-simple B5); one raised to the Conductor is grey (B1).
+    expect(missionHeadCells(mission("m", { nodes: [node("a", { status: "done", attention: raised("operator", "close_refused") }), node("b", { status: "working" })] }))).toEqual(["attention", "working"]);
+    expect(missionHeadCells(mission("m", { nodes: [node("a", { status: "done", attention: raised("conductor", "close_refused") }), node("b", { status: "working" })] }))).toEqual(["conductor", "working"]);
+    expect([HEAD_FILL.conductor, HEAD_FILL.attention]).toEqual(["bg-mission-waiting", "bg-mission-hold"]);
   });
 
   it("colours a mission's own chip by its decision, else its state", () => {
@@ -898,6 +903,44 @@ describe("missionTurn", () => {
     }
   });
 
+  it("stops asking once the operator answered the decision, keeps it for the map's banner, and asks again when delivery fails (B3)", () => {
+    const question = { key: 2, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
+    const asked = mission("m", { decision: "Which base?", question });
+    const answered = (state: "sending" | "waiting" | "unconfirmed", extra: Partial<Mission> = {}) => mission("m", { decision: "Which base?", question, answer: { key: 2, text: "main", option: 0, state }, ...extra });
+    const phoneOf = (one: Mission): PhoneMission => ({ ...one, device_label: null, conductor: { ...one.conductor, agent: null }, nodes: [] });
+    // Asked and not answered: the operator's turn everywhere.
+    expect(missionTurn(asked)).toBe("decision");
+    expect(missionEntry(asked, () => null)).toMatchObject({ group: "turn", lead: { kind: "decision", answered: false } });
+    expect(missionPillKey(asked, missionEntry(asked, () => null).lead)).toBe("missionScreen.pill.answer");
+    for (const state of ["sending", "waiting"] as const) {
+      const sent = answered(state);
+      // The map's 내 차례 keeps the decision, so its banner shows the answer.
+      expect(turnItems(sent, () => null), state).toEqual([{ kind: "decision", answered: true }]);
+      // The chip has no `!` and no decision colour, the list no 답하기, and the phone's tab counts nothing.
+      expect(missionTurn(sent), state).toBeNull();
+      expect(missionTone(sent), state).toBe("working");
+      expect(paneChipWords(sent).turn, state).toBeNull();
+      expect(missionWorkLine(sent, t), state).toEqual({ decision: false, text: "Which base?" });
+      const entry = missionEntry(sent, () => null);
+      expect(entry, state).toMatchObject({ group: "running", turn: [], lead: { kind: "decision", answered: true } });
+      expect(missionPillKey(sent, entry.lead), state).toBe("missionScreen.pill.sent");
+      expect(t("missionScreen.pill.sent")).toBe("Sent · waiting to deliver");
+      const phone = missionEntries([phoneOf(sent)]);
+      expect(phone[0]?.group, state).toBe("running");
+      expect(turnCount(phone), state).toBe(0);
+    }
+    // An answer that reads unconfirmed or a failed delivery is the operator's again: 답하기 comes back.
+    for (const failed of [answered("unconfirmed"), answered("waiting", { answer_failed: "send_failed" }), mission("m", { decision: "Which base?", question, answer_failed: "conductor_gone" })]) {
+      expect(missionTurn(failed)).toBe("decision");
+      const entry = missionEntry(failed, () => null);
+      expect(entry.group).toBe("turn");
+      expect(missionPillKey(failed, entry.lead)).toBe("missionScreen.pill.answer");
+      expect(turnCount(missionEntries([phoneOf(failed)]))).toBe(1);
+    }
+    // An answer kept for an earlier question answers nothing of the one asked now.
+    expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }))).toBe("decision");
+  });
+
   it("names a delay only while the mission is open", () => {
     expect(missionDelay(mission("m", { delay: "disk" }))).toBe("disk");
     expect(missionDelay(mission("m", { delay: "disk", status: "done" }))).toBeNull();
@@ -1056,5 +1099,26 @@ describe("missionNumber", () => {
     expect(missionNumber("mission-39")).toBe("M39");
     expect(missionNumber("mission-7")).toBe("M7");
     for (const id of ["imported", "mission-", "mission-3a", "Mission-3", "mission-3-b"]) expect(missionNumber(id)).toBeNull();
+  });
+});
+
+describe("a raised worker's cause in words (B4)", () => {
+  // The two causes say what happened and where to look, the same on the map's 내 차례, both mission lists and a step's row.
+  const words = {
+    en: ["nobody has read a warning for an hour · check in the terminal", "not known whether the sent text went in · check in the terminal"],
+    ko: ["경고를 1시간째 아무도 안 읽음 · 터미널에서 확인", "보낸 글이 들어갔는지 모름 · 터미널에서 확인"],
+    "zh-CN": ["警告已一小时无人查看 · 请在终端中确认", "不知道发送的内容是否已输入 · 请在终端中确认"],
+    ja: ["警告が1時間誰にも読まれていない · ターミナルで確認", "送った文が入ったか不明 · ターミナルで確認"],
+  } as const;
+
+  it("says what to do for an unread warning and an unconfirmed input, in every shipped language", () => {
+    for (const [language, [observer, input]] of Object.entries(words)) {
+      const tl = initializeInterfaceI18n(language as keyof typeof words).getFixedT(null, "translation");
+      expect(escalationWhy({ cause: "observer_unconfirmed", line: null }, tl), language).toBe(observer);
+      expect(escalationWhy({ cause: "input_unconfirmed", line: null }, tl), language).toBe(input);
+      const worker = node("api", { status: "working" });
+      const line = rowLine(mission("m", { nodes: [worker] }), { kind: "worker_blocked", node: worker, cause: "input_unconfirmed", line: null });
+      expect(line && rowLineText(line, tl), language).toBe(`api · ${input}`);
+    }
   });
 });

@@ -14,7 +14,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { CLOSED_SHOWN, STATE_PILL, groupMissions, missionPillKey, rowLine, rowLineText, type MissionEntry, type MissionGroup } from "../missionList";
-import { gatesAhead, missionCells } from "../missions";
+import { awaitsOperator, gatesAhead, missionCells } from "../missions";
 import { cn } from "../lib/utils";
 import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
@@ -123,10 +123,10 @@ export function OtherMissionAskRow({ mission, computer, onOpen }: { mission: Pho
  */
 function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission>; computer?: string; onOpen?: () => void }) {
   const { t } = useInterfaceTranslation();
-  const { mission, group, turn } = entry;
+  const { mission, group, lead } = entry;
   const { done, total } = progress(mission);
   const elapsed = useElapsed(mission.stale ? null : (mission.started_at_unix_ms ?? mission.created_at_unix_ms));
-  const first = turn[0] ?? null;
+  const first = lead;
   const line = rowLine(mission, first);
   const text = line ? rowLineText(line, t) : null;
   const pill = t(missionPillKey(mission, first));
@@ -142,8 +142,8 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
         head={
           <>
             <span
-              className={cn("flex shrink-0 items-center rounded-sm px-sm text-caption font-semibold", first ? PILL_TONE.hold : STATE_PILL_TONE[mission.status])}
-              data-phone-mission-pill={first?.kind ?? mission.status}
+              className={cn("flex shrink-0 items-center rounded-sm px-sm text-caption font-semibold", first ? (awaitsOperator(first) ? PILL_TONE.hold : PILL_TONE.quiet) : STATE_PILL_TONE[mission.status])}
+              data-phone-mission-pill={first ? (awaitsOperator(first) ? first.kind : "sent") : mission.status}
             >
               {pill}
             </span>

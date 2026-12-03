@@ -213,9 +213,9 @@ export function chipWords(mission: MissionBrief): { key: MessageKey; counts: str
 /** The Conductor pane's chip (PRD mission-pane-chip B2): the state it reads as, its word and its count. */
 export type PaneChipState = "planning" | "running" | "turn" | "merge_wait" | "done" | "cancelled";
 
-/** The chips read the same operator-turn reasons as the map and both lists. */
+/** The chips read the same operator-turn reasons as the map and both lists; a decision the operator answered asks nothing more (`awaitsOperator`). */
 export function missionTurn(mission: Mission): MissionTurn | null {
-  const [first] = turnItems(mission, () => null);
+  const [first] = turnItems(mission, () => null).filter(awaitsOperator);
   return first ? (first.kind === "decision" ? "decision" : "attention") : null;
 }
 
@@ -293,17 +293,20 @@ export function cellsFromCounts({ done, total }: { done: number; total: number }
 /**
  * A node's state as the head's and the chip's cells colour it (PRD
  * mission-node-simple D-01, D-02, B5): waiting, in progress, stopped (in
- * progress with no one moving it, `nodePace`), done, and a node someone has
- * to look at in the decision colour (`hold`). A node that cannot start yet
- * waits; once the mission is cancelled, a node it never finished is
- * cancelled, and a dropped node left the plan, so it has no cell.
+ * progress with no one moving it, `nodePace`), done, a node raised to the
+ * operator in the decision colour (`hold`), and a node raised to the Conductor
+ * in grey (`conductor`), since orange is only for what the operator does. A
+ * node that cannot start yet waits; once the mission is cancelled, a node it
+ * never finished is cancelled, and a dropped node left the plan, so it has no
+ * cell.
  */
-export type NodeTone = "done" | "working" | "stopped" | "hold" | "waiting" | "cancelled" | "dropped";
+export type NodeTone = "done" | "working" | "stopped" | "hold" | "conductor" | "waiting" | "cancelled" | "dropped";
 
 export function nodeTone(mission: Pick<Mission, "status">, node: MissionNodeBrief): NodeTone {
   if (node.status === "dropped") return "dropped";
   if (mission.status === "cancelled" && node.status !== "done") return "cancelled";
-  if (openAttention(mission, node)) return "hold";
+  const attention = openAttention(mission, node);
+  if (attention) return attention.to === "operator" ? "hold" : "conductor";
   if (node.blocked) return "waiting";
   switch (node.status) {
     case "done":
@@ -347,15 +350,18 @@ export function missionCells(mission: MissionBrief): CellTone[] {
 
 /**
  * A head cell per node in the plan order, drawn as its card is (B26): a node
- * someone has to look at in the decision colour (PRD mission-node-simple B5);
+ * raised to the operator in the decision colour (PRD mission-node-simple B5),
+ * one raised to the Conductor in grey, as its card's `Conductor 차례` tag is;
  * dropped nodes have none.
  */
-export type HeadCell = Exclude<NodeLook, "dropped"> | "attention" | "stopped";
+export type HeadCell = Exclude<NodeLook, "dropped"> | "attention" | "conductor" | "stopped";
 export function missionHeadCells(mission: Mission): HeadCell[] {
   return orderedNodes(mission).flatMap((node): HeadCell[] => {
     const look = nodeLook(mission, node);
     if (look === "dropped") return [];
-    return [openAttention(mission, node) ? "attention" : nodePace(mission, node) === "stopped" ? "stopped" : look];
+    const attention = openAttention(mission, node);
+    if (attention) return [attention.to === "operator" ? "attention" : "conductor"];
+    return [nodePace(mission, node) === "stopped" ? "stopped" : look];
   });
 }
 
@@ -451,7 +457,8 @@ export function missionTally(mission: Mission): { done: number; next: number } {
  * is left to the children button's marks beside it.
  */
 export function missionWorkLine(mission: Mission, t: TFunction<"translation">): { decision: boolean; text: string } | null {
-  if (mission.decision && missionOpen(mission)) return { decision: true, text: `! ${mission.decision}` };
+  // An answered decision on its way to the Conductor stays the line, without the operator's `!` and colour (B3).
+  if (mission.decision && missionOpen(mission)) return decisionAnswered(mission) ? { decision: false, text: mission.decision } : { decision: true, text: `! ${mission.decision}` };
   if (!missionOpen(mission)) return null;
   const live = liveNodes(mission);
   const [first] = live;
@@ -806,7 +813,7 @@ export type EscalationCause = NonNullable<AgentRow["escalation"]>["cause"];
  * here.
  */
 export type TurnItem<N extends MissionNodeBrief = MissionNode> =
-  | { kind: "decision" }
+  | { kind: "decision"; answered: boolean }
   | { kind: "takeover"; net: MissionSafetyNet | null }
   | { kind: "safety_net"; net: MissionSafetyNet }
   | { kind: "letters"; letters: MissionHeldLetters }
@@ -856,12 +863,31 @@ export function safetyNetLine(net: MissionSafetyNet, t: TFunction<"translation">
   return net.conductor_present ? t("mission.net.line", { count }) : t("mission.net.noConductor", { count });
 }
 
+/**
+ * Whether the operator answered the open decision and the answer is on its way
+ * to the Conductor: the core keeps it for the question asked now, not read as
+ * unconfirmed, and no delivery failed. The decision stays a turn item, so the
+ * map's banner keeps showing the answer, while the lists, the chip's `!` and
+ * the phone's count stop asking (`awaitsOperator`) and say `보냄 · 전달 대기`;
+ * a failed or unconfirmed delivery asks again. The decision goes once the
+ * Conductor takes the answer.
+ */
+export function decisionAnswered(mission: Pick<Mission, "question" | "answer" | "answer_failed">): boolean {
+  const answer = mission.answer;
+  return answer != null && answer.key === (mission.question?.key ?? 0) && answer.state !== "unconfirmed" && mission.answer_failed == null;
+}
+
+/** Whether a turn item still waits on the operator: all but a decision they answered (`decisionAnswered`). */
+export function awaitsOperator(item: TurnItem<MissionNodeBrief>): boolean {
+  return item.kind !== "decision" || !item.answered;
+}
+
 /** `escalationOf` answers for a node's worker: the desktop reads its row, the phone the escalation its core sent with the node. */
 export function turnItems<N extends MissionNodeBrief>(mission: MissionBrief<N>, escalationOf: (node: N) => WorkerEscalation | null): TurnItem<N>[] {
   if (!missionOpen(mission)) return [];
   const items: TurnItem<N>[] = [];
   const net = mission.safety_net ?? null;
-  if (mission.decision) items.push({ kind: "decision" });
+  if (mission.decision) items.push({ kind: "decision", answered: decisionAnswered(mission) });
   else if (!mission.conductor.present) items.push({ kind: "takeover", net });
   else if (net) items.push({ kind: "safety_net", net });
   // Letters the Conductor has not got stop the mission as surely as a decision (hide-private issue 678); the core counts only what the operator can lift.
@@ -1052,7 +1078,8 @@ export function eventWords(event: MissionEvent, t: TFunction<"translation">, pul
       return { what: t("mission.hide.mark", { what: t("mission.hide.closed") }), line };
     case "raised":
     case "raised_to_operator":
-      return { what: `! ${t(event.kind === "raised" ? "mission.attention.to.conductor" : "mission.attention.to.operator")}`, line: event.reason ? attentionReasonText(event.reason, event.pr ?? null, t, 0, pulls) : line };
+      // Only a raise to the operator carries its `!`; one to the Conductor is the Conductor's work (B1).
+      return { what: event.kind === "raised" ? t("mission.attention.to.conductor") : `! ${t("mission.attention.to.operator")}`, line: event.reason ? attentionReasonText(event.reason, event.pr ?? null, t, 0, pulls) : line };
     case "resolved":
       return { what: event.action ? `${t("mission.operator")} · ${t(`mission.operator.${event.action}`)}` : t("mission.operator"), line };
   }

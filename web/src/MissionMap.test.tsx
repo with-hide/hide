@@ -89,8 +89,9 @@ it("reads top down as the head, 내 차례 only when the operator has something 
     expect(running.q("[data-mission-summary]")?.firstElementChild?.getAttribute("data-mission-number")).toBe("M1");
     expect(running.q('[data-mission-stat="time"]')?.textContent).toBe("3m so far");
     expect(running.q('[data-mission-stat="done"]')?.textContent).toBe("1 / 5 done");
-    // Its cells are drawn as the cards: done green, a node someone has to look at in the decision colour (PRD mission-node-simple B5).
-    expect(running.q("[data-mission-summary] [data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("done waiting working attention waiting");
+    // Its cells are drawn as the cards: done green, and a node raised to the Conductor grey, as its card's `Conductor's turn` tag (B1).
+    expect(running.q("[data-mission-summary] [data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("done waiting working conductor waiting");
+    expect(running.q("[data-mission-summary] [data-progress-cells]")?.innerHTML).not.toContain("bg-mission-hold");
     expect(running.q("[data-mission-summary] [data-progress-cells] span")?.className).toContain("bg-mission-done");
     expect(running.q("[data-mission-turn]")).toBeNull();
     expect(running.container.querySelectorAll("[data-mission-node]")).toHaveLength(6);
@@ -324,6 +325,9 @@ it("ends an open mission from its head's menu: asks a present Conductor once, ca
     // Asked once: the head says so and the item stays off with its reason until the Conductor closes the mission.
     await held.rerender(mission({ end_asked: true }));
     expect(held.q("[data-mission-end-asked]")?.textContent).toBe("End asked · the Conductor is wrapping up");
+    // The Conductor does the rest, so the note is grey, never the operator's colour (B2).
+    expect(held.q("[data-mission-end-asked]")?.className).toContain("text-muted-foreground");
+    expect(held.q("[data-mission-end-asked]")?.className).not.toContain("text-mission-hold");
     expect((await openMenu(held)).getAttribute("aria-disabled")).toBe("true");
   } finally { await held.unmount(); }
   const gone = await mount({ items: [mission({ end_asked: true, conductor: { ...mission().conductor, present: false } })] });
@@ -1359,7 +1363,9 @@ it("puts in a node's panel what waits on whom with its choices, the worker's lif
     expect(map.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "ended", action: "drop", since_unix_ms: expect.any(Number) }]);
     // The Conductor's line stays readable, dimmed, once Hide raised the node after it.
     expect(panel.querySelector("[data-panel-line-behind]")?.textContent).toBe("fixing the review");
-    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-hide-event]")].map((row) => row.textContent)).toEqual([expect.stringContaining("! Conductor's turn · Worker ended with work left")]);
+    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-hide-event]")].map((row) => row.textContent)).toEqual([expect.stringContaining("Conductor's turn · Worker ended with work left")]);
+    // A raise to the Conductor is the Conductor's work, so its record carries no operator's `!` (B1).
+    expect(panel.querySelector("[data-panel-hide-event]")?.textContent).not.toContain("! Conductor's turn");
     await act(async () => card(map, "done").click());
     const done = map.q('[data-mission-detail="done"]')!;
     // The mission deletes no file; the panel has no worktree row (D-14).

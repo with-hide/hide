@@ -288,6 +288,25 @@ describe("the turn pill (B5)", () => {
     expect(list.textContent).not.toContain("!");
     expect(q('[data-mission-list-row="mission-1"]')!.textContent).not.toContain("!");
   });
+
+  it("says a sent answer in grey as `보냄 · 전달 대기` and leaves 내 차례, and asks again when the answer did not arrive (B3)", async () => {
+    const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
+    const sent = mission("mission-1", { decision: "Which order?", question, answer: { key: 1, text: "A first", option: 0, state: "waiting" } });
+    const failed = mission("mission-2", { decision: "Which base?", question, answer: { key: 1, text: "main", option: 0, state: "unconfirmed" } });
+    const { q, actions } = await mount({ missions: { items: [sent, failed] } });
+    const row = (id: string) => q(`[data-mission-row="${id}"]`)!;
+    expect(row("mission-1").dataset.missionRowGroup).toBe("running");
+    const pill = row("mission-1").querySelector<HTMLElement>("[data-mission-row-pill]")!;
+    expect([pill.textContent, pill.dataset.missionRowPill]).toEqual(["Sent · waiting to deliver", "sent"]);
+    expect(pill.className).toContain("text-muted-foreground");
+    expect(pill.className).not.toContain("text-mission-hold");
+    expect(row("mission-2").dataset.missionRowGroup).toBe("turn");
+    expect(row("mission-2").querySelector("[data-mission-row-pill]")?.textContent).toBe("Answer");
+    // The narrow list beside a detail says it the same way.
+    act(() => actions.showMissionOnScreen("mission-2"));
+    const lead = q('[data-mission-list-row="mission-1"] [data-mission-list-lead]')!;
+    expect([lead.textContent, lead.dataset.missionListLead, lead.className.includes("text-muted-foreground")]).toEqual(["Sent · waiting to deliver", "sent", true]);
+  });
 });
 
 describe("opening a mission (B2, B13, D-04; operator decision 2026-11-09)", () => {
