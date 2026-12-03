@@ -917,6 +917,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         resolved_recent: false,
         revisit: None,
         escalation: None,
+        mission_carried: false,
         letters_waiting: None,
         notices_waiting: None,
         letters_reason: None,

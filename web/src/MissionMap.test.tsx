@@ -81,7 +81,7 @@ it("reads top down as the head, 내 차례 only when the operator has something 
     expect(planned.q('[data-mission-summary] [data-progress-cells]')).toBeNull();
     expect(planned.q('[data-mission-stat="done"]')).toBeNull();
   } finally { await planned.unmount(); }
-  const nodes = [node("a", { status: "done" }), node("b", { status: "working", depends_on: ["a"] }), node("c", { status: "working", depends_on: ["a"], attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } }), node("d"), node("e", { depends_on: ["b"] }), node("f", { status: "dropped" })];
+  const nodes = [node("a", { status: "done" }), node("b", { status: "working", depends_on: ["a"] }), node("c", { status: "working", depends_on: ["a"], attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } }), node("d"), node("e", { depends_on: ["b"] }), node("f", { status: "dropped" })];
   const running = await mount({ items: [mission({ nodes })] });
   try {
     expect(running.q("[data-mission-pill]")?.textContent).toBe("Running");
@@ -278,7 +278,7 @@ it("leaves to 내 차례 the steps waiting on the operator, the decision's and a
   const nodes = [
     node("api", { status: "working", pane_id: "p2" }),
     node("screen", { title: "API screen", status: "working" }),
-    node("waits", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } }),
+    node("waits", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } }),
     node("other", { status: "working" }),
   ];
   const map = await mount({ items: [asked({ nodes })] }, [], [], {}, [raised]);
@@ -436,7 +436,7 @@ it("offers Take over on the Conductor row when no Conductor holds an open missio
 // Operator report on M41: 지휘 다시 열기 beside a Conductor at rest started a second Conductor; a raise for a live Conductor is handed back with Conductor에게 다시 맡기기 in 내 차례.
 it("offers no 지휘 다시 열기 while a Conductor holds the mission, even once a raise it was asked first reached the operator", async () => {
   const conductor = [{ pane_id: "p1", mark: "quiet" } as AgentRow];
-  const late = mission({ conductor: { ...mission().conductor, session: { device_id: "mac", agent: "claude", session_id: "s-1" } }, nodes: [node("a", { status: "working", pr: 7, attention: { reason: "pr_closed", pr: 7, to: "operator", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } })] });
+  const late = mission({ conductor: { ...mission().conductor, session: { device_id: "mac", agent: "claude", session_id: "s-1" } }, nodes: [node("a", { status: "working", pr: 7, attention: { reason: "pr_closed", pr: 7, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } })] });
   const map = await mount({ items: [late] }, [], [], {}, conductor);
   try {
     const row = map.q("[data-mission-conductor]")!;
@@ -502,13 +502,13 @@ const card = (map: { q: (selector: string) => HTMLElement | null }, key: string)
 it("draws each card as its mark and title, Hide's mark when Hide changed it, its worker's mark, model and time on their own row, and under a hairline its branch line and `!` with who looks, and nothing else the panel carries (PRD mission-node-simple B1-B3, D-07; PRD mission-destination D-51, D-52, B54, B55, B60)", async () => {
   const nodes = [
     node("core", { title: "제안 core: 기록·공책·점수·반영", status: "working", pr: 1704, prs: [{ number: 1703, state: "merged", url: null }, { number: 1704, state: "mergeable", url: null }], criteria: [line("c1", "own", { state: "pass" }), line("ci", "ci")], criteria_met: 1, criteria_skipped: 0, worker: { agent: "claude", model: "opus", effort: "high", effort_auto: false }, line: "replay 19/31", reopened: 1, change: "split in two" }),
-    node("raised", { status: "working", pr: 1840, pr_state: "merged", merge: { by: "conductor", state: "merged", prs: [] }, attention: { reason: "merged_unproven", pr: 1840, to: "operator", since_unix_ms: 1, on_row: false, item: true, choices: ["leave", "done"] } }),
-    node("asked", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } }),
+    node("raised", { status: "working", pr: 1840, pr_state: "merged", merge: { by: "conductor", state: "merged", prs: [] }, attention: { reason: "merged_unproven", pr: 1840, to: "operator", since_unix_ms: 1, choices: ["leave", "done"] } }),
+    node("asked", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } }),
     node("api", { status: "done", pr: 1650, pr_state: "merged", landing: { state: "landed", proof: { by: "merged" } }, hide: { action: "done", at_unix_ms: 1 }, criteria: [line("c1", "own", { state: "pass" })], criteria_met: 1, criteria_skipped: 0 }),
     node("branch", { status: "done", delivery: "direct", branch: "feat/a-very-long-branch-name-for-the-screen-node", landing: { state: "left", action: "join" } }),
     node("on-branch", { status: "working", branch: "feat/engine-own-layout", worker: { agent: "claude", model: "opus", effort: "xhigh", effort_auto: false } }),
     node("outside", { title: "바깥: isolated 앱 실행기 정리", kind: "wait", delivery: null, external: { pr: 1232 }, outside: { base: "main", state: "pending" } }),
-    node("closed-out", { kind: "wait", delivery: null, external: { pr: 1605 }, outside: { base: "release/1.2", state: "closed" }, status: "working", wait_outcome: "closed_unmerged", attention: { reason: "pr_closed", pr: 1605, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } }),
+    node("closed-out", { kind: "wait", delivery: null, external: { pr: 1605 }, outside: { base: "release/1.2", state: "closed" }, status: "working", wait_outcome: "closed_unmerged", attention: { reason: "pr_closed", pr: 1605, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } }),
     node("merged-out", { kind: "wait", delivery: null, external: { pr: 1702 }, outside: { base: "main", state: "merged" }, status: "done", landing: { state: "landed", proof: { by: "outside" } } }),
     node("branch-out", { kind: "wait", delivery: null, external: { branch: "feat/outside-work" }, outside: { base: "develop" }, status: "working" }),
     node("next", { depends_on: ["core", "outside"] }),
@@ -517,7 +517,7 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
     node("ran", { status: "done", agent_id: "agent-5", worker: { agent: "claude", model: "opus", effort: "high", effort_auto: false }, launched: { agent_id: "agent-5", agent: "codex", model: "Sonnet 5.5", effort: "low" } }),
     node("bound", { status: "working", agent_id: "agent-4", pane_id: "w1:p6", machine: "mac", worker: { agent: "claude", model: "opus", effort: "high", effort_auto: false } }),
     node("ran-unknown", { status: "done", agent_id: "agent-6", pane_id: "w1:p7", machine: "mac", worker: { agent: "claude", model: "opus", effort: "high", effort_auto: false } }),
-    node("launched", { status: "working", agent_id: "agent-9", pane_id: "w1:p9", machine: "mac", launched: { agent_id: "agent-9", agent: "codex", model: "Opus 5.5", effort: "high" }, pr: 1910, pr_state: "pending", worker: { agent: "claude", model: "opus", effort: "medium", effort_auto: false }, attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } }),
+    node("launched", { status: "working", agent_id: "agent-9", pane_id: "w1:p9", machine: "mac", launched: { agent_id: "agent-9", agent: "codex", model: "Opus 5.5", effort: "high" }, pr: 1910, pr_state: "pending", worker: { agent: "claude", model: "opus", effort: "medium", effort_auto: false }, attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } }),
     node("away", { status: "working", machine: "mini", worker: { agent: "claude", model: "opus", effort: "high", effort_auto: false } }),
   ];
   // A launch the pane now shows for some session: a node names only the launch the core kept for its own worker, never its pane's.
@@ -1190,7 +1190,7 @@ it("puts the question the decision asks of a node and its choices in its panel, 
 it("draws the cells its Conductor has not resolved as one safety net card in 내 차례, a row per held node with its reason and age, and no card per node", async () => {
   const now = Date.now();
   const held = ["a", "b", "c", "d", "e"].map((key, index) => ({ key, title: `Node ${key}`, reason: "worker_ended" as const, pr: null, since_unix_ms: now - (25 - index) * 60_000 }));
-  const nodes = held.map((one) => node(one.key, { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: one.since_unix_ms, on_row: false, item: false, choices: ["leave", "drop"] } }));
+  const nodes = held.map((one) => node(one.key, { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: one.since_unix_ms, choices: ["leave", "drop"] } }));
   const map = await mount({ items: [mission({ nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held } })] });
   try {
     expect(map.q("[data-mission-turn]")?.getAttribute("data-mission-turn")).toBe("safety_net");
@@ -1271,9 +1271,9 @@ it("lists only what the operator can do in 내 차례: the decision whose node c
   const raised = { pane_id: "p2", escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: 1, human_notice: true }, request: { verb: "blocked", verb_since_unix_ms: 1, line: "Login expired", end: "blocked", request: null, later_by: null, pull_requests: [] } } as unknown as AgentRow;
   const nodes = [
     node("api", { status: "working", pane_id: "p2" }),
-    node("outside", { kind: "wait", delivery: null, external: { pr: 1232 }, status: "working", attention: { reason: "pr_closed", pr: 1232, to: "operator", since_unix_ms: 1, on_row: false, item: true, choices: ["leave", "drop"] } }),
+    node("outside", { kind: "wait", delivery: null, external: { pr: 1232 }, status: "working", attention: { reason: "pr_closed", pr: 1232, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } }),
     // What waits on the Conductor stays on its card.
-    node("waits", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } }),
+    node("waits", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } }),
   ];
   const map = await mount({ items: [asked({ nodes: [...nodes, node("screen", { title: "API screen", status: "working" })] })] }, [], [], {}, [raised]);
   try {
@@ -1348,7 +1348,7 @@ it("lists a worker's person's turn in 내 차례 with its node, what and where, 
 
 it("puts in a node's panel what waits on whom with its choices, the worker's life, the Conductor's line dimmed once Hide's facts passed it, Hide's record, and 다시 진행 on finished work (PRD mission-node-simple B4, B15-B17)", async () => {
   const nodes = [
-    node("ended", { title: "Holder record", status: "working", line: "fixing the review", agent_runtime: "ended", worker: { agent: "claude", model: "opus", effort: null, effort_auto: false }, attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 50, on_row: false, item: false, choices: ["leave", "drop"] } }),
+    node("ended", { title: "Holder record", status: "working", line: "fixing the review", agent_runtime: "ended", worker: { agent: "claude", model: "opus", effort: null, effort_auto: false }, attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 50, choices: ["leave", "drop"] } }),
     node("done", { title: "Holder life", status: "done", pr: 1918, pr_state: "merged", line: "waiting on CI", finished_at_unix_ms: 60, hide: { action: "done", at_unix_ms: 60 } }),
   ];
   const events: MissionEvent[] = [
@@ -1498,7 +1498,7 @@ it("sums up an open mission beside the map until a node is picked: in progress (
   const nodes = [
     node("api", { title: "API", status: "done", pr: 1901, pr_state: "merged" }),
     node("screen", { title: "Screen", status: "working", depends_on: ["api"], line: "moving tabs", stage: 1 }),
-    node("docs", { title: "Docs", status: "working", depends_on: ["api"], attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } }),
+    node("docs", { title: "Docs", status: "working", depends_on: ["api"], attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } }),
     node("demo", { title: "Demo", depends_on: ["screen"] }),
   ];
   const map = await mount({ items: [mission({ nodes, running: 2, cap: 3, decision: "Which order?" })] });

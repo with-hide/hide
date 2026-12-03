@@ -88,7 +88,7 @@ it("edges a chip in the warning colour and says `! Needs you` while the operator
 
 it("keeps orange and `!` for the operator's work only: a node raised to the Conductor and an answered decision draw grey (B1, B3)", async () => {
   const saved = useShellStore.getState();
-  const raise = (to: "operator" | "conductor") => node("b", { status: "working", attention: { reason: "worker_ended", pr: null, to, since_unix_ms: 1, on_row: false, item: to === "operator", choices: ["leave", "drop"] } });
+  const raise = (to: "operator" | "conductor") => node("b", { status: "working", attention: { reason: "worker_ended", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"] } });
   const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
   const cases = [
     { name: "raised to the Conductor", extra: { nodes: [node("a", { status: "done" }), raise("conductor")] }, cells: "done conductor", turn: undefined },

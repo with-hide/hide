@@ -7403,46 +7403,301 @@ fn conductor_shown(runtime: &mut Runtime) -> crate::model::SidebarAgentSnapshot 
     runtime.snapshot.navigator.agents[0].clone()
 }
 
+/// The mission ids this device's Needs You counts as their own row, and
+/// what the mission `mission-1` asks, by kind, the first asked first.
+fn mission_turn(
+    runtime: &mut Runtime,
+) -> (
+    Vec<String>,
+    Vec<crate::runtime::mission_asks::MissionAskKind>,
+) {
+    runtime.snapshot_delta_payload(0);
+    let device = runtime
+        .snapshot
+        .navigator
+        .devices
+        .iter()
+        .find(|device| device.id == crate::node::TEST_NODE)
+        .map(|device| device.agent_scope.mission_asks.clone())
+        .unwrap_or_default();
+    let kinds = runtime
+        .snapshot
+        .missions
+        .items
+        .iter()
+        .find(|mission| mission.id == "mission-1")
+        .map(|mission| mission.asks.iter().map(|ask| ask.kind).collect())
+        .unwrap_or_default();
+    (device, kinds)
+}
+
+/// Mission-126 A1: a node worker raised past its Conductor, for a block or
+/// a person's turn it declared, is its mission's ask: it gathers on the
+/// mission's one row with the mission's other asks, the first asked leading,
+/// and the Conductor's row carries none of it.
 #[test]
-fn a_missions_open_decision_waits_on_the_operator_on_its_resting_conductors_row() {
+fn a_workers_block_and_person_turn_gather_on_its_missions_row_first_asked_first() {
+    use crate::agent_state::escalation::{Cause, Escalation};
+    use crate::runtime::mission_asks::MissionAskKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running(&mut runtime);
+    with_worker_and_reviewer(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.mission_worker_panes(runtime.delivery_ledger.as_ref().ok().map(AsRef::as_ref)),
+        ["recipient".to_owned()].into()
+    );
+    let worker = |cause: Cause, since: u64| {
+        let mut row = conductor_row();
+        row.pane_id = "recipient".into();
+        row.delegated = true;
+        row.lineage_parent_pane_id = Some("sender".into());
+        row.escalation = Some(Escalation {
+            cause,
+            letter_id: None,
+            since_unix_ms: Some(since),
+            human_notice: false,
+        });
+        if cause == Cause::HumanTurn {
+            row.declared_human_turn = Some(crate::model::DeclaredHumanTurn {
+                id: "human-1".into(),
+                kind: crate::coordination::human_turn::HumanKind::Auth,
+                place: "GitHub".into(),
+                device: None,
+                since_unix_ms: since,
+            });
+        }
+        row
+    };
+    let now = crate::runtime::unix_milliseconds();
+    runtime.snapshot.navigator.agents = vec![conductor_row(), worker(Cause::ChildBlocked, now - 5)];
+    assert_eq!(
+        mission_turn(&mut runtime),
+        (
+            vec!["mission-1".to_owned()],
+            vec![MissionAskKind::WorkerBlocked]
+        )
+    );
+    let ask = runtime.snapshot.missions.items[0].asks[0].clone();
+    assert_eq!(
+        (ask.node.as_deref(), ask.cause, ask.since_unix_ms),
+        (Some("fix"), Some(Cause::ChildBlocked), now - 5)
+    );
+
+    // A raise later than the block counts behind it; the Conductor's row
+    // carries neither.
+    raise_on(&mut runtime, "cause", now);
+    assert_eq!(
+        mission_turn(&mut runtime),
+        (
+            vec!["mission-1".to_owned()],
+            vec![MissionAskKind::WorkerBlocked, MissionAskKind::Attention]
+        )
+    );
+    let conductor = conductor_shown(&mut runtime);
+    assert_eq!((conductor.ask_subject, conductor.raised.len()), (None, 0));
+
+    // A person's turn the worker declared before the raise leads it.
+    runtime.snapshot.navigator.agents = vec![conductor_row(), worker(Cause::HumanTurn, now - 10)];
+    assert_eq!(
+        mission_turn(&mut runtime).1,
+        [MissionAskKind::HumanTurn, MissionAskKind::Attention]
+    );
+    let human = runtime.snapshot.missions.items[0].asks[0]
+        .human
+        .clone()
+        .unwrap();
+    assert_eq!(human.place, "GitHub");
+
+    // A worker no longer at work on its node asks through the mission no more.
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "dropped"}}),
+    )
+    .unwrap();
+    assert_eq!(mission_turn(&mut runtime).1, [MissionAskKind::Attention]);
+    assert!(
+        runtime
+            .mission_worker_panes(runtime.delivery_ledger.as_ref().ok().map(AsRef::as_ref))
+            .is_empty()
+    );
+}
+
+/// Mission-126 A1: a running mission no Conductor holds asks the operator to
+/// take it over on its one row until a Conductor is back.
+#[test]
+fn a_running_mission_with_no_conductor_asks_to_be_taken_over_until_one_is_back() {
+    use crate::runtime::mission_asks::MissionAskKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running(&mut runtime);
+    assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
+    let present = runtime.delivery_observations.remove("sender").unwrap();
+    assert_eq!(
+        mission_turn(&mut runtime),
+        (vec!["mission-1".to_owned()], vec![MissionAskKind::Takeover])
+    );
+    runtime
+        .delivery_observations
+        .insert("sender".into(), present);
+    assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
+}
+
+/// Mission-126 A1, review R3: with its Conductor gone, a working worker
+/// stands as its own root; its declared person's turn and its block past
+/// the grace still stand on its mission's one row, read by the projection
+/// from the row itself, and its own row leaves Needs You, so the device
+/// counts the mission once and the worker not at all.
+#[test]
+fn an_orphaned_workers_own_step_and_block_stay_on_its_missions_row_and_count_once() {
+    use crate::runtime::mission_asks::MissionAskKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running(&mut runtime);
+    with_worker_and_reviewer(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    // The Conductor's pane is gone: no row, no presence.
+    runtime.delivery_observations.remove("sender").unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    let mut worker = conductor_row();
+    worker.pane_id = "recipient".into();
+    worker.session_id = Some("recipient-session".into());
+    worker.lineage_session = Some("recipient-session".into());
+    worker.declared_human_turn = Some(crate::model::DeclaredHumanTurn {
+        id: "human-1".into(),
+        kind: crate::coordination::human_turn::HumanKind::Auth,
+        place: "GitHub".into(),
+        device: None,
+        since_unix_ms: now - 5,
+    });
+    runtime.snapshot.navigator.agents = vec![worker.clone()];
+    runtime.sync_session_state();
+    let worker_shown = |runtime: &mut Runtime| {
+        runtime.snapshot_delta_payload(0);
+        runtime.snapshot.navigator.agents[0].clone()
+    };
+    let (asks, kinds) = mission_turn(&mut runtime);
+    assert_eq!(asks, ["mission-1"]);
+    assert!(kinds.contains(&MissionAskKind::Takeover), "{kinds:?}");
+    assert!(kinds.contains(&MissionAskKind::HumanTurn), "{kinds:?}");
+    let shown = worker_shown(&mut runtime);
+    assert_eq!(
+        (shown.delegated, shown.mission_carried, shown.group.as_str()),
+        (false, true, "seen")
+    );
+    assert_eq!(device_needs_you(&runtime), 1);
+
+    // Its block, once the grace a parent would have had is over.
+    worker.declared_human_turn = None;
+    worker.blocked = true;
+    runtime.snapshot.navigator.agents = vec![worker];
+    runtime.sync_session_state();
+    // During the grace the block is no one's yet: the row stays out of
+    // Needs You, and the mission asks to be taken over alone.
+    let blocked = worker_shown(&mut runtime);
+    assert_eq!(
+        (blocked.mission_carried, blocked.group == "needs_you"),
+        (true, false)
+    );
+    let (asks, kinds) = mission_turn(&mut runtime);
+    assert_eq!(
+        (asks, kinds),
+        (vec!["mission-1".to_owned()], vec![MissionAskKind::Takeover])
+    );
+    assert_eq!(device_needs_you(&runtime), 1);
+    // The grace a parent would have had ends on the session window's clock.
+    let after = blocked.blocked_since_unix_ms.unwrap() + escalation_grace();
+    assert!(runtime.tick_session_window(after));
+    let (asks, kinds) = mission_turn(&mut runtime);
+    assert_eq!(asks, ["mission-1"]);
+    assert!(kinds.contains(&MissionAskKind::WorkerBlocked), "{kinds:?}");
+    let shown = worker_shown(&mut runtime);
+    assert_eq!(
+        (shown.mission_carried, shown.group == "needs_you"),
+        (true, false)
+    );
+    // One demand, one row: the device's Needs You counts the mission alone.
+    assert_eq!(device_needs_you(&runtime), 1);
+}
+
+/// This device's Needs You number, the mission rows counted in.
+fn device_needs_you(runtime: &Runtime) -> usize {
+    runtime
+        .snapshot
+        .navigator
+        .devices
+        .iter()
+        .find(|device| device.id == crate::node::TEST_NODE)
+        .unwrap()
+        .agent_scope
+        .groups
+        .needs_you
+}
+
+fn escalation_grace() -> u64 {
+    crate::agent_state::escalation::CHILD_BLOCKED_GRACE_MS
+}
+
+/// Mission-126 A1 and C1: a mission's open decision stands on the mission's
+/// own 내 차례 row at once, whether its Conductor works or rests, and never
+/// on the Conductor's row; a new decision replaces it, and it leaves the row
+/// when the operator answers it (the answer on its way), when the Conductor
+/// clears it and when the mission closes.
+#[test]
+fn a_missions_open_decision_stands_on_its_own_row_while_its_conductor_works_or_rests() {
+    use crate::runtime::mission_asks::MissionAskKind;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     runtime.snapshot.navigator.agents = vec![conductor_row()];
     running(&mut runtime);
     let resting = conductor_shown(&mut runtime);
     assert_ne!(resting.group, "needs_you");
+    assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
+    let mission = || vec!["mission-1".to_owned()];
 
-    // B1: the decision stands on the row as a question it carries the line of.
+    // Asked while the Conductor works, it is on the mission's row at once.
+    let mut working = conductor_row();
+    working.set_activity("working");
+    runtime.snapshot.navigator.agents = vec![working];
     command(
         &mut runtime,
         "sender",
         json!({"op": "decide", "line": "Skip the check line?"}),
     )
     .unwrap();
-    let asking = conductor_shown(&mut runtime);
-    let decision = crate::model::AskSubject::MissionDecision {
-        line: "Skip the check line?".into(),
-        views: 0,
-    };
     assert_eq!(
-        (
-            asking.group.as_str(),
-            asking.ask_subject.clone(),
-            asking.detail.as_deref()
-        ),
-        (
-            "needs_you",
-            Some(decision.clone()),
-            Some("Skip the check line?")
-        )
+        mission_turn(&mut runtime),
+        (mission(), vec![MissionAskKind::Decision])
     );
-    let wire = serde_json::to_value(&asking).unwrap();
+    let conductor = conductor_shown(&mut runtime);
+    assert_eq!(conductor.ask_subject, None);
+    assert_ne!(conductor.group, "needs_you");
+
+    // The Conductor rests: still the mission's, never its row's too.
+    runtime.snapshot.navigator.agents = vec![conductor_row()];
+    let conductor = conductor_shown(&mut runtime);
     assert_eq!(
-        wire["state"]["ask"]["subject"],
-        json!({"cause": "mission_decision", "line": "Skip the check line?"})
+        (conductor.ask_subject, conductor.group),
+        (None, resting.group.clone())
+    );
+    assert_eq!(
+        mission_turn(&mut runtime),
+        (mission(), vec![MissionAskKind::Decision])
     );
 
-    // B3: a new decision replaces the line.
+    // A new decision replaces it: one ask, asked when the new one was.
     command(
         &mut runtime,
         "sender",
@@ -7450,15 +7705,21 @@ fn a_missions_open_decision_waits_on_the_operator_on_its_resting_conductors_row(
     )
     .unwrap();
     assert_eq!(
-        conductor_shown(&mut runtime).ask_subject,
-        Some(crate::model::AskSubject::MissionDecision {
-            line: "Which base?".into(),
-            views: 0
-        })
+        mission_turn(&mut runtime),
+        (mission(), vec![MissionAskKind::Decision])
+    );
+    let asked = runtime.missions.book.missions[0]
+        .question
+        .as_ref()
+        .unwrap()
+        .asked_at_unix_ms;
+    assert_eq!(
+        runtime.snapshot.missions.items[0].asks[0].since_unix_ms,
+        asked
     );
 
-    // B3: answered from the map, the row leaves 내 차례 at once, while the
-    // answer is still on its way to the Conductor.
+    // Answered from the map, it leaves the row at once, while the answer
+    // is still on its way to the Conductor.
     let key = runtime.missions.book.missions[0]
         .question
         .as_ref()
@@ -7469,46 +7730,34 @@ fn a_missions_open_decision_waits_on_the_operator_on_its_resting_conductors_row(
             .answer_mission("mission-1", key, None, Some("main".into()), false)
             .unwrap()
     );
-    let answered = conductor_shown(&mut runtime);
-    assert_eq!(
-        (answered.ask_subject, answered.group),
-        (None, resting.group.clone())
-    );
-    // The Conductor asks something new: that question stands.
+    assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
+
+    // Asked again, then cleared by the Conductor, it leaves at once.
     command(
         &mut runtime,
         "sender",
         json!({"op": "decide", "line": "Rebase on main first?"}),
     )
     .unwrap();
-    assert_eq!(conductor_shown(&mut runtime).group, "needs_you");
-
-    // B3: cleared, the row shows its own state again at once.
+    assert_eq!(
+        mission_turn(&mut runtime),
+        (mission(), vec![MissionAskKind::Decision])
+    );
     command(
         &mut runtime,
         "sender",
         json!({"op": "decide", "line": null}),
     )
     .unwrap();
-    let cleared = conductor_shown(&mut runtime);
-    assert_eq!(
-        (cleared.ask_subject, cleared.user_turn, cleared.group),
-        (None, None, resting.group.clone())
-    );
+    assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
 
-    // B2: a working Conductor shows its work; the decision waits for it to stop.
+    // A closed mission asks nothing.
     command(
         &mut runtime,
         "sender",
         json!({"op": "decide", "line": "Ship it?"}),
     )
     .unwrap();
-    let mut working = vec![conductor_row()];
-    working[0].set_activity("working");
-    runtime.lay_plan_reviews(crate::node::TEST_NODE, &mut working);
-    assert!(working[0].ask_subject.is_none());
-
-    // B3: a closed mission takes its decision off the row.
     without_gate(&mut runtime);
     command(
         &mut runtime,
@@ -7516,133 +7765,8 @@ fn a_missions_open_decision_waits_on_the_operator_on_its_resting_conductors_row(
         json!({"op": "close", "end": "cancelled"}),
     )
     .unwrap();
+    assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
     assert_eq!(conductor_shown(&mut runtime).ask_subject, None);
-}
-
-/// A decision an engine sync laid before any refresh read it, cleared before
-/// the next refresh, still leaves the row (needs-you-cleanup B3).
-#[test]
-fn a_decision_laid_by_a_sync_and_cleared_before_the_next_refresh_leaves_the_row() {
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    runtime.snapshot.navigator.agents = vec![conductor_row()];
-    running(&mut runtime);
-    conductor_shown(&mut runtime);
-    command(
-        &mut runtime,
-        "sender",
-        json!({"op": "decide", "line": "Skip the check line?"}),
-    )
-    .unwrap();
-    // The engine sends the row again before the next pull reads the books.
-    let mut synced = std::mem::take(&mut runtime.snapshot.navigator.agents);
-    runtime.lay_plan_reviews(crate::node::TEST_NODE, &mut synced);
-    assert!(synced[0].ask_subject.is_some());
-    runtime.snapshot.navigator.agents = synced;
-    command(
-        &mut runtime,
-        "sender",
-        json!({"op": "decide", "line": null}),
-    )
-    .unwrap();
-    assert_eq!(conductor_shown(&mut runtime).ask_subject, None);
-}
-
-/// A Conductor's open decision is one ask however often its row leaves
-/// Needs You and comes back: woken by a worker's letter and resting again
-/// with the decision still open, it stands for the same ask
-/// (`RowState::ask_keys`), so its notice is said once; the Conductor's next
-/// decision is a new one, said once too (the operator's report, 2026-11-25).
-#[test]
-fn a_conductors_decision_is_announced_once_however_often_its_row_comes_back_to_it() {
-    use crate::agent_state::{phone, push};
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    runtime.snapshot.navigator.agents = vec![conductor_row()];
-    running(&mut runtime);
-    let mut transitions = push::Transitions::default();
-    // The engine sends the Conductor's row at `seq` in `status`.
-    let engine = |runtime: &mut Runtime, status: &str, seq: u64| {
-        let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [
-            {"pane_id": "sender", "workspace_id": "w1", "tab_id": "w1:t1", "terminal_id": "t-sender",
-             "revision": 1, "focused": false, "agent_status": status, "agent": "codex",
-             "name": "sender", "cwd": PROJECT, "state_change_seq": seq,
-             "changed_at_unix_ms": 1_000 + seq},
-        ]}))
-        .unwrap();
-        let mut rows = crate::sidebar::project_agents(payload).agents;
-        rows[0].session_id = Some("sender-session".into());
-        runtime.lay_plan_reviews(crate::node::TEST_NODE, &mut rows);
-        runtime.snapshot.navigator.agents = rows;
-        runtime.refresh_pane_read_state();
-    };
-    // The row as it is now, and how many asks the phone's notices say of it.
-    let asks_said = |runtime: &mut Runtime, transitions: &mut push::Transitions| {
-        let row = conductor_shown(runtime);
-        let rest = json!({"navigator": {"agents": [serde_json::to_value(&row).unwrap()]}});
-        let (notices, _) = transitions.observe(&phone::project(&rest, crate::node::TEST_NODE));
-        let asks = notices
-            .iter()
-            .filter(|notice| notice.state == push::NoticeState::NeedsYou)
-            .count();
-        (row, asks)
-    };
-    engine(&mut runtime, "idle", 1);
-    asks_said(&mut runtime, &mut transitions);
-
-    command(
-        &mut runtime,
-        "sender",
-        json!({"op": "decide", "line": "Ship the candidate?"}),
-    )
-    .unwrap();
-    let (asking, said) = asks_said(&mut runtime, &mut transitions);
-    assert_eq!((asking.group.as_str(), said), ("needs_you", 1));
-    let keys = asking.state.ask_keys.clone();
-    assert!(!keys.is_empty(), "a Needs You row names its asks");
-
-    for seq in [2, 4, 6] {
-        engine(&mut runtime, "working", seq);
-        let (working, said) = asks_said(&mut runtime, &mut transitions);
-        assert_eq!(
-            (
-                working.group.as_str(),
-                working.state.ask_keys.is_empty(),
-                said
-            ),
-            ("working", true, 0)
-        );
-        engine(&mut runtime, "idle", seq + 1);
-        let (back, said) = asks_said(&mut runtime, &mut transitions);
-        assert_eq!(
-            (back.group.as_str(), &back.state.ask_keys, said),
-            ("needs_you", &keys, 0),
-            "the same decision is not said again (seq {seq})"
-        );
-    }
-
-    let open = runtime.missions.book.missions[0]
-        .question
-        .as_ref()
-        .unwrap()
-        .key;
-    runtime
-        .answer_mission("mission-1", open, None, Some("yes".into()), false)
-        .unwrap();
-    asks_said(&mut runtime, &mut transitions);
-    command(
-        &mut runtime,
-        "sender",
-        json!({"op": "decide", "line": "Merge it too?"}),
-    )
-    .unwrap();
-    let (next, said) = asks_said(&mut runtime, &mut transitions);
-    assert_eq!(
-        (next.group.as_str(), said),
-        ("needs_you", 1),
-        "a new decision is said"
-    );
-    assert_ne!(next.state.ask_keys, keys);
 }
 
 /// One landing case: what the record holds, and what the core answers.
@@ -8480,11 +8604,11 @@ fn a_decision_about_several_nodes_is_the_operators_one_card_for_their_raises() {
     );
 }
 
-/// PRD mission-node-simple B5: a node that waits on the operator with no
-/// Needs You row to lay it on, neither the Conductor nor its worker, is
-/// told by notice once; one with a row standing is not.
+/// PRD mission-node-simple B5, mission-126 A1: a node that waits on the
+/// operator stands on its mission's own row, never on the Conductor's, so
+/// it is told by notice once, whether the Conductor is there or not.
 #[test]
-fn a_raise_with_no_row_to_lay_it_on_is_told_to_the_operator_once() {
+fn a_raise_only_the_operator_settles_is_told_to_the_operator_once() {
     use crate::delivery::worker::HumanNoticeKind;
     use crate::missions::AttentionReason;
     let fixture = conducting();
@@ -8504,18 +8628,13 @@ fn a_raise_with_no_row_to_lay_it_on_is_told_to_the_operator_once() {
         .is_empty()
     );
     runtime.save_missions();
-    // A raise only the operator settles reaches them at once, laid on the
-    // Conductor's row while it is there.
+    // A raise only the operator settles reaches them at once.
     assert_eq!(
         node_view(&runtime, "fix")
             .attention
             .map(|attention| attention.to),
         Some(crate::missions::AttentionTo::Operator)
     );
-    assert!(runtime.claim_mission_notices().is_empty());
-
-    runtime.delivery_observations.remove("sender");
-    runtime.snapshot.navigator.agents.clear();
     let notices = runtime.claim_mission_notices();
     assert_eq!(
         notices
@@ -8525,6 +8644,12 @@ fn a_raise_with_no_row_to_lay_it_on_is_told_to_the_operator_once() {
         [(HumanNoticeKind::MissionAttention, "mission-1", "Fix it")]
     );
     assert!(runtime.claim_mission_notices().is_empty(), "told once");
+    runtime.delivery_observations.remove("sender");
+    runtime.snapshot.navigator.agents.clear();
+    assert!(
+        runtime.claim_mission_notices().is_empty(),
+        "not again with no Conductor"
+    );
     let stored = runtime.missions.book.get("mission-1").unwrap();
     assert!(
         stored
@@ -8656,12 +8781,13 @@ fn a_mission_a_tool_keeps_asks_the_tools_cell_until_the_tool_lets_go() {
     );
 }
 
-/// PRD mission-node-simple B14, letter 19419: a mission whose node waits on
-/// the operator with no row to carry it is counted in its device's Needs You
-/// number, the one the Overview, the device rail and the sidebar read, and
-/// named on that scope; while the Conductor's row carries it, it is not.
+/// PRD mission-node-simple B14, letter 19419, mission-126 A1: a mission
+/// whose node waits on the operator is counted once in its device's Needs
+/// You number, the one the Overview, the device rail and the sidebar read,
+/// and named on that scope, whether or not its Conductor's row is shown; the
+/// Conductor's row never carries it as well.
 #[test]
-fn a_mission_no_row_carries_is_counted_in_its_devices_needs_you() {
+fn a_mission_raise_is_counted_once_in_its_devices_needs_you_and_never_on_its_conductor() {
     use crate::missions::AttentionReason;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
@@ -8711,17 +8837,22 @@ fn a_mission_no_row_carries_is_counted_in_its_devices_needs_you() {
         )
     };
     let (asks, overview, needs_you, on_device) = counted(&mut runtime);
-    assert!(asks.is_empty(), "the Conductor's row carries it: {asks:?}");
+    assert_eq!(asks, ["mission-1"], "the mission's own row carries it");
+    let conductor = &runtime.snapshot.navigator.agents[0];
+    assert_eq!(conductor.ask_subject, None);
+    assert_ne!(
+        conductor.group, "needs_you",
+        "the Conductor's row says it not again"
+    );
     runtime.delivery_observations.remove("sender");
     runtime.snapshot.navigator.agents.clear();
     let (asks, after_overview, after_needs_you, after_device) = counted(&mut runtime);
     assert_eq!(asks, ["mission-1"]);
-    // One item either way: the Conductor's row while it carried the raise,
-    // the mission once no row does.
+    // One item either way: the mission's, never the Conductor's row too.
     assert_eq!((overview, needs_you), (1, 1));
     assert_eq!((after_overview, after_needs_you), (1, 1));
     let (before, after) = (on_device.unwrap(), after_device.unwrap());
-    assert_eq!((before.1, before.2), (1, 1));
+    assert_eq!(before, (vec!["mission-1".to_owned()], 1, 1));
     assert_eq!(after, (vec!["mission-1".to_owned()], 1, 1));
     // Counted once however often it is published.
     assert_eq!(counted(&mut runtime).1, after_overview);
@@ -8737,13 +8868,7 @@ fn a_mission_no_row_carries_is_counted_in_its_devices_needs_you() {
     assert!(asks.is_empty(), "{asks:?}");
     assert_eq!((overview, needs_you), (0, 0));
     assert_eq!(on_device.unwrap(), (Vec::<String>::new(), 0, 0));
-    assert!(
-        runtime.snapshot.missions.items[0]
-            .nodes
-            .iter()
-            .filter_map(|node| node.attention.as_ref())
-            .all(|attention| !attention.item)
-    );
+    assert!(runtime.snapshot.missions.items[0].asks.is_empty());
     let book = runtime.missions.book.clone();
     drop(runtime);
     let restarted = conducting();
@@ -8754,14 +8879,13 @@ fn a_mission_no_row_carries_is_counted_in_its_devices_needs_you() {
     assert_eq!(overview, 0);
 }
 
-/// PRD mission-node-simple B14, review 4 P1-2: a raise that reached the
-/// operator is on a row only while a row shown now carries it. A resting
-/// Conductor's row does; a working Conductor's row, a worker whose
-/// registration stands with no row shown, and no row at all do not, and
-/// then the mission is its device's own Needs You item and the operator is
-/// told by notice.
+/// PRD mission-node-simple B14, mission-126 A1: a raise that reached the
+/// operator stands on its mission's own row whatever carries the mission:
+/// a resting Conductor's row, a working one, a worker's registration with no
+/// row shown or none at all. No agent row ever carries it, and the operator
+/// is told once by notice.
 #[test]
-fn a_raise_is_on_a_row_only_while_a_row_shown_carries_it() {
+fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
     use crate::missions::AttentionReason;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
@@ -8782,9 +8906,12 @@ fn a_raise_is_on_a_row_only_while_a_row_shown_carries_it() {
     runtime.save_missions();
     let shown = |runtime: &mut Runtime| {
         runtime.snapshot_delta_payload(0);
-        let on_row = node_view(runtime, "fix")
-            .attention
-            .map(|attention| attention.on_row);
+        let on_row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .any(|row| row.ask_subject.is_some());
         let device = runtime
             .snapshot
             .navigator
@@ -8795,28 +8922,17 @@ fn a_raise_is_on_a_row_only_while_a_row_shown_carries_it() {
         (on_row, device.agent_scope.mission_asks.clone())
     };
 
-    // A resting Conductor's row carries it.
-    assert_eq!(shown(&mut runtime), (Some(true), vec![]));
-    assert_eq!(
-        runtime.snapshot.navigator.agents[0].ask_subject,
-        Some(crate::model::AskSubject::MissionAttention {
-            node: "Fix it".into(),
-            reason: AttentionReason::ConductorFailed,
-            unmet: 0,
-        })
-    );
-    assert!(runtime.claim_mission_notices().is_empty());
+    // A resting Conductor's row carries nothing of it.
+    assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
+    assert_eq!(runtime.claim_mission_notices().len(), 1, "told once");
 
     // A working Conductor's row shows its work and carries nothing.
     let mut working = vec![conductor_row()];
     working[0].set_activity("working");
     runtime.lay_plan_reviews(crate::node::TEST_NODE, &mut working);
     runtime.snapshot.navigator.agents = working;
-    assert_eq!(
-        shown(&mut runtime),
-        (Some(false), vec!["mission-1".to_owned()])
-    );
-    assert_eq!(runtime.claim_mission_notices().len(), 1, "told once");
+    assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
+    assert!(runtime.claim_mission_notices().is_empty(), "not told again");
 
     // The Conductor gone, a worker whose registration stands with no row
     // shown carries nothing either.
@@ -8855,17 +8971,11 @@ fn a_raise_is_on_a_row_only_while_a_row_shown_carries_it() {
         .unwrap()
         .agent_id = Some("agent-2".into());
     runtime.save_missions();
-    assert_eq!(
-        shown(&mut runtime),
-        (Some(false), vec!["mission-1".to_owned()])
-    );
+    assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
 
     // With no registration either, it stays the mission's own item.
     runtime.delivery_ledger = Ok(Arc::new(crate::delivery::ledger::Ledger::default()));
-    assert_eq!(
-        shown(&mut runtime),
-        (Some(false), vec!["mission-1".to_owned()])
-    );
+    assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
 }
 
 /// The Conductor's row at `seq`, working or resting (`idle`) or finished
@@ -8952,7 +9062,7 @@ fn conductor_announced(
     (row, notices)
 }
 
-/// A raise only the operator settles, laid on the Conductor's row.
+/// A raise only the operator settles on node `node`.
 fn raise_on(runtime: &mut Runtime, node: &str, now: u64) {
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     let reason = crate::missions::AttentionReason::ConductorFailed;
@@ -8960,155 +9070,52 @@ fn raise_on(runtime: &mut Runtime, node: &str, now: u64) {
     runtime.save_missions();
 }
 
-/// A running mission whose resting Conductor, with its worker working,
-/// carries a raise the operator read; the raise the read row shows.
-fn conductor_with_a_read_raise(
-    runtime: &mut Runtime,
-    transitions: &mut crate::agent_state::push::Transitions,
-) -> crate::model::SidebarAgentSnapshot {
-    running(runtime);
-    conductor_turn(runtime, "idle", 1, true);
-    conductor_announced(runtime, transitions);
-    raise_on(runtime, "fix", crate::runtime::unix_milliseconds());
-    let (asking, notices) = conductor_announced(runtime, transitions);
-    assert_eq!((asking.group.as_str(), asking.unread), ("needs_you", true));
-    assert_eq!(notices.len(), 1);
-    runtime.set_operator_focus(Some("sender".into()));
-    runtime.set_operator_focus(None);
-    let (read, notices) = conductor_announced(runtime, transitions);
-    assert!(!read.unread);
-    assert!(notices.is_empty());
-    // Read, it leaves 내 차례 (operator decision 2026-11-23).
-    assert_eq!(read.group, "seen");
-    read
-}
-
-/// The operator's report of 2026-11-09: a Conductor's row carrying a raise
-/// they had read lit up again, and was announced again, each time a worker's
-/// letter woke the Conductor and it rested on its workers. The raise they
-/// read stays read through the Conductor's work and its rest on the workers
-/// still working, a proven wait that needs no Hide AI; another raise is
-/// news, one notice (docs/status-model.md, A question laid on a row stays
-/// read).
+/// Mission-126 A1: a raise only the operator settles is its mission's ask
+/// and never rides on its Conductor's row, whether the Conductor rests on its
+/// worker, works or finishes, so the row is never in 내 차례 or announced for
+/// it; the Conductor's own question stands on its row alone, with nothing of
+/// the mission counted behind it.
 #[test]
-fn a_raise_the_operator_read_stays_read_while_its_conductor_works_and_rests() {
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    assert!(runtime.ai_settings.is_none(), "Hide AI is off: no label");
-    let mut transitions = crate::agent_state::push::Transitions::default();
-    let read = conductor_with_a_read_raise(&mut runtime, &mut transitions);
-
-    // A worker's letter wakes the Conductor; it works, then rests on its
-    // worker still working.
-    conductor_turn(&mut runtime, "working", 2, true);
-    let (working, notices) = conductor_announced(&mut runtime, &mut transitions);
-    assert_eq!(working.ask_subject, None, "a working row carries no raise");
-    assert!(notices.is_empty());
-    conductor_turn(&mut runtime, "done", 3, true);
-    let (rested, notices) = conductor_announced(&mut runtime, &mut transitions);
-    assert_eq!(rested.ask_subject, read.ask_subject);
-    assert_eq!(
-        (rested.group.as_str(), rested.demand.as_str(), rested.unread),
-        ("seen", "question", false)
-    );
-    assert!(notices.is_empty(), "the raise read is not announced again");
-    assert!(
-        rested.revisit.is_some_and(|revisit| revisit.read_ask),
-        "it is still the operator's to answer"
-    );
-
-    // Another raise beside it is news, once.
-    raise_on(
-        &mut runtime,
-        "cause",
-        crate::runtime::unix_milliseconds() + 1,
-    );
-    let (more, notices) = conductor_announced(&mut runtime, &mut transitions);
-    assert_eq!((more.group.as_str(), more.unread), ("needs_you", true));
-    assert_eq!(notices.len(), 1);
-}
-
-/// A raise the operator read, then a turn Hide AI reads as a new question:
-/// the question stands in 내 차례 with the raise counted behind it (`외 1건`),
-/// announced once; answered at the pane, the Conductor works and rests on
-/// its worker again with the raise still read and nothing announced
-/// (docs/status-model.md, A question laid on a row stays read).
-#[test]
-fn a_read_raise_counts_behind_a_hide_ai_question_and_stays_read_once_it_is_answered() {
+fn a_raise_never_rides_on_its_conductors_row_and_its_own_question_stays_there() {
+    use crate::agent_state::push::NoticeState;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let mut transitions = crate::agent_state::push::Transitions::default();
-    let read = conductor_with_a_read_raise(&mut runtime, &mut transitions);
-    let raise = read.laid_asks.clone();
+    running(&mut runtime);
+    conductor_turn(&mut runtime, "idle", 1, true);
+    conductor_announced(&mut runtime, &mut transitions);
+    raise_on(&mut runtime, "fix", crate::runtime::unix_milliseconds());
+    for (status, seq) in [("idle", 2), ("working", 3), ("done", 4)] {
+        conductor_turn(&mut runtime, status, seq, true);
+        let (row, notices) = conductor_announced(&mut runtime, &mut transitions);
+        assert_eq!(
+            (row.ask_subject.clone(), row.laid_asks.len()),
+            (None, 0),
+            "{status}"
+        );
+        assert_ne!(row.group, "needs_you", "{status}");
+        assert!(
+            notices
+                .iter()
+                .all(|notice| notice.state != NoticeState::NeedsYou),
+            "{status}: {notices:?}"
+        );
+        assert_eq!(mission_turn(&mut runtime).0, ["mission-1"], "{status}");
+    }
 
-    conductor_turn(&mut runtime, "working", 2, true);
-    conductor_turn_asking(&mut runtime, "idle", 3, true, Some("배포 순서 정하기"));
+    conductor_turn_asking(&mut runtime, "idle", 5, true, Some("배포 순서 정하기"));
     let (asking, notices) = conductor_announced(&mut runtime, &mut transitions);
     assert_eq!(
         (
             asking.group.as_str(),
-            asking.unread,
             asking.demand.as_str(),
-            asking.asks_behind
+            asking.asks_behind,
+            asking.state.ask.as_ref().map(|ask| ask.more)
         ),
-        ("needs_you", true, "question", 1)
+        ("needs_you", "question", 0, Some(0))
     );
-    assert_eq!(asking.state.ask.as_ref().map(|ask| ask.more), Some(1));
-    assert_eq!(notices.len(), 1, "the question is announced once");
-
-    runtime.set_operator_focus(Some("sender".into()));
-    let kept = runtime.snapshot.ui_state.pane_read_records["sender"]
-        .read_asks
-        .clone()
-        .unwrap();
-    assert!(raise.is_subset(&kept), "{kept:?}");
-    conductor_turn(&mut runtime, "working", 4, true);
-    conductor_turn(&mut runtime, "done", 5, true);
-    runtime.set_operator_focus(None);
-    let (rested, notices) = conductor_announced(&mut runtime, &mut transitions);
-    assert_eq!(
-        (rested.group.as_str(), rested.unread, rested.asks_behind),
-        ("seen", false, 0)
-    );
-    assert_eq!(rested.ask_subject, read.ask_subject);
-    assert!(notices.is_empty(), "the raise read is not announced again");
-}
-
-/// The same Conductor finishing other work with no worker running: its turn
-/// is news in 읽을 것, announced once, with the raise it read counted behind
-/// it (`외 N건`); read, the raise leads the row again (docs/status-model.md,
-/// A question laid on a row stays read).
-#[test]
-fn a_conductor_finishing_other_work_under_a_read_raise_is_news_with_the_raise_behind() {
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    let mut transitions = crate::agent_state::push::Transitions::default();
-    let read = conductor_with_a_read_raise(&mut runtime, &mut transitions);
-
-    conductor_turn(&mut runtime, "working", 2, false);
-    conductor_turn(&mut runtime, "done", 3, false);
-    let (finished, notices) = conductor_announced(&mut runtime, &mut transitions);
-    assert_eq!(
-        (
-            finished.group.as_str(),
-            finished.unread,
-            finished.asks_behind
-        ),
-        ("done", true, 1)
-    );
-    assert_eq!(notices.len(), 1, "the finish is announced once");
-    assert_eq!(
-        notices[0].state,
-        crate::agent_state::push::NoticeState::Done
-    );
-
-    runtime.set_operator_focus(Some("sender".into()));
-    runtime.set_operator_focus(None);
-    let (again, notices) = conductor_announced(&mut runtime, &mut transitions);
-    assert_eq!((again.group.as_str(), again.unread), ("seen", false));
-    assert_eq!(again.ask_subject, read.ask_subject);
-    assert_eq!(again.asks_behind, 0);
-    assert!(notices.is_empty());
+    assert_eq!(notices.len(), 1, "its own question is announced");
+    assert_eq!(mission_turn(&mut runtime).0, ["mission-1"]);
 }
 
 /// The fix node of `running_criteria_mission`, its pull request 7 merged
@@ -12151,6 +12158,31 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
         view.conductor_letters.map(|held| (held.count, held.reason)),
         Some((1, HeldFor::Draft))
     );
+    // Mission-126 A1: the held letters are the mission's ask, on its one
+    // row, and a worker raised only because its own letter is held there is
+    // said by them, not again.
+    use crate::runtime::mission_asks::MissionAskKind;
+    assert_eq!(
+        mission_turn(&mut runtime),
+        (vec!["mission-1".to_owned()], vec![MissionAskKind::Letters])
+    );
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    let mut worker = conductor_row();
+    worker.pane_id = "recipient".into();
+    worker.escalation = Some(crate::agent_state::escalation::Escalation {
+        cause: crate::agent_state::escalation::Cause::Draft,
+        letter_id: Some(draft.clone()),
+        since_unix_ms: Some(1),
+        human_notice: false,
+    });
+    runtime.snapshot.navigator.agents = vec![conductor_row(), worker];
+    assert_eq!(mission_turn(&mut runtime).1, [MissionAskKind::Letters]);
+    runtime.snapshot.navigator.agents.clear();
 
     let unreachable = conductor_letter(&mut runtime, 3 * MINUTE);
     runtime
@@ -12188,6 +12220,11 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     assert_eq!(held(&runtime), None, "delivered letters leave");
     assert!(runtime.delivery_holds.letters.contains_key(&fresh));
+    assert_eq!(
+        mission_turn(&mut runtime),
+        (vec![], vec![]),
+        "and so does the ask"
+    );
 
     // A letter that ended with no recipient asks nothing of the operator:
     // it went to a Conductor that is gone, and only its sender sees it
@@ -13701,9 +13738,10 @@ fn a_first_decision_lists_the_newest_views_since_the_mission_began_up_to_the_cap
 }
 
 /// A decision's Views moving tells the operator nothing new: a View the
-/// Conductor opens after asking, or a linked one closing, leaves its row's
-/// group, demand, read state and signals as they were, so no notice goes
-/// and the Needs You count stays; only the eye's count follows.
+/// Conductor opens after asking, or a linked one closing, leaves the
+/// mission's ask as it was (asked when it was asked, the one Needs You item
+/// it was), so no notice goes and the count stays; only the card's count of
+/// open Views follows.
 #[test]
 fn a_decisions_views_moving_tell_the_operator_nothing_new() {
     let fixture = conducting();
@@ -13720,31 +13758,28 @@ fn a_decisions_views_moving_tell_the_operator_nothing_new() {
         json!({"op": "decide", "line": "Ship it?"}),
     )
     .unwrap();
-    let told = |row: &crate::model::SidebarAgentSnapshot| {
-        (
-            row.group.clone(),
-            row.demand.clone(),
-            row.unread,
-            row.state_change_seq,
-            row.laid_since_unix_ms,
-            row.descendant_signals.clone(),
-        )
+    let told = |runtime: &mut Runtime| {
+        let turn = mission_turn(runtime);
+        let mission = &runtime.snapshot.missions.items[0];
+        let open = mission
+            .decision_views
+            .iter()
+            .filter(|view| !view.closed)
+            .count();
+        (turn, mission.asks.clone(), open)
     };
-    let views = |row: &crate::model::SidebarAgentSnapshot| match &row.ask_subject {
-        Some(crate::model::AskSubject::MissionDecision { views, .. }) => *views,
-        other => panic!("the row asks the decision: {other:?}"),
-    };
-    let asked = conductor_shown(&mut runtime);
-    assert_eq!((asked.group.as_str(), views(&asked)), ("needs_you", 1));
+    let (asked_turn, asked, open) = told(&mut runtime);
+    assert_eq!(asked_turn.0, ["mission-1"]);
+    assert_eq!(open, 1);
 
     let later = project_view(&mut runtime, "/checkouts/fixture/later.md");
     runtime.link_mission_view(&key, &later, "sender", 20);
     runtime
         .change_front_layout(&key, |layout, _| Ok(((), layout.remove(&page).is_some())))
         .unwrap();
-    let moved = conductor_shown(&mut runtime);
-    assert_eq!(told(&moved), told(&asked));
-    assert_eq!(views(&moved), 0);
+    let (moved_turn, moved, open) = told(&mut runtime);
+    assert_eq!((moved_turn, moved), (asked_turn, asked));
+    assert_eq!(open, 0);
 }
 
 /// What the Conductor opened belongs to the mission, not to one agent: a
@@ -14661,7 +14696,7 @@ fn a_gate_with_no_conductor_is_raised_to_the_operator_until_one_comes_back() {
         .unwrap();
     let view = node_view(&runtime, "fix");
     assert_eq!(view.gate.unwrap().state, GateState::Ahead);
-    assert!(view.attention.is_none_or(|attention| !attention.item));
+    assert_eq!(mission_turn(&mut runtime), (vec![], vec![]));
 }
 
 /// A running mission whose deploy node `ship`, with its start gate, waits on
@@ -16252,24 +16287,20 @@ fn conductors_raise() -> Expected {
 }
 
 /// A raise only the operator settles (`operator_first`): its own path, one
-/// card per node as before, laid on the resting Conductor's row (`외 N건`)
-/// while it is there, the mission's own item with no Conductor; never in the
-/// safety net.
+/// card per node as before, all on the mission's one 내 차례 row (`외 N건`)
+/// whether or not a Conductor is there, never on the Conductor's row
+/// (mission-126 A1); never in the safety net.
 fn operators_raise() -> Expected {
-    let present = OperatorTurn {
+    let item = OperatorTurn {
         node_cards: 5,
-        row_asks: 1,
+        row_asks: 0,
         safety_net: None,
-        mission_item: false,
+        mission_item: true,
     };
     Expected {
-        absent: OperatorTurn {
-            row_asks: 0,
-            mission_item: true,
-            ..present
-        },
-        present_19: OperatorTurn { ..present },
-        present_20: present,
+        absent: OperatorTurn { ..item },
+        present_19: OperatorTurn { ..item },
+        present_20: item,
     }
 }
 

@@ -269,6 +269,13 @@ describe("what the detail opens as a card tab on a desk (D-09)", () => {
 });
 
 describe("a row drawn as the sidebar's 내 차례 row (B5; operator decision 2026-12-04, list-tidy option 가)", () => {
+  it("leads a mission's one row with what its core asked first and counts the rest with the next named, as the sidebar does (mission-126 A1)", async () => {
+    const asks = [{ kind: "decision" as const, since_unix_ms: 1 }, { kind: "takeover" as const, since_unix_ms: 2 }];
+    const both = mission("mission-1", { decision: "Which order?", asks, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true } });
+    const { q } = await mount({ missions: { items: [both] } });
+    expect(q('[data-mission-row="mission-1"] [data-mission-row-text]')?.textContent).toBe("Which order? · +1 more (No Conductor · Nothing left but the report)");
+  });
+
   it("draws a status mark, the number, the title and one line, orange only on a 내 차례 row, no pill, and its action at the line's end shown on hover and focus", async () => {
     const gone = mission("mission-4", { conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true } });
     const { q, press, actions } = await mount({ missions: { items: [mission("mission-1", { decision: "Which order?" }), gone] } });

@@ -39,8 +39,8 @@ pub struct PhoneMissions {
     /// Missions past the caps, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The listed missions that are their own 내 차례 item, no Conductor's or
-    /// worker's row carrying it (a merge due, a safety net, a raise), oldest
+    /// The listed missions that ask the operator anything (`PhoneMission::asks`),
+    /// each its own 내 차례 item, never a Conductor's row as well, oldest
     /// first as the core counts them in Needs You
     /// (`navigator.agent_scope.mission_asks`): the phone draws and counts
     /// them in the group `own_groups.mission_asks` names, as the desktop
@@ -91,6 +91,11 @@ pub struct PhoneMission {
     /// The mission's one card for the raises its Conductor has not settled
     /// (`MissionView::safety_net`), which the shared 내 차례 rule reads.
     pub safety_net: Option<PhoneSafetyNet>,
+    /// Everything the mission asks of the operator now, the first asked
+    /// first (`MissionView::asks`): its 내 차례 row leads with the first and
+    /// counts the rest. Empty while it asks nothing, and sent even then: a
+    /// core before it sends none, which the phone reads by its older rule.
+    pub asks: Vec<PhoneAsk>,
     /// The lines the Conductor skipped on its own (`MissionView::skipped_alone`):
     /// the detail's `Conductor가 정한 것`. Left out with the steps of a
     /// finished mission that has no room for them.
@@ -200,8 +205,6 @@ pub struct PhoneAttention {
     pub reference: Option<crate::code_host::ChangeRequestRef>,
     pub to: String,
     pub since_unix_ms: u64,
-    pub on_row: bool,
-    pub item: bool,
 }
 
 /// Where a node's work is on its way to main (`NodeLanding`), copied variant
@@ -547,8 +550,25 @@ pub struct PhoneDecisionReopen {
     pub refused: bool,
 }
 
+/// One thing a mission asks of the operator (`MissionAskView`), its words cut.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PhoneAsk {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human: Option<PhoneHuman>,
+    pub since_unix_ms: u64,
+}
+
 /// What a person's turn asks and where, as a step's waiting reason says it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneHuman {
     pub kind: String,
     pub place: String,
@@ -577,6 +597,8 @@ struct MissionIn {
     conductor_letters: Option<PhoneHeldLetters>,
     #[serde(default)]
     safety_net: Option<PhoneSafetyNet>,
+    #[serde(default)]
+    asks: Vec<PhoneAsk>,
     #[serde(default)]
     skipped_alone: Vec<PhoneSkip>,
     #[serde(default)]
@@ -1332,6 +1354,18 @@ fn phone_mission(
                 .collect(),
             ..net
         }),
+        asks: mission
+            .asks
+            .into_iter()
+            .map(|ask| PhoneAsk {
+                line: ask.line.as_deref().map(cut),
+                human: ask.human.map(|human| PhoneHuman {
+                    place: cut(&human.place),
+                    ..human
+                }),
+                ..ask
+            })
+            .collect(),
         skipped_alone: mission
             .skipped_alone
             .into_iter()
@@ -1513,6 +1547,34 @@ mod tests {
             serde_json::to_value(&missions).unwrap()["asks"],
             json!(["m2", "m1"])
         );
+    }
+
+    /// Mission-126 A1: what a mission asks of the operator reaches the phone
+    /// as the core ordered it, its words cut, so the phone's row leads with
+    /// the same first ask; a mission that asks nothing sends an empty list.
+    #[test]
+    fn a_missions_asks_reach_the_phone_in_the_cores_order_with_their_words_cut() {
+        let long = "x".repeat(400);
+        let mut asking = mission("m1", 10, "running", vec![node("a", json!({}))]);
+        asking["asks"] = json!([
+            {"kind": "worker_blocked", "node": "a", "cause": "child_blocked", "line": long, "since_unix_ms": 1},
+            {"kind": "human_turn", "node": "a", "human": {"kind": "auth", "place": long}, "since_unix_ms": 2},
+            {"kind": "safety_net", "since_unix_ms": 3},
+        ]);
+        let quiet = mission("m2", 11, "running", vec![node("a", json!({}))]);
+        let missions = projected(&rest(vec![asking, quiet], json!({})));
+        let asks = &missions.find("m1").unwrap().asks;
+        assert_eq!(
+            asks.iter().map(|ask| ask.kind.as_str()).collect::<Vec<_>>(),
+            ["worker_blocked", "human_turn", "safety_net"]
+        );
+        assert_eq!(asks[0].line.as_deref(), Some(cut(&long).as_str()));
+        assert_eq!(asks[1].human.as_ref().unwrap().place, cut(&long));
+        assert!(cut(&long).chars().count() < long.chars().count());
+        let wire = serde_json::to_value(&missions).unwrap();
+        let items = wire["items"].as_array().unwrap();
+        let quiet = items.iter().find(|item| item["id"] == "m2").unwrap();
+        assert_eq!(quiet["asks"], json!([]));
     }
 
     #[test]

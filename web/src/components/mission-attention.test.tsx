@@ -26,7 +26,7 @@ async function draw({ present, choices, criteria = [], reason = "worker_ended" }
   useShellStore.setState({ rest, connection: "live" });
   const mission = { id: "m", workspace_id: "w", conductor: { present } } as unknown as Mission;
   const node = { key: "n", pr: 7, pr_state: "mergeable", external: null, criteria } as unknown as MissionNode;
-  const attention: MissionAttention = { reason, pr: null, to: "operator", since_unix_ms: 5, on_row: false, item: true, choices };
+  const attention: MissionAttention = { reason, pr: null, to: "operator", since_unix_ms: 5, choices };
   const sent: unknown[] = [];
   const container = document.createElement("div");
   document.body.append(container);

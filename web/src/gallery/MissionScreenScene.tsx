@@ -61,7 +61,7 @@ export function MissionScreenScene({ theme, scale, content, state, window }: Mis
       if (!asked || !raised) throw new Error("sent scene needs a mission with a decision and another running one with a working node");
       asked.question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: now - 5 * 60_000 };
       asked.answer = { key: 1, text: "자주 쓰는 순서로", option: 1, state: "waiting", hold: "working" };
-      raised.attention = { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 4 * 60_000, on_row: false, item: false, choices: ["leave", "drop"] };
+      raised.attention = { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 4 * 60_000, choices: ["leave", "drop"] };
     }
     scene.rest.missions = state === "empty" ? { items: [] } : state === "failed" ? { items: [], failed: "mission book: unreadable" } : { items: missions };
     if (state === "loading") delete scene.rest.missions;

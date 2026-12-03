@@ -15,7 +15,7 @@ import { cn } from "../lib/utils";
 import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer } from "../missionAnswer";
 import { STATE_PILL } from "../missionList";
 import { landsInDestination } from "../missionOptions";
-import { DECISION_VIEWS_SHOWN, attentionReasonText, decisionAnswered, gatesAhead, missionCells, missionOpen, safetyNetUnsettledText, skipWords } from "../missions";
+import { DECISION_VIEWS_SHOWN, attentionReasonText, decisionAnswered, gatesAhead, missionCells, missionOpen, safetyNetLine, safetyNetUnsettledText, skipWords } from "../missions";
 import { answerMission, askMissionMaterial, openDetail, reopenMissionView, settleMissionAnswer } from "./connection";
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
@@ -111,7 +111,7 @@ function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: Mi
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
   const count = net.nodes.length;
-  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : t("mission.net.line", { count });
+  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t);
   return (
     <section className="mt-lg flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/40 bg-card px-md py-md" data-phone-safety-net={net.conductor_present ? "present" : "absent"}>
       <p className="flex min-w-0 items-center gap-sm text-body font-semibold text-mission-hold">
