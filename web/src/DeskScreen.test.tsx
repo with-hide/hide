@@ -1380,6 +1380,30 @@ describe("Hide Bot's room", () => {
     expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
   });
 
+  // Review round 1 (C3): a chip on an earlier page is dimmed from that page's read, and a sweep drops the earlier
+  // replies, which no newer read checked, until a scroll up reads them again.
+  it("dims a gone thread's chip on an earlier page, and reads the earlier replies again after a sweep", async () => {
+    const reply: DeskItem = { kind: "reply", id: 10, agent: "claude", text: "newest", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const naming: DeskItem = { kind: "user", id: 5, text: "@thread(7 old) 처럼 고쳐 줘", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }] };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = pageOf(thread([reply]), rev);
+      return one.read.before === undefined ? { ok: true, value: { ...page, more: true, gone_threads: [] } } : { ok: true, value: { ...page, items: [naming], more: false, gone_threads: [7] } };
+    };
+    await render(desk(), undefined, thread([reply]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`), "the earlier page's read names it gone").not.toBeNull();
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, sweep_rev: 1 } }));
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier replies wait for a scroll up").toBeNull();
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`)).not.toBeNull();
+  });
+
   it("opens the checkout a project chip names", async () => {
     await render(desk(), undefined, thread([{ kind: "user", id: 1, text: "@project(/work/repo-home repo) fix the build", at_ms: 0, mentions: [repo] }]));
     await press("[data-mention-chip='project']");

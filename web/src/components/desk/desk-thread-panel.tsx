@@ -44,7 +44,11 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
  * loaded in front of the newest page; a thread no longer kept answers
  * `thread_not_found` (B45). A read, newest or earlier, that answers after
- * the thread changed is dropped.
+ * the thread changed is dropped. Each read names the threads its chips point
+ * to that are gone (`gone_threads`), and a thread once gone stays gone, so
+ * the held page keeps every read's; a sweep drops the earlier replies, whose
+ * chips no newer read checked, and a later scroll up reads them again
+ * (review round 1, C3).
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
@@ -53,6 +57,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   const earlierLoaded = useRef(false);
   const asked = useRef(0);
   const current = useRef(thread);
+  const swept = useRef(sweep);
   useEffect(() => {
     current.current = thread;
     earlierLoaded.current = false;
@@ -60,13 +65,17 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   }, [thread]);
   useEffect(() => {
     const call = ++asked.current;
+    if (swept.current !== sweep) {
+      swept.current = sweep;
+      earlierLoaded.current = false;
+    }
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
       const first = answer.value.items[0]?.id ?? Infinity;
       setHeld((now) => {
         const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
-        return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more } : answer.value, state: "ready" };
+        return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
       });
     });
   }, [thread, rev, sweep]);
@@ -80,7 +89,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
         if (!now.page || now.page.items[0]?.id !== before) return now;
         const page = now.page;
         earlierLoaded.current = true;
-        return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more } };
+        return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more, gone_threads: goneOf(page, answer.value) } };
       });
     });
   }, [held.page, thread]);
@@ -91,6 +100,11 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
   return { ...held, earlier };
+}
+
+/** The gone threads two reads of one thread name together, each once. */
+function goneOf(held: { gone_threads: readonly number[] }, read: { gone_threads: readonly number[] }): number[] {
+  return [...new Set([...held.gone_threads, ...read.gone_threads])];
 }
 
 /** A session tab of the thread (B13): its card, its pane once it has one, ended or not. */
