@@ -159,7 +159,7 @@ test("the session beside Hide Bot comes back to the turn the operator was readin
     expect(reading).not.toBeNull();
 
     await awayAndBack(page);
-    if (!(await box.isVisible())) await row.click();
+    if (!(await box.isVisible())) await openBesideHideBot(page, pane);
     await expect.poll(() => placeIn(box)).toEqual(reading);
   } finally {
     daemon.stop();
