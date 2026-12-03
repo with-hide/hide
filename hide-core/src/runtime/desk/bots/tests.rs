@@ -187,6 +187,59 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
     assert_eq!(read[1]["words"], "Answer in English.");
 }
 
+#[test]
+fn a_create_check_validates_settings_and_capacity_without_making_a_bot() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _) = started(root.path());
+    for (edit, code) in [
+        (json!({"name": " "}), "desk_bot_name_empty"),
+        (
+            json!({"name": "Writer", "project": "missing"}),
+            "desk_bot_project_unknown",
+        ),
+        (
+            json!({"name": "Writer", "effort": "x".repeat(129)}),
+            "desk_bot_value_long",
+        ),
+    ] {
+        let mut edit = edit;
+        edit["check"] = json!(true);
+        edit["intent"] = json!("make");
+        assert_eq!(make(&mut runtime, edit), Err(code.into()));
+    }
+
+    assert_eq!(
+        make(
+            &mut runtime,
+            json!({"name": "Writer", "check": true, "intent": "writer"})
+        ),
+        Ok(json!({"bot": ""}))
+    );
+    assert_eq!(bots(&runtime).len(), 1);
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Writer", "intent": "writer"})),
+        Ok(json!({"bot": "b1"}))
+    );
+    for _ in 2..32 {
+        make(&mut runtime, json!({"name": "Another"})).unwrap();
+    }
+    assert_eq!(
+        make(
+            &mut runtime,
+            json!({"name": "One more", "check": true, "intent": "extra"})
+        ),
+        Err("desk_bots_full".into())
+    );
+    assert_eq!(
+        make(
+            &mut runtime,
+            json!({"name": "Writer", "check": true, "intent": "writer"})
+        ),
+        Ok(json!({"bot": "b1"})),
+        "the original key finds its bot even when the list is full"
+    );
+}
+
 /// D-36: the bound a change is checked against before it is kept is never
 /// below what the list writes, escapes and a delete's thread numbers
 /// included.
@@ -984,6 +1037,52 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     let send = sent(&received);
     assert_eq!(send.bot.made, None);
     assert_eq!(send.bot.brief, hide_desk::BotBrief::default());
+}
+
+/// B25: the default bot also turns on a Memory project and reads it for
+/// new sessions. Its existing working folder determines the project.
+#[test]
+fn the_default_bot_switches_and_reads_memory_of_its_working_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _) = started(root.path());
+    let runtime = shared(runtime);
+    let edit = |runtime: &mut Runtime, on| {
+        call(runtime, json!({"bot_edit": {"id": "hide", "memory": on}})).unwrap();
+    };
+    edit(&mut runtime.lock().unwrap(), true);
+    wait_for("the default bot's Memory to be on", || {
+        memory_on(root.path()).is_some_and(|on| on.len() == 1)
+    });
+    let (runtime, received) = restart(root.path(), runtime);
+    let mut guard = runtime.lock().unwrap();
+    guard.desk.stored.settings.threads_cap = 2;
+    post(&mut guard, None, "first after restart").unwrap();
+    let send = sent(&received);
+    assert!(send.bot.made.is_none());
+    let memory = send
+        .bot
+        .memory
+        .expect("the seat reads the bot's Memory")
+        .memory;
+    let work = hide_desk::adapter::work_dir(&desk_folder(root.path()));
+    let work = hide_platform::fs::identity::canonical(&work).unwrap();
+    assert_eq!(memory.root, hide_platform::path::to_wire_lossy(&work));
+    assert_eq!(memory_on(root.path()), Some(vec![memory.id.clone()]));
+
+    edit(&mut guard, false);
+    post(&mut guard, None, "without Memory").unwrap();
+    assert!(sent(&received).bot.memory.is_none());
+    drop(guard);
+    wait_for("the default bot's Memory to be off", || {
+        memory_on(root.path()).is_some_and(|on| on.is_empty())
+    });
+    let store =
+        hide_memory::MemoryStore::open_read_only(&hide_memory::database_path(&state(root.path())))
+            .unwrap();
+    assert!(
+        store.project_state(&memory.id).is_ok(),
+        "what it kept stays"
+    );
 }
 
 /// B27, D-36: the seats are every bot's together: with one seat, a made

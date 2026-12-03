@@ -202,21 +202,29 @@ pub(crate) enum FolderRefused {
     Failed(String),
 }
 
-/// Made bot `bot`'s own folder under Desk's folder `desk`, judged name by
-/// name from Desk's folder as the machine spells it: the bots' folder and
-/// the bot's are each a folder of this account, no link, so a link at
-/// either never lends a bot another folder's identity, its Memory, a
-/// session's working folder or what a delete removes. With `make`, Desk's
-/// folder and each are made owner-only when they are not there, and nothing
-/// is made below one that is refused; without it, a folder not there yet is
-/// none. The one check a bot's Memory, its sessions and its delete ask.
+/// A made bot's own folder under Desk. With `make`, missing folders are
+/// made owner-only. Without it, a missing folder returns none.
 pub(crate) fn bot_folder(
     desk: &Path,
     bot: &str,
     make: bool,
 ) -> Result<Option<PathBuf>, FolderRefused> {
-    let names = folder_names(bot)?;
-    hide_platform::fs::below::dir_below(desk, &names, make).map_err(FolderRefused::of)
+    owned_folder(desk, &folder_names(bot)?, make)
+}
+
+/// The folder a bot's Memory uses. Hide uses the existing Desk work path.
+pub(crate) fn memory_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, FolderRefused> {
+    if bot == DEFAULT_BOT {
+        owned_folder(desk, &[hide_desk::adapter::WORK_FOLDER], true)
+    } else {
+        bot_folder(desk, bot, true)
+    }
+}
+
+/// Every name below Desk must belong to this account and be a folder with
+/// no link, so a different folder can never lend a bot its identity.
+fn owned_folder(desk: &Path, names: &[&str], make: bool) -> Result<Option<PathBuf>, FolderRefused> {
+    hide_platform::fs::below::dir_below(desk, names, make).map_err(FolderRefused::of)
 }
 
 /// The names from Desk's folder to made bot `bot`'s, as the layout names
