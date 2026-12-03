@@ -310,11 +310,17 @@ impl Runtime {
         by: impl Into<OpenedBy>,
     ) {
         let by = by.into();
+        // An agent's open keeps its time for the room's 개요 (PRD Hide Bot 2 B51).
+        let agent_at = matches!(by, OpenedBy::Agent(_)).then(unix_milliseconds);
         let stamped = self.change_view(key, view_id, |layout, stamp| {
             let display = layout
                 .display_mut(view_id)
                 .ok_or_else(|| crate::view_layout::LayoutError::UnknownDisplay(view_id.into()))?;
-            Ok(((), display.opened_as(by, stamp)))
+            let changed = display.opened_as(by, stamp);
+            if agent_at.is_some() {
+                display.agent_opened_unix_ms = agent_at;
+            }
+            Ok(((), changed))
         });
         if let Err(error) = stamped {
             crate::diagnostic!(serde_json::json!({

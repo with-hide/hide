@@ -104,6 +104,13 @@ fn a_session_opened_beside_desk_is_listed_newest_first_with_the_views_it_opened(
         listed.files[0].thread, None,
         "a session's file is no thread's"
     );
+    assert!(
+        listed
+            .files
+            .iter()
+            .all(|file| file.opened_at_unix_ms.is_some()),
+        "each says when its agent opened it (PRD Hide Bot 2 B51)"
+    );
     assert_eq!(listed.files_more, 0);
 }
 

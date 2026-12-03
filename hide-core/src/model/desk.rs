@@ -430,6 +430,9 @@ pub struct DeskGlanceFile {
     /// The bot of that thread or of that session's thread (B51), so a
     /// room's 개요 lists its own bot's files.
     pub bot: Option<String>,
+    /// When an agent last opened it (B51), none for a View stored before
+    /// this was kept.
+    pub opened_at_unix_ms: Option<u64>,
 }
 
 /// A chip's gone pane and the pane its session runs in now.

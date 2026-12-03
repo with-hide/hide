@@ -175,6 +175,7 @@ impl Runtime {
                     pane_id,
                     thread,
                     bot,
+                    opened_at_unix_ms: display.agent_opened_unix_ms,
                 },
             ));
         }

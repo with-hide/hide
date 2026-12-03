@@ -277,6 +277,12 @@ pub struct Display {
     /// first by it. 0 for a View stored before opens were stamped.
     #[serde(default)]
     pub opened_stamp: u64,
+    /// When an agent last opened it, by the wall clock (PRD Hide Bot 2
+    /// B51): what a bot room's 개요 says beside the session that opened it.
+    /// Absent for a View only the operator opened, and on one stored before
+    /// this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_opened_unix_ms: Option<u64>,
     /// What an agent opened here that the operator has not looked at yet
     /// (PRD unseen-agent-views D-07, D-19); absent once they have, and on a
     /// View stored before this was kept (D-27).
@@ -724,6 +730,7 @@ impl Layout {
             openers: Vec::new(),
             operator: false,
             opened_stamp: 0,
+            agent_opened_unix_ms: None,
             unseen: None,
             external: None,
             card: None,
