@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { createActions } from "../actions";
-import { missionFixture } from "../gallery/MissionScene";
+import { fixtureAsks, missionFixture } from "../gallery/MissionScene";
 import { clientI18n } from "../i18n/translator";
 import { missionAsks } from "../missions";
 import { useShellStore } from "../store";
@@ -18,9 +18,9 @@ const browserCanvas = vi.hoisted(() => {
 });
 afterAll(() => browserCanvas.restore());
 
-// PRD mission-node-simple B14 and the approved mockup: a mission with no
-// Conductor or worker row to carry what waits on the operator is its own
-// Needs You item, with 이어받기 and 확인하기 under the line that says why;
+// PRD mission-node-simple B14, mission-126 A1 and the approved mockups: a
+// mission is its own Needs You row for everything it asks, with 이어받기 and
+// 확인하기 under the line that says what it asked first and how much more;
 // the node's choices wait in the mission's 내 차례 card.
 afterEach(async () => {
   await clientI18n.changeLanguage("en");
@@ -61,7 +61,8 @@ it("offers no take over while a Conductor holds the mission, and its terminal fo
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("ko");
   const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
-  const held = { ...mission, conductor: { ...mission.conductor, present: true }, safety_net: { ...mission.safety_net!, conductor_present: true } };
+  const present = { ...mission, decision: null, question: null, conductor: { ...mission.conductor, present: true }, safety_net: { ...mission.safety_net!, conductor_present: true } };
+  const held = { ...present, asks: fixtureAsks(present) };
   useShellStore.setState({ rest, connection: "live" });
   const [ask] = missionAsks([held], [held.id]);
   const container = document.createElement("ul");
@@ -86,10 +87,11 @@ it("says which node's pull request is the operator's to merge on the mission's o
   const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
   const [first] = mission.nodes;
   const ready = { ...first!, status: "done" as const, pr: 37, pr_state: "merged" as const, finished_at_unix_ms: 1, attention: null, merge: { by: "operator" as const, why: "DB는 직접", state: "due" as const, prs: [31, 33] } };
-  const due = { ...mission, conductor: { ...mission.conductor, present: true }, safety_net: null, nodes: [ready] };
+  const present = { ...mission, decision: null, question: null, conductor: { ...mission.conductor, present: true }, safety_net: null, nodes: [ready], landing_order: [ready.key] };
+  const due = { ...present, asks: fixtureAsks(present) };
   useShellStore.setState({ rest, connection: "live" });
   const [ask] = missionAsks([due], [due.id]);
-  expect(ask?.kind).toBe("merge");
+  expect(ask?.lead.kind).toBe("landing");
   const container = document.createElement("ul");
   document.body.append(container);
   const root = createRoot(container);
@@ -97,7 +99,7 @@ it("says which node's pull request is the operator's to merge on the mission's o
   try {
     const row = container.querySelector<HTMLElement>(`[data-mission-ask="${due.id}"]`)!;
     expect(row.dataset.missionAskNode).toBe(ready.key);
-    expect(row.querySelector("[data-ask-line]")?.textContent).toContain(`${ready.title} · 머지할 차례 PR #33 +1`);
+    expect(row.querySelector("[data-ask-line]")?.textContent).toContain("머지할 차례 · #33 +1");
     const buttons = [...row.querySelectorAll<HTMLButtonElement>("[data-mission-ask-choices] button")].map((button) => button.textContent);
     expect(buttons).toEqual(["확인하기"]);
   } finally {
@@ -111,7 +113,8 @@ it("offers 확인하기, the Conductor's terminal and 치우기 on a right-click
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("ko");
   const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
-  const held = { ...mission, conductor: { ...mission.conductor, present: true }, safety_net: { ...mission.safety_net!, conductor_present: true } };
+  const present = { ...mission, decision: null, question: null, conductor: { ...mission.conductor, present: true }, safety_net: { ...mission.safety_net!, conductor_present: true } };
+  const held = { ...present, asks: fixtureAsks(present) };
   useShellStore.setState({ rest, connection: "live" });
   const [ask] = missionAsks([held], [held.id]);
   const sent: { kind: string; payload: unknown }[] = [];
@@ -126,6 +129,31 @@ it("offers 확인하기, the Conductor's terminal and 치우기 on a right-click
     expect(items.map((item) => item.textContent)).toEqual(["확인하기", "터미널로 이동", "치우기"]);
     await act(async () => items[2]!.click());
     expect(sent.filter((event) => event.kind === "mission_put_away").map((event) => event.payload)).toEqual([{ mission: held.id }]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+// Mission-126 A1: everything a mission asks stands on its one row, the first asked leading and the rest counted with the next named,
+// as the approved mockup draws `걸린 일 1건 · … · 외 1건 (bots 승인 기다림)`.
+it("leads the mission's one row with what it asked first and counts the rest with the next named", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await clientI18n.changeLanguage("ko");
+  const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
+  const net = { ...mission.safety_net!, conductor_present: true };
+  const [worker] = mission.nodes;
+  const both = { ...mission, decision: null, question: null, conductor: { ...mission.conductor, present: true }, safety_net: net, asks: [{ kind: "safety_net" as const, since_unix_ms: net.since_unix_ms }, { kind: "worker_blocked" as const, node: worker!.key, cause: "child_blocked" as const, since_unix_ms: net.since_unix_ms + 1 }] };
+  useShellStore.setState({ rest, connection: "live" });
+  const [ask] = missionAsks([both], [both.id]);
+  const container = document.createElement("ul");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<TooltipProvider><SidebarMissionRow ask={ask!} inset="0" actions={createActions(() => true)} /></TooltipProvider>));
+  try {
+    const line = container.querySelector<HTMLElement>("[data-ask-line]")!;
+    expect(line.dataset.missionAskLead).toBe("safety_net");
+    expect(line.textContent).toBe(`걸린 일 ${net.nodes.length}건 · Conductor가 아직 풀지 못했어요· 외 1건 (${worker!.title} · 승인 기다림)`);
+    expect(container.querySelectorAll("[data-mission-ask]")).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
   }

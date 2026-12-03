@@ -1553,7 +1553,7 @@ export type MissionAttentionTo = "conductor" | "operator";
 /** The `!` a node carries (`AttentionView`): why, the pull request it is about, who looks and since when, and, waiting on the operator, whether a Needs You row carries it; without one the mission itself is the Needs You item (D-19, B14). */
 /** `item`: the mission itself is a Needs You item for it, decided by the core (waits on the operator, no row carries it, the mission still asks, the node is not dropped). */
 /** `choices`: the operator's choices for it, in the order drawn, decided by the core (`AttentionReason::choices`); the screen draws them and decides none. */
-export type MissionAttention = { reason: MissionAttentionReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; to: MissionAttentionTo; since_unix_ms: number; on_row: boolean; item: boolean; choices: MissionOperatorAction[]; unmet_nodes?: number };
+export type MissionAttention = { reason: MissionAttentionReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; to: MissionAttentionTo; since_unix_ms: number; choices: MissionOperatorAction[]; unmet_nodes?: number };
 /** What Hide itself did to a node (`mission_hide_action`, D-03). */
 export type MissionHideAction = "done" | "attached" | "woke";
 /** Why Hide woke a worker (`mission_fix_reason`, D-13). */
@@ -1907,6 +1907,17 @@ export type MissionNodeWarning = { kind: MissionWarningKind; from_unix_ms: numbe
 export type MissionHeldNode = { key: string; title: string; reason: MissionAttentionReason | MissionHeldCellReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; since_unix_ms: number };
 /** The safety net (`SafetyNetView`): whether a Conductor holds the mission, what its minutes count from, and the held nodes oldest first. */
 /** `notice_held`: why the Conductor has not got Hide's notice about a held node, when the operator lifts it; absent otherwise. */
+/** One thing a mission asks of the operator (`MissionAskView`): its kind, the node it is about, a merge's nodes, a raised worker's cause and blocked line, a worker's person's turn, and when it was asked. */
+export type MissionTurnAsk = {
+  kind: "decision" | "takeover" | "safety_net" | "letters" | "attention" | "worker_blocked" | "human_turn" | "merge";
+  node?: string;
+  nodes?: string[];
+  cause?: NonNullable<AgentRow["escalation"]>["cause"];
+  line?: string;
+  human?: { kind: HumanKind; place: string };
+  since_unix_ms: number;
+};
+
 export type MissionSafetyNet = { conductor_present: boolean; since_unix_ms: number; nodes: MissionHeldNode[]; notice_held?: MissionLettersHeldFor };
 /** A line the Conductor skipped on its own, with no decision of the operator's (`SkippedAloneView`); `text` is the words of a line the plan wrote. */
 export type MissionSkip = { node: string; title: string; line: string; kind: MissionCriterionKind; text?: string; reason: string; by: string; at_unix_ms: number };
@@ -1972,6 +1983,12 @@ export type Mission = {
    * (hide-private docs/missions.md, the principle of 2026-11-11). Absent from an older core.
    */
   safety_net?: MissionSafetyNet | null;
+  /**
+   * Everything the mission asks of the operator now, the first asked first (`MissionAskView`, `runtime/mission_asks.rs`): its one 내 차례
+   * row leads with the first and counts the rest, and the Conductor's own row carries none of it. Empty while it asks nothing; absent
+   * from an older core, which the phone reads by the older rule (`turnItems`).
+   */
+  asks?: MissionTurnAsk[];
   /** The lines the Conductor skipped on its own, oldest first: the map's `Conductor가 정한 것` (`SkippedAloneView`). Absent from an older core. */
   skipped_alone?: MissionSkip[];
   created_at_unix_ms: number;
@@ -1992,7 +2009,7 @@ export type Mission = {
 /** The phone's nodes carry no choices: it takes none (`attention` without `choices`). */
 export type MissionNodeBrief = Pick<MissionNode, "key" | "title" | "kind" | "preset" | "icon" | "depends_on" | "status" | "blocked" | "pr" | "pr_reference" | "pr_state" | "landing" | "agent_runtime" | "gate" | "merge" | "wait"> & { attention: Omit<MissionAttention, "choices"> | null; work?: { state: MissionNodeWork["state"] } | null };
 /** What those rules read of a mission, and so what the phone receives of one. */
-export type MissionBrief<N extends MissionNodeBrief = MissionNodeBrief> = Pick<Mission, "id" | "status" | "decision" | "answer" | "answer_failed" | "landing_order" | "created_at_unix_ms" | "closed_at_unix_ms" | "conductor_letters" | "safety_net" | "skipped_alone" | "question"> & {
+export type MissionBrief<N extends MissionNodeBrief = MissionNodeBrief> = Pick<Mission, "id" | "status" | "decision" | "answer" | "answer_failed" | "landing_order" | "created_at_unix_ms" | "closed_at_unix_ms" | "conductor_letters" | "safety_net" | "skipped_alone" | "question" | "asks"> & {
   conductor: Pick<Mission["conductor"], "present">;
   nodes: N[];
 };

@@ -130,7 +130,7 @@ it("with no Conductor, says what to look at in 내 차례 and draws the reached 
   const since = Date.now() - 30 * HOUR;
   const map = await mountMap(mission({
     conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false },
-    nodes: [node("screen", { status: "working", attention: { reason: "human_gate", pr: null, to: "operator", since_unix_ms: since, on_row: false, item: true, choices: [] }, gate: gate("open", "two screen drafts", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * HOUR }) })],
+    nodes: [node("screen", { status: "working", attention: { reason: "human_gate", pr: null, to: "operator", since_unix_ms: since, choices: [] }, gate: gate("open", "two screen drafts", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * HOUR }) })],
   }));
   try {
     expect(map.q('[data-mission-turn-reason="human_gate"] [data-mission-turn-what]')?.textContent).toBe("two screen drafts");

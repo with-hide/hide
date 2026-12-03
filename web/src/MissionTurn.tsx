@@ -9,7 +9,7 @@ import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
 import { DecisionBanner } from "./MissionDecision";
-import { attentionReasonText, awaitsOperator, heldLettersText, mergePull, pullsByNumber, safetyNetUnsettledText, type TurnItem, turnItems } from "./missions";
+import { attentionReasonText, awaitsOperator, heldLettersText, mergePull, pullsByNumber, safetyNetLine, safetyNetUnsettledText, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
 import type { Mission, MissionHeldNode, MissionNode, MissionSafetyNet } from "./snapshot";
@@ -124,7 +124,7 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
   // While the mission's device does not answer, nothing is counted on.
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
   const count = net.nodes.length;
-  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : t("mission.net.line", { count });
+  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t);
   return (
     <div className="tone-hold flex min-w-0 flex-col gap-xs rounded-md border border-mission-hold/30 bg-mission-hold/8 px-sm py-xs [&>:not(:first-child)]:ml-[calc(var(--size-agent-mark)+var(--spacing-sm))]" data-mission-turn-item="safety_net" data-mission-safety-net={net.conductor_present ? "present" : "absent"}>
       <div className="flex min-w-0 items-center gap-sm">

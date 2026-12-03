@@ -16,7 +16,7 @@ import { Button } from "../components/ui/button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
-import { CLOSED_SHOWN, STATE_PILL, groupMissions, rowLine, rowLineText, rowMark, type MissionEntry, type MissionGroup } from "../missionList";
+import { CLOSED_SHOWN, STATE_PILL, groupMissions, missionAskMore, rowLine, rowLineText, rowMark, type MissionEntry, type MissionGroup } from "../missionList";
 import { gatesAhead, missionCells } from "../missions";
 import { cn } from "../lib/utils";
 import { ConnectionLine } from "./OfflineText";
@@ -130,7 +130,9 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
   const { done, total } = progress(mission);
   const elapsed = useElapsed(mission.stale ? null : (mission.started_at_unix_ms ?? mission.created_at_unix_ms));
   const line = rowLine(mission, lead);
-  const text = line ? rowLineText(line, t) : null;
+  // In 내 차례 the one row counts the rest the mission asks, naming the next, as the sidebar's does (mission-126 A1).
+  const more = group === "turn" ? missionAskMore({ mission, more: entry.turn.length - 1, next: entry.turn[1] ?? null }, t) : null;
+  const text = line ? [rowLineText(line, t), more].filter(Boolean).join(" · ") : null;
   const mark = rowMark(entry);
   return (
     <RowButton
