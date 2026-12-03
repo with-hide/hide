@@ -347,6 +347,14 @@ it("places a once automation's result in the group the core names, and in 내 �
     expect(count()).toBeNull();
     await serve({ type: "automations", items: [ended], zone: ZONE, looks: ["migration"] });
     expect(placed()).toEqual([["needs_you", "turn"]]);
+    // Every frame of a current computer carries the table, so no later frame, of the missions, the bots or the automations
+    // again, puts the result back in 내 차례.
+    await serve({ type: "automations", items: [ended], zone: ZONE, looks: ["migration"], own_groups: OWN_GROUPS });
+    await serve({ type: "missions", items: [], failed: false, own_groups: OWN_GROUPS });
+    await serve({ type: "bots", bots: [], rows: [], own_groups: OWN_GROUPS });
+    await serve({ type: "automations", items: [ended], zone: ZONE, looks: ["migration"], own_groups: OWN_GROUPS });
+    expect(placed()).toEqual([["done", "done"]]);
+    expect(count()).toBeNull();
   } finally {
     await unmount();
   }
