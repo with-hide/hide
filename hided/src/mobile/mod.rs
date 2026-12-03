@@ -3814,10 +3814,8 @@ mod tests {
     /// When the settings cannot be written after the switched-off phones end,
     /// the phones still end, and the switch stays off on disk, so the next
     /// start ends them again rather than letting one in.
-    #[cfg(unix)]
     #[tokio::test]
     async fn switched_off_phones_end_even_when_the_settings_cannot_be_written() {
-        use std::os::unix::fs::PermissionsExt;
         let credential = "a".repeat(64);
         let directory = tempfile::tempdir().unwrap();
         let state = directory.path().join("state");
@@ -3837,23 +3835,31 @@ mod tests {
             serde_json::to_vec(&json!({ "phones": [record] })).unwrap(),
         )
         .unwrap();
-        let writable =
-            |mode| std::fs::set_permissions(&state, std::fs::Permissions::from_mode(mode)).unwrap();
-        writable(0o500);
-        // An account that writes past permissions cannot fail the write.
-        if std::fs::write(state.join("probe"), b"").is_ok() {
-            writable(0o700);
-            return;
-        }
+        let _refused =
+            RefusedWrites::of(&[store::settings_path(&state), store::phones_path(&state)]);
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = test_mobile(directory.path(), &gate);
-        let refused = mobile.authenticate(&credential).is_err();
+        assert!(mobile.authenticate(&credential).is_err());
+        assert_eq!(mobile.lock().phones.all().count(), 0);
         let saved: Value =
             serde_json::from_slice(&std::fs::read(store::settings_path(&state)).unwrap()).unwrap();
-        writable(0o700);
-        assert!(refused);
-        assert_eq!(mobile.lock().phones.all().count(), 0);
         assert_eq!(saved["enabled"], false);
+    }
+
+    /// Makes store files unwritable on this test's thread until dropped.
+    struct RefusedWrites;
+
+    impl RefusedWrites {
+        fn of(paths: &[std::path::PathBuf]) -> Self {
+            store::REFUSED.with(|refused| refused.borrow_mut().extend_from_slice(paths));
+            Self
+        }
+    }
+
+    impl Drop for RefusedWrites {
+        fn drop(&mut self) {
+            store::REFUSED.with(|refused| refused.borrow_mut().clear());
+        }
     }
 
     /// When the list without the switched-off phones cannot be written but
@@ -3882,22 +3888,17 @@ mod tests {
         let saved = |path: &std::path::Path| -> Value {
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
         };
-        pin_file(&phones_path, true);
-        // A system that replaces a file it cannot pin cannot fail the write.
-        if store::write(&phones_path, &list).is_ok() {
-            pin_file(&phones_path, false);
-            return;
-        }
+        let refused = RefusedWrites::of(std::slice::from_ref(&phones_path));
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = test_mobile(directory.path(), &gate);
-        let refused = mobile.authenticate(&credential).is_err();
+        let was_refused = mobile.authenticate(&credential).is_err();
         let ended_in_memory = mobile.lock().phones.all().count() == 0;
         // A later write of the settings in the same run keeps the "off".
         let keys_written = mobile.relay_keys().is_ok();
         let after_start = saved(&store::settings_path(&state));
         drop(mobile);
-        pin_file(&phones_path, false);
-        assert!(refused);
+        drop(refused);
+        assert!(was_refused);
         assert!(ended_in_memory);
         assert!(keys_written);
         assert_eq!(after_start["enabled"], false);
@@ -3910,28 +3911,6 @@ mod tests {
         assert_eq!(again.lock().phones.all().count(), 0);
         assert_eq!(saved(&phones_path)["phones"], json!([]));
         assert_eq!(saved(&store::settings_path(&state)).get("enabled"), None);
-    }
-
-    /// Makes one file impossible to replace for this account, or allows it
-    /// again: macOS's user-immutable flag, Windows' read-only attribute. A
-    /// read-only mode alone does not keep a rename from replacing it on Unix.
-    fn pin_file(path: &std::path::Path, pinned: bool) {
-        #[cfg(target_os = "macos")]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-            let flags = if pinned { libc::UF_IMMUTABLE } else { 0 };
-            // SAFETY: `name` is a NUL-terminated path that outlives the call.
-            assert_eq!(unsafe { libc::chflags(name.as_ptr(), flags) }, 0);
-        }
-        #[cfg(windows)]
-        {
-            let mut permissions = std::fs::metadata(path).unwrap().permissions();
-            permissions.set_readonly(pinned);
-            std::fs::set_permissions(path, permissions).unwrap();
-        }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = (path, pinned);
     }
 
     /// A notice held for the relay link is neither kept nor sent once its

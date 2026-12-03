@@ -274,9 +274,25 @@ pub fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Store files a test makes unwritable on its own thread, on every
+    /// system alike: a permission cannot refuse one file's atomic
+    /// replacement on Unix, and an account may write past permissions.
+    pub(super) static REFUSED: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Writes a store file owner-only: a temporary file in the same folder, then
 /// a rename over the old one.
 pub fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    #[cfg(test)]
+    if REFUSED.with(|refused| refused.borrow().iter().any(|refused| refused == path)) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refused by the test",
+        ));
+    }
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("store path has no parent"))?;
