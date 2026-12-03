@@ -245,7 +245,7 @@ impl Socket {
     }
 }
 
-fn refusal_logged(kind: &str, phone_id: Option<&str>, reason: &str) {
+pub(super) fn refusal_logged(kind: &str, phone_id: Option<&str>, reason: &str) {
     hide_core::diagnostic!(json!({
         "component": "mobile_phone", "kind": kind, "phone_id": phone_id, "reason": reason,
     }));
@@ -1163,6 +1163,7 @@ async fn run(
     let mut missions = mobile.subscribe_missions();
     let mut prs = mobile.subscribe_prs();
     let mut automations = mobile.subscribe_automations();
+    let mut bots = mobile.subscribe_bots();
     let mut meta = mobile.subscribe_meta();
     let (frames_tx, mut frames) = mpsc::channel::<Value>(8);
     let mut open = Open::default();
@@ -1231,6 +1232,9 @@ async fn run(
         missions_frame(&missions.borrow_and_update()),
         prs_frame(&prs.borrow_and_update()),
         automations_frame(&automations.borrow_and_update()),
+        // An addition: an older bundle passes an unknown frame by, and draws
+        // no bot tab (PRD Hide Bot 2 B35).
+        super::bots::bots_frame(&bots.borrow_and_update()),
     ];
     for frame in &first {
         if !send_frame(socket, frame, phone_id).await {
@@ -1263,6 +1267,11 @@ async fn run(
             changed = automations.changed() => {
                 if changed.is_err() { return; }
                 let frame = automations_frame(&automations.borrow_and_update());
+                if !send_frame(socket, &frame, phone_id).await { return; }
+            }
+            changed = bots.changed() => {
+                if changed.is_err() { return; }
+                let frame = super::bots::bots_frame(&bots.borrow_and_update());
                 if !send_frame(socket, &frame, phone_id).await { return; }
             }
             changed = meta.changed() => {
@@ -1466,6 +1475,32 @@ async fn handle(
         }
         "automation" => Some(automation_request(mobile, phone_id, message).await),
         "queue" => Some(queue_request(mobile, phone_id, message, projection).await),
+        "bot_thread" => {
+            if message.pointer("/call/send").is_some() {
+                mobile
+                    .config
+                    .core
+                    .note_operator_active(hide_core::product_analytics::ActiveSurface::Phone);
+            }
+            super::bots::bot_thread(mobile, phone_id, message, frames)
+        }
+        "bot_seen" => {
+            match super::bots::seen_event(message, &mobile.bots()) {
+                Ok(event) => {
+                    if mobile.config.core.dispatch(event).is_err() {
+                        refusal_logged("scope.refused", Some(phone_id), "bot_seen:unavailable");
+                    }
+                }
+                Err(reason) => {
+                    refusal_logged(
+                        "scope.refused",
+                        Some(phone_id),
+                        &format!("bot_seen:{reason}"),
+                    );
+                }
+            }
+            None
+        }
         "delegate_pr" => {
             let busy = json!({"type": "start_result", "request_id": message.get("request_id"), "ok": false, "reason": "in_flight"});
             // Answered once the core says how the start went, like a start from the sheet.

@@ -17,6 +17,7 @@
 //! change; what it asks is one of the `mobile_*` events.
 
 pub mod ask;
+mod bots;
 pub mod calls;
 pub mod command;
 pub mod conversation;
@@ -51,7 +52,7 @@ use hide_core::delivery::worker::{HumanNotice, HumanNoticeKind};
 use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
-use projection::{AgentKey, PhoneAutomations, PhoneMissions, PhonePrs, Projection};
+use projection::{AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection};
 use store::{
     ApnsRegistration, FcmRegistration, Method, MobileSettings, Notifications, PhoneOrigin,
     PhoneRecord, PushMode, PushSubscription, ServeRecord,
@@ -484,6 +485,9 @@ pub struct Mobile {
     prs: watch::Sender<Arc<PhonePrs>>,
     /// The automations a phone lists, built from the core's own section.
     automations: watch::Sender<Arc<PhoneAutomations>>,
+    /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
+    /// built from the core's own `desk` and `desk_threads` sections.
+    bots: watch::Sender<Arc<PhoneBots>>,
     /// What the start sheet lists, republished when it changes.
     catalog: watch::Sender<Arc<start::Catalog>>,
     /// The core's answers to start requests, for the requests waiting on them.
@@ -611,6 +615,7 @@ impl Mobile {
             missions: watch::channel(Arc::new(PhoneMissions::default())).0,
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
+            bots: watch::channel(Arc::new(PhoneBots::default())).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
             starts,
@@ -810,6 +815,26 @@ impl Mobile {
         });
     }
 
+    /// Republishes Hide Bot's bots when they changed, and records when the
+    /// rows first go over the frame's budget, not on every change while they
+    /// stay over (the count is in the frame).
+    fn publish_bots(&self, bots: PhoneBots) {
+        self.bots.send_if_modified(|current| {
+            if **current == bots {
+                return false;
+            }
+            if bots.omitted > 0 && current.omitted == 0 {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "bots.capped",
+                    "omitted": bots.omitted,
+                    "budget": hide_core::agent_state::phone::LIST_BUDGET,
+                }));
+            }
+            *current = Arc::new(bots);
+            true
+        });
+    }
+
     /// A desktop window turned its notifications on: the follower starts if
     /// it was resting, or seeds the windows' transitions on its next pass.
     pub fn wake_follower(&self) {
@@ -854,6 +879,15 @@ impl Mobile {
     /// The automations a phone may name in a request now.
     pub fn automations(&self) -> Arc<PhoneAutomations> {
         Arc::clone(&self.automations.borrow())
+    }
+
+    pub fn subscribe_bots(&self) -> watch::Receiver<Arc<PhoneBots>> {
+        self.bots.subscribe()
+    }
+
+    /// The bots and threads a phone may name in a request now.
+    pub fn bots(&self) -> Arc<PhoneBots> {
+        Arc::clone(&self.bots.borrow())
     }
 
     pub fn subscribe_catalog(&self) -> watch::Receiver<Arc<start::Catalog>> {
@@ -2887,6 +2921,10 @@ impl Mobile {
         // read from `rest`: the list is projected again only when either moves.
         let mut automations: Option<Arc<hide_core::automations::AutomationsSnapshot>> = None;
         let mut asks: (Vec<String>, Vec<String>) = Default::default();
+        // Hide Bot's two sections as last sent: the bots are projected again
+        // only when either moves.
+        let mut desk = None;
+        let mut desk_threads = None;
         // Whatever ends the follower, no waiting notice it handed out is sent or held after it.
         let _withdraw = WithdrawOnExit(Arc::clone(&self));
         loop {
@@ -2898,6 +2936,8 @@ impl Mobile {
                 rest = Value::Null;
                 automations = None;
                 asks = Default::default();
+                desk = None;
+                desk_threads = None;
                 self.withdraw_waiting();
                 self.catalog
                     .send_replace(Arc::new(start::Catalog::default()));
@@ -2931,6 +2971,14 @@ impl Mobile {
                         false
                     } else {
                         *current = Arc::new(PhoneAutomations::default());
+                        true
+                    }
+                });
+                self.bots.send_if_modified(|current| {
+                    if **current == PhoneBots::default() {
+                        false
+                    } else {
+                        *current = Arc::new(PhoneBots::default());
                         true
                     }
                 });
@@ -2973,6 +3021,16 @@ impl Mobile {
                     &asks.0,
                     &asks.1,
                 ));
+            }
+            let desk_moved = payload.desk.is_some() || payload.desk_threads.is_some();
+            if let Some(section) = &payload.desk {
+                desk = Some(Arc::clone(section));
+            }
+            if let Some(section) = &payload.desk_threads {
+                desk_threads = Some(Arc::clone(section));
+            }
+            if desk_moved {
+                self.publish_bots(PhoneBots::project(desk.as_deref(), desk_threads.as_deref()));
             }
             match rest_moved {
                 Err(error) => {
