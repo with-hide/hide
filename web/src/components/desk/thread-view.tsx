@@ -874,6 +874,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                 menu={composer.menus?.menu}
                 menuOpen={composer.menus?.menuOpen}
                 menuEmpty={composer.menus?.menuEmpty}
+                menuIds={composer.menus?.menuIds}
                 onMenuOpenChange={composer.menus?.onMenuOpenChange}
                 onKeyDown={composer.menus?.onKeyDown}
                 onChange={composer.onChange}

@@ -504,6 +504,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
       menuEmpty={menus.menuEmpty}
+      menuIds={menus.menuIds}
       menu={menus.menu}
       onMenuOpenChange={menus.onMenuOpenChange}
       onChange={(text, next) => {
@@ -1051,6 +1052,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
           focused={menus.menuOpen}
           menuOpen={menus.menuOpen}
           menuEmpty={menus.menuEmpty}
+          menuIds={menus.menuIds}
           menu={menus.menu}
           onMenuOpenChange={menus.onMenuOpenChange}
           onChange={(text, next) => {

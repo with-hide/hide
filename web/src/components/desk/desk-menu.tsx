@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { CommandList } from "../ui/command";
 
@@ -38,12 +38,30 @@ const FIVE_ROWS = "max-h-[calc((var(--text-body)*1.5*2+var(--spacing-sm)*2)*5+va
  */
 export const MENTION_ROWS = "max-h-[min(calc((var(--text-body)*1.5+var(--spacing-sm)*2)*14+var(--spacing-md)),var(--radix-popover-content-available-height))]";
 
+/** The ids of the open panel's list and of its highlighted row, which the box carries (`DeskComposer`). */
+export type DeskMenuIds = { list: string; option: string | null };
+
 /**
  * The panel's list: its rows within five rows' height, and while more rows
  * wait below, the last one fades out.
+ *
+ * `onIds` tells the box which list it is and which row is highlighted
+ * (`active`, a row's value), after each draw (review round 1, C5): the box
+ * carries them as `aria-controls` and `aria-activedescendant`, so a screen
+ * reader reads each row the arrows reach, `더 보기` too, while the keyboard
+ * stays in the box. cmdk names its list and rows itself, so their ids are
+ * read from what it drew.
  */
-export function DeskMenuList({ className, children, ...data }: { className?: string; children: ReactNode } & Record<`data-${string}`, string>) {
+export function DeskMenuList({ className, active, onIds, children, ...data }: { className?: string; active?: string; onIds?: (ids: DeskMenuIds | null) => void; children: ReactNode } & Record<`data-${string}`, string>) {
   const [more, setMore] = useState(true);
+  const list = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const drawn = list.current;
+    if (!drawn || !onIds) return;
+    const option = active ? Array.from(drawn.querySelectorAll<HTMLElement>("[cmdk-item]")).find((row) => row.getAttribute("data-value") === active) : undefined;
+    onIds({ list: drawn.id, option: option?.id ?? null });
+  });
+  useLayoutEffect(() => () => onIds?.(null), [onIds]);
   return (
     <CommandList
       className={cn(ROWS, FIVE_ROWS, more && "mask-b-from-80%", className)}
@@ -51,8 +69,9 @@ export function DeskMenuList({ className, children, ...data }: { className?: str
         const list = event.currentTarget;
         setMore(list.scrollHeight - list.scrollTop - list.clientHeight > 1);
       }}
-      ref={(list) => {
-        if (list) setMore(list.scrollHeight - list.scrollTop - list.clientHeight > 1);
+      ref={(drawn) => {
+        list.current = drawn;
+        if (drawn) setMore(drawn.scrollHeight - drawn.scrollTop - drawn.clientHeight > 1);
       }}
       {...data}
     >

@@ -1,12 +1,13 @@
 import { rowBot } from "../../deskBots";
 import type { DeskBotFaceOf } from "../bot-mark";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DeskMention } from "../../desk";
 import { chipTitle, commandAt, commandRows, mentionAt, mentionTree, type MentionFile, type MentionProject, type MentionSession, type MentionThread } from "../../deskComposer";
 import { composingKey } from "../../keys";
 import type { DeskCommand, DeskCommandsUnread, DeskMentions } from "../../snapshot";
 import { DeskCommandMenu, type DeskCommandPanel } from "./desk-command-menu";
 import { DeskMentionMenu } from "./desk-mention-menu";
+import type { DeskMenuIds } from "./desk-menu";
 
 /** How many rows each group of the `@` menu shows before its `더 보기 n` while nothing follows `@` (operator 2026-12-03). */
 export const MENTION_GROUP_CAP = 5;
@@ -57,6 +58,8 @@ export type ComposerMenuSource = {
 export type ComposerMenus = {
   menu: ReactNode;
   menuOpen: boolean;
+  /** The open menu's list and highlighted row, by their ids, which the box points at (review round 1, C5). */
+  menuIds: DeskMenuIds | null;
   /** The open menu holds nothing to choose, so ↵ sends. */
   menuEmpty: boolean;
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
@@ -76,6 +79,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const [menu, setMenu] = useState<MenuPlace>(NO_PLACE);
   // The `/` menu's highlighted row, and whether Esc closed it for the `/` word the box starts with now.
   const [commandMenu, setCommandMenu] = useState<{ active: string; dismissed: boolean }>({ active: "", dismissed: false });
+  const [menuIds, setMenuIds] = useState<DeskMenuIds | null>(null);
+  const shareIds = useCallback((next: DeskMenuIds | null) => setMenuIds((now) => (now?.list === next?.list && now?.option === next?.option ? now : next)), []);
 
   // The `@` menu: open while the caret ends an `@` word Esc did not close; when nothing matches it says so in one row.
   const at = mentionAt(text, caret);
@@ -260,6 +265,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
       active={commandActive}
       onActive={(name) => setCommandMenu({ ...commandMenu, active: name })}
       onPick={(command) => pickCommandRow(command.name)}
+      onIds={shareIds}
     />
   ) : menuOpen && at && shownTree ? (
     <DeskMentionMenu
@@ -278,12 +284,14 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
       onFile={pickFile}
       onFold={fold}
       onBack={() => setMenu({ ...menu, entered: null, active: "" })}
+      onIds={shareIds}
     />
   ) : null;
 
   return {
     menu: panel,
     menuOpen,
+    menuIds: panel ? menuIds : null,
     menuEmpty,
     onKeyDown,
     onMenuOpenChange: (open) => {

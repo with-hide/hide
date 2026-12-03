@@ -13,7 +13,7 @@ import { StatusMark } from "../status-mark";
 import { Command, CommandGroup, CommandItem, CommandSeparator, CommandShortcut } from "../ui/command";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { DeskMenuList, MENTION_ROWS } from "./desk-menu";
+import { DeskMenuList, MENTION_ROWS, type DeskMenuIds } from "./desk-menu";
 import type { MentionGroup, MentionMore } from "./composer-menus";
 import { useEffect, useRef } from "react";
 
@@ -40,7 +40,7 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  * folds it here. A session's box lists its project's files that match above
  * the sessions (`files`, mission-106), each its mark, its name and its folder.
  */
-export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack }: {
+export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack, onIds }: {
   tree: MentionTree;
   /** Each group's last row: the rows it holds past the ones shown, which `더 보기 n` opens in place, or `접기` once open (`MENTION_GROUP_CAP`). */
   more?: Readonly<Record<MentionGroup, MentionMore>>;
@@ -60,6 +60,8 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
   onFile?: (file: MentionFile) => void;
   onFold: (session: MentionSession, open: boolean) => void;
   onBack: () => void;
+  /** The list's and the highlighted row's ids, for the box (`DeskMenuList`). */
+  onIds?: (ids: DeskMenuIds | null) => void;
 }) {
   const { t } = useInterfaceTranslation();
   // The composer moves the highlight from the box, past cmdk's own keys, so the highlighted row is brought into view
@@ -119,7 +121,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
   const enteredRows = (entered?.sessions ?? []).map((one) => ({ session: one, depth: 0, children: 0, open: false, crumb: null }));
   return (
     <Command ref={root} value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
-      <DeskMenuList className={MENTION_ROWS}>
+      <DeskMenuList className={MENTION_ROWS} active={active} onIds={onIds}>
         {entered ? (
           <>
             <Button variant="ghost" size="sm" className="w-full justify-start gap-xs px-sm text-caption font-normal text-muted-foreground" onClick={onBack} data-desk-mention-back="true">

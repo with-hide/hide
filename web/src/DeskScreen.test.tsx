@@ -1139,8 +1139,15 @@ describe("Hide Bot's room", () => {
     expect(more()?.textContent).toBe("3 more");
     // The projects stay in reach under the sessions' five rows.
     expect(document.body.querySelector("[data-desk-mention-project]")).not.toBeNull();
+    // Review round 1 (C5): the box points at the panel's list and at each row the arrows reach, so a screen reader
+    // reads it while the keyboard stays in the box.
+    const box = () => document.body.querySelector<HTMLElement>("[data-desk-composer-input]")!;
+    const pointed = () => document.getElementById(box().getAttribute("aria-activedescendant") ?? "");
+    expect(document.getElementById(box().getAttribute("aria-controls") ?? "")?.getAttribute("role")).toBe("listbox");
+    expect(pointed()?.getAttribute("data-desk-mention-session")).toBe("w1:s0");
     for (let step = 0; step < 5; step += 1) await key("ArrowDown");
     expect(more()?.getAttribute("aria-selected")).toBe("true");
+    expect(pointed(), "더 보기 too").toBe(more());
     expect(shown.at(-1), "the highlighted row is brought into view going down").toBe(more());
     await key("ArrowUp");
     expect(shown.at(-1), "and going up").toBe(document.body.querySelector("[data-desk-mention-session='w1:s4']"));
@@ -1153,6 +1160,9 @@ describe("Hide Bot's room", () => {
     expect(more()?.textContent).toBe("Show fewer");
     await press("[data-desk-mention-more='sessions']");
     expect(listed()).toHaveLength(5);
+    await key("Escape");
+    expect(box().getAttribute("aria-activedescendant"), "a closed menu is pointed at no more").toBeNull();
+    expect(box().getAttribute("aria-controls")).toBeNull();
 
     await act(async () => root.unmount());
     root = createRoot(container);
