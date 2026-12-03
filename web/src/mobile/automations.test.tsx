@@ -114,6 +114,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// A page the computer itself serves keeps no saved pairing: its hello alone holds the place.
+it("shows the automations tab from the hello that says it sends them, before the first frame", async () => {
+  const { q, serve, unmount } = await connect(null);
+  expect(q('[data-phone-tab="automations"]')).toBeNull();
+  await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", automations: true });
+  expect(q('[data-phone-tab="automations"]')).not.toBeNull();
+  await unmount();
+});
+
 it("shows no automations tab against a Hide that sends none, and the one empty line once it does", async () => {
   const { container, list, serve, click, unmount } = await connect(null);
   try {
@@ -290,6 +299,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     await list([automation("on"), signedOut], ["signed-out"]);
     const line = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-ask="signed-out"]')!;
     // `<name>` over `자동화 <why> · 고치고` and [다시 켜기] (Doop 01).
+    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "repeat"]);
     expect(line.textContent).toBe("Sort issuesAutomations Signed out · fix it, thenTurn on again");
     expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')!.textContent).toBe("1");
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
@@ -323,7 +333,7 @@ it("lists a once automation by its date, a done one last, and the one whose run 
   try {
     await serve({ type: "automations", items: [ended, automation("daily"), waiting], zone: ZONE, looks: ["migration"] });
     const look = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-look="migration"]')!;
-    expect(look.querySelector('[data-mark-automation="once"]')).not.toBeNull();
+    expect(look.querySelector('[data-automation-mark="once"]')).not.toBeNull();
     const line = look.querySelector('[data-automation-look-line="ok"]')!;
     expect(line.textContent).toBe("Automation · once · Done · 4m");
     expect(line.querySelector("svg.text-success")).not.toBeNull();

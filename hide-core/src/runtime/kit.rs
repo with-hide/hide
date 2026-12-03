@@ -1906,9 +1906,8 @@ impl Runtime {
         } else if judged_before.as_ref() != Some(&judged_now) {
             // A Codex pane's reason for not being connected follows the
             // shared server (its setting, or a daemon that still answers), and
-            // an OpenCode, Grok or Cursor pane's count follows its agent's
-            // hook piece, so
-            // the panes are judged again at once.
+            // a Pi, omp, Grok, Cursor or agy pane's count follows its agent's
+            // hook piece, so the panes are judged again at once.
             self.sync_pane_lineage();
         }
         // Desk's bar lists the agents switched on here (PRD Desk D-79).
@@ -2113,6 +2112,7 @@ mod tests {
                     )),
                     program: None,
                     env_keys: Vec::new(),
+                    empty_env_keys: Vec::new(),
                     env: None,
                     version: 1,
                     removing: false,
@@ -2203,6 +2203,7 @@ mod tests {
                 account_key: Some(hide_agent_adapter::AccountKey::Folder(folder.clone())),
                 program: None,
                 env_keys: Vec::new(),
+                empty_env_keys: Vec::new(),
                 env: None,
                 version: 1,
                 removing: false,
@@ -2271,7 +2272,7 @@ mod tests {
         // An agent the account switched off is refused as on that machine's
         // own Hide, whose switch it is.
         assert_eq!(
-            runtime.start_hook(node.as_str(), "opencode", None),
+            runtime.start_hook(node.as_str(), "pi", None),
             StartHook::Refused(HookRefusal::Off)
         );
         assert!(!runtime.request_kit_reinstall(node.as_str(), None, None));

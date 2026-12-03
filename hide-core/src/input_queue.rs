@@ -165,7 +165,7 @@ pub enum Route {
 
 /// ■'s steps, for a caller that types its keys off the lock (a phone's
 /// reply): the keys, the last look before they are typed, and their answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InterruptStep {
     /// The agent's keys, the pane's line held meanwhile.
     Start,
@@ -189,6 +189,10 @@ pub enum Sent {
     /// The agent moved before the words went: nothing was typed, and the
     /// line waits at the head for the next rest (D-14, B22).
     NotNow,
+    /// The terminal's input held words, which these would have joined:
+    /// nothing was typed, and the line waits at the head, paused as ■
+    /// leaves it, until the operator sends it again or resumes.
+    Held,
     Failed(Failure),
 }
 
@@ -566,6 +570,7 @@ impl Queues {
                 queue.stalled = false;
             }
             Sent::NotNow => {}
+            Sent::Held => queue.paused = true,
             Sent::Failed(failure) => {
                 if let Some(line) = queue.lines.iter_mut().find(|line| line.id == id) {
                     line.failure = Some(failure);

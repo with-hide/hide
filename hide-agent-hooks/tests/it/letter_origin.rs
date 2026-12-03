@@ -3,8 +3,8 @@
 //! `hide` that answers the letter pull with one letter and records every call.
 //! Outside such a session the hook takes and confirms the letter; inside
 //! Grok it takes and confirms nothing, and its counters, Memory and guidance
-//! are what they were; inside Cursor or OpenCode, whose own Hide hook or
-//! plugin speaks there, it does nothing at all.
+//! are what they were; inside Cursor, whose own Hide hook speaks there, or
+//! OpenCode, whose session Hide no longer reads, it does nothing at all.
 
 #![cfg(unix)]
 
@@ -45,7 +45,7 @@ struct Machine {
 impl Machine {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let home = root.join("home");
         let bin = root.join("bin");
         std::fs::create_dir_all(&home).unwrap();

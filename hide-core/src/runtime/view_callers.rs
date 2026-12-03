@@ -72,7 +72,9 @@ impl Runtime {
                 .map_or(Place::Shelf, Place::Tray),
             Caller::Pane(pane) if self.pane_opener(pane).is_ok() => Place::Shelf,
             Caller::Pane(_) => self.front_place(key),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk => self.front_place(key),
+            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => {
+                self.front_place(key)
+            }
         }
     }
 
@@ -82,7 +84,7 @@ impl Runtime {
     /// any other agent's waits on no tray (B1).
     pub(super) fn watched_caller(&self, key: &WorkspaceKey, caller_id: &str) -> bool {
         match Caller::parse(caller_id) {
-            Caller::Checkout { gateway: true, .. } | Caller::Desk => true,
+            Caller::Checkout { gateway: true, .. } | Caller::Desk { .. } => true,
             Caller::Pane(pane) => {
                 self.front_workspace_key().as_ref() == Some(key)
                     && self.operator_pane(&key.0) == Some(pane)

@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::appearance::AppearanceSet;
 use super::documents::CloseAfter;
 use super::*;
 
@@ -437,6 +438,16 @@ pub(super) struct CheckCloseStatusPayload {
 #[derive(Debug, Deserialize)]
 pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
+}
+
+/// A phone's write that typed nothing; `held` when it read the terminal's
+/// input: the words it held, which the reply would have joined, or empty
+/// when it held none (`runtime/leftover.rs`).
+#[derive(Debug, Deserialize)]
+pub(super) struct PaneInputUnsentPayload {
+    pub(super) pane_id: String,
+    #[serde(default)]
+    pub(super) held: Option<String>,
 }
 
 /// A phone's write about to be made into a pane; `reply` when it types the
@@ -1474,15 +1485,6 @@ pub(super) struct KitStorePayload {
     pub(super) changes: Vec<hide_kit::store::StoreChange>,
 }
 
-/// The store screen's [이 Mac에서 복사] for one device (PRD skill-mcp-manager
-/// B28): this Mac's store goes to that device's; the answer lands in
-/// `status.store_answers` under `request_id`.
-#[derive(Debug, Deserialize)]
-pub(super) struct KitStoreCopyPayload {
-    pub(super) device_id: String,
-    pub(super) request_id: String,
-}
-
 /// A Settings tab that shows the kit opened: this Mac's parts are read again
 /// once, so a part removed by hand shows as removed.
 #[derive(Debug, Deserialize)]
@@ -1868,7 +1870,7 @@ pub(super) enum Event {
     ArchiveCheck(super::session_archive::ArchiveTargetPayload),
     PaneInputSubmitted(PaneTargetPayload),
     PaneInputSent(PaneInputSentPayload),
-    PaneInputUnsent(PaneTargetPayload),
+    PaneInputUnsent(PaneInputUnsentPayload),
     ResolveSession(PaneTargetPayload),
     RevisitStar(PaneTargetPayload),
     RevisitDone(PaneTargetPayload),
@@ -1878,6 +1880,7 @@ pub(super) enum Event {
     StrayHandOff(super::strays::StrayHandOffPayload),
     DeliverLettersNow(PaneTargetPayload),
     PlaceVisit(super::recent_places::PlaceVisitPayload),
+    PaneViewing(super::pane_viewing::PaneViewingPayload),
     AgentWake(AgentWakePayload),
     WakeSleepingSession(SleepingSessionPayload),
     CheckSleepingSession(SleepingSessionPayload),
@@ -1921,6 +1924,7 @@ pub(super) enum Event {
     LinksOpen(super::links::LinksOpenPayload),
     LinksClose,
     SessionRecordOpen(super::links::RecordOpenPayload),
+    SessionRename(super::session_names::SessionRenamePayload),
     SessionRecordClose,
     SessionThreadOpen(super::session_thread::ThreadOpenPayload),
     SessionThreadOlder(super::session_thread::ThreadOlderPayload),
@@ -1959,7 +1963,6 @@ pub(super) enum Event {
     KitReinstall(KitReinstallPayload),
     KitAgentSet(KitAgentSetPayload),
     KitStore(KitStorePayload),
-    KitStoreCopy(KitStoreCopyPayload),
     StoreAskAnswer(super::store_cli::StoreAskAnswerPayload),
     AgentPermissionSet(super::agent_permission::AgentPermissionSetPayload),
     CodexDaemonDisable(CodexDaemonDisablePayload),
@@ -2012,6 +2015,8 @@ pub(super) enum Event {
     AgentProfileChange(super::agent_profiles::ProfileChangePayload),
     IssueSettingsSet(IssueSettingsSetPayload),
     ConductorSettingsSet(ConductorSettingsSetPayload),
+    SettingsCopyAsk(super::settings_copy::SettingsCopyAskPayload),
+    SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
     MissionMaterial(MissionMaterialPayload),
@@ -2197,7 +2202,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "archive_check" => decode!(super::session_archive::ArchiveTargetPayload, ArchiveCheck),
         "pane_input_submitted" => decode!(PaneTargetPayload, PaneInputSubmitted),
         "pane_input_sent" => decode!(PaneInputSentPayload, PaneInputSent),
-        "pane_input_unsent" => decode!(PaneTargetPayload, PaneInputUnsent),
+        "pane_input_unsent" => decode!(PaneInputUnsentPayload, PaneInputUnsent),
         "resolve_session" => decode!(PaneTargetPayload, ResolveSession),
         "revisit_star" => decode!(PaneTargetPayload, RevisitStar),
         "revisit_done" => decode!(PaneTargetPayload, RevisitDone),
@@ -2207,6 +2212,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "stray_hand_off" => decode!(super::strays::StrayHandOffPayload, StrayHandOff),
         "deliver_letters_now" => decode!(PaneTargetPayload, DeliverLettersNow),
         "place_visit" => decode!(super::recent_places::PlaceVisitPayload, PlaceVisit),
+        "pane_viewing" => decode!(super::pane_viewing::PaneViewingPayload, PaneViewing),
         "agent_wake" => decode!(AgentWakePayload, AgentWake),
         "wake_sleeping_session" => decode!(SleepingSessionPayload, WakeSleepingSession),
         "check_sleeping_session" => decode!(SleepingSessionPayload, CheckSleepingSession),
@@ -2261,6 +2267,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "sessions_set_filter" => decode!(SessionsFilterPayload, SessionsSetFilter),
         "links_open" => decode!(super::links::LinksOpenPayload, LinksOpen),
         "session_record_open" => decode!(super::links::RecordOpenPayload, SessionRecordOpen),
+        "session_rename" => decode!(super::session_names::SessionRenamePayload, SessionRename),
         "session_record_close" => Ok(Event::SessionRecordClose),
         "session_thread_open" => {
             decode!(super::session_thread::ThreadOpenPayload, SessionThreadOpen)
@@ -2353,7 +2360,6 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "kit_reinstall" => decode!(KitReinstallPayload, KitReinstall),
         "kit_agent_set" => decode!(KitAgentSetPayload, KitAgentSet),
         "kit_store" => decode!(KitStorePayload, KitStore),
-        "kit_store_copy" => decode!(KitStoreCopyPayload, KitStoreCopy),
         "store_ask_answer" => decode!(super::store_cli::StoreAskAnswerPayload, StoreAskAnswer),
         "agent_permission_set" => decode!(
             super::agent_permission::AgentPermissionSetPayload,
@@ -2440,6 +2446,14 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "issue_settings_set" => decode!(IssueSettingsSetPayload, IssueSettingsSet),
         "conductor_settings_set" => decode!(ConductorSettingsSetPayload, ConductorSettingsSet),
+        "settings_copy_ask" => decode!(
+            super::settings_copy::SettingsCopyAskPayload,
+            SettingsCopyAsk
+        ),
+        "settings_copy_apply" => decode!(
+            super::settings_copy::SettingsCopyApplyPayload,
+            SettingsCopyApply
+        ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
@@ -2657,6 +2671,7 @@ impl Runtime {
             Event::SessionsRefresh => self.request_sessions_refresh(),
             Event::LinksOpen(payload) => self.open_links(payload),
             Event::SessionRecordOpen(payload) => self.open_session_record(payload),
+            Event::SessionRename(payload) => self.rename_session_event(payload),
             Event::SessionRecordClose => self.close_session_record(),
             Event::SessionThreadOpen(payload) => self.open_session_thread(payload),
             Event::SessionThreadOlder(payload) => self.read_older_session_thread(payload),
@@ -2713,11 +2728,14 @@ impl Runtime {
             Event::ArchiveResume(payload) => self.request_archive_resume(payload),
             Event::ArchiveDelete(payload) => self.request_archive_delete(payload),
             Event::ArchiveCheck(payload) => self.check_archive_status(payload),
-            // The phone's reply reached the pane; nothing on screen moves.
+            // The phone's reply reached the pane; only the strip over an open
+            // conversation of it moves.
             Event::PaneInputSubmitted(payload) => {
                 self.note_delivery_reply(&payload.pane_id, "phone_reply");
                 self.record_operator_submit(&payload.pane_id);
-                false
+                // Typed only over a terminal input read empty, or submitted
+                // where it held them: the strip has nothing left to show.
+                self.note_leftover(&payload.pane_id, None, false)
             }
             // A phone key or reply is about to be written to the pane: a draft
             // may grow there, which the doorbell must not type over.
@@ -2740,10 +2758,14 @@ impl Runtime {
             }
             Event::PaneInputUnsent(payload) => {
                 self.turns.untyped(&payload.pane_id);
-                false
+                payload.held.is_some_and(|held| {
+                    let words = (!held.is_empty()).then_some(held);
+                    self.note_leftover(&payload.pane_id, words, true)
+                })
             }
             Event::DeliverLettersNow(payload) => self.deliver_letters_now(&payload.pane_id),
             Event::PlaceVisit(payload) => self.record_place_visit(payload.place),
+            Event::PaneViewing(payload) => self.view_pane(payload, crate::observed::now_unix_ms()),
             Event::AgentWake(payload) => self.request_agent_wake(payload),
             Event::WakeSleepingSession(payload) => self.request_dormant_wake(&payload.sleep_id),
             Event::CheckSleepingSession(payload) => self.request_dormant_status(&payload.sleep_id),
@@ -2800,9 +2822,6 @@ impl Runtime {
             }
             Event::KitStore(payload) => {
                 self.request_store_change(&payload.device_id, payload.request_id, payload.changes)
-            }
-            Event::KitStoreCopy(payload) => {
-                self.request_store_copy(&payload.device_id, payload.request_id)
             }
             Event::StoreAskAnswer(payload) => self.answer_store_ask(payload),
             Event::CodexDaemonDisable(payload) => {
@@ -4531,6 +4550,8 @@ impl Runtime {
             Event::ProjectSettingsSet(payload) => self.set_project_settings(payload),
             Event::AgentProfileChange(payload) => self.change_agent_profile(payload),
             Event::IssueSettingsSet(payload) => self.set_issue_settings(payload),
+            Event::SettingsCopyAsk(payload) => self.ask_settings_copy(payload),
+            Event::SettingsCopyApply(payload) => self.apply_settings_copy(payload),
             Event::ConductorSettingsSet(payload) => {
                 let mut settings = self.snapshot.ui_state.conductor_settings.clone();
                 if let Some(concurrency) = payload.concurrency {
@@ -4713,22 +4734,14 @@ impl Runtime {
                 self.persist_ui_state();
                 true
             }
-            Event::RailCountsSet(payload) => {
-                if self.snapshot.ui_state.rail_counts_shown == payload.shown {
-                    return false;
-                }
-                self.snapshot.ui_state.rail_counts_shown = payload.shown;
-                self.persist_ui_state();
-                true
-            }
-            Event::ThemeSet(payload) => {
-                if self.snapshot.ui_state.theme == payload.theme {
-                    return false;
-                }
-                self.snapshot.ui_state.theme = payload.theme;
-                self.persist_ui_state();
-                true
-            }
+            Event::RailCountsSet(payload) => self.set_appearance_saved(AppearanceSet {
+                rail_counts_shown: Some(payload.shown),
+                ..AppearanceSet::default()
+            }),
+            Event::ThemeSet(payload) => self.set_appearance_saved(AppearanceSet {
+                theme: Some(payload.theme),
+                ..AppearanceSet::default()
+            }),
             Event::AgentLogoModeSet(payload) => {
                 if self.snapshot.ui_state.agent_logo_mode == payload.mode {
                     return false;
@@ -4745,14 +4758,10 @@ impl Runtime {
                 self.persist_ui_state();
                 true
             }
-            Event::ColorThemeSet(payload) => {
-                if self.snapshot.ui_state.color_theme == payload.color_theme {
-                    return false;
-                }
-                self.snapshot.ui_state.color_theme = payload.color_theme;
-                self.persist_ui_state();
-                true
-            }
+            Event::ColorThemeSet(payload) => self.set_appearance_saved(AppearanceSet {
+                color_theme: Some(payload.color_theme),
+                ..AppearanceSet::default()
+            }),
             Event::ChangesSelect(payload) => {
                 let Some(path) = payload.path else {
                     if self.snapshot.changes.selected_path.is_none() {
@@ -4971,7 +4980,9 @@ impl Runtime {
                         .unwrap_or(current.device_registrations),
                     // The name a move kept for this machine is the core's own, never a shell's.
                     machine_label: current.machine_label,
-                    accent_hex: payload.accent_hex.unwrap_or(current.accent_hex),
+                    // `set_appearance` below owns the accent, the text sizes
+                    // and the terminal font, as it does for a copy.
+                    accent_hex: current.accent_hex,
                     // `theme_set` owns the theme; a shared UI-state save carries it through.
                     theme: current.theme,
                     // `agent_logo_mode_set` owns the logo mode the same way.
@@ -5012,42 +5023,9 @@ impl Runtime {
                         }
                         None => current.sidebar_width,
                     },
-                    font_size: payload.font_size.unwrap_or(current.font_size),
-                    // A size outside the slider's range keeps the last one,
-                    // as the sidebar width does; the slider never sends it.
-                    terminal_font_size: match payload.terminal_font_size {
-                        Some(size) if crate::model::terminal_font_size_fits(size) => size,
-                        Some(size) => {
-                            self.push_diagnostic(
-                                "ui_state.terminal_font_size_out_of_range",
-                                format!(
-                                    "Terminal font size {size} is outside {}..={}; kept {}",
-                                    crate::model::TERMINAL_FONT_SIZE_MIN,
-                                    crate::model::TERMINAL_FONT_SIZE_MAX,
-                                    current.terminal_font_size
-                                ),
-                            );
-                            current.terminal_font_size
-                        }
-                        None => current.terminal_font_size,
-                    },
-                    // A name the field could not have sent (untrimmed, too
-                    // long, a control character) keeps the last one.
-                    terminal_font_family: match payload.terminal_font_family {
-                        Some(family) if crate::model::terminal_font_family_fits(&family) => family,
-                        Some(family) => {
-                            self.push_diagnostic(
-                                "ui_state.terminal_font_family_invalid",
-                                format!(
-                                    "A terminal font name of {} characters is not trimmed, longer than {} or holds a control character; kept the last one",
-                                    family.chars().count(),
-                                    crate::model::TERMINAL_FONT_FAMILY_MAX_CHARS
-                                ),
-                            );
-                            current.terminal_font_family
-                        }
-                        None => current.terminal_font_family,
-                    },
+                    font_size: current.font_size,
+                    terminal_font_size: current.terminal_font_size,
+                    terminal_font_family: current.terminal_font_family,
                     // The zoom chords own this map; a navigator or keyboard
                     // save must not erase it.
                     pane_text_scales: current.pane_text_scales,
@@ -5080,6 +5058,13 @@ impl Runtime {
                     // shared save carries it through for the same reason.
                     recent_places: current.recent_places,
                 };
+                self.set_appearance(AppearanceSet {
+                    accent_hex: payload.accent_hex,
+                    font_size: payload.font_size,
+                    terminal_font_size: payload.terminal_font_size,
+                    terminal_font_family: payload.terminal_font_family,
+                    ..AppearanceSet::default()
+                });
                 // Visibility and popover activity wake the provider reader,
                 // but they are not durable preferences. The shell sends the
                 // current durable values with the shared UI-state event; if

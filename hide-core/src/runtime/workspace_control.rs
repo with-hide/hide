@@ -1,7 +1,7 @@
 //! Pane-scoped queries and actions against the live engine projection.
 
 use super::Runtime;
-use crate::view_layout::DisplayKind;
+use crate::view_layout::{DisplayKind, ExternalKind, OUTSIDE_PAGE_ROOT};
 use crate::workspace_control::{
     Action, ActionMaterial, ActionPreparation, ActionResult, ActionSource, BrowserRouteSource,
     Caller, Context, Query, QueryResult, Refusal, View,
@@ -174,8 +174,28 @@ impl Runtime {
             return None;
         }
         let display = self.view_displays(&key).find(|display| {
-            display.id == view_id && display.kind == DisplayKind::Browser && display.load == load
+            display.id == view_id
+                && matches!(display.kind, DisplayKind::Browser | DisplayKind::External)
+                && display.load == load
         })?;
+        if let Some(file) = &display.external {
+            // An outside HTML file an agent of this machine opened: its page
+            // is read through the window here that granted it, which needs
+            // no engine. Desk's tab panel shows no outside file.
+            if desk || file.kind != ExternalKind::Html || device_id != self.node.as_str() {
+                return None;
+            }
+            return Some(BrowserRouteSource {
+                device_id: device_id.to_owned(),
+                checkout_path: OUTSIDE_PAGE_ROOT.to_owned(),
+                url: file.page_address(),
+                load,
+                grant: Some(file.grant.clone()),
+            });
+        }
+        if display.kind != DisplayKind::Browser {
+            return None;
+        }
         let source = match (desk, &display.origin) {
             (true, Some(origin)) if registered(&origin.device_id, &origin.path) => origin.key(),
             (true, Some(_)) => return None,
@@ -206,6 +226,7 @@ impl Runtime {
             checkout_path: root,
             url,
             load,
+            grant: None,
         })
     }
     fn check_action_request(
@@ -291,8 +312,8 @@ impl Runtime {
         action: &Action,
     ) -> Result<ActionPreparation, Refusal> {
         // Desk has no checkout's View: its file open goes to Desk's desk.
-        if Caller::parse(pane_id) == Caller::Desk {
-            return self.desk_prepare_open(device_id, expected, request_id, action);
+        if let Caller::Desk { grant } = Caller::parse(pane_id) {
+            return self.desk_prepare_open(device_id, grant, expected, request_id, action);
         }
         let preparation =
             self.prepare_view_action(device_id, pane_id, expected, request_id, action)?;
@@ -442,8 +463,9 @@ impl Runtime {
         action: Action,
         material: Result<Option<ActionMaterial>, Refusal>,
     ) -> Result<ActionResult, Refusal> {
-        if Caller::parse(pane_id) == Caller::Desk {
-            return self.desk_commit_open(device_id, expected, request_id, &action, material);
+        if let Caller::Desk { grant } = Caller::parse(pane_id) {
+            return self
+                .desk_commit_open(device_id, grant, expected, request_id, &action, material);
         }
         let (context, cached) =
             self.check_action_request(device_id, pane_id, expected, request_id, &action)?;
@@ -1072,7 +1094,7 @@ impl Runtime {
         device_id: &str,
         caller: Caller<'_>,
     ) -> Result<Context, Refusal> {
-        if caller == Caller::Desk {
+        if matches!(caller, Caller::Desk { .. }) {
             return Err(DESK_REFUSAL);
         }
         // The folder a checkout caller, or an external tool, ran its command
@@ -1080,7 +1102,7 @@ impl Runtime {
         let folder = match caller {
             Caller::Checkout { path, .. } => Some(path),
             Caller::Access { path, .. } => path,
-            Caller::Pane(_) | Caller::Desk => None,
+            Caller::Pane(_) | Caller::Desk { .. } => None,
         };
         let mut found: Option<Context> = None;
         for workspace in self.catalog_workspaces() {
@@ -1138,12 +1160,12 @@ impl Runtime {
                         }
                     }
                     // Refused before the loop.
-                    Caller::Desk => {}
+                    Caller::Desk { .. } => {}
                 }
             }
         }
         found.ok_or(match caller {
-            Caller::Desk => DESK_REFUSAL,
+            Caller::Desk { .. } => DESK_REFUSAL,
             Caller::Pane(_) => Refusal {
                 reason: "pane_not_connected",
                 next_action: "Reconnect the pane in Hide and run hide checkout show again",
@@ -1182,7 +1204,7 @@ impl Runtime {
         let front = self.front_place(&key);
         let caller_session = match Caller::parse(pane_id) {
             Caller::Pane(pane) => self.session_scope_of_pane(pane),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk => None,
+            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => None,
         };
         // Every View of the checkout, on a tray or not (D-19); the area in
         // use is the tray in front's.
@@ -1332,7 +1354,7 @@ pub(super) const DESK_REFUSAL: Refusal = Refusal {
 /// its capability recorded.
 fn caller_changed(caller_id: &str) -> Refusal {
     match Caller::parse(caller_id) {
-        Caller::Desk => DESK_REFUSAL,
+        Caller::Desk { .. } => DESK_REFUSAL,
         Caller::Pane(_) => Refusal {
             reason: "pane_changed",
             next_action: "Reconnect the pane and run hide checkout show again",

@@ -324,48 +324,6 @@ fn a_refused_file_is_unreadable_and_only_a_missing_one_is_gone() {
     assert_eq!(gone.error.as_deref(), Some("session_file_missing"));
 }
 
-/// The link graph reads each OpenCode session as its own row records it: the
-/// root in its checkout, and a subagent's child session as a subagent line
-/// of that root, never as part of the root's conversation.
-#[test]
-fn an_opencode_root_and_its_child_session_are_separate_link_lines() {
-    let home = tempfile::tempdir().unwrap();
-    let folder = home.path().join(".local/share/opencode");
-    fs::create_dir_all(&folder).unwrap();
-    rusqlite::Connection::open(folder.join("opencode.db"))
-        .unwrap()
-        .execute_batch(&fs::read_to_string(fixture("opencode-1.18.30/opencode.sql")).unwrap())
-        .unwrap();
-    let answers = links::read(
-        &hide_session::Accounts::new(home.path()),
-        &[
-            ReadRequest {
-                agent: Agent::OpenCode,
-                path: "opencode/ses_0a1b2c3d4e5f60718293a4b5c6".into(),
-                checkpoint: None,
-            },
-            ReadRequest {
-                agent: Agent::OpenCode,
-                path: "opencode/ses_0a1b2c3d4e5f60718293child".into(),
-                checkpoint: None,
-            },
-        ],
-    );
-    let [root, child] = answers.as_slice() else {
-        panic!("two answers");
-    };
-    assert_eq!(root.error, None);
-    assert_eq!(child.error, None);
-    assert_eq!(root.facts.cwd.as_deref(), Some("/work/app"));
-    assert!(!root.facts.subagent);
-    assert!(child.facts.subagent);
-    assert_eq!(
-        child.facts.session_id.as_deref(),
-        Some("ses_0a1b2c3d4e5f60718293a4b5c6"),
-        "a child line belongs to its root session"
-    );
-}
-
 /// Each format's fixture records one shell call, `bash scripts/ship.sh`,
 /// whose output prints pull request 12, and the folder the record says the
 /// call ran in.
@@ -487,42 +445,6 @@ fn named_five(folder: &str) -> Vec<hide_session::NamedPr> {
     }]
 }
 
-#[test]
-fn an_opencode_call_that_names_a_pull_request_is_named_in_both_schemas() {
-    for schema in ["opencode-1.18.30", "opencode-2.0.29", "opencode-2.4.2"] {
-        for (command, expected) in [
-            ("bash scripts/ship.sh", vec![]),
-            ("gh pr view 12", named_twelve(None)),
-        ] {
-            let home = tempfile::tempdir().unwrap();
-            let folder = home.path().join(".local/share/opencode");
-            fs::create_dir_all(&folder).unwrap();
-            let sql = fs::read_to_string(fixture(&format!("{schema}/opencode.sql")))
-                .unwrap()
-                .replace("bash scripts/ship.sh", command);
-            rusqlite::Connection::open(folder.join("opencode.db"))
-                .unwrap()
-                .execute_batch(&sql)
-                .unwrap();
-            let answer = links::read(
-                &hide_session::Accounts::new(home.path()),
-                &[ReadRequest {
-                    agent: Agent::OpenCode,
-                    path: "opencode/ses_0a1b2c3d4e5f60718293a4b5c6".into(),
-                    checkpoint: None,
-                }],
-            )
-            .remove(0);
-            assert_eq!(answer.error, None, "{schema}");
-            assert!(
-                answer.facts.prs.iter().any(|pr| pr.number == 12),
-                "{schema} sees the printed address"
-            );
-            assert_eq!(named(&answer.facts), expected, "{schema}: {command}");
-        }
-    }
-}
-
 fn made(facts: &links::LinkFacts, number: u64) -> Option<bool> {
     facts
         .prs
@@ -557,29 +479,52 @@ fn a_pull_request_its_creating_call_printed_is_made_in_every_format_that_pairs_c
             "{agent:?} tells the label worker too"
         );
     }
-    for schema in ["opencode-1.18.30", "opencode-2.0.29", "opencode-2.4.2"] {
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".local/share/opencode");
-        fs::create_dir_all(&folder).unwrap();
-        let sql = fs::read_to_string(fixture(&format!("{schema}/opencode.sql")))
-            .unwrap()
-            .replace("bash scripts/ship.sh", "gh pr create --fill");
-        rusqlite::Connection::open(folder.join("opencode.db"))
-            .unwrap()
-            .execute_batch(&sql)
-            .unwrap();
-        let answer = links::read(
-            &hide_session::Accounts::new(home.path()),
-            &[ReadRequest {
-                agent: Agent::OpenCode,
-                path: "opencode/ses_0a1b2c3d4e5f60718293a4b5c6".into(),
-                checkpoint: None,
-            }],
-        )
-        .remove(0);
-        assert_eq!(answer.error, None, "{schema}");
-        assert_eq!(made(&answer.facts, 12), Some(true), "{schema}");
-    }
+}
+
+/// agy 1.4 and later stamp a result step with the time its tool started
+/// and write the time it ended in the step's own header. A `gh pr create`
+/// that ran 53 s printed its address when it ended, a second after GitHub
+/// made the pull request; read at its start, the print fell 52 s before it,
+/// outside the time a print is judged by.
+#[test]
+fn an_agy_print_is_read_at_the_time_its_tool_ended() {
+    let call = serde_json::json!({
+        "step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-01T07:52:16Z",
+        "tool_calls": [{"name": "run_command", "args": {"CommandLine": "gh pr create --fill"}}],
+    });
+    let output =
+        "Command exited with code 0.\n\nCommand output:\nhttps://github.com/acme/app/pull/12\n";
+    let result = |header: &str| {
+        serde_json::json!({
+            "step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-01T07:52:22Z", "content": format!("{header}{output}"),
+        })
+    };
+    let read_at = |result: serde_json::Value| {
+        let parsed = parse_events(Agent::Antigravity, &format!("{call}\n{result}\n"));
+        let sighting = parsed.pr_sightings.iter().find(|s| s.number == 12).unwrap();
+        let mark = parsed.links.prs.iter().find(|pr| pr.number == 12).unwrap();
+        assert_eq!(sighting.at_unix_ms, mark.at_unix_ms);
+        mark.at_unix_ms
+    };
+
+    // 2026-12-01T07:53:15Z, the header's `Completed At`.
+    assert_eq!(
+        read_at(result(
+            "Created At: 2026-12-01T16:52:22+09:00\nCompleted At: 2026-12-01T16:53:15+09:00\n"
+        )),
+        1_796_111_595_000
+    );
+    // A step with no header is read at its own time, 2026-12-01T07:52:22Z,
+    // and so is one whose tool printed a `Completed At:` of its own.
+    assert_eq!(read_at(result("")), 1_796_111_542_000);
+    assert_eq!(
+        read_at(result(
+            "build log\nCompleted At: 2026-12-01T16:59:00+09:00\n"
+        )),
+        1_796_111_542_000
+    );
 }
 
 fn claude_call(id: &str, command: &str, at: &str) -> String {
@@ -726,8 +671,7 @@ fn gitlab_named(repository: Option<&str>, folder: Option<&str>) -> Vec<hide_sess
 }
 
 /// Every format's recorded session with `contents`' call and output
-/// replaced, read as its reader reads it: the shell formats from their
-/// fixture, OpenCode from its database in both schemas.
+/// replaced, read as its reader reads it from its fixture.
 fn every_format(
     call: &str,
     address: &str,
@@ -743,31 +687,6 @@ fn every_format(
             folder,
             parse_events(agent, &contents).links,
         ));
-    }
-    for schema in ["opencode-1.18.30", "opencode-2.0.29", "opencode-2.4.2"] {
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".local/share/opencode");
-        fs::create_dir_all(&folder).unwrap();
-        let sql = fs::read_to_string(fixture(&format!("{schema}/opencode.sql")))
-            .unwrap()
-            // The SQL string quotes a quote by doubling it.
-            .replace("bash scripts/ship.sh", &call.replace('\'', "''"))
-            .replace("https://github.com/acme/app/pull/12", address);
-        rusqlite::Connection::open(folder.join("opencode.db"))
-            .unwrap()
-            .execute_batch(&sql)
-            .unwrap();
-        let answer = links::read(
-            &hide_session::Accounts::new(home.path()),
-            &[ReadRequest {
-                agent: Agent::OpenCode,
-                path: "opencode/ses_0a1b2c3d4e5f60718293a4b5c6".into(),
-                checkpoint: None,
-            }],
-        )
-        .remove(0);
-        assert_eq!(answer.error, None, "{schema}");
-        read.push((schema.to_owned(), None, answer.facts));
     }
     read
 }

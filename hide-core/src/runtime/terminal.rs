@@ -775,6 +775,21 @@ impl Runtime {
             .flat_map(|session| session.agents.iter());
         self.snapshot.navigator.agents.iter().chain(devices)
     }
+
+    /// The agent rows that run now: this machine's and each connected
+    /// device's. A device that is not connected keeps its last session for
+    /// the lineage, but nothing there is known to ask or answer.
+    pub(super) fn reachable_agent_rows(&self) -> impl Iterator<Item = &SidebarAgentSnapshot> {
+        let devices = self
+            .snapshot
+            .status
+            .remote
+            .iter()
+            .filter(|remote| remote.state == "connected")
+            .filter_map(|remote| remote.session.as_ref())
+            .flat_map(|session| session.agents.iter());
+        self.snapshot.navigator.agents.iter().chain(devices)
+    }
     /// Moves a pane's view by a wheel's signed lines (positive shows older
     /// lines), and whether that changed the snapshot.
     ///
@@ -1343,8 +1358,9 @@ impl Runtime {
             .iter()
             .cloned()
             .collect::<HashSet<_>>();
-        // The panes of the runs a window shows in the automation screen are
-        // on screen though their tabs are not (PRD automations B16).
+        // The panes a window shows outside their tab, a run's in the
+        // automation screen (PRD automations B16) or the terminal beside
+        // Desk, are on screen though their tabs are not.
         let attached = self
             .snapshot
             .pane_layouts
@@ -1352,7 +1368,7 @@ impl Runtime {
             .filter(|layout| window.contains(&layout.tab_id))
             .flat_map(|layout| layout.pane_ids())
             .map(str::to_owned)
-            .chain(self.viewed_panes().iter().cloned())
+            .chain(self.panes_on_screen_elsewhere().cloned())
             .collect::<HashSet<_>>();
         // A pane no layout claims is not a pane that left the window; the
         // session reconcile owns those and drops them with the session.
@@ -1501,7 +1517,7 @@ impl Runtime {
             .filter(|layout| shown_tabs.contains(&layout.tab_id))
             .flat_map(|layout| layout.pane_ids())
             .map(str::to_owned)
-            .chain(self.viewed_panes().iter().cloned())
+            .chain(self.panes_on_screen_elsewhere().cloned())
             .collect::<Vec<_>>();
         // The router tells each node which of its own panes are shown.
         shown.sort();

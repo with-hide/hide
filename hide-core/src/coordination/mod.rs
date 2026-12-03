@@ -59,6 +59,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "keys_not_sent"
             | "send_unconfirmed"
             | "operator_typing"
+            | crate::access::DESK_NO_PROMPT
             | crate::agent_start::SHELL_STARTING
             | hide_node_link::holders::HOLDER_CAP_REFUSAL
             | "card_not_processed"
@@ -90,6 +91,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_gate_too_many"
             | "mission_gate_invalid"
             | "mission_gate_too_long"
+            | "mission_gate_after_invalid"
             | "mission_evidence_too_long"
             | "mission_gate_exempt"
             | "mission_gate_node_done"
@@ -1570,6 +1572,38 @@ pub fn archive_next_action(code: &str) -> &'static str {
         "actor_identity_conflict" => "--actor must name your own registration; leave it out",
         "agent_pane_required" => "Run hide agent archive from an agent's own Hide pane",
         _ => "Retry; the reason is in Hide's diagnostic log",
+    }
+}
+
+/// Who answers for a registration's work (PRD Hide Bot 2 D-33): the one
+/// decision every place that looks a parent up asks, so a pane agent and a
+/// Hide Bot thread take the same seat in the one ledger. An agent's work
+/// below it is drawn under its row and reaches it in its pane; a thread has
+/// no pane, so its sessions are roots of the row lineage the bot keeps
+/// (`started::HideStarted::bot_work`) and what they ask reaches the thread's
+/// next turn.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ParentSeat<'a> {
+    Agent(&'a AgentRecord),
+    Thread(u64),
+}
+
+impl<'a> ParentSeat<'a> {
+    /// The seat `parent`, a registration some record names as its parent,
+    /// takes.
+    pub(crate) fn of(parent: &'a AgentRecord) -> Self {
+        match parent.actor.desk_thread_number() {
+            Some(thread) => Self::Thread(thread),
+            None => Self::Agent(parent),
+        }
+    }
+
+    /// The parent's record when it is an agent with a pane.
+    pub(crate) fn agent(self) -> Option<&'a AgentRecord> {
+        match self {
+            Self::Agent(record) => Some(record),
+            Self::Thread(_) => None,
+        }
     }
 }
 

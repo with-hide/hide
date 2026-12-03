@@ -33,10 +33,10 @@ const device = (patch: Partial<Device> & { agents?: KitAgent[]; unavailable?: Ki
 };
 
 describe("the agents of a machine (B8, B9, D-06)", () => {
-  it("lists the seven supported agents in their order and nothing a machine still reports from before", () => {
-    const reported = ["cursor", "kiro", "gemini-cli", "omp", "claude-code", "amp", "pi", "codex"].map((id) => agent(id));
+  it("lists the six supported agents in their order and nothing a machine still reports from before", () => {
+    const reported = ["cursor", "kiro", "gemini-cli", "omp", "opencode", "claude-code", "amp", "pi", "codex"].map((id) => agent(id));
     expect(supportedAgents(reported).map((row) => row.id)).toEqual(["claude-code", "codex", "pi", "omp"]);
-    expect(SUPPORTED_AGENTS).toEqual(["claude-code", "codex", "grok", "opencode", "pi", "omp", "antigravity"]);
+    expect(SUPPORTED_AGENTS).toEqual(["claude-code", "codex", "grok", "pi", "omp", "antigravity"]);
   });
 
   it("calls an agent installed only when its program was found; an agent the operator switched on keeps its switch after its program goes (B9)", () => {
@@ -152,19 +152,18 @@ describe("what a row says (B13, B14, B16, B19, B20)", () => {
     expect(agentProblems(row).map(({ part }) => part)).toEqual(["hook", "skill"]);
     expect(agentProblems(agent("codex", { hook: piece("absent", "not_created_yet"), skill: piece("installed") }))).toEqual([]);
     expect(agentProblems(agent("codex", { enabled: false, skill: piece("removed") }))).toEqual([]);
-    // OpenCode's hook piece is Hide's plugin, Pi's and omp's Hide's extension, and each row says so.
-    expect(agentProblems(agent("opencode", { hook: piece("outdated", "edited") })).map(({ part }) => part)).toEqual(["plugin"]);
+    // Pi's and omp's hook piece is Hide's extension, and each row says so.
     expect(agentProblems(agent("pi", { hook: piece("outdated", "edited") })).map(({ part }) => part)).toEqual(["extension"]);
     expect(agentProblems(agent("omp", { hook: piece("removed") })).map(({ part }) => part)).toEqual(["extension"]);
   });
 
   it("says why an agent's hook is not in while the agent is on and found, without a repair (opencode-plugin B14)", () => {
-    const waiting = agentHookWait(agent("opencode", { hook: piece("absent", "not_created_yet") }));
-    expect(waiting).toEqual({ part: "plugin", piece: piece("absent", "not_created_yet") });
-    expect(agentProblems(agent("opencode", { hook: piece("absent", "not_created_yet") }))).toEqual([]);
-    expect(agentHookWait(agent("opencode", { enabled: false, hook: piece("absent", "not_created_yet") }))).toBeNull();
-    expect(agentHookWait(agent("opencode", { availability: "not_installed", hook: piece("absent", "program_missing") }))).toBeNull();
-    expect(agentHookWait(agent("pi", { hook: piece("absent", "not_created_yet") }))?.part).toBe("extension");
+    const waiting = agentHookWait(agent("pi", { hook: piece("absent", "not_created_yet") }));
+    expect(waiting).toEqual({ part: "extension", piece: piece("absent", "not_created_yet") });
+    expect(agentProblems(agent("pi", { hook: piece("absent", "not_created_yet") }))).toEqual([]);
+    expect(agentHookWait(agent("pi", { enabled: false, hook: piece("absent", "not_created_yet") }))).toBeNull();
+    expect(agentHookWait(agent("pi", { availability: "not_installed", hook: piece("absent", "program_missing") }))).toBeNull();
+    expect(agentHookWait(agent("codex", { hook: piece("absent", "not_created_yet") }))?.part).toBe("hook");
     expect(agentHookWait(agent("cursor", { hook: piece("absent") }))).toBeNull();
     expect(agentHookWait(agent("cursor", { hook: piece("installed") }))).toBeNull();
   });

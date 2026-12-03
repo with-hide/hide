@@ -95,6 +95,11 @@ function enabled(): boolean {
   catch { return useBrowserPush.getState().enabled; }
 }
 
+/** Another computer is on the page: a registration the last one refused is its own; a cleanup that failed for every computer stays. */
+export function forgetPushResult(): void {
+  if (useBrowserPush.getState().failure === "on") setPush({ failure: null });
+}
+
 /** Re-read browser permission and this browser's choice when Settings becomes visible. */
 export function refreshBrowserPush(): void {
   // A successful read cannot undo a choice whose write failed in this page.

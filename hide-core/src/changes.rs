@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn a_registered_folder_projects_absolute_paths_under_itself() {
         let temporary = tempfile::tempdir().unwrap();
-        let checkout = temporary.path().canonicalize().unwrap();
+        let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
         git(&checkout, &["init", "-q"]);
         let folder = checkout.join("registered");
         std::fs::create_dir(&folder).unwrap();
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn view_diffs_come_back_under_their_paths_and_one_outside_names_the_folder() {
         let temporary = tempfile::tempdir().unwrap();
-        let checkout = temporary.path().canonicalize().unwrap();
+        let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
         git(&checkout, &["init", "-q"]);
         let folder = checkout.join("registered");
         std::fs::create_dir(&folder).unwrap();
@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn a_host_that_cannot_answer_states_why_instead_of_a_clean_tree() {
         let temporary = tempfile::tempdir().unwrap();
-        let folder = temporary.path().canonicalize().unwrap();
+        let folder = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
         let mut unready = request(&folder, &folder, None);
         unready.channel = Err("The device helper is not ready".to_owned());
         let (projected, detail) = read(&unready);
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn only_a_folder_git_finds_no_repository_for_is_not_a_repository() {
         let temporary = tempfile::tempdir().unwrap();
-        let folder = temporary.path().canonicalize().unwrap();
+        let folder = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
         let mut unready = request(&folder, &folder, None);
         unready.channel = Err("The device helper is not ready".to_owned());
         assert!(!read(&unready).0.not_a_repository);

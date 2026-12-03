@@ -83,7 +83,7 @@ impl Drop for Machine {
 /// An account home and two registered projects sharing a folder name.
 fn machine() -> Machine {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     let user_home = base.join("home");
     std::fs::create_dir(&user_home).unwrap();
     let projects = ["work/app", "play/app"]

@@ -894,6 +894,21 @@ pub enum Need {
 
 /// An own-mode bot reached past its own work.
 pub const NOT_OWN_WORK: &str = "access_not_own_work";
+/// A Hide Bot thread typed into a pane that is not one of the sessions it
+/// started under itself or theirs (PRD Hide Bot 2 D-34).
+pub const DESK_NOT_OWN_PANE: &str = "desk_pane_not_own";
+/// What a thread refused [`DESK_NOT_OWN_PANE`] is told.
+pub const DESK_NOT_OWN_PANE_NEXT: &str = "Hide Bot answers the prompts of the sessions its thread started with --parent here and of those under them only; for any other pane, ask the operator with hide thread ask";
+/// A Hide Bot thread typed into its session while the session waits on a
+/// person's step, such as a sign-in (PRD Hide Bot 2 B17).
+pub const DESK_OPERATOR_STEP: &str = "desk_pane_operator_step";
+/// What a thread refused [`DESK_OPERATOR_STEP`] is told.
+pub const DESK_OPERATOR_STEP_NEXT: &str = "This session waits on a step only the operator takes, such as a sign-in; it is on the operator's Needs You list, so leave the pane to them";
+/// A Hide Bot thread typed into its session while no prompt of the
+/// session's own waits there (PRD Hide Bot 2 B17).
+pub const DESK_NO_PROMPT: &str = "desk_pane_no_prompt";
+/// What a thread refused [`DESK_NO_PROMPT`] is told.
+pub const DESK_NO_PROMPT_NEXT: &str = "This session no longer shows the approval, choice or question you answered, and Hide Bot types only into the one it shows now; read it again with hide pane read and answer what it shows, or, with none showing, answer the session's letter with hide letter reply or tell it something with hide letter send";
 /// What only the operator does, such as adding or removing a device.
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a bot refused [`NOT_OWN_WORK`] is told, by the core's refusals and
@@ -914,6 +929,18 @@ pub fn admit(mode: Mode, need: Need) -> Result<(), &'static str> {
         (_, Need::Operator) => Err(OPERATOR_ONLY),
         (_, Need::Agent) => Err(NEEDS_AGENT),
         (_, Need::Parent) => Err(SPAWN_PARENT),
+    }
+}
+
+/// Whether a Hide Bot seat's process runs a command that needs `need`: the
+/// whole Hide as [`admit`] gives it, and a spawn under a parent besides,
+/// since the parent is the thread that asks, the seat the ledger, the
+/// letters and the asks of its sessions read (PRD Hide Bot 2 D-33). A
+/// parent the thread is not is refused by the ledger, as for any caller.
+pub fn admit_seat(need: Need) -> Result<(), &'static str> {
+    match need {
+        Need::Parent => Ok(()),
+        need => admit(Mode::All, need),
     }
 }
 
@@ -1047,6 +1074,17 @@ pub fn core_standing_there(machine: &crate::peer_machines::PeerMachine) -> Optio
         Some(CoreStanding::Answers)
     } else {
         None
+    }
+}
+
+/// Whether this machine hands its settings to `machine` to copy
+/// (mission-121, `crate::settings_copy`): only while this machine holds an
+/// active grant to open it, so a copy goes only from the machine that opens
+/// to the one it opens, never the other way.
+pub fn settings_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    match machine.opens {
+        Some(crate::peer_machines::PeerOpens::Active) => Ok(()),
+        _ => Err(MACHINE_NOT_PERMITTED),
     }
 }
 
@@ -1541,6 +1579,7 @@ mod tests {
             opens,
             opened_by,
             connected: true,
+            settings_copy: false,
             path: None,
             reason: None,
             update: None,

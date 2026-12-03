@@ -66,8 +66,8 @@ The table below is written in macOS chords; Windows and Linux press each one thr
 | Select device 1-9 (the nth tile of the device rail) | ⌥⌘1-⌥⌘9 | none | ⌥⌘1-⌥⌘9 |
 | Close focused View or pane | ⌘W | ⌥W (moved) | ⌘W |
 | Reopen closed tab | ⌘⇧T | ⌥⇧T (moved) | ⌘⇧T |
-| Add project | ⌘⇧N | none (Chrome keeps ⌘⇧N); the Add project row under Overview and the empty Home's button open it | ⌘⇧N |
-| Start agent (the start panel) | - | none (Chrome keeps ⌘N); ⌘K `에이전트 시작…`, found by typing, opens it | ⌘N, also File › Start agent |
+| Add project | ⌘⇧N | none (Chrome keeps ⌘⇧N); the `+` on the sidebar's projects head and the empty Home's button open it | ⌘⇧N |
+| Start agent (the start panel) | - | none (Chrome keeps ⌘N); the sidebar's `새 에이전트` and ⌘K `에이전트 시작…`, found by typing, open it | ⌘N, also File › Start agent |
 | Next / previous recent tab (the Agent pane or focused View tab) | ⌃Tab / ⌃⇧Tab | ⌥` / ⌥⇧` | ⌃Tab / ⌃⇧Tab, committed on releasing ⌃ |
 | Next / previous panel (all projects) | none by default | none by default; bindable in Settings | none by default; the menu selects immediately |
 | Next / previous recent project (Recent Projects) | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab |

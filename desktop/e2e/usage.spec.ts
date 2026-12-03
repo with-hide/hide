@@ -61,8 +61,8 @@ test("three usage chips, View, Help and Settings fit the minimum native window i
       await settings.getByText("Grok", { exact: true }).scrollIntoViewIfNeeded();
       await capture(`usage-settings-unsupported-${language}-electron`);
       // Retired agents have no settings row; omp is the last current row.
-      await expect(settings.getByText("Cursor", { exact: true })).toHaveCount(0);
-      for (const label of ["Grok", "OpenCode", "Pi", "omp"]) {
+      for (const retired of ["Cursor", "OpenCode"]) await expect(settings.getByText(retired, { exact: true })).toHaveCount(0);
+      for (const label of ["Grok", "Pi", "omp"]) {
         await expect(settings.locator("[data-usage-unsupported]").getByText(label, { exact: true })).toHaveCount(1);
       }
       await settings.getByText("omp", { exact: true }).scrollIntoViewIfNeeded();

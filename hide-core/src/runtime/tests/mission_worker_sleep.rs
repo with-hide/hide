@@ -1356,7 +1356,7 @@ fn a_node_workers_report_to_its_conductor_sets_the_nodes_conclusion() {
         conclusion(&mut runtime).as_deref(),
         Some("Shorter names fixed the macOS paths")
     );
-    let saved = serde_json::to_value(&runtime.missions.book.missions[0].nodes[0]).unwrap();
+    let saved = runtime.missions.book.missions[0].node_record(0);
     assert_eq!(saved["reported"], "Shorter names fixed the macOS paths");
 }
 
@@ -2083,6 +2083,71 @@ fn a_finished_node_keeps_its_workers_plan_after_the_pane_closes() {
     set_node(&mut runtime, crate::missions::NodeStatus::Done);
     show(&mut runtime, session("w-order:t1", None));
     assert_eq!(shown(&mut runtime), Some((WORKER.into(), 2, 2)));
+}
+
+/// A gate's 👤 pin stands on the steps bar where the plan put it, decided by
+/// the core for both screens (`GateView::pin`): right after the step it
+/// names, before the first cell for a start gate and after the last for an
+/// end gate with none; once the worker puts its own plan up, which the bar
+/// then draws, it stays after the same step, a dropped step being no cell,
+/// and stands after the last cell of a plan shorter than the place.
+#[test]
+fn a_gates_pin_stays_on_its_step_when_the_worker_puts_its_plan_up() {
+    use crate::missions::GateWhen;
+    let mut runtime = mission_runtime();
+    runtime.missions.book.missions[0].blueprint.nodes[0].steps = ["core", "card", "capture", "PR"]
+        .map(str::to_owned)
+        .to_vec();
+    let gate = |runtime: &mut Runtime, when: GateWhen, after: Option<u32>| {
+        crate::mission_criteria::set_gate(
+            &mut runtime.missions.book.missions[0].nodes[0].criteria,
+            Some(("the card", when, after)),
+        );
+        runtime.save_missions();
+        runtime.refresh_missions();
+        runtime.snapshot.missions.items[0].nodes[0]
+            .gate
+            .as_ref()
+            .and_then(|gate| gate.pin)
+    };
+    assert_eq!(gate(&mut runtime, GateWhen::End, Some(3)), Some(3));
+    assert_eq!(gate(&mut runtime, GateWhen::Start, None), Some(0));
+    assert_eq!(gate(&mut runtime, GateWhen::End, None), Some(4));
+
+    let put = |runtime: &mut Runtime, statuses: &[&str]| {
+        let steps: Vec<_> = statuses
+            .iter()
+            .enumerate()
+            .map(|(at, status)| serde_json::json!({"key": format!("s{at}"), "title": format!("Step {at}"), "status": status}))
+            .collect();
+        let plan: crate::plans::Plan = serde_json::from_value(serde_json::json!({
+            "session": {"device_id": crate::node::TEST_NODE, "agent": "claude", "session_id": native(WORKER)},
+            "steps": steps,
+            "created_at_unix_ms": 1, "updated_at_unix_ms": 1
+        }))
+        .unwrap();
+        runtime.plans.book.insert(plan.session.clone(), plan);
+        runtime.plans.edit += 1;
+    };
+    // The worker's plan of five steps: the pin stays after its third.
+    put(
+        &mut runtime,
+        &["done", "working", "planned", "planned", "planned"],
+    );
+    assert_eq!(gate(&mut runtime, GateWhen::End, Some(3)), Some(3));
+    assert_eq!(gate(&mut runtime, GateWhen::End, None), Some(5));
+    // Its second step dropped: the third step is the second cell.
+    put(
+        &mut runtime,
+        &["done", "dropped", "working", "planned", "planned"],
+    );
+    assert_eq!(gate(&mut runtime, GateWhen::End, Some(3)), Some(2));
+    // A plan shorter than the place: after its last cell.
+    put(&mut runtime, &["done", "working"]);
+    assert_eq!(gate(&mut runtime, GateWhen::End, Some(3)), Some(2));
+    // Every step of it dropped: the Conductor's steps again.
+    put(&mut runtime, &["dropped"]);
+    assert_eq!(gate(&mut runtime, GateWhen::End, Some(3)), Some(3));
 }
 
 /// A node's fix for its sleeping worker is the worker's status cell, and the

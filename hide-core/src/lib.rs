@@ -72,6 +72,7 @@ mod memory_pressure;
 pub mod mission_criteria;
 pub mod mission_events;
 mod mission_health;
+mod mission_record;
 mod mission_store;
 pub mod missions;
 mod model;
@@ -100,7 +101,9 @@ mod runtime;
 pub mod schema;
 mod session_archive;
 mod session_excerpt;
+pub mod session_names;
 mod session_sync;
+mod settings_copy;
 mod sidebar;
 mod split_tree;
 mod start_claim;
@@ -117,6 +120,7 @@ mod view_layout;
 pub mod waits;
 pub mod whose_work;
 pub mod work_names;
+mod workflow;
 pub mod workspace;
 pub mod workspace_control;
 pub mod workspace_views;
@@ -136,6 +140,10 @@ pub use model::{
 pub use model::{
     CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,
     LinkOrigin, SCHEMA_VERSION, Snapshot, SnapshotDeltaPayload,
+};
+pub use model::{
+    DESK_ASK_OPTIONS_MAX, DESK_THREAD_LIST_MAX, DeskAttachment, DeskMention, DeskThreadCall,
+    DeskThreadCommand, DeskThreadOpener, DeskThreadSend,
 };
 pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;

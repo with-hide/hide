@@ -20,8 +20,10 @@ Do not copy those contracts here.
 | A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `bot request`; the topic word `request` is the letters' retired spelling |
 | The checkout a pane works in | topic `checkout` (`show`, `purpose`, `remove`) | `workspace`, the engine's word, which only a program's own command keeps (`workspace bootstrap`) |
 | The project a command works in | `--repo <path>`, cleared by `--no-repo` | `--folder` and `--own-folder`, retired on `automation add` and `edit` |
+| An answer a command offers the operator to pick (`mission decide`, `thread ask`) | `--option <answer>`, given once per answer | `--choice` |
 | A plan document given on the command line | `--inline <plan>` | `--json <plan>`, retired on `mission plan` and `task set` |
 | A session's own plan and its steps | topic `task`, `node`, option `--plan-node` | a second topic for it; the glossary's `task` is the sidebar's unit of work, and this topic keeps the word it has |
+| A post to Hide Bot and the conversation under it | topic `thread` (`hide thread list\|read\|ask`), its number bare or as `#12` | `thread` for an agent's session or its record, which is `session` |
 
 ## Shape
 

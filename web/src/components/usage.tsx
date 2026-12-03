@@ -66,7 +66,7 @@ export const Usage = memo(function Usage({ actions }: { actions: Actions }) {
         </PopoverTrigger>;
       })}
     </div></PopoverAnchor>
-    <PopoverContent side="top" align="start" className="flex max-h-(--radix-popover-content-available-height) w-(--size-usage-popover) flex-col gap-sm overflow-y-auto p-lg" data-usage-popover="true"
+    <PopoverContent side="top" align="start" className="flex w-(--size-usage-popover) flex-col gap-sm p-lg" data-usage-popover="true"
       onCloseAutoFocus={(event) => {
         const action = afterClose.current;
         afterClose.current = null;

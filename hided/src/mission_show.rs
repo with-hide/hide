@@ -441,6 +441,7 @@ fn waits_on(node: &Value) -> Result<Option<String>, String> {
         WaitingOn::Verify => "waits on verify".to_owned(),
         WaitingOn::Ci => "waits on CI".to_owned(),
         WaitingOn::Merge => "waits on the merge".to_owned(),
+        WaitingOn::Target { target } => format!("waits on {}", target.words()),
         WaitingOn::Conductor => "waits on the Conductor".to_owned(),
     };
     Ok(Some(words))
@@ -605,6 +606,10 @@ fn draw_line(out: &mut String, line: &Value, now: u64) {
     // D-06); an end gate, the one before, carries no `when`.
     if line["when"] == "start" {
         words.push_str(" · before start");
+    }
+    // The step of the node's steps after which the operator looks.
+    if let Some(after) = line["after"].as_u64() {
+        let _ = write!(words, " · after step {after}");
     }
     if let Some(said) = line["text"].as_str() {
         let _ = write!(words, " · {said}");
@@ -1035,6 +1040,14 @@ mod tests {
             (json!({"kind": "verify"}), "waits on verify"),
             (json!({"kind": "ci"}), "waits on CI"),
             (json!({"kind": "merge"}), "waits on the merge"),
+            (
+                json!({"kind": "target", "target": {"node": {"mission": "mission-40", "node": "be2"}}}),
+                "waits on mission-40 node be2",
+            ),
+            (
+                json!({"kind": "target", "target": {"pr": 12}}),
+                "waits on #12",
+            ),
             (json!({"kind": "conductor"}), "waits on the Conductor"),
         ] {
             let mut value = mission();
@@ -1347,7 +1360,8 @@ mod tests {
     }
 
     /// PRD node-presets D-06: a start gate's line says it asks before the
-    /// start; an end gate's reads as before.
+    /// start; an end gate's reads as before, and one naming the step after
+    /// which the operator looks says which.
     #[test]
     fn a_start_gate_line_says_it_asks_before_the_start() {
         let gate_line = |gate: Value| {
@@ -1369,6 +1383,10 @@ mod tests {
         let end = gate_line(json!({"key": "gate", "kind": "human", "state": "open",
             "text": "배포된 화면"}));
         assert!(!end.contains("before start"), "{end}");
+        assert!(!end.contains("after step"), "{end}");
+        let placed = gate_line(json!({"key": "gate", "kind": "human", "state": "open",
+            "text": "배포된 화면", "after": 3}));
+        assert!(placed.contains("after step 3 · 배포된 화면"), "{placed}");
     }
 
     /// PRD mission-destination B1, B15: a mission that records where its

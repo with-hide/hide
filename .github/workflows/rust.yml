@@ -194,10 +194,9 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
-      # hide-agent-hooks runs Hide's OpenCode plugin under Node in its tests
-      # (`tests/it/opencode_plugin.rs`), and the pane holder's screen tests
-      # draw on a headless xterm under Node; the version is pinned, not the
-      # image's.
+      # hide-agent-hooks runs Pi's and omp's extension under Node in its
+      # tests, and the pane holder's screen tests draw on a headless xterm
+      # under Node; the version is pinned, not the image's.
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -227,6 +226,14 @@ jobs:
         with:
           name: rust-tests
           path: ${{ runner.temp }}
+      - name: Install the pinned toolchain once
+        # The shard builds nothing, so no `rust-cache` step runs the first
+        # `rustc` call that makes rustup install the version
+        # `rust-toolchain.toml` pins; a test whose fixture compiles a program
+        # (`hide-host`'s stand-in Git) would make that call itself, several at
+        # once, and race rustup's download. One call here installs it first.
+        timeout-minutes: 5
+        run: rustc --version
       - name: Test this shard's slice
         # hide-ai drives its codex backend against a python fake app server.
         # `slice` deals the tests round-robin across every binary, so each

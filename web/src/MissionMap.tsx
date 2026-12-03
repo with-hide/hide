@@ -1,21 +1,19 @@
-import { CogIcon, KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
+import { CogIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { Actions } from "./actions";
-import { AgentMark } from "./AgentMark";
 import { formatElapsed, useElapsed, useMinuteClock } from "./components/elapsed";
 import { ConductorRow } from "./components/mission-conductor-row";
 import { MapPage, MapSplit } from "./components/map-page";
 import { MissionEnd } from "./components/mission-end";
-import { GatePlanList, OperatorBand } from "./components/mission-gate";
+import { GatePlanList } from "./components/mission-gate";
 import { DeviceChip } from "./components/device-chip";
-import { BranchLineView, ResultLineView, WaitCardLines, WaitStateMark } from "./components/mission-line";
 import { MissionNodeHover } from "./components/mission-node-hover";
 import { MissionDestinationTag, MissionOptionsLine } from "./components/mission-options";
 import { PullList, ResultTiles } from "./components/mission-results";
 import { satelliteLines, Satellites } from "./components/mission-satellites";
 import { MissionSummary } from "./components/mission-summary";
-import { HeldMark, NodeWaitLine, useDelayPill, useWaitWords } from "./components/mission-hold";
-import { HEAD_FILL, PILL_TONE, ProgressCells, STATE_PILL_TONE, STEP_FILL, WorkPill } from "./components/mission-tone";
+import { HeldMark, useDelayPill, useWaitWords } from "./components/mission-hold";
+import { HEAD_FILL, PILL_TONE, ProgressCells, STATE_PILL_TONE, WorkPill } from "./components/mission-tone";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -25,12 +23,13 @@ import { MarkdownText } from "./MarkdownText";
 import { markdownPlainText } from "./markdownPlain";
 import { useMapPick } from "./mapPick";
 import { MissionGraph } from "./MissionGraph";
-import { MissionGraphCard, MissionGraphReport } from "./components/mission-graph-card";
+import { MissionGraphReport } from "./components/mission-graph-card";
+import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, TurnTag, useNodeTimes, type NodeCardFacts } from "./components/mission-node-card";
 import { MissionMapCanvas } from "./MissionMapCanvas";
 import { MissionNodePanel } from "./MissionNodePanel";
 import { MissionTurn } from "./MissionTurn";
-import { markWord, MissionNumber, useMissionDeviceName, useNodeRun, useNodeTimes } from "./missionParts";
-import { branchLine, branchLineWords, lineNode, resultLine, resultLineWords, waitCard, waitCardWords } from "./missionLine";
+import { markWord, MissionNumber, useMissionDeviceName, useNodeRun } from "./missionParts";
+import { branchLine, lineNode, resultLine, waitCard } from "./missionLine";
 import { landsInDestination, missionOptions } from "./missionOptions";
 import { DEFAULT_CONDUCTOR } from "./conductorSettings";
 import { STATE_PILL } from "./missionList";
@@ -57,7 +56,6 @@ import {
   nodeSteps,
   nodeWork,
   nodeWorkWords,
-  pacedSteps,
   plannedWait,
   stopCauseWords,
   stoppedSince,
@@ -67,7 +65,7 @@ import {
   type NodeLook,
 } from "./missions";
 import { machineName } from "./screenMachine";
-import type { Mission, MissionEvent, MissionNode, MissionNodeWork } from "./snapshot";
+import type { Mission, MissionNode, MissionNodeWork } from "./snapshot";
 import { useShellStore } from "./store";
 import { ToolMark } from "./components/tool-mark";
 import { pullName } from "./codeHost";
@@ -155,7 +153,7 @@ function MissionBody({ mission, actions, onNode }: { mission: Mission; actions: 
                 flow={flow}
                 mission={mission}
                 defects={defectEdges(mission)}
-                drawNode={(item, picked, dimmed, pick) => <NodeCard mission={mission} node={item} events={log?.events ?? null} end={end} actions={actions} selected={picked} dimmed={dimmed} onSelect={pick} />}
+                drawNode={(item, picked, dimmed, pick) => <NodeCard mission={mission} node={item} end={end} actions={actions} selected={picked} dimmed={dimmed} onSelect={pick} />}
                 report={(dimmed) => <ReportCard mission={mission} dimmed={dimmed} />}
                 selected={selected}
                 onSelect={(key) => {
@@ -309,24 +307,13 @@ function ReportLine({ mission }: { mission: Mission }) {
 }
 
 /**
- * A node on the map (PRD mission-node-simple D-07, B1-B3; PRD
- * mission-destination D-51-D-55, B54-B60), five rows apart by one spacing
- * token: its state's mark and its title on one line that ends in an ellipsis
- * before anything else does, with Hide's mark when Hide changed it last; the
- * band of what the operator does, its gate's `볼 것` and a merge that is
- * theirs now; its worker's agent mark, model and how long it has taken, with
- * its device when away as a tab standing on the card's top edge, never a
- * cut chip in that row; a bar of one cell per step of how its work goes
- * (done, being worked, or only planned) with the step being worked under it,
- * or `계획 n단계 · 시작 전` before a worker starts; and under a hairline its
- * bottom line: for a node that changes code where its branch goes, for one
- * that does not its result, then `! 나` or `! Conductor` when it waits on
- * someone to look, its reason on hover. A line with nothing to hold is not
- * drawn. Hovering or focusing it shows the rest (`MissionNodeHover`); the
- * other agents checking it stand beside it as satellites tethered to its
- * right side. Pressing it picks it (B30).
+ * A node on the desktop's map: the shared card (`MissionNodeCard`) read from
+ * the desktop's node, with what only the desktop has: its device's tab and
+ * stripe when away, Hide's mark, the warning and who a raised reason waits on
+ * at the foot's end, the hover with the rest (`MissionNodeHover`), and the
+ * checkers' satellites, each opening its popover. Pressing it picks it (B30).
  */
-function NodeCard({ mission, node, events, end, selected, dimmed, onSelect, actions }: { mission: Mission; node: MissionNode; events: MissionEvent[] | null; end: number; selected: boolean; dimmed: boolean; onSelect: () => void; actions: Actions }) {
+function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: { mission: Mission; node: MissionNode; end: number; selected: boolean; dimmed: boolean; onSelect: () => void; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const look = nodeLook(mission, node);
   const attention = openAttention(mission, node) ? attentionWords(node, t) : null;
@@ -357,9 +344,9 @@ function NodeCard({ mission, node, events, end, selected, dimmed, onSelect, acti
   const device = useMissionDeviceName(node.machine);
   const run = worker?.run ?? null;
   // How long it has been worked, `n째` while it runs and `n 걸림` once it ended (D-51, B58); a planned node has no time, and a waiting one has no worker to time.
-  const times = useNodeTimes(mission, node, events, end);
+  const times = useNodeTimes(mission, node, end);
   // A stopped node counts how long it has stood since it stopped, not how long it ran (operator decision 2026-11-13).
-  const took = node.kind === "wait" ? null : stopLine ? (stopLine.age ? t("mission.elapsed.stopped", { elapsed: stopLine.age }) : null) : times?.took ? t(times.running ? "mission.elapsed.running" : "mission.elapsed.total", { elapsed: times.took }) : null;
+  const took: NodeCardFacts["took"] = node.kind !== "wait" && stopLine ? (stopLine.age ? { text: t("mission.elapsed.stopped", { elapsed: stopLine.age }), state: "stopped" } : null) : nodeTimeWords(node, times, t);
   // How the node's work goes is one bar of cells under its title, from the worker's plan once it exists, else the Conductor's steps; its count is in the card's name, never a second number on the card.
   const work = nodeSteps(node);
   // Where its result goes (D-52), or for a node that changes no code what it found (D-54).
@@ -368,23 +355,13 @@ function NodeCard({ mission, node, events, end, selected, dimmed, onSelect, acti
   const waits = useMemo(() => waitCard(lineNode(node), look, minute), [node, look, minute]);
   const result = branch || waits ? null : resultLine(lineNode(node));
   const failed = failedVerdict(node);
-  const titleText = (
-    <span className={cn("min-w-0 flex-1 truncate text-body font-semibold", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">
-      {node.title}
-    </span>
-  );
   // The foot's right-end marks, one group: a warning, then the operator's turn or who a raised reason waits on. Short of
   // room the warning's words give way, down to its icon, then a long wait's words; the tag's own word never does, and the
   // group clips rather than cover the line's number. The card's name says each mark in full.
   const marks = warning || gate?.state === "open" || attention ? (
     <span className="flex min-w-0 items-center justify-end gap-x-xs overflow-hidden" data-node-foot-end="true">
       {warning ? <NodeWarning words={warning} kinds={(node.warnings ?? []).map((item) => item.kind).join(" ")} /> : null}
-      {gate?.state === "open" && !attention ? (
-        <span className="flex items-center gap-x-xxs font-semibold text-mission-hold" data-node-gate-tag="open">
-          <span className="shrink-0">{t("agents.mark.turn")}</span>
-          {long ? <span className="min-w-0 shrink-[10] truncate font-normal text-muted-foreground" data-node-gate-long="true"> · {t("mission.gate.long")}</span> : null}
-        </span>
-      ) : null}
+      {gate?.state === "open" && !attention ? <TurnTag tag="open" long={long} /> : null}
       {attention ? (
         <Hint label={attention.why}>
           <span className={cn("flex items-center gap-x-xxs", yours ? "font-semibold text-mission-hold" : "text-muted-foreground")} data-node-attention-tag={node.attention!.reason}>
@@ -395,14 +372,23 @@ function NodeCard({ mission, node, events, end, selected, dimmed, onSelect, acti
       ) : null}
     </span>
   ) : null;
+  const facts: NodeCardFacts = {
+    look, word, yours, pace, failed, gate, mergeDue,
+    run: worker && run ? { agent: worker.agent, model: worker.model, profile: run.profile, mark: run.mark, from: run.from } : null,
+    took,
+    doing: doingLine ? { text: doingLine, state: doing!.state, stopped: false } : stopLine ? { text: stopLine.why, full: stopLine.full, state: doing!.state, stopped: true } : null,
+    wait: wait && waitLine ? { wait, words: waitLine } : null,
+    human: humanLine,
+    reason: null,
+    steps: work ? { source: work.source, tones: work.steps.map((step) => step.tone), now: work.now, planned: work.source === "plan" ? plannedWait(mission, node, t) : null } : null,
+    waits, branch, result, marks,
+  };
   const card = (
-    <MissionGraphCard
-      node={node} look={look} word={word} yours={yours} selected={selected} dimmed={dimmed} onClick={onSelect} failed={failed}
-      pace={pace}
-      mark={waits ? <WaitStateMark state={waits.state} label={word} /> : undefined}
-      title={titleText}
+    <MissionNodeCard
+      node={node} facts={facts} selected={selected} dimmed={dimmed} onClick={onSelect}
       accessory={hide ? <HideMark words={hide} /> : null}
       tab={device ? <DeviceChip label={device} variant="remote" className="max-w-full rounded-b-none" /> : null}
+      remote={device !== null}
       data-node-attention={attention ? node.attention!.to : undefined}
       aria-label={[
         node.title,
@@ -410,92 +396,32 @@ function NodeCard({ mission, node, events, end, selected, dimmed, onSelect, acti
         ...(node.kind === "wait" && look !== "external" ? [t("mission.look.external")] : []),
         ...(run ? [run.text] : []),
         ...(device ? [device] : []),
-        ...(took ? [took] : []),
+        ...(took ? [took.text] : []),
         ...(work ? [node.plan ? t("plan.chip", { progress: planCount(node.plan) }) : t("mission.steps.planned", { count: work.steps.length })] : []),
         ...node.prs.map((pr) => t("mission.attention.pr", { pull: pullName(pr) })),
-        ...(branch ? [`${t("mission.foot.where")}: ${branchLineWords(branch, t)}`] : []),
-        ...(waits ? [waitCardWords(waits, t)] : []),
-        ...(result ? [resultLineWords(result, t)] : []),
+        ...footWords({ branch, waits, result }, t),
         ...(attention ? [`${t("mission.attention")} · ${attention.who} · ${attention.why}`] : []),
-        ...(gate ? [`${t("mission.gate.title")} · ${gate.look}${gate.state === "passed" ? ` · ${t("mission.gate.passed")}` : gate.state === "open" ? ` · ${t("agents.mark.turn")}` : ""}${long ? ` · ${t("mission.gate.long")}` : ""}`] : []),
+        ...(gate ? [gateWords(gate, long, t)] : []),
         ...(humanLine ? [`${t("agents.human.mark")} · ${humanLine}`] : []),
         ...(stopLine ? [stopLine.full] : []),
         ...(waitLine ? [waitLine.full] : []),
         ...(warning ? warning.full : []),
         ...(hide ? [t("mission.hide.mark", { what: hide })] : []),
       ].join(" · ")}
-    >
-      {device ? <span aria-hidden="true" className="absolute inset-y-xs left-0 w-xs rounded-r-xs bg-device-remote" data-node-remote="true" /> : null}
-      {/* What the operator does on this node, right under its title (D-51): the gate's strip and a merge that is theirs now, read without a hover. */}
-      <OperatorBand gate={gate} mergeDue={mergeDue} />
-      {/* Its worker: the agent's mark, the model and how long; effort, profile and the device's full name are the hover's (D-51), the device away the card's tab. A waiting node has no worker: its head's mark and its condition say what it waits for. */}
-      {worker?.agent || worker?.model || took ? (
-        <span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-node-run={run?.from ?? "none"}>
-          {worker?.agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={worker.agent} profile={run?.profile} /></span> : null}
-          {worker?.model ? <span className="min-w-0 truncate text-subtle-foreground" data-node-model={run?.from}>{worker.model}</span> : null}
-          {run?.mark ? <span className="shrink-0" data-run-planned="true">{run.mark}</span> : null}
-          {took ? <span className="shrink-0 whitespace-nowrap" data-node-took={stopLine ? "stopped" : times?.running ? "running" : "total"}>{worker?.model || worker?.agent ? "· " : ""}{took}</span> : null}
-        </span>
-      ) : null}
-      {doingLine ? (
-        <span className="min-w-0 truncate text-caption text-muted-foreground" data-node-work={doing?.state}>
-          {doingLine}
-        </span>
-      ) : null}
-      {/* A worker stopped with nothing to wait on, or no worker at all, says why in the stopped colour, cut when it runs long; how long ago is the worker row's (`멈춘 지 n분`). Its Conductor, not the operator, is told (operator decisions 2026-11-11, 2026-11-13). */}
-      {stopLine ? (
-        <span className="min-w-0 truncate text-caption text-mission-stopped" title={stopLine.full} data-node-work={doing?.state}>
-          {stopLine.why}
-        </span>
-      ) : null}
-      {/* A node its Conductor set waiting, by its own hold or the mission's delay, says why in grey, cut when it runs long, and keeps how long it still waits whole at the line's end (operator decision 2026-11-11; PRD letters-missions-simplify B21). */}
-      {wait && waitLine ? <NodeWaitLine wait={wait} words={waitLine} /> : null}
-      {humanLine ? (
-        <span className="flex min-w-0 items-center gap-xxs text-caption text-warning" title={humanLine} data-node-human-turn="true">
-          <KeyRoundIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-          <span className="min-w-0 truncate">{humanLine}</span>
-        </span>
-      ) : null}
-      {work ? (
-        <span className="flex min-w-0 flex-col gap-xxs" data-node-steps={work.source}>
-          <ProgressCells tones={pacedSteps(work.steps, pace)} fill={STEP_FILL} size="head" className="h-(--size-mission-step-h) flex-none" />
-          {work.now && node.status === "working" ? (
-            <span className="min-w-0 truncate text-caption text-subtle-foreground" data-node-steps-now={pace === "stopped" ? "stopped" : "true"}>{t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} <span className="font-medium text-foreground">{work.now}</span></span>
-          ) : null}
-          {work.source === "plan" && node.status === "planned" ? (
-            <span className="min-w-0 truncate text-caption text-muted-foreground" data-node-steps-waiting="true">{t("mission.steps.planned", { count: work.steps.length })} · {plannedWait(mission, node, t) ?? t("mission.steps.notStarted")}</span>
-          ) : null}
-        </span>
-      ) : null}
-      {/* The bottom line, under a hairline with the rows' one spacing above its words (D-51): the branch line for a change or a waiting node, the result line for a general node (D-52, D-54; PRD node-presets D-08). `⚠`, 내 차례 and `!` stand at the right end of its first row and take only the width the line leaves there, their words cut before the line's number or icon ever is (D-56). With neither line, the marks alone stand at the right end; with nothing at all, there is no foot. */}
-      {/* A waiting node's condition and foot, whose turn a failure is at its right end (option A). */}
-      {waits ? <WaitCardLines card={waits} /> : branch || result || marks ? (
-        <span className={cn("min-w-0 border-t border-border pt-xs text-caption text-muted-foreground", branch ? "block" : "flex items-center justify-end gap-x-xs")} data-node-foot="true">
-          {branch ? <BranchLineView line={branch} end={marks} /> : (
-            <>
-              {result ? <ResultLineView line={result} className="flex-1" /> : null}
-              {marks}
-            </>
-          )}
-        </span>
-      ) : null}
-    </MissionGraphCard>
+    />
   );
   const hovered = (
-    <MissionNodeHover mission={mission} node={node} facts={{ look, word, pace, failed, doing: doingLine ?? stopLine?.why ?? null, took, worker: run ? { agent: worker?.agent ?? null, run, device } : null, work, branch, wait: waits, result, gate, mergeDue }}>
+    <MissionNodeHover mission={mission} node={node} facts={{ look, word, pace, failed, doing: doingLine ?? stopLine?.why ?? null, took: took?.text ?? null, worker: run ? { agent: worker?.agent ?? null, run, device } : null, work, branch, wait: waits, result, gate, mergeDue }}>
       {card}
     </MissionNodeHover>
   );
-  // The card and its satellites are one box to the layout, the card centred in it, so edges meet the card's middle.
-  // An empty column as wide as the satellites' keeps the card in the middle of the box.
-  if (satellites.length === 0) return <div data-dependency-node={node.key} className="flex">{hovered}</div>;
   return (
-    <div data-dependency-node={node.key} className="grid grid-cols-[var(--spacing-xl)_auto_var(--spacing-xl)] items-center">
-      <span aria-hidden="true" />
-      {hovered}
-      {/* 노드 상세 opens the node's panel; it never shuts the panel already open, as a second press on the card does. */}
-      <Satellites mission={mission} lines={satellites} dimmed={dimmed} onSelect={() => !selected && onSelect()} actions={actions} />
-    </div>
+    <MissionNodeBox
+      nodeKey={node.key}
+      card={hovered}
+      // 노드 상세 opens the node's panel; it never shuts the panel already open, as a second press on the card does.
+      satellites={satellites.length > 0 ? <Satellites mission={mission} lines={satellites} dimmed={dimmed} onSelect={() => !selected && onSelect()} actions={actions} /> : null}
+    />
   );
 }
 

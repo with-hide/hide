@@ -546,8 +546,11 @@ pub const WAITING_LIMIT: usize = 16;
 
 /// Folds what an event says into the session's turn and open approvals.
 ///
-/// A prompt and an interrupt close every dialog; a `Stop` ends the turn and
-/// leaves a background subagent's dialog open. A request that names its call
+/// A prompt closes every dialog, since the operator is back at the prompt; a
+/// `Stop` ends the turn and a rest at the prompt (`idle_prompt`, an
+/// interrupt) rests it, and both leave a named dialog open, since neither
+/// says its call ended: a background subagent asks on after the main
+/// session's turn (with-hide/hide#3443). A request that names its call
 /// opens that call's approval and leaves the turn alone; one that names none
 /// (Codex, a notification) makes the turn wait while no named one is open.
 /// A tool event ends the approval of the call it ends, its subagent's
@@ -556,11 +559,11 @@ pub const WAITING_LIMIT: usize = 16;
 fn fold_said(record: &mut Record, said: Said<'_>) -> io::Result<()> {
     match said {
         Said::Nothing => {}
-        Said::Turn(turn @ (HookTurn::Working | HookTurn::Idle)) => {
-            record.turn = Some(turn);
+        Said::Turn(HookTurn::Working) => {
+            record.turn = Some(HookTurn::Working);
             record.waiting.clear();
         }
-        Said::Turn(HookTurn::Done) => record.turn = Some(HookTurn::Done),
+        Said::Turn(turn @ (HookTurn::Done | HookTurn::Idle)) => record.turn = Some(turn),
         Said::Turn(HookTurn::Waiting) => {
             if record.waiting.is_empty() {
                 record.turn = Some(HookTurn::Waiting);
@@ -1200,8 +1203,8 @@ impl Record {
     }
 }
 
-/// Replaces `who`'s counts with ones its agent keeps itself: OpenCode's
-/// plugin follows its child sessions and sends the totals, not events, with
+/// Replaces `who`'s counts with ones its agent keeps itself: omp's
+/// extension follows its subagents and sends the totals, not events, with
 /// the running subagents it names, which are part of `working`. It holds the
 /// same lock as [`change`], so a total and an event never interleave. The
 /// subagents kept, each made one short line, are returned for the report.
@@ -1470,9 +1473,19 @@ mod tests {
             },
         );
         assert_eq!(resumed.turn, Some(HookTurn::Working));
-        // A prompt or an interrupt closes every dialog.
+        // A rest at the prompt leaves a named dialog open; a prompt closes
+        // every one.
         said(&root, Said::Asks("Bash:ab"));
-        assert!(said(&root, Said::Turn(HookTurn::Idle)).waiting.is_empty());
+        let rested = said(&root, Said::Turn(HookTurn::Idle));
+        assert_eq!(
+            (rested.turn, rested.waiting.as_slice()),
+            (Some(HookTurn::Idle), &["Bash:ab".to_owned()][..])
+        );
+        assert!(
+            said(&root, Said::Turn(HookTurn::Working))
+                .waiting
+                .is_empty()
+        );
         fs::remove_dir_all(&root).ok();
     }
 
@@ -2246,8 +2259,8 @@ mod tests {
     fn stored_totals_keep_the_named_subagents_and_count_the_rest() {
         let root = home("store-named");
         let pane = "w7B:pM";
-        let opencode = Reporter {
-            agent: Some("opencode"),
+        let omp = Reporter {
+            agent: Some("omp"),
             session: Some("ses_a"),
         };
         let given = [
@@ -2267,7 +2280,7 @@ mod tests {
                 done: 1,
             },
             &given,
-            opencode,
+            omp,
         )
         .unwrap();
         assert_eq!(

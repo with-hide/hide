@@ -98,7 +98,7 @@ The rules below came from an audit of every catalog value, the native menus and 
 - **No subject that does not act.** `Hide가`, `에이전트가` and `이 폴더는` open a sentence only when the sentence is about them. Say what the person sees (`저장하지 못했어요`), not what the product does (`Hide가 저장하지 못했습니다`). No personified verbs (알아챈다, 받아들인다, 부른다, 시킨다).
 - **A button is quoted by its label.** `‘계속’을 누르기 전에는`, with the label copied from the button's own key.
 - **The subtitle of a choice ends in a verb.** Two choices whose subtitles are both noun phrases read as the same choice (`인터넷에 있는 Git 저장소를 이 기기의 새 폴더로 내려받아요` / `빈 폴더를 만들고 Git 저장소로 시작해요`).
-- **English only for names, commands, keys and paths.** Product names (Claude Code, Codex, Grok, OpenCode, Pi, omp, Antigravity, GitHub, Herdr, Hide, Tailscale, Git), commands, file names, shortcut keys and identifiers stay as they are. A general English word (`worktree`, `checkout`, `hook`, `pane`, `diff`, `Merge`, `Local`) is written in Korean or as the glossary says.
+- **English only for names, commands, keys and paths.** Product names (Claude Code, Codex, Grok, Pi, omp, Antigravity, GitHub, Herdr, Hide, Tailscale, Git), commands, file names, shortcut keys and identifiers stay as they are. A general English word (`worktree`, `checkout`, `hook`, `pane`, `diff`, `Merge`, `Local`) is written in Korean or as the glossary says.
 - **Product name.** `Hide` in a sentence, `hide` for the command, `hide.app` for the bundle; `BRAND.md` keeps the lowercase wordmark beside the mark.
 
 ### All languages
@@ -153,10 +153,12 @@ One row is one thing the screen names. A word in the last column is not used for
 | Where Hide AI reads its signals, in ⚙ | where to read | 읽을 곳 | 読む場所 | 读取哪里 | one switch per signal |
 | A point where an agent lost time though nothing failed, and its four kinds | thing to improve: No doc, Searched again, Wrong guess, Tool or setting | 개선할 점: 문서 없음, 다시 찾음, 잘못 짐작, 도구·설정 불편 | 改善点: ドキュメントなし, 再検索, 推測ミス, ツール・設定の不便 | 可改进之处: 缺少文档, 重复查找, 猜错了, 工具或设置不便 | 문제, 실패 for a point (nothing failed) |
 | A bot's two modes: only the work it started, or the operator's work too | Own space, Full | 봇 공간, 전체 | ボット空間, すべて | 机器人空间, 全部 | 자기 공간, 自分の空間, 自己的空间 |
-| Agent family names | Claude Code, Codex, Grok, OpenCode, Pi, omp, Antigravity | as written | as written | as written | 代理 for an agent in zh |
+| Agent family names | Claude Code, Codex, Grok, Pi, omp, Antigravity | as written | as written | as written | 代理 for an agent in zh |
 | Reasoning level | effort | effort | effort | effort | translated |
+| The bot built into Hide (code: Desk) | Hide Bot | Hide Bot | Hide Bot | Hide Bot | Desk, 데스크 for the bot (the room's `데스크` of views keeps its word) |
+| One post to Hide Bot and its replies | thread | 스레드 | スレッド | 话题 | 대화 for a Hide Bot thread, 线程 |
 
-Words that stay in English on purpose: `core`, `stack`, `effort`, `Conductor`, `Hide AI`, `Memory` (tab name), `Factory`.
+Words that stay in English on purpose: `core`, `stack`, `effort`, `Conductor`, `Hide AI`, `Hide Bot`, `Memory` (tab name), `Factory`.
 
 The rules a scan can decide are enforced by `web/src/i18n/copyRules.test.ts`: no particle that depends on the last sound after an inserted value, no `을(를)` pair, no 합니다체 or 반말 ending, no retired glossary word (Korean, Chinese and Japanese), and no bare English glossary word in a Korean sentence.
 The prompts typed into an agent (`issue.prompt.*`) are the one allowlist; a new entry needs the reason in the test.
@@ -166,7 +168,7 @@ Naturalness, term choice beyond the banned words and ja/zh wording still need a 
 
 Product text outside the catalogs is caught by two rules in `web/eslint.config.js`, which `pnpm lint` and the `checks` lane run on `web/src` (tests, `src/i18n` and `src/gallery` excepted).
 `i18next/no-literal-string` flags JSX text and the attributes a person reads or hears (`aria-label`, `aria-description`, `aria-roledescription`, `title`, `placeholder`, `alt`, `label`, `description`).
-It lets a keycap name, a product name (Claude, Codex, OpenCode, GitHub, Herdr, Hide, Tailscale, Git), a symbol, a unit and an example path or address through, and does not look inside the `<Kbd>` component or a `t`, `data`, `cn` or label-lookup call; a new allowance is added to that file with the reason, never as an inline disable.
+It lets a keycap name, a product name (Claude, Codex, GitHub, Herdr, Hide, Tailscale, Git), a symbol, a unit and an example path or address through, and does not look inside the `<Kbd>` component or a `t`, `data`, `cn` or label-lookup call; a new allowance is added to that file with the reason, never as an inline disable.
 `no-restricted-syntax` flags any Korean, Chinese or Japanese character in a string or template of product code, so a sentence written in a `.ts` helper is caught too, which is how the shell shipped its Korean text.
 `web/src/i18n/guard.test.ts` runs both rules on sample sources, so a change that makes them stop matching fails a test instead of reading as clean.
 Hide AI prompts have their own guard, `scripts/check-ai-prompt-language.py` in the `policy` lane: production string text in a file that builds a Hide AI request may hold no Korean, Chinese or Japanese character and no fixed instruction about the language to write in, because the request carries the operator's language.

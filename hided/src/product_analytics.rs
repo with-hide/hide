@@ -348,7 +348,7 @@ mod tests {
         release.send(()).unwrap();
         let second = bodies.recv_timeout(Duration::from_secs(10)).unwrap();
         worker.client.capture(Event::AgentStarted {
-            agent: hide_session::Agent::OpenCode,
+            agent: hide_session::Agent::Antigravity,
             source: Some(hide_core::product_analytics::AgentSource::Mission),
         });
         release.send(()).unwrap();
@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(first["properties"], mission);
         assert_eq!(second["properties"], common);
         let mut started = common.clone();
-        started["agent"] = "opencode".into();
+        started["agent"] = "antigravity".into();
         started["source"] = "mission".into();
         assert_eq!(third["properties"], started);
         let mut waiting = common.clone();

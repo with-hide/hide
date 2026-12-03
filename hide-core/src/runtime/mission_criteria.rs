@@ -14,8 +14,8 @@ use crate::delivery::Actor;
 use crate::mission_criteria::{CheckKind, CriterionKind, CriterionState, Recorded, Role};
 use crate::mission_events::{EventKind, MissionEvent};
 use crate::missions::{
-    DECIDED_LIMIT, Decided, Mission, MissionEnd, MissionNode, MissionStatus, NodeKind, NodePatch,
-    NodeStatus, RoundWake, WakeEvent,
+    DECIDED_LIMIT, Decided, Mission, MissionEnd, MissionStatus, Node, NodeKind, NodePatch,
+    NodeState, NodeStatus, RoundWake, WakeEvent,
 };
 use crate::model::{
     CheckoutSnapshot, CiEnd, GithubProjectSnapshot, PullRequestBadge, PullRequestSnapshot,
@@ -139,14 +139,14 @@ fn log_record_refused(
         .map(|mission| {
             let row = mission.node(node);
             let checkers: Vec<Option<&str>> = row
-                .and_then(|row| row.criteria.iter().find(|line| line.key == key))
+                .and_then(|row| row.state.criteria.iter().find(|line| line.key == key))
                 .into_iter()
                 .flat_map(|line| &line.checkers)
                 .map(|checker| checker.agent_id.as_deref())
                 .collect();
             json!({
                 "mission": mission.id,
-                "worker": row.and_then(|row| row.agent_id.as_deref()),
+                "worker": row.and_then(|row| row.state.agent_id.as_deref()),
                 "checkers": checkers,
             })
         })
@@ -194,7 +194,7 @@ impl Runtime {
     fn node_head(
         &self,
         mission: &Mission,
-        node: &MissionNode,
+        node: &NodeState,
         pulls: Option<&GithubProjectSnapshot>,
     ) -> Option<String> {
         if let Some(pull) = node.current_pr().and_then(|number| pull_in(pulls, number))
@@ -224,10 +224,10 @@ impl Runtime {
     }
 
     /// Freezes the commit a done node without a pull request finished on
-    /// (`MissionNode::done_head`), read from its work folder now: the gate
+    /// (`NodeState::done_head`), read from its work folder now: the gate
     /// that let it be done judged that same head. None where Hide cannot
     /// read it, and then nothing was met on it.
-    fn freeze_done_head(&self, mission: &Mission, node: &mut MissionNode) {
+    fn freeze_done_head(&self, mission: &Mission, node: &mut NodeState) {
         node.done_head = None;
         if node.status == NodeStatus::Done && node.current_pr().is_none() {
             node.done_head = self.node_head(mission, node, None);
@@ -252,7 +252,7 @@ impl Runtime {
     /// mission's last pull request list. A pull request whose CI GitHub has
     /// not reported is not known to pass, so it counts as `ci` until a read
     /// says it has none.
-    pub(super) fn node_unmet(&self, mission: &Mission, node: &MissionNode) -> Vec<String> {
+    pub(super) fn node_unmet(&self, mission: &Mission, node: Node<'_>) -> Vec<String> {
         self.node_unmet_in(mission, node, self.mission_pulls(mission))
     }
 
@@ -261,8 +261,9 @@ impl Runtime {
     /// none for a mission that is closed or names no line: the one read
     /// a dependency on a line takes (`Mission::dependency_met`).
     pub(super) fn lines_now(&self, mission: &Mission) -> Vec<crate::missions::LinesNow> {
-        let names_a_line = mission.nodes.iter().any(|node| {
-            node.depends_on
+        let names_a_line = mission.nodes().any(|node| {
+            node.plan
+                .depends_on
                 .iter()
                 .any(|dependency| dependency.line.is_some())
         });
@@ -271,21 +272,20 @@ impl Runtime {
         }
         let pulls = self.mission_pulls(mission);
         mission
-            .nodes
-            .iter()
+            .nodes()
             .map(|node| {
-                let named = mission.nodes.iter().any(|other| {
-                    other
-                        .depends_on
-                        .iter()
-                        .any(|dependency| dependency.line.is_some() && dependency.node == node.key)
-                });
+                let named =
+                    mission.nodes().any(|other| {
+                        other.plan.depends_on.iter().any(|dependency| {
+                            dependency.line.is_some() && dependency.node == node.key
+                        })
+                    });
                 if !named {
                     return crate::missions::LinesNow::default();
                 }
                 crate::missions::LinesNow {
                     unmet: self.node_unmet_in(mission, node, pulls),
-                    head_read: self.node_head(mission, node, pulls).is_some(),
+                    head_read: self.node_head(mission, &node, pulls).is_some(),
                 }
             })
             .collect()
@@ -296,10 +296,10 @@ impl Runtime {
     fn node_unmet_in(
         &self,
         mission: &Mission,
-        node: &MissionNode,
+        node: Node<'_>,
         pulls: Option<&GithubProjectSnapshot>,
     ) -> Vec<String> {
-        let head = self.node_head(mission, node, pulls);
+        let head = self.node_head(mission, &node, pulls);
         let heads = crate::mission_criteria::Heads {
             work: head.as_deref(),
             pull: pull_head(node, pulls),
@@ -336,10 +336,10 @@ impl Runtime {
     pub(super) fn shown_criteria(
         &self,
         mission: &Mission,
-        node: &MissionNode,
+        node: Node<'_>,
     ) -> Vec<crate::mission_criteria::Criterion> {
         let pulls = self.mission_pulls(mission);
-        let head = self.node_head(mission, node, pulls);
+        let head = self.node_head(mission, &node, pulls);
         let heads = crate::mission_criteria::Heads {
             work: head.as_deref(),
             pull: pull_head(node, pulls),
@@ -361,18 +361,14 @@ impl Runtime {
 
     /// Whether the gate holds `node` (D-12): a mission made before criteria
     /// and a waiting node, which Hide finishes itself, are not held.
-    fn gated(mission: &Mission, node: &MissionNode) -> bool {
-        !mission.exempt && node.kind != NodeKind::Wait
+    fn gated(mission: &Mission, node: Node<'_>) -> bool {
+        !mission.exempt && node.plan.kind != NodeKind::Wait
     }
 
     /// The gate on `node` as a command would leave it (D-12, B9): done only
     /// with every line met, a node already done included, against the pull
     /// request and worker the same command names.
-    pub(super) fn gate_node_done(
-        &self,
-        mission: &Mission,
-        node: &MissionNode,
-    ) -> Result<(), String> {
+    pub(super) fn gate_node_done(&self, mission: &Mission, node: Node<'_>) -> Result<(), String> {
         if node.status != NodeStatus::Done || !Self::gated(mission, node) {
             return Ok(());
         }
@@ -409,10 +405,9 @@ impl Runtime {
         pulls: Option<&GithubProjectSnapshot>,
     ) -> Vec<(usize, Vec<String>)> {
         mission
-            .nodes
-            .iter()
+            .nodes()
             .enumerate()
-            .filter(|(_, node)| node.status == NodeStatus::Done && Self::gated(mission, node))
+            .filter(|(_, node)| node.status == NodeStatus::Done && Self::gated(mission, *node))
             .filter_map(|(index, node)| {
                 let unmet = self.node_unmet_in(mission, node, pulls);
                 (!unmet.is_empty()).then_some((index, unmet))
@@ -435,10 +430,9 @@ impl Runtime {
             return None;
         }
         let open: Vec<&str> = mission
-            .nodes
-            .iter()
+            .nodes()
             .filter(|node| !matches!(node.status, NodeStatus::Done | NodeStatus::Dropped))
-            .map(|node| node.key.as_str())
+            .map(|node| node.state.key.as_str())
             .collect();
         if !open.is_empty() {
             return Some(crate::coordination::refusal(
@@ -466,10 +460,10 @@ impl Runtime {
     pub(super) fn prospective_node(
         &self,
         mission: &Mission,
-        node: &MissionNode,
+        node: Node<'_>,
         patch: &NodePatch,
         now: u64,
-    ) -> Result<MissionNode, String> {
+    ) -> Result<NodeState, String> {
         let mut next = crate::missions::apply_patch(node, patch, now)?;
         if mission.exempt {
             return Ok(next);
@@ -479,7 +473,7 @@ impl Runtime {
         }
         if next.current_pr() != node.current_pr() {
             next.criteria.retain(|line| line.kind != CriterionKind::Ci);
-            next.ensure_ci_line();
+            next.ensure_ci_line(node.plan.kind);
             if let Some(project) = self.mission_pulls(mission) {
                 read_node_ci(&mut next, project, now);
             }
@@ -515,8 +509,7 @@ impl Runtime {
         let mine = |id: Option<&str>| caller.owns(id);
         let rows = || {
             mission
-                .nodes
-                .iter()
+                .nodes()
                 .filter(|row| node.is_none_or(|key| row.key == key))
         };
         if rows().any(|row| mine(row.agent_id.as_deref())) {
@@ -636,11 +629,10 @@ impl Runtime {
         };
         let mission = self.missions.book.get(&id).ok_or("mission_unknown")?;
         let index = mission
-            .nodes
-            .iter()
+            .nodes()
             .position(|row| row.key == node)
             .ok_or("mission_node_unknown")?;
-        let row = &mission.nodes[index];
+        let row = mission.node_at(index);
         let at = row
             .criteria
             .iter()
@@ -666,7 +658,7 @@ impl Runtime {
         let signal_before = row.check_signal();
         let limit = crate::mission_health::review_limit(mission);
         let held = row.round_hold(limit).is_some();
-        let mut next = row.clone();
+        let mut next = row.state.clone();
         // The checker whose record this is: its record is its report.
         let mut reported = None;
         let effect = match line.kind {
@@ -763,7 +755,7 @@ impl Runtime {
         if effect.spent && back_to_work(next.status) {
             let before = next.clone();
             next = crate::missions::apply_patch(
-                &next,
+                Node::new(row.plan, &next),
                 &NodePatch {
                     status: Some(NodeStatus::Working),
                     ..NodePatch::default()
@@ -785,7 +777,7 @@ impl Runtime {
                 .book
                 .get(&id)
                 .and_then(|mission| mission.node(node))
-                .and_then(MissionNode::check_signal)
+                .and_then(|node| node.check_signal())
                 .is_some_and(|signal| Some(&signal) != signal_before.as_ref());
         if signalled {
             self.ask_checkers(&id, node);
@@ -833,8 +825,7 @@ impl Runtime {
             return Err("mission_text_invalid".into());
         }
         let index = mission
-            .nodes
-            .iter()
+            .nodes()
             .position(|row| row.key == node)
             .ok_or("mission_node_unknown")?;
         // The ci line an earlier build never made for a pull request GitHub
@@ -846,12 +837,12 @@ impl Runtime {
                 .iter()
                 .any(|line| line.kind == CriterionKind::Ci)
             && self
-                .node_unmet(mission, &mission.nodes[index])
+                .node_unmet(mission, mission.node_at(index))
                 .iter()
                 .any(|line| line == "ci")
         {
             let made = self.missions.book.get_mut(&id).ok_or("mission_unknown")?;
-            made.nodes[index].ensure_ci_line();
+            made.nodes[index].ensure_ci_line(made.blueprint.nodes[index].kind);
         }
         let mission = self.missions.book.get(&id).ok_or("mission_unknown")?;
         let at = mission.nodes[index]
@@ -877,7 +868,7 @@ impl Runtime {
         // A failed CI is judged as the line shows now: a new head opens it,
         // and the Conductor may then skip it with its reason alone.
         let protected = self
-            .shown_criteria(mission, &mission.nodes[index])
+            .shown_criteria(mission, mission.node_at(index))
             .iter()
             .any(|shown| shown.key == key && shown.protected());
         if protected && !decision.is_some_and(answered) {
@@ -904,7 +895,7 @@ impl Runtime {
         let limit = crate::mission_health::review_limit(mission);
         if let Some(follow) = follow_up.as_deref() {
             let carries = mission.node(follow).is_some_and(|other| {
-                other.key != node && other.kind != NodeKind::Wait && !other.status.finished()
+                other.key != node && other.plan.kind != NodeKind::Wait && !other.status.finished()
             });
             if !carries {
                 return Err(crate::coordination::refusal(
@@ -968,12 +959,11 @@ impl Runtime {
             return Err("mission_node_unknown".into());
         }
         let index = mission
-            .nodes
-            .iter()
+            .nodes()
             .position(|row| row.key == node)
             .ok_or("mission_node_unknown")?;
-        let row = &mission.nodes[index];
-        if row.kind == NodeKind::Wait {
+        let row = mission.node_at(index);
+        if row.plan.kind == NodeKind::Wait {
             return Err(crate::coordination::refusal("mission_wait_invalid", node));
         }
         // The same defect from the same node while it is still open is the
@@ -986,8 +976,8 @@ impl Runtime {
         }) {
             return Ok((json!({"mission": self.mission_view_of(id)}), false));
         }
-        let before = row.clone();
-        let mut next = row.clone();
+        let before = row.state.clone();
+        let mut next = row.state.clone();
         crate::mission_criteria::add_defect(
             &mut next.criteria,
             text.clone(),
@@ -1005,7 +995,7 @@ impl Runtime {
         }
         if next.status != NodeStatus::Working {
             next = crate::missions::apply_patch(
-                &next,
+                Node::new(row.plan, &next),
                 &NodePatch {
                     status: Some(NodeStatus::Working),
                     ..NodePatch::default()
@@ -1038,10 +1028,10 @@ impl Runtime {
     /// (`Criterion::bind`); the node's own worker is never its checker.
     pub(super) fn bind_checker(
         &self,
-        node: &MissionNode,
+        node: Node<'_>,
         kind: CheckKind,
         id: &str,
-    ) -> Result<MissionNode, String> {
+    ) -> Result<NodeState, String> {
         let unknown = |why: &str| crate::coordination::refusal("mission_checker_unknown", why);
         let ledger = self
             .delivery_state()
@@ -1063,7 +1053,7 @@ impl Runtime {
                 &node.key,
             ));
         }
-        let mut next = node.clone();
+        let mut next = node.state.clone();
         next.criteria
             .iter_mut()
             .find(|line| line.kind == kind.kind())
@@ -1090,7 +1080,7 @@ impl Runtime {
 
     /// Whether registration `id` checks one of `node`'s lines, so it cannot
     /// become the node's worker (B4).
-    pub(super) fn checks_node(node: &MissionNode, id: &str) -> bool {
+    pub(super) fn checks_node(node: Node<'_>, id: &str) -> bool {
         node.checker_agents().any(|checker| checker == id)
     }
 }
@@ -1162,7 +1152,7 @@ pub(super) fn read_mission_ci(
 
 /// The head of `node`'s pull request as `pulls` names it, which its CI line
 /// is judged against.
-fn pull_head<'a>(node: &MissionNode, pulls: Option<&'a GithubProjectSnapshot>) -> Option<&'a str> {
+fn pull_head<'a>(node: Node<'_>, pulls: Option<&'a GithubProjectSnapshot>) -> Option<&'a str> {
     node.current_pr()
         .and_then(|number| pull_in(pulls, number))
         .and_then(|pull| pull.head_oid.as_deref())
@@ -1172,7 +1162,7 @@ fn pull_head<'a>(node: &MissionNode, pulls: Option<&'a GithubProjectSnapshot>) -
 /// merged head: the work reached main proved there, so a check that passed
 /// on an earlier commit of it, before a merge of main moved the head, stands
 /// (`Criterion::shown`).
-fn landed(node: &MissionNode, pulls: Option<&GithubProjectSnapshot>) -> bool {
+fn landed(node: Node<'_>, pulls: Option<&GithubProjectSnapshot>) -> bool {
     let Some(head) = node
         .current_pr()
         .and_then(|number| pull_in(pulls, number))
@@ -1197,7 +1187,7 @@ fn landed(node: &MissionNode, pulls: Option<&GithubProjectSnapshot>) -> bool {
 /// (D-15, narrowed: checks not known keep the line open so the Conductor can
 /// skip it on the operator's answer).
 fn read_node_ci(
-    node: &mut MissionNode,
+    node: &mut NodeState,
     project: &GithubProjectSnapshot,
     now: u64,
 ) -> crate::mission_criteria::Effect {
@@ -1257,12 +1247,12 @@ fn brief_end(line: &str) -> String {
 }
 
 impl Runtime {
-    /// A new check signal on `node` (`MissionNode::check_signal`, PRD
+    /// A new check signal on `node` (`NodeState::check_signal`, PRD
     /// mission-speed-2 D-01, D-05) asks each live checker bound to it that
     /// has not answered it yet to check, and its Conductor for a checker
     /// line with none alive. A push alone, or the same record again,
     /// signals nothing (B3, B17). While the node's round budget is spent
-    /// (`MissionNode::round_hold`) it asks no one: the Conductor, warned
+    /// (`NodeState::round_hold`) it asks no one: the Conductor, warned
     /// once, owes the choice of how the node goes on, and the hold ending
     /// asks for the check it held (`release_round`).
     fn ask_checkers(&mut self, id: &str, node: &str) {

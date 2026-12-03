@@ -4,16 +4,17 @@
 // `socket_closed`, and one the daemon refused for this connection (a
 // `refused` frame names the kind, never the request) is refused that frame's
 // reason. The automations' form (`automationCall.ts`), Settings › Bots' made
-// bots (`accessCall.ts`) and the close of another machine's pane
-// (`guestCloseCall.ts`) each keep one.
+// bots (`accessCall.ts`), the close of another machine's pane
+// (`guestCloseCall.ts`) and Hide Bot's threads (`deskThreadCall.ts`) each
+// keep one.
 
 import type { DispatchFn } from "./ws";
 
-/** The answer, or the code the call was refused with. */
-export type CallAnswer<T> = { ok: true; value: T } | { ok: false; code: string };
+/** The answer, or the code the call was refused with; `kept` is what a kind's refusal hands back (Hide Bot's files a refused send had committed). */
+export type CallAnswer<T> = { ok: true; value: T } | { ok: false; code: string; kept?: unknown };
 
 /** A result frame's payload. */
-export type CallResult = { request_id: string; ok: boolean; value?: unknown; code?: string };
+export type CallResult = { request_id: string; ok: boolean; value?: unknown; code?: string; kept?: unknown };
 
 /** Each kind's waiting calls, refused together when the daemon refuses that kind on this connection. */
 const refusers = new Map<string, (code: string) => void>();
@@ -63,7 +64,9 @@ export function windowCalls(kind: string, unavailable: string) {
       const resolve = pending.get(payload.request_id);
       if (!resolve) return;
       pending.delete(payload.request_id);
-      resolve(payload.ok ? { ok: true, value: payload.value } : { ok: false, code: payload.code ?? unavailable });
+      if (payload.ok) return resolve({ ok: true, value: payload.value });
+      const refused: CallAnswer<unknown> = { ok: false, code: payload.code ?? unavailable };
+      resolve(payload.kept === undefined ? refused : { ...refused, kept: payload.kept });
     },
     /** The socket closed: no answer comes for a call still waiting. */
     refuseWaiting(): void {

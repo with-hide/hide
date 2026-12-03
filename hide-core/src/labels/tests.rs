@@ -339,6 +339,20 @@ impl Harness {
     /// and asks for another read 15 s later (`UNAVAILABLE_RETRY`), which
     /// hides whether the worker scheduled a read of its own.
     pub(crate) fn linked_worker(&self) -> (LabelWorker, Receiver<()>, Arc<CountingSource>, Links) {
+        let (client, links) = self.links();
+        let source = self.counting_source();
+        let (labels, woken) = self.spawn_with_ledger(
+            self.store(),
+            LOCAL_TARGET,
+            "local.sock",
+            source.clone(),
+            Arc::new(Mutex::new(Some(client))),
+        );
+        (labels, woken, source, links)
+    }
+
+    /// A running links ledger in this harness's state folder, opened.
+    fn links(&self) -> (crate::links::worker::LinkClient, Links) {
         use crate::links::worker::{LinkWorker, Paths};
         let home = tempfile::tempdir().unwrap();
         let worker = LinkWorker::spawn(
@@ -358,18 +372,8 @@ impl Harness {
             assert!(Instant::now() < deadline, "the links ledger did not start");
             std::thread::yield_now();
         }
-        let source = self.counting_source();
-        let (labels, woken) = self.spawn_with_ledger(
-            self.store(),
-            LOCAL_TARGET,
-            "local.sock",
-            source.clone(),
-            Arc::new(Mutex::new(Some(client))),
-        );
         (
-            labels,
-            woken,
-            source,
+            client,
             Links {
                 _worker: worker,
                 _home: home,
@@ -611,134 +615,6 @@ fn task(label: Option<AgentLabel>) -> Option<String> {
     label.and_then(|label| label.task)
 }
 
-#[test]
-fn an_opencode_refusal_recovers_native_proof_without_another_state_report() {
-    let harness = Harness::new();
-    let directory = harness.home.path().join(".local/share/opencode");
-    std::fs::create_dir_all(&directory).unwrap();
-    let connection = rusqlite::Connection::open(directory.join("opencode.db")).unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../../hide-session/tests/fixtures/adapters/opencode-1.18.30/opencode.sql"
-        ))
-        .unwrap();
-    drop(connection);
-    let journal = directory.join("opencode.db-journal");
-    std::fs::write(&journal, b"unfinished native transaction").unwrap();
-    let (mut worker, woken, source) = harness.worker(harness.store());
-    worker.set_summaries(false, Instant::now());
-    let observed = ObservedAgent {
-        account: Default::default(),
-        pane_id: "w1:p1".into(),
-        agent: Some("opencode".into()),
-        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
-        reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
-        cwd: Some("/work/app".into()),
-        state_change_seq: 1,
-    };
-    observe(&mut worker, &observed);
-    settle(&mut worker, &woken);
-    assert!(
-        shown_facts(&worker, &observed)
-            .and_then(|facts| facts.native_session_id)
-            .is_none()
-    );
-    assert_eq!(source.reads.load(Ordering::SeqCst), 1);
-    std::fs::remove_file(journal).unwrap();
-    worker.tick(Instant::now() + Duration::from_secs(5));
-    assert_eq!(
-        source.reads.load(Ordering::SeqCst),
-        1,
-        "no immediate retry loop"
-    );
-    worker.tick(Instant::now() + Duration::from_secs(16));
-    settle(&mut worker, &woken);
-    assert_eq!(source.reads.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        shown_facts(&worker, &observed)
-            .and_then(|facts| facts.native_session_id)
-            .as_deref(),
-        Some("ses_0a1b2c3d4e5f60718293a4b5c6")
-    );
-    assert_eq!(harness.backend.calls(), 0);
-}
-
-#[test]
-fn an_opencode_transaction_keeps_proof_and_caps_its_pending_reread() {
-    let harness = Harness::new();
-    let directory = harness.home.path().join(".local/share/opencode");
-    std::fs::create_dir_all(&directory).unwrap();
-    let connection = rusqlite::Connection::open(directory.join("opencode.db")).unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../../hide-session/tests/fixtures/adapters/opencode-1.18.30/opencode.sql"
-        ))
-        .unwrap();
-    drop(connection);
-    let (mut worker, woken, source) = harness.worker(harness.store());
-    worker.set_summaries(false, Instant::now());
-    let mut observed = ObservedAgent {
-        account: Default::default(),
-        pane_id: "w1:p1".into(),
-        agent: Some("opencode".into()),
-        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
-        reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
-        cwd: Some("/work/app".into()),
-        state_change_seq: 1,
-    };
-    observe(&mut worker, &observed);
-    settle(&mut worker, &woken);
-    let proven = shown_facts(&worker, &observed).unwrap().native_session_id;
-    assert!(proven.is_some());
-    let journal = directory.join("opencode.db-journal");
-    std::fs::write(&journal, b"unfinished native transaction").unwrap();
-    observed.state_change_seq += 1;
-    observe(&mut worker, &observed);
-    settle(&mut worker, &woken);
-    assert_eq!(source.reads.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        shown_facts(&worker, &observed).unwrap().native_session_id,
-        proven
-    );
-    worker.tick(Instant::now() + Duration::from_secs(16));
-    settle(&mut worker, &woken);
-    assert_eq!(source.reads.load(Ordering::SeqCst), 3);
-    assert_eq!(
-        shown_facts(&worker, &observed).unwrap().native_session_id,
-        proven
-    );
-    // The rest of the backoff list, then no more.
-    for (step, reads) in [(31, 4), (61, 5), (121, 6), (10_000, 6)] {
-        worker.tick(Instant::now() + Duration::from_secs(step));
-        settle(&mut worker, &woken);
-        assert_eq!(
-            source.reads.load(Ordering::SeqCst),
-            reads,
-            "pending rereads follow the backoff list, then a real state change must wake it"
-        );
-    }
-    std::fs::remove_file(journal).unwrap();
-    observed.state_change_seq += 1;
-    observe(&mut worker, &observed);
-    settle(&mut worker, &woken);
-    assert_eq!(source.reads.load(Ordering::SeqCst), 7);
-    assert_eq!(
-        shown_facts(&worker, &observed).unwrap().native_session_id,
-        proven
-    );
-    observed.reference = Some(("id".into(), "ses_other".into()));
-    observed.state_change_seq += 1;
-    observe(&mut worker, &observed);
-    settle(&mut worker, &woken);
-    assert!(
-        shown_facts(&worker, &observed)
-            .and_then(|facts| facts.native_session_id)
-            .is_none(),
-        "proof never transfers to another requested owner"
-    );
-    assert_eq!(harness.backend.calls(), 0);
-}
-
 /// An idle agy pane on conversation `id`, which agy's index places in a
 /// checkout of the harness home.
 fn agy_conversation(harness: &Harness, id: &str) -> ObservedAgent {
@@ -853,49 +729,6 @@ fn an_agy_index_held_past_every_retry_stops_proving_the_conversation_until_it_is
     settle(&mut worker, &woken);
     assert_eq!(shown_session(&worker, &observed).as_deref(), Some(id));
     assert_eq!(harness.backend.calls(), 0);
-}
-
-#[test]
-fn a_titles_only_opencode_session_keeps_its_native_title_and_generated_goal() {
-    let harness = Harness::new();
-    let directory = harness.home.path().join(".local/share/opencode");
-    std::fs::create_dir_all(&directory).unwrap();
-    let database = directory.join("opencode.db");
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../../hide-session/tests/fixtures/adapters/opencode-1.18.30/opencode.sql"
-        ))
-        .unwrap();
-    drop(connection);
-    let original = std::fs::read(&database).unwrap();
-    harness.backend.answer("요청 보기 구현 작업", "done", "");
-    let (mut worker, woken, _) = harness.worker(harness.store());
-    let observed = ObservedAgent {
-        account: Default::default(),
-        pane_id: "w1:p1".into(),
-        agent: Some("opencode".into()),
-        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
-        reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
-        cwd: Some("/work/app".into()),
-        state_change_seq: 1,
-    };
-
-    observe(&mut worker, &observed);
-    settle(&mut worker, &woken);
-
-    assert_eq!(
-        shown_facts(&worker, &observed)
-            .and_then(|facts| facts.native_title)
-            .as_deref(),
-        Some("요청 보기 만들기")
-    );
-    assert_eq!(
-        task(shown(&worker, &observed)).as_deref(),
-        Some("요청 보기 구현 작업")
-    );
-    assert_eq!(harness.backend.calls(), 1);
-    assert_eq!(std::fs::read(database).unwrap(), original);
 }
 
 #[test]
@@ -3470,7 +3303,10 @@ fn a_request_the_operator_submitted_is_theirs_and_survives_a_restart() {
         1,
         "{reads} reads before"
     );
-    assert_eq!(harness.store().target(LOCAL_TARGET)["w1:p1"].facts, facts);
+    // The title a read ended on is this run's own and never saved.
+    let mut saved = facts;
+    saved.custom_title_read = crate::session_names::Settled::Unread;
+    assert_eq!(harness.store().target(LOCAL_TARGET)["w1:p1"].facts, saved);
     let restored = shown_row(&restarted, &idle);
     assert_eq!(restored.last_prompt_at_unix_ms, row.last_prompt_at_unix_ms);
     assert_eq!(restored.last_activity, row.last_activity);
@@ -4738,7 +4574,10 @@ fn failed_native_reread(kind: &str) {
     assert_eq!(admitted.kind, "path");
     assert_eq!(
         admitted.value,
-        path.canonicalize().unwrap().display().to_string()
+        hide_platform::fs::identity::canonical(&path)
+            .unwrap()
+            .display()
+            .to_string()
     );
     std::fs::write(
         folder.join("other.jsonl"),

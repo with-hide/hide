@@ -12,6 +12,7 @@ use crate::delivery::{Actor, Command};
 use crate::handle::ChangeNotifier;
 use crate::runtime::access::AccessEvent;
 use crate::runtime::delivery::tests::{authority, set_live};
+use crate::runtime::desk::test_desk_caller;
 use crate::workspace_control::{DESK_CALLER, access_caller_id};
 use serde_json::{Value, json};
 
@@ -456,7 +457,7 @@ fn a_tool_is_refused_what_needs_an_agent_a_parent_or_a_pane_hint() {
     // D4: Desk's hint is refused the same way, whether Desk runs or not.
     let desk = fixture.runtime.lock().unwrap().prepare_delivery(
         crate::node::TEST_NODE,
-        DESK_CALLER,
+        &test_desk_caller(),
         &crate::desk::desk_context(crate::node::TEST_NODE),
         Some("worker"),
         send(&worker, "desk-hinted"),
@@ -481,7 +482,7 @@ fn a_desk_command_under_another_context_is_refused_as_changed() {
     .context;
     let desk = fixture.runtime.lock().unwrap().prepare_delivery(
         crate::node::TEST_NODE,
-        DESK_CALLER,
+        &test_desk_caller(),
         &elsewhere,
         None,
         send(&worker, "desk"),
@@ -491,8 +492,8 @@ fn a_desk_command_under_another_context_is_refused_as_changed() {
 
 /// D22: Desk works as a bot of the whole Hide does: it reads panes and
 /// missions, and what means an agent in a pane (opening a pane, leading a
-/// mission) is refused it with the table's codes; typing into a pane and an
-/// agent's sleep stay the refusals they have always had.
+/// mission) is refused it with the table's codes; typing into a pane it did
+/// not start and an agent's sleep are refused it too.
 #[test]
 fn desk_reads_panes_and_missions_and_leads_nothing() {
     let fixture = Fixture::start();
@@ -502,7 +503,7 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
     let node = crate::node::TEST_NODE;
     let read = runtime.prepare_pane_command(
         node,
-        DESK_CALLER,
+        &test_desk_caller(),
         &desk_context,
         crate::pane_command::PaneCommand::Read {
             pane: "worker".into(),
@@ -510,10 +511,11 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
         },
     );
     assert!(read.is_ok(), "{:?}", read.err());
-    // It types into none: its text would reach a shell with no card in front.
+    // It types only into a session its thread started (Hide Bot 2 D-34):
+    // anything else would reach a pane with no card in front.
     let typed = runtime.prepare_pane_command(
         node,
-        DESK_CALLER,
+        &test_desk_caller(),
         &desk_context,
         crate::pane_command::PaneCommand::Send {
             pane: "worker".into(),
@@ -523,10 +525,13 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
             paste: false,
         },
     );
-    assert_eq!(typed.err().as_deref(), Some("pane_required"));
+    assert_eq!(
+        typed.err().as_deref(),
+        Some(crate::access::DESK_NOT_OWN_PANE)
+    );
     let opened = runtime.prepare_pane_command(
         node,
-        DESK_CALLER,
+        &test_desk_caller(),
         &desk_context,
         crate::pane_command::PaneCommand::Open {
             command: "ls".into(),
@@ -536,14 +541,14 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
     assert_eq!(opened.err().as_deref(), Some("access_needs_agent"));
     let listed = runtime.mission_command(
         node,
-        DESK_CALLER,
+        &test_desk_caller(),
         &desk_context,
         crate::missions::MissionCommand::List,
     );
     assert!(listed.is_ok(), "{listed:?}");
     let created = runtime.mission_command(
         node,
-        DESK_CALLER,
+        &test_desk_caller(),
         &desk_context,
         crate::missions::MissionCommand::Create {
             title: "desk's".into(),
@@ -555,7 +560,7 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
     assert_eq!(created.err().as_deref(), Some("access_needs_agent"));
     let slept = runtime.agent_sleep_command(
         node,
-        DESK_CALLER,
+        &test_desk_caller(),
         &desk_context,
         &fixture.ids["other"],
         None,
@@ -574,7 +579,7 @@ fn desk_removes_a_worktree_through_the_removal_gate_but_never_forces_it() {
     let remove = |runtime: &mut Runtime, force: bool| {
         runtime.worktree_remove_command(
             crate::node::TEST_NODE,
-            DESK_CALLER,
+            &test_desk_caller(),
             &desk_context,
             &crate::worktree_command::WorktreeRemove {
                 path: "/nowhere/worktree".into(),
@@ -607,7 +612,7 @@ fn desk_reads_nothing_while_its_process_is_not_running() {
     let mut runtime = fixture.runtime.lock().unwrap();
     let listed = runtime.mission_command(
         crate::node::TEST_NODE,
-        DESK_CALLER,
+        &test_desk_caller(),
         &desk_context,
         crate::missions::MissionCommand::List,
     );

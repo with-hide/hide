@@ -13,9 +13,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::super::Runtime;
 use super::jobs::FOLLOWED_CHIPS;
+use super::jobs::item_panes;
 use crate::desk::NamedSession;
 use crate::links::ledger::{LedgerAnswer, LedgerCall, SessionIdentity, SessionRecord};
-use crate::model::{DeskItem, DeskPullRequest, DeskRecordSnapshot};
+#[cfg(test)]
+use crate::model::DeskItem;
+use crate::model::{DeskPullRequest, DeskRecordSnapshot};
 
 /// The pull requests a record's chip and card count at most.
 const RECORD_PULLS: usize = 8;
@@ -59,43 +62,27 @@ impl Runtime {
     fn desk_chip_panes(&self) -> Vec<&str> {
         let mut seen = HashSet::new();
         let mut panes = Vec::new();
-        for item in self
-            .desk
-            .stored
-            .conversation
-            .items
-            .iter()
-            .rev()
-            .take(FOLLOWED_CHIPS)
-        {
-            let named: Vec<&str> = match item {
-                DeskItem::Handed { pane_id, .. } => vec![pane_id.as_str()],
-                DeskItem::Reply { mentions, .. } => {
-                    mentions.iter().map(|chip| chip.pane_id.as_str()).collect()
-                }
-                DeskItem::User { mentions, .. } => mentions
-                    .iter()
-                    .filter(|mention| mention.kind == crate::model::DeskMentionKind::Session)
-                    .map(|mention| mention.id.as_str())
-                    .collect(),
-                _ => continue,
-            };
+        for item in self.desk_newest_items().take(FOLLOWED_CHIPS) {
+            let named = item_panes(item);
             panes.extend(named.into_iter().filter(|pane| seen.insert(*pane)));
         }
         panes
     }
 
-    /// The session `row` runs, as the link record names it: its machine (as
-    /// the one address owner reads it from the pane, as a row's is stamped),
-    /// its agent and its session id; none for a row that reported no session.
-    fn row_session(&self, row: &crate::model::SidebarAgentSnapshot) -> Option<SessionIdentity> {
-        let agent = super::super::links::session_agent(&row.agent_kind)?;
-        Some(SessionIdentity {
-            device_id: crate::address::split_pane(self.node.as_str(), &row.pane_id)
-                .0
-                .to_owned(),
-            agent: agent.to_owned(),
-            session_id: row.session_id.clone()?,
+    /// The session `row` runs, as a chip or a thread's tab keeps it: its
+    /// pane, its identity, its agent and where its thread is read.
+    pub(super) fn desk_named_session(
+        &self,
+        row: &crate::model::SidebarAgentSnapshot,
+    ) -> Option<NamedSession> {
+        Some(NamedSession {
+            pane_id: row.pane_id.clone(),
+            session: self.row_session(row)?,
+            agent_kind: row.agent_kind.clone(),
+            thread: self
+                .delivery_observations
+                .get(&row.pane_id)
+                .and_then(|observation| observation.thread.clone()),
         })
     }
 
@@ -109,20 +96,24 @@ impl Runtime {
         let found: Vec<NamedSession> = self
             .desk_chip_panes()
             .into_iter()
-            .filter_map(|pane| {
-                let row = rows.get(pane)?;
-                Some(NamedSession {
-                    pane_id: pane.to_owned(),
-                    session: self.row_session(row)?,
-                    agent_kind: row.agent_kind.clone(),
-                    thread: self
-                        .delivery_observations
-                        .get(pane)
-                        .and_then(|observation| observation.thread.clone()),
-                })
-            })
+            .filter_map(|pane| self.desk_named_session(rows.get(pane)?))
             .collect();
         self.desk.stored.keep_named(found)
+    }
+
+    /// The row each running session is in, by its identity: the same
+    /// session in two rows (a resume that raced a wake) is the first row in
+    /// the sidebar's order, so the answer never flips.
+    pub(super) fn desk_sessions_running(
+        &self,
+    ) -> HashMap<SessionIdentity, &crate::model::SidebarAgentSnapshot> {
+        let mut running = HashMap::new();
+        for row in self.agent_rows() {
+            if let Some(session) = self.row_session(row) {
+                running.entry(session).or_insert(row);
+            }
+        }
+        running
     }
 
     /// The chipped panes that are gone whose session runs now in another
@@ -152,15 +143,7 @@ impl Runtime {
         if gone.is_empty() {
             return Vec::new();
         }
-        // The same session in two rows (a resume that raced a wake) is the
-        // first row in the sidebar's order, so the answer never flips.
-        let mut running: HashMap<SessionIdentity, &crate::model::SidebarAgentSnapshot> =
-            HashMap::new();
-        for row in self.agent_rows() {
-            if let Some(session) = self.row_session(row) {
-                running.entry(session).or_insert(row);
-            }
-        }
+        let running = self.desk_sessions_running();
         gone.into_iter()
             .filter_map(|(pane, session)| {
                 Some((pane.to_owned(), running.get(session)?.pane_id.clone()))
@@ -428,8 +411,9 @@ mod tests {
     }
 
     fn reply_naming(runtime: &mut Runtime, panes: &[&str]) {
-        let id = runtime.desk.stored.conversation.next_id();
-        runtime.desk.stored.conversation.push(DeskItem::Reply {
+        let conversation = runtime.test_conversation();
+        let id = conversation.next_id();
+        conversation.push(DeskItem::Reply {
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: String::new(),
@@ -449,7 +433,6 @@ mod tests {
                 })
                 .collect(),
             missions: Vec::new(),
-            compaction: None,
         });
     }
 
@@ -576,7 +559,6 @@ mod tests {
         // The same session resumed in p5.
         runtime.snapshot.navigator.agents = vec![row("p5", SESSION)];
         runtime.refresh_desk_jobs();
-        runtime.compose_desk();
         let jobs = runtime.snapshot.desk_jobs.as_ref().unwrap();
         assert!(
             jobs.records.is_empty(),
@@ -596,8 +578,8 @@ mod tests {
                 .any(|card| card.pane_id.as_deref() == Some("p5")),
             "its hover card is the live row's"
         );
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        let Some(DeskItem::Reply { mentions, .. }) = desk.conversation.items.last() else {
+        let items = super::super::tests::items(&runtime);
+        let Some(DeskItem::Reply { mentions, .. }) = items.last() else {
             panic!("no reply");
         };
         let live = row("p5", SESSION);

@@ -118,6 +118,23 @@ it("shows a sleeping agent as Sleeping with Wake instead of its shell, and Wake 
   }
 });
 
+it("offers the Views a sleeping agent left open beside its sleep state, and no conversation", async () => {
+  const { container, serve, unmount } = await openDetail(agent({ sleep: sleeping }));
+  try {
+    await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: [{ id: "v1", kind: "html", name: "notes.html", unseen: true, at: Date.now() - 60_000 }], omitted: 0 });
+    // The sleep stands in the terminal's place; 볼 것 is the one other tab, since the shell's conversation is not the agent's.
+    expect([...container.querySelectorAll("[data-phone-view]")].map((tab) => tab.getAttribute("data-phone-view"))).toEqual(["terminal", "looks"]);
+    expect(container.querySelector('[data-phone-sleep="sleeping"]')).not.toBeNull();
+    await act(async () => container.querySelector('[data-phone-view="looks"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    expect(container.querySelector('[data-phone-look="v1"]')).not.toBeNull();
+    expect(container.querySelector("[data-phone-sleep]")).toBeNull();
+    // 볼 것 has no quick keys for any agent; the reply stays off, as nothing reaches the shell under a sleeping agent.
+    expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(true);
+  } finally {
+    await unmount();
+  }
+});
+
 it("says why a resume failed and offers Retry and Start new session in the same pane", async () => {
   const failed: AgentSleep = { state: "failed", reason: "The conversation file is gone", since_unix_ms: 1 };
   const { container, socket, unmount } = await openDetail(agent({ status_code: "sleep_failed", sleep: failed }));

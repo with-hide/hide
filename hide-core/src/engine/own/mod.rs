@@ -49,6 +49,7 @@ mod attempt;
 mod creation;
 pub(crate) mod herdr_session;
 mod ids;
+pub(crate) use ids::terminal_of_pane;
 pub(crate) mod layout;
 mod prompt_file;
 mod restore;
@@ -2304,7 +2305,7 @@ impl<'g> Engine for OwnEngine<'g> {
         self.check()?;
         // One terminal per pane until a restore starts a pane again.
         self.known(pane)?;
-        Ok(pane.to_owned())
+        Ok(terminal_of_pane(pane))
     }
 
     fn pane_token(&self, _wait: Wait, pane: &str, token: &str) -> Answer<Option<String>> {
@@ -2716,7 +2717,7 @@ impl<'g> Engine for OwnEngine<'g> {
             agents::PaneAgent::started(
                 &definition.id,
                 Some(&launch.name),
-                agents::started_session(definition, &argv, launch.wakes),
+                agents::started_session(definition, &argv),
             ),
             &typed,
             launch.wakes,
@@ -4705,7 +4706,8 @@ mod tests {
     }
 
     fn same_folder(left: &str, right: &std::path::Path) -> bool {
-        std::fs::canonicalize(left).ok() == std::fs::canonicalize(right).ok()
+        hide_platform::fs::identity::canonical(left).ok()
+            == hide_platform::fs::identity::canonical(right).ok()
     }
 
     /// D-28 and B8: a worktree the engine makes goes under Hide's own
@@ -6399,7 +6401,6 @@ mod tests {
         for (kind, shown, program) in [
             ("claude-code", "claude", "2.1.318"),
             ("codex", "codex", "wrapper"),
-            ("opencode", "opencode", "wrapper"),
         ] {
             for (report_first, facts) in [
                 (true, running(program, ScreenState::Idle)),
@@ -6572,11 +6573,9 @@ mod tests {
         };
         let claude = split(&ended);
         let codex = split(&claude);
-        let opencode = split(&codex);
         let typed = [
             (claude.clone(), "claude-code", "2.1.318", "s-1"),
             (codex.clone(), "codex", "wrapper", "s-2"),
-            (opencode.clone(), "opencode", "wrapper", "s-3"),
             (ended.clone(), "claude-code", "2.1.318", "s-4"),
         ];
         for (pane, kind, program, session) in &typed {
@@ -6587,7 +6586,7 @@ mod tests {
         first_holders.say(&ended, &PaneFacts::default());
         drop(first);
         let panes: Vec<String> = typed.iter().map(|(pane, ..)| pane.clone()).collect();
-        let typed = &typed[..3];
+        let typed = &typed[..2];
 
         // Only the daemon ended: each holder still runs its agent.
         {
@@ -6614,7 +6613,7 @@ mod tests {
             }
             holders.say(&ended, &PaneFacts::default());
             let agents = engine.agents(WAIT).unwrap();
-            assert_eq!(agents.len(), 3, "device {device}: {agents:?}");
+            assert_eq!(agents.len(), 2, "device {device}: {agents:?}");
             for (pane, _, _, session) in typed {
                 let agent = agents
                     .iter()
@@ -6647,7 +6646,6 @@ mod tests {
         for (pane, resumed) in [
             (&claude, "claude --resume s-1 || printf"),
             (&codex, "codex resume s-2 || printf"),
-            (&opencode, "opencode -s s-3 || printf"),
         ] {
             assert!(
                 holders.wait_typed(pane).starts_with(resumed),
@@ -6663,7 +6661,7 @@ mod tests {
         );
         assert_eq!(
             next.session(WAIT).unwrap().healing.len(),
-            3,
+            2,
             "each resumed pane heals until its hook names its session"
         );
     }
@@ -7485,6 +7483,61 @@ mod tests {
             saved_agent(&next, codex).is_some(),
             "the resumed one is still saved"
         );
+    }
+
+    /// 1.3.0 stops supporting OpenCode: a pane a build before it saved as
+    /// running OpenCode comes back as a plain terminal, named as not
+    /// resumed so the core ends its registration, and the other pane's
+    /// agent resumes as before.
+    #[test]
+    fn a_pane_saved_with_an_agent_hide_no_longer_supports_comes_back_a_shell() {
+        let rebooted = Rebooted::claude_and_codex();
+        let [claude, codex] = &rebooted.panes;
+        let file = hide_kit::layout::engine_session_in(&rebooted.place.engine_dir);
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let mut renamed = 0;
+        for workspace in saved["workspaces"].as_array_mut().unwrap() {
+            for tab in workspace["tabs"].as_array_mut().unwrap() {
+                for pane in tab["panes"].as_array_mut().unwrap() {
+                    if pane["id"] == claude.as_str() {
+                        pane["agent"]["kind"] = "opencode".into();
+                        renamed += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(renamed, 1);
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+        let (holders, next) = rebooted.restart();
+        next.restored().unwrap();
+        assert!(
+            holders
+                .wait_typed(codex)
+                .starts_with("codex resume s-codex"),
+            "{:?}",
+            holders.typed(codex)
+        );
+        settles("the OpenCode pane is named", || {
+            !next.session(WAIT).unwrap().not_resumed.is_empty()
+        });
+        let left = next.session(WAIT).unwrap().not_resumed;
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(left[0].pane_id, *claude);
+        assert_eq!(left[0].agent, "opencode");
+        assert!(
+            left[0].why.contains("no agent definition names opencode"),
+            "{}",
+            left[0].why
+        );
+        assert!(
+            !holders.typed(claude).starts_with("opencode"),
+            "{:?}",
+            holders.typed(claude)
+        );
+        assert!(saved_agent(&next, claude).is_none());
+        assert!(saved_agent(&next, codex).is_some());
     }
 
     /// The agent the saved form keeps for `pane`, the definition's id.

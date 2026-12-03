@@ -24,8 +24,9 @@ import { DetailChildrenChip } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
+import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
 import { PhoneConversationRow, phoneLines } from "./messages";
@@ -46,6 +47,7 @@ import {
   inputFailure,
   noticeText,
   rowsProblem,
+  AGENT_UNLISTED,
   type Conversation,
   type ConversationMessage,
   type PhoneAsk,
@@ -105,7 +107,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const agent = agentOf(groups, detail?.key ?? null);
   const rows = detail?.rows ?? null;
   const conversation = detail?.conversation ?? null;
-  const hasConversation = conversation !== null && conversation !== "none";
+  // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place, nothing can
+  // be sent and its conversation is not offered; the Views it opened stay open on the computer, so 볼 것 still reads them.
+  const sleep = agent?.sleep ?? null;
+  const hasConversation = conversation !== null && conversation !== "none" && !sleep;
   const hasLooks = (detail?.looks?.rows.length ?? 0) > 0;
   const unseen = detail?.looks?.rows.filter((row) => row.unseen).length ?? 0;
   const tab = detail ? shownTab(detail, hasConversation) : "conversation";
@@ -113,10 +118,12 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const showsConversation = tab === "conversation" && conversation !== "none";
   // A pane that left the list is gone for the reply bar too (B28).
   const gone = rows?.state === "gone" || (groups !== null && !agent);
-  // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place and nothing can be sent.
-  const sleep = agent?.sleep ?? null;
-  const rowsNote = tab !== "looks" && !showsConversation && rows ? rowsProblem(rows.state) : null;
-  const note = rowsNote ?? (gone && (showsConversation || !rows || tab === "looks") ? rowsProblem("gone") : null);
+  // The terminal says what became of the terminal; over the conversation, 볼 것 and a View, a gone agent is one no longer in the
+  // list, said quietly, since the Views it opened can still be read (B28).
+  const onTerminal = tab !== "looks" && !showsConversation;
+  const rowsNote = onTerminal && rows ? rowsProblem(rows.state) : null;
+  const unlisted = gone && !onTerminal;
+  const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
   const offline = unreachable && !connected;
   return (
     <main className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
@@ -129,7 +136,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
           title={agent?.title ?? ""}
           line={agent ? <PlaceParts agent={agent} alone /> : null}
           titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
-          lineEnd={(hasConversation || hasLooks) && detail && !sleep ? (
+          lineEnd={(hasConversation || hasLooks) && detail ? (
             // Compact segments on the place's line, each pressable a touch target tall past its drawn edge, so the head keeps two lines.
             <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="shrink-0">
               <TabsList>
@@ -165,11 +172,16 @@ export function Detail({ onBack }: { onBack: () => void }) {
         </div>
       ) : null}
       {note ? (
-        <p role="status" className="shrink-0 px-lg py-sm text-subhead text-warning" data-phone-rows-state={rowsNote ? rows?.state : "gone"}>
+        <p
+          role="status"
+          className={cn("shrink-0 px-lg py-sm text-subhead", unlisted ? "text-muted-foreground" : "text-warning")}
+          data-phone-rows-state={rowsNote ? rows?.state : "gone"}
+          data-phone-agent-unlisted={unlisted ? "true" : undefined}
+        >
           {noticeText(t, note)}
         </p>
       ) : null}
-      {sleep && detail ? (
+      {sleep && detail && tab !== "looks" ? (
         <SleepState sleep={sleep} agentKey={detail.key} />
       ) : tab === "looks" && detail ? (
         // The last list and the last content stay under the unreachable line, dimmed (B45).
@@ -192,6 +204,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         ask={showsConversation ? (detail?.ask ?? null) : null}
         working={agent ? agentWorking(agent) : false}
         onComposing={setComposing}
+        onTerminal={() => setTab("terminal")}
       />
     </main>
   );
@@ -526,7 +539,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void }) {
+function ReplyBar({ disabled, about, keys, ask, working, onComposing, onTerminal }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState("");
   const [composing, setComposingHere] = useState(false);
@@ -547,6 +560,8 @@ function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabl
   // Replies sent while the agent works wait over the bar, and ■ stops its turn, on a computer that holds them (PRD desk-queue D-11).
   const queues = usePhone((s) => s.queues);
   const queue = usePhone((s) => s.detail?.queue ?? null);
+  // Words left in the terminal's input: the strip over the reply, as over the desktop's box; `터미널에서 고치기` opens the terminal.
+  const leftover = usePhone((s) => s.detail?.leftover ?? null);
   useEffect(
     () =>
       onReplyResult((ok) => {
@@ -580,6 +595,11 @@ function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabl
       ) : null}
       <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
         {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
+        {leftover ? (
+          <div className="mb-xs">
+            <LeftoverStrip leftover={leftover} touch disabled={blocked} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
+          </div>
+        ) : null}
         {takesFiles ? (
           <>
             <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />

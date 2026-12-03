@@ -9,7 +9,7 @@ import { Elapsed } from "./elapsed";
 /**
  * A subagent's mark (docs/UI_BEHAVIOR.md, Subagents): a small working-blue dot,
  * the one the work map circles a session with, smaller than a status mark and
- * never read as a child's circle or a resting agent's dashed ring. It stands
+ * never read as a child's dot or a resting agent's ring. It stands
  * in the status mark's slot so a subagent line lines up with a child's.
  */
 export function SubagentMark({ className, ...rest }: HTMLAttributes<HTMLSpanElement>) {

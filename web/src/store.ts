@@ -136,6 +136,7 @@ export type Frame = {
     suggestions?: import("./snapshot").SuggestionsSection;
     desk?: import("./snapshot").DeskSection;
     desk_live?: import("./snapshot").DeskLive;
+    desk_threads?: import("./snapshot").DeskThreadsSection;
     desk_jobs?: import("./snapshot").DeskJobsSection;
     session_cards?: import("./snapshot").SessionCardsSection;
     desk_mentions?: import("./snapshot").DeskMentions;
@@ -188,6 +189,11 @@ type Store = {
   coreLink: CoreLink | null;
   /** Why this node was not split from its core on this connection (`core_link` frame, phase `live`); null when it was not tried, did not fail, or the window is no node's. */
   coreSplit: SplitFailure | null;
+  /**
+   * The key of the computer whose window shows this screen (`viewer` frame), by which Settings find
+   * that computer's copy of its settings; null on a computer's own window.
+   */
+  viewerKey: string | null;
   revision: number;
   /** The hub's cursor after the last `terminal` frame; null after a whole snapshot until the hub names the new one. */
   terminalSequence: number | null;
@@ -231,6 +237,8 @@ type Store = {
   desk: import("./snapshot").DeskSection | null;
   /** The Desk reply being written (`desk_live`), apart so a chunk never resends the conversation. */
   deskLive: import("./snapshot").DeskLive | null;
+  /** Hide Bot's thread rows, counts and Needs You rows (`desk_threads`), apart so a row's change never resends a conversation. */
+  deskThreads: import("./snapshot").DeskThreadsSection | null;
   /** Desk's cards (`desk_jobs`), `@` menu (`desk_mentions`) and `/` menu (`desk_commands`), each its own section. */
   deskJobs: import("./snapshot").DeskJobsSection | null;
   /** The cards of the sessions the open session conversation names (`session_cards`), Desk on or off. */
@@ -434,6 +442,7 @@ export const useShellStore = create<Store>((set, get) => ({
   pairingResult: null,
   coreLink: null,
   coreSplit: null,
+  viewerKey: null,
   revision: 0,
   terminalSequence: null,
   terminalEpoch: null,
@@ -446,6 +455,7 @@ export const useShellStore = create<Store>((set, get) => ({
   suggestions: null,
   desk: null,
   deskLive: null,
+  deskThreads: null,
   deskJobs: null,
   sessionCards: null,
   deskMentions: null,
@@ -565,6 +575,7 @@ export const useShellStore = create<Store>((set, get) => ({
         suggestions: payload.suggestions ?? null,
         desk: payload.desk ?? null,
         deskLive: payload.desk_live ?? null,
+        deskThreads: payload.desk_threads ?? null,
         deskJobs: payload.desk_jobs ?? null,
         sessionCards: payload.session_cards ?? null,
         deskMentions: payload.desk_mentions ?? null,
@@ -585,7 +596,7 @@ export const useShellStore = create<Store>((set, get) => ({
       payload.documents !== undefined ||
       payload.memory !== undefined ||
       payload.suggestions !== undefined ||
-      payload.desk !== undefined || payload.desk_live !== undefined ||
+      payload.desk !== undefined || payload.desk_live !== undefined || payload.desk_threads !== undefined ||
       payload.desk_jobs !== undefined || payload.session_cards !== undefined || payload.desk_mentions !== undefined || payload.desk_commands !== undefined || payload.access !== undefined || payload.automations !== undefined ||
       payload.link_panel !== undefined || payload.link_summaries !== undefined ||
       payload.session_record !== undefined || payload.session_work_search !== undefined ||
@@ -599,6 +610,7 @@ export const useShellStore = create<Store>((set, get) => ({
         suggestions: payload.suggestions ? share(get().suggestions, payload.suggestions) : get().suggestions,
         desk: payload.desk ? share(get().desk, payload.desk) : get().desk,
         deskLive: payload.desk_live ?? get().deskLive,
+        deskThreads: payload.desk_threads ? share(get().deskThreads, payload.desk_threads) : get().deskThreads,
         deskJobs: payload.desk_jobs ? share(get().deskJobs, payload.desk_jobs) : get().deskJobs,
         sessionCards: payload.session_cards ? share(get().sessionCards, payload.session_cards) : get().sessionCards,
         deskMentions: payload.desk_mentions ? share(get().deskMentions, payload.desk_mentions) : get().deskMentions,
@@ -751,6 +763,10 @@ export const useShellStore = create<Store>((set, get) => ({
     }
     if (frame.type === "pairing") {
       set({ pairing: frame.payload as unknown as PairingView });
+      return [];
+    }
+    if (frame.type === "viewer") {
+      set({ viewerKey: (payload as { key?: string }).key ?? null });
       return [];
     }
     if (frame.type === "pairing_result") {

@@ -160,7 +160,7 @@ impl OutputPressure {
 impl Drop for OutputPressure {
     fn drop(&mut self) {
         if !self.finish() {
-            eprintln!("hook fixture output-writer cleanup unconfirmed");
+            println!("hook fixture output-writer cleanup unconfirmed");
         }
     }
 }

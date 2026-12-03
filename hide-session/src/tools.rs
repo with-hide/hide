@@ -48,12 +48,6 @@ pub enum ToolStep {
     },
     /// The result of `call`.
     Result { call: String, failed: bool },
-    /// A call and its result in one record (OpenCode's tool part).
-    Both {
-        head: String,
-        failed: bool,
-        uses: Vec<ToolUse>,
-    },
 }
 
 /// What a call did that the turn's summary counts.
@@ -188,10 +182,6 @@ impl ToolTracker {
                         continue;
                     };
                     let head = self.calls.remove(index).head;
-                    self.settle(head, failed, at_unix_ms);
-                }
-                ToolStep::Both { head, failed, uses } => {
-                    self.used.count(uses);
                     self.settle(head, failed, at_unix_ms);
                 }
             }
@@ -730,26 +720,6 @@ pub(crate) fn grok(item: &Value) -> Vec<ToolStep> {
     steps
 }
 
-/// OpenCode: one `tool` part holds its call and, once settled, its state.
-pub(crate) fn opencode_part(part: &Value) -> Option<ToolStep> {
-    if part["type"] != "tool" {
-        return None;
-    }
-    let failed = match part.pointer("/state/status").and_then(Value::as_str)? {
-        "completed" => false,
-        "error" => true,
-        _ => return None,
-    };
-    let tool = part.get("tool").and_then(Value::as_str)?;
-    let input = part.pointer("/state/input");
-    let syntax = call_shell::syntax(HookDialect::OpenCode, tool);
-    Some(ToolStep::Both {
-        head: head(tool, input.and_then(command_of).as_deref(), syntax),
-        failed,
-        uses: uses(tool, input, syntax),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -891,17 +861,6 @@ mod tests {
         let grok_failed = json!({"params":{"update":{"sessionUpdate":"tool_call_update",
             "toolCallId":"g1","status":"failed"}}});
         assert_eq!(grok(&grok_failed), [result("g1", true)]);
-
-        let part = json!({"type":"tool","tool":"bash","callID":"o1",
-            "state":{"status":"error","input":{"command":"go test ./..."}}});
-        assert_eq!(
-            opencode_part(&part),
-            Some(ToolStep::Both {
-                head: "go test".into(),
-                failed: true,
-                uses: Vec::new(),
-            })
-        );
     }
 
     fn calling(id: &str, uses: Vec<ToolUse>) -> ToolStep {
@@ -1068,12 +1027,6 @@ mod tests {
             "title":"read_file","rawInput":{"target_file":"README.md"}}}});
         assert!(
             matches!(&grok(&grok_read)[0], ToolStep::Call { uses, .. } if *uses == [hash("README.md")])
-        );
-
-        let opencode_read = json!({"type":"tool","tool":"read","callID":"o1",
-            "state":{"status":"completed","input":{"filePath":"/r/a.ts"}}});
-        assert!(
-            matches!(opencode_part(&opencode_read), Some(ToolStep::Both { uses, .. }) if uses == [hash("/r/a.ts")])
         );
     }
 }

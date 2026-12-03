@@ -257,8 +257,18 @@ export function unusableItems(ai: BackgroundAi, lists: ProfileLists): AiItem[] {
   );
 }
 
+/**
+ * Whether Hide AI's probe reads agent `agent`'s own account as signed out on
+ * the core's machine: the one read of an agent's default sign-in, which
+ * Settings › Agents shows with the agent's sign-in command. A device's agents
+ * and a profile's account are not this read.
+ */
+export function signedOutOnCore(ai: BackgroundAi | undefined, agent: string): boolean {
+  return ai?.providers.some((provider) => provider.agent === agent && !provider.device_id && providerReason(provider) === "needs_login") ?? false;
+}
+
 /** One of the agent's states as the screen words it. */
-export type ProviderReason = "ready" | "needs_login" | "usage_limited" | "not_installed" | "unavailable" | "read_only" | "unsupported" | "unread";
+export type ProviderReason = "ready" | "needs_login" | "usage_limited" | "not_installed" | "unavailable" | "unsupported" | "unread";
 
 export function providerReason(provider: AiProvider): ProviderReason {
   switch (provider.state) {
@@ -268,17 +278,16 @@ export function providerReason(provider: AiProvider): ProviderReason {
     case "not_installed":
     case "unavailable":
     case "unread":
-      return provider.state;
     case "unsupported":
-      return provider.message === "cannot_guarantee_read_only" ? "read_only" : "unsupported";
+      return provider.state;
     default:
       return "unavailable";
   }
 }
 
-/** The name of the first agent that is switched on, for the "sign in to use Hide AI" line (B47); null when none is. */
-export function firstEnabledAgent(agents: readonly KitAgent[] | undefined): string | null {
-  return agents?.find((agent) => agent.enabled && agent.availability === "available")?.label ?? null;
+/** The first agent that is switched on, for the "sign in to use Hide AI" line and its sign-in command (B47); null when none is. */
+export function firstEnabledAgent(agents: readonly KitAgent[] | undefined): KitAgent | null {
+  return agents?.find((agent) => agent.enabled && agent.availability === "available") ?? null;
 }
 
 /**

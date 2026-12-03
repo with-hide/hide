@@ -1,10 +1,11 @@
-import { ArrowLeftRightIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, CornerDownRightIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { HideBotFace } from "../../AgentMark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
 import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
 import { useInterfaceTranslation } from "../../i18n/client";
-import type { DeskAttachment, DeskCompaction, DeskSessionChip } from "../../snapshot";
+import type { DeskAttachment, DeskSessionChip } from "../../snapshot";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
@@ -31,9 +32,11 @@ import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { useSentPictures } from "../../sentPictures";
+import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
-import { LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
+import { DeskBotAskCard } from "./bot-ask-card";
 
 /**
  * Words with their mentions drawn as chips (B18, B26): a session and a
@@ -54,6 +57,15 @@ export function MentionText({ text, mentions, token = namedMention, onMention }:
  */
 export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; onPress?: () => void }) {
   const { t } = useInterfaceTranslation();
+  const gone = useContext(GoneThreads);
+  if (mention.kind === "thread") {
+    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, its number and title; one the core no longer keeps is dimmed and opens nothing.
+    const lead = <HideBotFace className="size-(--size-icon-sm)" />;
+    const name = `${mention.id} ${mention.name}`;
+    return onPress && !gone.has(Number(mention.id))
+      ? <MentionChip kind="thread" name={name} lead={lead} label={t("desk.mention.open", { name: mention.name })} onPress={onPress} />
+      : <span className={cn(gone.has(Number(mention.id)) && "opacity-(--opacity-secondary)")} title={gone.has(Number(mention.id)) ? t("desk.mention.threadGone") : undefined} data-desk-thread-chip-gone={gone.has(Number(mention.id)) ? "true" : undefined}><MentionChip kind="thread" name={name} lead={lead} /></span>;
+  }
   if (mention.kind === "session") return <SessionChip session={{ name: mention.name, mark: mention.mark ?? null, agent_kind: mention.agent_kind ?? null, pane_id: mention.id }} onPress={onPress} />;
   const lead = <HouseIcon aria-hidden="true" className="size-(--size-icon-sm)" />;
   return onPress
@@ -61,22 +73,54 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
     : <MentionChip kind="project" name={mention.name} lead={lead} />;
 }
 
-/** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
-export function DeskUserMessage({ text, mentions, attachments = [], onMention }: { text: string; mentions: readonly DeskMention[]; attachments?: readonly DeskAttachment[]; onMention?: (mention: DeskMention) => void }) {
+/** The threads a page names that the core no longer keeps (`DeskThreadPage.gone_threads`), whose chips are dimmed and open nothing (B20). */
+export const GoneThreads = createContext<ReadonlySet<number>>(new Set());
+
+/**
+ * Files the operator sent with a Hide Bot message or post (B41, D-31), each a picture or its name: a picture this
+ * window holds no thumbnail of is read back from the core's machine, where Hide Bot keeps them, whichever window
+ * draws it, and opens large under the nearest `PicturePreview`. `small` and `more` are `SentAttachments`'. A `row`
+ * (the center list's) reads its pictures only while it is on screen and behind the open conversation's, so the
+ * pictures kept are the ones in view (`sentPictures.ts`, `KEPT_PICTURES`); one not read stays its name.
+ */
+export function SentFiles({ attachments, small, more, row = false }: { attachments: readonly DeskAttachment[]; small?: boolean; more?: number; row?: boolean }) {
+  const [place, onScreen] = useOnScreen<HTMLDivElement>();
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
-  // Desk's files are kept on this machine; a picture this window holds no thumbnail of is read back from there.
-  const files = useSentPictures(sent, null);
+  const files = useSentPictures(sent, null, row ? { read: onScreen, later: true } : undefined);
   const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
   const openPicture = useOpenPicture();
+  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />;
+  return row ? <div ref={place}>{list}</div> : list;
+}
+
+/** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
+export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention }: {
+  text: string;
+  mentions: readonly DeskMention[];
+  attachments?: readonly DeskAttachment[];
+  /** A reply waiting for the turn before it (Doop YouBubble `queued`, frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
+  queued?: { onCancel: () => void };
+  onMention?: (mention: DeskMention) => void;
+}) {
+  const { t } = useInterfaceTranslation();
   const bubble = text ? (
     <p className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">
       <MentionText text={text} mentions={mentions} token={markedMention} onMention={onMention} />
     </p>
   ) : null;
   return (
-    <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user">
-      <SentAttachments files={files} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />
-      {bubble}
+    <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
+      <div className={cn("flex min-w-0 flex-col items-end gap-xs", queued && "opacity-(--opacity-secondary)")}>
+        <SentFiles attachments={attachments} />
+        {bubble}
+      </div>
+      {queued ? (
+        <p className="flex items-center gap-xs text-caption text-muted-foreground">
+          <StatusMark mark="quiet" read />
+          {t("desk.panel.queuedBubble")}
+          <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button>
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -117,13 +161,11 @@ function useSameList<T>(list: readonly T[], key: (one: T) => string): readonly T
  * closes, so a `live` answer shows them while it is still written; a stopped answer keeps what it said and says it
  * stopped (B7). Given `copy`, it offers `복사` of its original words, each
  * session and mission said by its name, always under it and on every code
- * block (Doop E2). A compaction the agent told outside its words (OpenCode's
- * `/compact`) is one line of its own, so that answer is never empty; a
- * finished answer with neither words nor a compaction is a command that
- * ended without a word, which the core keeps only for one, and it says the
- * command finished.
+ * block (Doop E2). A finished answer with no words is a command that ended
+ * without a word, which the core keeps only for one, and it says the command
+ * finished.
  */
-export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, compaction = null, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; compaction?: DeskCompaction | null; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
+export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
   const { t } = useInterfaceTranslation();
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
@@ -149,12 +191,7 @@ export function DeskReply({ text, stopped = false, live = false, mentions = NO_R
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : stopped ? "stopped" : "done"}>
       {text === "" ? null : words}
-      {compaction ? (
-        <span className="text-body text-subtle-foreground" data-desk-reply-compaction={compaction.done ? "done" : "failed"}>
-          {compaction.done ? t("desk.reply.compacted") : compaction.reason ? t("desk.reply.notCompactedWhy", { reason: compaction.reason }) : t("desk.reply.notCompacted")}
-        </span>
-      ) : null}
-      {text === "" && !compaction && !live && !stopped ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
+      {text === "" && !live && !stopped ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
       {stopped ? <span className="text-micro text-muted-foreground">{t("desk.reply.stopped")}</span> : null}
     </div>
   );
@@ -199,12 +236,6 @@ const ACTION_WORDS: Record<DeskNoticeAction, MessageKey> = {
   retry: "desk.action.retry",
   restart: "desk.action.restart",
   reinstall: "desk.action.reinstall",
-};
-
-const SWITCH_WORDS: Record<Extract<DeskItem, { kind: "switch" }>["carried"], MessageKey> = {
-  all: "desk.switch.carried",
-  trimmed: "desk.switch.trimmed",
-  none: "desk.switch.none",
 };
 
 /**
@@ -412,6 +443,8 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: Des
 export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   onApproval: (id: number, option: string | null, text?: string) => void;
+  /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
+  onAsk: (card: number, text: string) => Promise<boolean>;
   onNoticeAction: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
   onCopy: CopyText;
@@ -438,6 +471,29 @@ function jobOf(jobs: Readonly<Record<string, DeskJob>>, id: string): DeskJob {
 /** A letter Desk sent, as its band draws it wherever it stands: its first line, the whole letter open. */
 function sentLetter(item: Extract<DeskItem, { kind: "handed" }>): Letter {
   return { key: `h${item.id}`, direction: "sent", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+}
+
+/** A letter a session the thread started sent it (B16), as its band draws it: its first line, the whole letter open. */
+function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
+  return { key: `l${item.id}`, direction: "received", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+}
+
+/**
+ * What the thread's agent typed or pressed in one of its sessions' prompts (B17): a line that changes no state, the
+ * session's chip, which opens it beside the thread, and what was sent, so what the bot approved stays in the thread.
+ */
+function DeskAnswered({ item, onOpen }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen: (paneId: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const session: DeskSessionRef = { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id };
+  return (
+    <p className="flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-desk-item="answered">
+      <CornerDownRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      <span className="min-w-0 max-w-2/5 shrink-0 truncate text-caption"><SessionChip session={session} onPress={() => onOpen(item.pane_id)} /></span>
+      <span className="shrink-0">{t("desk.botAnswered")}</span>
+      <span aria-hidden="true">·</span>
+      <span className="min-w-0 truncate font-mono" title={item.sent}>{item.sent}</span>
+    </p>
+  );
 }
 
 /**
@@ -487,7 +543,7 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
       const last = row.key === segment.lastWords;
       return (
         <AgentText data-desk-turn-words={row.key}>
-          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} compaction={last ? source.compaction : null} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
+          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
         </AgentText>
       );
     }
@@ -509,6 +565,8 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
       const item = row.letter.peer ? context.items.get(row.letter.peer) : undefined;
       return item?.kind === "handed" ? <DeskLetter item={item} letter={row.letter} open={row.open} onToggle={() => context.onToggle(row.letter.key)} onOpen={actions.onHanded} /> : null;
     }
+    case "background":
+      return <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} />;
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">
@@ -555,7 +613,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const chips = useSameList(live?.mentions ?? NO_CHIPS, (chip) => `${chip.pane_id} ${chip.name}`);
   const liveMentions = useMemo(() => (chips.length ? chips.map(chipMention) : NO_REPLY_MENTIONS), [chips]);
   const liveMissions = useSameList(live?.missions.length ? live.missions : NO_REPLY_MISSIONS, (mission) => `${mission.id} ${mission.title}`);
-  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false, compaction: null } : null), [live, liveMentions, liveMissions]);
+  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false } : null), [live, liveMentions, liveMissions]);
   const footed = working !== null;
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
@@ -565,8 +623,6 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     switch (item.kind) {
       case "user":
         return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} />;
-      case "switch":
-        return <MarkerLine icon={<ArrowLeftRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="switch">{item.from === null ? t("desk.switch.start", { to: agentProductName(item.to) }) : t(SWITCH_WORDS[item.carried], { from: agentProductName(item.from), to: agentProductName(item.to) })}</MarkerLine>;
       case "model":
         return <MarkerLine icon={<SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="model">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</MarkerLine>;
       case "approval":
@@ -577,6 +633,18 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const letter = sentLetter(item);
         return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} />;
       }
+      case "letter": {
+        const letter = receivedLetter(item);
+        return (
+          <div data-desk-item="letter" data-desk-letter-kind={item.letter_kind}>
+            <LetterBand letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} name={<SessionChip session={handedSession(item)} look="band" onPress={() => actions.onHanded(item.pane_id)} />} />
+          </div>
+        );
+      }
+      case "answered":
+        return <DeskAnswered item={item} onOpen={actions.onHanded} />;
+      case "ask":
+        return <DeskBotAskCard item={item} onAnswer={(text) => actions.onAsk(item.id, text)} onSession={actions.onHanded} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} />;
       case "reply":
@@ -596,7 +664,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
               </div>
             ))
             : row.kind === "cut" ? <ToolRunLine run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
-            : <DeskReply text={row.source.text} stopped={row.source.stopped} compaction={row.source.compaction} />}
+            : <DeskReply text={row.source.text} stopped={row.source.stopped} />}
         </li>
       ))}
     </ol>
@@ -608,9 +676,9 @@ const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
 /**
- * The empty Desk (D-68, B2, D-75): what Desk does in a line, three examples
- * as plain rows a press sends, and while threads run their real marks and
- * counts with the way to them. ◆ stays in the sidebar (D-38).
+ * Hide Bot with no thread yet (D-68, B2, D-75; hide-bot-threads B5): what it
+ * does in a line, three examples as plain rows a press posts, and while
+ * sessions run their real marks and counts with the way to them.
  */
 export function DeskEmpty({ working, asking, onExample }: { working: number; asking: number; onExample: (text: string) => void }) {
   const { t } = useInterfaceTranslation();

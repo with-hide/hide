@@ -683,8 +683,8 @@ impl PreparedMemory {
     }
 
     /// Where the reporting session's conversation ends now, as the node
-    /// holding it says (a file's length, or an OpenCode session's message
-    /// count): the hold ends once analysis reads past it (D-14).
+    /// holding it says (its file's length): the hold ends once analysis
+    /// reads past it (D-14).
     /// `None` when the node cannot say, and the hold lasts to its deadline.
     fn report_offset(
         &self,
@@ -1052,7 +1052,7 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().join("project");
             std::fs::create_dir_all(root.join("src")).unwrap();
-            let root = std::fs::canonicalize(root)
+            let root = hide_platform::fs::identity::canonical(root)
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();

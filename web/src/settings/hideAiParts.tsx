@@ -43,8 +43,6 @@ export function useHideAiWords() {
         };
       case "not_installed":
         return { tone: "warn", text: t("hideAi.state.notInstalled") };
-      case "read_only":
-        return { tone: "warn", text: t("hideAi.state.readOnly") };
       case "unsupported":
         return { tone: "warn", text: t("hideAi.state.unsupported") };
       case "unread":
@@ -100,7 +98,7 @@ export function useHideAiWords() {
   };
   /** The line that asks for a sign-in when no agent is signed in, on the machine whose agents Hide AI runs. */
   const signIn = (agent: string): string => (coreMachine ? t("hideAi.signInOn", { agent, machine: coreMachine }) : t("hideAi.signIn", { agent }));
-  return { name, state, stateWithUsage, refusal, signIn };
+  return { name, state, stateWithUsage, refusal, signIn, coreMachine };
 }
 
 /** An agent's state as symbol plus words, never colour alone (design 7). */

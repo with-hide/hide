@@ -47,7 +47,7 @@ fn repeated_alias_and_missing_lookups_allocate_nothing() {
             " Claude_Code ",
             "CLAUDE-CODE",
             "Codex",
-            "OPENCODE",
+            "GROK",
             "future-agent",
             "",
         ] {

@@ -183,20 +183,68 @@ test("the 자동화 row opens an empty table, the form refuses what the core ref
   }
 });
 
-test("a task taller than the window scrolls with the detail's facts and runs, and the actions stay on screen", async ({ page }) => {
+test("a task taller than the window stays in its own box wide and folds to four lines narrow, and the actions and the runs stay in reach at both widths", async ({ page }) => {
   const stack = await start(page, "automations-long-task");
   try {
-    // B11: only the actions stay put; the task, the facts and the runs scroll together.
+    // B11: the detail is two columns while the screen is wide, the runs left and the facts with the task right; only the task box scrolls.
     const task = Array.from({ length: 80 }, (_, line) => `${line + 1}. 의존성 점검`).join("\n");
     const id = await add(page, stack.daemon, { name: "긴 점검", task, agent: { kind: "claude" } });
     await page.locator("[data-sidebar-automations]").click();
     await page.locator(`[data-automation-row="${id}"] [data-automation-open]`).click();
-    await expect(page.locator("[data-automation-task]")).toContainText("80. 의존성 점검");
+    const text = page.locator("[data-automation-task]");
+    await expect(text).toContainText("80. 의존성 점검");
+    const box = page.locator("[data-automation-task-box]");
+    const top = (locator: Locator) => locator.evaluate((element) => Math.round(element.getBoundingClientRect().top));
+    const scrolls = (locator: Locator) => locator.evaluate((element) => element.scrollHeight > element.clientHeight + 1);
+    const bar = page.locator("[data-automation-detail-bar]");
+    const facts = page.locator("[data-automation-facts]");
+    const body = page.locator("[data-automation-detail-body]");
+    const side = page.locator("[data-automation-detail-side]");
     const runs = page.locator("[data-automation-runs]");
-    await runs.scrollIntoViewIfNeeded();
-    await expect(page.locator("[data-automation-facts]")).toBeInViewport();
+
+    await expect(bar).toBeInViewport();
+    await expect(facts).toBeInViewport();
     await expect(runs).toBeInViewport();
+    await expect(page.locator("[data-automation-task-toggle]")).toHaveCount(0);
+    expect(await scrolls(box)).toBe(true);
+    expect(await scrolls(body)).toBe(false);
+    expect(await scrolls(side)).toBe(false);
+    // The columns stand side by side: the runs end left of the facts, not under the task.
+    const runsBox = (await runs.boundingBox())!;
+    const factsBox = (await facts.boundingBox())!;
+    expect(runsBox.x + runsBox.width).toBeLessThanOrEqual(factsBox.x);
+    const before = { bar: await top(bar), facts: await top(facts), runs: await top(runs) };
+    await box.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    expect(await box.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    expect({ bar: await top(bar), facts: await top(facts), runs: await top(runs) }).toEqual(before);
+
+    // A narrow screen is one column: the task cut to four lines with `전체 보기`, the runs right after it.
+    await page.setViewportSize({ width: 900, height: 800 });
+    const toggle = page.locator("[data-automation-task-toggle]");
+    await expect(toggle).toHaveAttribute("data-automation-task-toggle", "folded");
+    await expect(text).toHaveAttribute("data-automation-task-cut", "true");
+    await expect(runs).toBeInViewport();
+    await expect(bar).toBeInViewport();
+    expect((await box.boundingBox())!.height).toBeLessThan(200);
+    // Unfolded in place, the task is whole and the one column scrolls to the runs, the actions staying on screen; folding returns it.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-automation-task-toggle", "open");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect((await box.boundingBox())!.height).toBeGreaterThan(800);
+    await expect(runs).not.toBeInViewport();
+    await runs.scrollIntoViewIfNeeded();
+    await expect(runs).toBeInViewport();
+    await expect(bar).toBeInViewport();
     await expect(page.locator("[data-automation-remove]")).toBeInViewport();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-automation-task-toggle", "folded");
+    await expect(text).toHaveAttribute("data-automation-task-cut", "true");
+    // A short task has nothing to unfold.
+    await page.locator("[data-automation-edit]").click();
+    await page.locator('[data-automation-field="task"]').fill("짧은 지침");
+    await page.locator("[data-automation-save]").click();
+    await expect(text).toHaveText("짧은 지침");
+    await expect(toggle).toHaveCount(0);
   } finally {
     stop(stack);
   }
@@ -234,8 +282,8 @@ test("a run started now is live in the screen and typed into, asks in Needs You 
     const raised = page.locator(`[data-project-list] [data-raised-group="needs_you"] [data-pane="${pane}"]`);
     await expect(raised).toHaveCount(1, { timeout: 30_000 }); // wait-ok: the core read the blocked state and raised the run in Needs You
     await expect(raised.locator("[data-agent-task]")).toContainText("야간 점검");
-    // It wears the automation's repeat arrow in its turn badge (operator decision 2026-11-21).
-    await expect(raised.locator('[data-agent-status-mark][data-mark-automation="repeat"]')).toHaveCount(1);
+    // It wears the automation's repeat arrow where its logo stands (operator decisions 2026-11-21, 2026-12-02).
+    await expect(raised.locator('[data-automation-mark="repeat"]')).toHaveCount(1);
     await page.locator("[data-automation-run-head] [data-automation-back]").click();
     await raised.locator("[data-agent-open]").click();
     await expect(screen(page)).toHaveAttribute("data-automation-screen", "run");
@@ -394,7 +442,7 @@ test("a once automation waits in its group, runs once at its minute, stands in N
     // S-4: its line stands in Needs You with the clock and its run's result, and the count of Needs You takes it in.
     const look = page.locator(`[data-project-list] [data-automation-look="${id}"]`);
     await expect(look).toHaveCount(1, { timeout: 60_000 }); // wait-ok: the core recorded the run as ended and put its line in Needs You
-    await expect(look.locator('[data-mark-automation="once"]')).toHaveCount(1);
+    await expect(look.locator('[data-automation-mark="once"]')).toHaveCount(1);
     await expect(look.locator('[data-automation-look-line="ok"]')).toContainText("Automation · once · Done");
     await expect.poll(() => askingCount(page)).toBe(askingBefore + 1);
 

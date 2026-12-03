@@ -177,7 +177,7 @@ fn empty_backfill_sends_bounds_without_cells_and_keeps_zero_token_calls() {
 #[test]
 fn agent_filter_keeps_calendar_and_other_shares_with_full_history_cost() {
     let mut rows = vec![row("pi", "2026-01-01", 900), row("pi", "2026-10-01", 100)];
-    for agent in ["omp", "grok", "opencode"] {
+    for agent in ["omp", "grok", "agy"] {
         rows.push(row(agent, "2026-10-01", 300));
     }
     let mut foreign = row("pi", "2026-10-01", 9_000_000);

@@ -45,6 +45,8 @@ pub(super) struct DeltaState {
     last_desk_jobs: Option<Arc<crate::model::DeskJobsSnapshot>>,
     desk_mentions_revision: u64,
     last_desk_mentions: Option<Arc<crate::model::DeskMentionsSnapshot>>,
+    desk_threads_revision: u64,
+    last_desk_threads: Option<Arc<crate::model::DeskThreadsSection>>,
     session_cards_revision: u64,
     last_session_cards: Option<Arc<crate::model::SessionCardsSnapshot>>,
     desk_commands_revision: u64,
@@ -166,6 +168,16 @@ impl Runtime {
         }
     }
 
+    /// The revisions, in the last published snapshot, of this machine's
+    /// agent rows and of the devices' (whose rows ride their status): what
+    /// a reader of the rows compares to know whether they moved since.
+    pub(in crate::runtime) fn published_rows_revisions(&self) -> Option<(u64, u64)> {
+        self.delta
+            .last_rest
+            .as_ref()
+            .map(|rest| (rest.navigator.agents.revision, rest.status.remote.revision))
+    }
+
     pub fn snapshot_delta_payload(
         &mut self,
         have_revision: u64,
@@ -196,12 +208,17 @@ impl Runtime {
         // for a person is its own Needs You line (PRD automations D-12).
         self.refresh_automations();
         self.publish_automation_asks();
+        // A Hide Bot thread that asks is its own Needs You line (D-29).
+        self.publish_desk_asks();
         // The open mission's events, sent for that mission only.
         self.refresh_mission_events();
         // A pane's plan follows its session and the plan book.
         self.refresh_plans();
         // The 제안 tab follows Hide AI's readiness and GitHub's answer.
         self.refresh_suggestions();
+        // A copy of another machine's settings forgets a machine that left
+        // and reads what is left to do here; with no copy it reads nothing.
+        self.refresh_settings_copy();
         // The pane floor's answers follow the layouts, the text scales and
         // the tabs on screen (`pane_floor`).
         self.refresh_pane_floor();
@@ -327,6 +344,17 @@ impl Runtime {
             self.delta.revision += 1;
             self.delta.desk_mentions_revision = self.delta.revision;
             self.delta.last_desk_mentions = Some(Arc::clone(mentions));
+        }
+        if let Some(threads) = &self.snapshot.desk_threads
+            && self
+                .delta
+                .last_desk_threads
+                .as_ref()
+                .is_none_or(|last| !Arc::ptr_eq(last, threads))
+        {
+            self.delta.revision += 1;
+            self.delta.desk_threads_revision = self.delta.revision;
+            self.delta.last_desk_threads = Some(Arc::clone(threads));
         }
         if let Some(commands) = &self.snapshot.desk_commands
             && self
@@ -518,6 +546,12 @@ impl Runtime {
                 .last_desk_mentions
                 .as_ref()
                 .filter(|_| self.delta.desk_mentions_revision > have_revision)
+                .map(Arc::clone),
+            desk_threads: self
+                .delta
+                .last_desk_threads
+                .as_ref()
+                .filter(|_| self.delta.desk_threads_revision > have_revision)
                 .map(Arc::clone),
             session_cards: self
                 .delta

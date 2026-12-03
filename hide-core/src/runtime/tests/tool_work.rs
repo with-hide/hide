@@ -15,6 +15,9 @@ enum Owner {
     /// An external tool, whose connection stands at Act (`true`) or no
     /// longer does: View only, disconnected or left.
     Tool(bool),
+    /// A Hide Bot thread, which started the row's session under itself
+    /// (PRD Hide Bot 2 D-22).
+    Bot,
 }
 
 /// What the row's agent is doing.
@@ -117,6 +120,7 @@ fn row(owner: Owner, doing: Doing) -> SidebarAgentSnapshot {
             });
         }
         Owner::Tool(owns) => agent.tool = Some(tool(owns)),
+        Owner::Bot => agent.bot_thread = Some(7),
     }
     agent
 }
@@ -391,6 +395,68 @@ fn a_tools_delegated_child_rises_to_the_operator_only_for_a_person() {
         assert_eq!(child_reach(doing), pool_only(), "{doing:?}");
     }
     assert_eq!(child_reach(Doing::HumanTurn), called_out(false));
+}
+
+/// PRD Hide Bot 2 B17, B19, B20, D-22: a session a Hide Bot thread started
+/// is the thread's to answer, so it reaches none of the operator's lists, not
+/// even to ask a person: what the thread cannot take up comes as the thread's
+/// one bot line (`runtime/desk/parent.rs`). Search, links and tabs still
+/// find it, and its question waits on the bot, not on the operator.
+#[test]
+fn a_bot_threads_session_reaches_none_of_the_operators_lists() {
+    for doing in [
+        Doing::Working,
+        Doing::Resting,
+        Doing::Question,
+        Doing::Done,
+        Doing::HumanTurn,
+        Doing::Look,
+    ] {
+        assert_eq!(reach(row(Owner::Bot, doing)), pool_only(), "{doing:?}");
+    }
+    let mut asking = row(Owner::Bot, Doing::Question);
+    crate::agent_state::rederive(&mut asking);
+    assert_eq!(asking.mark, crate::agent_state::RowMark::Waiting);
+    assert!(asking.unlisted, "the phone reads the core's one decision");
+}
+
+/// B20 with the Conductor's addition (letter-55123): a child the bot's
+/// session delegated stays off the operator's lists whatever it asks, and
+/// what it raises stops at the bot's session, which the operator never sees
+/// in a list either.
+#[test]
+fn a_bot_sessions_delegated_child_never_reaches_the_operators_lists() {
+    for doing in [
+        Doing::Working,
+        Doing::Question,
+        Doing::Done,
+        Doing::HumanTurn,
+    ] {
+        let mut parent = row(Owner::Bot, Doing::Working);
+        parent.lineage_session = Some("bot-session".into());
+        // The thread's work is its sessions and what they delegated
+        // (`coordination::started::bot_work`), so the child is laid as its.
+        let mut child = row(Owner::Bot, doing);
+        child.pane_id = "child".into();
+        child.lineage_session = Some("child-session".into());
+        child.spawned_from_pane_id = Some("subject".into());
+        child.declared_parent_session = Some("bot-session".into());
+        let mut agents = vec![parent, child];
+        let workspaces = vec![workspace(
+            "project",
+            "Project",
+            "/fixture",
+            vec![checkout(
+                "project",
+                "work",
+                "/fixture/work",
+                Some(pane("subject", "/fixture/work")),
+            )],
+        )];
+        crate::agent_state::apply_lineage(&mut agents, &workspaces, &[]);
+        assert!(agents[1].delegated && agents[1].unlisted, "{doing:?}");
+        assert_eq!(reach_among(agents), pool_only(), "{doing:?}");
+    }
 }
 
 /// The tool `nightly` asks to connect under `id` with a key of `digit`s,

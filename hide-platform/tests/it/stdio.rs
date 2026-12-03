@@ -70,6 +70,7 @@ fn child_with_closed_stdout(mode: &str) -> (Option<i32>, String) {
 }
 
 #[test]
+#[allow(clippy::disallowed_macros)] // the child writes to stderr because what its parent reads from it is the subject
 fn the_child() {
     let Ok(mode) = std::env::var(CHILD) else {
         return;

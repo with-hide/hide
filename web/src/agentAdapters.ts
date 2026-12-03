@@ -14,3 +14,8 @@ export function agentProductName(kind: string | null | undefined): string | null
 export function agentProductName(kind: string | null | undefined): string | null {
   return kind == null ? null : (agentAdapter(kind)?.label ?? kind);
 }
+
+/** The line that signs agent `id` in, run in a terminal, from its definition (`[sign_in]`); null where it declares none. The one place the adapter contract's `sign_in` is read. */
+export function agentSignIn(id: string): string | null {
+  return agentAdapter(id)?.sign_in ?? null;
+}

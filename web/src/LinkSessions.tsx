@@ -165,7 +165,7 @@ function MilestoneRow({ milestone, item }: { milestone: Milestone; item: string 
   );
 }
 
-/** `지금` at the end of an open pull request (B6; PRD record-card-readability D-12, B21): one line, `지금 · 검사 N개 실행 중` with the dashed ring of proven work it waits on while checks run (status-marks D-06, D-25), otherwise `지금` and an empty slot. */
+/** `지금` at the end of an open pull request (B6; PRD record-card-readability D-12, B21): one line, `지금 · 검사 N개 실행 중` with the ring of proven work it waits on while checks run (status-marks D-06, D-25), otherwise `지금` and an empty slot. */
 function NowRow({ running, pr }: { running: number; pr: PullRequest | null }) {
   const { t } = useInterfaceTranslation();
   const summary = pr?.work?.check_counts ? checkSummary(pr) : null;

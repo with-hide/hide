@@ -22,6 +22,6 @@ fn the_machines_memory_pressure_reads_as_a_level() {
     for _ in 0..3 {
         let level =
             hide_platform::memory::pressure().expect("this system reports its memory pressure");
-        eprintln!("memory pressure: {level:?}");
+        println!("memory pressure: {level:?}");
     }
 }

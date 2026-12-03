@@ -123,7 +123,7 @@ it("keeps only the open tab's rows whose name holds the search, and says so when
   expect(document.querySelector('[data-desk-glance-none="sessions"]')).not.toBeNull();
 });
 
-it("lists the files 볼 것 first on the 파일 tab, each naming its session or Desk, and a press on a tab asks for it", async () => {
+it("lists the files 볼 것 first on the 파일 tab, each naming its session or Hide Bot, and a press on a tab asks for it", async () => {
   const cards = [card("p1", "Play 스토어 등록", "asking"), card("p2", "하네스 강의", "working")];
   const glance: DeskGlance = { sessions: ["p2", "p1"], files: [file("hero", "p1", false), file("plan", null, false), file("roadmap", "p2", true)], files_more: 0 };
   const opened: string[] = [];
@@ -134,7 +134,7 @@ it("lists the files 볼 것 first on the 파일 tab, each naming its session or 
   expect(all("[data-desk-glance-session]")).toHaveLength(0);
   const files = all("[data-desk-glance-file]");
   expect(files.map((row) => row.dataset.deskGlanceFile)).toEqual(["hero", "plan", "roadmap"]);
-  expect(files.map((row) => row.querySelector("[data-desk-glance-by]")?.textContent)).toEqual(["Play 스토어 등록", "Desk", "하네스 강의"]);
+  expect(files.map((row) => row.querySelector("[data-desk-glance-by]")?.textContent)).toEqual(["Play 스토어 등록", "Hide Bot", "하네스 강의"]);
   expect(files.map((row) => row.dataset.deskGlanceUnseen ?? "seen")).toEqual(["true", "true", "seen"]);
   expect(document.querySelector("[data-desk-glance-files]")?.textContent).toContain("To look at 2");
 

@@ -2,7 +2,9 @@
 // B1, B2, B5, B6, B9, B13, B23): real pane commands, the core's gate arrival
 // and its phone projection must agree. Component tests cannot observe that
 // command/socket boundary or an answer reaching the same core from the phone.
-import { expect, test, type BrowserContext } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test, type BrowserContext, type Locator } from "@playwright/test";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { FakeTailscale } from "./fake-tailscale";
@@ -85,6 +87,101 @@ test("a planned review stays quiet until arrival and the phone's answer passes t
     await expect(phone.locator('[data-node-gate="passed"]')).toBeVisible();
     await screenshot(page, "mission-gate-passed-desktop");
     await screenshot(phone, "mission-gate-passed-phone");
+  } finally {
+    await phoneContext?.close();
+    daemon?.stop();
+    fixture.stop();
+    tailscale.remove();
+  }
+});
+
+/** A card's 👤 pin: its gate's state and how many cells of the steps bar stand before it. */
+async function pinOf(card: Locator): Promise<[string | null, number] | null> {
+  return card.evaluate((el) => {
+    const pin = el.querySelector<HTMLElement>("[data-step-pin]");
+    return pin ? [pin.dataset.stepPin ?? null, Array.from(pin.parentElement!.children).indexOf(pin)] : null;
+  });
+}
+
+/** Each card's pin, read again until it stands as expected. */
+async function expectPins(map: Locator, pins: Record<string, [string, number]>) {
+  for (const [key, expected] of Object.entries(pins)) {
+    await expect.poll(() => pinOf(map.locator(`[data-mission-node="${key}"]`)), { message: key }).toEqual(expected);
+  }
+}
+
+test("a gate's pin stands after the step the plan names and stays there when the worker puts its own plan up, on the desktop and the phone", async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const fixture = await startFixture({ family: true });
+  const tailscale = new FakeTailscale();
+  tailscale.install();
+  tailscale.ready();
+  let daemon: Daemon | null = null;
+  let phoneContext: BrowserContext | null = null;
+  try {
+    daemon = await startHided(fixture, "mission-gate-pin", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    const conductor = fixture.runAs(fixture.panes[0]);
+    await withControl(daemon, async (control) => {
+      await control.until((rest) => rest.git_worktrees_loading === false, "the project catalog read");
+    });
+    await mission(conductor, ["create", "--title", "카드 핀"]);
+    // A gate naming the second step, an end gate naming none, and a start gate.
+    await mission(conductor, ["plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
+      { key: "screen", title: "카드 핀 화면", kind: "research", criteria: ["핀이 보인다"], steps: ["핀 그리기", "캡처", "보고"], gate: { look: "카드의 핀", after: 2 } },
+      { key: "docs", title: "문서", kind: "research", criteria: ["문서가 정리됨"], steps: ["읽기", "쓰기"], gate: "문서 문장" },
+      { key: "ship", title: "배포", kind: "research", criteria: ["올라감"], depends_on: ["screen"], steps: ["올리기", "확인"], gate: { look: "배포해도 될지", when: "start" } },
+    ] })]);
+    await page.locator("[data-pane-mission-chip]").click();
+    const map = page.locator('[data-card="mission"]');
+    const planned = { screen: ["ahead", 2], docs: ["ahead", 2], ship: ["ahead", 0] } satisfies Record<string, [string, number]>;
+    await expectPins(map, planned);
+    await expect(map.locator('[data-mission-node="screen"]')).toHaveAttribute("aria-label", /2단계 뒤 확인|Check after step 2/);
+    await screenshot(page, "mission-gate-pin-plan-desktop");
+    const paired = await pairDirectPhone(browser, daemon);
+    phoneContext = paired.context;
+    const phone = paired.phone;
+    await phone.locator('[data-phone-tab="missions"]').tap();
+    await phone.locator("[data-phone-mission]").tap();
+    await phone.locator("[data-phone-mission-map-toggle]").tap();
+    await expectPins(phone, planned);
+    await screenshot(phone, "mission-gate-pin-plan-phone");
+
+    // The worker puts its own plan up, its second step dropped: the bar is the worker's, and the pin stays right after the
+    // place's second step, which is no cell now, so after the first cell.
+    await mission(conductor, ["start"]);
+    const worker = fixture.panes[1];
+    const listed = JSON.parse((await conductor(["agent", "list"])).out.trim().split("\n").at(-1)!) as { value: { items: { id: string; pane: string }[] } };
+    const workerId = listed.value.items.find((agent) => agent.pane === worker)!.id;
+    await mission(conductor, ["node", "screen", "--status", "working", "--agent-id", workerId]);
+    const file = path.join(fixture.root, "screen-plan.json");
+    fs.writeFileSync(file, JSON.stringify({ nodes: [
+      { key: "draw", title: "핀 그리기", depends_on: [], status: "done" },
+      { key: "old", title: "옛 방식", depends_on: [], status: "dropped" },
+      { key: "shoot", title: "캡처", depends_on: ["draw"], status: "working" },
+      { key: "report", title: "보고", depends_on: ["shoot"], status: "planned" },
+    ] }));
+    const plan = await fixture.runAs(worker)(["task", "set", "--file", file]);
+    expect(plan.status, plan.out).toBe(0);
+    await expect(map.locator('[data-mission-node="screen"] [data-node-steps]')).toHaveAttribute("data-node-steps", "worker");
+    await expectPins(map, { screen: ["ahead", 1] });
+    await expectPins(phone, { screen: ["ahead", 1] });
+    await screenshot(page, "mission-gate-pin-worker-desktop");
+    await screenshot(phone, "mission-gate-pin-worker-phone");
+
+    // Reached, the pin turns the operator's turn; passed from the phone, a check.
+    await mission(fixture.runAs(worker), ["record", "screen", "c1", "--pass", "--evidence", "핀이 보임"]);
+    await expectPins(map, { screen: ["open", 1] });
+    await expectPins(phone, { screen: ["open", 1] });
+    await screenshot(page, "mission-gate-pin-open-desktop");
+    await screenshot(phone, "mission-gate-pin-open-phone");
+    await phone.locator('[data-phone-option="1"]').tap();
+    await phone.locator("[data-phone-choice-send]").tap();
+    await expectPins(map, { screen: ["passed", 1] });
+    await expectPins(phone, { screen: ["passed", 1] });
+    await screenshot(page, "mission-gate-pin-passed-desktop");
+    await screenshot(phone, "mission-gate-pin-passed-phone");
   } finally {
     await phoneContext?.close();
     daemon?.stop();

@@ -11,11 +11,10 @@ It sets three environment variables: that `CODEX_HOME`, pointing the app-server 
 `hide-ai` is also the only code that starts a background AI child of any agent: the Weekly Usage reader below asks the same `ClaudeCliBackend` for its `/usage` text rather than running the CLI itself.
 
 Which agents are providers is each agent's declaration (`hide_agent_adapter::AgentAdapter::ai`): a provider id, or the reason the agent is not one, as retired Cursor's is.
-The registry (`hide-ai/src/registry.rs`) lists the declared providers in the declarations' order: `claude`, `codex`, `grok`, `opencode`, `pi`, `omp`, `antigravity`.
-`ProviderId` is a copyable name for one entry, written in `ai.json` as its id; `PROVIDERS` lists them, and each one's label, its `agent` (the id of the same agent in the install kit: `claude-code`, `codex`, `grok`, `opencode`, `pi`, `omp`, `antigravity`) and the reasoning efforts a request may pick are its declaration's (`label`, `id`, `efforts()`, the one effort menu every start of the agent offers too).
-Whether Hide AI may send the agent a request is the declaration's too (`AiProvider::requests`): supported once a call is proven read-only, otherwise an absence with its reason.
-What only Hide AI decides is bound in the registry (`BINDINGS`): each declared provider's default model and its backend, which it has exactly when its declaration lets Hide AI send it requests; `build_backend` makes the backend of one entry from that binding and has no arm by provider id, so a provider without a backend is refused by its declaration, never by a fallback.
-A provider declared without its binding, or bound to a backend its declaration does not allow, fails `every_declared_provider_is_bound_and_nothing_else_is`.
+The registry (`hide-ai/src/registry.rs`) lists the declared providers in the declarations' order: `claude`, `codex`, `grok`, `pi`, `omp`, `antigravity`.
+`ProviderId` is a copyable name for one entry, written in `ai.json` as its id; `PROVIDERS` lists them, and each one's label, its `agent` (the id of the same agent in the install kit: `claude-code`, `codex`, `grok`, `pi`, `omp`, `antigravity`) and the reasoning efforts a request may pick are its declaration's (`label`, `id`, `efforts()`, the one effort menu every start of the agent offers too).
+What only Hide AI decides is bound in the registry (`BINDINGS`): each declared provider's default model and its backend; `build_backend` makes the backend of one entry from that binding and has no arm by provider id.
+A provider declared without its binding fails `every_declared_provider_is_bound_and_nothing_else_is`.
 An empty model means the CLI's own default: no `--model` flag is sent.
 There is one place that finds a CLI and says what it is run with (`hide-ai/src/program.rs`): a program is looked for on the account's search (`hide_platform::programs`: the login shell's folders, the daemon's own `PATH`, the usual install folders), and the child is started with that same value as its `PATH`.
 That covers every child, the availability and model-list probes and the Weekly Usage read as much as a request, and the Codex app-server, because a CLI installed as a script (pnpm's `codex`, a Node CLI under nvm) starts its interpreter by name from its environment, and a CLI found on the shell's folders and run with the daemon's would be reported ready and then fail.
@@ -116,7 +115,7 @@ A request reports progress once a second while it runs, and a cancel in the core
   The same response carries the logged-in account, which the parser never reads and nothing logs, stores or snapshots.
   The list is held for ten minutes (a menu opening is not a child start) and the child is bounded at twenty seconds; a list the CLI could not give is `ModelCatalog::Unknown` with `claude_models_unreadable:<stage>`, never a guess.
   The shape was observed on 2026-10-06 against the installed, logged-in CLI; the observed values (`opus`, `fable`, `sonnet`, `haiku` and full names) are the account's, not a contract, which is why they are read each time.
-- `grok`, `pi` and `antigravity` answer in text through one shared one-shot runner (`hide-ai/src/runner.rs`, `text_cli.rs`), and `opencode` is registered but unsupported.
+- `grok`, `pi` and `antigravity` answer in text through one shared one-shot runner (`hide-ai/src/runner.rs`, `text_cli.rs`).
   See [The text-mode CLIs](#the-text-mode-clis).
 
 ## The text-mode CLIs
@@ -139,11 +138,6 @@ The transcript never reaches an argument vector.
 
 Grok's answer is `structured_output` when present and its `text` otherwise.
 Each CLI's own flags are the contract; a flag one of them stops accepting is a failed request that names the exit status, not a silent change of behaviour.
-
-OpenCode's declaration refuses requests, so its binding has no backend and it gets `UnprovenReadOnlyBackend` (`a_provider_whose_declaration_refuses_requests_is_listed_and_refuses_them`).
-The CLI documents no mode that guarantees a one-shot, tool-free, read-only run from a script, and a background feature must never be the reason an agent edits a file, so it is listed and never asked: availability is `NotInstalled` when no program is found and otherwise `Unsupported { reason: "cannot_guarantee_read_only" }`, `models()` is `Unknown` with the same reason, and `execute` returns `Unsupported`.
-Settings shows it as installed and not selectable, with that reason.
-Making it selectable is a change to its backend and to this table, with a documented read-only mode cited, not a setting.
 
 ### Oh My Pi
 
@@ -221,6 +215,7 @@ Every child gets the login variables, `AGY_CLI_DISABLE_AUTO_UPDATE=1`, and a `PA
 A signed-out agy in print mode (`-p`, a request or `/usage`) starts its interactive Google sign-in: it opens the default browser on the sign-in page and waits for a one-time code that nobody can paste, because Hide's child is ended at its deadline (B32).
 agy 1.5.20 has no switch that keeps print mode from doing so: `--help` names none, and `NO_BROWSER`, `AGY_CLI_NONINTERACTIVE_HEADLESS`, `AGY_CLI_INTERACTIVE_HEADLESS`, `CI` and a child with no controlling terminal all still started it (measured 2026-12-01 in a scratch HOME against a stand-in `open` that only recorded its call).
 `agy models` is agy's own answer to whether it is signed in that starts none: signed out it prints `Please sign in to view available models` and exits within seconds, and `agy acp` answers `session/new` with `Authentication required`.
+Signed in, it prints a line per model, the id a start passes and the name agy shows split by a tab (`gemini-4-neon-high`, `Gemini 4 Neon (High)`), and the list keeps both, so a menu shows agy's name (`Model::label`).
 So Hide starts agy in print mode only after `agy models` listed a model: the `/usage` read asks it first, and a request runs only on the router's `Ready`, which is the same read; a missing opener on `PATH` (`open`, `xdg-open`, `rundll32`, which differ per system) is not what keeps a check from signing in.
 An agy the operator starts in a pane signs in as it always does.
 

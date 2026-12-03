@@ -640,7 +640,7 @@ impl<C: PeerConn> Table<C> {
         } else {
             return;
         };
-        crate::diagnostic!(json!({
+        hide_platform::diagnostic!(json!({
             "component": "peer",
             "event": "superseded.full",
             "peer": key.short(),
@@ -1103,7 +1103,7 @@ impl<T: PeerTransport> Inner<T> {
             (Ok(false), Ok(false)) => {}
             (Ok(_), Ok(_)) => self.relation_changed(),
             (granted, known) => {
-                crate::diagnostic!(json!({
+                hide_platform::diagnostic!(json!({
                     "component": "peer",
                     "event": "peer.name_not_saved",
                     "peer": key.short(),
@@ -1161,7 +1161,7 @@ impl<T: PeerTransport> Inner<T> {
                 Ok(conn) => {
                     if failing {
                         failing = false;
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "peer",
                             "event": "accept.recovered",
                         }));
@@ -1190,7 +1190,7 @@ impl<T: PeerTransport> Inner<T> {
                         if let Err(error) = established.as_ref()
                             && !probed
                         {
-                            crate::diagnostic!(json!({
+                            hide_platform::diagnostic!(json!({
                                 "component": "peer",
                                 "event": "connection.not_admitted",
                                 "reason": error.to_string(),
@@ -1202,7 +1202,7 @@ impl<T: PeerTransport> Inner<T> {
                 Err(error) => {
                     if !failing {
                         failing = true;
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "peer",
                             "event": "accept.failed",
                             "reason": error.to_string(),
@@ -1454,7 +1454,7 @@ impl<T: PeerTransport> Inner<T> {
                         behind,
                     });
                 } else {
-                    crate::diagnostic!(json!({
+                    hide_platform::diagnostic!(json!({
                         "component": "peer",
                         "event": "hello.incompatible",
                         "peer": key.short(),
@@ -1471,7 +1471,7 @@ impl<T: PeerTransport> Inner<T> {
                     if granted {
                         self.emit(PeerEvent::UpdateRequested { key });
                     } else {
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "peer",
                             "event": "update.refused",
                             "peer": key.short(),
@@ -1730,7 +1730,7 @@ impl<T: PeerTransport> Inner<T> {
                     if link.inner.inbound.generation() != CLOSED {
                         self.emit(PeerEvent::UpdateRequested { key });
                     } else {
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "peer",
                             "event": "update.refused",
                             "peer": key.short(),
@@ -1802,7 +1802,7 @@ impl<T: PeerTransport> Inner<T> {
             recv: Guarded::new(recv, pass, Some(hold)),
         };
         if self.incoming.send(Incoming { link, stream }).await.is_err() {
-            crate::diagnostic!(json!({
+            hide_platform::diagnostic!(json!({
                 "component": "peer",
                 "event": "stream.unclaimed",
                 "kind": kind.name(),
@@ -1968,7 +1968,7 @@ impl<T: PeerTransport> Inner<T> {
             .await
             .map_err(NotMoved::NotTaken)?;
         unadmitted.admitted();
-        crate::diagnostic!(json!({
+        hide_platform::diagnostic!(json!({
             "component": "peer",
             "event": "peer.moved",
             "peer": to.key.short(),
@@ -2016,7 +2016,7 @@ impl<T: PeerTransport> Inner<T> {
                 match self.dial_move(&over_ssh, link, true).await {
                     Ok(moved) => Some(moved),
                     Err(NotMoved::NotTaken(error)) => {
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "peer",
                             "event": "peer.move_not_taken",
                             "peer": to.key.short(),

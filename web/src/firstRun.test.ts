@@ -36,7 +36,7 @@ describe("a tile's line (B8, B9)", () => {
     expect(tileStatus(agent("codex"), [provider("codex", "ready")])).toBe("ready");
     expect(tileStatus(agent("codex"), [provider("codex", "usage_limited")])).toBe("ready");
     expect(tileStatus(agent("grok"), [provider("grok", "needs_login")])).toBe("not_signed_in");
-    expect(tileStatus(agent("opencode"), [provider("opencode", "needs_login")])).toBe("installed");
+    expect(tileStatus(agent("omp"), [provider("omp", "needs_login")])).toBe("installed");
     expect(tileStatus(agent("antigravity"), [provider("antigravity", "needs_login")])).toBe("not_signed_in");
     // Until the kit has made Hide AI's folder for agy, its provider is dimmed: signed in or not is unknown.
     expect(tileStatus(agent("antigravity"), [provider("antigravity", "unsupported")])).toBe("installed");
@@ -58,17 +58,17 @@ describe("What changes (B11)", () => {
     const agents = [
       agent("claude-code", { hook: { state: "off", why: null, location: "/home/me/.claude/settings.json", repairs: false } }),
       agent("codex", { skill: shared, hook: { state: "off", why: null, location: "/home/me/.codex/hooks.json", repairs: false } }),
-      agent("opencode", { label: "OpenCode", skill: shared, hook: { state: "off", why: null, location: "/home/me/.config/opencode/plugins/hide.js", repairs: false } }),
+      agent("omp", { label: "Oh My Pi", skill: shared, hook: { state: "off", why: null, location: "/home/me/.omp/agent/extensions/hide.ts", repairs: false } }),
       agent("pi", { skill: shared }),
       agent("grok", { skill: { state: "absent", why: { cause: "agent_absent" }, location: null, repairs: false } }),
     ];
-    expect(whatChanges(agents, new Set(["claude-code", "codex", "opencode", "grok"]), kit)).toEqual({
+    expect(whatChanges(agents, new Set(["claude-code", "codex", "omp", "grok"]), kit)).toEqual({
       rows: [
         { path: "~/.claude/settings.json", labels: ["claude-code"] },
         { path: "~/.claude-code/skills/hide", labels: ["claude-code"] },
         { path: "~/.codex/hooks.json", labels: ["codex"] },
-        { path: "~/.agents/skills/hide/SKILL.md", labels: ["codex", "OpenCode"] },
-        { path: "~/.config/opencode/plugins/hide.js", labels: ["OpenCode"] },
+        { path: "~/.agents/skills/hide/SKILL.md", labels: ["codex", "Oh My Pi"] },
+        { path: "~/.omp/agent/extensions/hide.ts", labels: ["Oh My Pi"] },
       ],
       cli: "~/.local/bin/hide",
     });
@@ -108,10 +108,10 @@ describe("the start panel's first agent (D-15)", () => {
   it("is the first signed-in agent that is on, then the first that is on, then none", () => {
     const on = (id: string) => agent(id, { enabled: true });
     expect(firstStartAgent([on("claude-code"), on("codex")], [provider("claude-code", "needs_login"), provider("codex", "ready")])).toBe("codex");
-    expect(firstStartAgent([on("opencode"), on("codex")], [provider("codex", "needs_login")])).toBe("opencode");
+    expect(firstStartAgent([on("omp"), on("codex")], [provider("codex", "needs_login")])).toBe("omp");
     expect(firstStartAgent([agent("codex")], [provider("codex", "ready")])).toBeNull();
     // A remote kit has no claim about the local account's sign-in.
-    expect(firstStartAgent([on("opencode"), on("codex")], undefined)).toBe("opencode");
+    expect(firstStartAgent([on("omp"), on("codex")], undefined)).toBe("omp");
   });
 });
 
@@ -129,7 +129,7 @@ describe("the start panel's sign-in mark (B23, D-06)", () => {
     expect(notSignedIn("claude", [provider("claude-code", "needs_login")])).toBe(true);
     expect(notSignedIn("claude", [provider("claude-code", "ready")])).toBe(false);
     expect(notSignedIn("claude", [provider("claude-code", "unread")])).toBe(false);
-    expect(notSignedIn("opencode", [provider("opencode", "needs_login")])).toBe(false);
+    expect(notSignedIn("omp", [provider("omp", "needs_login")])).toBe(false);
     expect(notSignedIn("terminal", [provider("claude-code", "needs_login")])).toBe(false);
     expect(notSignedIn("codex", undefined)).toBe(false);
   });

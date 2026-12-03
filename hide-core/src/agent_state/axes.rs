@@ -95,6 +95,13 @@ pub enum Ownership {
     /// does, and a person's turn, as on every root (B29). It is Seen
     /// otherwise, never Working or Done.
     Tool,
+    /// Work a Hide Bot thread keeps (PRD Hide Bot 2 D-26, D-33): a root
+    /// whose `bot_thread` names its thread. The thread is the session's
+    /// parent seat and answers it first, so nothing on the row calls the
+    /// operator, a person's turn included: the thread's own Needs You line
+    /// does when the thread cannot or did not answer (B17, B19, B45). It is
+    /// Seen, never Working or Done.
+    Bot,
 }
 
 /// Names each fork's source (`SidebarAgentSnapshot::forked_from`). A fork is
@@ -767,6 +774,8 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
         }
     } else if tool_keeps(agent) {
         Ownership::Tool
+    } else if agent.bot_thread.is_some() {
+        Ownership::Bot
     } else {
         Ownership::Operator
     }
@@ -782,9 +791,13 @@ pub(crate) fn tool_keeps(agent: &SidebarAgentSnapshot) -> bool {
 }
 
 /// Whether a row's work is kept by someone other than the operator: Hide
-/// AI's home or an external tool.
+/// AI's home, an external tool or a Hide Bot thread. A delegated row the
+/// tool or the thread keeps is still `Delegated` for its group; this keeps
+/// it off the lists too.
 pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
-    matches!(ownership_of(agent), Ownership::HideAi { .. }) || tool_keeps(agent)
+    matches!(ownership_of(agent), Ownership::HideAi { .. })
+        || tool_keeps(agent)
+        || agent.bot_thread.is_some()
 }
 
 /// Whether a row belongs in the lists that enumerate the operator's own work

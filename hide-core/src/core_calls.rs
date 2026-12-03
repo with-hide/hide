@@ -102,9 +102,54 @@ pub trait CoreLink: Send + Sync {
         within: Duration,
     ) -> Result<Value, String>;
 
+    /// Asks the core of machine `key` for its settings a person may copy
+    /// onto this machine (mission-121, `crate::settings_copy`), and waits
+    /// for its answer at most `within`: the settings it handed, or the
+    /// refusal's code. Asked only of a machine whose hello named
+    /// `settings_copy`. Called off the core's lock.
+    fn settings(&self, key: &str, within: Duration) -> Result<Value, String>;
+
+    /// Asks the core of machine `key` for its store of skills and MCP
+    /// servers to take in here (mission-121), and waits for it at most
+    /// `within`: the `hide_kit::store::StoreExport` it handed, or the
+    /// refusal's code. Asked only of a machine whose settings listed its
+    /// store. Called off the core's lock.
+    fn store(&self, key: &str, within: Duration) -> Result<Vec<u8>, String>;
+
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
     fn outbox_moved(&self);
+}
+
+/// A copy of this machine's store another machine asked for, read on this
+/// machine's kit worker: [`StoreRead::run`] waits for it off the core's
+/// thread and lock.
+pub struct StoreRead {
+    pub(crate) key: String,
+    pub(crate) answered: std::sync::mpsc::Receiver<Result<hide_kit::store::StoreExport, String>>,
+}
+
+impl StoreRead {
+    /// The store as the JSON that crosses, once the kit worker read it, at
+    /// most `within`. Nothing of it is logged but how many items it holds.
+    pub fn run(self, within: Duration) -> Result<Vec<u8>, String> {
+        let export = match self.answered.recv_timeout(within) {
+            Ok(export) => export?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err("store_timeout".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("store_unavailable".into());
+            }
+        };
+        crate::diagnostic!(serde_json::json!({
+            "component": "settings_copy",
+            "kind": "settings_copy.store_handed",
+            "peer": self.key.get(..16).unwrap_or(&self.key),
+            "items": export.items.len(),
+            "left_out": export.left_out.len(),
+            "refused": export.refused.as_ref().map(|refusal| refusal.cause),
+        }));
+        serde_json::to_vec(&export).map_err(|_| "invalid_response".to_owned())
+    }
 }
 
 /// A failure of this core's own letter store, which says nothing about the

@@ -374,7 +374,8 @@ function history(mission: Mission, now: number): MissionEvent[] {
 
 /**
  * A node's gate as the core draws it (PRD mission-human-gate): its `human`
- * finish line, tagged `볼 것`, and the derived view the map reads.
+ * finish line, tagged `볼 것`, and the derived view the map reads, its 👤 pin
+ * (`pin`) where the core would put it on the node's steps bar.
  */
 function gated(one: MissionNode, state: MissionGateState, look: string, extra: Partial<MissionGate> = {}): void {
   const gate: MissionGate = { state, look, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: null, said: null, ...extra };
@@ -495,17 +496,17 @@ export function missionFixture(shown: string, now: number): { mission: Mission; 
   nodes.splice(0, nodes.length, ...withSteps(nodes).map((one) => (shown === "stalled" ? stalled(one, now) : shown === "stopped" ? stopped(one, now) : one)));
   const at = (key: string) => nodes.find((one) => one.key === key)!;
   if (shown === "gate-plan") {
-    gated(at("cause"), "ahead", "원인 결론");
-    gated(at("screen"), "ahead", "화면 시안 2장");
-    gated(at("together"), "ahead", "머지 전 합친 화면");
+    gated(at("cause"), "ahead", "원인 결론", { pin: 3 });
+    gated(at("screen"), "ahead", "화면 시안 2장", { pin: 2 });
+    gated(at("together"), "ahead", "머지 전 합친 화면", { pin: 2 });
   }
   if (gating || adhoc) {
     const screen = at("screen");
     Object.assign(screen, { status: "working" as const, pane_id: null, pr_state: "mergeable" as const, line: "시안 2장 완성", landing: null });
-    gated(at("cause"), "passed", "원인 결론", { via: "pane", said: "ㄱㄱ 좋아" });
-    if (gating) gated(screen, "open", "화면 시안 2장", { ask: 4, since_unix_ms: now - 3 * MINUTE, long_wait_at_unix_ms: now - 3 * MINUTE + 24 * 60 * MINUTE });
-    gated(at("together"), "ahead", "머지 전 합친 화면");
-    if (adhoc) gated(at("fix-1487"), "ahead", "실제 앱에서 reopen 화면");
+    gated(at("cause"), "passed", "원인 결론", { via: "pane", said: "ㄱㄱ 좋아", pin: 3 });
+    if (gating) gated(screen, "open", "화면 시안 2장", { ask: 4, since_unix_ms: now - 3 * MINUTE, long_wait_at_unix_ms: now - 3 * MINUTE + 24 * 60 * MINUTE, pin: 2 });
+    gated(at("together"), "ahead", "머지 전 합친 화면", { pin: 2 });
+    if (adhoc) gated(at("fix-1487"), "ahead", "실제 앱에서 reopen 화면", { pin: 3 });
   }
   if (shown === "gate-nocond") {
     // No Conductor holds the mission and the node's worker has no row: the reached gate is the mission's own Needs You item.
@@ -513,9 +514,9 @@ export function missionFixture(shown: string, now: number): { mission: Mission; 
     const screen = at("screen");
     Object.assign(screen, { status: "working" as const, line: "시안 2장 완성", pr_state: "mergeable" as const, attention: { reason: "human_gate" as const, pr: null, to: "operator" as const, since_unix_ms: since, on_row: false, item: true, choices: [] } });
     screen.criteria = screen.criteria.map((criterion) => ({ ...criterion, state: "pass" as const }));
-    gated(screen, "open", "화면 시안 2장", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * 60 * MINUTE });
-    gated(at("cause"), "passed", "원인 결론", { via: "card", said: "계속 진행" });
-    gated(at("together"), "ahead", "합친 화면");
+    gated(screen, "open", "화면 시안 2장", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * 60 * MINUTE, pin: 2 });
+    gated(at("cause"), "passed", "원인 결론", { via: "card", said: "계속 진행", pin: 3 });
+    gated(at("together"), "ahead", "합친 화면", { pin: 2 });
     for (const one of nodes) if (one.attention?.reason !== "human_gate") one.attention = null;
   }
   if (remote) {

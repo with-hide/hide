@@ -1,5 +1,4 @@
-//! Locate and read local Claude Code and Codex session JSONL files, and
-//! OpenCode's session database.
+//! Locate and read local agents' session files.
 //!
 //! The crate has deliberately separate responsibilities:
 //!
@@ -47,7 +46,6 @@ pub mod label_transcript;
 pub mod links;
 mod named_prs;
 mod native_file;
-pub mod opencode;
 pub mod pasted;
 mod refusal;
 pub mod session_account;
@@ -158,12 +156,7 @@ pub const SESSION_LINE_LIMIT_BYTES: usize = 256 * 1024;
 pub fn session_root(accounts: &Accounts, agent: Agent) -> Option<PathBuf> {
     match agent {
         Agent::Cursor => Some(accounts.home().join(cursor::SESSIONS)),
-        Agent::OpenCode => None,
-        _ => accounts
-            .root(agent)
-            .ok()
-            .flatten()
-            .map(|root| root.place.clone()),
+        _ => accounts.root(agent).map(|root| root.place.clone()),
     }
 }
 
@@ -174,7 +167,7 @@ pub fn session_root(accounts: &Accounts, agent: Agent) -> Option<PathBuf> {
 /// account's is listed as it is, a link followed (B29).
 pub(crate) fn session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
     match agent {
-        Agent::Cursor | Agent::OpenCode => session_root(accounts, agent).into_iter().collect(),
+        Agent::Cursor => session_root(accounts, agent).into_iter().collect(),
         _ => accounts
             .roots(agent)
             .filter(|(key, root)| {
@@ -191,7 +184,7 @@ pub(crate) fn session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
 /// resolves a path against, every link followed.
 fn default_session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
     match agent {
-        Agent::Cursor | Agent::OpenCode => session_root(accounts, agent).into_iter().collect(),
+        Agent::Cursor => session_root(accounts, agent).into_iter().collect(),
         _ => accounts
             .roots(agent)
             .filter(|(key, _)| key.is_default())
@@ -302,9 +295,8 @@ pub fn inside_session_root(
     }
 }
 
-/// The local agent session formats supported by Hide. Claude Code and Codex
-/// keep a JSONL file per session; OpenCode keeps every session in one SQLite
-/// database, which only the session adapter reads (`label_transcript`).
+/// The local agent session formats supported by Hide, each a file per
+/// session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Agent {
@@ -314,8 +306,6 @@ pub enum Agent {
     Pi,
     Omp,
     Cursor,
-    #[serde(rename = "opencode")]
-    OpenCode,
     Antigravity,
 }
 
@@ -337,7 +327,6 @@ impl Agent {
             Self::Pi => hide_agent_adapter::SessionFormat::Pi,
             Self::Omp => hide_agent_adapter::SessionFormat::Omp,
             Self::Cursor => hide_agent_adapter::SessionFormat::Cursor,
-            Self::OpenCode => hide_agent_adapter::SessionFormat::OpenCode,
             Self::Antigravity => hide_agent_adapter::SessionFormat::Antigravity,
         }
     }
@@ -350,7 +339,6 @@ impl Agent {
             hide_agent_adapter::SessionFormat::Pi => Self::Pi,
             hide_agent_adapter::SessionFormat::Omp => Self::Omp,
             hide_agent_adapter::SessionFormat::Cursor => Self::Cursor,
-            hide_agent_adapter::SessionFormat::OpenCode => Self::OpenCode,
             hide_agent_adapter::SessionFormat::Antigravity => Self::Antigravity,
         }
     }
@@ -383,6 +371,12 @@ impl Agent {
     }
     pub fn reports_wake_devices(self) -> bool {
         self.format().reports_wake_devices()
+    }
+    /// Whether its conversation draws where its background work ended
+    /// (`thread`, `_meta.hide.background_end`): its definition file's
+    /// `[session] background_ends`.
+    pub fn reports_background_ends(self) -> bool {
+        self.format().reports_background_ends()
     }
     pub const fn has_session_file(self) -> bool {
         self.format().has_session_file()
@@ -912,7 +906,6 @@ impl SessionLocator {
                 Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
                     native_file::locate(&self.accounts, agent, Some(identity), cwd, budget)
                 }
-                Agent::OpenCode => Err(SessionError::UnsupportedSessionKind),
             },
         }
     }
@@ -977,7 +970,6 @@ impl SessionLocator {
             Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
                 native_file::locate(&self.accounts, agent, None, Some(cwd), budget).map(Some)
             }
-            Agent::OpenCode => Err(SessionError::UnsupportedSessionKind),
         }
     }
 
@@ -1273,7 +1265,7 @@ pub fn parse_events(agent: Agent, contents: &str) -> ParsedSession {
 
 /// Parse a complete-line chunk while preserving each record's absolute byte
 /// offset. The caller supplies the byte offset where `contents` begins.
-/// OpenCode keeps no session file, so a chunk of one parses to nothing.
+/// Cursor's store is no file of records, so a chunk of one parses to nothing.
 pub fn parse_events_at(agent: Agent, contents: &str, base_offset: u64) -> ParsedSession {
     let mut found = links::LinkAccumulator::default();
     let mut parsed = parse_events_into(agent, contents, base_offset, &mut found);
@@ -1369,7 +1361,7 @@ struct Format {
 }
 
 impl Format {
-    /// OpenCode and Cursor keep no session file of records.
+    /// Cursor keeps no session file of records.
     fn of(agent: Agent) -> Option<Self> {
         Some(match agent {
             Agent::Claude => Format {
@@ -1440,7 +1432,7 @@ impl Format {
                     replies: false,
                 },
             },
-            Agent::OpenCode | Agent::Cursor => return None,
+            Agent::Cursor => return None,
         })
     }
 }

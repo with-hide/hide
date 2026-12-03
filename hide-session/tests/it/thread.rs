@@ -98,7 +98,7 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Omp,
         place: |home, cwd| {
-            let temp = std::env::temp_dir().canonicalize().unwrap();
+            let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
             let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap().to_owned();
             let bucket = format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"));
             let path = home
@@ -107,15 +107,6 @@ const SAMPLES: &[Sample] = &[
                 .join("2026-10-30T12-38-33-148Z_01a18cd1-a9bc-75c4-9fc0-613bba53d364.jsonl");
             install(&fixtures().join("omp-18.7.0/session.jsonl"), &path, cwd);
             (path, scope("01a18cd1-a9bc-75c4-9fc0-613bba53d364", cwd))
-        },
-    },
-    Sample {
-        format: SessionFormat::OpenCode,
-        place: |home, cwd| {
-            // The database stands for the session file the read must not write.
-            let database =
-                opencode_database(home, &fixtures().join("opencode-2.0.29/opencode.sql"), cwd);
-            (database, scope("ses_e734b9580ffek8rvRhfLo6NEsw", cwd))
         },
     },
     Sample {
@@ -221,20 +212,6 @@ fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// OpenCode's database in `home`, built from a fixture's SQL for `cwd`.
-fn opencode_database(home: &Path, sql: &Path, cwd: &Path) -> PathBuf {
-    let script = home.join("opencode.sql");
-    install(sql, &script, cwd);
-    let folder = home.join(".local/share/opencode");
-    std::fs::create_dir_all(&folder).unwrap();
-    let database = folder.join("opencode.db");
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute_batch(&std::fs::read_to_string(&script).unwrap())
-        .unwrap();
-    database
-}
-
 /// A checkout as Grok names its group folder: every byte but
 /// `A-Za-z0-9-_.~` as `%XX`.
 fn url_group(cwd: &Path) -> String {
@@ -281,7 +258,7 @@ struct Placed {
 impl Placed {
     fn new(sample: &Sample) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
         let cwd = root.join("app");
         std::fs::create_dir(&cwd).unwrap();
         let (path, scope) = (sample.place)(&root, &cwd);
@@ -510,71 +487,6 @@ fn every_agents_sample_reads_to_the_task_it_recorded() {
                 absent.contains(&part)
             );
         }
-    }
-}
-
-/// OpenCode 2.4.2 writes an assistant's items as `session_part` rows and an
-/// older build may still write some inline after the split; OpenCode reads
-/// the part rows followed by the inline ones (`SessionHistory.withParts`),
-/// so the sample moved wholly to part rows, and with each message's last
-/// item left inline, reads as the same thread.
-#[test]
-fn an_opencode_session_whose_items_are_part_rows_reads_as_the_same_thread() {
-    let sample = SAMPLES
-        .iter()
-        .find(|sample| sample.format == SessionFormat::OpenCode)
-        .unwrap();
-    // How many of each assistant message's items stay inline.
-    for kept in [0, 1] {
-        let placed = Placed::new(sample);
-        let inline = placed.read_all();
-        let connection = rusqlite::Connection::open(&placed.path).unwrap();
-        connection
-            .execute_batch(&format!(
-                // As `sqlite3 opencode.db .schema session_part` prints 2.4.2's.
-                "CREATE TABLE `session_part` (
-                  `message_id` text NOT NULL,
-                  `session_id` text NOT NULL,
-                  `ordinal` integer NOT NULL,
-                  `type` text NOT NULL,
-                  `call_id` text,
-                  `time_created` integer NOT NULL,
-                  `time_updated` integer NOT NULL,
-                  `data` text NOT NULL,
-                  CONSTRAINT `session_part_pk` PRIMARY KEY(`message_id`, `ordinal`)
-                );
-                INSERT INTO session_part SELECT message.id, message.session_id, item.key,
-                  json_extract(item.value, '$.type'),
-                  CASE WHEN json_extract(item.value, '$.type') = 'tool'
-                    THEN json_extract(item.value, '$.id') END,
-                  message.time_created, message.time_updated, item.value
-                  FROM session_message AS message, json_each(message.data, '$.content') AS item
-                  WHERE message.type = 'assistant'
-                    AND item.key < json_array_length(message.data, '$.content') - {kept};
-                UPDATE session_message SET data = json_set(data, '$.content',
-                  (SELECT json_group_array(json(item.value)) FROM json_each(data, '$.content') AS item
-                   WHERE item.key >= json_array_length(data, '$.content') - {kept}))
-                  WHERE type = 'assistant';"
-            ))
-            .unwrap();
-        if kept > 0 {
-            let mixed: i64 = connection
-                .query_row(
-                    "SELECT count(*) FROM session_message WHERE type = 'assistant' \
-                     AND json_array_length(data, '$.content') > 0 \
-                     AND EXISTS (SELECT 1 FROM session_part WHERE message_id = id)",
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert!(
-                mixed > 0,
-                "no message holds both part rows and inline items"
-            );
-        }
-        let split = placed.read_all();
-        assert!(!split.is_empty());
-        assert_eq!(split, inline, "{kept} kept inline");
     }
 }
 
@@ -1231,72 +1143,6 @@ fn a_letter_names_its_sender() {
     );
 }
 
-/// OpenCode 1.x keeps a message's pieces in rows of their own; the adapter
-/// fixture's session reads to the same kinds of update as a 2.x one.
-#[test]
-fn an_opencode_1_session_reads_from_its_parts() {
-    let home = tempfile::tempdir().unwrap();
-    let root = home.path().canonicalize().unwrap();
-    let cwd = Path::new("/work/app");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/adapters/opencode-1.18.30/opencode.sql");
-    let folder = root.join(".local/share/opencode");
-    std::fs::create_dir_all(&folder).unwrap();
-    rusqlite::Connection::open(folder.join("opencode.db"))
-        .unwrap()
-        .execute_batch(&std::fs::read_to_string(fixture).unwrap())
-        .unwrap();
-    let page = read_thread(
-        &hide_session::Accounts::new(&root),
-        Agent::OpenCode,
-        None,
-        &scope("ses_0a1b2c3d4e5f60718293a4b5c6", cwd),
-        None,
-    )
-    .unwrap();
-    let updates = json_of(&page);
-    let forward = read_thread_from(
-        &hide_session::Accounts::new(&root),
-        Agent::OpenCode,
-        None,
-        &scope("ses_0a1b2c3d4e5f60718293a4b5c6", cwd),
-        &page.start,
-    )
-    .unwrap();
-    assert_eq!(
-        json_of(&forward),
-        updates,
-        "a forward read from the page's start"
-    );
-    assert!(!forward.more);
-    assert_eq!(
-        forward.end, page.end,
-        "the newest page ends where the session does"
-    );
-    assert_eq!(
-        updates[0]["content"]["text"],
-        "요청 보기를 만들어줘\n긴 요청의 둘째 줄"
-    );
-    let shipped = calls(&updates)
-        .into_values()
-        .find(|call| call["kind"] == "execute")
-        .unwrap();
-    assert_eq!(shipped["status"], "completed");
-    assert_eq!(
-        shipped["content"][0]["content"]["text"],
-        "https://github.com/acme/app/pull/12\n"
-    );
-    assert!(
-        blocks(&updates)
-            .iter()
-            .any(|block| block["type"] == "image")
-    );
-    let synthetic = updates
-        .iter()
-        .find(|update| update["content"]["text"] == "Summarize the conversation so far");
-    assert!(synthetic.is_none(), "a synthetic message is not drawn");
-}
-
 /// The text of each user message chunk of the page.
 fn user_texts(page: &ThreadPage) -> Vec<String> {
     json_of(page)
@@ -1432,13 +1278,11 @@ fn a_record_past_the_tail_size_is_a_forward_page_and_a_replaced_file_refuses_its
 /// the way the label read does and answers the same page.
 #[test]
 fn a_pane_thread_is_read_by_the_session_reference_the_engine_reports() {
-    // OpenCode and Cursor name a session by its id alone, read below.
-    for sample in SAMPLES.iter().filter(|sample| {
-        !matches!(
-            sample.format,
-            SessionFormat::OpenCode | SessionFormat::Cursor
-        )
-    }) {
+    // Cursor names a session by its id alone, read below.
+    for sample in SAMPLES
+        .iter()
+        .filter(|sample| sample.format != SessionFormat::Cursor)
+    {
         let placed = Placed::new(sample);
         let request = |read| ThreadRequest {
             account: Default::default(),
@@ -1507,11 +1351,8 @@ fn a_forward_page_leaves_an_unfinished_last_record_to_the_next_read() {
     let position =
         |cursor: &ThreadCursor| serde_json::to_value(cursor).unwrap()["position"].clone();
     for sample in SAMPLES {
-        // A database, not a file of lines.
-        if matches!(
-            sample.format,
-            SessionFormat::OpenCode | SessionFormat::Cursor
-        ) {
+        // A graph store, not a file of lines.
+        if sample.format == SessionFormat::Cursor {
             continue;
         }
         let placed = Placed::new(sample);
@@ -1655,32 +1496,137 @@ fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
     }
 }
 
-/// An OpenCode revert drops the newest messages and writes new ones at the
-/// same places: a cursor taken before it stands after a past the session no
-/// longer has, so it is refused stale, as the phone refused its old pager,
-/// and a read anew from the newest page answers the session as it is.
+fn placed(format: SessionFormat) -> Placed {
+    Placed::new(
+        SAMPLES
+            .iter()
+            .find(|sample| sample.format == format)
+            .unwrap(),
+    )
+}
+
+fn append(path: &Path, records: &[Value]) {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    for record in records {
+        writeln!(file, "{record}").unwrap();
+    }
+}
+
+fn choice(model: Option<&str>, effort: Option<&str>) -> hide_agent_adapter::LaunchChoice {
+    hide_agent_adapter::LaunchChoice {
+        model: model.map(str::to_owned),
+        effort: effort.map(str::to_owned),
+    }
+}
+
+/// Operator request 2026-12-01: a session's bar says `기본` for a session
+/// Hide started without a model, while the agent wrote down which one it
+/// runs. Each shape below is the agent's own, read from its sessions that
+/// day: Claude Code's reply names its model and effort, Codex's turn context
+/// both, Pi's reply its model and thinking level and a change line each.
 #[test]
-fn an_opencode_cursor_past_a_reverted_message_is_refused() {
-    let sample = SAMPLES
-        .iter()
-        .find(|sample| sample.format == SessionFormat::OpenCode)
-        .unwrap();
-    let placed = Placed::new(sample);
-    let page = placed.read(None).unwrap();
-    assert!(json_of(&placed.read_from(&page.end).unwrap()).is_empty());
-    let store = rusqlite::Connection::open(&placed.path).unwrap();
-    store
-        .execute(
-            "UPDATE session_message SET id = id || 'x' WHERE session_id = ?1 \
-             AND seq = (SELECT max(seq) FROM session_message WHERE session_id = ?1)",
-            [&placed.scope.id],
-        )
-        .unwrap();
+fn the_newest_page_names_the_model_and_effort_the_agent_last_wrote_down() {
+    // The Claude sample's own replies, written by claude-sonnet-5-5 at high.
+    let claude = placed(SessionFormat::Claude);
     assert_eq!(
-        placed.read_from(&page.end).unwrap_err().reason(),
-        "thread_cursor_stale"
+        claude.read(None).unwrap().choice,
+        choice(Some("claude-sonnet-5-5"), Some("high"))
     );
-    let anew = placed.read(None).unwrap();
-    assert_ne!(anew.end, page.end);
-    assert!(json_of(&placed.read_from(&anew.end).unwrap()).is_empty());
+
+    let codex = placed(SessionFormat::Codex);
+    assert_eq!(codex.read(None).unwrap().choice, choice(None, None));
+    append(
+        &codex.path,
+        &[
+            json!({"timestamp":"2026-12-01T07:00:00.000Z","type":"turn_context","payload":{"turn_id":"t1","cwd":"/work/app","model":"gpt-6.1-sol","effort":"high"}}),
+        ],
+    );
+    let newest = codex.read(None).unwrap();
+    assert_eq!(newest.choice, choice(Some("gpt-6.1-sol"), Some("high")));
+    // A later turn read forward names what the session runs with now.
+    append(
+        &codex.path,
+        &[
+            json!({"timestamp":"2026-12-01T07:05:00.000Z","type":"turn_context","payload":{"turn_id":"t2","cwd":"/work/app","model":"gpt-6.2-sol","effort":"medium"}}),
+        ],
+    );
+    assert_eq!(
+        codex.read_from(&newest.end).unwrap().choice,
+        choice(Some("gpt-6.2-sol"), Some("medium"))
+    );
+
+    // Pi names a model as `provider/model`, the name its `/model` takes.
+    let pi = placed(SessionFormat::Pi);
+    append(
+        &pi.path,
+        &[
+            json!({"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-12-01T07:00:00.000Z","provider":"anthropic","modelId":"claude-haiku-5-5"}),
+            json!({"type":"thinking_level_change","id":"m2","parentId":"m1","timestamp":"2026-12-01T07:00:01.000Z","thinkingLevel":"medium"}),
+        ],
+    );
+    assert_eq!(
+        pi.read(None).unwrap().choice,
+        choice(Some("anthropic/claude-haiku-5-5"), Some("medium"))
+    );
+    append(
+        &pi.path,
+        &[
+            json!({"type":"message","id":"m3","parentId":"m2","timestamp":"2026-12-01T07:01:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"provider":"openai","model":"gpt-6.1-sol","thinkingLevel":"high","stopReason":"stop","timestamp":1796109660000u64}}),
+        ],
+    );
+    assert_eq!(
+        pi.read(None).unwrap().choice,
+        choice(Some("openai/gpt-6.1-sol"), Some("high"))
+    );
+}
+
+/// Grok's records and agy's name no model: Grok's session summary and agy's
+/// settings file say what the session runs with, read beside the newest page;
+/// an older page says nothing of now.
+#[test]
+fn an_agent_whose_records_name_no_model_is_read_from_the_file_it_keeps_it_in() {
+    let grok = placed(SessionFormat::Grok);
+    assert_eq!(grok.read(None).unwrap().choice, choice(None, None));
+    let summary = grok.path.with_file_name("summary.json");
+    let mut written: Value = serde_json::from_slice(&std::fs::read(&summary).unwrap()).unwrap();
+    written["current_model_id"] = json!("grok-4.7");
+    written["reasoning_effort"] = json!("high");
+    std::fs::write(&summary, written.to_string()).unwrap();
+    assert_eq!(
+        grok.read(None).unwrap().choice,
+        choice(Some("grok-4.7"), Some("high"))
+    );
+
+    let agy = placed(SessionFormat::Antigravity);
+    let settings = agy.home.join(".gemini/antigravity-cli/settings.json");
+    assert_eq!(agy.read(None).unwrap().choice, choice(None, None));
+    std::fs::write(
+        &settings,
+        r#"{"model":"Gemini 4 Neon (Medium)","trustedWorkspaces":[]}"#,
+    )
+    .unwrap();
+    let newest = agy.read(None).unwrap();
+    assert_eq!(newest.choice, choice(Some("Gemini 4 Neon (Medium)"), None));
+    // Settings agy cannot have written are counted, and the page still reads.
+    std::fs::write(&settings, "{not json").unwrap();
+    let unreadable = agy.read(None).unwrap();
+    assert_eq!(unreadable.choice, choice(None, None));
+    assert_eq!(unreadable.skipped.get("choice_unreadable"), Some(&1));
+    assert_eq!(unreadable.updates.len(), newest.updates.len());
+}
+
+#[test]
+fn an_older_page_names_no_model() {
+    let placed = placed(SessionFormat::Claude);
+    let sample = std::fs::read_to_string(&placed.path).unwrap();
+    let copies = (THREAD_PAGE_BYTES as usize / sample.len()) + 2;
+    std::fs::write(&placed.path, sample.repeat(copies)).unwrap();
+    let newest = placed.read(None).unwrap();
+    assert_eq!(
+        newest.choice,
+        choice(Some("claude-sonnet-5-5"), Some("high"))
+    );
+    let older = placed.read(newest.before.as_ref()).unwrap();
+    assert_eq!(older.choice, choice(None, None));
 }

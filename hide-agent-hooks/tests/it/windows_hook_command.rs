@@ -28,7 +28,7 @@ fn codex_shells() -> Vec<&'static str> {
         .status();
     match pwsh {
         Ok(status) if status.success() => shells.push("pwsh.exe"),
-        other => eprintln!(
+        other => println!(
             "PowerShell 7 is not here ({other:?}); Codex's entry runs under Windows PowerShell only"
         ),
     }
@@ -1001,7 +1001,7 @@ fn codexs_prompt_and_guard_hooks_ask_the_daemon_themselves_inside_their_timeout(
                 panic!("{event} under {shell}: past its {timeout:?} timeout: {failure:?}")
             });
         let elapsed = started.elapsed();
-        eprintln!("{event} under {shell}: {elapsed:?} of {timeout:?}");
+        println!("{event} under {shell}: {elapsed:?} of {timeout:?}");
         assert!(
             output.status.success(),
             "{event} under {shell}: {:?}",

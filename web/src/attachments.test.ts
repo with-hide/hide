@@ -260,7 +260,7 @@ describe("a Desk message's files (desk-2-ui B41, B42)", () => {
     useShellStore.setState({ attachmentRefusal: null, composerRefusal: null });
   });
 
-  it("stages each file under the message's id for desk_send to name", () => {
+  it("stages each file under the message's id for a Hide Bot post or reply to name", () => {
     const { events, binaries } = capture();
     const staged = stageDeskFiles([{ name: "끊김.png", bytes: new Uint8Array([1, 2, 3]) }, { name: "log.txt", bytes: new Uint8Array([4]) }]);
     if (!staged || "refused" in staged) throw new Error("expected the files staged");

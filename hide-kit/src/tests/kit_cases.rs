@@ -502,14 +502,14 @@ fn a_takeover_whose_write_does_not_land_leaves_the_owner_its_entries() {
 #[cfg(unix)]
 fn an_installation_that_keeps_nothing_reads_the_accounts_own_and_writes_nothing() {
     let fixture = Fixture::new();
-    // OpenCode is switched on in the account and too old for its plugin.
+    // Pi is switched on in the account and too old for its extension.
     program(
-        &fixture.home().join(".local/bin/opencode"),
+        &fixture.home().join(".local/bin/pi"),
         "#!/bin/sh\necho '0.0.1'\n",
     );
-    std::fs::create_dir_all(fixture.home().join(".config/opencode")).unwrap();
+    std::fs::create_dir_all(fixture.home().join(".pi/agent")).unwrap();
     apply(&fixture.target, &Scope::automatic());
-    apply(&fixture.target, &Scope::agents(["opencode"], []));
+    apply(&fixture.target, &Scope::agents(["pi"], []));
     let before = home_tree(fixture.home());
     let kept = crate::kept_elsewhere_target(fixture.home(), Default::default());
     let all = [
@@ -544,10 +544,10 @@ fn an_installation_that_keeps_nothing_reads_the_accounts_own_and_writes_nothing(
         }
         // An agent too old for its hook reads as that Hide's, not as one
         // to update: its own Hide judges it.
-        let opencode = report.agents.iter().find(|agent| agent.id == "opencode");
-        assert!(opencode.is_some_and(|agent| agent.enabled), "{step}");
-        // One agent of each hook kind: a hook part, a plugin, guidance.
-        for id in ["claude-code", "opencode", "grok"] {
+        let pi = report.agents.iter().find(|agent| agent.id == "pi");
+        assert!(pi.is_some_and(|agent| agent.enabled), "{step}");
+        // One agent of each hook kind: a hook part, an extension, guidance.
+        for id in ["claude-code", "pi", "grok"] {
             let agent = report.agents.iter().find(|agent| agent.id == id);
             assert!(
                 agent.is_some_and(|agent| agent.hook.is_some()),
@@ -2276,7 +2276,7 @@ fn exercise_external_state_override(key: &str) {
             "system alias through account link",
         ] {
             let outside = tempfile::tempdir().unwrap();
-            let root = std::fs::canonicalize(outside.path()).unwrap();
+            let root = hide_platform::fs::identity::canonical(outside.path()).unwrap();
             let parent = root.join("state-parent");
             let leaf = if key == "HIDE_STATE_DIR" {
                 "state"

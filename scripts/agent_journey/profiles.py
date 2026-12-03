@@ -47,11 +47,12 @@ def add(runtime, agent, account):
 
 
 def call(runtime, agent, op, fields):
-    """One call to a `hided node serve` of the candidate's state, after its
-    `hello`, as the daemon's own node answers it; its answer."""
+    """One call to a `hided node serve` of the candidate's state, as the
+    daemon's own node answers it; its answer. The call is the link's only
+    line: a link whose first line is a `hello` carries what follows in
+    streams, which this reader of lines does not speak."""
     requests = runtime.run / f"profile-{agent}-{op}.jsonl"
-    write_private(requests, "".join(json.dumps(line) + "\n" for line in (
-        {"id": 1, "op": "hello"}, {"id": 2, "op": op, **fields})).encode())
+    write_private(requests, (json.dumps({"id": 2, "op": op, **fields}) + "\n").encode())
     with requests.open("rb") as stdin:
         _, out, err = runtime.owner.run([str(runtime.hided), "node", "serve"], env=runtime.daemon_env,
                                         cwd=runtime.home, seconds=COMMAND_SECONDS, stdin=stdin)

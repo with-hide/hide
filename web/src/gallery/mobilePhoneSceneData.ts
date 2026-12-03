@@ -5,7 +5,7 @@
 import { ADD_HINTS_KEY } from "../mobile/addHint";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
-import type { AgentGroup, AgentKey, GroupRow, LookFile, LookRow, PhoneAgent, PhoneDevice, PhoneSleepingSession } from "../mobile/protocol";
+import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate } from "../mobile/protocol";
 import type { Presence } from "../mobile/presence";
 import type { Detail } from "../mobile/store";
 
@@ -138,7 +138,7 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
       { group: "done", count: 1, rows: [row(agent("i2", "테스트 고치기", 12, { device_id: "imac", group: "done", mark: "done", status_code: "idle", emphasized: true, place: "shop-api · fix/tests", line: { text: "완료 · 바뀐 파일 4개", mode: "news", tone: "news" } }))] },
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
-    asks: [{ id: "morning-report", name: "아침 리포트", reason: "login_expired" }],
+    asks: [{ id: "morning-report", name: "아침 리포트", once: false, reason: "login_expired" }],
     omitted: 3 });
   }
   if (host.room === box.room) changed({ online: false, lastSeen: Date.now() - 90 * MINUTE });
@@ -147,13 +147,13 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
 }
 
 /** The scenes of the 볼 것 tab and its viewers (PRD mobile-companion-ui B10-B19, B23, B26, B27), in the order the board draws them. */
-export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-device" | "phone-look-loading";
+export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading";
 
-export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-device", "phone-look-loading"];
+export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading"];
 
 const LOOK_AGENT = "l1";
 
-/** The one agent the scenes open: its row carries the eye mark (B11). */
+/** The one agent the scenes open: its row carries the 볼 것 mark (B11). */
 export function phoneLookGroups(): AgentGroup[] {
   const parent = agent(LOOK_AGENT, "PR 2090 리뷰 반영", 3, {
     group: "needs_you", mark: "look", status_code: "idle", emphasized: true, place: "hide · fix/review-2090",
@@ -197,7 +197,7 @@ const CHART = `data:image/svg+xml;utf8,${encodeURIComponent(
 
 /** A landing page as the desktop app showed it, drawn as an image so the viewer has pixels without a browser. */
 const PAGE_SHOT = `data:image/svg+xml;utf8,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1500" viewBox="0 0 400 500"><rect width="400" height="500" fill="ivory"/><text x="20" y="34" font-size="16" font-weight="700" font-family="sans-serif" fill="black">hide</text><text x="380" y="34" font-size="11" text-anchor="end" font-family="sans-serif" fill="black">문서 · 다운로드</text><text x="20" y="110" font-size="26" font-weight="700" font-family="sans-serif" fill="black">에이전트 여럿을</text><text x="20" y="144" font-size="26" font-weight="700" font-family="sans-serif" fill="black">한 화면에서</text><text x="20" y="180" font-size="12" font-family="sans-serif" fill="dimgray">Claude Code, Codex, OpenCode를 나란히 돌리고,</text><text x="20" y="198" font-size="12" font-family="sans-serif" fill="dimgray">누가 나를 기다리는지 한눈에 봐요.</text><rect x="20" y="220" width="104" height="36" rx="18" fill="black"/><text x="72" y="243" font-size="12" text-anchor="middle" font-family="sans-serif" fill="white">Mac용 받기</text><rect x="20" y="290" width="360" height="170" rx="10" fill="black"/><g fill="darkslategray"><rect x="32" y="304" width="190" height="10" rx="3"/><rect x="32" y="324" width="270" height="10" rx="3"/><rect x="32" y="364" width="220" height="10" rx="3"/><rect x="32" y="384" width="170" height="10" rx="3"/></g><rect x="32" y="344" width="126" height="10" rx="3" fill="orange"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1500" viewBox="0 0 400 500"><rect width="400" height="500" fill="ivory"/><text x="20" y="34" font-size="16" font-weight="700" font-family="sans-serif" fill="black">hide</text><text x="380" y="34" font-size="11" text-anchor="end" font-family="sans-serif" fill="black">문서 · 다운로드</text><text x="20" y="110" font-size="26" font-weight="700" font-family="sans-serif" fill="black">에이전트 여럿을</text><text x="20" y="144" font-size="26" font-weight="700" font-family="sans-serif" fill="black">한 화면에서</text><text x="20" y="180" font-size="12" font-family="sans-serif" fill="dimgray">Claude Code, Codex, Antigravity를 나란히 돌리고,</text><text x="20" y="198" font-size="12" font-family="sans-serif" fill="dimgray">누가 나를 기다리는지 한눈에 봐요.</text><rect x="20" y="220" width="104" height="36" rx="18" fill="black"/><text x="72" y="243" font-size="12" text-anchor="middle" font-family="sans-serif" fill="white">Mac용 받기</text><rect x="20" y="290" width="360" height="170" rx="10" fill="black"/><g fill="darkslategray"><rect x="32" y="304" width="190" height="10" rx="3"/><rect x="32" y="324" width="270" height="10" rx="3"/><rect x="32" y="364" width="220" height="10" rx="3"/><rect x="32" y="384" width="170" height="10" rx="3"/></g><rect x="32" y="344" width="126" height="10" rx="3" fill="orange"/></svg>',
 )}`;
 
 export function phoneLooks(): LookRow[] {
@@ -230,9 +230,46 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
   "phone-look-html-large": { id: "v7", content: { state: "too_large" } },
   "phone-look-failed": { id: "v1", content: { state: "failed" } },
   "phone-look-closed": { id: "v1", content: { state: "closed" } },
+  // An older computer turned the read away: why, and what to do about it, with no retry.
+  "phone-look-refused": { id: "v1", content: { state: "refused", update: true } },
+  // The agent ended and left the list while its View stays open: the View reads, under the quiet line that it ended.
+  "phone-look-ended": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },
   "phone-look-loading": { id: "v2", content: { state: "loading" } },
 };
+
+/**
+ * A conversation the phone draws with the desktop's parts, in the scene's language: the agent's words led by ●, a run's
+ * gray line and a background failure, so each leading mark's place on its first line can be looked at and measured.
+ */
+export function phoneConversationDetail(language: string): Detail {
+  const at = Date.now() - 4 * MINUTE;
+  const ko = language === "ko";
+  const meta = (offset: number) => ({ hide: { at_ms: at + offset } });
+  const words = (id: number, text: string, offset: number, who: "agent_message_chunk" | "user_message_chunk" = "agent_message_chunk") => ({ id, update: { sessionUpdate: who, content: { type: "text", text }, messageId: `m${id}`, _meta: meta(offset) } });
+  const call = (id: number, toolCallId: string, kind: string, title: string) => ({ id, update: { sessionUpdate: "tool_call", toolCallId, kind, title, status: "completed", _meta: meta(id * 1000) } });
+  const updates = [
+    words(1, ko ? "로그인 버그 고쳐줘" : "Fix the login bug", 0, "user_message_chunk"),
+    words(2, ko ? "원인을 찾았어요. 세션 만료 시간을 잘못 읽고 있었어요." : "Found it. The session expiry was read in the wrong unit.", 2000),
+    call(3, "c1", "execute", "pnpm test auth"),
+    call(4, "c2", "read", "Read web/src/auth.ts"),
+    call(5, "c3", "edit", "Edit web/src/auth.ts"),
+    words(6, ko ? "고쳤고 테스트도 통과했어요. PR을 열게요." : "Fixed, and the tests pass. Opening the PR now.", 9000),
+  ] as PhoneThreadUpdate[];
+  const base = phoneLookDetail("phone-looks");
+  return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
+}
+
+/** The detail of a stopped turn whose words went back to the terminal's input, after a send refused for them: the strip over the box (words-back option D). */
+export function phoneLeftoverDetail(): Detail {
+  const at = Date.now() - 2 * MINUTE;
+  const messages: ConversationMessage[] = [
+    { id: 1, who: "you", text: "로그인 버그 고쳐줘", truncated: false, at_ms: at },
+    { id: 2, who: "stopped", text: "", truncated: false, at_ms: at + 20_000 },
+  ];
+  const base = phoneLookDetail("phone-looks");
+  return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages, updates: messageUpdates(messages), parts: {}, sessions: {}, before: null }, leftover: { text: "로그인 버그 고쳐줘", refused: true } };
+}
 
 /** The detail the scene seeds: the 볼 것 list, or one of its Views opened with the content the state names. */
 export function phoneLookDetail(scene: PhoneLookScene): Detail {
@@ -241,7 +278,7 @@ export function phoneLookDetail(scene: PhoneLookScene): Detail {
     { id: "v5", kind: "other", name: "architecture.pdf", unseen: true, at: Date.now() - 12 * MINUTE },
     { id: "v6", kind: "image", name: "screen-recording-poster.png", unseen: true, at: Date.now() - 14 * MINUTE },
   ];
-  const base: Detail = { key: KEY, view: "conversation", tab: "looks", rows: null, moreAskedAt: null, conversation: { messages: [], updates: [], parts: {}, sessions: {}, before: null }, olderAskedAt: null, looks: { rows, omitted: 0 }, look: null, ask: null, running: null, queue: null };
+  const base: Detail = { key: KEY, view: "conversation", tab: "looks", rows: null, moreAskedAt: null, conversation: { messages: [], updates: [], parts: {}, sessions: {}, before: null }, olderAskedAt: null, looks: { rows, omitted: 0 }, look: null, ask: null, running: null, queue: null, leftover: null };
   if (scene === "phone-looks") return base;
   const viewed = VIEWED[scene];
   const row = [...rows, ...extra].find((candidate) => candidate.id === viewed.id)!;

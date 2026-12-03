@@ -20,13 +20,24 @@ const READ_ATTRIBUTES = ["aria-label", "aria-description", "aria-roledescription
 const WORDS_EXCLUDE = [
   /^[^\p{L}]*$/u,
   /^(Esc|Enter|Tab|Shift|Ctrl|Alt|Cmd|Space)$/,
-  /^(Claude|Codex|OpenCode|GitHub|Herdr|Hide|Tailscale|Git)$/,
+  /^(Claude|Codex|GitHub|Herdr|Hide|Tailscale|Git)$/,
   /^[…\s]*(B|KB|MB|GB|TB)$/,
   /^(~\/|https?:\/\/)/,
   /^[a-z0-9._-]+(\/[a-z0-9._-]+)*$/,
 ];
 
 const CJK = "[\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7a3]";
+
+const TEXT_IN_CODE = [
+  { selector: `Literal[value=/${CJK}/]`, message: "Product text belongs in src/i18n/resources, not in code." },
+  { selector: `TemplateElement[value.raw=/${CJK}/]`, message: "Product text belongs in src/i18n/resources, not in code." },
+];
+
+// Whether a key belongs to an input method's composition is one question,
+// `composingKey` in src/keys.ts (an Enter that confirms a Korean syllable is
+// the input method's, and Safari reports it with only keyCode 229); a bare
+// `isComposing` read misses that Enter.
+const BARE_COMPOSING = { selector: "MemberExpression[property.name='isComposing']", message: "Ask composingKey (src/keys.ts) whether a key is an input method's, not isComposing alone." };
 
 export default tseslint.config(
   js.configs.recommended,
@@ -57,12 +68,13 @@ export default tseslint.config(
           words: { exclude: WORDS_EXCLUDE },
         },
       ],
-      "no-restricted-syntax": [
-        "error",
-        { selector: `Literal[value=/${CJK}/]`, message: "Product text belongs in src/i18n/resources, not in code." },
-        { selector: `TemplateElement[value.raw=/${CJK}/]`, message: "Product text belongs in src/i18n/resources, not in code." },
-      ],
+      "no-restricted-syntax": ["error", ...TEXT_IN_CODE, BARE_COMPOSING],
     },
+  },
+  {
+    // `composingKey` is where `isComposing` is read.
+    files: ["src/keys.ts"],
+    rules: { "no-restricted-syntax": ["error", ...TEXT_IN_CODE] },
   },
   {
     // Every copy and paste goes through the clipboard the shell's actions were

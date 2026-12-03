@@ -267,15 +267,15 @@ it("counts 내 차례 across devices, moves with it alone, and counts nothing wh
 // mission or an automation that is its own Needs You item, a once automation's
 // ended run among them (mission-104 S-4), counts with the
 // agents, under the Needs You switch only.
-it("counts a device's own mission and automation asks with its agents under Needs You", () => {
+it("counts a device's own mission, automation and Hide Bot asks with its agents under Needs You", () => {
   const rest = (needsYou: boolean) => ({
     ui_state: { desktop_notifications: needsYou, desktop_notifications_done: false },
     navigator: { devices: [
-      { id: "node", agent_scope: { ...device("node", 1, 0, 0).agent_scope, mission_asks: ["mission-1", "mission-2"], automation_asks: ["auto-1"], automation_looks: ["once-1"] } },
+      { id: "node", agent_scope: { ...device("node", 1, 0, 0).agent_scope, mission_asks: ["mission-1", "mission-2"], automation_asks: ["auto-1"], automation_looks: ["once-1"], desk_asks: [3] } },
       device("mini", 1, 0, 0),
     ] },
   }) as never;
-  expect(notificationBadgeCount(rest(true))).toBe(6);
+  expect(notificationBadgeCount(rest(true))).toBe(7);
   expect(notificationBadgeCount(rest(false))).toBe(0);
 });
 
@@ -325,6 +325,56 @@ it("notifies a once automation's ended run once, takes it back when it is opened
   } finally {
     await act(async () => root.unmount());
     useShellStore.setState(saved, true);
+  }
+});
+
+// PRD hide-bot-threads D-29, B54: a Hide Bot thread that asks is one desktop
+// notification when its 내 차례 line appears, its first post as the title and
+// what it asks as the body; taken back when the line goes, and a click opens
+// Hide Bot with that thread at the right.
+it("notifies a Hide Bot ask once, takes it back when it goes, and opens its thread when clicked", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const shown: unknown[][] = [];
+  const withdrawn: string[][] = [];
+  let open: ((id: string) => void) | null = null;
+  window.hideHost = {
+    kind: "electron",
+    platform: "darwin",
+    notify: (...args: unknown[]) => shown.push(args),
+    withdrawNotifications: (ids: string[]) => withdrawn.push(ids),
+    reportBadge: () => undefined,
+    onNotificationOpen: (listener: (id: string) => void) => {
+      open = listener;
+      return () => (open = null);
+    },
+  } as never;
+  const actions = createActions(() => true);
+  const saved = useShellStore.getState();
+  const savedUi = useUiStore.getState();
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const asks = [
+    { id: "desk:2:5", thread: 2, title: "Old ask", since_unix_ms: 10, ask: { kind: "question", line: "Which one?" } },
+    { id: "desk:7:12", thread: 7, title: "Ship the fix", since_unix_ms: 20, ask: { kind: "approval", card: "command" } },
+  ];
+  const rest = (ids: number[]) => ({ ui_state: { desktop_notifications: true }, navigator: { devices: [{ id: "node", agent_scope: { raised: [], desk_asks: ids } }] } });
+  const desk = { settings: { enabled: true } };
+  try {
+    await act(async () => {
+      useShellStore.setState({ connection: "live", rest: rest([2]), deskThreads: { asks }, desk } as never);
+      root.render(<Probe actions={actions} />);
+    });
+    await act(async () => useShellStore.setState({ rest: rest([2, 7]) } as never));
+    await act(async () => useShellStore.setState({ rest: rest([2, 7]) } as never));
+    expect(shown).toEqual([["agent:desk-ask:7|desk:7:12", "Ship the fix", "Hide Bot · Allow running a command", { unlessFocused: true }]]);
+    await act(async () => useShellStore.setState({ rest: rest([2]) } as never));
+    expect(withdrawn).toEqual([["agent:desk-ask:7|desk:7:12"]]);
+    await act(async () => open?.("agent:desk-ask:7|desk:7:12"));
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, session: null });
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+    useUiStore.setState(savedUi, true);
   }
 });
 

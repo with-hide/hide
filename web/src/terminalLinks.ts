@@ -533,6 +533,12 @@ export function osc8Target(uri: string): LinkTarget | null | undefined {
   return uriTarget(uri);
 }
 
+/** The file a `file:` address names, or null for any other text and for a file of another host. */
+export function fileAddressPath(text: string): string | null {
+  const target = /^file:/iu.test(text) ? uriTarget(text) : null;
+  return target?.kind === "path" ? target.path : null;
+}
+
 /** A `file:` or `vscode://file/` address as a path; `undefined` for any other text. */
 function uriTarget(text: string): LinkTarget | null | undefined {
   let rest: string;

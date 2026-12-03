@@ -133,11 +133,12 @@ impl Runtime {
     pub(in crate::runtime) fn desk_prepare_open(
         &mut self,
         device_id: &str,
+        grant: u64,
         expected: &Context,
         request_id: &str,
         action: &Action,
     ) -> Result<ActionPreparation, Refusal> {
-        self.desk_open_caller(device_id, expected)?;
+        self.desk_open_caller(device_id, grant, expected)?;
         let path = file_of(action)?;
         if let Some(open) = self.desk_open_by_request(request_id) {
             return Ok(ActionPreparation::Cached(Ok(
@@ -164,12 +165,13 @@ impl Runtime {
     pub(in crate::runtime) fn desk_commit_open(
         &mut self,
         device_id: &str,
+        grant: u64,
         expected: &Context,
         request_id: &str,
         action: &Action,
         material: Result<Option<ActionMaterial>, Refusal>,
     ) -> Result<ActionResult, Refusal> {
-        self.desk_open_caller(device_id, expected)?;
+        self.desk_open_caller(device_id, grant, expected)?;
         let path = file_of(action)?;
         if let Some(open) = self.desk_open_by_request(request_id) {
             return Ok(self.desk_open_result(request_id, open));
@@ -196,7 +198,8 @@ impl Runtime {
         // The View it landed in is Desk's agent's open, for the operator to
         // look at (한눈에), as a pane agent's open marks its View.
         let key = self.desk_key();
-        self.stamp_view_opener(&key, &view, Some(self.desk_opener()));
+        let opener = self.desk_opener(self.desk_grant_thread(grant));
+        self.stamp_view_opener(&key, &view, Some(opener));
         self.mark_view_unseen(&key, &view);
         self.note_desk_agent_open();
         let id = self.desk.views_opened;
@@ -214,8 +217,13 @@ impl Runtime {
         Ok(self.desk_open_result(request_id, id))
     }
 
-    fn desk_open_caller(&self, device_id: &str, expected: &Context) -> Result<(), Refusal> {
-        let (context, _) = self.desk_authority(device_id).map_err(|_| Refusal {
+    fn desk_open_caller(
+        &self,
+        device_id: &str,
+        grant: u64,
+        expected: &Context,
+    ) -> Result<(), Refusal> {
+        let (context, _) = self.desk_authority(device_id, grant).map_err(|_| Refusal {
             reason: "desk_not_running",
             next_action: "Desk's agent is not running; the operator starts it in Desk",
         })?;

@@ -101,7 +101,7 @@ pub(crate) fn directory(cwd: &Path) -> Result<String> {
 pub(crate) fn checked_path(home: &Path, path: &Path) -> Result<PathBuf> {
     let checked = crate::native_file::checked_path_under(home, Path::new(SESSIONS), path)
         .map_err(|_| invalid("cursor_path_unconfirmed"))?;
-    let root = hide_platform::fs::identity::canonical(&home.join(SESSIONS))
+    let root = hide_platform::fs::identity::canonical(home.join(SESSIONS))
         .map_err(|_| invalid("cursor_path_unconfirmed"))?;
     let relative = checked
         .strip_prefix(root)

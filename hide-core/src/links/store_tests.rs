@@ -1078,6 +1078,56 @@ fn copied_history_off_removes_a_session_whose_file_is_gone() {
     );
 }
 
+/// Builds before 1.3.0 recorded an OpenCode session, which lived in
+/// OpenCode's database, by the path `opencode/<id>`. Copied history Off asks
+/// the node only about paths that name a file, so that row is never sent as
+/// one (a node refuses a relative path, which would end the whole pass); it
+/// stays while its file is not known gone, and its line names no file.
+#[test]
+fn a_session_recorded_by_a_path_that_names_no_file_is_not_asked_about() {
+    let home = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut store = open(state.path());
+    store
+        .apply_project(&project(vec![pr(7, "feat/x", T0, None)]), T0)
+        .unwrap();
+    let path = claude_file(
+        home.path(),
+        "s1",
+        ROOT,
+        "cli",
+        &[Turn {
+            at: T0,
+            branch: "feat/x",
+            text: "요청",
+        }],
+        None,
+    );
+    ingest(&mut store, home.path(), &path);
+    store
+        .connection
+        .execute("UPDATE sessions SET path = 'opencode/ses_1'", [])
+        .unwrap();
+
+    let gone = store
+        .prune(
+            &|_| Some(0),
+            DEVICE,
+            &mut |asked: &[String]| {
+                assert!(asked.is_empty(), "asked about {asked:?}");
+                Ok(BTreeSet::new())
+            },
+            T0 + MIN,
+        )
+        .unwrap();
+
+    assert!(gone.is_empty());
+    assert_eq!(rows(&store, "sessions"), 1);
+    let line = &panel(&store, 7)[0];
+    assert_eq!(line.path, None);
+    assert_eq!(line.file, FileState::Present);
+}
+
 #[test]
 fn a_corrupt_file_is_set_aside_once_and_made_again() {
     let state = tempfile::tempdir().unwrap();

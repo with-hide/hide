@@ -8,8 +8,7 @@ use super::*;
 use crate::agent_profiles::AnswerState;
 use hide_kit::store::{
     Carried, CarriedFile, CarriedItem, Cell, CellState, ChangeOutcome, Column, ItemKind,
-    ItemReport, Source, StoreChange, StoreExport, StoreRefusal, StoreRefusalCause, StoreReport,
-    Version,
+    ItemReport, Source, StoreChange, StoreRefusal, StoreRefusalCause, StoreReport, Version,
 };
 use hide_node_link::protocol::KitAction;
 
@@ -48,7 +47,7 @@ pub(super) fn store_report(
             ItemKind::Skill,
             vec![
                 column("claude", &["claude"]),
-                column("agents", &["codex", "grok", "opencode", "pi", "omp"]),
+                column("agents", &["codex", "grok", "pi", "omp"]),
                 column("antigravity", &["antigravity"]),
             ],
         )]
@@ -73,6 +72,8 @@ pub(super) fn store_report(
             folder_missing: false,
             description: None,
             files: Vec::new(),
+            empty_keys: Vec::new(),
+            digest: String::new(),
             server: None,
             cells: vec![
                 cell("claude", CellState::On, None),
@@ -186,7 +187,7 @@ fn a_store_request_reaches_the_device_and_its_row_carries_items_cells_version_an
     );
     assert_eq!(
         store.columns[&ItemKind::Skill][1].agents,
-        ["codex", "grok", "opencode", "pi", "omp"],
+        ["codex", "grok", "pi", "omp"],
         "a column names the agents it covers, which the screen joins with the agent rows"
     );
     assert!(
@@ -460,75 +461,31 @@ fn a_cell_changed_while_its_agent_ran_waits_for_a_new_session_until_that_session
     assert_eq!(marked(&runtime), Vec::new());
 }
 
+/// Only a copy from another machine makes a `Receive` change: the screen
+/// cannot hand a store an item of its own making (B28).
 #[test]
-fn a_copy_from_this_mac_reaches_the_device_whole_and_its_answer_holds_no_file_bytes() {
+fn the_screen_cannot_hand_a_store_an_item_of_its_own_making() {
     let helper = KitDevice::answering(Ok(report(&[])));
     let shared = with_consent(Some(helper.clone()));
-    let carried = CarriedItem {
-        kind: ItemKind::Skill,
-        name: "style".to_owned(),
-        source: Source::Folder {
-            path: "/Users/me/skills/style".to_owned(),
-        },
-        on: true,
-        off_for: Default::default(),
-        latest: None,
-        content: Carried::Skill {
-            files: vec![CarriedFile {
-                path: "SKILL.md".to_owned(),
-                executable: false,
-                data: "U0tJTEwgYnl0ZXM=".to_owned(),
-            }],
-        },
-    };
     let received = StoreChange::Receive {
-        item: Box::new(carried.clone()),
-    };
-    let outcome = ChangeOutcome {
-        change: received.redacted(),
-        refused: None,
-        made: None,
-    };
-    helper.answer_store(Ok(serde_json::to_value(store_report(
-        vec![outcome.clone()],
-        None,
-    ))
-    .unwrap()));
-
-    assert!(dispatch(
-        &shared,
-        "kit_store_copy",
-        serde_json::json!({"device_id": DEVICE, "request_id": "c1"}),
-    ));
-    // This Mac's kit worker reads its store and hands the answer back.
-    let to = shared.lock().unwrap().take_store_export();
-    assert_eq!(to.as_deref(), Some(DEVICE));
-    assert!(shared.lock().unwrap().ingest_store_export(
-        DEVICE,
-        Ok(StoreExport {
-            items: vec![carried],
-            refused: None,
+        item: Box::new(CarriedItem {
+            kind: ItemKind::Skill,
+            name: "style".to_owned(),
+            source: Source::Folder {
+                path: "/Users/me/skills/style".to_owned(),
+            },
+            on: true,
+            off_for: Default::default(),
+            latest: None,
+            content: Carried::Skill {
+                files: vec![CarriedFile {
+                    path: "SKILL.md".to_owned(),
+                    executable: false,
+                    data: "U0tJTEwgYnl0ZXM=".to_owned(),
+                }],
+            },
         }),
-    ));
-    settle(&shared);
-
-    assert_eq!(
-        store_calls(&helper),
-        vec![KitAction::Store {
-            changes: vec![received.clone()]
-        }],
-        "the device gets the item with its files"
-    );
-    let answered = answer(&shared).unwrap();
-    assert_eq!(
-        (answered.request_id.as_str(), answered.state),
-        ("c1", AnswerState::Done)
-    );
-    assert_eq!(answered.outcomes, vec![outcome]);
-    let wire = serde_json::to_string(&shared.lock().unwrap().snapshot().status).unwrap();
-    assert!(!wire.contains("U0tJTEwgYnl0ZXM="), "{wire}");
-
-    // The screen cannot hand a device an item of its own making.
+    };
     assert!(dispatch(
         &shared,
         "kit_store",
@@ -540,7 +497,7 @@ fn a_copy_from_this_mac_reaches_the_device_whole_and_its_answer_holds_no_file_by
     ));
     assert_eq!(answer(&shared).unwrap().state, AnswerState::Refused);
     settle(&shared);
-    assert_eq!(store_calls(&helper).len(), 1);
+    assert!(store_calls(&helper).is_empty());
 }
 
 /// A key the operator typed reaches the device's store over the device link
@@ -620,44 +577,4 @@ fn a_typed_key_reaches_the_devices_store_and_never_the_snapshot_or_the_log() {
     for record in &records {
         assert!(!record.to_string().contains(KEY), "{record}");
     }
-}
-
-#[test]
-fn a_copy_export_refusal_reaches_the_screen_with_its_cause_before_any_receive() {
-    let helper = KitDevice::answering(Ok(report(&[])));
-    let shared = with_consent(Some(helper.clone()));
-    assert!(dispatch(
-        &shared,
-        "kit_store_copy",
-        serde_json::json!({"device_id": DEVICE, "request_id": "too-large"})
-    ));
-    assert_eq!(
-        shared.lock().unwrap().take_store_export().as_deref(),
-        Some(DEVICE)
-    );
-    let refusal = hide_kit::store::StoreRefusal {
-        cause: hide_kit::store::StoreRefusalCause::TooLarge,
-        reason: "the store copy is past the 30 MiB transfer limit".to_owned(),
-    };
-    assert!(shared.lock().unwrap().ingest_store_export(
-        DEVICE,
-        Ok(StoreExport {
-            items: Vec::new(),
-            refused: Some(refusal.clone())
-        })
-    ));
-    let answered = answer(&shared).unwrap();
-    assert_eq!(answered.state, AnswerState::Refused);
-    assert_eq!(answered.refused, Some(refusal));
-    assert!(answered.outcomes.is_empty());
-    settle(&shared);
-    assert!(store_calls(&helper).is_empty());
-    // Retry is a new request and no longer carries the previous refusal.
-    assert!(dispatch(
-        &shared,
-        "kit_store_copy",
-        serde_json::json!({"device_id": DEVICE, "request_id": "retry"})
-    ));
-    assert_eq!(answer(&shared).unwrap().state, AnswerState::Pending);
-    assert!(answer(&shared).unwrap().refused.is_none());
 }

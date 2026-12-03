@@ -73,6 +73,10 @@ mod imp {
     /// The handles open on `folder` or on a path inside it, in every process
     /// this one may duplicate a handle from, at most `limit` of them.
     pub fn holders_of(folder: &Path, limit: usize) -> std::io::Result<Vec<Holder>> {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the handle table names a file in the system's own spelling, `\\\\?\\C:\\...`, which is what the folder is matched against"
+        )]
         let wanted = normalized(&std::fs::canonicalize(folder)?.display().to_string());
         // The table numbers each kind of object, and the numbers differ between
         // Windows versions, so the number of a file is read off a file this

@@ -295,18 +295,20 @@ describe("row menus", () => {
 
   it("draws an agent's menu with its ⌥n and without Mark as seen or Stop agent (B7, B8)", () => {
     const agent = legacyAgentRow({ id: "a", pane_id: "p1", identity_label: "배포 전 확인", agent_kind: "claude", mark: "going", group: "working", status_code: "working" as const, changed_at_unix_ms: null, emphasized: false, unread: false, session_id: "0b5e-session" });
-    expect(drawn(agentMenu(agent, "⌥3"))).toEqual(["Show ⌥3", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
+    expect(drawn(agentMenu(agent, "⌥3"))).toEqual(["Show ⌥3", "Rename…", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
     expect(drawn(agentMenu(agent, ""))[0]).toBe("Show");
-    expect(agentMenu({ ...agent, session_id: null }, "").find((item) => item.id === "copy_session_id")?.unavailable).toMatch(/no session id/);
+    for (const id of ["rename_session", "copy_session_id"]) {
+      expect(agentMenu({ ...agent, session_id: null }, "").find((item) => item.id === id)?.unavailable).toMatch(/no session id/);
+    }
   });
 
   it("draws the session's items the 태스크 list's row draws between Show and the copies", () => {
     const agent = legacyAgentRow({ id: "a", pane_id: "p1", identity_label: "배포 전 확인", agent_kind: "claude", mark: "going", group: "working", status_code: "working" as const, changed_at_unix_ms: null, emphasized: false, unread: false, session_id: "0b5e-session" });
     const session = sessionMenu(agent, { record: true, disabled: false, archive: { kind: "offered", unavailable: null } }, t);
-    expect(drawn(agentMenu(agent, "⌥3", session))).toEqual(["Show ⌥3", "View record", "─", "Revisit later", "─", "Archive session", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
+    expect(drawn(agentMenu(agent, "⌥3", session))).toEqual(["Show ⌥3", "View record", "─", "Revisit later", "─", "Archive session", "─", "Rename…", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
     // A child's row offers only its record, as its 태스크 list row does.
     const child = sessionMenu({ ...agent, lineage_parent_pane_id: "p0" }, { record: true, disabled: false, archive: { kind: "offered", unavailable: "x" } }, t);
-    expect(drawn(agentMenu(agent, "", child))).toEqual(["Show", "View record", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
+    expect(drawn(agentMenu(agent, "", child))).toEqual(["Show", "View record", "─", "Rename…", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
   });
 });
 

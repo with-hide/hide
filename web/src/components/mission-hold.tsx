@@ -40,7 +40,10 @@ export function HeldMark() {
 }
 
 /** A waiting node's words: why first, then how long it still waits while the core has not lifted it yet; `full` is the whole sentence for the hover and the card's name. */
-export function useWaitWords(wait: MissionNodeWait | null | undefined): { why: string; left: string | null; full: string } | null {
+/** A Conductor's wait in words: why, how long it still waits, and the two as one line for a hover or a name. */
+export type WaitWords = { why: string; left: string | null; full: string };
+
+export function useWaitWords(wait: MissionNodeWait | null | undefined): WaitWords | null {
   const { t } = useInterfaceTranslation();
   const left = useRemaining(wait?.until_unix_ms);
   if (!wait) return null;
@@ -59,7 +62,7 @@ export function useWaitWords(wait: MissionNodeWait | null | undefined): { why: s
  * it runs long, and how long it still waits whole at the line's end
  * (operator decision 2026-11-11).
  */
-export function NodeWaitLine({ wait, words }: { wait: MissionNodeWait; words: NonNullable<ReturnType<typeof useWaitWords>> }) {
+export function NodeWaitLine({ wait, words }: { wait: MissionNodeWait; words: WaitWords }) {
   return (
     <span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground" title={words.full} data-node-wait={wait.mission ? "mission" : "node"}>
       <HeldMark />

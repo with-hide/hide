@@ -432,8 +432,9 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         timeout-minutes: 5
-      # hide-agent-hooks runs Hide's OpenCode plugin under Node in its tests,
-      # and the pane holder's screen tests draw on a headless xterm under Node.
+      # hide-agent-hooks runs Pi's and omp's extension under Node in its
+      # tests, and the pane holder's screen tests draw on a headless xterm
+      # under Node.
       - uses: pnpm/action-setup@v6
         timeout-minutes: 5
         with:
@@ -493,6 +494,17 @@ jobs:
         with:
           name: rust-repeat-tests
           path: ${{ runner.temp }}/rust-repeat
+      - name: Install the pinned toolchain once
+        # An archived plan builds nothing, so no `rust-cache` step runs the
+        # first `rustc` call that makes rustup install the version
+        # `rust-toolchain.toml` pins. A test whose fixture compiles a program
+        # (`hide-host`'s stand-in Git) then makes that first call itself, several
+        # at once, and they race rustup's download ("could not rename
+        # 'downloaded' file", runs 46546728024 and 46555508902). One call here
+        # installs it before any test starts.
+        if: needs.count.outputs.rust-archived == 'true'
+        timeout-minutes: 5
+        run: rustc --version
       - name: Repeat the Rust tests
         # `--retries 0` over the `ci` profile's one retry, so one failed run
         # fails the job. The count job expands a file under `src` that lists no

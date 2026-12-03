@@ -25,16 +25,22 @@ import { planFixture } from "./PlanScene";
 export const DESK_THREAD_SCENES = [
   { state: "live", label: "Thread from the store: Hide's parts, a letter each way, a running command (B25, B26, D-75)" },
   { state: "rows", label: "Thread from the store: the agent's words always, the tools between them as gray lines with a failure, a letter each way by kind, a reply, and a question with its answer (mockup v3 sections 2, 4, 5)" },
-  { state: "asking", label: "Thread from the store: code blocks, and the questions Hide found above the box (Doop B4, N)" },
+  { state: "asking", label: "Thread from the store: code blocks, and the questions Hide found as a tray behind the box's top (Doop B4, N)" },
+  { state: "asking-one", label: "Thread from the store: one question Hide found, a tray behind the box's top with its words read without Markdown marks" },
   { state: "failed", label: "Thread from the store: a record it cannot read (B27)" },
   { state: "held", label: "Thread from the store: its pane runs another session (B29)" },
   { state: "queued", label: "Thread from the store: words sent while the agent works wait over the box, ■ in send's place (PRD desk-queue B1, B10)" },
   { state: "paused", label: "Thread from the store: the waiting line paused, a line Hide could not confirm (PRD desk-queue B14, B23)" },
+  { state: "leftover", label: "Thread from the store: right after ■, the words Claude Code gave back to its terminal input in the strip over the box (operator decision 2026-12-01, words-back option D)" },
+  { state: "leftover-refused", label: "Thread from the store: a send held back for words left in the terminal input, the box keeping its own (operator decision 2026-12-01, words-back option D)" },
+  { state: "leftover-pane", label: "A pane's conversation mode: the same strip over its box after a send held back for words left in the terminal input (words-back option D)" },
   { state: "sleeping", label: "Thread from the store: asleep, dimmed with the sleep card in its middle and no box (operator decision 2026-11-28, A-1)" },
   { state: "waking", label: "Thread from the store: waking, how old the resumed conversation is" },
   { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
   { state: "pictures", label: "Thread from the store: a message with a picture it sent and one its record holds, each a press (operator decision 2026-11-30)" },
   { state: "picture-open", label: "Thread from the store: a message's first picture opened large over the blurred scrim, ‹ › and 1 / 2 (operator decision 2026-11-30)" },
+  { state: "background", label: "Thread from the store: where background work ended, each its own gray line above the words after it, a failed command in red with its exit code, a subagent with its length and tool calls, a monitor, a stopped command (operator decision 2026-12-01, option A)" },
+  { state: "background-open", label: "Thread from the store: a background command's line and a subagent's line opened, its command and exit code, what it handed back (operator decision 2026-12-01, option A)" },
   { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
 
@@ -82,14 +88,18 @@ type SceneState = (typeof DESK_THREAD_SCENES)[number]["state"];
 
 const noop = () => undefined;
 
+/** A question the agent wrote in Markdown: its line reads without the marks and still lights this sentence in its message. */
+const MARKED_ASK = "**시간 선택지:** `1일`로 할지 [문서](https://example.com/doc)를 볼지 정해 주세요. 정하기 전에 어느 쪽이 맞는지 한 번 더 확인해 주세요.";
+
 /** The questions Hide found in the asking scene's conversation, oldest first, as `open_asks` lists them. */
 const ASKS = [
   { id: "ask-1", text: "라이트 캡처 6장을 모두 비교할지", at_unix_ms: Date.now() - 9 * 60_000, quote: "라이트 캡처 6장을 모두 비교할까요?" },
   { id: "ask-2", text: "다크 모드도 찍을지", at_unix_ms: Date.now() - 2 * 60_000, quote: "다크 모드도 찍을까요?" },
+  { id: "ask-3", text: "시간 선택지를 정할지", at_unix_ms: Date.now() - 60_000, quote: MARKED_ASK },
 ];
 
 /** The answer the questions were asked in: code in a line, a one-line block and a block of several lines, one too long for the column (Doop N 1 가). */
-const ASKED_IN = "라이트 캡처를 찍었어요. 세션은 `hide agent ps`로 볼 수 있어요.\n\n```\nopen https://play.google.com/console\n```\n\n```bash\npnpm --dir web install\npnpm --dir web build\nhide agent list --json | jq -r '.value.items[] | select(.runtime == \"running\") | .name + \" \" + .project'\n```\n\n다크 모드도 찍을까요?";
+const ASKED_IN = "라이트 캡처를 찍었어요. 세션은 `hide agent ps`로 볼 수 있어요.\n\n```\nopen https://play.google.com/console\n```\n\n```bash\npnpm --dir web install\npnpm --dir web build\nhide agent list --json | jq -r '.value.items[] | select(.runtime == \"running\") | .name + \" \" + .project'\n```\n\n다크 모드도 찍을까요?\n\n- " + MARKED_ASK;
 
 const row = (pane_id: string, identity_label: string, mark: AgentRow["mark"], agent_kind: string) => ({ pane_id, identity_label, mark, agent_kind, state: { working: mark === "going", asking: mark === "turn" } }) as AgentRow;
 const said = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
@@ -179,6 +189,43 @@ function rowsPage(): ThreadPage {
   };
 }
 
+/**
+ * A session whose background work ended while it worked and rested: a build it moved to the background that failed, a
+ * review subagent it did not wait on, one that answered in under a second with no tool call, a monitor whose stream ended
+ * and a command it stopped, each drawn where the record
+ * says it ended, right above the agent's next words.
+ */
+function backgroundPage(now: number): ThreadPage {
+  const ended = (id: string, at: number, end: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    sessionUpdate: "tool_call", toolCallId: `bg:${id}`, kind: end.kind === "subagent" ? "think" : "execute", title: "", status: end.result === "failed" ? "failed" : "completed", ...extra, _meta: { hide: { at_ms: at, background_end: end } },
+  });
+  return {
+    record: "r1", start: 0, updates: [
+      asked("후보 빌드 돌려 두고, 리뷰는 서브에이전트한테 맡겨 줘."),
+      said("빌드를 뒤에서 돌리고 리뷰를 맡겼어요. 기다리는 동안 문서를 고칠게요."),
+      shell("b1", "pnpm --dir desktop package", "completed", { _meta: { hide: { at_ms: now - 25 * 60_000 } } }),
+      { sessionUpdate: "tool_call", toolCallId: "t1", kind: "think", title: "Review the background end line", status: "completed" },
+      edit("e1", "docs/ui-behavior/session-thread.md", "", "Where background work the agent started ended", "completed"),
+      ended("b1x", now - 22 * 60_000 - 59_000, { kind: "command", result: "failed", exit_code: 1, description: "Build the candidate", call: "b1" }),
+      said("빌드가 종료 코드 1로 실패했어요. 로그를 보고 고칠게요."),
+      shell("r1", "tail -40 package.log", "completed"),
+      ended("a1", now - 14 * 60_000, { kind: "subagent", result: "ended", description: "Review the background end line", duration_ms: 616_000, tool_uses: 53, call: "t1" }, {
+        content: [{ type: "content", content: { type: "text", text: "리뷰 끝났어요. 막을 것은 없고, 휴대폰 줄에 종료 코드가 빠진 것은 결정대로예요. 작은 것 두 개:\n1. 멈춤 줄의 색이 실패와 같아 보이지 않는지 다크에서 한 번 더 봐 주세요.\n2. 시간이 없는 줄은 끝에 점이 남지 않아야 해요." } }],
+      }),
+      said("리뷰 지적 두 개를 반영할게요."),
+      ended("a2", now - 9 * 60_000, { kind: "subagent", result: "ended", description: "Check arithmetic", duration_ms: 412, tool_uses: 0 }, {
+        content: [{ type: "content", content: { type: "text", text: "17 times 3 is 51." } }],
+      }),
+      ended("m1", now - 6 * 60_000, { kind: "monitor", result: "ended", description: "CI checks on the pull request" }),
+      said("CI 감시가 끝났어요. 모두 통과했어요."),
+      ended("b2", now - 2 * 60_000, { kind: "command", result: "stopped", description: "Watch the dev server" }),
+      said("개발 서버 감시는 멈췄어요. 이제 PR을 열게요."),
+    ],
+    parts: {},
+    sessions: {},
+  };
+}
+
 function thread(pane: string, page: ThreadPage | null, extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
   return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, queue: null, choice: {}, ...extra };
 }
@@ -196,18 +243,19 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   const plan = useMemo(() => planFixture("running", now), [now]);
   // The job counts the plan the store holds for its pane, so the head's plan chip and the plan part agree.
   const job: DeskJob = useMemo(() => {
-    const base = state === "asking" ? jobs.gallery! : jobs.conductor!;
+    const base = state.startsWith("asking") ? jobs.gallery! : jobs.conductor!;
     // A sleeping session's card reads asleep: no turn of it is running.
     return { ...base, ...(state in SLEEPS ? { activity: "sleeping" as const, mark: "asleep" as const } : {}), plan: { done: plan.progress.done, total: plan.progress.total } };
   }, [jobs, plan, state]);
 
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
-    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" ? "done" : (job.mark ?? "going"), job.agent_kind);
-    const rows = [row("w1:1a", "1a Desk 방", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
+    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
+    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       rows: thread(job.pane_id!, rowsPage()),
+      "asking-one": thread(job.pane_id!, { record: "r1", start: 0, updates: [asked("gallery 캡처를 라이트·다크로 찍어서 나란히 비교해줘"), { ...said(`라이트 캡처를 찍었어요.\n\n- ${MARKED_ASK}`), _meta: { hide: { at_ms: Date.now() - 10 * 60_000 } } }], parts: {}, sessions: {} }),
       asking: thread(job.pane_id!, { record: "r1", start: 0, updates: [asked("gallery 캡처를 라이트·다크로 찍어서 나란히 비교해줘"), shell("c1", "node scripts/capture-gallery.mjs --theme light", "completed"), { ...said(ASKED_IN), _meta: { hide: { at_ms: Date.now() - 10 * 60_000 } } }], parts: {}, sessions: {} }),
       failed: thread(job.pane_id!, null, { state: "failed", failure: "no_record" }),
       held: thread(job.pane_id!, conductorPage(now, missions.mission.id), { pane: "changed" }),
@@ -219,12 +267,17 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
         { id: 1, text: "테스트도 같이 돌려 줘", files: [], sending: false, failure: "uncertain" },
         { id: 2, text: "끝나면 PR 열어 줘", files: [], sending: false },
       ] } }),
+      leftover: thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: false } }),
+      "leftover-refused": thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: true } }),
+      "leftover-pane": thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: true } }),
       sleeping: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       waking: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       "wake-failed": thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       pictures: thread(job.pane_id!, picturesPage()),
       "picture-open": thread(job.pane_id!, picturesPage()),
       find: thread(job.pane_id!, null, { has_older: true, detached: true, newer: "idle" }),
+      background: thread(job.pane_id!, backgroundPage(now)),
+      "background-open": thread(job.pane_id!, backgroundPage(now)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -239,6 +292,8 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     });
     // After the rows, which a conversation shown over a pane is checked against.
     useUiStore.setState(state === "find" ? { overlay: "find", paneConversation: { paneId: job.pane_id!, session: "gallery" } } : { overlay: "none", paneConversation: null });
+    // A send refused for the terminal's words keeps the box's own, unsent.
+    useUiStore.setState({ sessionDrafts: state === "leftover-refused" || state === "leftover-pane" ? [{ pane: job.pane_id!, device: null, text: "테스트도 같이 돌려줘" }] : [] });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
@@ -251,6 +306,21 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       const first = document.querySelector<HTMLElement>("[data-desk-attachment-open]");
       if (!first) return false;
       first.click();
+      return true;
+    };
+    if (press()) return undefined;
+    const watch = new MutationObserver(() => { if (press()) watch.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [state]);
+
+  // The opened lines are reached as the operator reaches them: a press on each, once the conversation draws them.
+  useEffect(() => {
+    if (state !== "background-open") return undefined;
+    const press = () => {
+      const lines = [...document.querySelectorAll<HTMLElement>('[data-conversation-background-line="folded"]')];
+      if (lines.length < 2) return false;
+      lines.forEach((line) => line.click());
       return true;
     };
     if (press()) return undefined;
@@ -279,8 +349,8 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     <TooltipProvider>
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
-          {state === "find" ? <FindBar actions={actions} /> : null}
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} startedByDesk={state === "asking"} asks={state === "asking" ? ASKS : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          {state === "find" ? <FindBar actions={actions} paneId={job.pane_id!} /> : null}
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} startedByDesk={state.startsWith("asking")} asks={state === "asking" ? ASKS : state === "asking-one" ? ASKS.slice(2) : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

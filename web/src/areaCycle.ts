@@ -1,5 +1,5 @@
-// The focused-area cycle. In a View area it narrows the page MRU to that one
-// drawn area; everywhere else it walks every place the operator has been:
+// The focused-area cycle. In a View area it narrows the page MRU to the tabs
+// that one drawn area's strip shows (in focus mode, the left pane's); everywhere else it walks every place the operator has been:
 // the agent panes the keyboard has been in across devices, projects and
 // checkouts, the missions and automations whose detail was in front, and
 // Desk (issue 301). No committed selection lives here.
@@ -8,7 +8,7 @@ import { areasOf, findArea } from "./areaLayout";
 import { displaySurface, panelItem, placeItem, placeKey, recentEntries, recentPlaces, tabSurface, type CycleItem, type Surface } from "./recent";
 import { frontCheckout, type RecentPlace, type SnapshotRest } from "./snapshot";
 import { focusedPaneOf } from "./store";
-import { deskOnScreen } from "./pairView";
+import { deskOnScreen, drawnPair, stripDisplays } from "./pairView";
 import { workspaceViewOf } from "./workspace";
 import { useUiStore, type Cycle } from "./ui";
 import { keyboardOwner, type KeyboardOwner } from "./viewFocus";
@@ -47,7 +47,7 @@ export function scopedSurfaces(rest: SnapshotRest | null, scope: CycleScope): { 
   if (!area || !frame.geometry.areas.some((box) => box.id === scope.areaId)) return null;
   const surfaces = scope.kind === "agent"
     ? area.displays.filter((item) => checkout.tabs.some((tab) => tab.id === item.id)).map((item) => tabSurface(checkout, item.id, scope.deviceId))
-    : area.displays.map((item) => displaySurface(checkout, item as import("./snapshot").ViewDisplaySnapshot, scope.deviceId));
+    : stripDisplays(drawnPair(view), area).map((item) => displaySurface(checkout, item as import("./snapshot").ViewDisplaySnapshot, scope.deviceId));
   return { surfaces, active: area.active };
 }
 

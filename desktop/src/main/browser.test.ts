@@ -1225,14 +1225,18 @@ describe("a file page's links (issue 2894)", () => {
     // Ready once the host applied the route: it loads the route's address.
     await vi.waitFor(() => expect(made[0]?.loadURL).toHaveBeenCalledWith(route));
     const contents = made[0]!;
-    const opened = () => send.mock.calls.filter(([channel, event]) => channel === BROWSER_EVENT_CHANNEL && (event as { kind: string }).kind === "open").map(([, event]) => event);
+    const sent = (kind: string) => send.mock.calls.filter(([channel, event]) => channel === BROWSER_EVENT_CHANNEL && (event as { kind: string }).kind === kind).map(([, event]) => event);
+    const opened = () => sent("open");
+    const files = () => sent("open-file");
     const navigate = (url: string) => {
       const event = { preventDefault: vi.fn() };
       contents.emit("will-navigate", event, url);
       return event.preventDefault.mock.calls.length > 0;
     };
     const openWindow = (url: string, features = "") => (contents.setWindowOpenHandler.mock.calls[0]![0] as OpenHandler)({ url, disposition: features ? "new-window" : "foreground-tab", features, referrer: { url: "" } });
-    return { opened, navigate, openWindow, log };
+    // The operator's own page: on screen, as the area's sync shows it.
+    const show = () => { for (const page of (Reflect.get(subject, "pages") as Map<string, { visible: boolean }>).values()) page.visible = true; };
+    return { opened, files, navigate, openWindow, log, show };
   }
 
   it("opens a local file page's web link, a click or a window.open, as a display beside it", async () => {
@@ -1251,6 +1255,35 @@ describe("a file page's links (issue 2894)", () => {
     // Its own file links still move it in place.
     expect(navigate("file:///checkout/other.html")).toBe(false);
     expect(log.event).not.toHaveBeenCalledWith(expect.stringMatching(/refused$/), expect.objectContaining({ reason: "remote_file_boundary" }));
+  });
+
+  // The page's tab never becomes the image a report wraps in a link to
+  // itself: the file view opens it beside the page on screen, on this
+  // computer and on a device, whose route maps the link back to its file.
+  it("opens a shown file page's link to an image of its checkout in the file view beside it, a click or a window.open", async () => {
+    const local = await filePage("local\u0000/checkout", "file:///checkout/report.html", "file:///checkout/report.html");
+    // A hidden page an agent drives follows the link, as it did.
+    expect(local.navigate("file:///checkout/out/shot%201.png")).toBe(false);
+    expect(local.files()).toEqual([]);
+    local.show();
+    expect(local.navigate("file:///checkout/out/shot%201.png")).toBe(true);
+    expect(local.openWindow("file:///checkout/docs/spec.pdf").action).toBe("deny");
+    expect(local.files()).toEqual([
+      { kind: "open-file", workspace: "local\u0000/checkout", id: "preview", root: "/checkout", path: "/checkout/out/shot 1.png" },
+      { kind: "open-file", workspace: "local\u0000/checkout", id: "preview", root: "/checkout", path: "/checkout/docs/spec.pdf" },
+    ]);
+    expect(local.opened()).toEqual([]);
+    const device = await filePage("device-b\u0000/remote", "file:///remote/report.html", "http://127.0.0.1:53000/route-1/report.html");
+    device.show();
+    expect(device.navigate("http://127.0.0.1:53000/route-1/img/shot.png")).toBe(true);
+    expect(device.openWindow("http://127.0.0.1:53000/route-1/img/shot.png").action).toBe("deny");
+    expect(device.files()).toEqual([
+      { kind: "open-file", workspace: "device-b\u0000/remote", id: "preview", root: "/remote", path: "/remote/img/shot.png" },
+      { kind: "open-file", workspace: "device-b\u0000/remote", id: "preview", root: "/remote", path: "/remote/img/shot.png" },
+    ]);
+    // Another page of the checkout still moves the page in place.
+    expect(device.navigate("http://127.0.0.1:53000/route-1/other.html")).toBe(false);
+    expect(local.navigate("file:///checkout/other.html")).toBe(false);
   });
 
   it("refuses a device file page's loopback link, a click or a window.open, and opens nothing", async () => {

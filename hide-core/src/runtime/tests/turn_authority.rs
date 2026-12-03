@@ -345,19 +345,123 @@ fn a_hook_turn_the_engine_reads_as_a_stop_works_and_holds_a_fresh_letter_as_work
     assert_eq!(seen.waited, Ok(()), "the mid-turn wait is over");
 }
 
-/// Mission-23 disagreement 3: a hook that reported the turn outranks
-/// the engine's blocked prompt on the screen, yet the engine refuses input there, so
-/// the letter waits on the engine's readiness, named apart from the turn.
+/// Mission-23 disagreement 3: a hook that reports the turn working outranks
+/// the engine's blocked prompt on the screen, yet the engine refuses input
+/// there, so a letter past the mid-turn wait waits on the engine's
+/// readiness, named apart from the turn.
 #[test]
-fn the_engine_blocked_under_a_reported_turn_shows_no_approval_and_holds_as_not_ready() {
+fn the_engine_blocked_under_a_working_hook_turn_shows_no_approval_and_holds_as_not_ready() {
+    let seen = pass(&Witnesses {
+        kind: "codex",
+        engine_status: "blocked",
+        hook: Some(HookTurn::Working),
+        session: &[Read::Begun],
+    });
+    assert_eq!((seen.activity.as_str(), seen.blocked), ("working", false));
+    assert_eq!(seen.fresh, Err(Hold::Working));
+    assert_eq!(seen.waited, Err(Hold::NotReady));
+}
+
+/// with-hide/hide#3346: a menu the agent opens after a turn its hook reported
+/// ended, such as Codex's "Approaching rate limits, switch model?" near the
+/// account's usage limit, is no part of a turn any hook reports. The screen's
+/// blocked prompt is then the approval on the row, and a letter waits for it
+/// as one, instead of a row at rest whose letter waits unexplained.
+#[test]
+fn a_menu_the_screen_shows_after_a_reported_turn_ended_is_an_approval_on_both_sides() {
+    for (hook, session) in [
+        (HookTurn::Done, &[Read::Finished]),
+        (HookTurn::Idle, &[Read::Interrupted]),
+    ] {
+        for kind in ["codex", "claude"] {
+            let seen = pass(&Witnesses {
+                kind,
+                engine_status: "blocked",
+                hook: Some(hook),
+                session,
+            });
+            assert_eq!(
+                (seen.activity.as_str(), seen.demand.as_str(), seen.blocked),
+                ("stopped", "approval", true),
+                "{kind} {hook:?}"
+            );
+            assert_eq!(seen.fresh, Err(Hold::Blocked), "{kind} {hook:?}");
+            assert_eq!(seen.waited, Err(Hold::Blocked), "{kind} {hook:?}");
+        }
+    }
+}
+
+/// Operator decision 2026-12-02 (with-hide/hide#3346): a menu the operator
+/// opens with their own keys after the agent came to rest, such as `/model`,
+/// is theirs and asks nothing, while the same screen with no key since the
+/// rest is one the agent opened, which asks.
+#[test]
+fn a_menu_the_operator_opened_after_the_turn_ended_asks_nothing_and_one_the_agent_opened_asks() {
+    for kind in ["codex", "claude"] {
+        for keyed in [true, false] {
+            let at_rest = Witnesses {
+                kind,
+                engine_status: "idle",
+                hook: Some(HookTurn::Done),
+                session: &[Read::Finished],
+            };
+            let (mut runtime, actor) = synced(&at_rest);
+            if keyed {
+                runtime.note_delivery_key_at(PANE, unix_milliseconds());
+            }
+            let (payload, overlay) = sync_inputs_at(
+                &Witnesses {
+                    engine_status: "blocked",
+                    ..at_rest
+                },
+                5,
+                false,
+            );
+            let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+            let row = runtime
+                .snapshot
+                .navigator
+                .agents
+                .iter()
+                .find(|row| row.pane_id == PANE)
+                .expect("the agent is a row");
+            let now = unix_milliseconds();
+            let waited = verdict(&runtime, &actor, now - 3_600_000, now);
+            if keyed {
+                assert_eq!(
+                    (row.activity.as_str(), row.blocked),
+                    ("stopped", false),
+                    "{kind}: the operator's menu"
+                );
+                // The engine refuses input there, so a letter waits on its
+                // readiness, as under a working turn, not on an approval.
+                assert_eq!(waited, Err(Hold::NotReady), "{kind}: the operator's menu");
+            } else {
+                assert_eq!(
+                    (row.activity.as_str(), row.demand.as_str(), row.blocked),
+                    ("stopped", "approval", true),
+                    "{kind}: the agent's menu"
+                );
+                assert_eq!(waited, Err(Hold::Blocked), "{kind}: the agent's menu");
+            }
+        }
+    }
+}
+
+/// A plan the session read says waits for approval stays the agent's own
+/// question on a screen the engine reads blocked after the turn ended: the
+/// Enter that approves it starts the operator's next request, which a
+/// permission's Enter would not.
+#[test]
+fn a_plan_approval_the_screen_reads_blocked_after_the_turn_ended_stays_the_session_s() {
     let seen = pass(&Witnesses {
         kind: "codex",
         engine_status: "blocked",
         hook: Some(HookTurn::Done),
-        session: &[Read::Finished],
+        session: &[Read::PlanProposed],
     });
-    assert_eq!((seen.activity.as_str(), seen.blocked), ("stopped", false));
-    assert_eq!(seen.fresh, Err(Hold::NotReady));
+    assert!(seen.blocked);
+    assert_eq!(seen.waited, Err(Hold::AwaitingOperator));
 }
 
 /// With no hook turn, the engine's blocked prompt is the approval on both sides.
@@ -724,6 +828,140 @@ fn a_stop_the_screen_refused_at_rest_ends_the_turn_the_row_showed_working() {
         runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
         Err("agent_not_working")
     );
+}
+
+/// mission-115 words-back: Claude Code gives a stopped turn's words back to
+/// its terminal input. The doorbell's step reads a turn stopped by a key
+/// that rests, off the lock and once per stop, for what that input holds,
+/// which the strip shows; only for an agent version whose composer check
+/// passed, as letters read it; a key typed into the pane lets the strip go
+/// without another read for the same stop, and a turn that finished is not
+/// read at all (`runtime/leftover.rs`).
+#[test]
+fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go() {
+    const TYPED: &str =
+        include_str!("../../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+    let stopped = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Idle),
+        session: &[Read::Interrupted],
+    };
+    let (mut runtime, _) = synced(&stopped);
+    let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+        "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+            text: TYPED.to_owned(),
+            truncated: false,
+        }),
+        other => panic!("only a screen read, got {other}"),
+    });
+    crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+    let owner = std::sync::Mutex::new(runtime);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let step = || crate::delivery::doorbell::leftovers(&owner, &stop, 8);
+
+    assert_eq!(step(), 0, "a version not seen read empty is not read");
+    assert!(fake.calls_of("read_screen").is_empty());
+    crate::runtime::delivery::tests::trust_claude(&mut owner.lock().unwrap(), "2.1.0");
+    assert_eq!(step(), 1);
+    assert_eq!(
+        owner.lock().unwrap().leftover_snapshot(PANE),
+        Some(crate::model::ThreadLeftover {
+            text: "hello 안녕하세요".to_owned(),
+            refused: false,
+        })
+    );
+    assert_eq!(step(), 0, "read once per stop");
+    assert!(
+        owner.lock().unwrap().leftover_snapshot(PANE).is_some(),
+        "nothing moved"
+    );
+
+    owner
+        .lock()
+        .unwrap()
+        .note_delivery_key_at(PANE, unix_milliseconds());
+    assert_eq!(step(), 0, "the same stop is not read again");
+    assert_eq!(
+        owner.lock().unwrap().leftover_snapshot(PANE),
+        None,
+        "a key lets it go"
+    );
+    assert_eq!(fake.calls_of("read_screen").len(), 1);
+
+    let finished = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let (mut runtime, _) = synced(&finished);
+    crate::runtime::delivery::tests::trust_claude(&mut runtime, "2.1.0");
+    assert!(runtime.leftover_reads_due().is_empty(), "a finished turn");
+}
+
+/// Review round 2 (words-back R2-3): a phone reply the write refused tells
+/// the core what the terminal's input held (`pane_input_unsent` with
+/// `held`): its words make the strip, refused; an empty string, which
+/// `그대로 보내기` meeting an empty input sends, lets it go; a refusal that
+/// says nothing of the input leaves it as it was.
+#[test]
+fn a_phone_reply_refused_for_words_left_sets_the_strip_and_an_empty_input_lets_it_go() {
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    let unsent = |runtime: &mut Runtime, held: serde_json::Value| {
+        runtime.dispatch_json(
+            &serde_json::to_vec(&serde_json::json!({"schema_version": SCHEMA_VERSION,
+                "kind": "pane_input_unsent", "payload": {"pane_id": PANE, "held": held}}))
+            .unwrap(),
+        )
+    };
+    unsent(&mut runtime, serde_json::json!("로그인 버그 고쳐줘"));
+    assert_eq!(
+        runtime.leftover_snapshot(PANE),
+        Some(crate::model::ThreadLeftover {
+            text: "로그인 버그 고쳐줘".to_owned(),
+            refused: true,
+        })
+    );
+    unsent(&mut runtime, serde_json::Value::Null);
+    assert!(
+        runtime.leftover_snapshot(PANE).is_some(),
+        "said nothing of the input"
+    );
+    unsent(&mut runtime, serde_json::json!(""));
+    assert_eq!(runtime.leftover_snapshot(PANE), None);
+}
+
+/// A send refused for words the terminal's input holds shows them refused
+/// until the agent's state moves, which a submission does.
+#[test]
+fn a_send_refused_for_words_left_shows_them_until_the_agents_state_moves() {
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    runtime.note_leftover(PANE, Some("로그인 버그 고쳐줘".to_owned()), true);
+    assert_eq!(
+        runtime.leftover_snapshot(PANE).map(|left| left.refused),
+        Some(true)
+    );
+    let working = Witnesses {
+        engine_status: "working",
+        session: &[Read::Begun],
+        ..witnesses
+    };
+    ingest_at(&mut runtime, &working, 9, false);
+    runtime.follow_leftovers();
+    assert_eq!(runtime.leftover_snapshot(PANE), None);
 }
 
 /// One more sync pass over `witnesses` at the engine's state `seq`.

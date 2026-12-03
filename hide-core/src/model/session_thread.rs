@@ -62,8 +62,6 @@ pub enum ThreadOlder {
     #[default]
     Idle,
     Loading,
-    /// The thread already holds as many pages as it keeps.
-    Capacity,
     Failed,
 }
 
@@ -142,13 +140,13 @@ pub struct SessionThreadSnapshot {
     pub has_older: bool,
     pub older: ThreadOlder,
     /// The kept pages end before the record does: a find moved them to an
-    /// older hit (`session_thread_find`), so no live page is read and `tail`
+    /// older hit (`session_thread_find`), or reading older went past the
+    /// pages kept (`session_thread_older`), so no live page is read and `tail`
     /// is empty until reading newer (`session_thread_newer`) reaches the
     /// record's end, or the screen reopens at the newest page.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub detached: bool,
-    /// The read of the page after the newest kept one, while detached;
-    /// never `capacity`, since reading newer lets the oldest page go.
+    /// The read of the page after the newest kept one, while detached.
     pub newer: ThreadOlder,
     /// The page the session is still writing, read again as it writes.
     pub tail: Option<Arc<ThreadPageSnapshot>>,
@@ -156,11 +154,26 @@ pub struct SessionThreadSnapshot {
     /// The operator's words that wait for the pane's agent to rest (PRD
     /// desk-queue); none while it holds none.
     pub queue: Option<InputQueueSnapshot>,
+    /// Words the pane's terminal input holds, which the strip above the box
+    /// shows (`runtime/leftover.rs`); none while it holds none or was not
+    /// read.
+    pub leftover: Option<ThreadLeftover>,
     /// The model and effort the session runs with as Hide knows them: what
     /// its start named, or the last a session input changed; each absent
     /// for the CLI's own (docs/ARCHITECTURE.md, A session's model and
     /// effort).
     pub choice: hide_agent_adapter::LaunchChoice,
+}
+
+/// Words left in a pane's terminal input, as the strip above every
+/// conversation box shows them (`docs/delivery.md`, Words left in the
+/// terminal's input).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ThreadLeftover {
+    /// What the terminal's input shows, line by line as the agent drew it.
+    pub text: String,
+    /// A send was refused for them: `터미널 입력칸에 남은 말이 있어 안 보냈어요`.
+    pub refused: bool,
 }
 
 /// Whether a pane's waiting words go at its agent's rests

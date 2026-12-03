@@ -15,6 +15,21 @@ ALTER TABLE ledger_titles ADD COLUMN analysed_start INTEGER;
 ALTER TABLE ledger_titles ADD COLUMN analysed_end INTEGER;
 ";
 
+/// The name a person gave a session in Hide and the agent's manual title
+/// it was given over (`session_names`). Version 20.
+pub(super) const NAME_SCHEMA: &str = "
+ALTER TABLE ledger_titles ADD COLUMN hide_name TEXT;
+ALTER TABLE ledger_titles ADD COLUMN hide_over TEXT;
+";
+
+/// Whether `hide_over` is a complete read's title (`session_names::Settled`).
+/// It came after the first stores of version 20 were made, so it is added by
+/// its column, not by the version; a name such a store holds was given over
+/// a known title.
+pub(super) const NAME_READ_SCHEMA: &str = "
+ALTER TABLE ledger_titles ADD COLUMN hide_over_read INTEGER NOT NULL DEFAULT 1;
+";
+
 pub(super) const SCHEMA: &str = "
 ALTER TABLE session_parents ADD COLUMN parent_device TEXT NOT NULL DEFAULT '';
 UPDATE session_parents SET parent_device=device;
@@ -672,6 +687,9 @@ impl LinkStore {
         if let LedgerCall::Plans = &call {
             return self.ledger_plans().map(LedgerAnswer::Plans);
         }
+        if let LedgerCall::SessionNames = &call {
+            return self.ledger_session_names().map(LedgerAnswer::SessionNames);
+        }
         if let LedgerCall::FoldAsk {
             session,
             id,
@@ -703,6 +721,7 @@ impl LinkStore {
             | LedgerCall::Metadata(_)
             | LedgerCall::SaveMetadata { .. }
             | LedgerCall::Plans
+            | LedgerCall::SessionNames
             | LedgerCall::FoldAsk { .. } => {
                 unreachable!()
             }
@@ -1008,6 +1027,8 @@ impl LinkStore {
                 if !indexed {
                     return Err("ledger_metadata_session_not_indexed".into());
                 }
+                // The manual title the label carries is a complete read's
+                // (`session_names`), as the title writer's.
                 tx.execute("INSERT INTO ledger_titles(device,agent,id,goal,summary,label_at,analysed_start,analysed_end,native_title,manual_title) \
                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(device,agent,id) DO UPDATE SET \
                     native_title=excluded.native_title,manual_title=excluded.manual_title,goal=excluded.goal,summary=excluded.summary,label_at=excluded.label_at,analysed_start=excluded.analysed_start,analysed_end=excluded.analysed_end \
@@ -1073,19 +1094,43 @@ impl LinkStore {
                 native_title,
                 manual_title,
                 state,
+                settled,
             } => {
+                // The manual title moves only with a read that reached the end:
+                // a read still catching up past an older rename leaves it as
+                // the last complete read left it, so that rename is not the
+                // agent's latest (`session_names`).
                 tx.execute(
-                    "INSERT INTO ledger_titles(device,agent,id,native_title,manual_title,state) VALUES(?1,?2,?3,?4,?5,?6) \
+                    "INSERT INTO ledger_titles(device,agent,id,native_title,manual_title,state) VALUES(?1,?2,?3,?4,CASE WHEN ?7 THEN ?5 END,?6) \
                     ON CONFLICT(device,agent,id) DO UPDATE SET native_title=excluded.native_title, \
-                    manual_title=excluded.manual_title,state=excluded.state",
+                    manual_title=CASE WHEN ?7 THEN ?5 ELSE ledger_titles.manual_title END, \
+                    state=excluded.state",
                     params![
                         session.device_id,
                         session.agent,
                         session.session_id,
                         native_title,
                         manual_title,
-                        state
+                        state,
+                        settled
                     ],
+                )
+                .map_err(failed)?;
+            }
+            LedgerUpdate::Name { session, name } => {
+                let (name, over, over_read) = match name {
+                    None => (None, None, true),
+                    Some(hide) => match &hide.over {
+                        crate::session_names::Settled::Unread => (Some(&hide.name), None, false),
+                        crate::session_names::Settled::Read(over) => {
+                            (Some(&hide.name), over.as_ref(), true)
+                        }
+                    },
+                };
+                tx.execute(
+                    "INSERT INTO ledger_titles(device,agent,id,hide_name,hide_over,hide_over_read) VALUES(?1,?2,?3,?4,?5,?6) \
+                    ON CONFLICT(device,agent,id) DO UPDATE SET hide_name=excluded.hide_name,hide_over=excluded.hide_over,hide_over_read=excluded.hide_over_read",
+                    params![session.device_id, session.agent, session.session_id, name, over, over_read],
                 )
                 .map_err(failed)?;
             }
@@ -1646,6 +1691,40 @@ impl LinkStore {
         Ok(FoldAsk::Folded)
     }
 
+    /// Every Hide name; a rename past `session_names::NAME_LIMIT` is refused.
+    pub fn ledger_session_names(
+        &self,
+    ) -> Result<Vec<(SessionIdentity, crate::session_names::HideName)>, String> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT device,agent,id,hide_name,hide_over,hide_over_read FROM ledger_titles \
+                 WHERE hide_name IS NOT NULL",
+            )
+            .map_err(failed)?;
+        statement
+            .query_map([], |r| {
+                Ok((
+                    SessionIdentity {
+                        device_id: r.get(0)?,
+                        agent: r.get(1)?,
+                        session_id: r.get(2)?,
+                    },
+                    crate::session_names::HideName {
+                        name: r.get(3)?,
+                        over: if r.get(5)? {
+                            crate::session_names::Settled::Read(r.get(4)?)
+                        } else {
+                            crate::session_names::Settled::Unread
+                        },
+                    },
+                ))
+            })
+            .map_err(failed)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(failed)
+    }
+
     /// Every saved plan, for the core to hold (PRD hide-plan D-30). A row
     /// this build cannot read is left out with a diagnostic, never guessed.
     pub fn ledger_plans(&self) -> Result<Vec<crate::plans::Plan>, String> {
@@ -1839,18 +1918,30 @@ impl LinkStore {
         record.plan = self
             .session_plan(session)?
             .map(|plan| Box::new(crate::plans::view_of(&plan, "")));
-        if let Some((native, manual, state, omitted)) = self
+        if let Some((native, manual, name, over, over_read, state, omitted)) = self
             .connection
             .query_row(
-                "SELECT native_title,manual_title,state,omitted_requests FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
+                "SELECT native_title,manual_title,hide_name,hide_over,hide_over_read,state,omitted_requests FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
                 args,
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, u64>(3)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get::<_, u64>(6)?,
+                    ))
+                },
             )
             .optional()
             .map_err(failed)?
         {
             record.native_title = native;
-            record.manual_title = manual;
+            // The person-given name: Hide's or the agent's, whichever came later.
+            record.manual_title =
+                crate::session_names::shown_of_columns(manual, name, over, over_read);
             record.state = state;
             record.omitted_requests = omitted;
         }
@@ -2309,12 +2400,15 @@ impl LinkStore {
             (SELECT native_title FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
             (SELECT manual_title FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
             (SELECT line FROM ledger_turns WHERE device=?1 AND agent=?2 AND id=?3 AND line<>'' ORDER BY offset DESC LIMIT 1), \
-            (SELECT at FROM ledger_sightings WHERE device=?1 AND agent=?2 AND id=?3 AND kind='commit')").map_err(failed)?;
+            (SELECT at FROM ledger_sightings WHERE device=?1 AND agent=?2 AND id=?3 AND kind='commit'), \
+            (SELECT hide_name FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
+            (SELECT hide_over FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
+            (SELECT hide_over_read FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3)").map_err(failed)?;
         let mut summaries = Vec::new();
         let mut lines = 0;
         for session in sessions {
             let identity = identity(&session.key);
-            let (goal, native, manual, last_line, committed_at) = statement
+            let (goal, native, manual, last_line, committed_at, name, over, over_read) = statement
                 .query_row(
                     params![identity.device_id, identity.agent, identity.session_id],
                     |r| {
@@ -2324,10 +2418,14 @@ impl LinkStore {
                             r.get::<_, Option<String>>(2)?,
                             r.get::<_, Option<String>>(3)?,
                             r.get::<_, Option<i64>>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, Option<String>>(6)?,
+                            r.get::<_, Option<bool>>(7)?.unwrap_or(true),
                         ))
                     },
                 )
                 .map_err(failed)?;
+            let manual = crate::session_names::shown_of_columns(manual, name, over, over_read);
             let open_missed = counts.get(&identity).copied().unwrap_or(0);
             let asks_open = asking.contains(&identity);
             let all = if open_missed > 0 || asks_open {
@@ -2437,7 +2535,7 @@ impl LinkStore {
             values.push_str(" UNION ALL SELECT r.device,r.agent,r.id,r.goal,r.at,'flow',NULL FROM ledger_chapters r JOIN scoped s USING(device,agent,id)");
         }
         if options.include_titles {
-            values.push_str(" UNION ALL SELECT t.device,t.agent,t.id,t.manual_title,COALESCE(s.last_request_at,s.ended_at,s.started_at,0),'title',NULL FROM ledger_titles t JOIN scoped s USING(device,agent,id) WHERE t.manual_title IS NOT NULL UNION ALL SELECT t.device,t.agent,t.id,t.native_title,COALESCE(s.last_request_at,s.ended_at,s.started_at,0),'title',NULL FROM ledger_titles t JOIN scoped s USING(device,agent,id) WHERE t.native_title IS NOT NULL AND t.native_title IS NOT t.manual_title");
+            values.push_str(" UNION ALL SELECT t.device,t.agent,t.id,t.manual_title,COALESCE(s.last_request_at,s.ended_at,s.started_at,0),'title',NULL FROM ledger_titles t JOIN scoped s USING(device,agent,id) WHERE t.manual_title IS NOT NULL UNION ALL SELECT t.device,t.agent,t.id,t.native_title,COALESCE(s.last_request_at,s.ended_at,s.started_at,0),'title',NULL FROM ledger_titles t JOIN scoped s USING(device,agent,id) WHERE t.native_title IS NOT NULL AND t.native_title IS NOT t.manual_title UNION ALL SELECT t.device,t.agent,t.id,t.hide_name,COALESCE(s.last_request_at,s.ended_at,s.started_at,0),'title',NULL FROM ledger_titles t JOIN scoped s USING(device,agent,id) WHERE t.hide_name IS NOT NULL");
         }
         let goal = if summaries {
             "(SELECT goal FROM ledger_chapters c WHERE c.device=s.device AND c.agent=s.agent AND c.id=s.id ORDER BY at DESC LIMIT 1)"
@@ -2469,11 +2567,12 @@ impl LinkStore {
             ), totals AS (
                 SELECT device,agent,id,MAX(at) at,COUNT(*) count FROM matched GROUP BY device,agent,id
             ), candidates AS (
-                SELECT s.device,s.agent,s.id,COALESCE(t.manual_title,{goal},t.native_title) title,
+                SELECT s.device,s.agent,s.id,t.manual_title manual,
                     s.cwd,s.project,s.status,
                     CASE WHEN ?2 THEN MAX(COALESCE(s.last_request_at,0),COALESCE(s.ended_at,0),COALESCE(s.started_at,0),COALESCE(m.at,0)) ELSE m.at END activity,
                     CASE WHEN ?2 THEN 0 ELSE COALESCE(m.count,0) END match_count,
-                    (SELECT COUNT(*) FROM ledger_requests r WHERE r.device=s.device AND r.agent=s.agent AND r.id=s.id AND r.author='"operator"' AND r.letter_from IS NULL) request_count
+                    (SELECT COUNT(*) FROM ledger_requests r WHERE r.device=s.device AND r.agent=s.agent AND r.id=s.id AND r.author='"operator"' AND r.letter_from IS NULL) request_count,
+                    t.hide_name,t.hide_over,{goal} goal,t.native_title native,t.hide_over_read over_read
                 FROM scoped s LEFT JOIN totals m USING(device,agent,id) LEFT JOIN ledger_titles t USING(device,agent,id)
                 WHERE ?2 OR m.count>0
             ) SELECT c.*,
@@ -2514,9 +2613,17 @@ impl LinkStore {
                 ],
                 |r| {
                     let agent: String = r.get(1)?;
-                    let title = r
-                        .get::<_, Option<String>>(3)?
-                        .unwrap_or_else(|| crate::sidebar::provider_name(Some(&agent)));
+                    // The person-given name, then Hide AI's goal, then the
+                    // agent's automatic title, as a row names the session.
+                    let title = crate::session_names::shown_of_columns(
+                        r.get(3)?,
+                        r.get(10)?,
+                        r.get(11)?,
+                        r.get::<_, Option<bool>>(14)?.unwrap_or(true),
+                    )
+                    .or(r.get::<_, Option<String>>(12)?)
+                    .or(r.get::<_, Option<String>>(13)?)
+                    .unwrap_or_else(|| crate::sidebar::provider_name(Some(&agent)));
                     Ok((
                         SessionSearchHit {
                             session: SessionIdentity {
@@ -2534,7 +2641,7 @@ impl LinkStore {
                             match_count: r.get(8)?,
                             request_count: r.get(9)?,
                         },
-                        r.get::<_, String>(10)?,
+                        r.get::<_, String>(15)?,
                     ))
                 },
             )

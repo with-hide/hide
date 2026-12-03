@@ -181,6 +181,11 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "serialize_optional_shared")]
     pub desk_live: Option<Arc<DeskLiveSnapshot>>,
+    /// Hide Bot's thread rows, counts and Needs You rows, its own section so
+    /// a row's change never resends a conversation (PRD hide-bot-threads).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_optional_shared")]
+    pub desk_threads: Option<Arc<DeskThreadsSection>>,
     /// The sessions Desk started, its own section so a card's change never
     /// resends the conversation.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -804,6 +809,11 @@ pub struct OpenedViewSnapshot {
     /// unseen-agent-views B10).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unseen: bool,
+    /// When it was last opened, in unix milliseconds: the stamp the list is
+    /// ordered by, so the time and the order cannot disagree. Absent for a
+    /// View stored before opens were stamped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened_unix_ms: Option<u64>,
 }
 
 /// A View a session record's session, or one of its descendants, opened:
@@ -1437,6 +1447,11 @@ pub struct ProfileSnapshot {
     pub program: Option<String>,
     /// The names of the variables it adds; their values stay on the node.
     pub env_keys: Vec<String>,
+    /// The names of those that hold no value there, as its node listed
+    /// them: what a settings copy says is left to fill (mission-121). The
+    /// shell reads that from the copy, not here.
+    #[serde(skip)]
+    pub empty_env_keys: Vec<String>,
     pub version: u64,
     /// Where its pieces are; `None` until the kit judged this version.
     pub install: Option<ProfileInstall>,
@@ -1523,6 +1538,7 @@ impl ProfilesSnapshot {
                     }),
                     program: profile.program.clone(),
                     env_keys: profile.env_keys.clone(),
+                    empty_env_keys: profile.empty_env_keys.clone(),
                     version: profile.version,
                     install: profile.removing.then_some(ProfileInstall::Removing),
                     folder: None,
@@ -2848,6 +2864,16 @@ pub struct SidebarAgentSnapshot {
     /// `contracts/hided-ws.schema.json`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolWorkSnapshot>,
+    /// The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26,
+    /// D-33): a session the thread started under itself, or one delegated
+    /// below it, unless it or a session above it conducts a mission (D-39).
+    /// The thread answers what the row asks first, so nothing on the row
+    /// calls the operator; the thread's own Needs You line does when it
+    /// must (`DeskThreadAskKind::Session`). Set by the runtime from the
+    /// coordination ledger, so a session read never makes it; absent for
+    /// every other row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_thread: Option<u64>,
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home or an
     /// external tool keeps, while it asks nothing of the operator. Written
@@ -3795,6 +3821,14 @@ impl TabNaming {
     }
 }
 
+/// The answer to the shell's last `session_rename`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SessionRenameSnapshot {
+    pub request_id: String,
+    /// `succeeded` or `failed`; the reason goes to the diagnostic log.
+    pub phase: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TabRenameSnapshot {
     pub request_id: String,
@@ -3981,8 +4015,8 @@ pub struct PaneChildrenSnapshot {
     pub chips: Vec<AgentChipSnapshot>,
     /// Whether Hide hears this pane's session, for the pane header's "Not
     /// connected" chip (PRD settings-cleanup B26 to B31). `None` on an agent
-    /// whose session Hide cannot reopen to connect it (Grok, OpenCode, Pi,
-    /// omp, Cursor: B19) and on one whose hook is switched off or whose machine
+    /// whose session Hide cannot reopen to connect it (Grok, Pi, omp,
+    /// Cursor: B19) and on one whose hook is switched off or whose machine
     /// the core has not read yet. Derived from the same observation as
     /// `instrumented` above, never a second detector.
     pub connection: Option<PaneConnectionSnapshot>,
@@ -7097,6 +7131,22 @@ pub(crate) fn default_font_size() -> f32 {
     13.0
 }
 
+/// The bounds of Appearance's Interface text slider, in CSS pixels
+/// (`FONT_SIZE_MIN` and `FONT_SIZE_MAX` in `web/src/settings.ts`).
+pub const FONT_SIZE_MIN: f32 = 11.0;
+pub const FONT_SIZE_MAX: f32 = 17.0;
+
+pub(crate) fn font_size_fits(size: f32) -> bool {
+    (FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&size)
+}
+
+/// Whether `hex` is an accent Appearance can choose: `#` and six hex digits.
+pub(crate) fn accent_hex_fits(hex: &str) -> bool {
+    hex.len() == 7
+        && hex.starts_with('#')
+        && hex[1..].chars().all(|digit| digit.is_ascii_hexdigit())
+}
+
 /// The bounds of Appearance's Terminal text slider, in CSS pixels; the
 /// default is the `--text-terminal-base` token every terminal drew before
 /// the setting existed.
@@ -8578,6 +8628,7 @@ pub struct StatusSnapshot {
     pub start_profiles: BTreeMap<String, StartProfilesSnapshot>,
     pub server_discovery: ServerDiscoverySnapshot,
     pub tab_rename: Option<TabRenameSnapshot>,
+    pub session_rename: Option<SessionRenameSnapshot>,
     pub engine: ProviderStatusSnapshot,
     /// What this machine's Herdr save offers to import into the core's own
     /// engine (PRD engine-bundle-4-herdr-removal); absent while there is
@@ -8597,6 +8648,11 @@ pub struct StatusSnapshot {
     /// agent-profiles B2-B13); absent until one was made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_profile_answer: Option<crate::agent_profiles::ProfileAnswer>,
+    /// Each machine that asked to copy its settings onto this one, by its
+    /// key, while it is connected (mission-121, `settings_copy`): its
+    /// preview, how each chosen item ended and what is left to do here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings_copy: BTreeMap<String, crate::settings_copy::SettingsCopy>,
     /// What the latest store requests came to, oldest first, at most
     /// `kit_store::ANSWER_LIMIT` (PRD skill-mcp-manager): a request finds its
     /// own by id.
@@ -8922,7 +8978,7 @@ pub struct BackgroundAiProviderSnapshot {
     pub device_id: Option<String>,
     pub label: String,
     /// The id the Agents tab and the logos key the same agent by: the kit's
-    /// adapter id (`claude-code`, `codex`, `grok`, `opencode`, `pi`,
+    /// adapter id (`claude-code`, `codex`, `grok`, `pi`, `omp`,
     /// `antigravity`).
     pub agent: String,
     /// The availability class the provider layer reported: `ready`,
@@ -8933,7 +8989,7 @@ pub struct BackgroundAiProviderSnapshot {
     /// view builds a sentence out of `state`.
     pub headline: String,
     /// The provider layer's own reason code, when its state carries one
-    /// (`cannot_guarantee_read_only`, `model_not_offered:<model>`).
+    /// (`antigravity_read_only_missing`, `model_not_offered:<model>`).
     pub message: Option<String>,
     /// Whether the agent's program was found; false only for
     /// `not_installed`.
@@ -9410,6 +9466,7 @@ impl Snapshot {
             status: StatusSnapshot {
                 start_profiles: BTreeMap::new(),
                 tab_rename: None,
+                session_rename: None,
                 // The engine's status until the session sync first answers.
                 engine: ProviderStatusSnapshot {
                     state: "unconfigured".to_owned(),
@@ -9424,6 +9481,7 @@ impl Snapshot {
                 ssh_hosts: SshHostsSnapshot::default(),
                 machine_profiles: MachineProfilesSnapshot::default(),
                 agent_profile_answer: None,
+                settings_copy: BTreeMap::new(),
                 store_answers: Vec::new(),
                 store_asks: Vec::new(),
                 diagnostics: Vec::new(),
@@ -9451,6 +9509,7 @@ impl Snapshot {
             suggestions: None,
             desk: None,
             desk_live: None,
+            desk_threads: None,
             desk_jobs: None,
             desk_mentions: None,
             session_cards: None,
@@ -9515,6 +9574,7 @@ pub struct SnapshotDeltaPayload {
     pub suggestions: Option<Arc<SuggestionsSnapshot>>,
     pub desk: Option<Arc<DeskSnapshot>>,
     pub desk_live: Option<Arc<DeskLiveSnapshot>>,
+    pub desk_threads: Option<Arc<DeskThreadsSection>>,
     pub desk_jobs: Option<Arc<DeskJobsSnapshot>>,
     pub desk_mentions: Option<Arc<DeskMentionsSnapshot>>,
     pub session_cards: Option<Arc<SessionCardsSnapshot>>,
@@ -9577,6 +9637,8 @@ pub struct SnapshotDeltaWire<'a> {
     pub desk: Option<&'a DeskSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desk_live: Option<&'a DeskLiveSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desk_threads: Option<&'a DeskThreadsSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desk_jobs: Option<&'a DeskJobsSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9651,6 +9713,7 @@ impl<'a> SnapshotDeltaWire<'a> {
             desk_live: payload.desk_live.as_deref(),
             desk_jobs: payload.desk_jobs.as_deref(),
             desk_mentions: payload.desk_mentions.as_deref(),
+            desk_threads: payload.desk_threads.as_deref(),
             session_cards: payload.session_cards.as_deref(),
             desk_commands: payload.desk_commands.as_deref(),
             access: payload.access.as_deref(),
@@ -10629,6 +10692,95 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "profiles_state", &profiles_states);
         checked.insert("profiles_state");
+
+        {
+            use crate::settings_copy::{CopyState, FollowUp, Item, Outcome, RowFailure};
+            for variant in Item::ALL {
+                match variant {
+                    Item::Appearance
+                    | Item::Mission
+                    | Item::Models
+                    | Item::HideAi
+                    | Item::SleepAfter
+                    | Item::IssueLink
+                    | Item::Labs
+                    | Item::Skills
+                    | Item::Agents
+                    | Item::Profiles => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_item", &Item::ALL);
+            checked.insert("settings_copy_item");
+            let states = [
+                CopyState::Asking,
+                CopyState::Offered,
+                CopyState::Failed,
+                CopyState::Applying,
+                CopyState::Applied,
+            ];
+            for variant in states {
+                match variant {
+                    CopyState::Asking
+                    | CopyState::Offered
+                    | CopyState::Failed
+                    | CopyState::Applying
+                    | CopyState::Applied => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_state", &states);
+            checked.insert("settings_copy_state");
+            let outcomes = [Outcome::Copied, Outcome::Failed];
+            for variant in outcomes {
+                match variant {
+                    Outcome::Copied | Outcome::Failed => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_outcome", &outcomes);
+            checked.insert("settings_copy_outcome");
+            let failures = [RowFailure::ConnectionEnded, RowFailure::Failed];
+            for variant in failures {
+                match variant {
+                    RowFailure::ConnectionEnded | RowFailure::Failed => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_row_failure", &failures);
+            checked.insert("settings_copy_row_failure");
+            let follow_ups = [
+                FollowUp::AgentSignIn {
+                    agent: String::new(),
+                },
+                FollowUp::ProfileVariable {
+                    agent: String::new(),
+                    profile: String::new(),
+                    variable: String::new(),
+                },
+                FollowUp::CodeHostSignIn {
+                    host: String::new(),
+                    command: String::new(),
+                },
+                FollowUp::McpKey {
+                    server: String::new(),
+                    key: String::new(),
+                },
+            ];
+            let kinds: Vec<serde_json::Value> = follow_ups
+                .iter()
+                .map(|variant| {
+                    match variant {
+                        FollowUp::AgentSignIn { .. }
+                        | FollowUp::ProfileVariable { .. }
+                        | FollowUp::CodeHostSignIn { .. }
+                        | FollowUp::McpKey { .. } => {}
+                    }
+                    serde_json::to_value(variant).unwrap()["kind"].clone()
+                })
+                .collect();
+            assert_eq!(
+                contract["settings_copy_follow_up"],
+                serde_json::Value::from(kinds)
+            );
+            checked.insert("settings_copy_follow_up");
+        }
 
         let sleep_causes = [crate::agent_sleep::SleepCause::MemoryPressure];
         for variant in sleep_causes {
@@ -12068,16 +12220,10 @@ mod wire_enum_tests {
         assert_wire(&contract, "suggestions_status", &statuses);
         checked.insert("suggestions_status");
 
-        let ai = [
-            SuggestionsAi::Ready,
-            SuggestionsAi::NotReady,
-            SuggestionsAi::CannotInvestigate,
-        ];
+        let ai = [SuggestionsAi::Ready, SuggestionsAi::NotReady];
         for variant in ai {
             match variant {
-                SuggestionsAi::Ready
-                | SuggestionsAi::NotReady
-                | SuggestionsAi::CannotInvestigate => {}
+                SuggestionsAi::Ready | SuggestionsAi::NotReady => {}
             }
         }
         assert_wire(&contract, "suggestions_ai", &ai);
@@ -12310,18 +12456,6 @@ mod wire_enum_tests {
         checked.insert("desk_agent_state");
         assert_wire(
             &contract,
-            "desk_host_state",
-            &[
-                DeskHostState::Idle,
-                DeskHostState::Starting,
-                DeskHostState::Ready,
-                DeskHostState::Thinking,
-                DeskHostState::Stopped,
-            ],
-        );
-        checked.insert("desk_host_state");
-        assert_wire(
-            &contract,
             "desk_reply_state",
             &[DeskReplyState::Done, DeskReplyState::Stopped],
         );
@@ -12394,15 +12528,38 @@ mod wire_enum_tests {
         assert_wire(
             &contract,
             "desk_mention_kind",
-            &[DeskMentionKind::Session, DeskMentionKind::Project],
+            &[
+                DeskMentionKind::Session,
+                DeskMentionKind::Project,
+                DeskMentionKind::Thread,
+            ],
         );
         checked.insert("desk_mention_kind");
         assert_wire(
             &contract,
-            "desk_carried",
-            &[DeskCarried::All, DeskCarried::Trimmed, DeskCarried::None],
+            "desk_thread_state",
+            &[
+                DeskThreadState::Asking,
+                DeskThreadState::Thinking,
+                DeskThreadState::Waiting,
+                DeskThreadState::Stopped,
+                DeskThreadState::Working,
+                DeskThreadState::Done,
+            ],
         );
-        checked.insert("desk_carried");
+        checked.insert("desk_thread_state");
+        assert_wire(
+            &contract,
+            "desk_thread_blocked",
+            &[
+                DeskThreadBlocked::AgentOff,
+                DeskThreadBlocked::NotInstalled,
+                DeskThreadBlocked::SignedOut,
+                DeskThreadBlocked::NodeMissing,
+                DeskThreadBlocked::InstallFailed,
+            ],
+        );
+        checked.insert("desk_thread_blocked");
         assert_wire(
             &contract,
             "desk_job_state",
@@ -12529,18 +12686,10 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "session_thread_pane", &thread_panes);
         checked.insert("session_thread_pane");
-        let thread_older = [
-            ThreadOlder::Idle,
-            ThreadOlder::Loading,
-            ThreadOlder::Capacity,
-            ThreadOlder::Failed,
-        ];
+        let thread_older = [ThreadOlder::Idle, ThreadOlder::Loading, ThreadOlder::Failed];
         for variant in thread_older {
             match variant {
-                ThreadOlder::Idle
-                | ThreadOlder::Loading
-                | ThreadOlder::Capacity
-                | ThreadOlder::Failed => {}
+                ThreadOlder::Idle | ThreadOlder::Loading | ThreadOlder::Failed => {}
             }
         }
         assert_wire(&contract, "session_thread_older", &thread_older);

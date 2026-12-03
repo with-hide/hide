@@ -300,15 +300,12 @@ fn claude_usage(
     match api() {
         Ok(windows) => Ok(json!({ "usage_api": windows }).to_string()),
         Err(failure) => {
-            eprintln!(
-                "{}",
-                json!({
-                    "component": "usage",
-                    "kind": "claude_usage_api_failed",
-                    "reason": failure.kind,
-                    "status": failure.status,
-                })
-            );
+            hide_platform::diagnostic!(json!({
+                "component": "usage",
+                "kind": "claude_usage_api_failed",
+                "reason": failure.kind,
+                "status": failure.status,
+            }));
             text().map(|text| json!({ "usage_text": text }).to_string())
         }
     }

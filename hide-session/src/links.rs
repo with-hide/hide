@@ -334,7 +334,7 @@ impl LinkAccumulator {
     }
 
     /// The pull requests one tool call named, at the call's time.
-    pub(crate) fn named(&mut self, named: Vec<crate::NamedPr>, at: u64) {
+    fn named(&mut self, named: Vec<crate::NamedPr>, at: u64) {
         let request = self
             .facts
             .last_request
@@ -375,7 +375,7 @@ impl LinkAccumulator {
     }
 
     /// A `git commit` call at `at`.
-    pub(crate) fn committed(&mut self, at: u64) {
+    fn committed(&mut self, at: u64) {
         self.facts.committed_at = self.facts.committed_at.max(Some(at));
     }
 
@@ -643,7 +643,7 @@ pub(crate) fn grok_line(item: &Value, _offset: u64, links: &mut LinkAccumulator)
 /// agy keeps its owner and cwd in its conversation index, which the link
 /// reader proves beside the file; a step says only when it was written. Its
 /// tool results name no call, so an address its tools print is judged by
-/// time alone.
+/// time alone, the time its tool ended (`antigravity::parse_line`).
 pub(crate) fn antigravity_line(item: &Value, _offset: u64, links: &mut LinkAccumulator) {
     if let Ok(at) = crate::timestamp_ms(item.get("created_at")) {
         links.activity(at);
@@ -778,12 +778,11 @@ pub const CANDIDATE_LIMIT: usize = 2_000;
 /// The most files one read request may name.
 pub const READ_FILE_LIMIT: usize = 8;
 
-/// A session file (or OpenCode session) changed since a time.
+/// A session file changed since a time.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Candidate {
     pub agent: crate::Agent,
-    /// The file's path in this machine's spelling, or `opencode/<id>` for an
-    /// OpenCode session, which lives in OpenCode's database.
+    /// The file's path in this machine's spelling.
     pub path: String,
     /// Length and modification time: a changed stamp is a file to read.
     pub stamp: String,
@@ -834,20 +833,27 @@ pub fn candidates(
     };
     let mut found = Vec::new();
     let mut visited = 0_usize;
-    for (agent, depth) in [(crate::Agent::Claude, 3), (crate::Agent::Codex, 4)] {
-        for root in crate::session_roots(accounts, agent) {
-            walk(&root, agent, depth, window, &mut found, &mut visited)?;
-        }
-    }
-    for (_, accounts) in accounts.each(crate::Agent::OpenCode) {
-        opencode_candidates(&accounts, window, &mut found)?;
-    }
-    for (agent, depth) in [
-        (crate::Agent::Pi, 1),
-        (crate::Agent::Omp, 1),
-        (crate::Agent::Grok, 2),
-    ] {
-        for root in crate::native_file::roots(accounts, agent) {
+    // Every format Hide reads is named here, so a format added to them is
+    // listed, or left out with its reason, by decision: agy's transcripts
+    // once had a link reader that no listing handed a file.
+    for agent in crate::Agent::supported() {
+        let depth = match agent {
+            crate::Agent::Claude => 3,
+            crate::Agent::Codex => 4,
+            crate::Agent::Pi | crate::Agent::Omp => 1,
+            crate::Agent::Grok => 2,
+            // The conversations folder's own entries, each taken as its
+            // transcript (`antigravity::listed`).
+            crate::Agent::Antigravity => 0,
+            // Its history has no link reader (`ReaderFeature::Links`).
+            crate::Agent::Cursor => continue,
+        };
+        let roots = if agent.requires_native_file_proof() {
+            crate::native_file::roots(accounts, agent)
+        } else {
+            crate::session_roots(accounts, agent)
+        };
+        for root in roots {
             walk(&root, agent, depth, window, &mut found, &mut visited)?;
         }
     }
@@ -890,6 +896,15 @@ fn walk(
             return Err("links_listing_capacity".to_owned());
         }
         let Ok(entry) = entry else { continue };
+        if agent == crate::Agent::Antigravity {
+            if let Some(transcript) = crate::antigravity::listed(&entry.path())
+                && let Ok(metadata) = std::fs::symlink_metadata(&transcript)
+                && metadata.is_file()
+            {
+                take(agent, &transcript, &metadata, window, found);
+            }
+            continue;
+        }
         let Ok(kind) = entry.file_type() else {
             continue;
         };
@@ -911,18 +926,29 @@ fn walk(
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        let modified = modified_ms(&metadata);
-        if modified < window.since || modified > window.until {
-            continue;
-        }
-        found.push(Candidate {
-            agent,
-            path: path.to_string_lossy().into_owned(),
-            stamp: format!("{}:{}", metadata.len(), modified_ns(&metadata)),
-            modified_unix_ms: modified,
-        });
+        take(agent, &path, &metadata, window, found);
     }
     Ok(())
+}
+
+/// `path` as a candidate, when it was modified inside the listing's window.
+fn take(
+    agent: crate::Agent,
+    path: &std::path::Path,
+    metadata: &std::fs::Metadata,
+    window: Window,
+    found: &mut Vec<Candidate>,
+) {
+    let modified = modified_ms(metadata);
+    if modified < window.since || modified > window.until {
+        return;
+    }
+    found.push(Candidate {
+        agent,
+        path: path.to_string_lossy().into_owned(),
+        stamp: format!("{}:{}", metadata.len(), modified_ns(metadata)),
+        modified_unix_ms: modified,
+    });
 }
 
 fn modified_ns(metadata: &std::fs::Metadata) -> u128 {
@@ -935,61 +961,6 @@ fn modified_ns(metadata: &std::fs::Metadata) -> u128 {
 
 fn modified_ms(metadata: &std::fs::Metadata) -> u64 {
     (modified_ns(metadata) / 1_000_000) as u64
-}
-
-/// How an OpenCode session is named where a file path would be.
-pub const OPENCODE_PREFIX: &str = "opencode/";
-
-fn opencode_candidates(
-    accounts: &Accounts,
-    window: Window,
-    found: &mut Vec<Candidate>,
-) -> Result<(), String> {
-    let path = crate::opencode::database_path(accounts)?;
-    if !path.is_file() {
-        return Ok(());
-    }
-    let rows = crate::opencode::with_read(accounts, |connection, schema| {
-        connection
-        .prepare(&format!(
-            "SELECT id, time_updated, (SELECT count(*) FROM {messages} WHERE session_id = {sessions}.id) \
-             FROM {sessions} WHERE time_updated >= ?1 AND time_updated <= ?2 \
-             ORDER BY time_updated DESC LIMIT ?3",
-            sessions = schema.sessions(),
-            messages = schema.messages()
-        ))
-        .and_then(|mut statement| {
-            statement
-                .query_map(
-                    rusqlite::params![
-                        i64::try_from(window.since).unwrap_or(i64::MAX),
-                        i64::try_from(window.until).unwrap_or(i64::MAX),
-                        CANDIDATE_LIMIT as i64
-                    ],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                        ))
-                    },
-                )?
-                .collect::<Result<Vec<_>, _>>()
-        })
-    })?;
-    let Ok(rows) = rows else {
-        return Err("opencode_db_unreadable".to_owned());
-    };
-    for (id, updated, messages) in rows {
-        let updated = u64::try_from(updated).unwrap_or(0);
-        found.push(Candidate {
-            agent: crate::Agent::OpenCode,
-            path: format!("{OPENCODE_PREFIX}{id}"),
-            stamp: format!("{messages}:{updated}"),
-            modified_unix_ms: updated,
-        });
-    }
-    Ok(())
 }
 
 /// Read each file from its checkpoint, at most [`READ_FILE_LIMIT`] files
@@ -1014,10 +985,6 @@ fn read_one(accounts: &Accounts, request: &ReadRequest) -> ReadAnswer {
         facts: LinkFacts::default(),
         error: None,
     };
-    if request.agent == crate::Agent::OpenCode {
-        read_opencode(accounts, request, &mut answer);
-        return answer;
-    }
     let path = match inside_root(accounts, request.agent, std::path::Path::new(&request.path)) {
         Ok(path) => path,
         Err(code) => {
@@ -1116,104 +1083,4 @@ fn inside_root(
         }
         .to_owned()
     })
-}
-
-/// An OpenCode session's link line, read in the account whose database
-/// holds the session: `opencode/<id>` names no account, and a session id is
-/// OpenCode's own, unique to the session.
-fn read_opencode(accounts: &Accounts, request: &ReadRequest, answer: &mut ReadAnswer) {
-    let Some(id) = request.path.strip_prefix(OPENCODE_PREFIX) else {
-        answer.error = Some("links_session_outside_roots".to_owned());
-        return;
-    };
-    let label = crate::label_transcript::LabelTranscriptRequest {
-        agent: crate::Agent::OpenCode,
-        reference_kind: "id".to_owned(),
-        reference_value: id.to_owned(),
-        cwd: None,
-        account: hide_agent_adapter::AccountKey::Default,
-        checkpoint: request.checkpoint.clone(),
-        subagents: Default::default(),
-        turns: None,
-        tools: None,
-    };
-    // A link line is each session as its own row records it, a subagent's
-    // child session included; it never joins the root's conversation.
-    let mut read = None;
-    for (_, accounts) in accounts.each(crate::Agent::OpenCode) {
-        let found =
-            crate::opencode::read_links(&accounts, &label, crate::opencode::Owner::Recorded);
-        let missing = found
-            .as_ref()
-            .is_err_and(|refusal| refusal.reason() == "session_file_missing");
-        if read.is_none() || !missing {
-            read = Some(found);
-        }
-        if !missing {
-            break;
-        }
-    }
-    let (transcript, proven, named, committed_at) =
-        match read.unwrap_or_else(|| Err("links_session_outside_roots".into())) {
-            Ok(read) => read,
-            Err(refusal) => {
-                answer.error = Some(refusal.into());
-                return;
-            }
-        };
-    let (directory, parent) = (proven.directory, proven.parent);
-    let mut links = LinkAccumulator::default();
-    links.facts.session_id = Some(parent.clone().unwrap_or_else(|| id.to_owned()));
-    links.facts.subagent = parent.is_some();
-    links.sidechain_line = parent.is_some();
-    links.facts.cwd = directory;
-    links.facts.interactive = Some(true);
-    // OpenCode records no branch; its sessions link by a Hide pane's place
-    // and the addresses they print.
-    links.current = Some(None);
-    let mut sightings = transcript.pr_sightings.iter().peekable();
-    let mut named = named.into_iter().peekable();
-    for event in &transcript.events {
-        while let Some(sighting) = sightings.next_if(|s| s.at_unix_ms < event.at_unix_ms) {
-            links.activity(sighting.at_unix_ms);
-            links.pr(
-                &sighting.repository,
-                sighting.number,
-                sighting.at_unix_ms,
-                sighting.made,
-            );
-        }
-        while let Some((at, call)) = named.next_if(|(at, _)| *at < event.at_unix_ms) {
-            links.activity(at);
-            links.named(call, at);
-        }
-        links.activity(event.at_unix_ms);
-        let kind = match event.kind {
-            crate::label_transcript::LabelEventKind::Human => EventKind::Human,
-            crate::label_transcript::LabelEventKind::Assistant => EventKind::Assistant,
-            crate::label_transcript::LabelEventKind::Interrupted => EventKind::Interrupted,
-        };
-        links.event(kind, event.at_unix_ms, &event.text, event.offset);
-    }
-    for sighting in sightings {
-        links.activity(sighting.at_unix_ms);
-        links.pr(
-            &sighting.repository,
-            sighting.number,
-            sighting.at_unix_ms,
-            sighting.made,
-        );
-    }
-    for (at, call) in named {
-        links.activity(at);
-        links.named(call, at);
-    }
-    if let Some(at) = committed_at {
-        links.committed(at);
-    }
-    links.issue_sightings(&transcript.issue_sightings);
-    answer.rescanned = transcript.rescanned.is_some();
-    answer.has_more = transcript.has_more;
-    answer.checkpoint = Some(transcript.checkpoint);
-    answer.facts = links.finish();
 }

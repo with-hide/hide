@@ -21,13 +21,14 @@ import { WorkspaceScreen } from "../WorkspaceScreen";
 import { REFERENCE_FOLDS, sidebarStatusAxisScene } from "./sceneData";
 import { sceneParams, type SceneParams } from "./SidebarScene";
 
-const STATES = ["opener-tip", "views-list", "comment-browser", "comment-diff", "comment-pdf", "send-menu", "sent"] as const;
+const STATES = ["opener-tip", "views-list", "views-list-long", "comment-browser", "comment-diff", "comment-pdf", "send-menu", "sent"] as const;
 type FeedbackState = (typeof STATES)[number];
 
 /** Which View is in front for each state. */
 const FRONT: Record<FeedbackState, string> = {
   "opener-tip": "d1",
   "views-list": "d1",
+  "views-list-long": "d1",
   "comment-browser": "d1",
   "comment-diff": "d2",
   "comment-pdf": "d3",
@@ -137,9 +138,13 @@ export function ViewFeedbackScene({ theme, scale, content, state }: SceneParams 
       comments,
       groups: sent ? [] : [group("local/a1", main, ["d1", "d2"]), group("local/a2", other, ["d3"])],
       opened: [
-        { pane_id: "a1", view_id: "d1", kind: "browser", label: "localhost:5173/login", path: "", url: "http://localhost:5173/login", comments: count("d1") },
-        { pane_id: "a1", view_id: "d2", kind: "diff", label: "LoginForm.tsx", path: tabs[0]!.path, comments: count("d2"), unseen: true },
-        { pane_id: "a2", view_id: "d3", kind: "file", label: "onboarding.pdf", path: tabs[1]!.path, comments: count("d3") },
+        { pane_id: "a1", view_id: "d1", kind: "browser", label: "localhost:5173/login", path: "", url: "http://localhost:5173/login", comments: count("d1"), opened_unix_ms: Date.now() - 20_000 },
+        { pane_id: "a1", view_id: "d2", kind: "diff", label: "LoginForm.tsx", path: tabs[0]!.path, comments: count("d2"), unseen: true, opened_unix_ms: Date.now() - 3 * 60_000 },
+        { pane_id: "a2", view_id: "d3", kind: "file", label: "onboarding.pdf", path: tabs[1]!.path, comments: count("d3"), opened_unix_ms: Date.now() - 2 * 3_600_000 },
+        { pane_id: "a1", view_id: "d5", kind: "file", label: "onboarding.md", path: `${root}/docs/onboarding.md`, comments: 0, opened_unix_ms: Date.now() - 2 * 3_600_000 },
+        { pane_id: "a1", view_id: "d4", kind: "file", label: "README.md", path: tabs[2]!.path, comments: 0, unseen: true, opened_unix_ms: Date.now() - 61 * 86_400_000 },
+        // More Views than the window is tall: the list stops at the window's edge and scrolls.
+        ...(state === "views-list-long" ? Array.from({ length: 24 }, (_, index) => ({ pane_id: "a1", view_id: `long-${index}`, kind: "file" as const, label: `capture-${index + 1}.png`, path: `${root}/agents/runs/captures/capture-${index + 1}.png`, comments: 0 })) : []),
       ],
       ...(sent ? { send: { request_id: "r1", state: "sent" as const, count: 3, to: main.name, pane_id: "a1", at_unix_ms: Date.now() + 3_600_000 } } : {}),
     };
@@ -189,7 +194,7 @@ export function ViewFeedbackScene({ theme, scale, content, state }: SceneParams 
       const element = document.querySelector<HTMLElement>(selector);
       element?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
     };
-    const target = { "opener-tip": '[data-browser-toolbar] [data-view-opener]', "views-list": '[data-pane-views="a1"]', "send-menu": "[data-view-feedback-send-menu]" }[state as string];
+    const target = { "opener-tip": '[data-browser-toolbar] [data-view-opener]', "views-list": '[data-pane-views="a1"]', "views-list-long": '[data-pane-views="a1"]', "send-menu": "[data-view-feedback-send-menu]" }[state as string];
     if (!target) return undefined;
     const open = () => {
       const element = document.querySelector<HTMLElement>(target);

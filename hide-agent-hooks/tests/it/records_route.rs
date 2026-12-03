@@ -351,7 +351,7 @@ fn each_way_a_state_route_fails_is_the_diagnosiss_own_error_and_never_the_accoun
     // told so rather than counted as proof.
     // SAFETY: `getuid` has no preconditions and cannot fail.
     if unsafe { libc::getuid() } == 0 {
-        eprintln!(
+        println!(
             "not proved here: this account may read a mode 000 folder, so the state-folder \
              refusal is unproven in this run (route::records_folder_of keeps it as PermissionDenied)"
         );
@@ -372,7 +372,7 @@ fn each_way_a_state_route_fails_is_the_diagnosiss_own_error_and_never_the_accoun
     // the folder resolves, the read does not, and the diagnosis says so.
     // SAFETY: `getuid` has no preconditions and cannot fail.
     if unsafe { libc::getuid() } == 0 {
-        eprintln!(
+        println!(
             "not proved here: this account may read a mode 000 file, so the record's own \
              refusal is unproven in this run (report::last_failure_at keeps it as an error)"
         );

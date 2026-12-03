@@ -708,7 +708,7 @@ fn desk_ask_on(spawner: &Spawner, intent: &str, machine: &str) -> Result<Value, 
     let command = desk_command(machine, intent);
     let prepared = spawner.runtime.lock().unwrap().prepare_delivery(
         crate::node::TEST_NODE,
-        crate::workspace_control::DESK_CALLER,
+        &crate::runtime::desk::test_desk_caller(),
         &crate::desk::desk_context(crate::node::TEST_NODE),
         None,
         command,
@@ -744,8 +744,9 @@ fn desk_command(machine: &str, intent: &str) -> crate::delivery::Command {
 }
 
 /// Desk's own spawn (PRD Desk 1차 B20, B21), asked as the Desk process asks
-/// it and run as hided runs it, with no record of `hide:desk` made
-/// beforehand: it starts on the device under the record it registers, its
+/// it and run as hided runs it, with no record of its thread made
+/// beforehand: it starts on the device under the thread's record it
+/// registers, the thread its parent (Hide Bot 2 D-32), its
 /// card reads starting while its row is not read (nothing said of what its
 /// agent does), and it takes Desk's one place, so the next waits. With its
 /// device not connected the job is open and still says nothing of its agent.
@@ -761,13 +762,13 @@ fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_takes_its_pla
 
     let started = ask("first").unwrap();
     assert_eq!(started["machine"], DEVICE);
-    let desk = Actor::hide(crate::delivery::HIDE_DESK_ROLE, crate::node::TEST_NODE);
+    let thread = Actor::desk_thread(1, crate::node::TEST_NODE);
     let ledger = spawner.ledger();
     let origin = ledger
         .agents
         .iter()
-        .find(|agent| agent.actor.same_identity(&desk))
-        .expect("Desk's record, registered by its spawn");
+        .find(|agent| agent.actor.same_identity(&thread))
+        .expect("the thread's record, registered by its spawn");
     assert!(
         ledger
             .spawns
@@ -1149,6 +1150,34 @@ fn a_spawn_refuses_a_choice_the_agent_does_not_take_before_anything_is_made() {
         ),
         Err("invalid_launch_choice".into())
     );
+    assert!(spawner.ledger().spawns.is_empty());
+    assert!(spawner.fake.methods().is_empty());
+    assert_eq!(spawner.node.calls.load(Ordering::SeqCst), 0);
+}
+
+/// 1.3.0 stops supporting OpenCode: `hide agent spawn --kind opencode`, on
+/// this machine or a device, is refused as any kind Hide does not start is,
+/// before anything is made.
+#[test]
+fn a_spawn_of_a_kind_hide_does_not_start_is_refused_before_anything_is_made() {
+    let spawner = spawner();
+    for machine in [None, Some(DEVICE)] {
+        for kind in ["opencode", "gemini"] {
+            let intent = format!("{kind}-{}", machine.unwrap_or("here"));
+            assert_eq!(
+                spawner.spawn_kind(
+                    kind,
+                    Some("here"),
+                    machine,
+                    &intent,
+                    Default::default(),
+                    Vec::new()
+                ),
+                Err("invalid_spawn".into()),
+                "{kind} on {machine:?}"
+            );
+        }
+    }
     assert!(spawner.ledger().spawns.is_empty());
     assert!(spawner.fake.methods().is_empty());
     assert_eq!(spawner.node.calls.load(Ordering::SeqCst), 0);

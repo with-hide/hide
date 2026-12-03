@@ -63,9 +63,11 @@ enum Binding {
         shell_started: u64,
     },
     Checkout,
-    /// The Desk process hided starts (PRD Desk 1차): valid while that
-    /// process runs with this start time, whatever its age. `pid` is 0
-    /// between issue and bind, which the process's start takes.
+    /// A Hide Bot seat's process (PRD Desk 1차, ADR 0066): valid while that
+    /// process runs with this start time, whatever its age; its caller id
+    /// names its grant (`hide:desk:<grant>`), which the core holds live only
+    /// while the seat keeps that process. `pid` is 0 between issue and
+    /// bind, which the process's start takes.
     Desk {
         pid: i32,
         started: u64,
@@ -79,7 +81,7 @@ enum Binding {
 }
 
 /// What a Desk command refused for an ended Desk process says to do.
-const DESK_NEXT_ACTION: &str = "Restart Desk from its room in Hide";
+const DESK_NEXT_ACTION: &str = "Restart Hide Bot from its room in Hide";
 
 #[derive(Clone)]
 pub struct Capability {
@@ -129,6 +131,11 @@ impl Capability {
     /// binding is the whole answer.
     pub(crate) fn drives_file_pages(&self) -> bool {
         matches!(self.binding, Binding::Pane { .. })
+    }
+
+    /// Whether this caller is a Hide Bot seat's process, whatever its grant.
+    pub(crate) fn is_desk(&self) -> bool {
+        matches!(self.binding, Binding::Desk { .. })
     }
 
     /// The shell a pane-bound credential was proved against; none for any
@@ -493,17 +500,19 @@ impl Registry {
         Ok((token, true))
     }
 
-    /// Issues the Desk process's capability, acting as `context` (Hide's
-    /// `hide:desk`); it holds only for the start until
+    /// Issues the capability of the seat's process that starts under
+    /// `grant`, acting as `context` (Hide's `hide:desk`) with the caller id
+    /// `hide:desk:<grant>`; it holds only for the start until
     /// [`Registry::bind_desk`] names the process.
     pub fn issue_desk(
         &self,
+        grant: u64,
         nonce: &str,
         port: u16,
         context: Context,
     ) -> Result<PathBuf, &'static str> {
         let attestation = Attestation {
-            pane_id: hide_core::workspace_control::DESK_CALLER.to_owned(),
+            pane_id: hide_core::workspace_control::desk_caller_id(grant),
             context,
             binding: Binding::Desk { pid: 0, started: 0 },
         };
@@ -641,9 +650,20 @@ impl Registry {
     ) -> Result<Capability, &'static str> {
         let mut cap = self.get(token).ok_or("credential_expired")?;
         // The Desk process is proved by its pid and start time, which `get`
-        // checked; the core checks that Desk still runs it.
+        // checked; the core answers whether a seat still holds its grant
+        // (D-06), asked outside the registry's lock.
         if matches!(cap.binding, Binding::Desk { .. }) {
-            return Ok(cap);
+            let live = match hide_core::workspace_control::Caller::parse(&cap.pane_id) {
+                hide_core::workspace_control::Caller::Desk { grant } => {
+                    core.desk_grant_live(&cap.context.device_id, grant)
+                }
+                _ => false,
+            };
+            return if live {
+                Ok(cap)
+            } else {
+                Err("desk_not_running")
+            };
         }
         // A bot's connection is asked again for each command, so a
         // disconnect or a mode the operator changed holds from the next one
@@ -2278,7 +2298,9 @@ mod tests {
         let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let context = hide_core::desk::desk_context("local");
         let nonce = "0123456789abcdef0123456789abcdef";
-        let path = registry.issue_desk(nonce, 12345, context.clone()).unwrap();
+        let path = registry
+            .issue_desk(3, nonce, 12345, context.clone())
+            .unwrap();
         let reference: Reference = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let token = reference.token;
         // Bound to this process: it holds past any capability lifetime.
@@ -2287,10 +2309,8 @@ mod tests {
             .bind_desk(&path, pid, process_start(pid).unwrap())
             .unwrap();
         let capability = registry.get(&token).unwrap();
-        assert_eq!(
-            capability.pane_id,
-            hide_core::workspace_control::DESK_CALLER
-        );
+        assert_eq!(capability.pane_id, "hide:desk:3");
+        assert!(capability.is_desk());
         assert_eq!(capability.context, context);
         assert!(!capability.one_shot);
         // The command boundary judges Desk as a bot of the whole Hide, with
@@ -2298,6 +2318,14 @@ mod tests {
         assert_eq!(capability.reach(), Some(hide_core::access::Mode::All));
         assert_eq!(capability.access_mode(), None);
         assert_eq!(capability.changed_refusal().0, "desk_not_running");
+        // A running process whose grant no seat holds (this core runs no
+        // Desk) is refused for each command; its own end revokes it.
+        let core = CoreHandle::bare(directory.path());
+        assert_eq!(
+            registry.validate(&token, None, &core, None).err(),
+            Some("desk_not_running")
+        );
+        assert!(registry.get(&token).is_some());
         // A second bind names no unbound capability.
         assert_eq!(
             registry.bind_desk(&path, pid, 1).unwrap_err(),
@@ -2309,7 +2337,7 @@ mod tests {
 
         // Bound to a start time the process does not have: refused.
         let nonce = "fedcba9876543210fedcba9876543210";
-        let path = registry.issue_desk(nonce, 12345, context).unwrap();
+        let path = registry.issue_desk(4, nonce, 12345, context).unwrap();
         let reference: Reference = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         registry.bind_desk(&path, pid, 1).unwrap();
         assert!(registry.get(&reference.token).is_none());

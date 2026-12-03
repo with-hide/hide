@@ -46,6 +46,11 @@ pub const BACKGROUND_CONCURRENCY: usize = 3;
 /// machine call's worker nor wait behind one; the core admits as many.
 pub const PANE_CONCURRENCY: usize = hide_node_link::holders::PANE_LANE;
 
+/// How long a link's end waits for the attachment writes it found under way
+/// (at most one 20 MiB file each, a write of milliseconds) before the node
+/// goes on to exit with them.
+const STAGING_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Requests waiting for a worker. The core admits at most [`CONCURRENCY`]
 /// at once, so this fills only behind calls the core stopped waiting for; a
 /// request past it is answered busy, and the reader never waits, so a cancel
@@ -97,7 +102,6 @@ pub fn serve_with_terminals(
     input: impl Read,
     output: impl Write + Send + 'static,
     terminals: &dyn Terminals,
-    page_proxy: &crate::link_bridge::PageProxy,
 ) -> io::Result<()> {
     serve_with(
         input,
@@ -108,7 +112,6 @@ pub fn serve_with_terminals(
             checkout_callers: false,
             opened_roots: None,
             browser: None,
-            page_proxy: Some(page_proxy),
             // A device's helper serves its core for the helper's whole life,
             // and keeps its worktree facts across its restarts.
             worktree_facts: hide_platform::host::home_dir().ok().map(|home| {
@@ -152,13 +155,10 @@ pub struct Services<'a> {
     /// without the core (PRD core-host-node-remote-core D-05).
     pub opened_roots: Option<&'a OpenedRoots>,
     /// The browser gateway of the node's desktop window, which its core
-    /// asks for capabilities and reaches the relay of through the link: a
-    /// node that dialed its core (PRD core-host-node-remote-core B4, B13,
-    /// B15). Every other node refuses both.
-    pub browser: Option<&'a dyn crate::link_bridge::BrowserGateway>,
-    /// The node role's HTTP proxy, carried by this link without a TCP
-    /// listener on the node. Its streams end with this link.
-    pub page_proxy: Option<&'a crate::link_bridge::PageProxy>,
+    /// asks for capabilities: a node that dialed its core (PRD
+    /// core-host-node-remote-core B4, B13, B15). Every other node refuses
+    /// the ask.
+    pub browser: Option<&'a dyn crate::browser_gateway::BrowserGateway>,
     /// Where the node keeps what it measured of each repository's worktrees
     /// beyond this link (`hide_kit::layout::worktree_facts`), so a node
     /// that restarted or linked again measures only the worktrees that
@@ -213,14 +213,11 @@ impl OpenedRoots {
         }
         drop(roots);
         if !self.full.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "opened_roots.full",
-                    "cap": Self::CAP,
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "opened_roots.full",
+                "cap": Self::CAP,
+            }));
         }
     }
 }
@@ -234,7 +231,6 @@ impl Services<'_> {
             checkout_callers: false,
             opened_roots: None,
             browser: None,
-            page_proxy: None,
             worktree_facts: None,
             panes: None,
         }
@@ -304,7 +300,7 @@ fn serve_in(
     });
     start_pinger(&link_output, &liveness)?;
     let output = &*link_output;
-    let link = crate::link_bridge::LinkBridge::new(services.browser, services.page_proxy);
+    let browser = services.browser;
     let staging = crate::attachments::Staging::new(env.state.as_deref(), env.home.as_deref());
     // The calls handed to a worker and not yet answered, each with whether
     // it was asked to stop; the reader enters one before handing it over, so
@@ -342,10 +338,8 @@ fn serve_in(
             if let Some(terminals) = terminals {
                 terminals.stop();
             }
-            // Each link stream's reader ends with its connection, and a
-            // request staged in part goes with it, a file being written once
-            // it is.
-            link.stop();
+            // A request staged in part goes with the link, a file being
+            // written once it is.
             staging.end();
             // A kit step still running ends its child rather than keep the
             // helper alive after it, and the pane service ends its listener
@@ -357,6 +351,15 @@ fn serve_in(
                 env.panes.close();
             }
             panes.stop();
+            // A node whose process is its link exits right after this, so a
+            // write the end found under way is waited for, with its file's
+            // removal, rather than killed with its file on disk.
+            if !staging.settle(STAGING_SETTLE) {
+                hide_platform::diagnostic!(serde_json::json!({
+                    "component": "node",
+                    "kind": "attachments.unsettled",
+                }));
+            }
         });
     };
     // The link's watch runs until every other thread of the link ended, so
@@ -391,7 +394,6 @@ fn serve_in(
                     let bridges = &bridges;
                     let env = &env;
                     let running = &running;
-                    let link = &link;
                     let staging = &staging;
                     scope.spawn(move || {
                 loop {
@@ -432,8 +434,6 @@ fn serve_in(
                         Call::PaneInspect { pane_id } => panes.inspect(&pane_id).and_then(to_value),
                         Call::StreamWrite { stream, data } => panes.write_stream(stream, &data),
                         Call::StreamClose { stream } => panes.close_stream(stream),
-                        Call::LinkOpen { stream, end } => link.open(scope, output, stream, end),
-                        Call::LinkWrite { stream, data } => link.write(stream, &data),
                         Call::StageAttachment {
                             request,
                             index,
@@ -452,18 +452,12 @@ fn serve_in(
                             offset,
                             length,
                         } => staging.read(&name, offset, length).and_then(to_value),
-                        Call::LinkClose { stream } => {
-                            link.close(stream);
-                            Ok(Value::Null)
-                        }
                         // On a machine lane: it waits on the gateway's answer.
-                        Call::BrowserGateway { scope, relay } => match link.browser() {
+                        Call::BrowserGateway { scope, relay } => match browser {
                             Some(browser) => browser
                                 .capability(&scope, relay)
                                 .map_err(|reason| HostError::new(ErrorCode::Unsupported, reason)),
-                            None => Err(crate::link_bridge::unreached(
-                                hide_node_link::protocol::LinkEnd::BrowserRelay,
-                            )),
+                            None => Err(crate::browser_gateway::unreached()),
                         },
                         Call::RootOpen { root } => {
                             let opened = handle_in(Call::RootOpen { root: root.clone() }, env);
@@ -553,14 +547,11 @@ fn watch_link(
             std::process::exit(1);
         }
         LinkEnd::Shut(shut) => {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "link.gone",
-                    "reason": gone.error("the core").to_string(),
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "link.gone",
+                "reason": gone.error("the core").to_string(),
+            }));
             shut();
         }
     });
@@ -593,14 +584,11 @@ pub fn windows_drives() -> Option<String> {
             None
         }
         Err(error) => {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "windows_drives.unreadable",
-                    "error": error.to_string(),
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "windows_drives.unreadable",
+                "error": error.to_string(),
+            }));
             None
         }
     }
@@ -1000,10 +988,7 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
         hide_session::ReadRefusal::Refused(reason) => match reason.as_str() {
             "session_file_missing" => ErrorCode::NotFound,
             hide_session::account::ACCOUNT_UNREGISTERED => ErrorCode::OutsideRoot,
-            "session_kind_unsupported"
-            | "thread_unsupported"
-            | "opencode_db_schema_unknown"
-            | "opencode_data_home_invalid" => ErrorCode::Unsupported,
+            "session_kind_unsupported" | "thread_unsupported" => ErrorCode::Unsupported,
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
         },
@@ -1166,8 +1151,8 @@ impl KitPlace {
 
 /// Every variable that moves a folder Hide keeps below the home, or one an
 /// agent keeps there by the home alone, somewhere else: Hide's state, the
-/// XDG base folders (the agents' config, OpenCode's database, the state Hide
-/// falls back to), Claude Code's and Cursor's folders, and zsh's start files
+/// XDG base folders (the agents' config and data, the state Hide falls back
+/// to), Claude Code's and Cursor's folders, and zsh's start files
 /// and history. A helper started with a home of the node's own
 /// (`HIDE_DEV_DEVICE_HOME`) starts with none of them and with each agent's
 /// own home variable set inside that home ([`agent_home_variables`]), so
@@ -1738,20 +1723,6 @@ pub fn handle_with_progress(
                     .map_err(antigravity_fork_refusal)?,
             )
         }
-        Call::OpenCodeFork {
-            source,
-            cwd,
-            profile,
-        } => {
-            let accounts = accounts(env, "opencode_fork_home_unavailable")?;
-            to_value(crate::opencode_fork::fork(
-                &accounts,
-                &source,
-                &absolute(&cwd)?,
-                profile.as_ref(),
-                &env.stop,
-            )?)
-        }
         Call::AgentTrust {
             agent: kind,
             path,
@@ -1795,14 +1766,11 @@ pub fn handle_with_progress(
                         // trust" included, stays as it is; the start goes on
                         // as it would without Hide.
                         if added == folder_trust::Added::Present {
-                            eprintln!(
-                                "{}",
-                                serde_json::json!({
-                                    "component": "node",
-                                    "kind": "agent_trust.operator_decides",
-                                    "agent": kind,
-                                })
-                            );
+                            hide_platform::diagnostic!(serde_json::json!({
+                                "component": "node",
+                                "kind": "agent_trust.operator_decides",
+                                "agent": kind,
+                            }));
                         }
                     },
                 )
@@ -2088,20 +2056,13 @@ pub fn handle_with_progress(
             ErrorCode::Unsupported,
             "Only a device node's link carries its panes' credentials and commands",
         )),
-        Call::LinkOpen { end, .. } => Err(crate::link_bridge::unreached(end)),
         Call::StageAttachment { .. }
         | Call::RemoveAttachments { .. }
         | Call::AttachmentBytes { .. } => Err(HostError::new(
             ErrorCode::Unsupported,
             "A node answered in its core's process stages nothing: its panes take a picked file's own path",
         )),
-        Call::LinkWrite { .. } | Call::LinkClose { .. } => Err(HostError::new(
-            ErrorCode::NotFound,
-            "This node holds no link streams",
-        )),
-        Call::BrowserGateway { .. } => Err(crate::link_bridge::unreached(
-            hide_node_link::protocol::LinkEnd::BrowserRelay,
-        )),
+        Call::BrowserGateway { .. } => Err(crate::browser_gateway::unreached()),
         Call::SessionText { path, scope } => session_read(env, &path, scope.as_ref(), |path| {
             hide_session::read_bounded(path, hide_session::SESSION_READ_LIMIT_BYTES)
                 .map_err(|e| e.to_string())
@@ -2112,14 +2073,6 @@ pub fn handle_with_progress(
             scope,
             checkpoint,
         } => {
-            // OpenCode keeps no session file: its database is read by the id
-            // the scope names, proven inside the read, and `path` names nothing.
-            if agent == hide_session::Agent::OpenCode {
-                let accounts = accounts(env, "sessions_home_unavailable")?;
-                let page = hide_session::opencode::read_conversation(&accounts, &scope, checkpoint)
-                    .map_err(session_refusal)?;
-                return to_value(page);
-            }
             let path = session_file(env, &[agent], &path)?;
             let accounts = accounts(env, "sessions_home_unavailable")?;
             let page =
@@ -2317,7 +2270,7 @@ fn agent_start_form(name: &Path) -> Option<crate::protocol::StartForm> {
                     leading: words,
                 },
                 Err(_) => {
-                    eprintln!("agent.start_form_not_text");
+                    hide_platform::diagnostic!(serde_json::json!({"component": "node", "kind": "agent.start_form_not_text"}));
                     StartForm::Batch
                 }
             }
@@ -2342,46 +2295,6 @@ mod tests {
         LinkEnd::Shut(Box::new(move || {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }))
-    }
-
-    /// An OpenCode route proof that meets OpenCode writing its database
-    /// answers busy, which the core reads again (Windows run 39104633599
-    /// refused a wake on it), and answers the session once OpenCode is done.
-    #[test]
-    fn activity_that_meets_opencode_writing_its_database_is_busy_until_it_is_done() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".local/share/opencode");
-        std::fs::create_dir_all(&folder).unwrap();
-        let database = folder.join("opencode.db");
-        rusqlite::Connection::open(&database)
-            .unwrap()
-            .execute_batch(include_str!(
-                "../../hide-session/tests/fixtures/adapters/opencode-1.18.30/opencode.sql"
-            ))
-            .unwrap();
-        let request = hide_session::session_activity::SessionActivityRequest {
-            account: Default::default(),
-            agent: hide_session::Agent::OpenCode,
-            reference_kind: "id".to_owned(),
-            reference_value: "ses_0a1b2c3d4e5f60718293a4b5c6".to_owned(),
-            cwd: Some("/work/app".to_owned()),
-            exact_route: true,
-            expected_id: Some("ses_0a1b2c3d4e5f60718293a4b5c6".to_owned()),
-        };
-        let writer = rusqlite::Connection::open(&database).unwrap();
-        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
-        let error =
-            session_activity(&hide_session::Accounts::new(home.path()), &request).unwrap_err();
-        assert_eq!(
-            (error.code, error.message.as_str()),
-            (ErrorCode::Busy, "opencode_db_busy")
-        );
-        drop(writer);
-        assert!(
-            session_activity(&hide_session::Accounts::new(home.path()), &request).unwrap()["bytes"]
-                .as_u64()
-                > Some(0)
-        );
     }
 
     /// A node hands over, once, what its pane's hooks could not confirm,
@@ -2589,7 +2502,8 @@ mod tests {
                 ),
             ),
             hide_session::Agent::Omp => {
-                let temporary = std::env::temp_dir().canonicalize().unwrap();
+                let temporary =
+                    hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
                 let relative = cwd.strip_prefix(temporary).unwrap();
                 (
                     ".omp/agent/sessions",

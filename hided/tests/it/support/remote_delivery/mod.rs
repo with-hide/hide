@@ -795,7 +795,7 @@ fn none_left(roots: &[&Path]) -> Result<()> {
         // real path of its own folders.
         let canonical: Vec<PathBuf> = roots
             .iter()
-            .filter_map(|root| root.canonicalize().ok())
+            .filter_map(|root| hide_platform::fs::identity::canonical(root).ok())
             .collect();
         let all: Vec<&Path> = roots
             .iter()
@@ -880,7 +880,7 @@ impl Fixture {
         hide_platform::fs::private::create_dir_all(&state)?;
         // The device reports a checkout by its real path, which the journey
         // compares with the one it made, and `/tmp` is a link on macOS.
-        let accounts = ipc.path().canonicalize()?;
+        let accounts = hide_platform::fs::identity::canonical(ipc.path())?;
         // Both accounts are fixture HOMEs (`hide_kit::layout::fixture_home`:
         // under `/tmp`, with the marker), so nothing either daemon does
         // reaches this account's real login items: a journey that pairs the
@@ -1010,7 +1010,7 @@ impl Fixture {
                 &state.join("engine").to_string_lossy(),
             )?;
             let remote_hide = remote_env.home.join("bin/hide");
-            let remote_hooks = fs::canonicalize(&remote_hide)?
+            let remote_hooks = hide_platform::fs::identity::canonical(&remote_hide)?
                 .parent()
                 .context("installed private CLI directory")?
                 .join("hide-agent-hooks");

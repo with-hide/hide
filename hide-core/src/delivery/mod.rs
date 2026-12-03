@@ -80,6 +80,11 @@ pub const HIDE_MEMORY_ROLE: &str = "memory";
 /// Desk's agent (PRD Desk 1차): the origin of the sessions it starts, and
 /// the observer of their watches.
 pub const HIDE_DESK_ROLE: &str = "desk";
+/// The role of a Hide Bot thread's own identity (PRD Hide Bot 2 D-33):
+/// `hide:thread:<number>`, the one seat a thread takes in the ledger as the
+/// parent of the sessions it starts. The number is never used again, so the
+/// identity names the thread whatever program or seat it runs in.
+pub const HIDE_THREAD_ROLE: &str = "thread";
 /// The role of an external tool's identity (PRD hide-external-control
 /// D-10): `hide:access:<connection id>`, one per connection, which acts as
 /// Desk's does, and only while its connection stands at Act.
@@ -131,6 +136,37 @@ impl Actor {
             kind: HIDE_KIND.into(),
             device_id: node.into(),
         }
+    }
+
+    /// Hide Bot thread `number`'s identity on `node`: the parent seat of
+    /// the sessions that thread starts, which `Actor::hide` names
+    /// `hide:thread:<number>` (D-33).
+    pub fn desk_thread(number: u64, node: &str) -> Self {
+        Self::hide(&format!("{HIDE_THREAD_ROLE}:{number}"), node)
+    }
+
+    /// The thread this identity is, when it is a Hide Bot thread's.
+    pub fn desk_thread_number(&self) -> Option<u64> {
+        if self.kind != HIDE_KIND || self.name != self.pane_id {
+            return None;
+        }
+        let digits = self
+            .pane_id
+            .strip_prefix(HIDE_PREFIX)?
+            .strip_prefix(HIDE_THREAD_ROLE)?
+            .strip_prefix(':')?;
+        let number = digits.parse::<u64>().ok()?;
+        // One spelling per thread: no sign, no leading zero.
+        (number.to_string() == digits).then_some(number)
+    }
+
+    /// Whether this is Hide Bot's own: its one shared identity or a
+    /// thread's (D-33). What either started is Hide Bot's work, never
+    /// Hide AI's.
+    pub fn desk_owned(&self) -> bool {
+        self.hide_itself()
+            && (self.pane_id == format!("{HIDE_PREFIX}{HIDE_DESK_ROLE}")
+                || self.desk_thread_number().is_some())
     }
 
     /// The connection an external tool's identity acts for, by id.
@@ -286,6 +322,7 @@ impl Actor {
 
     /// Mailbox authority requires a positively observed native session. Watch
     /// targets may lack it and use status-only activity, without mailbox access.
+    /// Refused, the caller reads [`NATIVE_IDENTITY_NEXT_ACTION`].
     pub(crate) fn require_native_identity(&self) -> Result<(), String> {
         if self.valid() && self.session.is_some() {
             Ok(())
@@ -309,6 +346,12 @@ impl Actor {
     }
 }
 
+/// What a command refused `native_identity_required` tells its caller to
+/// do: the agent, its own or the one it names, has no session because that
+/// agent's hook never reported one, so the same command fails the same way
+/// until the agent starts again under its hook (with-hide/hide#3394).
+pub const NATIVE_IDENTITY_NEXT_ACTION: &str = "Hide has no session for the agent in this pane, or for the agent the command names, because that agent's hook has not reported one; ask the operator to exit that agent and start it again in its pane, resuming its conversation, then run the same command again with the same intent; if it still fails, Settings > Agents shows whether the agent's hook is in place";
+
 /// A name or pane a pane may never claim: it would read as a Factory, as
 /// Hide itself or as the operator.
 pub(crate) fn reserved_name(value: &str) -> bool {
@@ -329,4 +372,51 @@ pub use hide_agent_hooks::delivery::{
 
 pub(crate) fn valid_key(value: &str) -> bool {
     !value.is_empty() && value.len() <= KEY_BYTES && !value.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NODE: &str = "node-1";
+
+    /// PRD Hide Bot 2 D-33: a thread is one identity, named by its number
+    /// alone, and no other identity of Hide's reads as one.
+    #[test]
+    fn a_thread_is_one_identity_named_by_its_number() {
+        let seven = Actor::desk_thread(7, NODE);
+        assert_eq!(seven.pane_id, "hide:thread:7");
+        assert_eq!(seven.desk_thread_number(), Some(7));
+        assert!(seven.code_owned() && seven.hide_itself() && seven.desk_owned());
+        assert!(!seven.same_identity(&Actor::desk_thread(8, NODE)));
+        assert!(seven.same_identity(&Actor::desk_thread(7, NODE)));
+        // The shared identity and Hide's other roles are not a thread, and
+        // only the first is Hide Bot's.
+        let desk = Actor::hide(HIDE_DESK_ROLE, NODE);
+        assert!(desk.desk_owned() && desk.desk_thread_number().is_none());
+        for role in [HIDE_MEMORY_ROLE, "conductor", "wake"] {
+            let other = Actor::hide(role, NODE);
+            assert!(!other.desk_owned(), "{role}");
+            assert!(other.desk_thread_number().is_none(), "{role}");
+        }
+        // A tool and another machine's agent are not Hide Bot's, whatever
+        // they are called.
+        let tool = Actor::access("c0ffee00c0ffee00", "thread:7", NODE);
+        assert!(!tool.desk_owned() && tool.desk_thread_number().is_none());
+        // One spelling per thread.
+        for spelled in [
+            "hide:thread:07",
+            "hide:thread:+7",
+            "hide:thread:",
+            "hide:thread:x",
+        ] {
+            let mut actor = Actor::hide("thread:7", NODE);
+            actor.pane_id = spelled.into();
+            actor.name = spelled.into();
+            assert!(actor.desk_thread_number().is_none(), "{spelled}");
+            assert!(!actor.desk_owned(), "{spelled}");
+        }
+        // A pane that is named like one is refused at registration.
+        assert!(reserved_name("hide:thread:7"));
+    }
 }

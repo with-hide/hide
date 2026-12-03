@@ -3,7 +3,8 @@
 //! the official ACP types and drawn again through the builder, so Grok's
 //! thread gets the same caps, paths and wrappers as every other agent's.
 //! Grok's own extension updates (`_x.ai/session/update`: hooks, retries,
-//! usage) are not conversation.
+//! usage) are not conversation, save where its background work started and
+//! ended.
 
 use agent_client_protocol_schema::v1::{
     ContentBlock, PlanEntryStatus, SessionUpdate, ToolCallContent, ToolCallStatus, ToolKind,
@@ -12,7 +13,10 @@ use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
 use super::Lines;
-use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
+    Origin, Outcome, Part, Step, Thread,
+};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -21,6 +25,10 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, thread: &mut Thread) {
+    if record["method"] == "_x.ai/session/update" {
+        background(&record["params"]["update"], thread);
+        return;
+    }
     if record["method"] != "session/update" {
         return;
     }
@@ -162,6 +170,7 @@ fn record(record: &Value, thread: &mut Thread) {
                     images,
                     diffs: diffs(content),
                     answers,
+                    background: None,
                 },
             );
         }
@@ -175,6 +184,88 @@ fn record(record: &Value, thread: &mut Thread) {
         })),
         _ => {}
     }
+}
+
+/// Grok's own record of its background work: `task_backgrounded` names the
+/// call that moved a command there, `task_completed` with `is_backgrounded`
+/// says how it ended (`exit_code`, `signal`, `explicitly_killed`, its start
+/// and end times), and `subagent_spawned` and `subagent_finished` bracket a
+/// subagent the agent did not wait on.
+fn background(update: &Value, thread: &mut Thread) {
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    match update["sessionUpdate"].as_str() {
+        Some("task_backgrounded") => {
+            if let Some(task) = update["task_id"].as_str() {
+                let mut start = BackgroundStart::new(task);
+                start.kind = Some(BackgroundKind::Command);
+                start.description =
+                    text(&update["description"]).or_else(|| text(&update["command"]));
+                start.call = text(&update["tool_call_id"]);
+                thread.background_started(start);
+            }
+        }
+        Some("task_completed") => {
+            let task = &update["task_snapshot"];
+            if task["is_backgrounded"] != true {
+                return;
+            }
+            let (Some(id), Some("bash")) = (task["task_id"].as_str(), task["kind"].as_str()) else {
+                thread.skip("grok_background_end_unknown");
+                return;
+            };
+            let exit_code = task["exit_code"].as_i64();
+            let result = if task["explicitly_killed"] == true {
+                BackgroundResult::Stopped
+            } else if exit_code.is_some_and(|code| code != 0) || !task["signal"].is_null() {
+                BackgroundResult::Failed
+            } else {
+                BackgroundResult::Ended
+            };
+            let mut end = BackgroundEnd::new(id, BackgroundKind::Command, result);
+            end.exit_code = exit_code;
+            end.duration_ms = epoch_ms(&task["end_time"])
+                .zip(epoch_ms(&task["start_time"]))
+                .and_then(|(ended, started)| ended.checked_sub(started));
+            end.description = text(&task["description"]).or_else(|| text(&task["command"]));
+            thread.background_end(end);
+        }
+        Some("subagent_spawned") => {
+            if let Some(id) = update["subagent_id"].as_str() {
+                let mut start = BackgroundStart::new(id);
+                start.kind = Some(BackgroundKind::Subagent);
+                start.description = text(&update["description"]);
+                thread.background_started(start);
+            }
+        }
+        Some("subagent_finished") if update["will_wake"] == true => {
+            let Some(id) = update["subagent_id"].as_str() else {
+                return;
+            };
+            let result = match update["status"].as_str() {
+                Some("completed") => BackgroundResult::Ended,
+                Some("failed" | "error") => BackgroundResult::Failed,
+                Some("cancelled" | "canceled" | "killed" | "stopped") => BackgroundResult::Stopped,
+                _ => {
+                    thread.skip("grok_background_end_unknown");
+                    return;
+                }
+            };
+            let mut end = BackgroundEnd::new(id, BackgroundKind::Subagent, result);
+            end.duration_ms = update["duration_ms"].as_u64();
+            end.tool_uses = update["tool_calls"].as_u64();
+            end.output = text(&update["output"]);
+            thread.background_end(end);
+        }
+        _ => {}
+    }
+}
+
+/// A Rust `SystemTime` as Grok writes it, `{"secs_since_epoch",
+/// "nanos_since_epoch"}`, in Unix milliseconds.
+fn epoch_ms(time: &Value) -> Option<u64> {
+    let secs = time["secs_since_epoch"].as_u64()?;
+    let nanos = time["nanos_since_epoch"].as_u64().unwrap_or(0);
+    secs.checked_mul(1_000)?.checked_add(nanos / 1_000_000)
 }
 
 fn is_todo(input: Option<&Value>) -> bool {

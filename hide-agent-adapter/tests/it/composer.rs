@@ -36,11 +36,6 @@ fn every_supported_agent_reads_typed_pasted_and_erased_composers() {
             [Empty, Holds, Empty, Holds, Empty, Empty],
         ),
         (
-            AgentId::OpenCode,
-            "opencode",
-            [Empty, Holds, Empty, Holds, Empty, Empty],
-        ),
-        (
             AgentId::Pi,
             "pi",
             [Empty, Holds, Empty, Holds, Empty, Empty],
@@ -87,7 +82,7 @@ fn every_supported_agent_reads_typed_pasted_and_erased_composers() {
 
 /// Every declared composer at the pane floor's width, captured on 2026-11-27
 /// from the installed agents (Claude Code 2.1.332, Codex 0.172.0, Grok
-/// 1.0.92, OpenCode 2.0.29, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18)
+/// 1.0.92, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18)
 /// in a private 40-row terminal with a Hide pane's `TERM` and `COLORTERM`:
 /// the composer at rest, then `hello 안녕하세요` typed into it. The account
 /// and folder names are replaced.
@@ -97,7 +92,6 @@ fn every_declared_composer_reads_empty_and_typed_at_the_pane_floor() {
         (AgentId::ClaudeCode, "claude"),
         (AgentId::Codex, "codex"),
         (AgentId::Grok, "grok"),
-        (AgentId::OpenCode, "opencode"),
         (AgentId::Pi, "pi"),
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
@@ -514,7 +508,6 @@ fn a_composer_holds_typed_text_only_when_it_shows_that_text_and_nothing_else() {
         (AgentId::ClaudeCode, "claude"),
         (AgentId::Codex, "codex"),
         (AgentId::Grok, "grok"),
-        (AgentId::OpenCode, "opencode"),
         (AgentId::Pi, "pi"),
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
@@ -540,6 +533,61 @@ fn a_composer_holds_typed_text_only_when_it_shows_that_text_and_nothing_else() {
             "{name}: empty"
         );
     }
+}
+
+/// What a composer shows is read by the same judgment as its verdict: the
+/// words typed into it, nothing for an empty or erased one or a suggestion,
+/// a paste as what the screen shows of it, and no composer as the step that
+/// missed it (`docs/delivery.md`, Words left in the terminal's input).
+#[test]
+fn a_composer_shows_the_words_left_in_it_and_nothing_when_it_reads_empty() {
+    for (agent, name) in [
+        (AgentId::ClaudeCode, "claude"),
+        (AgentId::Codex, "codex"),
+        (AgentId::Grok, "grok"),
+        (AgentId::Pi, "pi"),
+        (AgentId::Omp, "omp"),
+        (AgentId::Antigravity, "agy"),
+    ] {
+        let composer = agent.adapter().composer.supported().expect(name);
+        assert_eq!(
+            composer.shown(&screen(&format!("{name}-1-typed"))),
+            Ok(Some("hello 안녕하세요".to_owned())),
+            "{name}: typed"
+        );
+        for empty in ["0-empty", "2-erased", "5-cleared"] {
+            assert_eq!(
+                composer.shown(&screen(&format!("{name}-{empty}"))),
+                Ok(None),
+                "{name}: {empty}"
+            );
+        }
+        let pasted = composer
+            .shown(&screen(&format!("{name}-3-pasted")))
+            .expect(name)
+            .expect(name);
+        assert!(!pasted.trim().is_empty(), "{name}: pasted");
+        assert_eq!(
+            composer.shown(&screen(&format!("{name}-3-pasted"))),
+            Ok(Some(pasted)),
+            "{name}: the same screen reads the same text"
+        );
+        assert!(
+            composer.shown("plain output\nno composer here").is_err(),
+            "{name}: no composer"
+        );
+    }
+    let claude = AgentId::ClaudeCode.adapter().composer.supported().unwrap();
+    assert_eq!(
+        claude.shown(&screen("claude-2.1.332-suggest-0-suggested")),
+        Ok(None),
+        "a suggestion is not the operator's"
+    );
+    assert_eq!(
+        claude.shown(&screen("claude-3-pasted")),
+        Ok(Some("[Pasted text #1 +11 lines]".to_owned())),
+        "a paste kept as one mark shows as the mark"
+    );
 }
 
 /// omp 18.7.0 left a three-line brief in its composer, its Enter lost while
@@ -572,7 +620,6 @@ fn a_composer_holds_a_paste_by_the_agents_mark_with_its_line_count() {
         (AgentId::ClaudeCode, "claude-2.1.314-labelled"),
         (AgentId::Grok, "grok"),
         (AgentId::Grok, "grok-legacy"),
-        (AgentId::OpenCode, "opencode"),
         (AgentId::Pi, "pi"),
         (AgentId::Antigravity, "agy"),
     ] {
@@ -592,25 +639,6 @@ fn a_composer_holds_a_paste_by_the_agents_mark_with_its_line_count() {
     );
 }
 
-/// OpenCode 2.0.29 on Windows kept a spawn's eighteen-line brief as its
-/// paste mark, the Enter that would submit it lost while its model loaded
-/// (agent journey run 41951563729): the mark is that brief, so it gets its
-/// Enter, and a brief of another length is not it.
-#[test]
-fn opencode_holds_a_brief_left_as_its_paste_mark() {
-    let composer = AgentId::OpenCode.adapter().composer.supported().unwrap();
-    let held = screen("opencode-2.0.29-windows-brief-pasted");
-    let notes: Vec<String> = (1..=12)
-        .map(|n| format!("- Note {n}: keep `hide agent show` and `--brief-file` as they are."))
-        .collect();
-    let brief = format!(
-        "# Journey brief\n\n## Notes\n{}\n\n## Request\nReply with exactly JOURNEY-1\n",
-        notes.join("\n")
-    );
-    assert!(composer.holds(&held, &brief));
-    assert!(!composer.holds(&held, &format!("{brief}One more line.\n")));
-}
-
 /// `hide pane send --paste` goes only to an agent the composer cell
 /// measured taking a paste whole: every measured agent on every system but
 /// Grok on Windows, which sends a paste partway (docs/INSTALL.md).
@@ -619,7 +647,6 @@ fn every_measured_agent_takes_one_paste_except_grok_on_windows() {
     for agent in [
         AgentId::ClaudeCode,
         AgentId::Codex,
-        AgentId::OpenCode,
         AgentId::Pi,
         AgentId::Omp,
         AgentId::Antigravity,

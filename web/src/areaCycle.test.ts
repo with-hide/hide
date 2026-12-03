@@ -2,10 +2,11 @@ import { emptyScope } from "../test/legacyAgentScope";
 import { beforeEach, describe, expect, it } from "vitest";
 import { agentOrigin, areaCycle, focusedCycleScope, placeCycle, placeOrigin } from "./areaCycle";
 import { noteAreaFrame } from "./areaFrames";
-import { areaGeometry } from "./areaLayout";
+import { adjacentDisplay, areaGeometry } from "./areaLayout";
 import { createActions } from "./actions";
 import { commitCycle, deskReturn, reconcileHeldCycle } from "./keyboard";
 import { configurePlaceVisits, expectPlace, observeEntries, observePlace, paneKey, recentPlaces, resetRecent, tabSurface } from "./recent";
+import { drawnPair, stripDisplays } from "./pairView";
 import type { RecentPlace, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore } from "./ui";
@@ -69,6 +70,24 @@ describe("focused-area recent tabs", () => {
     expect(reconcileHeldCycle(held, rest)?.index).toBe(1);
     rest.workspace_view!.layout!.root = area(["d1", "d3"], "new-area") as never;
     expect(reconcileHeldCycle(held, rest)).toBeNull();
+  });
+  it("walks only the desk tabs focus mode leaves in the strip: the left pane's, never one folded under Others (D-60)", () => {
+    const rest = world();
+    const view = rest.workspace_view!;
+    view.layout!.root = { area: { id: "a1", active: "d1", displays: ["d1", "d2", "d3"].map((id) => ({ id, kind: "file", label: id, path: `/fixture/${id}`, state: "open", tab_id: null })) } } as never;
+    // d2 is another pane's file: the core folds it while t1-pane is on the left.
+    view.tray.pair = { tab_id: "t1", pane_id: "t1-pane", folded: ["d2"] };
+    draw(rest);
+    const viewOwner = { kind: "view", workspace: "c", areaId: "a1" } as const;
+    expect(ids(areaCycle(rest, viewOwner))).toEqual(["d1", "d3"]);
+    // The tab beside steps over it the same way, both ways.
+    const strip = (area: Parameters<typeof stripDisplays>[1]) => stripDisplays(drawnPair(view), area);
+    expect(adjacentDisplay(view.layout!.root, "a1", 1, strip)?.id).toBe("d3");
+    expect(adjacentDisplay(view.layout!.root, "a1", -1, strip)?.id).toBe("d3");
+    // A folded tab brought in front from Others is where the cycle starts, the others still folded.
+    (view.layout!.root as { area: { active: string } }).area.active = "d2";
+    draw(rest);
+    expect(ids(areaCycle(rest, viewOwner))).toEqual(["d2", "d1", "d3"]);
   });
   it("keeps View scope strict for tools, another checkout, hidden Views and delegated canvases", () => {
     const rest = world(); draw(rest);
@@ -378,7 +397,7 @@ describe("recent place cycle: missions, automations and Desk", () => {
     expect(rows["mission:m-here"]).toMatchObject({ title: "payments refactor", kind: "mission", detail: { kind: "mission", project: "fixture", status: "running" }, chip: null, target: { kind: "mission", missionId: "m-here" } });
     expect(rows["mission:m-mini"]).toMatchObject({ title: "remote release", detail: { kind: "mission", project: "api", status: "merge_wait" }, chip: { label: "mini", local: false } });
     expect(rows["automation:auto-1"]).toMatchObject({ title: "morning issues", kind: "automation", detail: { kind: "automation", unseen: 2 }, chip: null, target: { kind: "automation", automationId: "auto-1" } });
-    expect(rows["desk"]).toMatchObject({ kind: "desk", detail: { kind: "desk", asking: 0 }, target: { kind: "desk" } });
+    expect(rows["desk"]).toMatchObject({ kind: "desk", detail: { kind: "desk", unread: false }, target: { kind: "desk" } });
     // A mission or automation the core no longer lists, and Desk switched off, are no rows.
     rest.missions = { items: rest.missions!.items.filter((row) => row.id !== "m-mini") } as never;
     useShellStore.setState({ automations: { items: [], unseen: 0 } as never, desk: { settings: { enabled: false } } as never });

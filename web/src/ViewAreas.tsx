@@ -1,5 +1,5 @@
 import { ExternalDisplay } from "./ExternalDisplay";
-import { useExternalGrant } from "./externalFiles";
+import { outsidePageRouted, useExternalGrant } from "./externalFiles";
 import { Link2Icon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
@@ -30,7 +30,7 @@ import { areasOf, displayIdentity, displayMenu, displayName, focusRequestArrived
 import { findArea, locateDisplay } from "./areaLayout";
 import { DeskExpandButton, DeskPairButton, DeskWideButton, PairOthers } from "./DeskPairControls";
 import { DESK_SCREEN, type DeskWorkspace } from "./deskDesk";
-import { drawnPair } from "./pairView";
+import { drawnPair, pairFolds } from "./pairView";
 import { workspaceViewOf } from "./workspace";
 
 /**
@@ -178,8 +178,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
   const suffix = useMemo(() => (desk ? projectSuffixes(layout.root, projects, t) : null), [desk, layout.root, projects, t]);
   const front = findArea(layout.root, layout.active_area)?.active ?? null;
   // The core names the folded tabs (D-60); the strip leaves them out and nothing else.
-  const folded = pair?.folded ?? [];
-  const inStrip = folded.length > 0 ? (display: ViewDisplaySnapshot) => !folded.includes(display.id) : undefined;
+  const inStrip = pair?.folded?.length ? (display: ViewDisplaySnapshot) => !pairFolds(pair, display.id) : undefined;
   const adapter: AreaAdapter<ViewDisplaySnapshot> = {
     words: VIEW_WORDS,
     inStrip,
@@ -267,14 +266,17 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
   const dirty = useShellStore((s) => editorTabFor(s.editor, display.tab_id)?.dirty ?? false);
   const saving = useShellStore((s) => display.tab_id !== null && s.savingTabs.has(display.tab_id));
   const tabOnly = useShellStore((s) => display.tab_id !== null && s.bufferWarnings.has(display.tab_id));
-  // An outside file's tab is dimmed in a window that holds no grant for it (PRD outside-path-in-hide B19).
-  const outside = useExternalGrant(display.external?.grant ?? "", display.kind === "external");
-  const elsewhere = display.kind === "external" && outside === null;
+  // An outside file's tab is dimmed in a window that holds no grant for it
+  // (PRD outside-path-in-hide B19), but for an HTML file another machine's
+  // screen loads from that machine.
+  const routed = display.kind === "external" && outsidePageRouted(display.external?.kind);
+  const outside = useExternalGrant(display.external?.grant ?? "", display.kind === "external" && !routed);
+  const elsewhere = display.kind === "external" && !routed && outside === null;
   const unavailable = display.state === "unavailable";
   const attached = useBrowserStore((s) => display.kind === "browser" && workspace !== undefined && s.attached[hostKey(workspaceKey(workspace), display.id)] === true);
   const state = saving ? t("documents.tabSaving") : dirty ? t("documents.unsaved") : null;
   const comments = display.comments ?? 0;
-  // A View an agent opened that the operator has not looked at leads its tab with the 볼 것 eye (PRD unseen-agent-views B10); a tab only one mark wide shows the eye in its mark's place.
+  // A View an agent opened that the operator has not looked at leads its tab with the 볼 것 mark (PRD unseen-agent-views B10); a tab only one mark wide shows it in its mark's place.
   const look = display.unseen ? <StatusMark mark="look" data-view-unseen={display.id} /> : null;
   const identity = [
     displayIdentity(sent.kind === "card" ? { ...sent, label: full } : display, t),
@@ -342,7 +344,7 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
         {saving ? <span className="text-muted-foreground"> {t("documents.tabSaving")}</span> : dirty ? <span className="text-warning"> ●</span> : null}
         {tabOnly ? <span className="text-muted-foreground"> {t("documents.tabOnly")}</span> : null}
       </span>
-      {display.kind === "external" && fit.title !== "hidden" ? <ExternalBadge path={outside?.path ?? null} /> : null}
+      {display.kind === "external" && fit.title !== "hidden" ? <ExternalBadge path={routed ? display.label : (outside?.path ?? null)} /> : null}
       <CommentCount display={display} />
       {fixed ? null : (
         <Hint label={closeLabel}>
@@ -371,7 +373,8 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
 /**
  * The one mark an outside file's tab carries (PRD outside-path-in-hide B1,
  * B11, D-04): "External", whose hint is the file's whole path in the window
- * that holds it, and that it is shown only there in any other.
+ * that holds it, its name alone in another machine's screen, and that it is
+ * shown only there in any other.
  */
 function ExternalBadge({ path }: { path: string | null }) {
   const { t } = useInterfaceTranslation();

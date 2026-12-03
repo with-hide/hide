@@ -74,7 +74,7 @@ export function OverviewBacklog({ projects, actions }: { projects: readonly Boar
       <div className="relative flex min-w-0 flex-1 items-center"><SearchIcon aria-hidden="true" className="pointer-events-none absolute left-sm size-(--size-icon-sm) text-muted-foreground" /><Input value={query} onChange={(event) => useUiStore.getState().setOverview({ backlogQuery: event.target.value })} placeholder={t("backlogView.search")} aria-label={t("backlogView.search")} className="min-w-0 pl-[calc(var(--spacing-sm)+var(--size-icon-sm)+var(--spacing-xs))]" data-backlog-query="true" /></div>
       <Popover>
         <PopoverTrigger asChild><Button size="sm" variant="ghost" data-backlog-filters="true"><ListFilterIcon />{t("backlogView.filters")}{labels.length || filters.author || filters.assignee || filters.status === "closed" ? <span aria-hidden="true">·</span> : null}</Button></PopoverTrigger>
-        <PopoverContent align="start" className="flex max-h-(--radix-popover-content-available-height) flex-col gap-md overflow-y-auto">
+        <PopoverContent align="start" className="flex flex-col gap-md">
           <FilterSelect label={t("backlogView.status")} value={filters.status} options={["open", "started", "closed", "all"].map((value) => ({ value, label: t(`backlogView.${value as BacklogFilters["status"]}`) }))} onChange={(status) => setFilters({ ...filters, status: status as BacklogFilters["status"] })} />
           <FilterSelect label={t("backlogView.author")} value={filters.author || "all"} options={[{ value: "all", label: t("backlogView.all") }, ...[...new Set(rows.flatMap((row) => row.author ? [row.author] : []))].sort().map((value) => ({ value, label: value }))]} onChange={(author) => setFilters({ ...filters, author: author === "all" ? "" : author })} />
           <FilterSelect label={t("backlogView.assignee")} value={filters.assignee || "all"} options={[{ value: "all", label: t("backlogView.all") }, ...[...new Set(rows.flatMap((row) => row.assignees))].sort().map((value) => ({ value, label: value }))]} onChange={(assignee) => setFilters({ ...filters, assignee: assignee === "all" ? "" : assignee })} />
@@ -219,7 +219,7 @@ export function BacklogLabelFilter({ projects }: { projects: readonly BoardProje
           </Button>
         </PopoverTrigger>
       </Hint>
-      <PopoverContent align="end" className="flex max-h-(--radix-popover-content-available-height) flex-col gap-sm overflow-y-auto">
+      <PopoverContent align="end" className="flex flex-col gap-sm">
         <ToggleGroup type="multiple" value={[...picked]} onValueChange={(names) => useUiStore.getState().setOverview({ backlogLabels: names })} aria-label={t("backlog.labels")} className="w-full flex-wrap">
           {labels.map((label) => (
             <ToggleGroupItem key={label.name} value={label.name} size="sm" className="min-w-0 max-w-full" data-backlog-label={label.name}>

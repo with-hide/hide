@@ -29,6 +29,7 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { HideAiFallback } from "./HideAiFallback";
 import { ProviderState, useHideAiWords } from "./hideAiParts";
+import { SignInCommand } from "./SignInCommand";
 import { useAgentsDemand } from "./useAgentsDemand";
 import { coreErrorText } from "../coreError";
 import { useErrorSince } from "../errorSince";
@@ -42,7 +43,7 @@ import { useErrorSince } from "../errorSince";
  */
 export function HideAiTab({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const { name, refusal, signIn } = useHideAiWords();
+  const { name, refusal, signIn, coreMachine } = useHideAiWords();
   const ai = useShellStore((s) => s.rest?.status?.background_ai);
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const kitAgents = devices?.find((device) => device.kind !== "remote")?.kit?.agents;
@@ -66,6 +67,7 @@ export function HideAiTab({ actions }: { actions: Actions }) {
   // Every item Hide AI would ask is past the limit: the line names the limit, not one item (B5).
   const listed = [selected, ...(ai?.fallback ?? []).map((entry) => orderItem(ai, lists, entry.provider, entry.profile ?? null))];
   const everyAgentPast = listed.length > 1 && listed.every((provider) => provider?.past_limit === true);
+  const signInAgent = firstEnabledAgent(kitAgents);
   const agentLines = [
     aiError ? (
       <Note key="error" tone="error" data-ai-error="true" data-core-error={aiError.kind}>
@@ -80,12 +82,13 @@ export function HideAiTab({ actions }: { actions: Actions }) {
       </Note>
     ) : null,
     ai && !selected && nobodySignedIn(ai) ? (
-      <Note key="signin" tone="warn" data-ai-sign-in="true">
-        {(() => {
-          const agent = firstEnabledAgent(kitAgents);
-          return agent ? signIn(agent) : t("hideAi.turnOnAgent");
-        })()}
-      </Note>
+      <div key="signin" className="flex flex-col gap-xs">
+        <Note tone="warn" data-ai-sign-in="true">
+          {signInAgent ? signIn(signInAgent.label) : t("hideAi.turnOnAgent")}
+        </Note>
+        {/* The agent's own sign-in command, where Hide AI runs it, as the GitHub row shows `gh auth login`. */}
+        {signInAgent ? <SignInCommand agent={signInAgent.id} machine={coreMachine} actions={actions} /> : null}
+      </div>
     ) : null,
   ].filter(Boolean);
   return (

@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn an_agent_whose_resume_reports_its_own_session_is_never_reported_for() {
-        for kind in ["claude", "codex", "grok", "opencode", "pi", "omp"] {
+        for kind in ["claude", "codex", "grok", "pi", "omp"] {
             let (result, reports) = report_of(kind, true);
             result.unwrap();
             assert!(reports.is_empty(), "{kind}: {reports:?}");

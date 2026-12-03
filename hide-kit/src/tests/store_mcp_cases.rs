@@ -1,5 +1,5 @@
 //! The store's MCP servers against a private HOME (PRD skill-mcp-manager
-//! B8-B22, B25-B28, B30, D-11, D-39): a server goes into the seven agents'
+//! B8-B22, B25-B28, B30, D-11, D-39): a server goes into the six agents'
 //! own files and a profile's, in each agent's shape, with its keys kept per
 //! item in an owner-only file, and the switches, the key edit, the undo
 //! list, adoption, a same-name entry of the operator's, a copy to another
@@ -11,11 +11,10 @@ use hide_agent_hooks::mcp::{self as files, Keys, McpFile, Reach, Remote, Server}
 
 const KEY: &str = "ghp_s3cr3t-key-value";
 
-/// The seven agents' MCP files in a default account, by column.
-const FILES: [(&str, &str); 7] = [
+/// The six agents' MCP files in a default account, by column.
+const FILES: [(&str, &str); 6] = [
     ("claude-code", ".claude.json"),
     ("codex", ".codex/config.toml"),
-    ("opencode", ".config/opencode/opencode.json"),
     ("pi", ".pi/agent/mcp.json"),
     ("omp", ".omp/agent/mcp.json"),
     ("grok", ".grok/config.toml"),
@@ -29,7 +28,6 @@ fn mcp_agents() -> Fixture {
     for folder in [
         ".claude",
         ".codex",
-        ".config/opencode",
         ".pi/agent",
         ".omp/agent",
         ".grok",
@@ -478,8 +476,8 @@ fn a_key_edit_rewrites_every_file_the_server_is_in_and_a_file_that_failed_gets_i
     assert_eq!(
         cell.path
             .as_deref()
-            .map(|path| std::fs::canonicalize(path).unwrap()),
-        Some(std::fs::canonicalize(&grok).unwrap())
+            .map(|path| hide_platform::fs::identity::canonical(path).unwrap()),
+        Some(hide_platform::fs::identity::canonical(&grok).unwrap())
     );
     assert_eq!(
         std::fs::read_to_string(&grok).unwrap(),
@@ -564,6 +562,44 @@ fn a_failed_delete_keeps_the_row_reports_failure_and_can_be_retried() {
     assert_eq!(report.trash.len(), 1);
     for (agent, _) in FILES {
         assert!(held(&fixture, agent, "github").is_none(), "{agent}");
+    }
+}
+
+/// 1.3.0 stops supporting OpenCode: the copy of a server an earlier build
+/// wrote into OpenCode's file stays there as the operator's, byte for byte,
+/// and the store's record lets go of it in the first pass, so no later pass
+/// tries to read a file whose shape Hide no longer knows; the other agents
+/// keep the server.
+#[test]
+fn a_server_an_earlier_build_wrote_for_opencode_stays_there_and_the_store_lets_go_of_it() {
+    let fixture = mcp_agents();
+    add(&fixture, github(), &[("GITHUB_TOKEN", KEY)]);
+    let opencode = fixture.home().join(".config/opencode/opencode.json");
+    let copy = r#"{"mcp":{"github":{"type":"local","command":["npx","-y","github"]}}}"#;
+    write(&opencode, copy);
+    let path = crate::layout::store_dir(fixture.home()).join("store.json");
+    let mut record: crate::store::StoreRecord =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let pi = format!("mcp:pi:{}", path_of(&fixture, "pi").display());
+    let mut written = record.written[&pi].clone();
+    written.path = opencode.clone();
+    record
+        .written
+        .insert(format!("mcp:opencode:{}", opencode.display()), written);
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    store(&fixture, Vec::new());
+
+    assert_eq!(std::fs::read_to_string(&opencode).unwrap(), copy);
+    let record: crate::store::StoreRecord =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(
+        record.written.keys().all(|key| !key.contains("opencode")),
+        "{:?}",
+        record.written.keys()
+    );
+    for (agent, _) in FILES {
+        assert!(held(&fixture, agent, "github").is_some(), "{agent}");
     }
 }
 
@@ -924,51 +960,104 @@ fn a_paste_fills_the_fields_and_its_values_stay_in_the_store() {
 }
 
 #[test]
-fn a_copy_carries_the_server_and_its_key_and_a_new_key_alone_reaches_the_other_machine() {
+fn a_copy_carries_the_server_without_its_key_and_the_other_machine_types_and_keeps_its_own() {
     let here = mcp_agents();
     add(&here, github(), &[("GITHUB_TOKEN", KEY)]);
     let export = crate::export_store(&here.target);
     assert_eq!(export.refused, None);
+    assert!(
+        !serde_json::to_string(&export).unwrap().contains(KEY),
+        "no key value leaves this machine"
+    );
 
+    // The server arrives with its key empty: it is in the store, as the
+    // other machine had it, and in no agent's file until the key is typed.
     let there = mcp_agents();
     let received = StoreChange::Receive {
         item: Box::new(export.items[0].clone()),
     };
-    let report = store(&there, vec![received]);
-    assert_eq!(cells(&report, "mcp:github"), every(CellState::On));
-    assert_eq!(
-        key_of(&held(&there, "codex", "github").unwrap(), "GITHUB_TOKEN"),
-        KEY
-    );
-    assert!(
-        !serde_json::to_string(&report).unwrap().contains(KEY),
-        "the outcome holds the carried change with no key"
-    );
+    let report = store(&there, vec![received.clone()]);
+    let row = report
+        .items
+        .iter()
+        .find(|item| item.id == "mcp:github")
+        .unwrap();
+    assert_eq!(row.empty_keys, ["GITHUB_TOKEN"]);
+    assert!(row.on);
+    assert_eq!(cells(&report, "mcp:github"), every(CellState::Failed));
+    for (agent, _) in FILES {
+        assert!(held(&there, agent, "github").is_none(), "{agent}");
+    }
 
-    // The key changes here, and the next copy gives the other machine's
-    // agents the new one.
+    // Typed there, it reaches every agent; the same copy again keeps it.
+    store(
+        &there,
+        vec![StoreChange::SetMcp {
+            item: "mcp:github".to_owned(),
+            server: github(),
+            keys: sent(&[("GITHUB_TOKEN", "ghp_there")]),
+        }],
+    );
+    let again = store(&there, vec![received]);
+    assert!(
+        again.trash.is_empty(),
+        "the same item again changes nothing"
+    );
+    let row = again
+        .items
+        .iter()
+        .find(|item| item.id == "mcp:github")
+        .unwrap();
+    assert!(row.empty_keys.is_empty());
+    assert_eq!(cells(&again, "mcp:github"), every(CellState::On));
+
+    // The server changes here: the next copy replaces it there and keeps the
+    // value that machine typed for the key it still names.
+    let mut changed = github();
+    let Reach::Local { args, .. } = &mut changed.reach else {
+        unreachable!()
+    };
+    args.push("--read-only".to_owned());
     store(
         &here,
         vec![StoreChange::SetMcp {
             item: "mcp:github".to_owned(),
-            server: github(),
-            keys: sent(&[("GITHUB_TOKEN", "ghp_new")]),
+            server: changed.clone(),
+            keys: SentKeys::new(),
         }],
     );
     let export = crate::export_store(&here.target);
-    store(
+    let replaced = store(
         &there,
         vec![StoreChange::Receive {
             item: Box::new(export.items[0].clone()),
         }],
     );
+    assert_eq!(cells(&replaced, "mcp:github"), every(CellState::On));
     for (agent, _) in FILES {
-        assert_eq!(
-            key_of(&held(&there, agent, "github").unwrap(), "GITHUB_TOKEN"),
-            "ghp_new",
-            "{agent}"
-        );
+        let held = held(&there, agent, "github").unwrap();
+        assert_eq!(held.0, changed, "{agent}");
+        assert_eq!(key_of(&held, "GITHUB_TOKEN"), "ghp_there", "{agent}");
     }
+}
+
+#[test]
+fn the_digest_another_machine_compares_holds_no_key_value() {
+    let here = mcp_agents();
+    let there = mcp_agents();
+    let digest = |report: &StoreReport| {
+        report
+            .items
+            .iter()
+            .find(|item| item.id == "mcp:github")
+            .unwrap()
+            .digest
+            .clone()
+    };
+    let mine = add(&here, github(), &[("GITHUB_TOKEN", KEY)]);
+    let theirs = add(&there, github(), &[("GITHUB_TOKEN", "ghp_other")]);
+    assert_eq!(digest(&mine), digest(&theirs));
+    assert!(!digest(&mine).is_empty());
 }
 
 #[test]
@@ -1038,7 +1127,7 @@ fn a_take_over_sets_each_other_copy_aside_whole_and_a_machine_leaving_puts_it_ba
         std::fs::read_to_string(path_of(&fixture, "claude-code")).unwrap(),
         chosen
     );
-    for agent in ["opencode", "pi", "omp", "antigravity"] {
+    for agent in ["pi", "omp", "antigravity"] {
         assert!(held(&fixture, agent, "github").is_none(), "{agent}");
     }
     assert!(!crate::layout::store_dir(fixture.home()).exists());
@@ -1269,8 +1358,8 @@ fn removing_the_machine_takes_hides_servers_and_their_keys_out() {
     let fixture = mcp_agents();
     add(&fixture, github(), &[("GITHUB_TOKEN", KEY)]);
     write(
-        &path_of(&fixture, "opencode"),
-        "{\"mcp\": {\"theirs\": {\"type\": \"local\", \"command\": [\"theirs\"]}}}",
+        &path_of(&fixture, "pi"),
+        "{\"mcpServers\": {\"theirs\": {\"command\": \"theirs\"}}}",
     );
     store(&fixture, Vec::new());
 
@@ -1279,7 +1368,7 @@ fn removing_the_machine_takes_hides_servers_and_their_keys_out() {
     for (agent, _) in FILES {
         assert!(held(&fixture, agent, "github").is_none(), "{agent}");
     }
-    assert!(held(&fixture, "opencode", "theirs").is_some());
+    assert!(held(&fixture, "pi", "theirs").is_some());
     assert!(!crate::layout::store_dir(fixture.home()).exists());
 }
 

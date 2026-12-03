@@ -34,7 +34,7 @@ pub(super) fn git(cwd: &str, arguments: &[&str]) -> String {
 /// `parked` branch no worktree has checked out.
 pub(super) fn repo() -> Repo {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     let root = base.join("repo").to_string_lossy().into_owned();
     let linked = base.join("linked").to_string_lossy().into_owned();
     std::fs::create_dir(&root).unwrap();

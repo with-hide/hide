@@ -1497,9 +1497,10 @@ fn spawn(
             "invalid_launch_choice"
         })?;
     start_args.extend(args.iter().cloned());
-    // The device probe takes the kind as a program name, so only a kind Hide
-    // can start reaches it.
-    if machine.is_some() && hide_agent_adapter::start_kind(kind).is_none() {
+    // Only a kind Hide starts is spawned, on this machine or a device: one
+    // it stopped supporting or never started is refused before anything is
+    // made, and the device probe takes the kind as a program name.
+    if hide_agent_adapter::start_kind(kind).is_none() {
         return Err("invalid_spawn".into());
     }
     let mut ledger = state(client)?;
@@ -2295,9 +2296,9 @@ fn spawn(
         }
         // The brief is the child's first prompt, submitted once the agent
         // takes input and before its session is waited for: an agent that
-        // reports its session only at its first turn (Codex, OpenCode 2)
-        // reports it on this very turn. A spawn asked again after the brief
-        // went in never submits it twice.
+        // reports its session only at its first turn (Codex) reports it on
+        // this very turn. A spawn asked again after the brief went in never
+        // submits it twice.
         // A brief that went in, or whose outcome the agent's own record
         // already settled (`BriefPhase::Confirmed` before `Briefed` was
         // saved), is never typed again: the spawn goes on to bind and
@@ -2460,9 +2461,9 @@ fn spawn(
         let native = match wait_native_identity(engine.as_ref(), pane, Some(name), kind, answer_by)
         {
             Err(reason) if reason == "native_identity_unavailable" => {
-                // The agent rests without a session (Codex and OpenCode 2
-                // report theirs at their first turn): the core binds it when
-                // the engine shows one, and the caller hears it has not yet.
+                // The agent rests without a session (Codex reports its own at
+                // its first turn): the core binds it when the engine shows
+                // one, and the caller hears it has not yet.
                 await_identity(
                     client,
                     authority,
@@ -3280,15 +3281,11 @@ mod tests {
         };
         use hide_node_link::protocol::StartForm;
         let by_name = Some(&StartForm::Program);
-        // Saved words win over what the adapter would give now: OpenCode's
-        // brief is typed today, and its earlier launch is not undone.
+        // Saved words win over what the adapter would give now: Pi's brief
+        // is typed today, and a start that carried it is not undone.
         assert_eq!(
-            super::brief_words(
-                &record("opencode", Some("launch"), &["--prompt=-go"]),
-                &[],
-                by_name,
-            ),
-            Ok(Some(vec!["--prompt=-go".to_owned()]))
+            super::brief_words(&record("pi", Some("launch"), &["--", "-go"]), &[], by_name),
+            Ok(Some(vec!["--".to_owned(), "-go".to_owned()]))
         );
         // An earlier build's launched record has no words: its start gave
         // the brief as carried, and nothing is asked.

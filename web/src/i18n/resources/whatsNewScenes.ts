@@ -5,18 +5,13 @@ import type { Catalog, Catalogs } from "../schema";
 // shares with the screen it shows (the automation screen's title, an example
 // automation) come from that screen's own catalog.
 export const whatsNewScenesEnglish = {
-  "whatsNewScene.conversation.title": "Check the sign-in flow",
-  "whatsNewScene.conversation.prompt": "List the next steps.",
-  "whatsNewScene.conversation.reply": "Next, check the sign-in flow.",
+  "whatsNewScene.conversation.title": "Fix the sign-in error",
+  "whatsNewScene.conversation.prompt": "Look at the sign-in error.",
+  "whatsNewScene.conversation.reply": "The cause was the **session expiry**.\n- `SESSION_TTL` was set to 5 minutes\n- I raised it to 30 and started the tests in the background",
+  "whatsNewScene.conversation.tests": "Tests",
+  "whatsNewScene.conversation.answer": "I still get this screen. The log is attached too.",
 
-  "whatsNewScene.connect.here": "Fix the checkout 500",
   "whatsNewScene.connect.mini": "Mac mini",
-  "whatsNewScene.connect.windows": "Windows PC",
-  "whatsNewScene.connect.linux": "Linux server",
-  "whatsNewScene.connect.miniTask": "Release notes",
-  "whatsNewScene.connect.windowsTask": "Fix the installer",
-  "whatsNewScene.connect.linuxTask": "Nightly build",
-  "whatsNewScene.connect.question": "New signing key?",
   "whatsNewScene.gitlab.waiting": "Reading the projects",
   "whatsNewScene.gitlab.read": "Open a merge request",
   "whatsNewScene.gitlab.retry": "Limit payment retries",
@@ -99,18 +94,13 @@ export const whatsNewScenesEnglish = {
 };
 
 const ko: Catalog<typeof whatsNewScenesEnglish> = {
-  "whatsNewScene.conversation.title": "로그인 흐름 확인",
-  "whatsNewScene.conversation.prompt": "다음 할 일을 알려줘.",
-  "whatsNewScene.conversation.reply": "다음은 로그인 흐름 확인이에요.",
+  "whatsNewScene.conversation.title": "로그인 오류 고치기",
+  "whatsNewScene.conversation.prompt": "로그인 오류 좀 봐 줘.",
+  "whatsNewScene.conversation.reply": "원인은 **세션 만료 시간**이었어요.\n- `SESSION_TTL`이 5분으로 들어가 있었어요\n- 30분으로 바꾸고 테스트를 백그라운드로 돌렸어요",
+  "whatsNewScene.conversation.tests": "테스트",
+  "whatsNewScene.conversation.answer": "아직 이 화면이 떠요. 로그도 같이 봐 줘.",
 
-  "whatsNewScene.connect.here": "결제 500 오류 고치기",
   "whatsNewScene.connect.mini": "Mac mini",
-  "whatsNewScene.connect.windows": "Windows PC",
-  "whatsNewScene.connect.linux": "Linux 서버",
-  "whatsNewScene.connect.miniTask": "릴리스 노트 쓰기",
-  "whatsNewScene.connect.windowsTask": "설치 프로그램 고치기",
-  "whatsNewScene.connect.linuxTask": "야간 빌드 고치기",
-  "whatsNewScene.connect.question": "서명 키를 바꿀까요?",
   "whatsNewScene.gitlab.waiting": "프로젝트를 읽는 중",
   "whatsNewScene.gitlab.read": "MR을 열어 보세요",
   "whatsNewScene.gitlab.retry": "결제 재시도 횟수 제한",
@@ -193,18 +183,13 @@ const ko: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const zh: Catalog<typeof whatsNewScenesEnglish> = {
-  "whatsNewScene.conversation.title": "检查登录流程",
-  "whatsNewScene.conversation.prompt": "列出接下来的步骤。",
-  "whatsNewScene.conversation.reply": "下一步检查登录流程。",
+  "whatsNewScene.conversation.title": "修复登录错误",
+  "whatsNewScene.conversation.prompt": "看一下登录错误。",
+  "whatsNewScene.conversation.reply": "原因是**会话过期时间**。\n- `SESSION_TTL` 被设成了 5 分钟\n- 已改为 30 分钟，测试在后台运行",
+  "whatsNewScene.conversation.tests": "测试",
+  "whatsNewScene.conversation.answer": "还是出现这个画面。日志也一起附上了。",
 
-  "whatsNewScene.connect.here": "修复结账 500",
   "whatsNewScene.connect.mini": "Mac mini",
-  "whatsNewScene.connect.windows": "Windows PC",
-  "whatsNewScene.connect.linux": "Linux 服务器",
-  "whatsNewScene.connect.miniTask": "撰写发布说明",
-  "whatsNewScene.connect.windowsTask": "修复安装程序",
-  "whatsNewScene.connect.linuxTask": "修复夜间构建",
-  "whatsNewScene.connect.question": "要换签名密钥吗？",
   "whatsNewScene.gitlab.waiting": "正在读取项目",
   "whatsNewScene.gitlab.read": "打开一个合并请求",
   "whatsNewScene.gitlab.retry": "限制支付重试次数",
@@ -287,18 +272,13 @@ const zh: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const ja: Catalog<typeof whatsNewScenesEnglish> = {
-  "whatsNewScene.conversation.title": "ログインの流れを確認",
-  "whatsNewScene.conversation.prompt": "次の手順を教えて。",
-  "whatsNewScene.conversation.reply": "次はログインの流れを確認します。",
+  "whatsNewScene.conversation.title": "ログインエラーを直す",
+  "whatsNewScene.conversation.prompt": "ログインエラーを見て。",
+  "whatsNewScene.conversation.reply": "原因は**セッションの有効期限**でした。\n- `SESSION_TTL` が 5 分になっていました\n- 30 分に変えて、テストをバックグラウンドで回しました",
+  "whatsNewScene.conversation.tests": "テスト",
+  "whatsNewScene.conversation.answer": "まだこの画面が出ます。ログも添付します。",
 
-  "whatsNewScene.connect.here": "決済の 500 を直す",
   "whatsNewScene.connect.mini": "Mac mini",
-  "whatsNewScene.connect.windows": "Windows PC",
-  "whatsNewScene.connect.linux": "Linux サーバー",
-  "whatsNewScene.connect.miniTask": "リリースノートを書く",
-  "whatsNewScene.connect.windowsTask": "インストーラーを直す",
-  "whatsNewScene.connect.linuxTask": "ナイトリービルドを直す",
-  "whatsNewScene.connect.question": "署名キーを替えますか？",
   "whatsNewScene.gitlab.waiting": "プロジェクトを読み込み中",
   "whatsNewScene.gitlab.read": "MR を開いてみましょう",
   "whatsNewScene.gitlab.retry": "決済の再試行回数を制限",

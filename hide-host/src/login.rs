@@ -104,15 +104,12 @@ fn signed_in(
 /// Why an account's sign-in was not known, for the log: the kind of
 /// failure alone, never a path or a file's contents.
 fn log(account: &Account, kind: &str) {
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "component": "profiles",
-            "kind": "login.unknown",
-            "reason": kind,
-            "default": account.key.is_default(),
-        })
-    );
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "profiles",
+        "kind": "login.unknown",
+        "reason": kind,
+        "default": account.key.is_default(),
+    }));
 }
 
 #[cfg(test)]
@@ -256,7 +253,7 @@ mod tests {
         for kind in ["claude-code", "codex", "pi", "grok"] {
             assert!(check_of(kind).is_some(), "{kind}");
         }
-        for kind in ["omp", "opencode", "antigravity"] {
+        for kind in ["omp", "antigravity"] {
             assert!(check_of(kind).is_none(), "{kind}");
         }
     }

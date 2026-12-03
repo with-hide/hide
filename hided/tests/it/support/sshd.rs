@@ -64,7 +64,7 @@ impl Sshd {
     /// connection to the port reaches whichever server holds it.
     pub fn start(dir: &Path, environment: &[(OsString, OsString)]) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let dir = std::fs::canonicalize(dir)?;
+        let dir = hide_platform::fs::identity::canonical(dir)?;
         for name in ["host", "client"] {
             let key = dir.join(name);
             if !key.exists() {

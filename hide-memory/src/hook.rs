@@ -95,7 +95,7 @@ pub enum HookOutcome {
 /// What one hook asks for.
 pub struct HookRequest<'a> {
     /// The provider id Memory keys sessions and receipts by: `claude`,
-    /// `codex`, `opencode`, `pi` or `omp`.
+    /// `codex`, `pi` or `omp`.
     pub runtime_id: &'a str,
     pub event: HookEvent,
     pub session_id: &'a str,
@@ -897,8 +897,14 @@ mod tests {
             &linked,
             &[rule("Keep the local projection bounded", 0.9)],
         );
-        assert_eq!(project.checkout_root, fs::canonicalize(&linked).unwrap());
-        assert_eq!(project.root, fs::canonicalize(&main).unwrap());
+        assert_eq!(
+            project.checkout_root,
+            hide_platform::fs::identity::canonical(&linked).unwrap()
+        );
+        assert_eq!(
+            project.root,
+            hide_platform::fs::identity::canonical(&main).unwrap()
+        );
 
         let result = context_for(
             &path,

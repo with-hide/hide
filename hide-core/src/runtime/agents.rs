@@ -2001,9 +2001,9 @@ impl Runtime {
     }
 
     /// Whether each agent runtime's hook is in on this machine, read once for
-    /// a pass: Claude Code's and Codex's from their files, OpenCode's plugin
-    /// and Grok's and Cursor's from this Mac's kit, the one place that judges
-    /// them, rather than holding the kit across the pass.
+    /// a pass: Claude Code's and Codex's from their files, the others' from
+    /// this Mac's kit, the one place that judges them, rather than holding
+    /// the kit across the pass.
     pub(super) fn local_hook_statuses(&self) -> LocalHookStatuses {
         let local_kit = self.kit_states.get(self.node.as_str());
         LocalHookStatuses {
@@ -2496,19 +2496,30 @@ impl Runtime {
             };
             next.remove_fallback(&hide_ai::Item::of(provider, profile));
         }
-        if self.ai_settings.as_ref() != Some(&next) {
-            self.ai_settings = Some(next.clone());
-            self.pending_ai_settings_save = Some(next);
-            changed = true;
-        }
-
-        if changed {
-            if !self.agent_summary() {
-                self.drop_missed_backlog();
-            }
-            self.refresh_background_ai();
+        if !self.set_ai_settings(next) && changed {
+            self.ai_settings_moved();
         }
         true
+    }
+
+    /// Hide AI's settings are `next` from now: on the snapshot at once, and
+    /// in the file by the coordinator, since nothing that touches the disk
+    /// runs under this mutex. Answers whether they changed.
+    pub(super) fn set_ai_settings(&mut self, next: hide_ai::AiSettings) -> bool {
+        if self.ai_settings.as_ref() == Some(&next) {
+            return false;
+        }
+        self.ai_settings = Some(next.clone());
+        self.pending_ai_settings_save = Some(next);
+        self.ai_settings_moved();
+        true
+    }
+
+    fn ai_settings_moved(&mut self) {
+        if !self.agent_summary() {
+            self.drop_missed_backlog();
+        }
+        self.refresh_background_ai();
     }
 
     /// Whether agent labels are shown and asked of a provider (D-11): the
@@ -2938,7 +2949,7 @@ impl Runtime {
                 .iter_mut()
                 .find(|old| old.id == row.id && old.device_id == row.device_id)
             {
-                Some(old) => *old = row,
+                Some(old) => *old = kept_lists(row, old),
                 // A device's rows arrive with its first read.
                 None if row.device_id.is_some() => providers.push(row),
                 None => {}
@@ -4399,6 +4410,7 @@ impl Runtime {
         self.lay_checks(&mut agents);
         self.lay_hide_ai(&mut agents);
         self.lay_tool_work(&mut agents);
+        self.lay_bot_work(&mut agents);
         self.lay_unseen_views(&mut agents);
         self.lay_human_turns(&mut agents);
         crate::agent_state::apply_lineage(
@@ -4789,4 +4801,25 @@ impl LocalHookStatuses {
                 .and_then(|(_, status)| status.clone()),
         }
     }
+}
+
+/// A provider's row as `read` answered it, with the model lists `old` had
+/// when the read asked none (`ai::NOT_OBSERVED`): a read nobody observes
+/// still answers whether the agent is signed in, and the names a model shows
+/// stay the ones last read, so a phone's mission card or a core text names a
+/// model the same whether or not a screen reads lists now.
+fn kept_lists(
+    mut read: crate::model::BackgroundAiProviderSnapshot,
+    old: &crate::model::BackgroundAiProviderSnapshot,
+) -> crate::model::BackgroundAiProviderSnapshot {
+    if read.models_unavailable_reason.as_deref() == Some(crate::ai::NOT_OBSERVED) {
+        read.models = old.models.clone();
+        read.model_labels = old.model_labels.clone();
+        read.models_fixed = old.models_fixed;
+        read.models_unavailable_reason = old.models_unavailable_reason.clone();
+        if read.profile_models.is_empty() {
+            read.profile_models = old.profile_models.clone();
+        }
+    }
+    read
 }

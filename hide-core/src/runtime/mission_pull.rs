@@ -400,8 +400,8 @@ impl Runtime {
         ) {
             return Err(Skip::Reopened);
         }
-        let landed = mission.nodes.iter().any(|node| {
-            node.kind == NodeKind::Change
+        let landed = mission.nodes().any(|node| {
+            node.plan.kind == NodeKind::Change
                 && matches!(
                     node_landing(mission, node, false),
                     Some(NodeLanding::Landed { .. })
@@ -422,6 +422,7 @@ impl Runtime {
             .project_worktrees_on(&mission.device_id, &mission.project)
             .ok_or(Skip::Unlisted)?;
         let destination = mission
+            .blueprint
             .destination
             .clone()
             .or_else(|| listed.base_branch.clone())

@@ -6,7 +6,8 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { clientI18n } from "../i18n/translator";
 import type { Device, McpServer, SnapshotRest, StoreChange, StorePreview, StoreReport } from "../snapshot";
 import { useShellStore } from "../store";
-import { AdoptDialog, McpFields } from "./StoreDialogs";
+import { createActions } from "../actions";
+import { AddDialog, AdoptDialog, McpFields } from "./StoreDialogs";
 
 // MCP 추가's fields keep the command and each argument as the paste parser
 // read them: Next hands on the same words, an argument with a space in it
@@ -131,6 +132,33 @@ it("ends in a refusal, not a reading that never ends, when its read answered wit
     await draw([folderPreview("other", "/elsewhere/reader", "reader", 2)]);
     expect(document.querySelector('[data-store-adopt-refused="not_found"]')).not.toBeNull();
     expect(document.querySelector('[data-store-dialog="adopt"]')!.textContent).not.toContain("reader");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("reads the typed source on the Enter that is not an input method's, and not on the one that confirms a syllable", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await clientI18n.changeLanguage("en");
+  const sent: unknown[] = [];
+  const actions = createActions((event) => { sent.push(event); return true; });
+  const device = { id: "device-a" } as Device;
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<TooltipProvider><AddDialog device={device} name="Mac" report={report} shown={new Set()} local actions={actions} onClose={() => {}} /></TooltipProvider>));
+  try {
+    const field = document.querySelector<HTMLInputElement>("[data-store-add-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "https://github.com/with-hide/skills");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Chromium marks the confirming Enter as composing; Safari sends it after compositionend with only keyCode 229.
+    await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })));
+    await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, keyCode: 229 })));
+    expect(sent).toEqual([]);
+    await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(sent).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
   }

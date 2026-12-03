@@ -325,12 +325,12 @@ fn real_codex_starts_no_mcp_children() {
                 descendants <= 1,
                 "the app-server started {descendants} descendants; MCP servers leaked in"
             );
-            eprintln!("real codex descendants: {descendants}");
+            println!("real codex descendants: {descendants}");
         }
         ProcessMeasurement::Unavailable => {
             // A child that never came up (no login) leaves nothing to measure;
             // that is a login failure, not an MCP leak.
-            eprintln!("no measurement: codex did not start a turn (login?)");
+            println!("no measurement: codex did not start a turn (login?)");
         }
     }
 }

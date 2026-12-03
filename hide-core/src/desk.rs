@@ -11,9 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
-    DESK_CAP_MAX, DeskCarried, DeskChoiceSnapshot, DeskItem, DeskNotice, DeskSelection,
-    DeskSettings, DeskTurnLine,
+    DESK_CAP_MAX, DeskChoiceSnapshot, DeskItem, DeskNotice, DeskSelection, DeskSettings,
+    DeskTurnLine,
 };
+
+pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
 
@@ -21,10 +23,12 @@ pub use hide_desk::AdapterId;
 /// where it runs from. Every call may touch the disk, so the core makes them
 /// on Desk's worker, never under the runtime lock.
 pub trait DeskPlatform: Send + Sync {
-    /// Issues a capability for a Desk process about to start; its reference
-    /// file is what the process's `hide` presents. It is refused until
+    /// Issues a capability for a seat's process about to start under
+    /// `grant`, acting as `hide:desk:<grant>`
+    /// ([`crate::workspace_control::desk_caller_id`]); its reference file is
+    /// what the process's `hide` presents. It is refused until
     /// [`DeskPlatform::bind`] names the process.
-    fn issue(&self) -> Result<DeskCredential, String>;
+    fn issue(&self, grant: u64) -> Result<DeskCredential, String>;
     /// Binds the capability to the process that started, so it is valid
     /// while that process runs and never for another.
     fn bind(&self, credential: &DeskCredential, pid: u32, started: u64) -> Result<(), String>;
@@ -43,6 +47,25 @@ pub fn desk_context(node: &str) -> crate::workspace_control::Context {
         checkout_id: caller.into(),
         checkout_path: String::new(),
     }
+}
+
+/// `text` with each chip `mentions` names read as `@<name>`, as a window
+/// draws it (`namedMention` in `web/src/desk.ts`): a thread's row and
+/// `hide thread read` show the operator's words, not the chips' marks
+/// (`@<kind>(<id> <name>)`).
+pub fn named_text(text: &str, mentions: &[crate::model::DeskMention]) -> String {
+    use crate::model::DeskMentionKind;
+    mentions.iter().fold(text.to_owned(), |text, mention| {
+        let kind = match mention.kind {
+            DeskMentionKind::Session => "session",
+            DeskMentionKind::Project => "project",
+            DeskMentionKind::Thread => "thread",
+        };
+        text.replace(
+            &format!("@{kind}({} {})", mention.id, mention.name),
+            &format!("@{}", mention.name),
+        )
+    })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -90,8 +113,12 @@ pub(crate) const MAX_TURN_LINE_BYTES: usize = 128 * 1024;
 /// words staying.
 pub(crate) const MAX_RECORD_LINES: usize = 1000;
 pub(crate) const MAX_RECORD_LINE_BYTES: usize = 1024 * 1024;
-/// A letter Desk sent, as its band opens to it; a longer one is cut with `…`.
+/// A letter Desk sent or a thread received, as its band opens to it; a
+/// longer one is cut with `…`.
 pub(crate) const MAX_LETTER_BYTES: usize = 4 * 1024;
+/// What a thread's agent typed into a session's prompt, as its line keeps
+/// it (PRD Hide Bot 2 B17); a longer one is cut with `…`.
+pub(crate) const MAX_ANSWERED_BYTES: usize = 512;
 /// One thought's words; a longer thought is cut with `…`.
 pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// One line at most, whatever its kind, so the turn's byte cap always has a
@@ -247,6 +274,95 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
     Value::Object(kept)
 }
 
+/// What a subagent handed back, as a background end's line keeps it; a
+/// longer answer is cut on a character and marked `truncated`, as a session's
+/// thread marks a text it cut.
+const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
+
+/// Where Desk's agent's background work started or ended, as its own record
+/// says it (`hide_session::thread`, the reader a session's conversation is
+/// read by): the reader's `bg:<task>` update, a `tool_call` with
+/// `_meta.hide.background_end` or a `tool_call_update` with
+/// `_meta.hide.background_start`, kept as a turn's line with each word cut
+/// and a subagent's answer within [`MAX_BACKGROUND_OUTPUT_BYTES`], so one
+/// stays under [`MAX_LINE_BYTES`]. `None` for any other update; the one
+/// place Desk decides what is a mark (`record.rs` keeps what this keeps).
+/// The facts are the reader's (`Thread::background_end` in
+/// `hide-session/src/thread/build.rs`); a test reads a real record through
+/// the reader to hold the two lists equal.
+pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::{Map, Value, json};
+    let hide = update.pointer("/_meta/hide")?;
+    let (mark, facts) = ["background_end", "background_start"]
+        .into_iter()
+        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
+    let word = |value: &Value, max| value.as_str().map(|text| json!(cut_text(text, max)));
+    let mut kept_facts = Map::new();
+    for (key, value) in facts {
+        let value = match key.as_str() {
+            "description" => word(value, MAX_CALL_TEXT_BYTES),
+            "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
+            "exit_code" | "duration_ms" | "tool_uses" => value.is_number().then(|| value.clone()),
+            _ => None,
+        };
+        if let Some(value) = value {
+            kept_facts.insert(key.clone(), value);
+        }
+    }
+    let mut kept_hide = Map::new();
+    if let Some(at) = hide.get("at_ms").filter(|at| at.is_u64()) {
+        kept_hide.insert("at_ms".into(), at.clone());
+    }
+    kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    let mut kept = Map::new();
+    for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
+        if let Some(value) = update
+            .get(key)
+            .and_then(|value| word(value, MAX_CALL_WORD_BYTES))
+        {
+            kept.insert(key.into(), value);
+        }
+    }
+    if update.get("title").is_some() {
+        kept.insert("title".into(), json!(""));
+    }
+    let answer = update
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|item| Some((item.pointer("/content/text")?.as_str()?, item)));
+    if let Some((text, item)) = answer {
+        let cut = text.len() > MAX_BACKGROUND_OUTPUT_BYTES
+            || item.pointer("/content/_meta/hide/truncated") == Some(&json!(true));
+        let mut block =
+            json!({"type": "text", "text": cut_text(text, MAX_BACKGROUND_OUTPUT_BYTES)});
+        if cut {
+            block["_meta"] = json!({"hide": {"truncated": true}});
+        }
+        kept.insert(
+            "content".into(),
+            json!([{"type": "content", "content": block}]),
+        );
+    }
+    kept.insert("_meta".into(), json!({"hide": Value::Object(kept_hide)}));
+    Some(Value::Object(kept))
+}
+
+/// When a kept call or mark was seen (`_meta.hide.at_ms`).
+fn seen_at(call: &serde_json::Value) -> Option<u64> {
+    call.pointer("/_meta/hide/at_ms")
+        .and_then(serde_json::Value::as_u64)
+}
+
+/// When a turn's line was seen, for a call or a mark.
+fn seen_at_line(line: &DeskTurnLine) -> Option<u64> {
+    match line {
+        DeskTurnLine::Tool { call, .. } => seen_at(call),
+        DeskTurnLine::Thought { .. } | DeskTurnLine::Item { .. } => None,
+    }
+}
+
 /// A turn's lines as it gains them, within [`MAX_TURN_LINES`] and
 /// [`MAX_TURN_LINE_BYTES`]: past either the oldest goes first and is
 /// counted in `cut`.
@@ -255,9 +371,59 @@ pub(crate) struct TurnLines {
     pub lines: std::sync::Arc<Vec<DeskTurnLine>>,
     pub cut: u32,
     bytes: usize,
+    /// When each piece of the words began, with where in them: kept only
+    /// while the turn runs (and for the read that lands as it ends), so a
+    /// mark the agent's record dates is placed where the words stood then;
+    /// the newest [`MAX_WORD_STARTS`].
+    words: std::collections::VecDeque<(u64, usize)>,
 }
 
+/// Starts of the words' pieces a turn remembers ([`TurnLines::words`]); past
+/// it the oldest goes, and a mark older than every one kept stands before
+/// the oldest piece kept.
+const MAX_WORD_STARTS: usize = 256;
+
 impl TurnLines {
+    /// The lines a finished turn left, to place one more among them.
+    fn of(
+        lines: Vec<DeskTurnLine>,
+        cut: u32,
+        words: std::collections::VecDeque<(u64, usize)>,
+    ) -> Self {
+        let bytes = lines.iter().map(DeskTurnLine::bytes).sum();
+        Self {
+            lines: std::sync::Arc::new(lines),
+            cut,
+            bytes,
+            words,
+        }
+    }
+
+    /// Words came at `at_ms`, from `offset` bytes into them: they begin a
+    /// piece when they are the first, open a paragraph (`paragraph`), or
+    /// follow a line placed since the last piece began, so a mark never
+    /// splits a sentence.
+    pub(crate) fn words(&mut self, at_ms: u64, offset: usize, paragraph: bool) {
+        let begins = match self.words.back() {
+            None => true,
+            Some(&(_, last)) if last == offset => false,
+            Some(&(_, last)) => paragraph || self.lines.last().is_some_and(|line| line.at() > last),
+        };
+        if !begins {
+            return;
+        }
+        if self.words.len() == MAX_WORD_STARTS {
+            self.words.pop_front();
+        }
+        self.words.push_back((at_ms, offset));
+    }
+
+    /// When each piece of the words began, for the read that lands after the
+    /// turn ended.
+    pub(crate) fn word_starts(&self) -> std::collections::VecDeque<(u64, usize)> {
+        self.words.clone()
+    }
+
     /// The call `call` (already [`kept_call`]) the turn made or moved, at
     /// `at` in its words: a new one joins the end, one it holds is replaced
     /// where it stands. Answers whether anything changed.
@@ -283,6 +449,51 @@ impl TurnLines {
         } else {
             self.push(DeskTurnLine::Tool { at, call });
         }
+        self.trim();
+        true
+    }
+
+    /// Where background work started or ended, `line` (already
+    /// [`kept_background`]), placed where the turn stood when the agent's
+    /// record wrote it (`_meta.hide.at_ms`, the agent's clock, which is this
+    /// machine's, since Desk's agent runs beside its core): after the words
+    /// begun before then and the calls Desk saw before then, so it reads
+    /// above the words the agent wrote after it, however late the record was
+    /// read. `written` is how far the words reach now, where a mark with no
+    /// time, or one newer than every piece, stands. A mark the turn holds
+    /// already changes nothing. Answers whether anything changed.
+    pub(crate) fn background(&mut self, line: serde_json::Value, written: usize) -> bool {
+        let same = |held: &DeskTurnLine| {
+            matches!(held, DeskTurnLine::Tool { call, .. }
+                if call.get("toolCallId") == line.get("toolCallId")
+                    && call.get("sessionUpdate") == line.get("sessionUpdate"))
+        };
+        if self.lines.iter().any(same) {
+            return false;
+        }
+        let (at, index) = match seen_at(&line) {
+            Some(when) => {
+                let at = self
+                    .words
+                    .iter()
+                    .find(|(began, _)| *began > when)
+                    .map_or(written, |(_, offset)| *offset);
+                let index = self
+                    .lines
+                    .iter()
+                    .position(|held| {
+                        held.at() > at
+                            || (held.at() == at
+                                && seen_at_line(held).is_some_and(|seen| seen > when))
+                    })
+                    .unwrap_or(self.lines.len());
+                (at, index)
+            }
+            None => (written, self.lines.len()),
+        };
+        let line = DeskTurnLine::Tool { at, call: line };
+        self.bytes += line.bytes();
+        std::sync::Arc::make_mut(&mut self.lines).insert(index, line);
         self.trim();
         true
     }
@@ -357,7 +568,55 @@ pub(crate) struct Conversation {
     pub next_id: u64,
 }
 
+/// Reads a conversation item by item: one this build does not know (a
+/// kind a later Hide added, or the agent switch an earlier Desk kept, D-21)
+/// is dropped alone with a diagnostic, never the store or thread it is in.
+pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Conversation, D::Error> {
+    #[derive(Deserialize)]
+    struct Loose {
+        generation: u64,
+        items: Vec<serde_json::Value>,
+        dropped: u64,
+        next_id: u64,
+    }
+    let loose = Loose::deserialize(deserializer)?;
+    let total = loose.items.len();
+    let items: Vec<DeskItem> = loose
+        .items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect();
+    if items.len() < total {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk", "kind": "desk_store.items_dropped",
+            "dropped": total - items.len(),
+        }));
+    }
+    Ok(Conversation {
+        generation: loose.generation,
+        items,
+        dropped: loose.dropped,
+        next_id: loose.next_id,
+    })
+}
+
 impl Conversation {
+    /// The files the operator's message `item` carried, which `다시 시도`
+    /// sends again; none for any other item.
+    pub(crate) fn attachments_of(&self, item: u64) -> Vec<crate::model::DeskAttachment> {
+        self.items
+            .iter()
+            .find_map(|candidate| match candidate {
+                DeskItem::User {
+                    id, attachments, ..
+                } if *id == item => Some(attachments.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
@@ -369,20 +628,75 @@ impl Conversation {
         self.trim();
     }
 
+    /// Adds an item made elsewhere under its own id, a question card the
+    /// thread's line kept when the body lost it, so no later item takes
+    /// that id.
+    pub(crate) fn keep(&mut self, item: DeskItem) {
+        self.next_id = self.next_id.max(item.id());
+        self.push(item);
+    }
+
+    /// Drops the oldest items past either cap. A question card that still
+    /// waits for the operator stays wherever it stands (PRD Hide Bot 2 B18):
+    /// the thread's Needs You line points at it, and the answer carries its
+    /// question to the agent.
     pub(crate) fn trim(&mut self) {
         let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
-        let mut cut = 0;
-        while self.items.len() - cut > MAX_ITEMS
-            || (bytes > MAX_TEXT_BYTES && self.items.len() - cut > 1)
-        {
-            bytes -= self.items[cut].text_bytes();
-            cut += 1;
-        }
-        if cut > 0 {
-            self.items.drain(..cut);
+        let mut left = self.items.len();
+        let over =
+            |left: usize, bytes: usize| left > MAX_ITEMS || (bytes > MAX_TEXT_BYTES && left > 1);
+        if over(left, bytes) {
+            let mut dropped = vec![false; self.items.len()];
+            for (at, item) in self.items.iter().enumerate() {
+                if !over(left, bytes) {
+                    break;
+                }
+                if item.waits_for_answer() {
+                    continue;
+                }
+                dropped[at] = true;
+                bytes -= item.text_bytes();
+                left -= 1;
+            }
+            let cut = self.items.len() - left;
+            let mut at = 0;
+            self.items.retain(|_| {
+                at += 1;
+                !dropped[at - 1]
+            });
             self.dropped += cut as u64;
         }
         self.trim_lines();
+    }
+
+    /// Where background work started or ended, read from the agent's record
+    /// after the turn that owns it ended, placed among the lines of the
+    /// reply `id` it left as [`TurnLines::background`] places it in a
+    /// running turn, by when the turn's pieces of words began (`words`).
+    /// Answers whether anything changed.
+    pub(crate) fn background(
+        &mut self,
+        id: u64,
+        words: std::collections::VecDeque<(u64, usize)>,
+        line: serde_json::Value,
+    ) -> bool {
+        let Some(DeskItem::Reply {
+            lines,
+            lines_cut,
+            text,
+            ..
+        }) = self.items.iter_mut().find(|item| item.id() == id)
+        else {
+            return false;
+        };
+        let mut turn = TurnLines::of(std::mem::take(lines), *lines_cut, words);
+        let changed = turn.background(line, text.len());
+        *lines = std::sync::Arc::unwrap_or_clone(turn.lines);
+        *lines_cut = turn.cut;
+        if changed {
+            self.trim_lines();
+        }
+        changed
     }
 
     /// Keeps the replies' lines within the turn's caps and the record's
@@ -445,33 +759,12 @@ impl Conversation {
         self.items.retain(|item| item.id() != id);
     }
 
-    /// Starts a new conversation: everything above is gone from the screen.
-    pub(crate) fn clear(&mut self) {
-        self.generation += 1;
-        self.items.clear();
-        self.dropped = 0;
-    }
-
     /// The operator's messages and the replies, newest last, as the next
     /// agent reads them; the oldest are left out past
     /// [`MAX_CARRIED_BYTES`].
     pub(crate) fn carried(&self) -> Option<String> {
-        self.carry().0
-    }
-
-    /// How much of the conversation a switch now would carry.
-    pub(crate) fn carried_extent(&self) -> DeskCarried {
-        match self.carry() {
-            (None, _) => DeskCarried::None,
-            (Some(_), true) => DeskCarried::Trimmed,
-            (Some(_), false) => DeskCarried::All,
-        }
-    }
-
-    fn carry(&self) -> (Option<String>, bool) {
         let mut lines = Vec::new();
         let mut bytes = 0;
-        let mut trimmed = false;
         for item in self.items.iter().rev() {
             let line = match item {
                 DeskItem::User { text, .. } => format!("Operator: {text}"),
@@ -479,17 +772,16 @@ impl Conversation {
                 _ => continue,
             };
             if bytes + line.len() + 1 > MAX_CARRIED_BYTES {
-                trimmed = true;
                 break;
             }
             bytes += line.len() + 1;
             lines.push(line);
         }
         if lines.is_empty() {
-            return (None, trimmed);
+            return None;
         }
         lines.reverse();
-        (Some(lines.join("\n")), trimmed || self.dropped > 0)
+        Some(lines.join("\n"))
     }
 }
 
@@ -508,6 +800,10 @@ pub(crate) struct KnownChoices {
 pub(crate) struct Stored {
     pub selection: DeskSelection,
     pub settings: DeskSettings,
+    /// Empty since its conversation moved to thread 1 (ADR 0066, D-17), and
+    /// written whole so an older Hide still reads the store; what an older
+    /// Hide wrote in it since becomes one more thread at the next start.
+    #[serde(deserialize_with = "conversation_leniently")]
     pub conversation: Conversation,
     /// Each agent's last ACP session, loaded again on the next start (B11).
     pub sessions: Vec<(AdapterId, String)>,
@@ -965,9 +1261,64 @@ fn encode(stored: &Stored) -> Result<Vec<u8>, String> {
     .map_err(|error| format!("could not be encoded: {error}"))
 }
 
+/// Leaves out of a stored Desk, read as JSON, what names an agent this build
+/// does not speak with (one Hide stopped supporting, as OpenCode in 1.3.0,
+/// or one a newer build added), so the rest of the store reads as it was: the
+/// selection and the default agent fall back to none, that agent's last
+/// session and choices go, and so do the conversation's items that name it.
+/// Answers how many values it left out.
+fn leave_out_unknown_agents(file: &mut serde_json::Value) -> usize {
+    use serde_json::Value;
+    let unknown = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .is_some_and(|id| AdapterId::parse(id).is_none())
+    };
+    let mut left_out = 0;
+    for (section, key) in [("selection", "agent"), ("settings", "default_agent")] {
+        if let Some(section) = file.get_mut(section).and_then(Value::as_object_mut)
+            && unknown(section.get(key))
+        {
+            section.insert(key.to_owned(), Value::Null);
+            left_out += 1;
+        }
+    }
+    for list in ["sessions", "choices"] {
+        if let Some(entries) = file.get_mut(list).and_then(Value::as_array_mut) {
+            let before = entries.len();
+            entries.retain(|entry| !unknown(entry.get(0)));
+            left_out += before - entries.len();
+        }
+    }
+    if let Some(items) = file
+        .get_mut("conversation")
+        .and_then(|conversation| conversation.get_mut("items"))
+        .and_then(Value::as_array_mut)
+    {
+        let before = items.len();
+        items.retain(|item| {
+            !["agent", "from", "to"]
+                .into_iter()
+                .any(|key| unknown(item.get(key)))
+        });
+        left_out += before - items.len();
+    }
+    left_out
+}
+
 fn decode(bytes: &[u8]) -> Result<Stored, String> {
-    let file: File =
+    let mut file: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
+    let left_out = leave_out_unknown_agents(&mut file);
+    if left_out > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk_store.unknown_agent_left_out",
+            "values": left_out,
+        }));
+    }
+    let file: File =
+        serde_json::from_value(file).map_err(|error| format!("could not be decoded: {error}"))?;
     if file.schema_version != SCHEMA_VERSION {
         return Err(format!(
             "has schema version {}, expected {SCHEMA_VERSION}",
@@ -1138,6 +1489,55 @@ mod tests {
             paths,
             vec!["/p/a.md".to_owned()],
             "a file with no checkout and a diff go"
+        );
+    }
+
+    /// 1.3.0 stops supporting OpenCode: a store an earlier build wrote while
+    /// OpenCode was Desk's agent reads, with what names OpenCode left out
+    /// (the selection, the default agent, its session and choices, its
+    /// replies and the switch to it) and everything else kept, where a
+    /// whole store that failed to read would start Desk empty.
+    #[test]
+    fn a_store_naming_an_agent_desk_no_longer_speaks_with_reads_without_it() {
+        let mut stored = Stored::default();
+        stored.conversation.push(user(1, "kept"));
+        stored.conversation.push(reply(2, Vec::new()));
+        stored
+            .sessions
+            .push((AdapterId::CLAUDE, "claude-session".into()));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["selection"]["agent"] = "opencode".into();
+        value["settings"]["default_agent"] = "opencode".into();
+        value["sessions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["opencode", "ses_1"]));
+        value["choices"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["opencode", {}]));
+        let items = value["conversation"]["items"].as_array_mut().unwrap();
+        let mut theirs = items[1].clone();
+        theirs["agent"] = "opencode".into();
+        theirs["compaction"] = serde_json::json!({"done": true});
+        items.push(theirs);
+        items.push(serde_json::json!({
+            "kind": "switch", "id": 4, "from": "claude", "to": "opencode", "carried": "none"
+        }));
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
+
+        assert_eq!(read.selection.agent, None);
+        assert_eq!(read.settings.default_agent, None);
+        assert_eq!(
+            read.sessions,
+            [(AdapterId::CLAUDE, "claude-session".to_owned())]
+        );
+        assert!(read.choices.is_empty());
+        assert_eq!(
+            read.conversation.items,
+            [user(1, "kept"), reply(2, Vec::new())]
         );
     }
 
@@ -1409,6 +1809,165 @@ mod tests {
         assert_eq!(conversation.items[0].id(), 3);
     }
 
+    /// A subagent's answer past the cap is cut and says so, its facts kept
+    /// and nothing else of the reader's update; a call that is no mark is
+    /// not kept as one.
+    #[test]
+    fn a_background_end_keeps_its_facts_and_a_subagent_s_answer_within_the_cap() {
+        let answer = "끝났어요 ".repeat(MAX_BACKGROUND_OUTPUT_BYTES / 4);
+        let end = serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a1", "title": "",
+            "kind": "think", "status": "completed", "rawOutput": "dropped",
+            "content": [{"type": "content", "content": {"type": "text", "text": answer}}],
+            "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended", "kind": "subagent",
+                "duration_ms": 1200, "tool_uses": 3, "description": "Review", "call": "toolu_9"}}}});
+        let kept = kept_background(&end).unwrap();
+        assert_eq!(kept["_meta"], end["_meta"]);
+        assert_eq!(kept.get("rawOutput"), None);
+        let block = &kept["content"][0]["content"];
+        assert_eq!(block["_meta"]["hide"]["truncated"], true);
+        let text = block["text"].as_str().unwrap();
+        assert!(answer.starts_with(text.trim_end_matches('…')));
+        let line = DeskTurnLine::Tool { at: 0, call: kept };
+        assert!(line.bytes() <= MAX_LINE_BYTES);
+        assert_eq!(kept_background(&call(1)), None);
+    }
+
+    /// Where background work ended stands where the turn stood when the
+    /// record wrote it: before the call Desk saw later, after the words
+    /// begun before it and never inside a sentence; one newer than every
+    /// piece, or with no time, at the words' end; once only.
+    #[test]
+    fn a_background_mark_stands_where_the_turn_stood_when_the_record_wrote_it_once() {
+        let mark = |task: &str, at_ms: Option<u64>| {
+            let mut hide = serde_json::json!({"background_end": {"result": "ended"}});
+            if let Some(at_ms) = at_ms {
+                hide["at_ms"] = at_ms.into();
+            }
+            kept_background(&serde_json::json!({"sessionUpdate": "tool_call",
+                "toolCallId": format!("bg:{task}"), "_meta": {"hide": hide}}))
+            .unwrap()
+        };
+        let call_at = |id: usize, at_ms: u64| {
+            kept_call(
+                &serde_json::json!({"toolCallId": format!("c{id}"), "title": "Bash", "kind": "execute",
+                    "status": "completed"}),
+                at_ms,
+            )
+        };
+        let mut turn = TurnLines::default();
+        turn.words(100, 0, false);
+        turn.call(10, call_at(1, 150));
+        turn.words(200, 10, false);
+        // The same sentence going on begins no piece.
+        turn.words(210, 30, false);
+        turn.words(300, 50, true);
+        turn.call(80, call_at(2, 400));
+        assert!(turn.background(mark("a", Some(120)), 90));
+        assert!(turn.background(mark("b", Some(250)), 90));
+        assert!(turn.background(mark("e", Some(205)), 90));
+        assert!(turn.background(mark("c", Some(500)), 90));
+        assert!(turn.background(mark("d", None), 90));
+        assert!(!turn.background(mark("a", Some(120)), 95));
+        let read: Vec<(usize, &str)> = turn
+            .lines
+            .iter()
+            .map(|line| match line {
+                DeskTurnLine::Tool { at, call } => (*at, call["toolCallId"].as_str().unwrap()),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (10, "bg:a"),
+                (10, "c1"),
+                (50, "bg:e"),
+                (50, "bg:b"),
+                (80, "c2"),
+                (90, "bg:c"),
+                (90, "bg:d")
+            ]
+        );
+    }
+
+    /// Past [`MAX_WORD_STARTS`] the oldest piece goes, and a mark older
+    /// than every piece kept stands before the oldest kept.
+    #[test]
+    fn a_turn_remembers_its_newest_word_starts_only() {
+        let mut turn = TurnLines::default();
+        for piece in 0..=MAX_WORD_STARTS {
+            turn.words(10 + 10 * piece as u64, piece, true);
+        }
+        assert_eq!(turn.word_starts().len(), MAX_WORD_STARTS);
+        let mark = kept_background(
+            &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a",
+            "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended"}}}}),
+        )
+        .unwrap();
+        assert!(turn.background(mark, 300));
+        assert_eq!(turn.lines[0].at(), 1);
+    }
+
+    /// What Desk keeps of the reader's own output for a real Claude Code
+    /// record (hide-session's sample, cut from real records): each mark
+    /// with every fact the reader wrote, its time and a subagent's answer,
+    /// and nothing of any other update; a fact the reader adds or renames
+    /// fails here before Desk alone draws it blank.
+    #[test]
+    fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
+        let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../hide-session/tests/fixtures/thread/background-end/claude-2.1.332/projects/-work-app/{id}.jsonl"
+        ));
+        let home = tempfile::tempdir().unwrap();
+        let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
+        let cwd = root.join("app");
+        std::fs::create_dir(&cwd).unwrap();
+        let path = root.join(format!(".claude/projects/-work-app/{id}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            std::fs::read_to_string(sample)
+                .unwrap()
+                .replace("/work/app", cwd.to_str().unwrap()),
+        )
+        .unwrap();
+        let page = hide_session::thread::read_thread(
+            &hide_session::Accounts::new(&root),
+            hide_session::Agent::Claude,
+            Some(&path),
+            &hide_session::SessionReadScope {
+                id: id.into(),
+                cwd: cwd.to_str().unwrap().into(),
+            },
+            None,
+        )
+        .unwrap();
+        let mut ends = 0;
+        for update in &page.updates {
+            let update = serde_json::to_value(update).unwrap();
+            let hide = &update["_meta"]["hide"];
+            let mark = ["background_end", "background_start"]
+                .into_iter()
+                .find(|mark| hide.get(*mark).is_some());
+            let kept = kept_background(&update);
+            let Some(mark) = mark else {
+                assert_eq!(kept, None, "{update}");
+                continue;
+            };
+            let kept = kept.unwrap();
+            assert_eq!(kept["_meta"]["hide"][mark], hide[mark], "{update}");
+            assert_eq!(kept["_meta"]["hide"]["at_ms"], hide["at_ms"]);
+            assert_eq!(kept["toolCallId"], update["toolCallId"]);
+            assert_eq!(
+                kept.pointer("/content/0/content/text"),
+                update.pointer("/content/0/content/text")
+            );
+            ends += usize::from(mark == "background_end");
+        }
+        assert_eq!(ends, 5);
+    }
+
     fn call(id: usize) -> serde_json::Value {
         kept_call(
             &serde_json::json!({"toolCallId": format!("c{id}"), "title": "Bash", "kind": "execute",
@@ -1430,7 +1989,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         }
     }
 
@@ -1653,7 +2211,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -1689,7 +2246,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -1725,7 +2281,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         });
         let carried = conversation.carried().unwrap();
         assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
@@ -2446,6 +3001,8 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            once: false,
+            to_agent: None,
         };
         let mut stored = Stored::default();
         stored
@@ -2477,6 +3034,8 @@ mod restart_tests {
             at_ms: 5,
             mentions: Vec::new(),
             attachments: vec![file("shot.png"), file("install.log")],
+            once: false,
+            to_agent: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -2484,6 +3043,8 @@ mod restart_tests {
             at_ms: 6,
             mentions: Vec::new(),
             attachments: vec![file("only.png")],
+            once: false,
+            to_agent: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

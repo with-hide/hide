@@ -22,7 +22,7 @@ it("lists the tools apart under the devices, and picking one selects its cell", 
   initializeInterfaceI18n("en");
   const picked: string[] = [];
   const menu = {
-    devices: [{ id: "local", label: "This Mac", remote: false, connected: true }],
+    devices: [{ id: "local", label: "This Mac", link: null, connected: true }],
     frontId: "local",
     tools: [{ connection: "c0ffee00c0ffee00", name: "nightly", turn: 2 }, { connection: "beef0000beef0000", name: "weekly", turn: 0 }],
     toolFront: null,

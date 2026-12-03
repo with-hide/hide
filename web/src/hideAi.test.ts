@@ -87,7 +87,7 @@ describe("who can be chosen (B34, B35, B38)", () => {
     provider("codex"),
     provider("antigravity", { state: "needs_login", selectable: false }),
     provider("grok", { installed: false, state: "not_installed", selectable: false }),
-    provider("opencode", { state: "unsupported", message: "cannot_guarantee_read_only", selectable: false }),
+    provider("omp", { state: "unsupported", message: "model_not_offered:gpt-4", selectable: false }),
     provider("pi", { state: "unread", selectable: false }),
   ];
 
@@ -106,7 +106,7 @@ describe("who can be chosen (B34, B35, B38)", () => {
   });
 
   it("dims the installed agents it cannot use, and leaves out the uninstalled and the unread", () => {
-    expect(unusableItems(ai(rows), none).map((row) => row.id)).toEqual(["antigravity", "opencode"]);
+    expect(unusableItems(ai(rows), none).map((row) => row.id)).toEqual(["antigravity", "omp"]);
   });
 
   it("says nobody is signed in only after every row has been read", () => {
@@ -188,8 +188,8 @@ describe("an agent's profiles as items (PRD agent-profiles-phase2 D-07, B16, B21
 });
 
 describe("what a state reads as", () => {
-  it("separates the read-only refusal from other unsupported agents", () => {
-    expect(providerReason(provider("opencode", { state: "unsupported", message: "cannot_guarantee_read_only" }))).toBe("read_only");
+  it("reads an unsupported agent as unsupported whatever its reason", () => {
+    expect(providerReason(provider("x", { state: "unsupported", message: "model_not_offered:gpt-4" }))).toBe("unsupported");
     expect(providerReason(provider("x", { state: "unsupported", message: null }))).toBe("unsupported");
     expect(providerReason(provider("x", { state: "something_new" }))).toBe("unavailable");
   });
@@ -220,7 +220,7 @@ describe("the sign-in line's agent (B47)", () => {
     ({ id, label, availability: "available", enabled: false, skill: { state: "off", reason: null, location: null }, hook: null, doc_url: "", ...over }) as KitAgent;
 
   it("is the first agent that is switched on, in the adapters' order", () => {
-    expect(firstEnabledAgent([agent("claude-code", "Claude Code", {}), agent("codex", "Codex", { enabled: true }), agent("pi", "Pi", { enabled: true })])).toBe("Codex");
+    expect(firstEnabledAgent([agent("claude-code", "Claude Code", {}), agent("codex", "Codex", { enabled: true }), agent("pi", "Pi", { enabled: true })])?.label).toBe("Codex");
   });
 
   it("is nothing when none is switched on or installed", () => {

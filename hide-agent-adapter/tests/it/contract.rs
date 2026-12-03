@@ -568,7 +568,7 @@ fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_u
 
 /// A launch choice reaches an agent only as its declared options take it,
 /// wherever it was asked for: `--model` for each agent whose CLI lists it
-/// (each help read 2026-10-18; OpenCode 2.0.29 lists none), the effort in the
+/// (each help read 2026-10-18), the effort in the
 /// form the dialect declares, and a refusal for anything else.
 #[test]
 fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
@@ -629,8 +629,8 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
 }
 
 /// Each started agent's full-access option, as its CLI's `--help` named it on
-/// 2026-11-01 (Claude Code 2.1.316, Codex 0.166.0, Grok 1.0.70, OpenCode
-/// 2.0.29, omp 18.7.0, agy 1.4.12); Pi 1.0.4 asks no permission question.
+/// 2026-11-01 (Claude Code 2.1.316, Codex 0.166.0, Grok 1.0.70, omp 18.7.0,
+/// agy 1.4.12); Pi 1.0.4 asks no permission question.
 /// Claude Code also takes the setting that skips the warning it stops a
 /// bypass start at (seen on 2.1.316 in an empty HOME, 2026-11-01). The
 /// `agent CLIs` lane finds each option's name again in the pinned CLI's help.
@@ -662,7 +662,6 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
             ]]),
         ),
         ("grok", FullAccess::Options(&[&["--always-approve"]])),
-        ("opencode", FullAccess::Options(&[&["--auto"]])),
         ("pi", FullAccess::NotAsked),
         ("omp", FullAccess::Options(&[&["--auto-approve"]])),
         (
@@ -747,10 +746,9 @@ fn every_agent_declares_an_input_ladder_that_ends_typed() {
 }
 
 /// A start's first prompt is one word that no CLI reads as an option, in
-/// the form each CLI's help names: after `--`, after agy's `-i`, or joined to
-/// OpenCode's `--prompt=`, since OpenCode 2.0.29 prints its help and exits on
-/// `--prompt -x` (measured 2026-11-02). Native arguments that hold either
-/// form already give the start its prompt, so a brief never adds a second.
+/// the form each CLI's help names: after `--`, or after agy's `-i`. Native
+/// arguments that hold either form already give the start its prompt, so a
+/// brief never adds a second.
 #[test]
 fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
     use hide_agent_adapter::LaunchDialect;
@@ -758,7 +756,6 @@ fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
         (LaunchDialect::Claude, &["--", "-x @y"]),
         (LaunchDialect::Codex, &["--", "-x @y"]),
         (LaunchDialect::Grok, &["--", "-x @y"]),
-        (LaunchDialect::OpenCode, &["--prompt=-x @y"]),
         (LaunchDialect::Pi, &["--", "-x @y"]),
         (LaunchDialect::Omp, &["--", "-x @y"]),
         (LaunchDialect::Cursor, &["--", "-x @y"]),
@@ -773,7 +770,6 @@ fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
             .into();
         assert!(!dialect.carries_prompt(&other), "{dialect:?}");
     }
-    assert!(LaunchDialect::OpenCode.carries_prompt(&["--prompt".to_owned(), "x".to_owned()]));
     // agy's prompt option under its long name gives a prompt too.
     for given in [
         &["--prompt-interactive", "x"][..],

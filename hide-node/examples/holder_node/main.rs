@@ -24,6 +24,11 @@
 //! definition's built-in screen rules and `facts` and `wait_screen` read
 //! what its holder reported (`facts.rs`).
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "an example's job is printing to a terminal"
+)]
+
 mod echo;
 mod facts;
 mod perf;

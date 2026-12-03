@@ -167,10 +167,7 @@ const HOME = "/Users/me";
 const SCENE_DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
-  host: { state: "ready", detail: null },
-  conversation: { generation: 1, items: [], dropped: 0, queued: [], queued_max: 8, queued_full: false, queued_held: false, queued_paused: false },
-  approvals_waiting: 0,
-  settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, permission: "allow_all" },
+  settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" },
   lane: { view_width: null, session_width: null },
 };
 
@@ -220,7 +217,7 @@ function kitAgents(state: OnboardingState, system: OnboardingSystem): KitAgent[]
     doc_url: "https://example.test",
     ...extra,
   });
-  // Off macOS, OpenCode is installed but Hide cannot attach to it there yet (B49).
+  // Off macOS, omp is not installed.
   const pc = system !== "mac";
   // A Claude Code older than Hide's minimum, installed by its own installer, and an omp whose install Hide cannot
   // tell, which gets its install page (docs/agent-hooks.md, Updating an agent that is too old).
@@ -234,7 +231,6 @@ function kitAgents(state: OnboardingState, system: OnboardingSystem): KitAgent[]
     row("claude-code", "Claude Code", true, claude, old("2.1.200", "2.1.278", `${HOME}/.local/share/claude/versions/2.1.200`, "claude update", claude)),
     row("codex", "Codex", true, { hook: `${HOME}/.codex/hooks.json`, skill: shared }, state === "agents-failed" ? { enabled: true, chosen: true, hook: piece(`${HOME}/.codex/hooks.json`, "not_changed") } : {}),
     row("grok", "Grok", false, { hook: `${HOME}/.grok/hooks/hide.json`, skill: shared }),
-    row("opencode", "OpenCode", true, { hook: `${HOME}/.config/opencode/plugins/hide.js`, skill: shared }, pc ? { availability: "unsupported_system" } : {}),
     row("pi", "Pi", true, { hook: `${HOME}/.pi/agent/extensions/hide.ts`, skill: shared }),
     row("omp", "omp", !pc, omp, state === "settings-update" ? old("18.2.1", "18.7.0", `${HOME}/src/oh-my-pi/bin/omp`, null, omp) : {}),
     row("antigravity", "Antigravity", false, { hook: `${HOME}/.gemini/config/hooks.json`, skill: `${HOME}/.gemini/config/skills/hide/SKILL.md` }),

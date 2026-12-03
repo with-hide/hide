@@ -1,0 +1,1636 @@
+//! Hide Bot's threads in the runtime (ADR 0066, PRD hide-bot-threads D-02,
+//! D-09, D-11, D-16, D-18): every thread's line, the bodies held in memory,
+//! the one place that decides what goes to an agent next
+//! ([`Runtime::desk_dispatch`]), and the rules every row, count, list and
+//! command reads a thread by. A line carries every input of those rules, so
+//! none needs a body; a body is in memory while its thread has work, and is
+//! read off the lock when an event names a thread whose body is not.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::super::Runtime;
+use super::jobs::CardIndex;
+use super::seat::SeatOrder;
+use super::seats::{Close, Seat};
+use super::worker::Order;
+use crate::delivery::Actor;
+use crate::desk::NamedSession;
+use crate::desk::thread_store::{
+    MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadSpawned, ThreadStore, ThreadsMigrated,
+    ThreadsRestored,
+};
+use crate::model::{
+    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity,
+    DeskJobSnapshot, DeskJobState, DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked,
+    DeskThreadCounts, DeskThreadPreview, DeskThreadRow, DeskThreadState, DeskThreadsSection,
+    SidebarAgentSnapshot,
+};
+
+/// The characters of a thread's title (D-05, D-14).
+pub(super) const TITLE_CHARS: usize = 120;
+
+/// New posts that may wait for a seat; the next is refused
+/// `desk_posts_full` and stays in the box (B23).
+pub(super) const POSTS_WAITING_MAX: usize = 8;
+
+/// Every thread, by number, oldest first.
+pub(super) struct Threads {
+    store: Option<ThreadStore>,
+    next_number: u64,
+    migrated: Option<ThreadsMigrated>,
+    lines: BTreeMap<u64, ThreadLine>,
+    bodies: BTreeMap<u64, ThreadBody>,
+    /// Why the folder could not be read, which refuses every post: the
+    /// files stay for the build that can read them.
+    unreadable: Option<String>,
+    /// Moves on every change of a thread, so a window holding it reads it
+    /// again; in memory only, as a window reads everything again after a
+    /// restart.
+    revs: HashMap<u64, u64>,
+    next_rev: u64,
+    /// Moves when the sweep deletes threads.
+    sweep_rev: u64,
+    /// What the sessions each thread started do, as the last pass of
+    /// Desk's cards read them; in memory only, and only threads whose
+    /// sessions ask, hold a place or were cancelled.
+    spawned: BTreeMap<u64, SpawnedFacts>,
+    /// The index is past [`MAX_THREADS`] with nothing to let go, said once
+    /// until it is back under (review m10).
+    over_cap: bool,
+    /// The index writes asked for, which a test counts.
+    #[cfg(test)]
+    index_saves: std::sync::atomic::AtomicU64,
+}
+
+/// What the sessions a thread started do (D-28): one of them asks the
+/// operator, one of them holds a place.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct SpawnedFacts {
+    pub(super) asking: bool,
+    /// One of them asks from Needs You now: its row stands there, a native
+    /// question or an approval until answered, a question Hide AI read until
+    /// the operator read it (D-30).
+    pub(super) calling: bool,
+    pub(super) working: bool,
+    /// Its sessions cancelled while they waited in Desk's queue, which its
+    /// row does not count (D-16).
+    pub(super) cancelled: u32,
+}
+
+/// One session a thread started as its tab reads it: its card, and the
+/// sidebar row the card read, if it read one.
+pub(super) struct ThreadCard<'a> {
+    pub(super) card: DeskJobSnapshot,
+    pub(super) row: Option<&'a SidebarAgentSnapshot>,
+}
+
+/// What one pass read of the sessions every thread started, taken into the
+/// store once the pass let go of its cards.
+pub(super) struct ThreadSessionsRead {
+    facts: BTreeMap<u64, SpawnedFacts>,
+    seen: Vec<(u64, String, NamedSession)>,
+}
+
+impl Default for Threads {
+    fn default() -> Self {
+        Self {
+            store: None,
+            next_number: 1,
+            migrated: None,
+            lines: BTreeMap::new(),
+            bodies: BTreeMap::new(),
+            unreadable: None,
+            revs: HashMap::new(),
+            next_rev: 0,
+            sweep_rev: 0,
+            spawned: BTreeMap::new(),
+            over_cap: false,
+            #[cfg(test)]
+            index_saves: Default::default(),
+        }
+    }
+}
+
+impl Threads {
+    pub(super) fn install(&mut self, store: ThreadStore, restored: ThreadsRestored) {
+        let ThreadsRestored {
+            index,
+            bodies,
+            unreadable,
+            rebuilt,
+        } = restored;
+        self.store = Some(store);
+        self.next_number = index.next_number;
+        self.migrated = index.migrated;
+        self.lines = index
+            .lines
+            .into_iter()
+            .map(|line| (line.number, line))
+            .collect();
+        self.bodies = bodies;
+        self.unreadable = unreadable;
+        // A body made again for a file that was gone is saved with the
+        // line it changed, the body first.
+        for number in rebuilt {
+            self.changed(number);
+        }
+    }
+
+    pub(super) fn unreadable(&self) -> bool {
+        self.unreadable.is_some()
+    }
+
+    pub(super) fn line(&self, number: u64) -> Option<&ThreadLine> {
+        self.lines.get(&number)
+    }
+
+    pub(super) fn line_mut(&mut self, number: u64) -> Option<&mut ThreadLine> {
+        self.lines.get_mut(&number)
+    }
+
+    pub(super) fn lines(&self) -> impl DoubleEndedIterator<Item = &ThreadLine> {
+        self.lines.values()
+    }
+
+    pub(super) fn body(&self, number: u64) -> Option<&ThreadBody> {
+        self.bodies.get(&number)
+    }
+
+    pub(super) fn body_mut(&mut self, number: u64) -> Option<&mut ThreadBody> {
+        self.bodies.get_mut(&number)
+    }
+
+    /// Both halves of a loaded thread, to read.
+    pub(super) fn parts(&self, number: u64) -> Option<(&ThreadLine, &ThreadBody)> {
+        Some((self.lines.get(&number)?, self.bodies.get(&number)?))
+    }
+
+    /// Both halves of a loaded thread.
+    pub(super) fn parts_mut(&mut self, number: u64) -> Option<(&mut ThreadLine, &mut ThreadBody)> {
+        Some((self.lines.get_mut(&number)?, self.bodies.get_mut(&number)?))
+    }
+
+    pub(super) fn bodies(&self) -> impl Iterator<Item = &ThreadBody> {
+        self.bodies.values()
+    }
+
+    pub(super) fn bodies_mut(&mut self) -> impl Iterator<Item = &mut ThreadBody> {
+        self.bodies.values_mut()
+    }
+
+    pub(super) fn newest(&self) -> Option<u64> {
+        self.lines.keys().next_back().copied()
+    }
+
+    pub(super) fn rev(&self, number: u64) -> u64 {
+        self.revs.get(&number).copied().unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn index_writes(&self) -> u64 {
+        self.index_saves.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(super) fn sweep_rev(&self) -> u64 {
+        self.sweep_rev
+    }
+
+    /// Whether every thread's line is known: the store is installed and
+    /// its index was read, so a number with no line is a thread that left.
+    pub(super) fn known(&self) -> bool {
+        self.store.is_some() && self.unreadable.is_none()
+    }
+
+    /// The folder a body is read from off the lock; none before the store
+    /// is installed.
+    pub(super) fn dir(&self) -> Option<std::path::PathBuf> {
+        self.store.as_ref().map(|store| store.dir().to_owned())
+    }
+
+    /// A new thread from its line and body, numbered here: the number only
+    /// grows (D-17).
+    pub(super) fn create(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
+        let number = self.next_number;
+        self.next_number += 1;
+        line.number = number;
+        body.number = number;
+        self.lines.insert(number, line);
+        self.bodies.insert(number, body);
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.thread_created",
+            "thread": number,
+        }));
+        self.changed(number);
+        number
+    }
+
+    /// A body read off the lock joins the threads, unless one is already
+    /// loaded or its thread is gone.
+    pub(super) fn install_body(&mut self, mut body: ThreadBody) {
+        let Some(line) = self.lines.get_mut(&body.number) else {
+            return;
+        };
+        if self.bodies.contains_key(&body.number) {
+            return;
+        }
+        // The line's question and the body's answers settle as one
+        // (`ThreadLine::settle_ask`), whatever a stop left between their
+        // writes.
+        let settled = line.settle_ask(&mut body);
+        let number = body.number;
+        self.bodies.insert(number, body);
+        if settled {
+            self.changed(number);
+        }
+    }
+
+    /// Thread `number`'s file was gone when a read looked for it: it is
+    /// made again empty ([`ThreadBody::lost`]) and saved with its line.
+    pub(super) fn rebuild_lost(&mut self, number: u64) {
+        if self.bodies.contains_key(&number) {
+            return;
+        }
+        let Some(line) = self.lines.get_mut(&number) else {
+            return;
+        };
+        let body = ThreadBody::lost(line);
+        self.bodies.insert(number, body);
+        self.changed(number);
+    }
+
+    /// Lets go of thread `number`'s body once it is on disk.
+    pub(super) fn drop_body(&mut self, number: u64) {
+        if self
+            .store
+            .as_ref()
+            .is_none_or(|store| !store.body_pending(number))
+        {
+            self.bodies.remove(&number);
+        }
+    }
+
+    /// Thread `number` changed: its line reads its body again, its `rev`
+    /// moves, and both are saved, the body before the index.
+    pub(super) fn changed(&mut self, number: u64) {
+        let _ = self.changed_written(number);
+    }
+
+    /// [`Self::changed`], with the wait for the index holding the change to
+    /// reach the disk; none when no store keeps the threads (a test's) or the
+    /// index cannot be written over.
+    pub(super) fn changed_written(&mut self, number: u64) -> Option<crate::latest_file::Written> {
+        let line = self.lines.get_mut(&number)?;
+        if let Some(body) = self.bodies.get(&number) {
+            line.summarize(body);
+            if let Some(store) = &self.store {
+                store.save_body(body.clone());
+            }
+        }
+        self.next_rev += 1;
+        self.revs.insert(number, self.next_rev);
+        self.save_index_written()
+    }
+
+    /// Only a line moved (`seen`, the seat line): the index is saved.
+    pub(super) fn line_changed(&mut self, number: u64) {
+        self.bump(number);
+        self.save_index();
+    }
+
+    /// Only what the line shows from memory moved (what its sessions owe
+    /// it): its `rev` moves, so a window reads it again, and nothing is
+    /// written.
+    pub(super) fn moved(&mut self, number: u64) {
+        if self.lines.contains_key(&number) {
+            self.bump(number);
+        }
+    }
+
+    fn bump(&mut self, number: u64) {
+        self.next_rev += 1;
+        self.revs.insert(number, self.next_rev);
+    }
+
+    /// Takes a pass's read of what each thread's sessions do; a thread whose
+    /// read moved moves its `rev`, so a window holding it reads its tabs
+    /// again (review S2). Whether any moved.
+    fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
+        if read == self.spawned {
+            return false;
+        }
+        let moved: BTreeSet<u64> = self
+            .spawned
+            .keys()
+            .chain(read.keys())
+            .copied()
+            .filter(|number| self.spawned.get(number) != read.get(number))
+            .collect();
+        self.spawned = read;
+        for number in moved {
+            if self.lines.contains_key(&number) {
+                self.bump(number);
+            }
+        }
+        true
+    }
+
+    /// Keeps the session each thread's started session runs now (D-28), so
+    /// its tab finds that session's row once the ledger no longer names it;
+    /// the index is saved once when any moved.
+    fn sessions_seen(&mut self, seen: Vec<(u64, String, NamedSession)>) {
+        let mut moved = false;
+        for (number, intent, session) in seen {
+            let Some(spawned) = self.lines.get_mut(&number).and_then(|line| {
+                line.spawned
+                    .iter_mut()
+                    .find(|spawned| spawned.intent == intent)
+            }) else {
+                continue;
+            };
+            if spawned.session.as_ref() != Some(&session) {
+                spawned.session = Some(session);
+                moved = true;
+            }
+        }
+        if moved {
+            self.save_index();
+        }
+    }
+
+    /// Writes the index, never over one this build could not read: those
+    /// threads are left for the build that can (review m5).
+    fn save_index(&self) {
+        let _ = self.save_index_written();
+    }
+
+    /// [`Self::save_index`], with the wait for it to reach the disk.
+    fn save_index_written(&self) -> Option<crate::latest_file::Written> {
+        if self.unreadable.is_some() {
+            return None;
+        }
+        #[cfg(test)]
+        self.index_saves
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.store.as_ref().map(|store| {
+            store.save_index_written(ThreadIndex {
+                next_number: self.next_number,
+                migrated: self.migrated.clone(),
+                lines: self.lines.values().cloned().collect(),
+            })
+        })
+    }
+
+    /// Thread `number` leaves: its index line first, then its file.
+    pub(super) fn remove(&mut self, number: u64) -> Option<ThreadBody> {
+        self.lines.remove(&number)?;
+        self.spawned.remove(&number);
+        self.revs.remove(&number);
+        let body = self.bodies.remove(&number);
+        self.save_index();
+        if let Some(store) = &self.store {
+            store.remove_body(number);
+        }
+        body
+    }
+
+    /// Lets go of the bodies `keep` does not hold, once each is on disk, so
+    /// a read never meets a stale or missing file; before a store is
+    /// installed none is on disk, so none goes.
+    pub(super) fn evict(&mut self, keep: impl Fn(u64) -> bool) {
+        let store = self.store.as_ref();
+        self.bodies.retain(|number, _| {
+            keep(*number) || store.is_none_or(|store| store.body_pending(*number))
+        });
+    }
+
+    /// Past [`MAX_THREADS`], the oldest threads without work leave, the
+    /// index line first and then the file; with none to let go the index
+    /// grows past it and says so.
+    pub(super) fn sweep(&mut self, works: impl Fn(&ThreadLine) -> bool) -> bool {
+        let over = self.lines.len().saturating_sub(MAX_THREADS);
+        if over == 0 {
+            self.over_cap = false;
+            return false;
+        }
+        let gone: Vec<u64> = self
+            .lines
+            .values()
+            .filter(|line| !works(line))
+            .take(over)
+            .map(|line| line.number)
+            .collect();
+        let stays_over = gone.len() < over;
+        if stays_over && !self.over_cap {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.threads_over_cap",
+                "threads": self.lines.len(),
+            }));
+        }
+        self.over_cap = stays_over;
+        if gone.is_empty() {
+            return false;
+        }
+        for number in &gone {
+            self.lines.remove(number);
+            self.bodies.remove(number);
+            self.revs.remove(number);
+            self.spawned.remove(number);
+        }
+        self.save_index();
+        if let Some(store) = &self.store {
+            for number in &gone {
+                store.remove_body(*number);
+            }
+        }
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.thread_swept",
+            "threads": gone,
+        }));
+        self.sweep_rev += 1;
+        true
+    }
+}
+
+/// The name of thread `thread`'s ask on `item` (`DeskThreadAsk::id`).
+fn ask_id(thread: u64, item: u64) -> String {
+    format!("desk:{thread}:{item}")
+}
+
+/// A thread's title (D-05, D-14): the first line of its first post with no
+/// control characters, cut at [`TITLE_CHARS`].
+pub(super) fn thread_title(line: &ThreadLine) -> String {
+    line.text
+        .lines()
+        .map(str::trim)
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(TITLE_CHARS)
+        .collect()
+}
+
+/// What the runtime knows of a thread besides its line, read once per
+/// compose.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Facts {
+    /// It sits in a seat, busy or quiet.
+    pub(super) seated: bool,
+    /// Its seat runs a turn, or starts one.
+    pub(super) turn: bool,
+    /// A card in its seat waits for the operator.
+    pub(super) approval: bool,
+    /// Its seat holds a refusal still to tell, or a session not yet told.
+    pub(super) owed: bool,
+    /// A session it started asks the operator.
+    pub(super) spawned_asking: bool,
+    /// A session it started asks from Needs You now.
+    pub(super) spawned_calling: bool,
+    /// A session it started holds a place.
+    pub(super) spawned_working: bool,
+    /// Sessions it started that were cancelled while they waited.
+    pub(super) spawned_cancelled: u32,
+    /// Its place in the seat line, from 1.
+    pub(super) wait: Option<u32>,
+    /// Its sessions have a letter or an ask open (`parent.rs`).
+    pub(super) sessions_owed: bool,
+    /// Its sessions owe it a read it can take now, which wakes it.
+    pub(super) owes: bool,
+    /// Its own Needs You line for its sessions stands (B17, B19, B45).
+    pub(super) calls: bool,
+}
+
+/// Whether a thread has work (D-18): the one predicate the sweep, a body in
+/// memory and a live row read.
+pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
+    facts.seated
+        || facts.turn
+        || facts.approval
+        || facts.owed
+        || facts.spawned_asking
+        || facts.spawned_working
+        || facts.sessions_owed
+        || line.line_since_ms.is_some()
+        || line.queued > 0
+        || line.stopped.is_some()
+        || line.ask.is_some()
+}
+
+/// The status mark a thread's state draws (D-30), the sidebar's for a task
+/// row in the same state; a stopped thread says so in words instead.
+pub(super) fn thread_mark(state: DeskThreadState) -> crate::agent_state::RowMark {
+    use crate::agent_state::RowMark;
+    match state {
+        DeskThreadState::Asking => RowMark::Turn,
+        DeskThreadState::Thinking | DeskThreadState::Working => RowMark::Going,
+        DeskThreadState::Waiting => RowMark::Waiting,
+        DeskThreadState::Stopped | DeskThreadState::Done => RowMark::Quiet,
+    }
+}
+
+/// A thread's state (D-11), first that holds: asking, thinking, waiting,
+/// stopped, working, done.
+pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
+    if facts.approval || facts.spawned_asking || facts.calls || line.asks() || line.ask.is_some() {
+        DeskThreadState::Asking
+    } else if facts.turn {
+        DeskThreadState::Thinking
+    } else if line.line_since_ms.is_some() || line.can_go() || facts.owes {
+        DeskThreadState::Waiting
+    } else if line.stopped.is_some() || line.paused {
+        DeskThreadState::Stopped
+    } else if facts.spawned_working {
+        DeskThreadState::Working
+    } else {
+        DeskThreadState::Done
+    }
+}
+
+/// The head's counts: asking, and thinking, waiting and working together.
+pub(super) fn desk_thread_counts(
+    states: impl Iterator<Item = DeskThreadState>,
+) -> DeskThreadCounts {
+    let mut counts = DeskThreadCounts::default();
+    for state in states {
+        match state {
+            DeskThreadState::Asking => counts.asking += 1,
+            DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working => {
+                counts.active += 1;
+            }
+            DeskThreadState::Stopped | DeskThreadState::Done => {}
+        }
+    }
+    counts
+}
+
+impl Runtime {
+    /// The facts of every thread the runtime holds something of: its seat,
+    /// its seat line place, and the sessions it started as their cards say.
+    pub(super) fn desk_all_thread_facts(&self) -> BTreeMap<u64, Facts> {
+        let mut facts: BTreeMap<u64, Facts> = BTreeMap::new();
+        for (_, seat) in self.desk.seats.iter() {
+            let Some(thread) = seat.thread else {
+                continue;
+            };
+            let entry = facts.entry(thread).or_default();
+            entry.seated = true;
+            entry.turn |= seat.turn.is_some() || seat.host.state == Some(DeskHostState::Starting);
+            entry.approval |= !seat.approvals.is_empty();
+            entry.owed |= seat.refusal.is_some() || seat.untold.is_some();
+        }
+        for (place, number) in self.desk_seat_line().into_iter().enumerate() {
+            facts.entry(number).or_default().wait = u32::try_from(place + 1).ok();
+        }
+        // What their sessions do is the last pass's read (review S2), never
+        // a read of the ledger for each caller.
+        for (&number, spawned) in &self.desk.threads.spawned {
+            let entry = facts.entry(number).or_default();
+            entry.spawned_asking = spawned.asking;
+            entry.spawned_calling = spawned.calling;
+            entry.spawned_working = spawned.working;
+            entry.spawned_cancelled = spawned.cancelled;
+        }
+        // What the sessions it started as their parent owe it (D-33).
+        for number in self.desk_owed_threads() {
+            let Some(line) = self.desk.threads.line(number) else {
+                continue;
+            };
+            let entry = facts.entry(number).or_default();
+            entry.sessions_owed = true;
+            entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
+            entry.calls = self.desk_session_call(line, entry).is_some();
+        }
+        facts
+    }
+
+    /// The sessions `spawned` names as cards, by intent (D-28), in one pass
+    /// over the ledger and the rows: the ledger's card, however old its
+    /// spawn; past the ledger's marks, or once the pane it started in let
+    /// it go, the card of the row its saved session runs in now, found by
+    /// that session's identity and never by the pane it was saved from (a
+    /// woken session comes back in another pane).
+    pub(super) fn desk_thread_cards<'a>(
+        &'a self,
+        index: &CardIndex<'a>,
+        spawned: impl IntoIterator<Item = &'a ThreadSpawned>,
+    ) -> HashMap<String, ThreadCard<'a>> {
+        let spawned: Vec<&ThreadSpawned> = spawned.into_iter().collect();
+        if spawned.is_empty() {
+            return HashMap::new();
+        }
+        let wanted: HashSet<&str> = spawned
+            .iter()
+            .map(|spawned| spawned.intent.as_str())
+            .collect();
+        let mut cards: HashMap<String, ThreadCard<'a>> = self
+            .desk_cards_read(index, Some(&wanted))
+            .into_iter()
+            .map(|(card, row)| (card.id.clone(), ThreadCard { card, row }))
+            .collect();
+        let live = |card: &ThreadCard<'_>| card.row.is_some() || card.card.has_work();
+        let saved: Vec<(&str, &NamedSession)> = spawned
+            .iter()
+            .filter(|spawned| !cards.get(&spawned.intent).is_some_and(live))
+            .filter_map(|spawned| Some((spawned.intent.as_str(), spawned.session.as_ref()?)))
+            .collect();
+        if saved.is_empty() {
+            return cards;
+        }
+        let running = self.desk_sessions_running();
+        for (intent, named) in saved {
+            let Some(row) = running.get(&named.session).copied() else {
+                continue;
+            };
+            let mut card = self.desk_row_card(row, index);
+            card.thread = index.threads.get(intent).copied();
+            cards.insert(
+                intent.to_owned(),
+                ThreadCard {
+                    card,
+                    row: Some(row),
+                },
+            );
+        }
+        cards
+    }
+
+    /// What one pass reads of the sessions every thread started: what each
+    /// thread's sessions do, and the session each runs now.
+    pub(super) fn desk_thread_sessions_read(&self, index: &CardIndex<'_>) -> ThreadSessionsRead {
+        let lines = || self.desk.threads.lines();
+        let cards = self.desk_thread_cards(index, lines().flat_map(|line| &line.spawned));
+        let mut facts: BTreeMap<u64, SpawnedFacts> = BTreeMap::new();
+        let mut seen = Vec::new();
+        for line in lines() {
+            for spawned in &line.spawned {
+                let Some(found) = cards.get(&spawned.intent) else {
+                    continue;
+                };
+                // A session the thread keeps asks the thread, not the
+                // operator: its thread's own line says when it calls them
+                // (`parent.rs`).
+                let asking = found.card.state == DeskJobState::Open
+                    && found.card.activity == Some(DeskJobActivity::Asking)
+                    && found.row.is_none_or(|row| row.bot_thread.is_none());
+                let calling = asking
+                    && found.row.is_some_and(|row| {
+                        row.group == crate::agent_state::turn::AgentGroup::NeedsYou.name()
+                    });
+                let working = found.card.has_work();
+                let cancelled = found.card.state == DeskJobState::Cancelled;
+                if asking || working || cancelled {
+                    let entry = facts.entry(line.number).or_default();
+                    entry.asking |= asking;
+                    entry.calling |= calling;
+                    entry.working |= working;
+                    entry.cancelled += u32::from(cancelled);
+                }
+                // Its identity finds its row; where its record is read is a
+                // chip's, so the index does not carry it a thousand times.
+                if let Some(named) =
+                    found
+                        .row
+                        .and_then(|row| self.desk_named_session(row))
+                        .map(|named| NamedSession {
+                            thread: None,
+                            ..named
+                        })
+                    && spawned.session.as_ref() != Some(&named)
+                {
+                    seen.push((line.number, spawned.intent.clone(), named));
+                }
+            }
+        }
+        ThreadSessionsRead { facts, seen }
+    }
+
+    /// Takes a pass's read into the threads: the sessions each runs now are
+    /// saved, and when what a thread's sessions do moved, its row moves and
+    /// the section is composed again.
+    pub(super) fn desk_take_thread_sessions(&mut self, read: ThreadSessionsRead) {
+        self.desk.threads.sessions_seen(read.seen);
+        if self.desk.threads.read_spawned(read.facts) {
+            self.compose_desk_threads();
+        }
+    }
+
+    /// The threads waiting for a seat, in the order they take one: by when
+    /// each began to wait, then by number, so the line holds through a
+    /// restart (D-09).
+    pub(super) fn desk_seat_line(&self) -> Vec<u64> {
+        let mut line: Vec<(u64, u64)> = self
+            .desk
+            .threads
+            .lines()
+            .filter_map(|line| Some((line.line_since_ms?, line.number)))
+            .collect();
+        line.sort_unstable();
+        line.into_iter().map(|(_, number)| number).collect()
+    }
+
+    /// Why thread `line`'s agent cannot take a message now, if it cannot.
+    pub(super) fn desk_thread_blocked(&self, line: &ThreadLine) -> Option<DeskThreadBlocked> {
+        let agent = line.agent?;
+        match self.desk_agent_state(agent) {
+            DeskAgentState::Off => Some(DeskThreadBlocked::AgentOff),
+            DeskAgentState::CliMissing => Some(DeskThreadBlocked::NotInstalled),
+            DeskAgentState::NodeMissing => Some(DeskThreadBlocked::NodeMissing),
+            DeskAgentState::InstallFailed => Some(DeskThreadBlocked::InstallFailed),
+            DeskAgentState::Ready if self.desk.sign_in_refused.contains(&agent) => {
+                Some(DeskThreadBlocked::SignedOut)
+            }
+            DeskAgentState::Ready | DeskAgentState::Checking | DeskAgentState::Preparing => None,
+        }
+    }
+
+    /// The facts of thread `thread` alone.
+    pub(super) fn desk_thread_facts_of(&self, thread: u64) -> Facts {
+        self.desk_all_thread_facts()
+            .get(&thread)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn desk_thread_row_of(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
+        let state = desk_thread_state(line, facts);
+        DeskThreadRow {
+            number: line.number,
+            opener: line.opener,
+            at_unix_ms: line.at_ms,
+            last_at_unix_ms: line.last_at_ms,
+            agent: line.agent,
+            title: thread_title(line),
+            text: line.text.clone(),
+            text_cut: line.text_cut,
+            files: line.files,
+            attachments: line.attachments.clone(),
+            preview: line.preview.clone(),
+            summary: line.summary().map(str::to_owned),
+            replies: line.replies,
+            sessions: u32::try_from(line.spawned.len())
+                .unwrap_or(u32::MAX)
+                .saturating_sub(facts.spawned_cancelled),
+            state,
+            wait: (state == DeskThreadState::Waiting)
+                .then_some(facts.wait)
+                .flatten(),
+            unread: line.unread(),
+            mark: thread_mark(state),
+            mark_read: state == DeskThreadState::Asking
+                && !(facts.spawned_calling || self.desk_thread_ask(line, facts).is_some()),
+            blocked: self.desk_thread_blocked(line),
+            rev: self.desk.threads.rev(line.number),
+        }
+    }
+
+    /// The `desk_threads` section, replaced only when it changed; bodies no
+    /// thread holds work for are let go after it.
+    pub(in crate::runtime) fn compose_desk_threads(&mut self) {
+        if self.desk.worker.is_none() {
+            return;
+        }
+        let facts = self.desk_all_thread_facts();
+        let none = Facts::default();
+        let fact = |number: u64| facts.get(&number).unwrap_or(&none);
+        let threads = &self.desk.threads;
+        let total = threads.lines.len();
+        let newest = total.saturating_sub(DESK_THREAD_ROWS);
+        let mut rows = Vec::new();
+        let mut live = Vec::new();
+        let mut states = Vec::with_capacity(total);
+        let mut asks = Vec::new();
+        for (at, line) in threads.lines().enumerate() {
+            let facts = fact(line.number);
+            let row = self.desk_thread_row_of(line, facts);
+            states.push((line.number, row.state));
+            if let Some(ask) = self.desk_thread_ask(line, facts) {
+                asks.push(ask);
+            }
+            if at >= newest {
+                rows.push(row);
+            } else if has_work(line, facts) || row.unread || row.state == DeskThreadState::Asking {
+                live.push((has_work(line, facts), row));
+            }
+        }
+        // Past the cap, rows that only read unread or ask leave first,
+        // oldest first; a row with work never leaves.
+        let mut live_more = 0;
+        while live.len() > DESK_LIVE_ROWS {
+            match live.iter().position(|(works, _)| !works) {
+                Some(at) => {
+                    live.remove(at);
+                    live_more += 1;
+                }
+                None => break,
+            }
+        }
+        asks.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
+        let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
+        let pick = |wanted: &dyn Fn(DeskThreadState) -> bool| -> Vec<u64> {
+            states
+                .iter()
+                .filter(|(_, state)| wanted(*state))
+                .map(|(number, _)| *number)
+                .collect()
+        };
+        // Said once each time live rows start to be left out.
+        let cut_before = self
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .map_or(0, |section| section.live_more);
+        if live_more > 0 && cut_before == 0 {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.live_rows_cut",
+                "left_out": live_more,
+            }));
+        }
+        let section = DeskThreadsSection {
+            more: newest > 0,
+            // Any thread's, a row left out of the section included (review
+            // round 2, O4).
+            unread: threads.lines().any(ThreadLine::unread),
+            rows,
+            live_rows: live.into_iter().map(|(_, row)| row).collect(),
+            live_more,
+            sweep_rev: threads.sweep_rev(),
+            counts,
+            asking: pick(&|state| state == DeskThreadState::Asking),
+            active: pick(&|state| {
+                matches!(
+                    state,
+                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+                )
+            }),
+            asks,
+            unreadable: threads.unreadable(),
+        };
+        if self.snapshot.desk_threads.as_deref() != Some(&section) {
+            self.snapshot.desk_threads = Some(Arc::new(section));
+            // The `@` menu's threads follow the section, not the next
+            // refresh of the rows (review round 2, O5).
+            let threads = self.desk_mention_threads();
+            if let Some(mentions) = self
+                .snapshot
+                .desk_mentions
+                .as_deref()
+                .filter(|mentions| mentions.threads != threads)
+            {
+                let mut next = mentions.clone();
+                next.threads = threads;
+                self.snapshot.desk_mentions = Some(Arc::new(next));
+            }
+        }
+        let keep = |number: u64| {
+            self.desk
+                .threads
+                .line(number)
+                .is_some_and(|line| has_work(line, fact(number)))
+        };
+        let kept: Vec<u64> = self
+            .desk
+            .threads
+            .bodies()
+            .map(|body| body.number)
+            .filter(|number| keep(*number))
+            .collect();
+        self.desk.threads.evict(|number| kept.contains(&number));
+    }
+
+    /// The newest threads but `thread`, which a new session of it is told
+    /// of (D-04): each one's state, title and last reply's line, cut by the
+    /// guide.
+    pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
+        let facts = self.desk_all_thread_facts();
+        let none = Facts::default();
+        let others: Vec<&ThreadLine> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.number != thread)
+            .collect();
+        let threads = others
+            .iter()
+            .rev()
+            .take(hide_desk::RECENT_THREADS)
+            .map(|line| {
+                let state = desk_thread_state(line, facts.get(&line.number).unwrap_or(&none));
+                hide_desk::RecentThread {
+                    number: line.number,
+                    state: serde_json::to_value(state)
+                        .ok()
+                        .and_then(|state| state.as_str().map(str::to_owned))
+                        .unwrap_or_default(),
+                    title: thread_title(line),
+                    result: line.summary().map(str::to_owned).or_else(|| {
+                        line.preview.as_ref().map(|preview| match preview {
+                            DeskThreadPreview::Text { text } => {
+                                text.lines().next().unwrap_or_default().to_owned()
+                            }
+                            DeskThreadPreview::Job { .. } => "started a session".to_owned(),
+                            DeskThreadPreview::Handed { name, line } => format!("{name}: {line}"),
+                        })
+                    }),
+                }
+            })
+            .collect();
+        hide_desk::Recent {
+            threads,
+            more: others.len() > hide_desk::RECENT_THREADS,
+        }
+    }
+
+    /// The Hide Bot threads that ask, each its own Needs You line on this
+    /// machine's scope (D-29, B54); none while Hide Bot is off.
+    pub(in crate::runtime) fn publish_desk_asks(&mut self) -> bool {
+        let asks: Vec<u64> = self
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .filter(|_| self.desk.stored.settings.enabled)
+            .map(|section| section.asks.iter().map(|ask| ask.thread).collect())
+            .unwrap_or_default();
+        let mut by_device = std::collections::BTreeMap::new();
+        if !asks.is_empty() {
+            by_device.insert(self.node.as_str().to_owned(), asks);
+        }
+        self.agent_scope_cache.note_desk_asks(by_device) && self.refresh_agent_scopes()
+    }
+
+    /// The Needs You row thread `line` puts up (D-29): a card that waits,
+    /// else a reply Hide AI read as a question while the operator has not
+    /// read it.
+    fn desk_thread_ask(&self, line: &ThreadLine, facts: &Facts) -> Option<DeskThreadAsk> {
+        let title = thread_title(line);
+        // Its agent's own question first: it stays until answered, and a
+        // card or a session's ask under it is the bot's to take up (B18).
+        if let Some(ask) = &line.ask {
+            return Some(DeskThreadAsk {
+                id: ask_id(line.number, ask.item),
+                thread: line.number,
+                title,
+                since_unix_ms: ask.at_ms,
+                ask: DeskThreadAskKind::Bot { line: ask.line() },
+            });
+        }
+        if facts.approval {
+            let seat = self.desk.seats.of(line.number)?;
+            let approval = self.desk.seats.get(seat)?.approvals.first()?;
+            return Some(DeskThreadAsk {
+                id: ask_id(line.number, approval.item),
+                thread: line.number,
+                title,
+                since_unix_ms: approval.since_ms,
+                ask: DeskThreadAskKind::Approval {
+                    card: approval.card,
+                },
+            });
+        }
+        if let Some((call, since)) = self.desk_session_call(line, facts) {
+            return Some(DeskThreadAsk {
+                id: ask_id(line.number, since),
+                thread: line.number,
+                title,
+                since_unix_ms: since,
+                ask: self.desk_session_call_kind(call),
+            });
+        }
+        let verdict = line.verdict.as_ref().filter(|_| line.asks())?;
+        if line.seen >= verdict.reply {
+            return None;
+        }
+        Some(DeskThreadAsk {
+            id: ask_id(line.number, verdict.reply),
+            thread: line.number,
+            title,
+            since_unix_ms: line.last_at_ms,
+            ask: DeskThreadAskKind::Question {
+                line: verdict.line.clone(),
+            },
+        })
+    }
+
+    /// The one place that decides what goes to an agent next, read after
+    /// every event and every report (D-09): for each thread, oldest in the
+    /// seat line first, the first of its waiting messages goes once nothing
+    /// stands before it (no turn or refusal in its seat, its line not
+    /// stopped, its agent ready, Hide Bot on). A thread in a seat starts it
+    /// there; one without takes a free or quiet seat, or stands in the seat
+    /// line until one is.
+    pub(super) fn desk_dispatch(&mut self) -> bool {
+        if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
+            return false;
+        }
+        let mut changed = self.desk_fit_seats();
+        changed |= self.desk_tell_refusals();
+        // A line that can no longer go (its messages taken out) leaves the
+        // seat line, so its place and its waiting state never outlive what
+        // it waited with.
+        let left: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.line_since_ms.is_some() && !self.desk_goes(line))
+            .map(|line| line.number)
+            .collect();
+        for number in left {
+            if let Some(line) = self.desk.threads.line_mut(number) {
+                line.line_since_ms = None;
+                self.desk.threads.line_changed(number);
+                changed = true;
+            }
+        }
+        let mut wanting: Vec<(u64, u64)> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| self.desk_goes(line))
+            .filter(|line| self.desk.threads.body(line.number).is_some())
+            .filter(|line| {
+                line.agent
+                    .is_some_and(|agent| self.desk_agent_state(agent) == DeskAgentState::Ready)
+            })
+            .map(|line| (line.line_since_ms.unwrap_or(u64::MAX), line.number))
+            .collect();
+        wanting.sort_unstable();
+        for (_, number) in wanting {
+            let seat = match self.desk.seats.of(number) {
+                Some(seat) => seat,
+                None => {
+                    let keeps = |thread: u64| {
+                        self.desk
+                            .threads
+                            .line(thread)
+                            .is_some_and(|line| self.desk_goes(line))
+                    };
+                    let cap = self.desk.stored.settings.threads_cap;
+                    match self.desk.seats.free(cap, keeps) {
+                        Some(seat) => {
+                            self.desk_seat_take(seat, number);
+                            seat
+                        }
+                        None => {
+                            changed |= self.desk_stand_in_line(number);
+                            continue;
+                        }
+                    }
+                }
+            };
+            changed |= self.desk_start_queued_head(seat, number);
+        }
+        changed
+    }
+
+    /// Thread `number` waits for a seat from now, if it did not already.
+    fn desk_stand_in_line(&mut self, number: u64) -> bool {
+        let Some(line) = self.desk.threads.line_mut(number) else {
+            return false;
+        };
+        if line.line_since_ms.is_some() {
+            return false;
+        }
+        line.line_since_ms = Some(crate::links::now_ms());
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.seat_wait",
+            "thread": number,
+        }));
+        self.desk.threads.line_changed(number);
+        true
+    }
+
+    /// Seat `seat` takes thread `number`: the thread it held, if any, gives
+    /// it up and its process ends first (D-08), so the thread that took it
+    /// opens its own session with the recent threads and what it carried
+    /// (review round 2, S1); the thread leaves the seat line.
+    fn desk_seat_take(&mut self, seat: usize, number: u64) {
+        let Some(before) = self.desk.seats.get(seat).map(|held| held.thread) else {
+            return;
+        };
+        if before.is_some_and(|before| before != number) {
+            self.desk_seat_close(seat, Close::IdleTaken);
+        }
+        let Some(taken) = self.desk.seats.get_mut(seat) else {
+            return;
+        };
+        taken.thread = Some(number);
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.seat_started",
+            "seat": seat,
+            "thread": number,
+        }));
+        if let Some(line) = self.desk.threads.line_mut(number)
+            && line.line_since_ms.take().is_some()
+        {
+            self.desk.threads.line_changed(number);
+        }
+    }
+
+    /// Closes the seats the cap or the memory every seat holds no longer
+    /// leaves room for, the quietest first (D-07, B27, B28): the one place a
+    /// seat closes for either. A busy seat is never closed; it closes after
+    /// its work, since this is read again after every report.
+    fn desk_fit_seats(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let keeps = |thread: u64| {
+                self.desk
+                    .threads
+                    .line(thread)
+                    .is_some_and(|line| self.desk_goes(line))
+            };
+            let cap = self.desk.stored.settings.threads_cap;
+            let Some((seat, why)) = self.desk.seats.to_close(cap, keeps) else {
+                return changed;
+            };
+            self.desk_seat_close(seat, why);
+            changed = true;
+        }
+    }
+
+    /// Closes seat `seat` for `why`: its process ends, a turn under way
+    /// stops and its cards close (only Labs off closes a busy seat), and its
+    /// thread gives the seat up without stopping, so its next message takes
+    /// a seat again and loads its session (D-08, D-19).
+    pub(super) fn desk_seat_close(&mut self, seat: usize, why: Close) {
+        let Some((thread, untold)) = self
+            .desk
+            .seats
+            .get(seat)
+            .map(|held| (held.thread, held.untold.is_some()))
+        else {
+            return;
+        };
+        self.end_desk_process(seat);
+        if let Some(held) = self.desk.seats.get_mut(seat) {
+            held.thread = None;
+            held.quiet_since_ms = 0;
+        }
+        let Some(thread) = thread else {
+            return;
+        };
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.seat_closed",
+            "seat": seat,
+            "thread": thread,
+            "reason": why.as_str(),
+            // Sessions the thread had not told its agent of yet are not
+            // told it now (review m11).
+            "untold_dropped": untold,
+            "bytes": self.desk.seats.rss_total(),
+        }));
+        self.desk.threads.line_changed(thread);
+    }
+
+    /// Asks every seat with a process but `except` to measure its tree, so
+    /// the memory every seat holds is read again (D-07); each answers as
+    /// `SeatReport::Measured`, never under the lock.
+    pub(super) fn desk_measure_seats(&self, except: usize) {
+        let open: Vec<usize> = self
+            .desk
+            .seats
+            .iter()
+            .filter(|(seat, held)| *seat != except && held.grant.is_some())
+            .map(|(seat, _)| seat)
+            .collect();
+        for seat in open {
+            self.order(Order::Seat(seat, SeatOrder::Measure));
+        }
+    }
+
+    /// Thread `number`'s next message goes in seat `seat` when the seat is
+    /// not busy: the first marked to go ahead of its stopped line, else the
+    /// head of a line that runs. A stopped process is the line's own stop
+    /// (`ThreadLine::held`), so the seat's host is not asked again.
+    fn desk_start_queued_head(&mut self, seat: usize, number: u64) -> bool {
+        if self.desk.seats.get(seat).is_none_or(Seat::busy) {
+            return false;
+        }
+        let Some((line, body)) = self.desk.threads.parts(number) else {
+            return false;
+        };
+        let Some(agent) = line.agent else {
+            return false;
+        };
+        let at = body
+            .queued
+            .iter()
+            .position(|message| message.once)
+            .or_else(|| (!line.paused && !body.queued.is_empty()).then_some(0));
+        // What its sessions owe it is read with the operator's message, or
+        // alone (`parent.rs`), unless the message is a command of the
+        // agent's own, which goes as it is, or nothing holds the line.
+        // An answer to its agent's question goes with the question it
+        // answers (`ask.rs`), never as a command.
+        let answer = at.and_then(|at| body.queued[at].to_agent.clone());
+        let command = answer.is_none()
+            && at.is_some_and(|at| {
+                hide_desk::commands::kind(
+                    agent,
+                    self.agent_commands_of(agent),
+                    &body.queued[at].text,
+                ) == hide_desk::commands::Kind::Command
+            });
+        let moves = self.desk_thread_can_move(line);
+        let fold = (moves && !command)
+            .then(|| self.desk_fold(number))
+            .flatten();
+        let Some((_, body)) = self.desk.threads.parts_mut(number) else {
+            return false;
+        };
+        let message = at.map(|at| {
+            let mut message = body.queued.remove(at);
+            message.once = false;
+            message
+        });
+        let Some(fold) = fold else {
+            let Some(message) = message else {
+                return false;
+            };
+            self.desk_start_turn(seat, number, agent, Some(message), answer, Vec::new());
+            return true;
+        };
+        self.desk_fold_told(number, &fold);
+        let sent = match (&message, answer) {
+            (_, Some(answer)) => format!("{}\n{answer}", fold.text),
+            (Some(message), None) => format!("{}\n{}", fold.text, message.text),
+            (None, None) => fold.text.trim_end().to_owned(),
+        };
+        self.desk_start_turn(seat, number, agent, message, Some(sent), fold.letters);
+        true
+    }
+
+    /// A refusal due to its agent (the operator's line, or a plain refusal
+    /// the agent ended its turn on without a word) goes in its seat before
+    /// anything else of that thread's: the seat stays busy until it went
+    /// (`Seat::busy`), so no other message or thread takes it first.
+    fn desk_tell_refusals(&mut self) -> bool {
+        let due: Vec<(usize, u64)> = self
+            .desk
+            .seats
+            .iter()
+            .filter(|(_, seat)| {
+                seat.turn.is_none() && seat.refusal.as_ref().is_some_and(|refusal| refusal.due)
+            })
+            .filter_map(|(at, seat)| Some((at, seat.thread?)))
+            .collect();
+        let mut told = false;
+        for (seat, thread) in due {
+            let Some(agent) = self.desk.threads.line(thread).and_then(|line| line.agent) else {
+                continue;
+            };
+            let Some(refusal) = self
+                .desk
+                .seats
+                .get_mut(seat)
+                .and_then(|held| held.refusal.take())
+            else {
+                continue;
+            };
+            let sent =
+                hide_desk::refusal_message(refusal.kind, &refusal.command, refusal.text.as_deref());
+            let message = refusal.text.map(|text| crate::model::DeskQueuedMessage {
+                id: 0,
+                text,
+                at_ms: crate::links::now_ms(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                once: false,
+                to_agent: None,
+            });
+            self.desk_start_turn(seat, thread, agent, message, Some(sent), Vec::new());
+            told = true;
+        }
+        told
+    }
+
+    /// The items of the threads in memory, newest thread first and each
+    /// newest item first: the lines whose chips and letters are followed
+    /// (D-28).
+    pub(super) fn desk_newest_items(&self) -> impl Iterator<Item = &crate::model::DeskItem> {
+        self.desk
+            .threads
+            .bodies
+            .values()
+            .rev()
+            .flat_map(|body| body.conversation.items.iter().rev())
+    }
+
+    /// Past the cap of threads, the oldest without work leave (D-18).
+    pub(super) fn desk_threads_sweep(&mut self) {
+        let facts = self.desk_all_thread_facts();
+        let none = Facts::default();
+        self.desk
+            .threads
+            .sweep(|line| has_work(line, facts.get(&line.number).unwrap_or(&none)));
+    }
+
+    /// The `@` menu's threads (D-14): the newest
+    /// [`crate::model::DESK_MENTION_THREADS`], newest first, each with its
+    /// title and state.
+    pub(super) fn desk_mention_threads(&self) -> Vec<crate::model::DeskMentionThread> {
+        let facts = self.desk_all_thread_facts();
+        let none = Facts::default();
+        self.desk
+            .threads
+            .lines()
+            .rev()
+            .take(crate::model::DESK_MENTION_THREADS)
+            .map(|line| crate::model::DeskMentionThread {
+                number: line.number,
+                title: thread_title(line),
+                state: desk_thread_state(line, facts.get(&line.number).unwrap_or(&none)),
+            })
+            .collect()
+    }
+
+    /// The thread a command of Hide Bot's acts for: the one sitting in the
+    /// seat whose open process is `caller` (`hide:desk:<grant>`); none for
+    /// another caller, or for a grant no seat holds now (D-06, B29).
+    pub(in crate::runtime) fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
+        let crate::workspace_control::Caller::Desk { grant } =
+            crate::workspace_control::Caller::parse(caller)
+        else {
+            return None;
+        };
+        self.desk_grant_thread(grant)
+    }
+
+    /// Whether thread `thread` is one this machine keeps.
+    pub(in crate::runtime) fn desk_thread_exists(&self, thread: u64) -> bool {
+        self.desk.threads.line(thread).is_some()
+    }
+
+    /// Whether `actor` is thread `thread`'s identity on this machine, a
+    /// recipient a letter may be sent to (D-33).
+    pub(crate) fn desk_thread_recipient_current(&self, thread: u64, actor: &Actor) -> bool {
+        *actor == Actor::desk_thread(thread, self.node.as_str()) && self.desk_thread_exists(thread)
+    }
+
+    /// The thread sitting in the seat whose open process holds `grant`.
+    pub(in crate::runtime) fn desk_grant_thread(&self, grant: u64) -> Option<u64> {
+        self.desk.seats.get(self.desk.seats.granted(grant)?)?.thread
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::AdapterId;
+    use crate::desk::thread_store::ThreadStopped;
+
+    fn line(number: u64) -> ThreadLine {
+        ThreadLine {
+            number,
+            opener: Default::default(),
+            at_ms: 0,
+            last_at_ms: 0,
+            agent: Some(AdapterId::CLAUDE),
+            model: None,
+            effort: None,
+            session: None,
+            text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),
+            text_cut: false,
+            files: 0,
+            attachments: Vec::new(),
+            preview: None,
+            replies: 0,
+            spawned: Vec::new(),
+            last_reply: None,
+            seen: 0,
+            verdict: None,
+            line_since_ms: None,
+            queued: 0,
+            once: 0,
+            paused: false,
+            stopped: None,
+            ask: None,
+        }
+    }
+
+    #[test]
+    fn a_title_is_the_first_line_with_words_without_control_characters() {
+        assert_eq!(thread_title(&line(1)), "첫 줄이에요");
+        let mut long = line(1);
+        long.text = "가".repeat(TITLE_CHARS + 5);
+        assert_eq!(thread_title(&long).chars().count(), TITLE_CHARS);
+    }
+
+    /// D-30: a thread's state draws the sidebar's mark for a task row in the
+    /// same state; a stopped thread rests its mark and says so in words.
+    #[test]
+    fn a_thread_s_state_draws_the_sidebar_s_mark() {
+        use crate::agent_state::RowMark;
+        let marks: Vec<RowMark> = [
+            DeskThreadState::Asking,
+            DeskThreadState::Thinking,
+            DeskThreadState::Waiting,
+            DeskThreadState::Stopped,
+            DeskThreadState::Working,
+            DeskThreadState::Done,
+        ]
+        .into_iter()
+        .map(thread_mark)
+        .collect();
+        assert_eq!(
+            marks,
+            [
+                RowMark::Turn,
+                RowMark::Going,
+                RowMark::Waiting,
+                RowMark::Quiet,
+                RowMark::Going,
+                RowMark::Quiet
+            ]
+        );
+    }
+
+    #[test]
+    fn a_state_is_the_first_that_holds_and_the_counts_follow_it() {
+        let quiet = Facts::default();
+        let mut thread = line(1);
+        assert_eq!(desk_thread_state(&thread, &quiet), DeskThreadState::Done);
+        let working = Facts {
+            spawned_working: true,
+            ..quiet
+        };
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Working
+        );
+        thread.stopped = Some(ThreadStopped::Failed);
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Stopped
+        );
+        thread.queued = 2;
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Waiting
+        );
+        thread.paused = true;
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Stopped
+        );
+        thread.line_since_ms = Some(5);
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Waiting
+        );
+        let turn = Facts {
+            turn: true,
+            ..working
+        };
+        assert_eq!(desk_thread_state(&thread, &turn), DeskThreadState::Thinking);
+        thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+            reply: 3,
+            line: "어느 쪽으로 할까요?".into(),
+            question: true,
+        });
+        assert_eq!(desk_thread_state(&thread, &turn), DeskThreadState::Asking);
+
+        let counts = desk_thread_counts(
+            [
+                DeskThreadState::Asking,
+                DeskThreadState::Thinking,
+                DeskThreadState::Waiting,
+                DeskThreadState::Working,
+                DeskThreadState::Stopped,
+                DeskThreadState::Done,
+            ]
+            .into_iter(),
+        );
+        assert_eq!((counts.asking, counts.active), (1, 3));
+    }
+
+    /// D-29, B38: a session the thread started that asks makes the thread
+    /// ask, and reaches Needs You on its own row, never on a second one.
+    #[test]
+    fn a_session_s_question_asks_on_the_thread_but_is_no_second_needs_you_line() {
+        let runtime = crate::runtime::tests::runtime();
+        let facts = Facts {
+            spawned_asking: true,
+            ..Facts::default()
+        };
+        let line = line(3);
+        assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
+        assert_eq!(runtime.desk_thread_ask(&line, &facts), None);
+    }
+
+    #[test]
+    fn a_thread_has_work_while_anything_of_its_own_waits_or_runs() {
+        let quiet = Facts::default();
+        let mut thread = line(1);
+        assert!(!has_work(&thread, &quiet));
+        thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+            reply: 3,
+            line: "물음".into(),
+            question: true,
+        });
+        assert!(!has_work(&thread, &quiet), "a question alone keeps no body");
+        for facts in [
+            Facts {
+                seated: true,
+                ..quiet
+            },
+            Facts {
+                owed: true,
+                ..quiet
+            },
+            Facts {
+                spawned_working: true,
+                ..quiet
+            },
+        ] {
+            assert!(has_work(&thread, &facts));
+        }
+        thread.stopped = Some(ThreadStopped::SignIn);
+        assert!(has_work(&thread, &quiet));
+        assert!(thread.held());
+    }
+
+    /// Review O3, D-11: a thread whose process died or whose sign-in was
+    /// refused reads stopped with messages waiting, which dispatch never
+    /// takes, and waiting once only `보내기` marks one to go.
+    #[test]
+    fn a_held_thread_with_messages_waiting_reads_stopped_until_one_is_sent() {
+        let quiet = Facts::default();
+        for stop in [ThreadStopped::Process, ThreadStopped::SignIn] {
+            let mut thread = line(1);
+            thread.queued = 2;
+            thread.stopped = Some(stop);
+            assert!(!thread.can_go());
+            assert_eq!(desk_thread_state(&thread, &quiet), DeskThreadState::Stopped);
+            thread.stopped = None;
+            thread.once = 1;
+            thread.paused = true;
+            assert!(thread.can_go());
+            assert_eq!(desk_thread_state(&thread, &quiet), DeskThreadState::Waiting);
+        }
+    }
+
+    /// Review O6: past [`MAX_THREADS`] the oldest threads without work
+    /// leave; a full index of threads that all work keeps every one.
+    #[test]
+    fn past_the_thread_cap_the_oldest_without_work_leave_and_working_ones_stay() {
+        let mut threads = Threads::default();
+        for _ in 0..=MAX_THREADS {
+            let body = ThreadBody {
+                number: 0,
+                head: crate::desk::thread_store::ThreadHead {
+                    item: 0,
+                    text: "글".into(),
+                    mentions: Vec::new(),
+                    attachments: Vec::new(),
+                    at_ms: 0,
+                },
+                conversation: crate::desk::Conversation::default(),
+                queued: Vec::new(),
+                settled_ask: 0,
+            };
+            threads.create(line(0), body);
+        }
+        assert!(!threads.sweep(|_| true), "every one works");
+        assert_eq!(threads.lines().count(), MAX_THREADS + 1);
+        assert!(threads.over_cap);
+
+        assert!(threads.sweep(|line| line.number == 1));
+        assert_eq!(threads.lines().count(), MAX_THREADS);
+        assert!(threads.line(1).is_some(), "the oldest works and stays");
+        assert!(threads.line(2).is_none(), "the oldest without work left");
+        assert!(!threads.sweep(|_| false), "back at the cap");
+        assert!(!threads.over_cap);
+    }
+
+    /// Review O1: a read that finds no file for a thread in the index makes
+    /// its body again empty, its waiting count gone, so it reads and takes
+    /// replies again.
+    #[test]
+    fn a_body_read_that_finds_no_file_is_made_again_empty() {
+        let mut threads = Threads::default();
+        let mut waiting = line(0);
+        waiting.queued = 2;
+        waiting.paused = true;
+        let body = ThreadBody::lost(&mut line(0));
+        let number = threads.create(waiting, body);
+        threads.line_mut(number).unwrap().queued = 2;
+        threads.drop_body(number);
+        assert!(threads.body(number).is_none());
+
+        threads.rebuild_lost(number);
+        let body = threads.body(number).expect("made again");
+        assert!(body.queued.is_empty() && body.conversation.items.is_empty());
+        let line = threads.line(number).unwrap();
+        assert_eq!((line.queued, line.paused), (0, false));
+    }
+}

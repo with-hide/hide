@@ -45,9 +45,11 @@ pub(crate) fn wait_subject(id: &str) -> String {
 pub(super) fn settle_wait_deadlines(book: &mut crate::missions::MissionBook, now: u64) -> bool {
     let mut changed = false;
     for mission in &mut book.missions {
-        for node in &mut mission.nodes {
-            if node.kind == crate::missions::NodeKind::Wait && node.wait_until_unix_ms.is_none() {
-                node.wait_until_unix_ms = Some(now.saturating_add(DEFAULT_WAIT_MS));
+        // The deadline is the plan's (D-19): it is written into the run's
+        // copy of the blueprint, where every later read finds it.
+        for plan in &mut mission.blueprint.nodes {
+            if plan.kind == crate::missions::NodeKind::Wait && plan.wait_until_unix_ms.is_none() {
+                plan.wait_until_unix_ms = Some(now.saturating_add(DEFAULT_WAIT_MS));
                 changed = true;
             }
         }
@@ -125,14 +127,15 @@ impl Runtime {
                     continue;
                 }
                 for at in 0..mission.nodes.len() {
-                    let node = &mission.nodes[at];
-                    let Some(until) = node.wait_until_unix_ms.filter(|until| *until <= now) else {
+                    let node = mission.node_at(at);
+                    let Some(until) = node.plan.wait_until_unix_ms.filter(|until| *until <= now)
+                    else {
                         continue;
                     };
                     if !super::mission_outside::judged(node) {
                         continue;
                     }
-                    if let Some(target) = node.wait_target.as_ref().filter(|t| t.code_host()) {
+                    if let Some(target) = node.plan.wait_target.as_ref().filter(|t| t.code_host()) {
                         let owner = Owner::node(&mission.id, &node.key);
                         due.insert(owner.clone());
                         let held = target
@@ -238,8 +241,8 @@ impl Runtime {
             .book
             .missions
             .iter()
-            .flat_map(|mission| &mission.nodes)
-            .filter(|node| node.kind == crate::missions::NodeKind::Wait)
+            .flat_map(|mission| mission.nodes())
+            .filter(|node| node.plan.kind == crate::missions::NodeKind::Wait)
             .count()
             + 1;
         for _ in 0..rounds {
@@ -248,11 +251,15 @@ impl Runtime {
                 if !mission.status.open() {
                     continue;
                 }
-                for (at, node) in mission.nodes.iter().enumerate() {
+                for (at, node) in mission.nodes().enumerate() {
                     if !super::mission_outside::judged(node) {
                         continue;
                     }
-                    let Some(target) = node.wait_target.as_ref().filter(|t| t.mission().is_some())
+                    let Some(target) = node
+                        .plan
+                        .wait_target
+                        .as_ref()
+                        .filter(|t| t.mission().is_some())
                     else {
                         continue;
                     };
@@ -501,8 +508,8 @@ impl Runtime {
             .missions
             .iter()
             .filter(|mission| mission.status.open())
-            .flat_map(|mission| &mission.nodes)
-            .filter(|node| super::mission_outside::judged(node))
+            .flat_map(|mission| mission.nodes())
+            .filter(|node| super::mission_outside::judged(*node))
             .count();
         nodes + self.snapshot.ui_state.waits.open().count()
     }
@@ -657,7 +664,7 @@ impl Runtime {
             .find(|mission| {
                 mission.status.open()
                     && (mission.conductor.agent_id.as_deref() == Some(agent)
-                        || mission.nodes.iter().any(|node| {
+                        || mission.nodes().any(|node| {
                             node.agent_id.as_deref() == Some(agent)
                                 || node.checker_agents().any(|id| id == agent)
                         }))

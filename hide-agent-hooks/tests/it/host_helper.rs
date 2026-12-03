@@ -1,5 +1,5 @@
-//! The stand-in for the helper a host script starts (OpenCode's plugin, Pi's
-//! and omp's extension): `hide-agent-hooks <agent> <operation>
+//! The stand-in for the helper a host script starts (Pi's and omp's
+//! extension): `hide-agent-hooks <agent> <operation>
 //! --state-dir-b64 <route>`. It logs the call and answers from the answers
 //! file the test writes (`tests/stand-in-answers.mjs`).
 //!

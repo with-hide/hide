@@ -19,6 +19,8 @@ pub struct ListedSession {
     /// pane showed it, for a session with neither.
     pub activity_unix_ms: u64,
     pub native_title: Option<String>,
+    /// The name a person gave it, in Hide or in the agent
+    /// (`session_names::shown`).
     pub manual_title: Option<String>,
     /// The flow the record names the session after; none without a goal.
     pub main_flow: Option<MainFlow>,
@@ -280,16 +282,18 @@ impl LinkStore {
         file_gone: bool,
     ) -> Result<ListedSession, String> {
         let args = params![session.device_id, session.agent, session.session_id];
-        let (native_title, manual_title) = self
+        let (native_title, manual, name, over, over_read) = self
             .connection
             .query_row(
-                "SELECT native_title,manual_title FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
+                "SELECT native_title,manual_title,hide_name,hide_over,hide_over_read FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
                 args,
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()
             .map_err(failed)?
-            .unwrap_or((None, None));
+            .unwrap_or((None, None, None, None, true));
+        // The person-given name: Hide's or the agent's, whichever came later.
+        let manual_title = crate::session_names::shown_of_columns(manual, name, over, over_read);
         let flows = self.ledger_flows(&session)?;
         let main_flow = super::ledger::main_flow(&flows).map(|flow| MainFlow {
             name: flow.name.clone(),
@@ -323,6 +327,21 @@ impl LinkStore {
             status,
             file_gone,
         })
+    }
+
+    /// The agent's own manual title the record holds for `session`, which a
+    /// name given with `hide session rename` is given over
+    /// (`session_names`).
+    pub fn stored_manual_title(&self, session: &SessionIdentity) -> Result<Option<String>, String> {
+        self.connection
+            .query_row(
+                "SELECT manual_title FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3",
+                params![session.device_id, session.agent, session.session_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(failed)
+            .map(Option::flatten)
     }
 
     /// Every recorded session whose native id is `id`, on any device.

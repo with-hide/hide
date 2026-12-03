@@ -15,7 +15,7 @@ Once an agent runs, the window has four places to look.
 1. **Left: what exists.** The sidebar's Tasks list has one row per task. The mark on the row tells you if it needs you.
 2. **Middle: the agent.** Each agent is the real CLI you already know, in its own pane.
 3. **Right: what it made.** Files, diffs, pull requests and pages open in the lane on the right.
-4. **Yellow: your turn.** A yellow `!` means an agent is asking you something. It is the only state you have to answer.
+4. **Orange: your turn.** An orange ring with a dot in its centre means an agent is asking you something. It is the only state you have to answer.
 
 <iframe src="/embed/docs-embed.html?part=task-row&theme=dark" title="A task row, live component" height="140" loading="lazy"></iframe>
 
@@ -39,7 +39,7 @@ If your terminal does not find `hide`, see the install page for your system, or 
 The first project you add ends the setup and opens the start panel once on that project, with the cursor in the text box.
 
 **Step 3.**
-The start panel's agent menu lists Claude Code, Codex, Grok, OpenCode, Pi, omp and Antigravity.
+The start panel's agent menu lists Claude Code, Codex, Grok, Pi, omp and Antigravity.
 Next to it, `! Not signed in` means the CLI is not signed in yet; sign in to it in a terminal first.
 **Start on a new branch…** makes a new worktree for that agent, so the three agents do not edit the same files.
 The branch menu shows for a Git project.

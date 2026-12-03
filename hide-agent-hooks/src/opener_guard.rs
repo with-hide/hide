@@ -504,6 +504,10 @@ pub fn refusal_reason(hide: &str, openings: &[Opening], syntax: Syntax) -> Strin
 /// command nor a path is written: either can hold a name the operator keeps
 /// private. A line that cannot be written is a refusal that already
 /// happened, so nothing is retried and the call is refused regardless.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a hook's standard error is what the agent runtime shows the agent, so printing to it is the hook's output"
+)]
 pub fn record_refusal(home: &Path, runtime: &str, pane: &str, openings: &[Opening]) {
     let mut openers: Vec<&str> = openings.iter().map(|opening| opening.opener).collect();
     openers.dedup();

@@ -233,7 +233,7 @@ describe("Find while an agent answers its own search request", () => {
     const sent: Parameters<DispatchFn>[0][] = [];
     const actions = createActions((event) => { sent.push(event); return true; });
     try {
-      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions }))));
+      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions, paneId: "pane-1" }))));
       document.querySelector("textarea")!.focus();
       // A menu borrows focus; its command still belongs to the pane.
       document.querySelector<HTMLButtonElement>('[role="menu"]')!.focus();
@@ -281,7 +281,7 @@ describe("Find over a pane that shows its conversation", () => {
     const actions = createActions((event) => { sent.push(event); return true; });
     const finds = () => sent.filter((event) => event.kind === "session_thread_find").map((event) => event.payload);
     try {
-      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions }))));
+      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions, paneId: "pane-1" }))));
       act(() => actions.openFind());
       expect(sent.filter((event) => event.kind === "pane_find_open")).toEqual([]);
       const input = document.querySelector<HTMLInputElement>("[data-find-bar] input")!;
@@ -701,6 +701,62 @@ describe("selecting a tool's cell", () => {
   });
 });
 
+// Hide Bot, the mission screen and automations are the core's machine's; a device reached over SSH alone has none.
+describe("a device reached over SSH alone", () => {
+  const mission = { id: "mission-1", device_id: "box", workspace_id: "w", nodes: [] };
+  const front = (id: string, screen: unknown) => {
+    useShellStore.setState({
+      connection: "live",
+      agents: [],
+      rest: {
+        navigator: {
+          focused_device_id: id,
+          devices: [{ id: "core", kind: "local" }, { id: "box", kind: "remote", ssh_alias: "box" }, { id: "mini", kind: "remote", ssh_alias: "mini", peer_key: "k" }],
+          workspaces: [],
+          tools: [],
+        },
+        status: { remote: [] },
+        missions: { items: [mission] },
+      } as never,
+    });
+    useUiStore.setState({ screen, overviewOpen: false, missions: { ...useUiStore.getState().missions, deviceId: null, selected: null } } as never);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    return { actions: createActions((event) => { sent.push(event); return true; }), focused: () => sent.filter((event) => event.kind === "focus_device").map((event) => (event.payload as { device_id: string }).device_id) };
+  };
+  afterEach(() => {
+    useShellStore.setState({ rest: null });
+    useUiStore.setState({ screen: null });
+  });
+
+  it.each(["automations", "missions", "desk"])("shows its own work when its tile is chosen from the %s screen, which another device keeps", (kind) => {
+    const box = front("core", { kind });
+    box.actions.focusDevice("box");
+    expect({ screen: useUiStore.getState().screen, focused: box.focused() }).toEqual({ screen: { kind: "main", deviceId: "box" }, focused: ["box"] });
+    const mini = front("core", { kind });
+    mini.actions.focusDevice("mini");
+    expect({ screen: useUiStore.getState().screen?.kind, focused: mini.focused() }).toEqual({ screen: kind, focused: ["mini"] });
+  });
+
+  it.each([
+    ["missions", (actions: ReturnType<typeof createActions>) => actions.openMissions()],
+    ["automations", (actions: ReturnType<typeof createActions>) => actions.openAutomations()],
+    ["automations", (actions: ReturnType<typeof createActions>) => actions.openAutomation("a", null)],
+  ] as const)("brings the core's machine forward with the %s screen a chord, ⌘K or a notice opens", (kind, open) => {
+    const { actions, focused } = front("box", { kind: "workspace" });
+    open(actions);
+    expect({ screen: useUiStore.getState().screen?.kind, focused: focused() }).toEqual({ screen: kind, focused: ["core"] });
+    const own = front("mini", { kind: "workspace" });
+    open(own.actions);
+    expect(own.focused()).toEqual([]);
+  });
+
+  it("shows its mission on the core's machine's mission screen", () => {
+    const { actions, focused } = front("core", { kind: "missions" });
+    actions.showMissionOnScreen("mission-1");
+    expect({ place: useUiStore.getState().missions.deviceId, selected: useUiStore.getState().missions.selected, focused: focused() }).toEqual({ place: "core", selected: "mission-1", focused: [] });
+  });
+});
+
 describe("a pane command pressed without pointing at a pane", () => {
   const checkout = {
     id: "c", workspace_id: "w", path: "/fixture", label: "fixture", active_tab_id: "t", agent_scope: emptyScope(),
@@ -1022,7 +1078,7 @@ describe("this computer's work that runs on a paired machine", () => {
     expect(opens(sent)).not.toEqual([]);
   });
 
-  it("opens its Views in this computer's tile, from the pane head's eye", () => {
+  it("opens its Views in this computer's tile, from the pane head's 볼 것 mark", () => {
     live();
     const { go } = desktop();
     const sent: Parameters<DispatchFn>[0][] = [];

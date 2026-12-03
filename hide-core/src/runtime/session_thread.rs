@@ -42,7 +42,9 @@ mod find;
 pub(super) use find::ThreadFindPayload;
 
 /// Whole pages a thread keeps besides its live one. A forward read that
-/// fills past it lets the oldest go, which an older read brings back.
+/// fills past it lets the oldest go, which an older read brings back; an
+/// older read past it lets the newest go, and the live page with it, which
+/// reading newer brings back.
 pub(super) const HISTORY_PAGES: usize = 4;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
@@ -233,6 +235,19 @@ struct OpenThread {
     next_check_ms: u64,
     retry_at_ms: Option<u64>,
     inputting: bool,
+    /// The model and the effort the session's agent last wrote down, from
+    /// the newest and the forward pages (`ThreadPage::choice`): what the
+    /// thread shows for a field Hide neither started nor changed.
+    recorded: hide_agent_adapter::LaunchChoice,
+}
+
+/// What a switch line makes of the session's model and effort once it is
+/// typed: Hide's own choice, kept for a restart, and the agent's as the
+/// thread last read it, which the line changes the same way (a Codex model
+/// line resets the effort it recorded too) until the agent writes again.
+struct Switched {
+    kept: hide_agent_adapter::LaunchChoice,
+    runs: hide_agent_adapter::LaunchChoice,
 }
 
 /// A kept page's place in the record and the way it was read, which a find
@@ -310,6 +325,7 @@ impl OpenThread {
             next_check_ms: 0,
             retry_at_ms: None,
             inputting: false,
+            recorded: Default::default(),
         }
     }
 }
@@ -344,12 +360,28 @@ pub(crate) struct ThreadInputPayload {
     /// as it kept them: a line of waiting words is capped by them.
     #[serde(default)]
     pub bytes: u64,
+    /// `그대로 보내기`: `text` is the words the strip shows, which the
+    /// terminal's input holds; they are submitted there with Enter while it
+    /// still shows them, and nothing is typed (`Typed::Left`).
+    #[serde(default)]
+    pub leftover: bool,
 }
 
 /// One nonblocking completion to the requesting connection, independent of
 /// coalesced display snapshots. The input worker owns it until completion.
 pub(crate) type ThreadInputReply =
     Arc<dyn Fn(Result<ThreadInputState, &'static str>) + Send + Sync>;
+
+/// What one operator write into the thread's pane came back with.
+type Written = Result<(), crate::operator_input::Unwritten>;
+
+/// The answer a write gives the connection that asked for it.
+fn answer_of(written: &Written) -> Result<ThreadInputState, &'static str> {
+    written
+        .as_ref()
+        .map(|()| ThreadInputState::Sent)
+        .map_err(crate::operator_input::Unwritten::reason)
+}
 
 /// A change of model or effort for the session a thread shows (`[switch]`
 /// of its agent's definition): exactly one of `model` and `effort`.
@@ -498,6 +530,7 @@ impl Runtime {
         }
         thread.choice = self.session_choice(&payload.pane_id);
         thread.queue = self.input_queue_snapshot(&payload.pane_id);
+        thread.leftover = self.leftover_snapshot(&payload.pane_id);
         self.snapshot.session_thread = Some(Arc::new(thread));
         self.snapshot.session_thread_history = Some(Arc::new(SessionThreadHistorySnapshot {
             generation,
@@ -580,11 +613,6 @@ impl Runtime {
         let Some(reference) = open.reference.clone() else {
             return false;
         };
-        // A live thread keeps its live page and refuses past its pages; a
-        // detached one lets its newest page go instead.
-        if open.starts.len() >= HISTORY_PAGES && !open.detached {
-            return self.set_session_thread(|thread| thread.older = ThreadOlder::Capacity);
-        }
         open.reading_older = true;
         let (generation, epoch, device) = (open.generation, open.epoch, open.device.clone());
         self.set_session_thread(|thread| thread.older = ThreadOlder::Loading);
@@ -965,6 +993,8 @@ impl Runtime {
                 reply,
             );
         };
+        // The line may name the model the agent wrote down (Grok's effort
+        // line), so it is made from the choice the thread shows.
         let now = self.session_choice(&payload.pane_id);
         let line = match switch.line(to, &now) {
             Ok(line) => line,
@@ -972,7 +1002,17 @@ impl Runtime {
                 return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
             }
         };
-        let after = switch.after(to, &now);
+        let recorded = self
+            .session_thread
+            .open
+            .as_ref()
+            .filter(|open| open.pane_id == payload.pane_id)
+            .map(|open| open.recorded.clone())
+            .unwrap_or_default();
+        let after = Switched {
+            kept: switch.after(to, &self.typed_choice(&payload.pane_id)),
+            runs: switch.after(to, &recorded),
+        };
         self.type_into_thread(
             ThreadInputPayload {
                 generation: payload.generation,
@@ -981,15 +1021,17 @@ impl Runtime {
                 text: line,
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             },
             Some(after),
             reply,
         )
     }
 
-    /// The model and effort the session in `pane_id` runs with as Hide knows
-    /// them: the last a session input changed, else its start's.
-    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
+    /// The model and effort Hide gave the session in `pane_id`: the last a
+    /// session input changed, else its start's. Only this is kept for a
+    /// restart, never what the agent wrote down.
+    fn typed_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
         self.reported_session(pane_id)
             .and_then(|session| self.session_thread.switched.get(session))
             .map(|(_, choice)| choice.clone())
@@ -999,6 +1041,50 @@ impl Runtime {
                     .map(|row| self.launch_choice_of(row))
             })
             .unwrap_or_default()
+    }
+
+    /// The model and effort the session in `pane_id` runs with as Hide knows
+    /// them: what Hide gave it ([`Self::typed_choice`]), and for a field Hide
+    /// gave none, what the agent last wrote down while its thread is open
+    /// (`OpenThread::recorded`). What Hide typed stands over the record,
+    /// which names a change only once the agent's next turn runs.
+    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
+        let typed = self.typed_choice(pane_id);
+        let Some(recorded) = self
+            .session_thread
+            .open
+            .as_ref()
+            .filter(|open| open.pane_id == pane_id)
+            .map(|open| &open.recorded)
+        else {
+            return typed;
+        };
+        hide_agent_adapter::LaunchChoice {
+            model: typed.model.or_else(|| recorded.model.clone()),
+            effort: typed.effort.or_else(|| recorded.effort.clone()),
+        }
+    }
+
+    /// Takes what a newest or forward page says the agent wrote down as its
+    /// model and effort, each field the page names replacing the last, and
+    /// shows the session's choice again when that moved it.
+    fn note_recorded_choice(&mut self, choice: &hide_agent_adapter::LaunchChoice) -> bool {
+        let Some(open) = self.session_thread.open.as_mut() else {
+            return false;
+        };
+        let before = open.recorded.clone();
+        if let Some(model) = &choice.model {
+            open.recorded.model = Some(model.clone());
+        }
+        if let Some(effort) = &choice.effort {
+            open.recorded.effort = Some(effort.clone());
+        }
+        if open.recorded == before {
+            return false;
+        }
+        let pane_id = open.pane_id.clone();
+        let shown = self.session_choice(&pane_id);
+        self.set_session_thread(|thread| thread.choice = shown)
     }
 
     /// The session the agent in `pane_id` reports, as the thread reads it.
@@ -1044,7 +1130,7 @@ impl Runtime {
     fn type_into_thread(
         &mut self,
         payload: ThreadInputPayload,
-        choice: Option<hide_agent_adapter::LaunchChoice>,
+        choice: Option<Switched>,
         reply: Option<ThreadInputReply>,
     ) -> bool {
         let Some(open) = self.session_thread.open.as_ref().filter(|open| {
@@ -1059,7 +1145,10 @@ impl Runtime {
             // answer on.
             return self.settle_thread_input_answered(&payload.request_id, Err("closed"), reply);
         };
+        let left = payload.leftover;
         let refusal = crate::operator_input::problem(&payload.text, payload.paths.len())
+            .or((left && (choice.is_some() || !payload.paths.is_empty()))
+                .then_some("invalid_request"))
             .or(self.thread_input_target(open.generation).err())
             .or(open.inputting.then_some("in_flight"));
         if let Some(reason) = refusal {
@@ -1069,6 +1158,7 @@ impl Runtime {
         // wait already (PRD desk-queue D-01); a switch line is refused there
         // instead (`switch_session_thread`).
         if choice.is_none()
+            && !left
             && self.input_route(&payload.pane_id) == crate::input_queue::Route::Queue
         {
             let queued = self.queue_input(
@@ -1093,6 +1183,11 @@ impl Runtime {
         let device = open.device.clone();
         let raw_pane = open.raw_pane.clone();
         let generation = open.generation;
+        // The composer the words are read against before they are typed
+        // (`operator_input::Typed::Words`), where Hide trusts its read; a
+        // pane with none, or a version not yet checked, takes the words as
+        // it did.
+        let agent = self.composer_kind(&payload.pane_id);
         let Some(engine) = self
             .delivery_engine(&device)
             .map(crate::engine::EngineHandle::new)
@@ -1134,33 +1229,51 @@ impl Runtime {
             });
         });
         let core_pane = payload.pane_id.clone();
-        let write =
-            move |still: &dyn Fn() -> Result<(), &'static str>| -> Result<(), &'static str> {
-                let text = attach.words(&payload.text, &payload.paths, &payload.request_id)?;
-                // The pane may have moved on while the words waited for
-                // staging, their permit or the pane's admission: the write
-                // asks once more, last.
-                crate::operator_input::write(
-                    terminals.as_ref(),
-                    &gate,
-                    &core_pane,
-                    &raw_pane,
-                    if command {
-                        crate::operator_input::Typed::AtRest(&text)
-                    } else {
-                        crate::operator_input::Typed::Words(&text)
-                    },
-                    &|| still().map(|()| engine.clone()),
-                )
-                .map_err(crate::operator_input::Unwritten::reason)
-            };
+        let pane = payload.pane_id.clone();
+        let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Written {
+            let text = attach
+                .words(&payload.text, &payload.paths, &payload.request_id)
+                .map_err(crate::operator_input::Unwritten::Unready)?;
+            // The pane may have moved on while the words waited for
+            // staging, their permit or the pane's admission: the write
+            // asks once more, last.
+            crate::operator_input::write(
+                terminals.as_ref(),
+                &gate,
+                &core_pane,
+                &raw_pane,
+                if left {
+                    crate::operator_input::Typed::Left {
+                        words: &text,
+                        agent: &agent,
+                    }
+                } else if command {
+                    crate::operator_input::Typed::AtRest {
+                        text: &text,
+                        agent: &agent,
+                    }
+                } else {
+                    crate::operator_input::Typed::Words {
+                        text: &text,
+                        agent: &agent,
+                    }
+                },
+                &|| still().map(|()| engine.clone()),
+            )
+        };
         let Some(context) = self.worker_context.clone() else {
             // Nothing moves between here and the write without a worker.
             let sent = write(&|| Ok(()));
             if let Some(reply) = reply {
-                reply(sent.map(|()| ThreadInputState::Sent));
+                reply(answer_of(&sent));
             }
-            return self.ingest_thread_input(generation, &request_id, sent, choice.as_ref());
+            return self.ingest_thread_written(
+                &pane,
+                generation,
+                &request_id,
+                sent,
+                choice.as_ref(),
+            );
         };
         let spawned = thread::Builder::new()
             .name("hide-thread-input".to_owned())
@@ -1175,10 +1288,16 @@ impl Runtime {
                     };
                     let sent = write(&still);
                     if let Some(reply) = reply {
-                        reply(sent.map(|()| ThreadInputState::Sent));
+                        reply(answer_of(&sent));
                     }
                     apply_in(&context, move |runtime| {
-                        runtime.ingest_thread_input(generation, &request_id, sent, choice.as_ref())
+                        runtime.ingest_thread_written(
+                            &pane,
+                            generation,
+                            &request_id,
+                            sent,
+                            choice.as_ref(),
+                        )
                     });
                 }
             });
@@ -1189,6 +1308,28 @@ impl Runtime {
             return self.ingest_thread_input(generation, &request_id, Err("unavailable"), None);
         }
         true
+    }
+
+    /// A thread input's write came back: the words the terminal's input was
+    /// read to hold at it go to the strip above the box (`runtime/leftover.rs`),
+    /// a refusal for them saying so, and an input typed lets the strip go;
+    /// then the answer, as every input's.
+    fn ingest_thread_written(
+        &mut self,
+        pane: &str,
+        generation: u64,
+        request_id: &str,
+        written: Written,
+        choice: Option<&Switched>,
+    ) -> bool {
+        use crate::operator_input::{LEFT_GONE, Unwritten};
+        let strip = match &written {
+            Ok(()) | Err(Unwritten::Unready(LEFT_GONE)) => self.note_leftover(pane, None, false),
+            Err(Unwritten::Holds(words)) => self.note_leftover(pane, Some(words.clone()), true),
+            Err(_) => false,
+        };
+        let sent = written.map_err(|unwritten| unwritten.reason());
+        self.ingest_thread_input(generation, request_id, sent, choice) | strip
     }
 
     /// Reads the live page: the newest page first, then forward from where
@@ -1328,7 +1469,9 @@ impl Runtime {
         let changed = match (answer, kind) {
             (Ok(page), ReadKind::Older) => self.prepend_thread_page(page),
             (Ok(page), ReadKind::Jump(forward)) => self.take_jumped_thread_page(page, forward),
-            (Ok(page), ReadKind::Newer) => self.take_newer_thread_page(page),
+            (Ok(page), ReadKind::Newer) => {
+                self.note_recorded_choice(&page.choice) | self.take_newer_thread_page(page)
+            }
             (Err(ReadFailure::Stale), ReadKind::Newer | ReadKind::Jump(_)) => {
                 self.reattach_stale_thread()
             }
@@ -1353,9 +1496,11 @@ impl Runtime {
                     })
             }
             (Ok(page), ReadKind::Live) if open.tail_start.is_none() => {
-                self.take_newest_thread_page(page)
+                self.note_recorded_choice(&page.choice) | self.take_newest_thread_page(page)
             }
-            (Ok(page), ReadKind::Live) => self.take_live_thread_page(page),
+            (Ok(page), ReadKind::Live) => {
+                self.note_recorded_choice(&page.choice) | self.take_live_thread_page(page)
+            }
             (Err(failure), ReadKind::Older) => self.set_session_thread(|thread| {
                 thread.older = ThreadOlder::Failed;
                 if failure == ReadFailure::Unreachable {
@@ -1427,8 +1572,10 @@ impl Runtime {
         open.tail_start = Some(page.end.clone());
         open.tail_end = Some(page.end.clone());
         open.starts.clear();
+        // A newest page with nothing in it is kept only when pages come
+        // before it: the older read starts where it does.
         let mut pages = Vec::new();
-        if !page.snapshot.updates.is_empty() {
+        if has_older || !page.snapshot.updates.is_empty() {
             open.starts.push(Kept::back(page.start));
             pages.push(Arc::new(page.snapshot));
         }
@@ -1479,9 +1626,6 @@ impl Runtime {
                 thread.connected = true;
                 thread.tail = None;
                 thread.has_older = has_older;
-                if dropped > 0 {
-                    thread.older = ThreadOlder::Idle;
-                }
             })
     }
 
@@ -1493,8 +1637,10 @@ impl Runtime {
         if open.oldest() != Some(&page.end) {
             return self.set_session_thread(|thread| thread.older = ThreadOlder::Idle);
         }
-        // A live page that filled while the read was out may have taken the
-        // last place; a detached thread lets its newest page go instead.
+        // Past the kept pages the newest goes: a live thread first lets its
+        // live page go and detaches, as a find's jump does, so it holds no
+        // more than before and reads newer back from there; a live read still
+        // out is dropped with the arrangement it was asked under.
         let mut pages: Vec<_> = self
             .snapshot
             .session_thread_history
@@ -1503,7 +1649,8 @@ impl Runtime {
             .unwrap_or_default();
         if open.starts.len() >= HISTORY_PAGES {
             if !open.detached {
-                return self.set_session_thread(|thread| thread.older = ThreadOlder::Capacity);
+                open.rearrange();
+                open.detached = true;
             }
             let newest = open.starts.pop().expect("a full thread keeps pages").start;
             pages.pop();
@@ -1511,6 +1658,7 @@ impl Runtime {
             open.tail_end = Some(newest);
         }
         let has_older = !page.start.at_start();
+        let detached = open.detached;
         open.starts.insert(0, Kept::back(page.start));
         pages.insert(0, Arc::new(page.snapshot));
         self.set_session_thread_history(pages)
@@ -1519,6 +1667,10 @@ impl Runtime {
                 thread.has_older = has_older;
                 thread.older = ThreadOlder::Idle;
                 thread.newer = ThreadOlder::Idle;
+                if detached {
+                    thread.detached = true;
+                    thread.tail = None;
+                }
             })
     }
 
@@ -1591,9 +1743,6 @@ impl Runtime {
                 thread.connected = true;
                 thread.newer = ThreadOlder::Idle;
                 thread.has_older = has_older;
-                if dropped > 0 {
-                    thread.older = ThreadOlder::Idle;
-                }
             })
     }
 
@@ -1676,7 +1825,7 @@ impl Runtime {
         generation: u64,
         request_id: &str,
         sent: Result<(), &'static str>,
-        choice: Option<&hide_agent_adapter::LaunchChoice>,
+        choice: Option<&Switched>,
     ) -> bool {
         let Some(open) = self
             .session_thread
@@ -1697,9 +1846,12 @@ impl Runtime {
             self.note_delivery_reply(&pane_id, "thread_input");
             self.record_operator_submit(&pane_id);
             if let Some(choice) = choice {
-                self.keep_session_choice(&pane_id, choice);
-                let choice = choice.clone();
-                self.set_session_thread(|thread| thread.choice = choice);
+                self.keep_session_choice(&pane_id, &choice.kept);
+                if let Some(open) = self.session_thread.open.as_mut() {
+                    open.recorded = choice.runs.clone();
+                }
+                let shown = self.session_choice(&pane_id);
+                self.set_session_thread(|thread| thread.choice = shown);
             }
             self.read_session_thread();
         } else if let Err(reason) = sent {
@@ -1875,6 +2027,8 @@ struct ReadPage {
     start: ThreadCursor,
     end: ThreadCursor,
     more: bool,
+    /// What the page says the agent wrote down as its model and effort.
+    choice: hide_agent_adapter::LaunchChoice,
     snapshot: ThreadPageSnapshot,
 }
 
@@ -1903,6 +2057,7 @@ impl ReadPage {
             start: page.start,
             end: page.end,
             more: page.more,
+            choice: page.choice,
             snapshot: ThreadPageSnapshot {
                 record,
                 start: at,
@@ -2350,15 +2505,7 @@ mod tests {
     #[test]
     fn reader_capability_and_identity_follow_the_reported_session() {
         use crate::model::ThreadCapability::{None, Pending, Ready};
-        for name in [
-            "claude",
-            "codex",
-            "opencode",
-            "pi",
-            "omp",
-            "grok",
-            "antigravity",
-        ] {
+        for name in ["claude", "codex", "pi", "omp", "grok", "antigravity"] {
             let mut agent: crate::sidebar::SessionAgentPayload =
                 serde_json::from_value(json!({"id":"worker", "pane_id":"w1:p1", "agent":name}))
                     .unwrap();
@@ -2845,48 +2992,125 @@ mod tests {
         );
     }
 
-    /// While live, older reads still stop at the kept pages; once detached,
-    /// an older read lets the newest kept page go instead.
+    /// Scrolling up never stops at the kept pages: past four, a live thread
+    /// lets its live page and its newest kept page go and reads on, detached,
+    /// so it holds no more pages than before; a live read still out when it
+    /// detaches is dropped. Reading newer brings the pages back, and the one
+    /// that reaches the record's end makes the thread live again.
     #[test]
-    fn only_a_detached_thread_reads_older_past_its_kept_pages() {
+    fn a_live_thread_reads_older_past_its_kept_pages_by_letting_the_newest_go() {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(5000, 6000, false, vec![said("최근")])));
         open(&mut runtime);
+        node.answer(Ok(page(6000, 6100, false, vec![said("지금 쓰는 말")])));
+        observe(&mut runtime, "working", 2, "t1", true);
+        assert!(thread(&runtime).tail.is_some());
         let generation = thread(&runtime).generation;
         for start in [4000, 3000, 2000] {
             node.answer(Ok(page(start, start + 1000, false, vec![said("앞")])));
             runtime.read_older_session_thread(ThreadOlderPayload { generation });
         }
         assert_eq!(starts(&runtime), vec![2000, 3000, 4000, 5000]);
+        let epoch = runtime.session_thread.open.as_ref().unwrap().epoch;
         node.asked();
-        runtime.read_older_session_thread(ThreadOlderPayload { generation });
-        assert!(node.asked().is_empty());
-        assert_eq!(thread(&runtime).older, ThreadOlder::Capacity);
 
-        // A hit on the record's first page detaches it.
-        node.answer(Ok(page(1000, 2000, false, vec![said("앞")])));
-        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
-        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
-        find(&mut runtime, "찾는", 0);
-        assert_eq!(starts(&runtime), vec![0]);
-        node.asked();
-        // Slide newer to four pages, then the older side is at the start;
-        // a jump to a hit in the middle and an older read past four pages
-        // lets the newest go.
-        for start in [1000, 2000, 3000] {
-            node.answer(Ok(page(start, start + 1000, true, vec![said("앞")])));
-            runtime.read_newer_session_thread(ThreadOlderPayload { generation });
-        }
+        // A fifth older page: read, kept, and the newest let go.
+        node.answer(Ok(page(1000, 2000, false, vec![said("더 앞")])));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(
+            node.asked(),
+            vec![ThreadRead::Before(
+                serde_json::from_value(cursor(2000)).unwrap()
+            )]
+        );
+        assert_eq!(starts(&runtime), vec![1000, 2000, 3000, 4000]);
+        let shown = thread(&runtime);
+        assert!(shown.detached && shown.tail.is_none() && shown.has_older);
+        assert_eq!(shown.older, ThreadOlder::Idle);
+
+        // A live read asked before it detached answers into nothing, and a
+        // detached thread reads no live page as the agent moves.
+        let late = ReadPage::of(
+            serde_json::from_value(page(6000, 6200, false, vec![said("늦은 답")])).unwrap(),
+            &BTreeMap::new(),
+            None,
+            crate::node::TEST_NODE,
+        );
+        assert!(!runtime.ingest_thread_page((generation, epoch), ReadKind::Live, Ok(late)));
+        observe(&mut runtime, "idle", 3, "t1", true);
+        assert!(node.asked().is_empty());
+        assert!(thread(&runtime).tail.is_none());
+
+        // On to the record's first page, holding four.
+        node.answer(Ok(page(0, 1000, false, vec![typed("처음 질문")])));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
         assert_eq!(starts(&runtime), vec![0, 1000, 2000, 3000]);
+        assert!(!thread(&runtime).has_older);
+        node.asked();
+
+        // Back down: each newer page comes back, the oldest going, and the
+        // one that reaches the end is the live page again.
         node.answer(Ok(page(4000, 5000, true, vec![said("앞")])));
         runtime.read_newer_session_thread(ThreadOlderPayload { generation });
         assert_eq!(starts(&runtime), vec![1000, 2000, 3000, 4000]);
-        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
-        runtime.read_older_session_thread(ThreadOlderPayload { generation });
-        assert_eq!(starts(&runtime), vec![0, 1000, 2000, 3000]);
+        node.answer(Ok(page(5000, 6000, true, vec![said("최근")])));
+        runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(starts(&runtime), vec![2000, 3000, 4000, 5000]);
         assert!(thread(&runtime).detached);
+        node.answer(Ok(page(6000, 6200, false, vec![said("늦은 답")])));
+        runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        let shown = thread(&runtime);
+        assert!(!shown.detached);
+        assert_eq!(shown.tail.unwrap().updates[0]["content"]["text"], "늦은 답");
+        assert_eq!(
+            node.asked(),
+            vec![
+                ThreadRead::From(serde_json::from_value(cursor(4000)).unwrap()),
+                ThreadRead::From(serde_json::from_value(cursor(5000)).unwrap()),
+                ThreadRead::From(serde_json::from_value(cursor(6000)).unwrap()),
+            ]
+        );
+
+        // Live again: the agent moving reads on from the live page.
+        node.answer(Ok(page(6000, 6300, false, vec![said("새 말")])));
+        observe(&mut runtime, "working", 4, "t1", true);
+        assert_eq!(
+            node.asked(),
+            vec![ThreadRead::From(
+                serde_json::from_value(cursor(6000)).unwrap()
+            )]
+        );
+    }
+
+    /// A page that holds nothing to draw (a record of pictures the reader
+    /// passed over) is kept like any other, so the screen, which alone knows
+    /// what draws, reads the page before it at once and each kept page still
+    /// ends where the next begins.
+    #[test]
+    fn an_older_page_with_nothing_in_it_is_kept_and_the_one_before_it_reads_next() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(2000, 3000, false, vec![said("최근")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        node.answer(Ok(page(1000, 2000, false, Vec::new())));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        let shown = thread(&runtime);
+        assert_eq!((shown.older, shown.has_older), (ThreadOlder::Idle, true));
+        assert_eq!(starts(&runtime), vec![1000, 2000]);
+        node.asked();
+        node.answer(Ok(page(0, 1000, false, vec![typed("처음 질문")])));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(
+            node.asked(),
+            vec![ThreadRead::Before(
+                serde_json::from_value(cursor(1000)).unwrap()
+            )]
+        );
+        assert_eq!(starts(&runtime), vec![0, 1000, 2000]);
     }
 
     /// A record replaced while the find walks it ends the search with no
@@ -3255,6 +3479,160 @@ mod tests {
         assert!(node.asked().is_empty());
     }
 
+    /// mission-115 words-back: words the terminal's input holds are never
+    /// typed over. The box's send types nothing, its words stay unsent, and
+    /// the thread's strip shows the terminal's words as refused; `그대로
+    /// 보내기` with those words is one Enter where they are, and the strip
+    /// goes once it is taken (`docs/delivery.md`, Words left in the
+    /// terminal's input).
+    #[test]
+    fn a_send_over_words_the_terminal_holds_types_nothing_and_send_as_is_is_one_enter() {
+        const TYPED: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+                text: TYPED.to_owned(),
+                truncated: false,
+            }),
+            "prompt_agent" | "send_keys" => crate::engine::fake::reply(()),
+            other => panic!("only a read, words and a key, got {other}"),
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        crate::runtime::delivery::tests::trust_claude(&mut runtime, "2.1.0");
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let input = |text: &str, leftover: bool| ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: INPUT.to_owned(),
+            text: text.to_owned(),
+            paths: Vec::new(),
+            bytes: 0,
+            leftover,
+        };
+        runtime.send_session_thread_input(input("회원가입도 봐줘", false));
+        assert!(fake.calls_of("prompt_agent").is_empty(), "nothing typed");
+        assert!(fake.calls_of("send_keys").is_empty(), "nothing erased");
+        assert_eq!(
+            thread(&runtime)
+                .input
+                .map(|input| (input.state, input.reason)),
+            Some((
+                ThreadInputState::Refused,
+                Some(crate::operator_input::HOLDS.to_owned())
+            ))
+        );
+        assert_eq!(
+            thread(&runtime).leftover,
+            Some(crate::model::ThreadLeftover {
+                text: "hello 안녕하세요".to_owned(),
+                refused: true,
+            })
+        );
+
+        node.answer(Ok(page(100, 200, false, vec![said("봤어요")])));
+        runtime.send_session_thread_input(input("hello 안녕하세요", true));
+        assert!(fake.calls_of("prompt_agent").is_empty());
+        assert_eq!(
+            fake.calls_of("send_keys"),
+            [json!({"pane": "w1:p1", "keys": ["enter"]})]
+        );
+        assert_eq!(thread(&runtime).leftover, None);
+    }
+
+    /// Review round 1 (words-back S2): an agent version whose composer
+    /// check has not passed is not read before a send, as letters do not
+    /// trust its read either: a screen that would read as holding words
+    /// takes the operator's words as before, and no strip stands.
+    #[test]
+    fn a_send_to_an_agent_version_not_seen_read_empty_types_as_before() {
+        const TYPED: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+                text: TYPED.to_owned(),
+                truncated: false,
+            }),
+            "prompt_agent" => crate::engine::fake::reply(()),
+            other => panic!("only a read and words, got {other}"),
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        runtime.hook_diagnosis = Some(crate::runtime::delivery::tests::claude_at("2.1.0"));
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        // A typed send reads the record again.
+        node.answer(Ok(page(100, 200, false, vec![said("봤어요")])));
+        runtime.send_session_thread_input(ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: INPUT.to_owned(),
+            text: "회원가입도 봐줘".to_owned(),
+            paths: Vec::new(),
+            bytes: 0,
+            leftover: false,
+        });
+        assert!(fake.calls_of("read_screen").is_empty(), "not read");
+        assert_eq!(fake.calls_of("prompt_agent").len(), 1, "typed as before");
+        assert_eq!(thread(&runtime).leftover, None);
+    }
+
+    /// Review round 1 (words-back S1): a strip the doorbell's read sets, or a
+    /// key typed into the terminal lets go, changes the open conversation off
+    /// any event, so the core announces it, once each: the shell pulls a
+    /// snapshot only when the notifier announces.
+    #[test]
+    fn a_strip_moved_on_the_doorbells_pass_is_announced_once_each() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let announced = Arc::new(AtomicUsize::new(0));
+        runtime.install_worker_context(
+            std::sync::Weak::new(),
+            crate::handle::ChangeNotifier::announcing({
+                let announced = Arc::clone(&announced);
+                move || {
+                    announced.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+        );
+        let due = crate::runtime::leftover::Due {
+            pane_id: "w1:p1".to_owned(),
+            raw_pane_id: "w1:p1".to_owned(),
+            device_id: crate::node::TEST_NODE.to_owned(),
+            kind: "claude".to_owned(),
+            seq: runtime.delivery_observations["w1:p1"].state_change_seq,
+            input_generation: runtime.delivery_observations["w1:p1"].input_generation,
+        };
+        runtime.note_leftover_read(&due, Ok(Some("로그인 버그 고쳐줘".to_owned())));
+        assert_eq!(
+            thread(&runtime).leftover,
+            Some(crate::model::ThreadLeftover {
+                text: "로그인 버그 고쳐줘".to_owned(),
+                refused: false,
+            })
+        );
+        assert_eq!(announced.load(Ordering::SeqCst), 1);
+        runtime.follow_leftovers();
+        assert_eq!(announced.load(Ordering::SeqCst), 1, "nothing moved");
+        runtime.note_delivery_key_at("w1:p1", unix_milliseconds());
+        runtime.follow_leftovers();
+        assert_eq!(thread(&runtime).leftover, None);
+        assert_eq!(announced.load(Ordering::SeqCst), 2);
+    }
+
     #[test]
     fn input_reaches_the_threads_pane_with_its_files_and_nothing_reaches_a_pane_that_changed() {
         let node = Arc::new(ScriptedNode::default());
@@ -3281,6 +3659,7 @@ mod tests {
             text: "이거 봐줘".to_owned(),
             paths: vec![file.clone()],
             bytes: 0,
+            leftover: false,
         });
         let sent = fake.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -3317,6 +3696,7 @@ mod tests {
             text: "계속".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         assert_eq!(fake.calls_of("prompt_agent").len(), 1);
         assert_eq!(
@@ -3324,6 +3704,61 @@ mod tests {
                 .input
                 .map(|input| (input.state, input.reason)),
             Some((ThreadInputState::Refused, Some("pane_changed".to_owned())))
+        );
+    }
+
+    /// Operator request 2026-12-01: a session Hide started without a model
+    /// showed `기본` while its agent wrote down which one it runs. The thread
+    /// shows what the agent wrote for a field Hide gave nothing; what Hide
+    /// typed stands over it, and only what Hide typed is kept for a restart.
+    #[test]
+    fn the_thread_shows_the_model_the_agent_wrote_down_where_hide_gave_none() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|_, _| crate::engine::fake::reply(()));
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        let written = |start: u64, end: u64, model: &str, effort: &str| {
+            let mut page = page(start, end, false, vec![said("끝났어요")]);
+            page["choice"] = json!({"model": model, "effort": effort});
+            page
+        };
+        node.answer(Ok(written(0, 100, "claude-opus-5-5", "xhigh")));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let shown = |model: &str, effort: &str| hide_agent_adapter::LaunchChoice {
+            model: Some(model.to_owned()),
+            effort: Some(effort.to_owned()),
+        };
+        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "xhigh"));
+        // An effort typed from the bar stands over the one the agent wrote,
+        // and the model it wrote stays shown beside it.
+        node.answer(Ok(page(100, 100, false, Vec::new())));
+        runtime.switch_session_thread(ThreadSwitchPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: INPUT.to_owned(),
+            model: None,
+            effort: Some("high".to_owned()),
+        });
+        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "high"));
+        // A later turn the agent wrote moves the model Hide never typed, and
+        // not the effort Hide typed.
+        node.answer(Ok(written(100, 200, "claude-sonnet-5-5", "xhigh")));
+        observe(&mut runtime, "idle", 2, "t1", true);
+        assert_eq!(thread(&runtime).choice, shown("claude-sonnet-5-5", "high"));
+        // Only the typed effort is kept: a thread opened again on a record
+        // that names nothing shows it alone.
+        runtime.close_session_thread();
+        node.answer(Ok(page(0, 100, false, Vec::new())));
+        open(&mut runtime);
+        assert_eq!(
+            thread(&runtime).choice,
+            hide_agent_adapter::LaunchChoice {
+                model: None,
+                effort: Some("high".to_owned()),
+            }
         );
     }
 
@@ -3601,13 +4036,13 @@ mod tests {
         );
     }
 
-    /// An agent whose model is changed only in a menu of its own (OpenCode)
-    /// is refused before anything is typed.
+    /// An agent whose definition writes no `[switch]` line (one whose model
+    /// is changed only in a menu of its own) is refused before anything is
+    /// typed.
     #[test]
     fn an_agent_with_no_switch_line_types_nothing() {
-        let opencode = hide_agent_adapter::definition::builtin("opencode").unwrap();
         assert_eq!(
-            opencode.switch.line(
+            hide_agent_adapter::definition::Switch::default().line(
                 hide_agent_adapter::definition::SwitchTo::Model("gpt"),
                 &hide_agent_adapter::LaunchChoice::default()
             ),
@@ -3665,6 +4100,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         };
         let refusal = |runtime: &Runtime| {
@@ -3728,6 +4164,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -3784,6 +4221,7 @@ mod tests {
             text: "reply".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         };
         {
             let mut runtime = shared.lock().unwrap();
@@ -3843,6 +4281,7 @@ mod tests {
             text: "계속".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         assert!(fake.calls_of("prompt_agent").is_empty());
         assert_eq!(
@@ -3891,6 +4330,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -3954,6 +4394,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -4046,6 +4487,7 @@ mod tests {
             text: "계속해".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         let sent = device.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -4403,6 +4845,7 @@ mod tests {
             text: text.to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
     }
 
@@ -4462,6 +4905,7 @@ mod tests {
                 text: "one more line".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             },
             Some(Arc::new(move |answer| send_tx.send(answer).unwrap())),
         );
@@ -4551,6 +4995,64 @@ mod tests {
             "the last line gone, the group goes"
         );
         assert!(!runtime.input_queue_waits("w1:p1"));
+    }
+
+    /// Review round 1 (words-back O2): a waiting line that meets words in
+    /// the terminal's input at the agent's rest is typed over nothing: it
+    /// stays first in the pane's line, the line pauses, and the strip says
+    /// why, as a send from the box does (`runtime/leftover.rs`).
+    #[test]
+    fn a_waiting_line_that_meets_words_left_in_the_terminal_stays_and_pauses_the_line() {
+        const TYPED: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+                text: TYPED.to_owned(),
+                truncated: false,
+            }),
+            other => panic!("only a read, got {other}"),
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "working", 1, "t1", true);
+        crate::runtime::delivery::tests::trust_claude(&mut runtime, "2.1.0");
+        node.answer(Ok(page(0, 100, false, vec![said("일하는 중")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        send_words(&mut runtime, generation, INPUT, "테스트도 돌려 줘");
+        assert_eq!(waiting(&runtime), ["테스트도 돌려 줘"]);
+
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert!(
+            fake.calls_of("prompt_agent").is_empty(),
+            "typed over nothing"
+        );
+        assert_eq!(fake.calls_of("read_screen").len(), 1);
+        assert_eq!(
+            waiting(&runtime),
+            ["테스트도 돌려 줘"],
+            "the line stays first"
+        );
+        assert_eq!(
+            thread(&runtime).queue.map(|queue| queue.state),
+            Some(crate::model::InputQueueState::Paused)
+        );
+        assert_eq!(
+            thread(&runtime).leftover,
+            Some(crate::model::ThreadLeftover {
+                text: "hello 안녕하세요".to_owned(),
+                refused: true,
+            })
+        );
+        runtime.send_queued_lines(unix_milliseconds());
+        assert_eq!(
+            fake.calls_of("read_screen").len(),
+            1,
+            "a paused line reads nothing"
+        );
     }
 
     /// mission-115 plain-folder: a task start whose agent took no input
@@ -5210,6 +5712,7 @@ mod tests {
             text: "이 파일도 봐 줘".to_owned(),
             paths: vec!["/held/notes.md".to_owned()],
             bytes: 10,
+            leftover: false,
         });
         assert_eq!(runtime.input_queue_files_in_use(), ["/held/notes.md"]);
         runtime.input_queue_follow_panes(&|pane| pane != "w1:p1");

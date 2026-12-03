@@ -20,7 +20,8 @@ A claim is verified by the check that observes what a caller of the behavior obs
 | Responsiveness, rendering, CPU, or memory | The layered procedure | [PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md) |
 | The installed app carries the fix | A rebuilt package, then the identity checks | [dev-runtime.md](../dev-runtime.md), [INSTALL.md](../INSTALL.md#verify-the-installed-app) |
 | A remote device's behavior | A private daemon and device home | [A device check](#a-device-check) |
-| Each supported agent works end to end in Hide | `python3 scripts/agent-journey-check.py` | [Agent journey](journey.md#agent-journey) |
+| Each supported agent works end to end in Hide, with no login | `python3 scripts/agent-journey-check.py --fake-model`, or the fake model lane on CI | [Agent journey](journey.md#agent-journey) |
+| Each supported agent works end to end in Hide, signed in | The journey account's run on the commit, asked over SSH (`agent-journey-daily.py request --commit <sha>`, then `status`), never a run on your own Mac's logins | [The daily real-login journey](journey-modes.md#the-daily-real-login-journey) |
 | Anything the rows above cannot reach yet | Manual QA on an isolated candidate | [Manual native QA](native-qa.md#manual-native-qa) |
 
 The desktop e2e runs the app from plain files, so it cannot see what only a package does: the status page loaded from `app.asar` under the shipped fuses failed in every package while every e2e passed, so a claim about a file the host loads from its own bundle is proven by a package, not by the dev build.

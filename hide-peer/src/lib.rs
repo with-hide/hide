@@ -32,7 +32,6 @@ pub mod inbox;
 pub mod key;
 pub mod limits;
 pub mod link;
-pub mod log;
 pub mod loopback;
 pub mod mux;
 pub mod pairing;

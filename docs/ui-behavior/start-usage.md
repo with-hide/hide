@@ -9,12 +9,12 @@ Web owner: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDr
 
 The start panel starts an agent supported by the shared adapter with a first instruction anywhere hide can reach (PRD home-device-rail D-17..D-22).
 It remains independent of the inline group/draft start: a successful start makes its own tab in the target checkout's selected group rather than consuming the draft whose form happens to be open.
-⌘N opens it in the desktop app, where it is also File › Start agent; in a browser tab ⌘N stays the browser's and `에이전트 시작…` in ⌘K, found by typing, opens it, on every screen.
+⌘N opens it in the desktop app, where it is also File › Start agent; in a browser tab ⌘N stays the browser's and `에이전트 시작…` in ⌘K, found by typing, opens it, on every screen; the `새 에이전트` half of the sidebar's top line opens it in both.
 It floats at the ⌘P palette's place and width with no backdrop, and the keyboard lands in its text box, `에이전트에게 무엇을 요청할까요?`, which grows with what is written to about six lines and then scrolls; Enter starts, Shift+Enter is a new line, and an Enter that ends an input method's composition does neither.
 Opened while Settings is up, it takes Settings' place: Settings closes and the target is the front device's most recently used project.
 Over the text is where, one quiet row of words: the device when the target is another device's (its chip in the other-device colour), then the project `›` the branch; under the text is who, the agent kind and the model menus drawn as words that light on hover, and `시작 ⏎`; Enter or `시작` sends one `agent_start_in_checkout` with a fresh request id, the text as the agent's first instruction, typed once the agent's screen takes input or handed to the CLI as its own argument where that is proven (ARCHITECTURE.md, the first prompt).
 The target defaults to what is in front: the checkout of the Workspace in front (a worktree when that is it), a project's main checkout while the Overview is filtered to that project, and the front device's most recently used project while the Overview with no project chip or Settings is, or `프로젝트 추가` in place of the start control when it has none; a device's surface in front makes that device the target's.
-The project menu lists the front device's projects, then each other device's under its name, with a separator between devices, a check on the chosen project and a search field; a device that is not connected is listed with `연결 안 됨` and its projects cannot be chosen.
+The project menu lists the front device's projects, then each other device's under its name, with a separator between devices, a check on the chosen project and a search field, and ends, whatever the field holds, in `프로젝트 추가…`, which closes the panel and opens Add a project with the front device as Host; a device that is not connected is listed with `연결 안 됨` and its projects cannot be chosen.
 Choosing a project starts on its main checkout; the branch menu, lists that project's checkouts by branch with its main checkout first, marked `기본`, then the checkout in front, marked `지금`, then the rest as the catalog lists them, with a search field and, for a Git project, `새 브랜치에서 시작…` at its end.
 `새 브랜치에서 시작…` puts a new branch's name field, its base (the project's saved base, else its default branch) and an `✕` where the branch chip was; the start then creates that worktree and starts the agent in it, and `✕` goes back to the project's main checkout.
 A target whose device stops answering after it was chosen stays chosen: the panel says `<device> · 연결 안 됨` with `다시 연결` and holds `시작` until the device answers, and never moves the start to another target.
@@ -24,8 +24,7 @@ Once that start is made there, it is followed to its own end whatever is opened 
 When that end can no longer be read (that computer's screen closed, loaded again or crashed, or lost its own Hide), the words come back with `<computer>에서 이 시작이 어떻게 됐는지 알 수 없게 됐어요. 그 컴퓨터 화면을 확인한 뒤 다시 시작하세요`, and nothing is sent again on its own.
 A start that did not go opens the panel again on its words and target with why: `<computer>의 화면이 열리지 않아 시작하지 않았어요` when the screen did not open within 30 s, `<computer>에서 준비가 제때 끝나지 않아 시작하지 않았어요`, `<computer>에서 이 폴더를 프로젝트로 더하지 못해 시작하지 않았어요`, `<computer>에서 앞선 시작들이 아직 끝나지 않아 시작하지 않았어요` when that screen still follows eight starts, that computer's core's own reason, or `<computer>에서 답이 없어요` when nothing answered within 160 s and no tab of it was made there; a newer draft keeps its own words and target, and an answer that arrives after the panel gave the words back changes nothing.
 Where no screen of that computer can be drawn here (a browser tab, an older desktop app), `시작` starts nothing and says `<computer>의 일은 그 컴퓨터 화면에서 시작해요`, keeping the words.
-The kind menu holds Claude Code, Codex, Grok, OpenCode, Pi, omp and Antigravity with their provider marks; the model menu is `CLI 기본값` then the chosen kind's catalog (Antigravity's from `agy models`, started with `--model`), and changing the kind takes that kind's list and the model last chosen for it.
-OpenCode's start takes no model, so with OpenCode chosen no model menu is drawn here or in a Factory's worker candidate, and a model remembered for it from before is not sent.
+The kind menu holds Claude Code, Codex, Grok, Pi, omp and Antigravity with their provider marks; the model menu is `CLI 기본값` then the chosen kind's catalog (Antigravity's from `agy models`, started with `--model`), and changing the kind takes that kind's list and the model last chosen for it.
 The agent menu lists items, one per agent and profile the target's machine has (PRD agent-profiles-phase2 B2): each agent's `Claude Code` first, standing for its built-in account, then one `Claude Code · work` for each profile the machine lists for it, in the machine's order; there is no profile menu beside it.
 A machine that lists no profile of any agent shows the agent names alone and nothing at their right, as before (B1).
 Once it lists one, each item shows its account's weekly percent left at its right end, `—` where that is not known (an agent that reports no usage, a gateway or API-key account, a failed read, a device's account, which is read on this machine alone), and two items in one account show that account's same figure; the panel asks for no new reading, and a low figure never changes the item (B3, D-11).
@@ -55,7 +54,7 @@ Settings > Agents > Starting work has no default agent of its own.
 
 Web owner: `web/src/components/usage.tsx`, `web/src/components/usage-history.tsx`, `web/src/components/usage-history-table.tsx`, `web/src/components/usage-amount.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`, `web/src/usage.ts`, `web/src/settings/UsageTab.tsx`.
 The core owns account windows and shared preferences (`usage`, `ui_state.usage`); all limits refer to the core's own node, even with a remote device in front.
-The declaration lists all seven agents; only agents with a declared limit source appear in the footer and popover.
+The declaration lists all six agents; only agents with a declared limit source appear in the footer and popover.
 
 The footer draws up to three pinned account windows at its left edge, and, while the device rail is hidden, the View menu, Help and Settings at its right edge.
 It stays at the sidebar's foot whatever list the sidebar shows, a device's or a tool's, empty or full: the list's slot fills the column above it (`data-sidebar-list` in `web/src/sidebar.tsx`), so no list moves it.
@@ -106,7 +105,7 @@ No usage state becomes a banner, toast or alert.
 The countdown advances once a minute only while the popover or Usage tab is open; the redesign adds no polling or data collection.
 With no history there is no grass section; available account rows remain, and with no visible account chips the footer's chart button opens the available history.
 
-Full history opens Overview's global Usage tab, not a per-project ledger.
+Full history opens Overview's global Usage tab, not a per-project ledger, on the core's machine when the Overview stood on a device reached over SSH or WSL alone, whose sidebar footer draws no usage ([Device rail](devices.md#device-rail)).
 The table starts at the most recent thirty days, with seven-day, ninety-day and retained-year choices and an agent filter.
 The retained year is the existing core projection's bound; Full history does not claim to expose an unlimited lifetime ledger.
 Each recorded date has a summary row, followed by agent rows when expanded; today starts expanded.

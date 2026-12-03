@@ -1,11 +1,8 @@
-//! Where a node's diagnostic records go. The process that owns the node
-//! installs its log once (`hided` passes the core's), so a record the SSH
-//! transport writes lands in the same Logs file as the core's; before that,
-//! and in a process that installs none, a record goes to stderr.
-
-use std::sync::OnceLock;
-
-static SINK: OnceLock<fn(serde_json::Value)> = OnceLock::new();
+//! Where a node's diagnostic records go: the process's one diagnostic log
+//! (`hide_platform::diagnostic`). The process that owns the node installs its
+//! log once (`hided` passes the core's), so a record the SSH transport writes
+//! lands in the same Logs file as the core's. It adds only the test capture
+//! below; the macro and the install are the platform's.
 
 /// Raises this process's open-file limit as far as the system lets it
 /// (`hide_platform::process::raise_open_file_limit`) and answers the record
@@ -38,12 +35,6 @@ macro_rules! diagnostic {
     };
 }
 
-/// Sends every later record to `sink`. The first install holds for the life
-/// of the process; a second one is refused and answers false.
-pub fn install(sink: fn(serde_json::Value)) -> bool {
-    SINK.set(sink).is_ok()
-}
-
 #[cfg(test)]
 thread_local! {
     static CAPTURED: std::cell::RefCell<Option<Vec<serde_json::Value>>> =
@@ -69,8 +60,5 @@ pub fn emit(record: serde_json::Value) {
             records.push(record.clone());
         }
     });
-    match SINK.get() {
-        Some(sink) => sink(record),
-        None => eprintln!("{record}"),
-    }
+    hide_platform::diagnostic::emit(record);
 }

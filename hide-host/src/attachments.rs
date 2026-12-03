@@ -7,8 +7,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use hide_node_link::attachments::{
@@ -146,6 +146,9 @@ pub struct Staging {
     legacy: Option<PathBuf>,
     legacy_swept: AtomicBool,
     open: Mutex<Open>,
+    /// Told whenever a dropped request's last write or its file removal
+    /// ends, for [`Staging::settle`].
+    settled: Condvar,
 }
 
 /// The requests this link staged in part, and whether it ended.
@@ -154,6 +157,9 @@ struct Open {
     /// The link ended: no file is begun any more.
     ended: bool,
     requests: HashMap<String, Partial>,
+    /// Dropped requests whose files are being removed now, which no longer
+    /// show in `requests`.
+    cleaning: usize,
 }
 
 /// A request staged in part.
@@ -201,6 +207,7 @@ impl Staging {
             legacy: home.map(hide_kit::layout::legacy_terminal_attachments),
             legacy_swept: AtomicBool::new(false),
             open: Mutex::new(Open::default()),
+            settled: Condvar::new(),
         }
     }
 
@@ -327,8 +334,7 @@ impl Staging {
     ) -> Result<String, String> {
         let mut open = lock(&self.open);
         let Some(partial) = open.requests.get_mut(request) else {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.request_lost","request_id":request})
             );
             return Err("The attachment's request was lost while it was written.".to_owned());
@@ -340,6 +346,7 @@ impl Staging {
             let last = partial.writing == 0;
             if last {
                 open.requests.remove(request);
+                open.cleaning += 1;
             }
             drop(open);
             if last {
@@ -356,6 +363,7 @@ impl Staging {
             open.requests.remove(request);
         }
         drop(open);
+        self.settled.notify_all();
         hide_platform::path::to_wire(&written?).map_err(|error| error.to_string())
     }
 
@@ -417,6 +425,7 @@ impl Staging {
                 gone.push(request.clone());
                 false
             });
+            open.cleaning += gone.len();
             gone
         };
         for request in gone {
@@ -424,14 +433,32 @@ impl Staging {
         }
     }
 
-    /// Removes a dropped request's files, with no caller left to tell.
+    /// Removes a dropped request's files, with no caller left to tell. The
+    /// caller counted the request in `cleaning` as it left `requests`.
     fn cleanup(&self, request: &str) {
         if let Err(reason) = self.remove_files(request) {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.cleanup_failed","request_id":request,"reason":reason})
             );
         }
+        lock(&self.open).cleaning -= 1;
+        self.settled.notify_all();
+    }
+
+    /// After [`Staging::end`]: waits, up to `bound`, until every write that
+    /// was under way has left and each dropped request's files are removed,
+    /// and answers whether that happened. A node whose process is its link
+    /// exits as the link ends, and an exit before this leaves a file whose
+    /// write finished just after the end (with-hide/hide#3343).
+    pub fn settle(&self, bound: Duration) -> bool {
+        let open = self
+            .settled
+            .wait_timeout_while(lock(&self.open), bound, |open| {
+                !open.requests.is_empty() || open.cleaning > 0
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+        open.requests.is_empty() && open.cleaning == 0
     }
 
     /// Takes the files an earlier build left in its SSH staging folder once
@@ -453,8 +480,7 @@ impl Staging {
             _ => Ok(()),
         };
         if let Err(reason) = swept {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.legacy_kept","reason":reason})
             );
         }
@@ -701,6 +727,36 @@ mod tests {
                 .unwrap_err()
                 .contains("ended")
         );
+    }
+
+    /// A node whose process is its link exits as the link ends. `settle`
+    /// holds that exit while a write the end found under way is still out,
+    /// and returns only once that write left and removed its file, so a
+    /// file that finished being written just after the end is not left on
+    /// disk (with-hide/hide#3343).
+    #[test]
+    fn the_end_settles_only_after_the_write_it_overtook_removed_its_file() {
+        let (_folder, staging) = staging();
+        let writing = staging.begin(REQUEST, 2).unwrap();
+        let written = staging.write(REQUEST, 0, "a.txt", b"a");
+        let path = written.clone().unwrap();
+        staging.end();
+        assert!(path.exists(), "the end removes a file whose write is out");
+        // The write has not left: nothing is settled, and the file stays.
+        assert!(!staging.settle(Duration::ZERO));
+        std::thread::scope(|scope| {
+            let settled = scope.spawn(|| (staging.settle(Duration::from_secs(60)), path.exists()));
+            assert!(
+                writing
+                    .finish(0, written)
+                    .unwrap_err()
+                    .contains("link ended")
+            );
+            let (done, left) = settled.join().unwrap();
+            assert!(done, "the settle ran out of time");
+            assert!(!left, "settled with {} still there", path.display());
+        });
+        assert!(staging.settle(Duration::ZERO));
     }
 
     /// The core cancels a request between a write's start and its file

@@ -39,6 +39,11 @@ interface AppPushState {
 export const useAppPush = create<AppPushState>(() => ({ pref: readPref(), demo: false, permission: "unknown", asking: false, failed: false, outdated: false }));
 const set = (next: Partial<AppPushState>) => useAppPush.setState(next);
 
+/** Another computer is on the page: the last one's failed registration and its refusal were its own. */
+export function forgetAppPushResult(): void {
+  set({ failed: false, outdated: false });
+}
+
 function readPref(): boolean {
   try { return localStorage.getItem(PREF_KEY) === "on"; } catch { return false; }
 }
@@ -73,7 +78,8 @@ function registrationMessage(registration: PushRegistration): PhoneMessage {
 
 async function registerWith(room: string, create: boolean): Promise<boolean> {
   const registration = create ? await push.enable(room) : await push.registration(room);
-  if (!registration) return false;
+  // A switch to another computer while the app answered: this room's key never goes to that one.
+  if (!registration || currentHost()?.room !== room) return false;
   return send(registrationMessage(registration));
 }
 
@@ -85,6 +91,7 @@ export async function syncAppPush(): Promise<void> {
   try {
     const permission = await push.state();
     set({ permission });
+    if (currentHost()?.room !== room) return;
     const registered = usePhone.getState().notifications === "on";
     if (!readPref() || permission === "denied") {
       if (registered) send({ type: "push_permission", state: "denied" });
@@ -110,21 +117,25 @@ export function appPushRefused(): void {
 export async function turnOnAppPush(): Promise<void> {
   if (useAppPush.getState().asking) return;
   set({ asking: true, failed: false });
+  const room = currentHost()?.room;
   try {
     if (usePhone.getState().demo) {
       await push.demoSample({ title: translate("mobile.demo.a1.title"), status_code: "question", state: "needs_you", detail: translate("mobile.demo.a1.ask"), place: "demo · fix/review" });
       set({ demo: true, permission: "granted" });
       return;
     }
-    const room = currentHost()?.room;
     if (!room) throw new Error("no_computer");
     const registration = await push.enable(room);
     writePref(true);
     set({ permission: "granted", outdated: false });
-    send(registrationMessage(registration));
+    // The next computer, switched to meanwhile, registers on its own `meta` (`syncAppPush`).
+    if (currentHost()?.room === room) send(registrationMessage(registration));
+    // Its `meta` may have come while the choice was still off, so the computer on the page now is registered here.
+    else void syncAppPush();
   } catch (error) {
+    // A failure is that computer's; permission is the phone's, whichever computer is on the page.
     if (nativeCode(error) === "denied") set({ permission: "denied" });
-    else set({ failed: true });
+    else if (currentHost()?.room === room) set({ failed: true });
   } finally {
     set({ asking: false });
   }

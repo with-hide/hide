@@ -15,7 +15,6 @@ use crate::source::frame::{Forward, Frame, Framer};
 use crate::{Agent, SESSION_INCREMENT_READ_LIMIT_BYTES, SESSION_LINE_LIMIT_BYTES};
 
 mod grok;
-mod opencode;
 mod records;
 
 pub const CANDIDATE_LIMIT: usize = 10_000;
@@ -78,10 +77,6 @@ pub enum Refusal {
     OutsideRoot,
     InvalidCheckpoint,
     Database,
-    /// A database that holds none of the schemas Hide reads.
-    Schema,
-    /// An environment value of the node that the read depends on is unusable.
-    Environment,
     /// A file the step must read whole is larger than the step may read.
     Capacity,
 }
@@ -117,7 +112,6 @@ pub struct Checkpoint {
     discarding: bool,
     parser_version: u32,
     context: records::Context,
-    database: opencode::Cursor,
     #[serde(default)]
     witness: Option<Witness>,
     #[serde(default)]
@@ -176,22 +170,10 @@ pub struct Step {
 
 /// The folders `agent`'s usage is read from, in every account the node
 /// registered: its sessions, and for Codex the archived sessions beside
-/// them; OpenCode's database of each account.
+/// them.
 fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
     match agent {
         Agent::Cursor => Err(Refusal::Unsupported),
-        Agent::OpenCode => {
-            let databases = accounts
-                .each(agent)
-                .iter()
-                .filter_map(|(_, accounts)| crate::opencode::database_path(accounts).ok())
-                .collect::<Vec<_>>();
-            if databases.is_empty() {
-                Err(Refusal::Environment)
-            } else {
-                Ok(databases)
-            }
-        }
         // Codex moves a session it archives out of its sessions folder.
         Agent::Codex => Ok(crate::session_roots(accounts, agent)
             .into_iter()
@@ -258,20 +240,17 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
                 match entry {
                     // agy keeps tool output and artifacts beside each
                     // transcript; only the transcript is a candidate.
-                    Ok(entry) if agent == Agent::Antigravity && depth == 0 => pending.push((
-                        crate::antigravity::transcript(
-                            accounts.home(),
-                            &entry.file_name().to_string_lossy(),
-                        ),
-                        depth + 1,
-                    )),
+                    Ok(entry) if agent == Agent::Antigravity && depth == 0 => {
+                        if let Some(transcript) = crate::antigravity::listed(&entry.path()) {
+                            pending.push((transcript, depth + 1));
+                        }
+                    }
                     Ok(entry) => pending.push((entry.path(), depth + 1)),
                     Err(_) => out.skipped += 1,
                 }
             }
         } else if metadata.is_file()
-            && (agent == Agent::OpenCode
-                || (agent == Agent::Grok && path.file_name().is_some_and(|n| n == "updates.jsonl"))
+            && ((agent == Agent::Grok && path.file_name().is_some_and(|n| n == "updates.jsonl"))
                 || (agent == Agent::Antigravity && crate::antigravity::id_of(&path).is_some())
                 || (!matches!(agent, Agent::Grok | Agent::Antigravity)
                     && path.extension().is_some_and(|n| n == "jsonl")))
@@ -311,13 +290,8 @@ fn checked_path(accounts: &Accounts, agent: Agent, path: &Path) -> Result<PathBu
     let canonical =
         hide_platform::fs::identity::canonical(path).map_err(|_| Refusal::Unreadable)?;
     let allowed = roots(accounts, agent)?.into_iter().any(|root| {
-        hide_platform::fs::identity::canonical(&root).is_ok_and(|root| {
-            if agent == Agent::OpenCode {
-                canonical == root
-            } else {
-                canonical != root && canonical.starts_with(root)
-            }
-        })
+        hide_platform::fs::identity::canonical(&root)
+            .is_ok_and(|root| canonical != root && canonical.starts_with(root))
     });
     if !allowed {
         return Err(Refusal::OutsideRoot);
@@ -347,23 +321,6 @@ pub fn read(
     saved: Option<Checkpoint>,
 ) -> Result<Step, Refusal> {
     let started = Instant::now();
-    if agent == Agent::OpenCode {
-        // The shared OpenCode guard owns every open/close of its database.
-        // A preliminary File here would release a peer's POSIX SQLite lock.
-        let database = checked_path(accounts, agent, path)?;
-        let account = accounts
-            .each(agent)
-            .into_iter()
-            .map(|(_, accounts)| accounts)
-            .find(|accounts| {
-                crate::opencode::database_path(accounts).is_ok_and(|named| {
-                    hide_platform::fs::identity::canonical(&named)
-                        .is_ok_and(|named| named == database)
-                })
-            })
-            .ok_or(Refusal::OutsideRoot)?;
-        return opencode::read(&account, saved);
-    }
     if agent == Agent::Cursor {
         return Err(Refusal::Unsupported);
     }

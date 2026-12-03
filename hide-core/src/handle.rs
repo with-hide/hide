@@ -237,6 +237,35 @@ impl PreparedChanges {
     }
 }
 
+/// The thread a `desk_*` event that works on a thread's body names, read
+/// without the lock. Only an event that names a Hide Bot kind is parsed
+/// here, and `desk_thread_seen` moves the line alone.
+fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
+    if !bytes.windows(6).any(|window| window == b"\"desk_") {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    struct Event {
+        kind: String,
+        #[serde(default)]
+        payload: Option<Payload>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Payload {
+        #[serde(default)]
+        thread: Option<u64>,
+    }
+    let event: Event = serde_json::from_slice(bytes).ok()?;
+    if !event.kind.starts_with("desk_") || event.kind == "desk_thread_seen" {
+        return None;
+    }
+    event.payload?.thread
+}
+
+/// How long `hide thread ask` waits for the index holding its question to
+/// reach the disk before it tells the agent to ask again.
+const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -343,8 +372,7 @@ impl Core {
         if let Err(error) =
             crate::diagnostics::install(std::path::Path::new(&options.app_state_path))
         {
-            std::eprintln!(
-                "{}",
+            crate::diagnostic!(
                 serde_json::json!({"kind": "diagnostics.open_failed", "message": error.to_string()})
             );
         }
@@ -536,7 +564,17 @@ impl Core {
             });
             let moving = matches!(restored, Restored::Moving(_));
             let desk = crate::desk::DeskStore::new(hide_kit::layout::desk_store(directory));
-            let desk_restored = desk.restore();
+            let mut desk_restored = desk.restore();
+            // Hide Bot's threads, and the move of an older Desk's one
+            // conversation into thread 1, before the lock (D-17).
+            let threads_dir = hide_kit::layout::desk_threads_dir(directory);
+            let threads_restored = crate::desk::thread_store::restore(
+                &threads_dir,
+                &hide_kit::layout::desk_store(directory),
+                &hide_kit::layout::desk_store_backup(directory),
+                &mut desk_restored,
+            );
+            let threads = crate::desk::thread_store::ThreadStore::new(threads_dir);
             let desk_commands = crate::agent_commands::AgentCommandsStore::with_legacy(
                 hide_kit::layout::agent_commands(directory),
                 hide_kit::layout::desk_commands(directory),
@@ -558,7 +596,7 @@ impl Core {
             if moving {
                 guard.save_missions();
             }
-            guard.install_desk_store(desk, desk_restored);
+            guard.install_desk_store(desk, desk_restored, threads, threads_restored);
             guard.install_agent_commands(desk_commands, desk_commands_restored);
             guard.install_input_queue(input_queue, input_queue_restored);
             guard.install_access_store(access, access_restored);
@@ -808,8 +846,12 @@ impl Core {
             notify_change(self);
             return false;
         }
+        // A Hide Bot event naming a thread whose body is not in memory
+        // reads it off the lock first, and the event's hold takes it in.
+        let read = desk_event_thread(bytes).and_then(|thread| self.desk_thread_read(Some(thread)));
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
+            runtime.desk_thread_read_in(read);
             let changed = match screen {
                 Some(screen) => runtime.dispatch_json_from(bytes, screen),
                 None => runtime.dispatch_json(bytes),
@@ -912,6 +954,31 @@ impl Core {
         Ok(call)
     }
 
+    /// This machine's settings for machine `key` to copy (mission-121),
+    /// answered only to a machine this one holds an active grant to open.
+    pub fn core_settings(&self, key: &str) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "core_calls.settings") {
+            return Err("delivery_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_settings(key)
+    }
+
+    /// Machine `key` asks for this machine's store of skills and MCP
+    /// servers to take in (mission-121): answered only to a machine this
+    /// one holds an active grant to open, and read on this machine's own kit
+    /// worker; the caller waits for it off this thread
+    /// ([`crate::core_calls::StoreRead::run`]).
+    pub fn core_store(&self, key: &str) -> Result<crate::core_calls::StoreRead, String> {
+        if !check_owner_thread(self, "core_calls.store") {
+            return Err("delivery_unavailable".into());
+        }
+        let answered = lock_recover(&self.runtime).ask_store_export(key)?;
+        Ok(crate::core_calls::StoreRead {
+            key: key.to_owned(),
+            answered,
+        })
+    }
+
     /// One call hided makes for an external tool (PRD
     /// hide-external-control): its request, status, leave, its key's proof
     /// or a command's check, under one short lock; the list is saved by its
@@ -963,6 +1030,102 @@ impl Core {
     /// Runs a Conductor's `hide mission` command (PRD
     /// software-factory-conductor D-23): one change under the lock, saved
     /// by the mission store's own thread.
+    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`):
+    /// the body of the thread it names is read off the lock first, then
+    /// the call is answered under it.
+    pub fn desk_thread_call(
+        &self,
+        call: crate::model::DeskThreadCall,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_call") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
+        let read = self.desk_thread_read(thread);
+        let (answer, changed) = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered = runtime.desk_thread_call(call);
+            runtime.desk_thread_let_go(loaded);
+            answered?
+        };
+        if changed {
+            notify_change(self);
+        }
+        Ok(answer)
+    }
+
+    /// `hide thread list|read` (D-05): the thread a read names is read off
+    /// the lock first; nothing changes.
+    pub fn desk_thread_command(
+        &self,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_command") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let read =
+            self.desk_thread_read(crate::runtime::Runtime::desk_thread_command_target(command));
+        let mut runtime = lock_recover(&self.runtime);
+        let loaded = runtime.desk_thread_read_in(read);
+        let answer = runtime.desk_thread_command(command);
+        runtime.desk_thread_let_go(loaded);
+        answer
+    }
+
+    /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
+    /// operator; the runtime refuses any caller but a Hide Bot thread's
+    /// agent in its seat.
+    pub fn desk_thread_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_ask") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let crate::model::DeskThreadCommand::Ask {
+            question,
+            options,
+            pane,
+        } = command
+        else {
+            return Err("invalid_request".into());
+        };
+        if !command.valid() {
+            return Err("invalid_request".into());
+        }
+        let (answer, written) = lock_recover(&self.runtime).desk_thread_ask_command(
+            device,
+            caller,
+            question,
+            options,
+            pane.as_deref(),
+        )?;
+        notify_change(self);
+        // The agent is told it asked once the index holding the question is
+        // on disk, off the lock; a question cut before it is asked again.
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_ask_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
+    /// Reads thread `thread`'s body off the lock when memory does not hold
+    /// it. The caller hands it to the runtime in the same hold that uses
+    /// it (`Runtime::desk_thread_read_in`), so no report applied in between
+    /// can let it go first.
+    fn desk_thread_read(&self, thread: Option<u64>) -> Option<crate::runtime::DeskBodyRead> {
+        let (thread, dir) = lock_recover(&self.runtime).desk_thread_to_load(thread)?;
+        Some(crate::runtime::DeskBodyRead {
+            thread,
+            body: crate::desk::thread_store::read_body(&dir, thread),
+        })
+    }
+
     pub fn mission_command(
         &self,
         device: &str,
@@ -1479,6 +1642,29 @@ impl Core {
         lock_recover(&self.runtime).registered_paths(device_id)
     }
 
+    /// Holds the files of a send the core refused after hided committed
+    /// them, so the box sends them again by path as a taken-back post's
+    /// (review O5).
+    pub fn desk_hold_files(&self, files: Vec<crate::model::DeskAttachment>) {
+        if !check_owner_thread(self, "desk_hold_files") {
+            return;
+        }
+        lock_recover(&self.runtime).desk_hold_files(files);
+    }
+
+    /// Whether a Desk seat's process still holds `grant` on this machine
+    /// (`device`), which hided asks before it takes a command of
+    /// `hide:desk:<grant>`'s credential; the core asks it again where it
+    /// acts as that caller (D-06).
+    pub fn desk_grant_live(&self, device: &str, grant: u64) -> bool {
+        if !check_owner_thread(self, "desk_grant_live") {
+            return false;
+        }
+        lock_recover(&self.runtime)
+            .desk_authority(device, grant)
+            .is_ok()
+    }
+
     /// The paths of the files Desk's waiting messages and its turn under way
     /// still name, which Desk's folder keeps whatever its cap says.
     pub fn desk_files_in_use(&self) -> Vec<String> {
@@ -1507,6 +1693,28 @@ impl Core {
         lock_recover(&self.runtime)
             .input_queue_snapshot(pane_id)
             .and_then(|snapshot| serde_json::to_value(snapshot).ok())
+    }
+
+    /// The words `pane_id`'s terminal input holds, as the strip above a
+    /// phone's reply shows them (`runtime/leftover.rs`); none while it holds
+    /// none or was not read.
+    pub fn leftover(&self, pane_id: &str) -> Option<serde_json::Value> {
+        if !check_owner_thread(self, "leftover") {
+            return None;
+        }
+        lock_recover(&self.runtime)
+            .leftover_snapshot(pane_id)
+            .and_then(|snapshot| serde_json::to_value(snapshot).ok())
+    }
+
+    /// The agent kind whose terminal input a write to `pane_id` reads before
+    /// it types (`operator_input::Typed::Words`): one whose composer Hide
+    /// trusts there, as letters do; empty where it reads none.
+    pub fn composer_kind(&self, pane_id: &str) -> String {
+        if !check_owner_thread(self, "composer_kind") {
+            return String::new();
+        }
+        lock_recover(&self.runtime).composer_kind(pane_id)
     }
 
     /// Whether the operator's words to `pane_id` wait in its line now rather
@@ -1755,6 +1963,29 @@ impl Core {
         lock_recover(&self.runtime).session_facts(sessions)
     }
 
+    /// `hide session rename`: names `session`, or clears its name when
+    /// `name` is empty (`session_names`). `stored_manual` is the agent's
+    /// manual title as the ledger holds it, read off this thread: a complete
+    /// read's, and none is not known (`session_names::of_column`).
+    pub fn rename_session(
+        &self,
+        session: &crate::links::ledger::SessionIdentity,
+        name: &str,
+        stored_manual: Option<String>,
+    ) -> Result<Option<crate::session_names::HideName>, &'static str> {
+        if !check_owner_thread(self, "rename_session") {
+            return Err("core_unavailable");
+        }
+        let stored = crate::session_names::Settled::of(crate::session_names::of_column(
+            stored_manual.as_deref(),
+        ));
+        let renamed = lock_recover(&self.runtime).rename_session(session, name, Some(stored));
+        if renamed.is_ok() {
+            self.notifier.notify();
+        }
+        renamed
+    }
+
     /// A record read off the screen's slot, with its `PR` sections laid as
     /// the screen lays them.
     pub fn session_record_pulls(
@@ -1874,11 +2105,12 @@ impl Core {
 
     /// The Views the agent in `pane_id` opened that are open now, whether
     /// the operator has looked at each: the phone's 볼 것 tab (PRD
-    /// mobile-companion-ui D-07). One short read of the View lists under the
-    /// lock.
-    pub fn agent_looks(&self, pane_id: &str) -> crate::model::LookViews {
+    /// mobile-companion-ui D-07). `None` when the phone may read none of
+    /// them, an error when the core cannot say yet (`Runtime::phone_looks`).
+    /// One short read of the View lists under the lock.
+    pub fn agent_looks(&self, pane_id: &str) -> Result<Option<crate::model::LookViews>, String> {
         if !check_owner_thread(self, "agent_looks") {
-            return crate::model::LookViews::default();
+            return Err("not the owner thread".to_owned());
         }
         lock_recover(&self.runtime).phone_looks(pane_id)
     }

@@ -10,7 +10,7 @@ import { RowButton } from "./ui/row-button";
 
 /**
  * One View a mission links, as the decision card's `볼 자료` and a done node's
- * `결과` list it: its kind's mark, its name, the eye while the operator has
+ * `결과` list it: its kind's mark, its name, the turn mark while the operator has
  * not looked at it, a check once they have, `닫힘` once it closed, who linked
  * it where that tells rows apart, and the press's word. Pressing an open one
  * brings it forward; pressing a closed one opens it again from what its link
@@ -67,7 +67,7 @@ export function LookChip({ look, onOpen, className }: { look: LookAt; onOpen: ()
       }}
       data-look-chip={look.view_id}
     >
-      <span aria-hidden="true" className="size-(--size-status-mark) shrink-0 rounded-full bg-warning" />
+      <StatusMark mark="look" />
       <FileMark icon={fileIcon(look.label)} className="size-(--size-icon-sm)" />
       <span className="min-w-0 truncate">{look.label}</span>
       {more ? <span className="shrink-0 text-muted-foreground">{more}</span> : null}

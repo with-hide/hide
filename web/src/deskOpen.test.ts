@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createActions } from "./actions";
 import { deskOpenSend, type DeskOpen } from "./deskDesk";
+import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "./deskThreadCall";
 import { DESK_ROOM_CLOSED, deskShown, panelPlace } from "./deskRoom";
 import type { Checkout, DeskOutput, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
@@ -91,6 +92,20 @@ describe("what Desk opens on its own desk", () => {
     expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk" }), browserOpen: request });
   });
 
+  // Operator decision 2026-12-02 (mission-123): Desk and a terminal give the same result, so an HTML file Desk opens,
+  // from the Explorer, a session's words or a closed View's tile, is its page, as a terminal's click on it opens one.
+  it("opens an HTML file of a checkout as its page, from a path or a session's output, with the keyboard following its receipt", () => {
+    actions.deskOpen(file("/repo/out/mockup.html"), { preview: true });
+    actions.deskOpen({ kind: "output", output: output({ id: "gone", kind: "page", label: "mockup.html", checkout: null, path: "/repo/out/mockup.html" }) });
+    const page = { kind: "page", workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", request_id: expect.stringMatching(/^follow:/) };
+    expect(opens()).toEqual([page, page]);
+    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk" }), browserOpen: opens()[1]!.request_id });
+    // Its source, where the caller chose it as the Workspace's Explorer and ⌘P do.
+    sent = [];
+    actions.deskOpen(file("/repo/out/mockup.html"), { preview: true, source: true });
+    expect(opens()).toEqual([{ kind: "file", workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: true, beside: false }]);
+  });
+
   it("opens nothing, and says so only in the log, for a file outside every checkout or while Desk is off", () => {
     actions.deskOpen({ kind: "file", device_id: "local", root: "/elsewhere", path: "/elsewhere/x.md" });
     expect(deskOpenSend(rest, { kind: "file", device_id: "local", root: "/elsewhere", path: "/elsewhere/x.md" }, () => false)).toEqual({ refused: "desk file: its checkout is not registered" });
@@ -122,16 +137,17 @@ describe("what Desk opens on its own desk", () => {
     expect(shown()).toBe(true);
   });
 
-  it("folds the desk and keeps its session while ⌘J toggles the pane it left for in place (B26, pane conversation B10)", () => {
+  // Operator decision 2026-12-01: ⌘J in Desk shows the session's own terminal in the panel, Desk and its desk staying;
+  // leaving Desk gives the terminal back to its tab and folds the desk, and in that tab the same chord toggles the
+  // pane's conversation (pane conversation B10).
+  it("shows the session's terminal in place with Desk's desk kept, then toggles the pane's conversation in its own tab (B26, pane conversation B10)", () => {
     actions.openDeskSession("p-session");
     actions.deskOpen(mission);
     actions.deskTerminal();
-    // The Agent tab comes in front (openAgent's own work); leaving Desk folds its desk and keeps the session.
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: "p-session", desk: true, terminal: true });
     useUiStore.getState().setScreen({ kind: "workspace" });
     expect(useUiStore.getState().deskRoom).toEqual({ ...DESK_ROOM_CLOSED, session: "p-session" });
-    expect(useUiStore.getState().deskReturn).toBe("p-session");
-    // Pane conversation D-04/B10 replaces the old Desk round trip: the
-    // same chord switches this pane without reopening Desk's right side.
     useShellStore.setState({ focusedPaneId: "p-session", agents: [{ pane_id: "p-session", thread_capability: "ready", thread_identity: "session-one" }] as never });
     actions.deskTerminal();
     expect(useUiStore.getState().screen).toEqual({ kind: "workspace" });
@@ -143,10 +159,35 @@ describe("what Desk opens on its own desk", () => {
     expect(useUiStore.getState().deskRoom).toEqual({ ...DESK_ROOM_CLOSED, session: "p-session" });
   });
 
-  it("opens a sidebar row's session beside Desk while Desk is in front, and its tab on a ⌘-click or from any other caller (B3, B5, review O1)", () => {
+  it("opens a sidebar row's session beside Desk while Desk is in front, and its tab on a ⌘-click or from any other caller (B3, B5, review O1)", async () => {
+    // No card names the session, so the core answers which thread started it (hide-bot-threads B15, review round 1 O3).
+    const reads: unknown[] = [];
+    configureDeskThreadCalls((event) => {
+      const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
+      reads.push(call);
+      queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: true, value: { row: { number: 7 } } }));
+      return true;
+    });
     actions.openSidebarRow("p-session");
-    expect(useUiStore.getState().deskRoom.session).toBe("p-session");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    configureDeskThreadCalls(null);
+    expect(reads).toEqual([{ read: { pane: "p-session" } }]);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: "p-session", thread: 7 });
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    // A thread opened while the core answered stays: the late answer opens nothing.
+    actions.deskCloseSession();
+    let answer: () => void = () => undefined;
+    configureDeskThreadCalls((event) => {
+      const { request_id } = (event as unknown as { payload: { request_id: string } }).payload;
+      answer = () => receiveDeskThreadResult({ request_id, ok: true, value: { row: { number: 7 } } });
+      return true;
+    });
+    actions.openSidebarRow("p-session");
+    actions.openDeskThread(3);
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    configureDeskThreadCalls(null);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: null, thread: 3 });
     // ⌥ number, a notification or another computer open the agent's tab, never beside Desk.
     actions.deskCloseSession();
     actions.openListedAgent("p-session");

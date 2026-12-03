@@ -161,7 +161,7 @@ const CHIP = "h-(--size-control-sm) max-w-full min-w-0 gap-xxs rounded-sm px-xs 
  * The project menu: each device's projects, the window's own device first. Choosing one starts on its main checkout; a device that is not
  * connected is listed and cannot be chosen.
  */
-function ProjectPicker({ targets, project, target, disabled, onPick }: { targets: StartTargets; project: StartProject | null; target: StartTarget | null; disabled: boolean; onPick: (key: string) => void }) {
+function ProjectPicker({ targets, project, target, disabled, onPick, onAdd }: { targets: StartTargets; project: StartProject | null; target: StartTarget | null; disabled: boolean; onPick: (key: string) => void; onAdd: () => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -173,7 +173,7 @@ function ProjectPicker({ targets, project, target, disabled, onPick }: { targets
           <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--size-picker-popover) p-none" data-start-project-menu="true">
+      <PopoverContent align="start" className="flex w-(--size-picker-popover) flex-col p-none" data-start-project-menu="true">
         <Command>
           <CommandInput placeholder={t("startPanel.findProject")} />
           <CommandList>
@@ -201,6 +201,14 @@ function ProjectPicker({ targets, project, target, disabled, onPick }: { targets
                 </CommandGroup>
               </div>
             ))}
+            {/* A folder not listed yet is added from here, whatever the search field holds. */}
+            <CommandSeparator alwaysRender />
+            <CommandGroup forceMount>
+              <CommandItem forceMount value="add-project" onSelect={() => { setOpen(false); onAdd(); }} data-start-add-project-option="true">
+                <PlusIcon aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{t("startPanel.addProject")}</span>
+              </CommandItem>
+            </CommandGroup>
           </CommandList>
         </Command>
       </PopoverContent>
@@ -225,7 +233,7 @@ function BranchPicker({ project, target, currentKey, disabled, onPick }: { proje
           <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--size-picker-popover) p-none" data-start-branch-menu="true">
+      <PopoverContent align="start" className="flex w-(--size-picker-popover) flex-col p-none" data-start-branch-menu="true">
         <Command>
           <CommandInput placeholder={t("startPanel.findBranch")} />
           <CommandList>
@@ -366,7 +374,7 @@ function StartPanel({ actions }: { actions: Actions }) {
   }, []);
 
   const canStart = target !== null && target.disabled === null && selection.kind !== "terminal" && !working && (target.kind !== "worktree" || (worktreeProject !== null && branchProblem(worktreeBranch) === null));
-  // A device with no project has nothing to start in: Add a project takes the start's place.
+  // A device with no project has nothing to start in: Add a project takes the start's place. The project menu ends in the same Add.
   const addProject = () => {
     useStartPanel.getState().close();
     actions.openAddProject(targets.frontDeviceId);
@@ -416,7 +424,7 @@ function StartPanel({ actions }: { actions: Actions }) {
       >
         <div className="flex min-w-0 flex-wrap items-center gap-xxs px-sm pt-sm" data-start-where="true">
           {target && target.deviceId !== own ? <DeviceChip variant="remote" label={targets.groups.find((group) => group.deviceId === target.deviceId)?.deviceLabel ?? ""} /> : null}
-          <ProjectPicker targets={targets} project={project} target={target} disabled={working || targets.groups.length === 0} onPick={(key) => useStartPanel.getState().setTarget(key)} />
+          <ProjectPicker targets={targets} project={project} target={target} disabled={working || targets.groups.length === 0} onPick={(key) => useStartPanel.getState().setTarget(key)} onAdd={addProject} />
           {project && target ? <span aria-hidden="true" className="text-caption text-muted-foreground">›</span> : null}
           {project && target && target.kind !== "worktree" ? (
             <BranchPicker project={project} target={target} currentKey={targets.currentKey} disabled={working} onPick={(key) => useStartPanel.getState().setTarget(key)} />

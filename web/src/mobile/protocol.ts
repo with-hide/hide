@@ -9,17 +9,17 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
-import type { WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadPart, ThreadSession } from "../snapshot";
+import type { StepTone, WorkerEscalation } from "../missions";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate } from "../desk";
-import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionDelivery, MissionNodeBrief, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
+import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
   pane_id: string;
   root_pane_id: string;
   group: GroupId;
-  /** An ask the operator read and has not answered: rests in its own group with a hollow `!`, never announced (docs/status-model.md, A question still waiting). */
+  /** An ask the operator read and has not answered: rests in its own group with a dimmed turn mark, never announced (docs/status-model.md, A question still waiting). */
   read?: true;
   /** The desktop row's mark (`RowMark`). */
   mark: RowMark;
@@ -192,7 +192,27 @@ export type PhoneMissionNode = MissionNodeBrief & {
   /** The worker's row in the phone's list; null when the list does not hold it, so there is nothing to open. */
   agent: AgentKey | null;
   escalation: WorkerEscalation | null;
+  /**
+   * The card's worker row, decided on the Mac by the desktop's rule (`useNodeRun`): the proven launch, else the plan's while the step
+   * is not finished, its model by the name the Mac shows. Null when there is none to name; a Mac before it sends no `run` at all,
+   * and only then the row names the worker's agent.
+   */
+  run?: { from: "launch" | "plan"; agent: string; model?: string } | null;
+  /** The step's first start and last finish: the card's `n분째` or `n 걸림` (`nodeTook`); absent from a Mac before them, where it shows no time. */
+  started_at_unix_ms?: number | null;
+  finished_at_unix_ms?: number | null;
+  /** The card's steps bar: each step's tone and the current step's title (`nodeSteps` on the desktop); absent with none and from a Mac before it. */
+  step_bar?: { source: "worker" | "plan"; tones: Exclude<StepTone, "stopped">[]; now?: string };
+  /** The agents checking it, as its satellites draw them; absent with none and from a Mac before them, where the card has no satellites. */
+  checkers?: PhoneChecker[];
+  /** A finished general step's verdict and checks, or with no verdict its result line; absent on any other step and from a Mac before them. */
+  line?: string | null;
+  verdict?: MissionVerdict | null;
+  checks?: { passed: number; total: number } | null;
 };
+
+/** One checker of a step (`PhoneChecker`): the line it checks, its agent, its answer's state and whether an agent is bound; `row` opens its conversation. */
+export type PhoneChecker = { kind: "review" | "verify"; agent: string; state: MissionCriterionState; bound?: boolean; row?: AgentKey };
 
 /**
  * A step as the frame carries it (PRD node-presets D-11): a general step of the `research` or `verify` preset keeps that preset's
@@ -423,7 +443,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -481,6 +501,8 @@ export type ServerFrame =
   | { type: "input_result"; request_id?: string; ok: boolean; reason: string | null; queued?: boolean }
   /** The open detail's waiting words, sent when they change; null once none wait (PRD desk-queue D-11). */
   | { type: "queue"; device_id: string; pane_id: string; queue: InputQueue | null }
+  /** The words the open detail's terminal input holds, sent when they change; null once it holds none. A computer before the strip sends none. */
+  | { type: "leftover"; device_id: string; pane_id: string; leftover: ThreadLeftover | null }
   /** A press on them was handed to the core, or why not; what it did comes back in the next `queue` frame. */
   | { type: "queue_result"; request_id?: string; ok: boolean; reason: string | null }
   /** An upload frame taken (hided/src/mobile/uploads.rs): a chunk on disk (`seq`), every byte in (`done`), or refused with why (`failed`). */
@@ -499,7 +521,11 @@ export type ServerFrame =
 /** The only messages a phone sends after its first frame. */
 export type PhoneMessage =
   /** `thread`: the bundle draws the thread with the desktop's rows, so the computer sends `updates`; a computer before it ignores it. */
-  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean }
+  /**
+   * `thread`: the bundle draws the session's thread with the desktop's rows; `background_end`: it also draws where
+   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call).
+   */
+  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean }
   | { type: "view"; view: DetailView }
   | { type: "older"; before: number }
   | { type: "more" }
@@ -515,7 +541,8 @@ export type PhoneMessage =
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
   /** A reply's `stages` are the files uploaded for it (`uploads.ts`), typed as their paths before its words. */
   /** `interrupt`: ■, the keys the agent's definition stops its turn with, typed while it works (PRD desk-queue B33). */
-  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { key: QuickKey } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true }))
+  /** `leftover`: `그대로 보내기`, the words the strip shows, submitted with one Enter where the terminal's input still holds them. */
+  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { key: QuickKey } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true } | { leftover: string }))
   /** ✕ or `보내기` on line `id` of the open detail's waiting words, or `▶ 이어 보내기`, `모두 지우기` and `되돌리기` on all of them; answered by a `queue_result`. */
   | { type: "queue"; request_id: string; device_id: string; pane_id: string; action: QueueAction; id?: number }
   /** A file attached to the reply being written, uploaded one phone message at a time; only to a computer whose hello says `attachments`. */
@@ -567,8 +594,8 @@ type LimitKey = "mobile.input.tooLong" | "mobile.start.tooLong" | "mobile.refusa
 /** The other input, refusal, row and start sentences carry no value. */
 type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
 
-/** The waiting line's refusals and ■'s, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
-type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported";
+/** The waiting line's refusals and ■'s, and a reply held back for words left in the terminal's input, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
+type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported" | "desk.leftover.refused" | "desk.thread.input.composer_unreadable";
 
 /** A sentence the phone shows, kept as its catalog key so it follows a language change. */
 export type Notice = { key: PlainKey } | { key: LimitKey; limit: number };
@@ -712,6 +739,13 @@ export function inputFailure(reason: string | null, lines = false): Notice {
       return { key: "mobile.input.stale" };
     case "screen_differs":
       return { key: "mobile.input.screenDiffers" };
+    // Until the strip that names the words arrives, a moment later.
+    case "terminal_holds":
+      return { key: "desk.leftover.refused" };
+    // `그대로 보내기` where the terminal's input cannot be read now.
+    case "composer_unreadable":
+    case "composer_unconfirmed":
+      return { key: "desk.thread.input.composer_unreadable" };
     case "ask_not_shown":
       return { key: "mobile.input.askNotShown" };
     case "answers_full":
@@ -841,6 +875,13 @@ export const REFUSAL_NOTICE: Record<Refusal, Notice> = {
 };
 
 export const UNREACHABLE_NOTICE = REFUSAL_NOTICE.mobile_off;
+
+/**
+ * The detail's quiet line over the conversation, 볼 것 and a View once the agent left the list (B28): no longer listed, and no
+ * reply goes. Not "ended": a row Hide AI's home or a tool keeps leaves the list when it stops calling the operator, while its
+ * agent may still run.
+ */
+export const AGENT_UNLISTED: Notice = { key: "mobile.input.agentUnlisted" };
 
 /** The detail's line for a pane hided could not read (B28). */
 export function rowsProblem(state: RowsState): Notice | null {

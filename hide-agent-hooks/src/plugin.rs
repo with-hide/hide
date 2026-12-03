@@ -1,6 +1,7 @@
-//! The script files Hide owns in an agent's own extension folder: OpenCode's
-//! plugin (`crate::opencode`), and the one extension Pi and omp share
-//! (`crate::pi_extension`).
+//! The script files Hide owns in an agent's own extension folder: the one
+//! extension Pi and omp share (`crate::pi_extension`), and the plugin an
+//! earlier build wrote for OpenCode, which only the kit's one-time
+//! retirement still reads, to take it out ([`RetiredPlugin`]).
 //!
 //! These agents have no command hook. Their extension point is a module the
 //! agent loads from a folder at startup and runs inside its own process, so
@@ -21,10 +22,9 @@
 //! agent, and the one whose installation did not start the pane gets nothing
 //! from its helper (docs/agent-hooks.md, More than one Hide on an account).
 //!
-//! An agent's plugin can be more than one file (`Plugin`): OpenCode's is its
-//! 1.x file and its 2.x folder's two halves. They are judged, written and
-//! taken out together, so a pass never leaves one version's half beside
-//! another's.
+//! An agent's plugin can be more than one file (`Plugin`). They are judged,
+//! written and taken out together, so a pass never leaves one version's file
+//! beside another's.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -58,9 +58,6 @@ pub struct PluginFile {
     /// it the agent loads scripts from (`AccountPath::Plugins`), which Hide
     /// may create.
     pub config: hide_agent_adapter::AgentId,
-    /// Hide's own folder inside that one, for a plugin the agent loads as a
-    /// folder: made with its first file and taken out with its last.
-    pub own_folder: Option<&'static str>,
     /// The file's name inside its folder.
     pub file_name: &'static str,
     /// The script, with `__HIDE_HELPER__` where the helper's path goes.
@@ -79,7 +76,6 @@ pub struct Plugin {
 /// The plugin `dialect` names.
 pub fn of(dialect: PluginDialect) -> &'static Plugin {
     match dialect {
-        PluginDialect::OpenCode => &crate::opencode::PLUGIN,
         PluginDialect::Pi => &crate::pi_extension::PI_PLUGIN,
         PluginDialect::Omp => &crate::pi_extension::OMP_PLUGIN,
     }
@@ -235,7 +231,7 @@ impl Plugin {
     }
 
     /// Takes the installation `install`'s unedited files out, unless one of
-    /// them is edited, and its own folder once empty. True when a file went.
+    /// them is edited. True when a file went.
     fn remove_files(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<bool, String> {
         for file in self.files {
             if file.owner(at, install)? == Owner::Edited {
@@ -245,11 +241,6 @@ impl Plugin {
         let mut removed = false;
         for file in self.files {
             removed |= file.remove(at, install)?;
-        }
-        for file in self.files {
-            if let Some(own) = file.own_folder {
-                remove_if_empty(&file.scripts_directory(at).join(named(own, install)))?;
-            }
         }
         Ok(removed)
     }
@@ -311,34 +302,29 @@ impl PluginFile {
         )
     }
 
-    /// Where the installation `install` keeps this file: Hide's own folder
-    /// carries its mark when the plugin has one, and the file does otherwise.
+    /// Where the installation `install` keeps this file: its name carries
+    /// the installation's mark.
     pub fn path<'h>(&self, at: impl Into<AccountAt<'h>>, install: Option<&str>) -> PathBuf {
         self.scripts_directory(at).join(self.name(install))
     }
 
     /// The file's name inside the agent's folder, as a sentence names it.
     pub fn name(&self, install: Option<&str>) -> String {
-        match self.own_folder {
-            Some(own) => format!("{}/{}", named(own, install), self.file_name),
-            None => named(self.file_name, install),
-        }
+        named(self.file_name, install)
     }
 
     /// Whether the file at the app's name is an earlier build's of the
     /// installation whose helper is `helper`: Hide's, unedited, and running
-    /// that helper when it names one (OpenCode 2's terminal half takes it
-    /// from the server half). A missing one is too, so a plugin of several
-    /// files is judged by those that are there.
+    /// that helper. A missing one is too, so a plugin of several files is
+    /// judged by those that are there.
     fn earlier_is(&self, at: AccountAt<'_>, helper: &HookTarget<'_>) -> bool {
         let Ok(text) = std::fs::read_to_string(self.path(at, None)) else {
             return true;
         };
         let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
-        self.marker(first)
+        marker(self.source_name, first)
             .is_some_and(|(_, hash)| digest(body).eq_ignore_ascii_case(hash))
-            && (!self.template.contains(HELPER_PLACEHOLDER)
-                || helper_of(body).is_some_and(|found| Path::new(&found) == &**helper))
+            && helper_of(body).is_some_and(|found| Path::new(&found) == &**helper)
     }
 
     fn body<'a>(&self, helper: impl Into<HookTarget<'a>>) -> String {
@@ -385,14 +371,6 @@ impl PluginFile {
         )
     }
 
-    /// The version and hash a first line states, when it is this file's marker.
-    fn marker<'a>(&self, line: &'a str) -> Option<(u32, &'a str)> {
-        let rest = line.strip_prefix("// ")?.strip_prefix(self.source_name)?;
-        let (version, hash) = rest.strip_prefix('@')?.split_once(" sha256=")?;
-        let valid = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-        valid.then_some((version.parse().ok()?, hash))
-    }
-
     /// Judges the file against the one `helper` would be named in.
     fn observe<'a>(&self, at: AccountAt<'_>, helper: impl Into<HookTarget<'a>>) -> PluginObserved {
         let helper = helper.into();
@@ -411,7 +389,7 @@ impl PluginFile {
             }
         };
         let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
-        let Some((version, hash)) = self.marker(first) else {
+        let Some((version, hash)) = marker(self.source_name, first) else {
             return PluginObserved::Foreign(self.name(helper.install()));
         };
         if !digest(body).eq_ignore_ascii_case(hash) {
@@ -479,16 +457,11 @@ impl PluginFile {
             return Ok(false);
         }
         let folder = self.scripts_directory(at);
-        for folder in std::iter::once(folder.clone()).chain(
-            self.own_folder
-                .map(|own| folder.join(named(own, helper.install()))),
-        ) {
-            match std::fs::create_dir(&folder) {
-                Ok(()) => {}
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => {
-                    return Err(format!("{} could not be made: {error}", folder.display()));
-                }
+        match std::fs::create_dir(&folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(format!("{} could not be made: {error}", folder.display()));
             }
         }
         hide_platform::fs::atomic::write_file(
@@ -501,31 +474,143 @@ impl PluginFile {
     }
 
     fn owner(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<Owner, String> {
-        let path = self.path(at, install);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Owner::Absent),
-            Err(error) => return Err(format!("{} could not be read: {error}", path.display())),
-        };
-        let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
-        Ok(match self.marker(first) {
-            Some((_, hash)) if digest(body).eq_ignore_ascii_case(hash) => Owner::Hide,
-            Some(_) => Owner::Edited,
-            None => Owner::Other,
-        })
+        owner(&self.path(at, install), self.source_name)
     }
 
     /// Takes Hide's unedited file out; an edited one carries the operator's
     /// changes and stays, as does a file Hide did not write. True when a file
     /// went.
     fn remove(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<bool, String> {
-        if self.owner(at, install)? != Owner::Hide {
-            return Ok(false);
+        remove_owned(&self.path(at, install), self.source_name)
+    }
+}
+
+/// The version and hash a first line states, when it is the marker named
+/// `source_name`.
+fn marker<'a>(source_name: &str, line: &'a str) -> Option<(u32, &'a str)> {
+    let rest = line.strip_prefix("// ")?.strip_prefix(source_name)?;
+    let (version, hash) = rest.strip_prefix('@')?.split_once(" sha256=")?;
+    let valid = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+    valid.then_some((version.parse().ok()?, hash))
+}
+
+/// Whose the file at `path`, marked `source_name` when it is Hide's, is.
+fn owner(path: &Path, source_name: &str) -> Result<Owner, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Owner::Absent),
+        Err(error) => return Err(format!("{} could not be read: {error}", path.display())),
+    };
+    let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+    Ok(match marker(source_name, first) {
+        Some((_, hash)) if digest(body).eq_ignore_ascii_case(hash) => Owner::Hide,
+        Some(_) => Owner::Edited,
+        None => Owner::Other,
+    })
+}
+
+/// Takes the file at `path` out when it is Hide's and unedited. True when it
+/// went.
+fn remove_owned(path: &Path, source_name: &str) -> Result<bool, String> {
+    if owner(path, source_name)? != Owner::Hide {
+        return Ok(false);
+    }
+    std::fs::remove_file(path)
+        .map(|()| true)
+        .map_err(|error| format!("{} could not be removed: {error}", path.display()))
+}
+
+/// The plugin an earlier build wrote for an agent Hide no longer supports:
+/// the files it put in the agent's plugin folder, each by its name and the
+/// marker that proves it Hide's. Nothing writes one any more; the kit's
+/// one-time retirement takes it out of the default account and of every
+/// profile account it recorded (`hide_kit`'s `retired_agents`), by the rules
+/// every plugin is taken out by: only an unedited file of Hide's goes, an
+/// edit keeps every file, and Hide's own folder goes once empty.
+#[derive(Debug)]
+pub struct RetiredPlugin {
+    /// The plugin folder in the default account, under its home.
+    pub default_folder: &'static str,
+    /// The plugin folder in a profile's account, under the account's folder.
+    pub profile_folder: &'static str,
+    pub files: &'static [RetiredFile],
+}
+
+/// One file of a [`RetiredPlugin`].
+#[derive(Debug)]
+pub struct RetiredFile {
+    /// Hide's own folder inside the agent's that held it, if any.
+    pub own_folder: Option<&'static str>,
+    pub file_name: &'static str,
+    /// The marker's name on the file's first line.
+    pub source_name: &'static str,
+}
+
+/// What builds before 1.3.0 wrote for OpenCode: its 1.x file and the folder
+/// its 2.x loaded, the server's and the terminal's halves
+/// (`~/.config/opencode/plugins`, and `<account>/config/opencode/plugins` for a
+/// profile, OpenCode's `XDG_CONFIG_HOME` being `<account>/config`).
+pub const RETIRED_OPENCODE: RetiredPlugin = RetiredPlugin {
+    default_folder: ".config/opencode/plugins",
+    profile_folder: "config/opencode/plugins",
+    files: &[
+        RetiredFile {
+            own_folder: None,
+            file_name: "hide.js",
+            source_name: "hide-opencode-plugin",
+        },
+        RetiredFile {
+            own_folder: Some("hide-opencode"),
+            file_name: "server.js",
+            source_name: "hide-opencode-server",
+        },
+        RetiredFile {
+            own_folder: Some("hide-opencode"),
+            file_name: "tui.js",
+            source_name: "hide-opencode-tui",
+        },
+    ],
+};
+
+impl RetiredFile {
+    fn path(&self, folder: &Path, install: Option<&str>) -> PathBuf {
+        match self.own_folder {
+            Some(own) => folder.join(named(own, install)).join(self.file_name),
+            None => folder.join(named(self.file_name, install)),
         }
-        let path = self.path(at, install);
-        std::fs::remove_file(&path)
-            .map(|()| true)
-            .map_err(|error| format!("{} could not be removed: {error}", path.display()))
+    }
+}
+
+impl RetiredPlugin {
+    /// The plugin folder of the default account under `home`.
+    pub fn default_folder(&self, home: &Path) -> PathBuf {
+        home.join(self.default_folder)
+    }
+
+    /// The plugin folder of the profile account whose folder is `account`.
+    pub fn profile_folder(&self, account: &Path) -> PathBuf {
+        account.join(self.profile_folder)
+    }
+
+    /// Takes the installation `install`'s unedited files out of the plugin
+    /// folder `folder`, unless one of them is edited, which makes the plugin
+    /// the operator's, and Hide's own folder once nothing is left in it.
+    /// Absent files and a folder that is gone are nothing to do. True when a
+    /// file went.
+    pub fn remove(&self, folder: &Path, install: Option<&str>) -> Result<bool, String> {
+        for file in self.files {
+            if owner(&file.path(folder, install), file.source_name)? == Owner::Edited {
+                return Ok(false);
+            }
+        }
+        let mut removed = false;
+        for file in self.files {
+            removed |= remove_owned(&file.path(folder, install), file.source_name)?;
+        }
+        for own in self.files.iter().filter_map(|file| file.own_folder) {
+            remove_if_empty(&folder.join(named(own, install)))?;
+        }
+        Ok(removed)
     }
 }
 

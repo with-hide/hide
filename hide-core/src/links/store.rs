@@ -32,7 +32,7 @@ mod session_reads;
 pub(crate) use ledger::main_flow;
 pub use session_reads::{ListedSession, MainFlow, SessionFile, SessionPage, named_by_goal};
 
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 const SCHEMA: &str = "
 CREATE TABLE projects(key TEXT PRIMARY KEY, device TEXT NOT NULL, root TEXT NOT NULL,
@@ -238,6 +238,14 @@ pub type FilesHeld<'a> = dyn Fn(&[String]) -> Result<BTreeSet<String>, String> +
 pub struct LocalFiles<'a> {
     pub device: &'a str,
     pub present: &'a FilesHeld<'a>,
+}
+
+/// Whether a session row's path names a file its device can be asked about:
+/// an absolute path, in either system's spelling. Builds before 1.3.0
+/// recorded an OpenCode session, which lived in OpenCode's database, as
+/// `opencode/<id>`, which names none.
+fn names_file(path: &str) -> bool {
+    hide_platform::path::is_wire_absolute(&path.replace('\\', "/"))
 }
 
 impl LinkStore {
@@ -1272,14 +1280,13 @@ impl LinkStore {
                 .and_then(|index| days(&projects[*index].key))
                 .unwrap_or(90)
         };
-        // An OpenCode session lives in OpenCode's database, not a file: its
-        // read marks it gone when the database drops it. This machine's other
-        // files are asked about once, together.
+        // This machine's files are asked about once, together; a path that
+        // names no file ([`names_file`]) keeps what was last read of it.
         fn checked<'a>(session: &'a SessionRow, local_device: &str) -> Option<&'a str> {
-            session.path.as_deref().filter(|path| {
-                session.key.device == local_device
-                    && !path.starts_with(hide_session::links::OPENCODE_PREFIX)
-            })
+            session
+                .path
+                .as_deref()
+                .filter(|path| session.key.device == local_device && names_file(path))
         }
         let asked = sessions
             .iter()
@@ -2171,13 +2178,11 @@ impl LinkStore {
             group.sort_by_key(|(session, _, _, _)| session.started_at.unwrap_or(0));
         }
         // This machine's files are asked about once, together, through its
-        // node; an OpenCode session lives in OpenCode's database, not a file.
+        // node; a path that names no file ([`names_file`]) is not asked.
         let held = |session: &SessionRow| -> Option<String> {
             let local = local?;
             session.path.clone().filter(|path| {
-                session.key.device == local.device
-                    && !session.file_gone
-                    && !path.starts_with(hide_session::links::OPENCODE_PREFIX)
+                session.key.device == local.device && !session.file_gone && names_file(path)
             })
         };
         let asked = groups
@@ -2232,10 +2237,7 @@ impl LinkStore {
                 request,
                 started_at_unix_ms: group.iter().filter_map(|(s, _, _, _)| s.started_at).min(),
                 ended_at_unix_ms: group.iter().filter_map(|(s, _, _, _)| s.ended_at).max(),
-                path: last
-                    .path
-                    .clone()
-                    .filter(|path| !path.starts_with("opencode/")),
+                path: last.path.clone().filter(|path| names_file(path)),
                 cwd: last.cwd.clone(),
                 file,
                 parent,
@@ -2973,6 +2975,21 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
     if !(0..=SCHEMA_VERSION).contains(&version) {
         return Err(OpenFailure::Newer);
     }
+    // Added by its column, so a store an earlier build of version 20 made
+    // takes it too (`ledger::NAME_READ_SCHEMA`).
+    let name_reads = if has_column(connection, "ledger_titles", "hide_over_read")? {
+        ""
+    } else {
+        ledger::NAME_READ_SCHEMA
+    };
+    if version == SCHEMA_VERSION && !name_reads.is_empty() {
+        connection
+            .execute_batch(&format!("BEGIN IMMEDIATE; {name_reads} COMMIT;"))
+            .map_err(|error| {
+                let _ = connection.execute_batch("ROLLBACK");
+                classify(error)
+            })?;
+    }
     if version < SCHEMA_VERSION {
         let initial = if version == 0 { SCHEMA } else { "" };
         let work_ledger = if version < 2 { ledger::SCHEMA } else { "" };
@@ -3032,6 +3049,13 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
         } else {
             ledger::ASK_QUOTE_SCHEMA
         };
+        let names = if version >= 20
+            || (version > 0 && has_column(connection, "ledger_titles", "hide_name")?)
+        {
+            ""
+        } else {
+            ledger::NAME_SCHEMA
+        };
         // A store before version 12 is read again for `made`, which also
         // gives one before version 10 its named pull requests; one before
         // version 14 for the sessions' `git commit` calls (PRD
@@ -3064,7 +3088,7 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
         };
         connection
             .execute_batch(&format!(
-                "BEGIN IMMEDIATE; {initial} {work_ledger} {origins} {backlog} {aliases} {metadata} {flows} {closed_flows} {plans} {named} {reviews} {made} {reread} {pane_seen} {folds} {reopens} {quotes} {named_host} PRAGMA user_version={SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {initial} {work_ledger} {origins} {backlog} {aliases} {metadata} {flows} {closed_flows} {plans} {named} {reviews} {made} {reread} {pane_seen} {folds} {reopens} {quotes} {names} {name_reads} {named_host} PRAGMA user_version={SCHEMA_VERSION}; COMMIT;"
             ))
             .map_err(|error| {
                 let _ = connection.execute_batch("ROLLBACK");

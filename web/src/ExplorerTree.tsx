@@ -2,7 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRightIcon, ChevronsDownUpIcon, FilePlusIcon, FolderPlusIcon, LoaderCircleIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { isHtmlFile } from "./browserViews";
+import { isHtmlFile } from "./address";
 import { beginExplorerDrag, explorerDrag, type ExplorerDrag } from "./explorerDrag";
 import { EntryPointMenu } from "./components/entry-menu";
 import { FileMark } from "./components/file-mark";

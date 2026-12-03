@@ -1,0 +1,839 @@
+{
+  "about": "A mission step's card facts as the desktop decides them (web/src/missionParts.tsx nodeRun, web/src/missions.ts nodeSteps) and as the core sends them to the phone (hide-core/src/agent_state/tally/phone/missions.rs PhoneNode run and step_bar), and where a gate's 👤 pin stands on that bar (hide-core/src/runtime/mission_gates.rs gate_pin, GateView.pin, which the phone copies). A case with `gate` names the plan's gate (`when`, `after`) and `pin` the cells before the pin; both sides put the pin on the node's gate and draw it there. Each node is a snapshot mission node on device local, the mission's own; both tests read every case. A field left out of an expected value is absent.",
+  "device": {
+    "id": "local",
+    "label": null,
+    "kind": "local",
+    "kit": {
+      "profiles": {
+        "state": "ready",
+        "profiles": [
+          {
+            "id": "p-work",
+            "kind": "claude-code",
+            "name": "Work",
+            "version": 2
+          },
+          {
+            "id": "p-team",
+            "kind": "codex",
+            "name": "Team",
+            "version": 1
+          }
+        ]
+      }
+    }
+  },
+  "background_ai": {
+    "providers": [
+      {
+        "agent": "claude-code",
+        "id": "claude",
+        "state": "ready",
+        "models": [
+          "sonnet",
+          "opus"
+        ],
+        "model_labels": {
+          "sonnet": "Sonnet 5.5",
+          "opus": "Opus 5.5"
+        },
+        "profile_models": [
+          {
+            "profile": "p-work",
+            "version": 2,
+            "models": [
+              "opus"
+            ],
+            "model_labels": {
+              "opus": "Opus via Work"
+            }
+          }
+        ]
+      },
+      {
+        "agent": "codex",
+        "id": "codex",
+        "state": "ready",
+        "models": [
+          "gpt-x"
+        ],
+        "model_labels": {
+          "gpt-x": "GPT X"
+        },
+        "profile_models": []
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "a launch with a model, named by its profile's own list",
+      "node": {
+        "status": "working",
+        "launched": {
+          "agent_id": "agent-9",
+          "agent": "claude",
+          "profile": {
+            "id": "p-work",
+            "name": "Work"
+          },
+          "model": "opus",
+          "effort": null
+        },
+        "worker": {
+          "agent": "codex",
+          "model": "gpt-x"
+        }
+      },
+      "run": {
+        "from": "launch",
+        "agent": "claude",
+        "model": "Opus via Work"
+      },
+      "step_bar": null
+    },
+    {
+      "name": "a launch Hide proved no choice for reads as none: the plan's, by the agent's list",
+      "node": {
+        "status": "working",
+        "launched": {
+          "agent_id": "agent-9",
+          "agent": "claude",
+          "profile": null,
+          "model": null,
+          "effort": null
+        },
+        "worker": {
+          "agent": "claude",
+          "model": "sonnet"
+        }
+      },
+      "run": {
+        "from": "plan",
+        "agent": "claude",
+        "model": "Sonnet 5.5"
+      },
+      "step_bar": null
+    },
+    {
+      "name": "an effort alone proves a launch; its model is the CLI's default",
+      "node": {
+        "status": "working",
+        "launched": {
+          "agent_id": "agent-9",
+          "agent": "claude",
+          "profile": null,
+          "model": null,
+          "effort": "high"
+        },
+        "worker": {
+          "agent": "codex",
+          "model": "gpt-x"
+        }
+      },
+      "run": {
+        "from": "launch",
+        "agent": "claude"
+      },
+      "step_bar": null
+    },
+    {
+      "name": "a finished step with no launch proved names no worker",
+      "node": {
+        "status": "done",
+        "worker": {
+          "agent": "claude",
+          "model": "sonnet"
+        }
+      },
+      "run": null,
+      "step_bar": null
+    },
+    {
+      "name": "a plan that names only an automatic effort is planned with no model",
+      "node": {
+        "status": "planned",
+        "worker": {
+          "agent": "claude",
+          "effort_auto": true
+        }
+      },
+      "run": {
+        "from": "plan",
+        "agent": "claude"
+      },
+      "step_bar": null
+    },
+    {
+      "name": "a plan that names nothing names no worker",
+      "node": {
+        "status": "planned",
+        "worker": {
+          "agent": "claude"
+        }
+      },
+      "run": null,
+      "step_bar": null
+    },
+    {
+      "name": "a model its list does not name is shown as it is",
+      "node": {
+        "status": "planned",
+        "worker": {
+          "agent": "claude",
+          "model": "haiku"
+        }
+      },
+      "run": {
+        "from": "plan",
+        "agent": "claude",
+        "model": "haiku"
+      },
+      "step_bar": null
+    },
+    {
+      "name": "a worker's plan by depth, a dropped step left out, the current step worked and said",
+      "node": {
+        "status": "working",
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": "build",
+            "next": null,
+            "done": 1,
+            "total": 4,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "planned"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "done"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "planned"
+            }
+          ]
+        }
+      },
+      "run": null,
+      "step_bar": {
+        "source": "worker",
+        "tones": [
+          "done",
+          "working",
+          "plan"
+        ],
+        "now": "Build it"
+      }
+    },
+    {
+      "name": "a step that is not worked says no current step",
+      "node": {
+        "status": "done",
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": "build",
+            "next": null,
+            "done": 1,
+            "total": 4,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "planned"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "done"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "planned"
+            }
+          ]
+        }
+      },
+      "run": null,
+      "step_bar": {
+        "source": "worker",
+        "tones": [
+          "done",
+          "working",
+          "plan"
+        ]
+      }
+    },
+    {
+      "name": "a plan waiting for review still works its current step",
+      "node": {
+        "status": "working",
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "proposed",
+          "ask": null,
+          "progress": {
+            "current": "spec",
+            "next": null,
+            "done": 0,
+            "total": 4,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "planned"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "planned"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "planned"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "planned"
+            }
+          ]
+        }
+      },
+      "run": null,
+      "step_bar": {
+        "source": "worker",
+        "tones": [
+          "working",
+          "plan",
+          "plan",
+          "plan"
+        ],
+        "now": "Write the spec"
+      }
+    },
+    {
+      "name": "a finished plan has no current step",
+      "node": {
+        "status": "working",
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": "ship",
+            "next": null,
+            "done": 3,
+            "total": 4,
+            "finished": true
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "done"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "done"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "done"
+            }
+          ]
+        }
+      },
+      "run": null,
+      "step_bar": {
+        "source": "worker",
+        "tones": [
+          "done",
+          "done",
+          "done"
+        ]
+      }
+    },
+    {
+      "name": "the Conductor's steps when the worker has none",
+      "node": {
+        "status": "planned",
+        "steps": [
+          "one",
+          "two"
+        ]
+      },
+      "run": null,
+      "step_bar": {
+        "source": "plan",
+        "tones": [
+          "plan",
+          "plan"
+        ]
+      }
+    },
+    {
+      "name": "a plan with every step dropped gives way to the Conductor's steps",
+      "node": {
+        "status": "working",
+        "steps": [
+          "one"
+        ],
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": null,
+            "next": null,
+            "done": 0,
+            "total": 4,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "dropped"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "dropped"
+            }
+          ]
+        }
+      },
+      "run": null,
+      "step_bar": {
+        "source": "plan",
+        "tones": [
+          "plan"
+        ]
+      }
+    },
+    {
+      "name": "a planned profile on the plan's worker is named by that profile's list",
+      "node": {
+        "status": "planned",
+        "worker": {
+          "agent": "claude",
+          "profile": "p-work",
+          "model": "opus"
+        }
+      },
+      "run": {
+        "from": "plan",
+        "agent": "claude",
+        "model": "Opus via Work"
+      },
+      "step_bar": null
+    },
+    {
+      "name": "a dropped step with a plan still draws its plan, saying no current step",
+      "node": {
+        "status": "dropped",
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": "build",
+            "next": null,
+            "done": 1,
+            "total": 4,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "planned"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "done"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "planned"
+            }
+          ]
+        }
+      },
+      "run": null,
+      "step_bar": {
+        "source": "worker",
+        "tones": [
+          "done",
+          "working",
+          "plan"
+        ]
+      }
+    },
+    {
+      "name": "a gate after the Conductor's third step stands after the third cell",
+      "node": {
+        "status": "working",
+        "steps": [
+          "one",
+          "two",
+          "three",
+          "four"
+        ]
+      },
+      "gate": {
+        "when": "end",
+        "after": 3
+      },
+      "pin": 3,
+      "run": null,
+      "step_bar": {
+        "source": "plan",
+        "tones": [
+          "plan",
+          "plan",
+          "plan",
+          "plan"
+        ]
+      }
+    },
+    {
+      "name": "a start gate that names no step stands before the first cell",
+      "node": {
+        "status": "planned",
+        "steps": [
+          "one",
+          "two"
+        ]
+      },
+      "gate": {
+        "when": "start"
+      },
+      "pin": 0,
+      "run": null,
+      "step_bar": {
+        "source": "plan",
+        "tones": [
+          "plan",
+          "plan"
+        ]
+      }
+    },
+    {
+      "name": "an end gate that names no step stands after the last cell",
+      "node": {
+        "status": "working",
+        "steps": [
+          "one",
+          "two",
+          "three"
+        ]
+      },
+      "gate": {
+        "when": "end"
+      },
+      "pin": 3,
+      "run": null,
+      "step_bar": {
+        "source": "plan",
+        "tones": [
+          "plan",
+          "plan",
+          "plan"
+        ]
+      }
+    },
+    {
+      "name": "a worker's plan shorter than the place puts the pin after its last cell",
+      "node": {
+        "status": "working",
+        "steps": [
+          "one",
+          "two",
+          "three",
+          "four"
+        ],
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": "b",
+            "next": null,
+            "done": 1,
+            "total": 2,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "a",
+              "title": "Read it",
+              "depends_on": [],
+              "status": "done"
+            },
+            {
+              "key": "b",
+              "title": "Fix it",
+              "depends_on": [
+                "a"
+              ],
+              "status": "working"
+            }
+          ]
+        }
+      },
+      "gate": {
+        "when": "end",
+        "after": 3
+      },
+      "pin": 2,
+      "run": null,
+      "step_bar": {
+        "source": "worker",
+        "tones": [
+          "done",
+          "working"
+        ],
+        "now": "Fix it"
+      }
+    },
+    {
+      "name": "a dropped step before the named one is no cell: the pin stays right after the named step",
+      "node": {
+        "status": "working",
+        "steps": [
+          "one",
+          "two",
+          "three",
+          "four"
+        ],
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": "build",
+            "next": null,
+            "done": 1,
+            "total": 4,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "planned"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "done"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "planned"
+            }
+          ]
+        }
+      },
+      "gate": {
+        "when": "end",
+        "after": 3
+      },
+      "pin": 2,
+      "run": null,
+      "step_bar": {
+        "source": "worker",
+        "tones": [
+          "done",
+          "working",
+          "plan"
+        ],
+        "now": "Build it"
+      }
+    },
+    {
+      "name": "a plan with every step dropped puts the pin on the Conductor's steps",
+      "node": {
+        "status": "working",
+        "steps": [
+          "one",
+          "two",
+          "three"
+        ],
+        "plan": {
+          "pane_id": "w1:p2",
+          "review": "approved",
+          "ask": null,
+          "progress": {
+            "current": null,
+            "next": null,
+            "done": 0,
+            "total": 4,
+            "finished": false
+          },
+          "steps": [
+            {
+              "key": "ship",
+              "title": "Ship it",
+              "depends_on": [
+                "build"
+              ],
+              "status": "dropped"
+            },
+            {
+              "key": "spec",
+              "title": "Write the spec",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "old",
+              "title": "Old idea",
+              "depends_on": [],
+              "status": "dropped"
+            },
+            {
+              "key": "build",
+              "title": "Build it",
+              "depends_on": [
+                "spec"
+              ],
+              "status": "dropped"
+            }
+          ]
+        }
+      },
+      "gate": {
+        "when": "end",
+        "after": 2
+      },
+      "pin": 2,
+      "run": null,
+      "step_bar": {
+        "source": "plan",
+        "tones": [
+          "plan",
+          "plan",
+          "plan"
+        ]
+      }
+    }
+  ]
+}

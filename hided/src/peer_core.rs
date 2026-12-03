@@ -26,6 +26,13 @@
 //! theirs. A letter sent twice is the same letter to the core that takes
 //! it, by its sender and intent.
 //!
+//! A machine's store of skills and MCP servers, asked for with a call
+//! (`Ask::Store`, mission-121), is answered on a `store` stream of its own
+//! that the answering machine opens: the store's JSON is up to 30 MiB, which
+//! the `core` stream's one message could not hold without holding every
+//! letter behind it, and a stream's writer waits for its reader. A refusal
+//! is still the call's answer on the `core` stream.
+//!
 //! A call a peer asks is this service's work, not its stream's: it holds
 //! one of that peer's [`CALLS_AT_ONCE`] places until the core's work for
 //! it ended and its answer was handed over, whatever became of the stream
@@ -40,7 +47,7 @@ use hide_core::agent_state::phone::Projection;
 use hide_core::core_calls::{self, Agent, Asked, CoreItem, CoreLink, Letter, Outcome, Party};
 use hide_core::notice_place::Seat;
 use hide_peer::PeerEvent;
-use hide_peer::protocol::core::{Ask, CoreMessage, Item, Work};
+use hide_peer::protocol::core::{Ask, CoreMessage, Item, StoreHead, Work};
 use hide_peer::protocol::hello::GrantState;
 use hide_peer::protocol::stream::Status;
 use hide_peer::protocol::{PeerKey, StreamKind, frame};
@@ -62,6 +69,15 @@ const RESEND_AFTER: Duration = Duration::from_secs(30);
 /// start, which makes a worktree and waits for its agent.
 const READ_WITHIN: Duration = Duration::from_secs(15);
 const START_WITHIN: Duration = Duration::from_secs(180);
+/// How long this machine's kit worker has to read its store for another
+/// machine, after any store work it has (`hide_core` `kit::STORE_TIMEOUT`):
+/// within the asking machine's own wait for it.
+const STORE_READ_WITHIN: Duration = Duration::from_secs(5 * 60);
+/// The bytes of a store written at once, and the longest a store stream's
+/// reader waits for the next of them: a link that carries nothing for that
+/// long has ended.
+const STORE_CHUNK: usize = 256 * 1024;
+const STORE_STALL_WITHIN: Duration = Duration::from_secs(30);
 /// The messages one stream holds to be written.
 const OUTBOUND: usize = 64;
 /// The calls of one peer this daemon runs at once, over every stream that
@@ -148,6 +164,13 @@ pub trait Cores: Send + Sync + 'static {
     fn answered(&self, key: &str, id: &str, outcome: Outcome) -> Result<(), String>;
     /// Runs a read or a start machine `key` asked for.
     fn call(&self, key: &str, from: Party, asked: Asked) -> Result<Value, String>;
+    /// This machine's settings, for machine `key` to copy (mission-121):
+    /// the core hands them only to a machine it holds an active grant to
+    /// open.
+    fn settings(&self, key: &str) -> Result<Value, String>;
+    /// This machine's store of skills and MCP servers as the JSON that
+    /// crosses, for machine `key` to take in, on the same terms.
+    fn store(&self, key: &str) -> Result<Vec<u8>, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -176,6 +199,14 @@ impl Cores for CoreHandle {
             Asked::Delivery(_) => START_WITHIN,
         };
         self.prepare_core_call(key, from, asked)?.run(within)
+    }
+
+    fn settings(&self, key: &str) -> Result<Value, String> {
+        self.core_settings(key)
+    }
+
+    fn store(&self, key: &str) -> Result<Vec<u8>, String> {
+        self.core_store(key, STORE_READ_WITHIN)
     }
 
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -309,7 +340,26 @@ impl Drop for Place {
 /// A call of this machine's agent that waits for the other core's answer.
 struct Waiting {
     key: PeerKey,
-    answer: std::sync::mpsc::SyncSender<Result<Value, String>>,
+    /// A store's call, which its `store` stream answers.
+    store: bool,
+    answer: std::sync::mpsc::SyncSender<Result<Answered, String>>,
+}
+
+/// What answered a call: the other core's answer, or, for a store's call,
+/// the bytes its `store` stream carried, which the asking core reads once
+/// as the export they are.
+enum Answered {
+    Value(Value),
+    Store(Vec<u8>),
+}
+
+impl Answered {
+    fn value(self) -> Result<Value, String> {
+        match self {
+            Self::Value(value) => Ok(value),
+            Self::Store(_) => Err("invalid_response".to_owned()),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -320,6 +370,8 @@ struct Heard {
 
 pub struct PeerCore {
     core: Arc<dyn Cores>,
+    /// The connections, to open a `store` stream on.
+    host: Arc<PeerHost>,
     /// This computer's seat, the seats the others tell, and the notices
     /// handed between them.
     desktop: Arc<DesktopNotices>,
@@ -402,6 +454,7 @@ impl PeerCore {
     ) -> Arc<Self> {
         let service = Arc::new(Self {
             core,
+            host: Arc::clone(host),
             desktop: Arc::clone(desktop),
             told: Mutex::new(None),
             heard: Mutex::new(Heard::default()),
@@ -425,6 +478,11 @@ impl PeerCore {
                 let key = incoming.link.key();
                 service.session(key, incoming.stream, false).await;
             }
+        });
+        let taking = Arc::clone(&service);
+        host.handle(StreamKind::Store, move |incoming: Incoming| {
+            let service = Arc::clone(&taking);
+            async move { service.take_store(incoming).await }
         });
         desktop.set_computers(Arc::clone(&service) as Arc<dyn Computers>);
         tokio::spawn(Arc::clone(&service).follow(Arc::clone(host)));
@@ -912,7 +970,10 @@ impl PeerCore {
                 };
                 let core = Arc::clone(&self.core);
                 let out = out.clone();
-                let from = party_in(from);
+                // The connection a store is handed on, read now.
+                let link = (ask == Ask::Store)
+                    .then(|| self.host.peers().and_then(|peers| peers.link(&key)))
+                    .flatten();
                 let mut working = lock(&self.working);
                 // Those that ended are let go; the rest are at most the
                 // places their peers hold.
@@ -921,16 +982,38 @@ impl PeerCore {
                     // Held until the core's work ended and its answer was
                     // handed over, or found no stream to go on.
                     let _place = place;
+                    if ask == Ask::Store {
+                        if let Err(code) = hand_store(core, link, key, call).await {
+                            // Every code a store is refused with passes
+                            // here, the refusing side's one record of it.
+                            record("peer_core.store_refused", &key, json!({"code": code}));
+                            let _ = out
+                                .send(CoreMessage::CallAnswer {
+                                    call,
+                                    answer: None,
+                                    refused: Some(code),
+                                })
+                                .await;
+                        }
+                        return;
+                    }
                     let result = tokio::task::spawn_blocking(move || {
-                        // A command this build cannot read is one of a
-                        // later build's.
-                        let asked = match ask {
-                            Ask::Delivery => serde_json::from_value(command)
-                                .map(|command| Asked::Delivery(Box::new(command))),
-                            Ask::Pane => serde_json::from_value(command).map(Asked::Pane),
+                        let (from, asked) = match (ask, from) {
+                            // No agent asks it, and it takes no command.
+                            (Ask::Settings, _) => return core.settings(&hex),
+                            // Answered on a stream of its own, above.
+                            (Ask::Store, _) => return Err("invalid_request".to_owned()),
+                            // An agent's command names who asks it.
+                            (_, None) => return Err("invalid_request".to_owned()),
+                            // A command this build cannot read is one of a
+                            // later build's.
+                            (Ask::Delivery, Some(from)) => serde_json::from_value(command)
+                                .map(|command| (from, Asked::Delivery(Box::new(command)))),
+                            (Ask::Pane, Some(from)) => serde_json::from_value(command)
+                                .map(|command| (from, Asked::Pane(command))),
                         }
                         .map_err(|_| "update_needed".to_owned())?;
-                        core.call(&hex, from, asked)
+                        core.call(&hex, party_in(from), asked)
                     })
                     .await
                     .map_err(|error| error.to_string())
@@ -976,7 +1059,7 @@ impl PeerCore {
                 if let Some(waiting) = waiting {
                     let result = match (answer, refused) {
                         (_, Some(code)) => Err(code),
-                        (Some(answer), None) => Ok(answer),
+                        (Some(answer), None) => Ok(Answered::Value(answer)),
                         (None, None) => Err("invalid_response".to_owned()),
                     };
                     let _ = waiting.answer.try_send(result);
@@ -1180,6 +1263,132 @@ impl PeerCore {
     }
 }
 
+impl PeerCore {
+    /// A `store` stream machine `key` opened to answer a store this machine
+    /// asked it for: its head names the call, and the bytes that follow, at
+    /// most the most one copy carries, are that call's answer. A stream that
+    /// names no store call of that machine's is read no further; one that
+    /// stops part way ends the call, which says the machine is away.
+    async fn take_store(self: Arc<Self>, incoming: Incoming) {
+        let key = incoming.link.key();
+        let mut recv = incoming.stream.recv;
+        let head = tokio::time::timeout(
+            STORE_STALL_WITHIN,
+            hide_peer::wire::read_message(&mut recv, frame::MAX_MESSAGE),
+        )
+        .await;
+        let head = match head {
+            Ok(Ok(Some(body))) => serde_json::from_slice::<StoreHead>(&body).ok(),
+            _ => None,
+        };
+        let Some(head) = head else {
+            record("peer_core.store_unread", &key, json!({"reason": "head"}));
+            return;
+        };
+        let waiting = {
+            let mut calls = lock(&self.calls);
+            match calls.get(&head.call) {
+                Some(waiting) if waiting.key == key && waiting.store => calls.remove(&head.call),
+                _ => None,
+            }
+        };
+        let Some(waiting) = waiting else {
+            record("peer_core.store_unasked", &key, json!({"call": head.call}));
+            return;
+        };
+        let result = read_store(&mut recv, head.bytes).await;
+        if let Err(code) = &result {
+            record("peer_core.store_unread", &key, json!({"reason": code}));
+        }
+        let _ = waiting.answer.try_send(result.map(Answered::Store));
+    }
+}
+
+/// The store's bytes after its head: at most what one copy carries, each
+/// part within [`STORE_STALL_WITHIN`]; the asking core reads them.
+async fn read_store<R>(recv: &mut R, bytes: u64) -> Result<Vec<u8>, String>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    if bytes > hide_kit::store::COPY_BYTE_LIMIT {
+        return Err("too_large".to_owned());
+    }
+    let length = usize::try_from(bytes).map_err(|_| "too_large".to_owned())?;
+    let mut body = vec![0u8; length];
+    let mut read = 0;
+    while read < length {
+        let end = (read + STORE_CHUNK).min(length);
+        let got = tokio::time::timeout(STORE_STALL_WITHIN, recv.read(&mut body[read..end]))
+            .await
+            .map_err(|_| "machine_unavailable".to_owned())?
+            .map_err(|_| "machine_unavailable".to_owned())?;
+        if got == 0 {
+            return Err("machine_unavailable".to_owned());
+        }
+        read += got;
+    }
+    Ok(body)
+}
+
+/// Hands this machine's store to machine `key`, which asked for it with
+/// `call`: the core reads it off the lock and refuses a machine this one
+/// does not open, and it goes on a `store` stream of its own, a head and
+/// then the bytes, each write waiting for the reader. The code the call is
+/// refused with otherwise.
+async fn hand_store(
+    core: Arc<dyn Cores>,
+    link: Option<Link>,
+    key: PeerKey,
+    call: u64,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    let hex = key.to_hex();
+    let bytes = tokio::task::spawn_blocking(move || core.store(&hex))
+        .await
+        .map_err(|error| error.to_string())??;
+    let link = link.ok_or("machine_unavailable")?;
+    let ended = |error: &dyn std::fmt::Display| {
+        record(
+            "peer_core.store_not_handed",
+            &key,
+            json!({"reason": error.to_string()}),
+        );
+        "machine_unavailable".to_owned()
+    };
+    let mut stream = link
+        .open(StreamKind::Store)
+        .await
+        .map_err(|error| ended(&error))?;
+    let head = StoreHead {
+        call,
+        bytes: bytes.len() as u64,
+    };
+    write_message(&mut stream.send, &head)
+        .await
+        .map_err(|error| ended(&error))?;
+    for chunk in bytes.chunks(STORE_CHUNK) {
+        tokio::time::timeout(
+            hide_peer::limits::WRITE_WITHIN,
+            stream.send.write_all(chunk),
+        )
+        .await
+        .map_err(|error| ended(&error))?
+        .map_err(|error| ended(&error))?;
+    }
+    stream
+        .send
+        .shutdown()
+        .await
+        .map_err(|error| ended(&error))?;
+    record(
+        "peer_core.store_handed",
+        &key,
+        json!({"call": call, "bytes": bytes.len()}),
+    );
+    Ok(())
+}
+
 impl Computers for PeerCore {
     fn tell(&self, key: &str, message: CoreMessage) -> bool {
         PeerKey::from_hex(key)
@@ -1198,7 +1407,6 @@ impl CoreLink for PeerCore {
         within: Duration,
     ) -> Result<Value, String> {
         let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
-        let out = self.out(&key).ok_or("machine_unavailable")?;
         let (ask, command, within) = match asked {
             Asked::Delivery(command) => (
                 Ask::Delivery,
@@ -1219,6 +1427,41 @@ impl CoreLink for PeerCore {
             ),
         };
         let command = command.map_err(|_| "invalid_request".to_owned())?;
+        self.ask(key, Some(party_out(from)), ask, command, within)?
+            .value()
+    }
+
+    fn settings(&self, key: &str, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Settings, json!({}), within)?
+            .value()
+    }
+
+    fn store(&self, key: &str, within: Duration) -> Result<Vec<u8>, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        match self.ask(key, None, Ask::Store, json!({}), within)? {
+            Answered::Store(bytes) => Ok(bytes),
+            Answered::Value(_) => Err("invalid_response".to_owned()),
+        }
+    }
+
+    fn outbox_moved(&self) {
+        self.moved.notify_one();
+    }
+}
+
+impl PeerCore {
+    /// Sends one call to machine `key` and waits for its answer at most
+    /// `within`.
+    fn ask(
+        &self,
+        key: PeerKey,
+        from: Option<hide_peer::protocol::core::Party>,
+        ask: Ask,
+        command: Value,
+        within: Duration,
+    ) -> Result<Answered, String> {
+        let out = self.out(&key).ok_or("machine_unavailable")?;
         let call = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = std::sync::mpsc::sync_channel(1);
         {
@@ -1226,11 +1469,18 @@ impl CoreLink for PeerCore {
             if calls.len() >= CALLS_WAITING {
                 return Err("capacity".into());
             }
-            calls.insert(call, Waiting { key, answer });
+            calls.insert(
+                call,
+                Waiting {
+                    key,
+                    store: ask == Ask::Store,
+                    answer,
+                },
+            );
         }
         let message = CoreMessage::Call {
             call,
-            from: party_out(from),
+            from,
             ask,
             command,
         };
@@ -1249,10 +1499,6 @@ impl CoreLink for PeerCore {
                 Err("machine_unavailable".into())
             }
         }
-    }
-
-    fn outbox_moved(&self) {
-        self.moved.notify_one();
     }
 }
 
@@ -1277,6 +1523,11 @@ mod tests {
         takes: Mutex<VecDeque<Result<Outcome, String>>>,
         answers: Mutex<Vec<(String, Outcome)>>,
         asked: Mutex<Vec<(Party, Value)>>,
+        /// The machines that asked for this core's settings, by key.
+        settings_asked: Mutex<Vec<String>>,
+        /// What this core hands as its store to the next asks, by key.
+        stores: Mutex<VecDeque<Result<Vec<u8>, String>>>,
+        stores_asked: Mutex<Vec<String>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
         calls: Mutex<VecDeque<Result<Value, String>>>,
@@ -1347,6 +1598,17 @@ mod tests {
                 let _ = held.as_ref().expect("a held call").recv();
                 Err("held".into())
             })
+        }
+
+        fn settings(&self, key: &str) -> Result<Value, String> {
+            lock(&self.settings_asked).push(key.to_owned());
+            self.moved();
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
+        }
+
+        fn store(&self, key: &str) -> Result<Vec<u8>, String> {
+            lock(&self.stores_asked).push(key.to_owned());
+            lock(&self.stores).pop_front().unwrap_or(Err("held".into()))
         }
 
         fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -2111,7 +2373,7 @@ mod tests {
         *lock(&pair.pc_core.held) = Some(held);
         let call = |call: u64| CoreMessage::Call {
             call,
-            from: party_out(&party("agent-1", "worker")),
+            from: Some(party_out(&party("agent-1", "worker"))),
             ask: Ask::Delivery,
             command: json!({"op": "agents", "command": {"action": "list", "live": true}}),
         };
@@ -2243,5 +2505,118 @@ mod tests {
         );
         drop(release);
         drop(pair.mac);
+    }
+
+    #[tokio::test]
+    async fn a_settings_ask_reaches_the_other_core_by_the_asking_machine_and_brings_its_answer() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the stream between the cores", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        lock(&pair.pc_core.calls).extend([
+            Ok(json!({"mission": {"concurrency": 3}})),
+            Err("machine_not_permitted".to_owned()),
+        ]);
+        let ask = || {
+            let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
+            tokio::task::spawn_blocking(move || service.settings(&to, Duration::from_secs(30)))
+        };
+        assert_eq!(
+            ask().await.unwrap(),
+            Ok(json!({"mission": {"concurrency": 3}}))
+        );
+        // The answering core judges the machine by its own key for it, and
+        // no agent of either core is named.
+        assert_eq!(
+            *lock(&pair.pc_core.settings_asked),
+            std::slice::from_ref(&pair.mac_key)
+        );
+        assert!(lock(&pair.pc_core.asked).is_empty());
+        assert_eq!(ask().await.unwrap(), Err("machine_not_permitted".into()));
+    }
+
+    /// A store is answered on a `store` stream of its own, well past what
+    /// one message of the `core` stream holds, and a refusal on the `core`
+    /// stream; a store stream that answers no store call is read no further.
+    #[tokio::test]
+    async fn a_store_ask_is_answered_on_a_stream_of_its_own_and_a_refusal_as_its_call() {
+        // The Mac opens the PC, so the PC asks and the Mac answers on a
+        // stream the Mac opens under its grant.
+        let pair = Pair::new(RESEND_AFTER).await;
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the stream between the cores", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        let store =
+            json!({"items": [{"name": "large", "data": "x".repeat(3 * frame::MAX_MESSAGE)}]});
+        lock(&pair.mac_core.stores).extend([
+            Ok(serde_json::to_vec(&store).unwrap()),
+            Err("machine_not_permitted".to_owned()),
+        ]);
+        let ask = || {
+            let (service, to) = (Arc::clone(&pair.pc_service), pair.mac_key.clone());
+            tokio::task::spawn_blocking(move || service.store(&to, Duration::from_secs(30)))
+        };
+        assert_eq!(
+            ask().await.unwrap(),
+            Ok(serde_json::to_vec(&store).unwrap())
+        );
+        assert_eq!(
+            *lock(&pair.mac_core.stores_asked),
+            std::slice::from_ref(&pair.pc_key)
+        );
+        assert_eq!(ask().await.unwrap(), Err("machine_not_permitted".into()));
+        assert!(lock(&pair.pc_service.calls).is_empty());
+
+        // The bytes a store stream carries past its head are bounded.
+        let mut far = std::io::Cursor::new(Vec::new());
+        assert_eq!(
+            read_store(&mut far, hide_kit::store::COPY_BYTE_LIMIT + 1).await,
+            Err("too_large".to_owned())
+        );
+        let mut short = std::io::Cursor::new(b"{}".to_vec());
+        assert_eq!(
+            read_store(&mut short, 3).await,
+            Err("machine_unavailable".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agents_call_that_names_no_one_is_refused_and_reaches_no_core() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        let mac = PeerKey::from_hex(&pair.mac_key).unwrap();
+        let (stream, mut answers) = mpsc::channel(OUTBOUND);
+        for (call, ask, command) in [
+            (
+                1,
+                Ask::Delivery,
+                json!({"op": "agents", "command": {"action": "list", "live": true}}),
+            ),
+            (2, Ask::Pane, json!({"op": "read", "pane": "p1"})),
+        ] {
+            let unnamed = CoreMessage::Call {
+                call,
+                from: None,
+                ask,
+                command,
+            };
+            assert_eq!(pair.pc_service.take(mac, unnamed, &stream).await, None);
+            assert_eq!(
+                within("the refusal", answers.recv()).await,
+                Some(CoreMessage::CallAnswer {
+                    call,
+                    answer: None,
+                    refused: Some("invalid_request".to_owned()),
+                })
+            );
+        }
+        assert!(lock(&pair.pc_core.asked).is_empty());
     }
 }

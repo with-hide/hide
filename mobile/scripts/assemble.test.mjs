@@ -37,6 +37,7 @@ async function build() {
   await writeFile(join(dist, 'sw.js'), 'worker');
   await mkdir(join(dist, '.well-known'), { recursive: true });
   await writeFile(join(dist, '.well-known/apple-app-site-association'), '{}');
+  await writeFile(join(dist, '.well-known/assetlinks.json'), '[]');
   await writeFile(join(dist, 'p/5/index.html'), page('five-built'));
   await writeFile(join(dist, 'protocols.json'), '[5]');
   return dist;
@@ -52,8 +53,9 @@ describe('the folder the app serves', () => {
     expect(await readFile(join(out, 'p/5/index.html'), 'utf8')).toContain('five-built');
     expect(await readFile(join(out, 'p/3/assets/a-1.js'), 'utf8')).toBe('old script');
     await expect(readFile(join(out, 'sw.js'))).rejects.toThrow();
-    // The file iOS reads from the hosted site to open the app is the site's, not the app's.
+    // The files iOS and Android read from the hosted site to open the app are the site's, not the app's.
     await expect(readFile(join(out, '.well-known/apple-app-site-association'))).rejects.toThrow();
+    await expect(readFile(join(out, '.well-known/assetlinks.json'))).rejects.toThrow();
   });
 
   it('refuses a phone build made from another revision than the source it is assembled with', async () => {

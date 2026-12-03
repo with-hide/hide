@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn a_registered_project_gets_its_checkouts_owner_not_a_plain_workspace() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let folder = root.join("notes");
         let repo = root.join("repo");
         std::fs::create_dir_all(&folder).unwrap();

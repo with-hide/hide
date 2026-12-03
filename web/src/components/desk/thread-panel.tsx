@@ -2,16 +2,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAdapter } from "../../agentAdapters";
 import { catalogFor, type ProviderKind } from "../../agentPicker";
 import type { Actions } from "../../actions";
-import { refusalText, submitThreadInput } from "../../attachments";
+import { refusalText, submitThreadInput, submitThreadLeftover } from "../../attachments";
+import { signedOutOnCore } from "../../hideAi";
 import type { DeskJob } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
-import { fileWords, keepSent, mentionAt, pickCommand, pickWords, useComposerTray } from "../../deskComposer";
+import { fileWords, keepSent, mentionAt, pickCommand, pickWords, sessionTrayKey, useComposerTray } from "../../deskComposer";
 import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMentionFiles } from "../../sessionInput";
 import { checkoutOfPane, type DeskAgentId, type SleepingSession } from "../../snapshot";
 import { conversationSleep } from "../../sleep";
 import { SleepCard } from "../sleep-card";
+import { SignInCommand } from "../../settings/SignInCommand";
 import { useSessionThread } from "../../sessionThread";
 import { sessionDraft, visitSessionTerminal } from "../../sessionDrafts";
 import { remoteTargetOfPane } from "../../remote";
@@ -24,6 +26,7 @@ import type { AskLine } from "../open-asks";
 import { useComposerMenus } from "./composer-menus";
 import { SessionAgentBar } from "./desk-composer";
 import { FileDropZone } from "./file-drop";
+import { LeftoverStrip } from "./leftover-strip";
 import { QueueGroup } from "./queue-group";
 import { SessionThreadAsk } from "./session-ask";
 import { ThreadView, type ThreadPartActions } from "./thread-view";
@@ -34,7 +37,9 @@ import { Hint } from "../ui/tooltip";
 const NO_CHOICE: { model?: string; effort?: string } = {};
 
 /** The refusals a thread's input words itself; any other is an attachment's, worded as a terminal attachment's is. */
-const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "uncertain", "unavailable", "device_unreachable", "too_long", "control_characters", "attachment_failed", "input_refused", "switch_unsupported", "needs_model", "invalid_model", "invalid_effort", "invalid_request", "agent_asking", "agent_busy", "draft", "agent_not_working", "interrupt_unsupported"]);
+// Refusals the strip over the box says itself, words left in the terminal's input: no notice repeats them.
+const STRIP_REASONS = new Set(["terminal_holds", "terminal_empty"]);
+const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "uncertain", "unavailable", "device_unreachable", "too_long", "control_characters", "attachment_failed", "input_refused", "switch_unsupported", "needs_model", "invalid_model", "invalid_effort", "invalid_request", "agent_asking", "agent_busy", "draft", "agent_not_working", "interrupt_unsupported", "composer_unreadable", "composer_unconfirmed"]);
 
 /**
  * A session's conversation on screen, connected to the core (PRD desk-2-ui
@@ -55,7 +60,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   paneConversation?: boolean;
   /** The pane whose thread this is; its card's when not given. */
   paneId?: string | null;
-  actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal">;
+  actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal" | "copyText">;
   startedByDesk?: boolean;
   focused?: boolean;
   /** A press asks for this session's input box and no box has taken it yet (`답하기`, B29, or opening the conversation over its pane): the box takes the keyboard. */
@@ -68,7 +73,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   /** 무시하기 and 되돌리기 on one of `asks`, for the session they wait in; without it no question line is drawn. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
   foot?: ReactNode;
-  /** The sleeping session this one is while its sleep closed its pane (Pi, OpenCode, omp), which wakes in a new pane; read only while the pane has no agent row. */
+  /** The sleeping session this one is while its sleep closed its pane (Grok, Pi, omp), which wakes in a new pane; read only while the pane has no agent row. */
   asleep?: SleepingSession | null;
   /** Its wake was asked for, so the caller can follow the new pane. */
   onSessionWake?: () => void;
@@ -99,10 +104,12 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   };
   const [caret, setCaret] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
-  const tray = useComposerTray();
-  // The request a send is waiting on and the tiles it carried, while this panel stands; its words wait beside the
-  // pane's draft (`sessionDraftSends.ts`), so a send still unanswered when the panel closed holds the next one too.
-  const [sent, setSent] = useState<{ request: string; tiles: string[] } | null>(null);
+  // The files are the pane's too, kept as the words are (`keptTrays`): they stay while the operator is at the terminal
+  // or another session, and a send's answer takes them out wherever the panel is (`sessionDraftSends.ts`).
+  const tray = useComposerTray(paneId ? sessionTrayKey(paneId) : null, paneId ? remoteTargetOfPane(useShellStore.getState().rest, paneId) : null);
+  // The request a send is waiting on, while this panel stands; its words and files wait beside the pane's draft
+  // (`sessionDraftSends.ts`), so a send still unanswered when the panel closed holds the next one too.
+  const [sent, setSent] = useState<{ request: string } | null>(null);
   const pending = useRef<typeof sent>(null);
   const holdSent = (next: typeof sent) => { pending.current = next; setSent(next); };
   const waiting = useUiStore((s) => (paneId ? s.sessionDrafts.some((draft) => draft.pane === paneId && draft.sending) : false));
@@ -111,8 +118,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const words = (reason: string) => (INPUT_WORDS.has(reason) ? t(`desk.thread.input.${reason}` as MessageKey) : refusalText(reason, t));
 
   // A send takes the words out of the box at once, and `sessionDraftSends.ts` gives them back on a refusal or lets
-  // them go once the pane took them, whether this panel still stands or not; here only the line and the files the
-  // send carried follow its direct completion. Subscribe to every frame: React may batch two answers into one
+  // them go once the pane took them, whether this panel still stands or not, as the files it carried do; here only
+  // the line follows its direct completion. Subscribe to every frame: React may batch two answers into one
   // render, and another request's last result must never hide this request's result.
   useEffect(() => useShellStore.subscribe((state, previous) => {
     const input = state.threadInputResult;
@@ -122,17 +129,13 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     if (input && input !== previous.threadInputResult && input.request_id === current.request && input.state !== "sending") {
       pending.current = null;
       setSent(null);
-      if (input.state === "refused") setNotice(input.reason ? words(input.reason) : null);
-      else {
-        current.tiles.forEach(tray.remove);
-        setNotice(null);
-      }
+      setNotice(input.state === "refused" && input.reason && !STRIP_REASONS.has(input.reason) ? words(input.reason) : null);
     } else if (refusal && refusal !== previous.composerRefusal && refusal.request_id === current.request) {
       pending.current = null;
       setSent(null);
       setNotice(words(refusal.reason));
     }
-  }), [tray.remove, t]);
+  }), [t]);
   useEffect(() => {
     if (uncertain) { holdSent(null); setNotice(words("uncertain")); }
   }, [uncertain]);
@@ -153,8 +156,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     } else if (request) {
       // The bubble the record will show names these files by their stages, here and on a device.
       files.forEach((file, index) => keepSent(`${request}-${index}`, file.name, file.image));
-      holdSent({ request, tiles: files.map((file) => file.id) });
-      useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, text);
+      holdSent({ request });
+      useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, text, false, files.map((file) => file.id));
       setNotice(null);
     } else {
       setNotice(words("forward_failed"));
@@ -225,13 +228,13 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   useEffect(() => (startable ? actions.observeCatalog() : undefined), [actions, startable]);
   const catalog = adapter && startable ? catalogFor(ai, adapter.agent_cli as ProviderKind) : null;
   const choice = thread?.choice ?? NO_CHOICE;
-  const slots = adapter ? sessionBarSlots(adapter.agent_cli, choice, catalog, t) : null;
+  const slots = adapter ? sessionBarSlots(adapter.agent_cli, choice, catalog, signedOutOnCore(ai, adapter.id), t) : null;
   const change = (to: { model: string } | { effort: string }) => {
     if (!thread?.pane_id || !paneId || held !== null || sent || waiting || uncertain || ask !== null) return;
     if (!canSend()) return;
     const request = actions.switchThread(thread.generation, thread.pane_id, to);
     if (request) {
-      holdSent({ request, tiles: [] });
+      holdSent({ request });
       useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
       setNotice(null);
     } else {
@@ -245,13 +248,37 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     if (!canSend()) return;
     const request = actions.interruptThread(thread.generation, thread.pane_id);
     if (request) {
-      holdSent({ request, tiles: [] });
+      holdSent({ request });
       useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
       setNotice(null);
     } else {
       setNotice(words("forward_failed"));
     }
   };
+  // `그대로 보내기`: one Enter where the terminal's input holds the strip's words; the box's own words stay as they are.
+  const sendLeftover = () => {
+    const leftover = thread?.leftover;
+    if (!leftover || !thread?.pane_id || !paneId || held !== null || sent || waiting || uncertain) return;
+    if (!canSend()) return;
+    const request = submitThreadLeftover(thread.generation, thread.pane_id, leftover.text);
+    if (request) {
+      holdSent({ request });
+      // Held beside the pane's draft as the switch and ■ are, so a dropped connection ends the wait (`sessionDraftSends.ts`).
+      useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
+      setNotice(null);
+    } else {
+      setNotice(words("forward_failed"));
+    }
+  };
+  const leftover = thread?.leftover && paneId ? (
+    <LeftoverStrip
+      leftover={thread.leftover}
+      disabled={held !== null || sent !== null || waiting || uncertain}
+      dimmed={!thread.connected}
+      onSend={sendLeftover}
+      onTerminal={toTerminal}
+    />
+  ) : null;
   const queue = thread?.queue && paneId ? (
     <QueueGroup
       state={thread.queue.state}
@@ -269,6 +296,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
       model={slots.model}
       effort={slots.effort}
       switchHint={{ model: switchCommand(adapter.switch?.model), effort: switchCommand(adapter.switch?.effort) }}
+      signIn={<SignInCommand agent={adapter.id} machine={null} actions={actions} />}
       // A question card on screen is answered first: the line's Enter would answer it.
       held={held !== null || sent !== null || uncertain || ask !== null}
       onModel={(model) => change({ model })}
@@ -278,11 +306,13 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
 
   // One ask per state the core shows: scroll events at the top come faster
   // than its answer, and a read that failed is asked again only after the
-  // core moved.
+  // core moved. Pages that changed are a move even when their `loading` came
+  // and went in one burst; let go in a layout effect, before the list's own
+  // check after pages changed (`pages`), which is passive.
   const askedOlder = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     askedOlder.current = false;
-  }, [thread?.generation, thread?.older]);
+  }, [thread?.generation, thread?.older, history]);
   const reachTop = () => {
     if (taken || askedOlder.current || !thread?.has_older || (thread.older !== "idle" && thread.older !== "failed")) return;
     askedOlder.current = true;
@@ -354,7 +384,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
           textRef: box,
           menus,
           bar,
-          queue,
+          queue: <>{queue}{leftover}</>,
           onStop: working && adapter?.interrupt ? stop : undefined,
           onChange: (value, next) => {
             setText(value);
@@ -366,6 +396,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         onTerminal={toTerminal}
         onReachTop={reachTop}
         olderLeft={thread?.has_older ?? false}
+        pages={history?.pages ?? null}
         found={found}
         onReachBottom={reachBottom}
         onLatest={thread?.detached && !taken ? () => actions.readLatestThread(thread.generation) : undefined}

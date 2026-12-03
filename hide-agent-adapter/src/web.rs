@@ -43,6 +43,11 @@ pub struct WebAdapter {
     /// Whether the agent's definition names the keys that interrupt its turn
     /// (`[interrupt]`), so a session input offers ■ while it works.
     pub interrupt: bool,
+    /// The line the operator runs in a terminal to sign the agent in
+    /// (`[sign_in]`); absent for an agent whose definition names none. It
+    /// says nothing of whether Hide reads the agent's sign-in: that is the
+    /// agent's sign-in state where Hide reads one.
+    pub sign_in: Option<&'static str>,
 }
 
 /// The slots of a running session a session input can change, as the
@@ -72,7 +77,6 @@ pub struct WebBellEcho {
 #[serde(rename_all = "snake_case")]
 pub enum HookKind {
     Hook,
-    Plugin,
     Extension,
 }
 
@@ -99,7 +103,6 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
             super::HookInstall::Runtime(_) | super::HookInstall::Guidance(_) => {
                 Some(HookKind::Hook)
             }
-            super::HookInstall::Plugin(super::PluginDialect::OpenCode) => Some(HookKind::Plugin),
             super::HookInstall::Plugin(super::PluginDialect::Pi | super::PluginDialect::Omp) => {
                 Some(HookKind::Extension)
             }
@@ -127,5 +130,7 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
             }),
         interrupt: super::definition::builtin(row.id)
             .is_some_and(|definition| definition.interrupt.is_some()),
+        sign_in: super::definition::builtin(row.id)
+            .and_then(|definition| definition.sign_in.as_deref()),
     })
 }

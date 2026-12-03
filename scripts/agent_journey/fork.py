@@ -109,9 +109,11 @@ def measure(journey):
                    if pane and item.get("pane") == pane), None)
     record["prompt"].update(turn=turn, read=read)
     record.update(engine_session=engine_session, listed=listed, errors=list(journey.daemon.errors))
-    status, reason = verdict(row, source_session, engine_session, listed, journey.agent)
-    if status == cells.PASS:
+    settled = verdict(row, source_session, engine_session, listed, journey.agent)
+    if settled[0] == cells.PASS:
         answer = cells.with_turn(cells.reply_verdict(read, listed["session"], value), turn)
-        status, reason = (status, reason + "; " + answer[1]) if answer[0] == cells.PASS else \
-            (answer[0], "the fork's answer: " + answer[1])
-    journey.settle(CELL, (status, reason), journey.evidence(CELL, record), pane=opened[0])
+        # A fork whose turn was never answered keeps that kind, which a
+        # provider's refusal of its turn explains (journey.settle).
+        settled = (settled[0], settled[1] + "; " + answer[1]) if answer[0] == cells.PASS else \
+            cells.Verdict(answer[0], "the fork's answer: " + answer[1], cells.kind(answer))
+    journey.settle(CELL, settled, journey.evidence(CELL, record), pane=opened[0])

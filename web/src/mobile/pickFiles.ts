@@ -1,7 +1,7 @@
 // The `+` of the reply bar (Doop 08): the system's own picker (the photo library, a new photo, a file), and each picked photo made
 // smaller on the phone before it is uploaded. Text, code, logs and PDFs go as they are.
 
-import { FILE_BYTES, addFile, fileName, leaveFile, reserveFile, type PreparedFile } from "./uploads";
+import { FILE_BYTES, addFile, fileName, leaveFile, reserveFile, uploadGeneration, type PreparedFile } from "./uploads";
 
 /**
  * A photo's longer side once made smaller: the size an agent reads an image at (Claude scales anything longer down to about 1,568 px,
@@ -36,6 +36,8 @@ export function scaledSize(width: number, height: number, longSide: number): { w
 
 /** Opens the system's picker for any number of files; resolves with none when it was closed without a pick. */
 export function pickFiles(): Promise<File[]> {
+  // The system's picker outlives a switch to another computer; what was picked for the one before goes nowhere.
+  const generation = uploadGeneration();
   return new Promise((resolve) => {
     // Made here rather than drawn: the picker is the system's, and the field only opens it. iOS shows the photo library, the camera
     // and Files for a field that names no type; Android shows its chooser.
@@ -45,7 +47,7 @@ export function pickFiles(): Promise<File[]> {
     field.hidden = true;
     const done = (picked: File[]) => {
       field.remove();
-      resolve(picked);
+      resolve(uploadGeneration() === generation ? picked : []);
     };
     field.addEventListener("change", () => done(Array.from(field.files ?? [])), { once: true });
     field.addEventListener("cancel", () => done([]), { once: true });

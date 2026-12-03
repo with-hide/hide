@@ -74,6 +74,21 @@ describe("a rail tile (quick device-rail-slack)", () => {
     expect(remote).not.toContain(">Mac mini<");
   });
 
+  it("marks at its bottom right how a computer is reached, which the cross takes over while it is not connected", () => {
+    const link = (html: string) => html.match(/data-rail-link="(\w+)"/)?.[1] ?? null;
+    expect(link(view({ tile: { ...mini, link: "ssh" } }))).toBe("ssh");
+    expect(view({ tile: { ...mini, link: "ssh" } })).toContain("lucide-terminal");
+    expect(view({ tile: { ...mini, link: "wsl" } })).toContain("lucide-terminal");
+    expect(view({ tile: { ...mini, link: "server" } })).toContain("lucide-server");
+    expect(link(view({ tile: local }))).toBeNull();
+    // It stands beside the Needs You count, and the cross stands in its place.
+    const busy = view({ tile: { ...mini, link: "ssh" }, counts: { needs_you: 2, done: 0 } });
+    expect([marks(busy), link(busy)]).toEqual([[["needs_you", "2"]], "ssh"]);
+    const gone = view({ tile: { ...mini, link: "ssh", place: "SSH" }, connected: false });
+    expect([gone.includes("data-rail-off"), link(gone)]).toEqual([true, null]);
+    expect(tile(gone)).toContain('aria-label="Mac mini · SSH, Not connected"');
+  });
+
   it("shows one mark, the most urgent: the Needs You count over an unseen Done dot", () => {
     const html = view({ tile: mini, counts: { needs_you: 2, done: 8 } });
     expect(marks(html)).toEqual([["needs_you", "2"]]);

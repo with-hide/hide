@@ -10,6 +10,10 @@ import type { AgentGroup, PhoneAgent } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+// What a row of another computer opens is its start-page address; how this page opens it (in place, or through the start page)
+// is `openAddress`'s, proved in hostSwitch.test.tsx.
+const openAddress = vi.hoisted(() => vi.fn());
+vi.mock("./connection", async (actual) => ({ ...await actual<typeof import("./connection")>(), openAddress }));
 
 const MAC = { room: "a".repeat(43), name: "MacBook" };
 const MINI = { room: "b".repeat(43), name: "맥미니" };
@@ -65,6 +69,7 @@ afterEach(async () => {
   usePhone.setState(initial, true);
   localStorage.clear();
   assign.mockReset();
+  openAddress.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -80,12 +85,20 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   expect([...container.querySelectorAll("[data-phone-computer-choice]")].map((item) => item.textContent)).toEqual(["모두", "MacBook", "맥미니", "Windows PC", "build-box"].map((name) => (name === "모두" ? expect.any(String) : name)));
   expect(container.querySelector("[data-phone-computers]")!.getAttribute("data-phone-computers")).toBe("all");
   // Before any other computer answers, this computer's rows are there and each other one is connecting: nobody waits for all.
-  expect(rows().map(chip)).toEqual(["MacBook"]);
+  expect(rows().map(chip)).toEqual(["MacBook", "MacBook"]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
-  // 작업 중 is this computer's list alone.
-  expect(container.querySelector('[data-phone-agent="mac|mac-work"]')).toBeNull();
+  // Every group, including 작업 중, is gathered in 모두.
+  expect(container.querySelector('[data-phone-group="working"] [data-phone-agent="mac|mac-work"]')).not.toBeNull();
 
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }, { group: "done", count: 1, rows: [agent("mini", "mini-done", 50, { group: "done", mark: "done" })] }] });
+  await tell(MINI.room, {
+    online: true,
+    lastSeen: 1,
+    gathered: [
+      { group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] },
+      { group: "done", count: 1, rows: [agent("mini", "mini-done", 50, { group: "done", mark: "done" })] },
+      { group: "working", count: 1, rows: [agent("mini", "mini-work", 400, { group: "working", mark: "quiet" })] },
+    ],
+  });
   await tell(BOX.room, { online: false, lastSeen: null });
   await tell(PC.room, { online: false, lastSeen: null, protocolMismatch: 6 });
 
@@ -94,6 +107,10 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   expect([...needs.querySelectorAll<HTMLElement>("[data-phone-gathered]")].map((row) => [row.querySelector("[data-phone-agent]")!.getAttribute("data-phone-agent"), chip(row)]))
     .toEqual([["mini|mini-ask", "맥미니"], ["mac|mac-ask", "MacBook"]]);
   expect(container.querySelector('[data-phone-group="done"] [data-phone-agent="mini|mini-done"]')).not.toBeNull();
+  const working = container.querySelector('[data-phone-group="working"]')!;
+  expect(working.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
+  expect([...working.querySelectorAll<HTMLElement>("[data-phone-gathered]")].map((row) => [row.querySelector("[data-phone-agent]")!.getAttribute("data-phone-agent"), chip(row)]))
+    .toEqual([["mini|mini-work", "맥미니"], ["mac|mac-work", "MacBook"]]);
   expect(line(MINI.room)).toBeNull();
   expect(line(BOX.room)!.getAttribute("data-phone-host-line")).toBe("offline");
   expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("update");
@@ -101,12 +118,23 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
 
   // Another computer's row opens that computer on that agent, as its notification would.
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="mini|mini-ask"]')!.click());
-  expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&open=${encodeURIComponent("mini|mini-ask")}`);
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&open=${encodeURIComponent("mini|mini-ask")}`);
 
   // A computer that goes away takes its rows with it (D-50) and says so.
   await tell(MINI.room, { online: false, lastSeen: 2 });
-  expect(rows().map(chip)).toEqual(["MacBook"]);
+  expect(rows().map(chip)).toEqual(["MacBook", "MacBook"]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("offline");
+});
+
+it("shows working and seen agents in 모두 even when no computer has 내 차례 or 읽을 것", async () => {
+  pair(MAC, MINI);
+  patch({ groups: [{ group: "working", count: 1, rows: [agent("mac", "mac-work", 300, { group: "working", mark: "quiet" })] }] });
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "seen", count: 1, rows: [agent("mini", "mini-seen", 100, { group: "seen", mark: "quiet" })] }] });
+  expect(container.querySelector("[data-phone-gathered-empty]")).toBeNull();
+  expect(container.querySelector('[data-phone-group="working"] [data-phone-agent="mac|mac-work"]')).not.toBeNull();
+  expect(container.querySelector('[data-phone-group="seen"] [data-phone-agent="mini|mini-seen"]')).not.toBeNull();
 });
 
 // B62: other computers are attached only while the gathered view is on screen.
@@ -136,7 +164,22 @@ it("watches the other computers only while 모두 is on screen and the page is v
 
   // Another computer's chip opens that computer's own list.
   await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MINI.room}"]`)!.click());
-  expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
+});
+
+// Switching in place keeps this view on screen: what the others said before it is read again, as a load of the page would.
+it("starts the other computers over when another one is opened, and watches each again once", async () => {
+  pair(MAC, MINI, PC);
+  const { watch, opened, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
+  expect(rows().map(chip)).toContain("맥미니");
+  opened.length = 0;
+  await act(async () => { patch({ room: PC.room }); root.render(<ListScreen hosted gathered={{ room: PC.room, watch }} />); });
+  await act(async () => { await Promise.resolve(); });
+  expect(rows().map(chip)).not.toContain("맥미니");
+  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
+  expect([...opened].sort()).toEqual(["MacBook", "맥미니"].sort());
 });
 
 // A computer from before connections between two Hides (its hello carries no `device_connect`) keeps today's list, however many
@@ -196,14 +239,15 @@ it("gathers another computer's automations that stopped for a person", async () 
   pair(MAC, MINI);
   const { watch, tell } = watcher();
   await render(watch);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], asks: [{ id: "nightly", name: "Nightly build", reason: "login_expired" }] });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], asks: [{ id: "nightly", name: "Nightly build", once: true, reason: "login_expired" }] });
   const needs = container.querySelector('[data-phone-group="needs_you"]')!;
   expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const ask = container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!;
   expect(ask.textContent).toContain("Nightly build");
+  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "once"]);
   expect(chip(ask)).toBe("맥미니");
   await act(async () => ask.querySelector<HTMLElement>("button")!.click());
-  expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);
 });
 
 // A list a computer cut to fit one relay message says so in 모두, per computer, as that computer's own list does.

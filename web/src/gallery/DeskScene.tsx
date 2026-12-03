@@ -9,11 +9,13 @@
 import { DiamondIcon, PlayIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { createActions } from "../actions";
+import { SignInCommand } from "../settings/SignInCommand";
 import { AgentMark } from "../AgentMark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu, SessionAgentBar } from "../components/desk/desk-composer";
 import { QueueGroup } from "../components/desk/queue-group";
 import { sampleShot } from "../components/sample-shot";
 import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { DeskBotAskCard, type DeskBotAsk } from "../components/desk/bot-ask-card";
 import { DeskPaneReturn } from "../components/desk/desk-entry";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
@@ -86,7 +88,7 @@ export const DESK_SCENES = [
   { state: "command-waiting", label: "/ 메뉴: 세션이 열리는 중, 목록을 받는 중" },
   { state: "command-unread", label: "/ 메뉴: 로그인이 필요해 목록을 못 읽음" },
   { state: "command-not-installed", label: "/ 메뉴: 이 컴퓨터에 설치되지 않음" },
-  { state: "command-answers", label: "명령 답: OpenCode 압축 한 줄, Desk가 보내지 않는 명령" },
+  { state: "command-answers", label: "명령 답: 말 없이 끝난 명령 한 줄, Desk가 보내지 않는 명령" },
   { state: "composer-chips", label: "입력창 칩 · 보낸 말 칩 (B49)" },
   { state: "attachments", label: "첨부: 입력칸 타일, 20MB 넘는 파일, 올리는 중, 보낸 말 (desk-2-ui B41, B42)" },
   { state: "parts", label: "스레드 속 Hide 부품 (B26)" },
@@ -95,6 +97,7 @@ export const DESK_SCENES = [
   { state: "outputs", label: "결과물 기준 (B30)" },
   { state: "chat-states", label: "채팅 상태: 승인 답 (항상 허용, 한 줄과 거절), 알림 줄, 생각 중 · 중단 (B5-B8, B11, B13-B15, B47)" },
   { state: "thread-states", label: "스레드 읽기 실패 · 읽는 중 · 빈 · 연결 안 됨 (B23, B27)" },
+  { state: "session-bar", label: "세션 입력칸의 모델 메뉴: 목록 · 읽는 중 · 로그인 필요 · 못 읽음" },
   { state: "mission-layout", label: "답 속 미션: 표 칸·목록 항목은 그 자리의 한 줄 칩, 칩 행 없음 (피드백 1, Q 가)" },
   { state: "chips", label: "답 속 칩 전부 · 흐린 칩 · 칩 상세 카드 (B50, D-86)" },
   { state: "ended", label: "끝난 세션: 기록 칩 · 상세 카드 · 기록 읽기 · 이어서 하기 (frame J, K)" },
@@ -114,7 +117,7 @@ const copied = () => Promise.resolve(true);
 
 const CHAT_ACTIONS: DeskChatActions = {
   onOpen: noop, onAnswer: noop, onCancel: noop, onRequeue: noop, onRetry: noop, onMission: noop,
-  onApproval: noop, onNoticeAction: noop, onCopy: copied, onMention: noop, onHanded: noop,
+  onApproval: noop, onAsk: () => Promise.resolve(true), onNoticeAction: noop, onCopy: copied, onMention: noop, onHanded: noop,
 };
 
 const PART_ACTIONS = { onMission: noop, outputOf: (output: DeskOutput) => output, onOutput: noop, onSession: noop, onCopy: copied };
@@ -128,7 +131,7 @@ function SceneSidebar({ jobs, selected }: { jobs: readonly DeskJob[]; selected: 
   const projects = [...new Set(jobs.map((job) => job.project.label))];
   return (
     <aside className="flex w-(--size-sidebar-ideal) shrink-0 flex-col gap-xs border-r border-sidebar-border bg-sidebar px-xs py-sm text-sidebar-foreground" data-desk-scene-sidebar="true">
-      <SidebarHeader desk={{ selected: selected === null, asking: askingCount(jobs), chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
+      <SidebarHeader desk={{ selected: selected === null, unread: false, chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
       {projects.map((project) => {
         const rows = jobs.filter((job) => job.project.label === project && job.state !== "moved_out");
         return (
@@ -231,12 +234,12 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
     <ThreadView
       job={job} running={job.activity === "working"} lines={lines} reading={reading} failure={failure} startedByDesk
       composer={{ value: text, tray: sceneTray(files), focused, onChange: setText, onSend: noop, bar: (
-        // The session's bar (mission-106): the agent fixed, its model a menu, and an effort Hide cannot change for OpenCode-like agents yet.
+        // The session's bar (mission-106): the agent fixed, its model and effort menus.
         <SessionAgentBar
           agent={{ kind: job.agent_kind ?? "claude", label: "Claude" }}
-          model={{ value: "opus", label: "Opus 5.5", choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], fixed: null }}
-          effort={{ value: null, label: null, choices: [], fixed: "OpenCode: Hide cannot change the effort here yet: change it in the terminal" }}
-          switchHint={{ model: "/model", effort: null }}
+          model={{ value: "opus", label: "Opus 5.5", choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], missing: null, fixed: null }}
+          effort={{ value: "high", label: "high", choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+          switchHint={{ model: "/model", effort: "/effort" }}
           onModel={noop}
           onEffort={noop}
         />
@@ -247,6 +250,51 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
       onTerminal={noop} {...PART_ACTIONS}
     />
   </>;
+}
+
+/** agy's own list as `agy models` names it, the menu's names. */
+const AGY_MODELS = [
+  ["gemini-4-neon-high", "Gemini 4 Neon (High)"],
+  ["gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"],
+  ["gemini-4-carbon-high", "Gemini 4 Carbon (High)"],
+  ["gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"],
+  ["gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"],
+  ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+  ["claude-opus-5-5-high", "Claude Opus 5.5 (High)"],
+  ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"],
+].map(([id, label]) => ({ id: id!, label: label! }));
+
+/**
+ * A session's bar with its model menu open, in each state its list can be in:
+ * listed, still being read, kept from being read by a sign-out, and not read
+ * for another reason.
+ */
+function SessionBarStates() {
+  const actions = useMemo(() => createActions(() => true), []);
+  const states = [
+    ["listed", null, "gemini-4-hydrogen-high"],
+    ["loading", "loading", null],
+    ["signed-out", "signed_out", null],
+    ["unavailable", "unavailable", null],
+  ] as const;
+  return (
+    <div className="grid min-w-0 flex-1 grid-cols-4 items-end gap-xl p-xl" data-desk-scene-session-bar="true">
+      {states.map(([key, missing, model]) => (
+        <div key={key} className="flex min-w-0 flex-col rounded-xl border border-border px-md py-sm" data-desk-scene-session-bar-state={key}>
+          <SessionAgentBar
+            agent={{ kind: "agy", label: "Antigravity" }}
+            model={{ value: model, label: AGY_MODELS.find((one) => one.id === model)?.label ?? null, choices: missing ? [] : AGY_MODELS, missing, fixed: null }}
+            effort={{ value: null, label: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+            switchHint={{ model: "/model", effort: "/effort" }}
+            signIn={<SignInCommand agent="antigravity" machine={null} actions={actions} />}
+            open="model"
+            onModel={noop}
+            onEffort={noop}
+          />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** A session whose pane is gone, read from the record Hide keeps (frame K): no composer, no terminal, 이어서 하기 at its foot. */
@@ -445,10 +493,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     }
     case "command-answers": {
       const items: DeskItem[] = [
-        { kind: "user", id: 91, text: "/compact", at_ms: now - 120_000, mentions: [] },
-        { kind: "reply", id: 92, agent: "opencode", text: "", at_ms: now - 118_000, state: "done", thought_ms: null, mentions: [], missions: [], compaction: { done: false, reason: "Nothing to compact yet" } },
         { kind: "user", id: 93, text: "/compact", at_ms: now - 60_000, mentions: [] },
-        { kind: "reply", id: 94, agent: "opencode", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [], compaction: { done: true, reason: null } },
+        { kind: "reply", id: 94, agent: "claude", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [] },
         { kind: "user", id: 95, text: "/logout", at_ms: now - 10_000, mentions: [] },
         { kind: "notice", id: 96, notice: "command_left_out", agent: "codex", detail: null },
       ];
@@ -522,6 +568,10 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       );
       break;
     }
+    case "session-bar":
+      sidebar = null;
+      body = <SessionBarStates />;
+      break;
     case "drop": {
       const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000 }];
       body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;
@@ -583,7 +633,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "settings-off":
       sidebar = null;
       // On, one row set to 묻기 so both answers show; off is every default, 바로 on each row.
-      body = <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={{ enabled: state === "settings", default_agent: "claude", location: "desk", cap: 8, permission: "allow_all" }} agents={AGENTS} onChange={noop} /></div>;
+      body = <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={{ enabled: state === "settings", default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" }} agents={AGENTS} onChange={noop} /></div>;
       break;
   }
   return (
@@ -595,6 +645,18 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     </TooltipProvider>
   );
 }
+
+/** A Hide Bot thread's own work: a letter its session sent it, and what it typed in that session's prompt. */
+const BOT_PARENT_ITEMS: DeskItem[] = [
+  { kind: "letter", id: 81, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, letter_kind: "request", line: "다크 모드 캡처도 같이 올릴까요?", body: "다크 모드 캡처도 같이 올릴까요?\n라이트만 올리면 리뷰에서 다시 물어볼 것 같아요.", letter_id: "letter-81", at_ms: 0, agent_kind: "codex", mark: SESSIONS.recordNow.mark },
+  { kind: "answered", id: 82, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, sent: "1 Enter", at_ms: 0 },
+];
+
+/** The bot's question about one of its sessions, waiting. */
+const BOT_ASK: DeskBotAsk = {
+  kind: "ask", id: 91, question: "record-now가 결제 화면 문구를 바꾸는 PR을 열었어요. 지금 머지할까요?", choices: ["머지", "리뷰 후 머지", "닫기"],
+  session: { agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name }, at_ms: 0, answer: null,
+};
 
 /**
  * Scene 3: every card state at the chat's width, each under the name of the
@@ -614,6 +676,16 @@ function CardStates() {
         ))}
         <h3 className="pt-sm text-micro text-muted-foreground">기존 세션에 보낸 편지 (띠, 누르면 전체)</h3>
         <DeskChat items={[{ kind: "handed", id: 1, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, project: "hide", letter_kind: "request", line: "갤러리 숫자 줄인 거 다크에서도 확인해줘", body: "갤러리 숫자 줄인 거 다크에서도 확인해줘\n라이트와 같은 간격인지도 같이 봐 주세요.", letter_id: null, read: true, agent_kind: "codex", mark: SESSIONS.recordNow.mark }]} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
+        <h3 className="pt-sm text-micro text-muted-foreground">봇이 띄운 세션이 봇에게 보낸 편지 · 봇이 세션 창에 답한 줄 (PRD Hide Bot 2 B16, B17)</h3>
+        <DeskChat items={BOT_PARENT_ITEMS} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
+        <h3 className="pt-sm text-micro text-muted-foreground">봇의 확인 카드: 선택지, 그 아래 세션으로 가기 · 직접 답하기 (B18, B46)</h3>
+        <DeskBotAskCard item={BOT_ASK} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">직접 답하기를 누르면 · 선택지 없이 물으면 처음부터 한 줄</h3>
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 92 }} onAnswer={() => Promise.resolve(true)} onSession={noop} defaultOwn="월요일 오전에 머지해 줘" />
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 93, choices: [], session: null, question: "배포 전에 확인할 사람이 있을까요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">답한 카드 · 봇이 다시 물어 바뀐 카드는 한 줄로 접힘</h3>
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 94, answer: { choice: 0, text: "머지", at_ms: 0, message: 95 } }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <DeskBotAskCard item={{ ...BOT_ASK, id: 96, replaced: true, question: "이 폴더를 믿을지 세션 창에서 골라 주시겠어요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
         <h3 className="pt-sm text-micro text-muted-foreground">에이전트 바꿈 · Desk 자신의 승인 (로고 없는 유일한 ! 카드) · 답한 승인</h3>
         <DeskChat items={cardSceneItems()} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
         <h3 className="pt-sm text-micro text-muted-foreground">거절… 을 누르면 (한 줄은 Desk에게, 비우면 그냥 거절)</h3>

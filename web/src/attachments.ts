@@ -89,7 +89,7 @@ function rememberComposer(requestId: string): void {
 /**
  * Desk's composer (PRD desk-2-ui B41): stages the files of one message to
  * Desk's agent as a thread input's are, `<request>-<index>` each, and answers
- * the request and stages its `desk_send` names; `refused` when a cap refuses
+ * the request and stages its Hide Bot post or reply names; `refused` when a cap refuses
  * the files before a byte leaves the page, null when there is no connection.
  * hided's own refusal reaches the composer as `composerRefusal` under the
  * request.
@@ -129,6 +129,22 @@ export function submitThreadInput(generation: number, paneId: string, text: stri
     stages.push(stage);
   }
   if (sender.dispatch({ schema_version: 2, kind: "thread_input", payload: { generation, pane_id: paneId, request_id: requestId, text, stages } }) === false) {
+    composerRequests.delete(requestId);
+    return null;
+  }
+  return requestId;
+}
+
+/**
+ * `그대로 보내기` on the strip over a thread's input box: the words the strip shows, submitted where the terminal's
+ * input holds them, one `thread_input` with `leftover` and no files. Answers its request id, or null when there is no
+ * connection.
+ */
+export function submitThreadLeftover(generation: number, paneId: string, text: string): string | null {
+  if (!sender) return null;
+  const requestId = crypto.randomUUID();
+  rememberComposer(requestId);
+  if (sender.dispatch({ schema_version: 2, kind: "thread_input", payload: { generation, pane_id: paneId, request_id: requestId, text, stages: [], leftover: true } }) === false) {
     composerRequests.delete(requestId);
     return null;
   }

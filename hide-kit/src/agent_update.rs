@@ -291,12 +291,6 @@ mod tests {
             command("omp", &omp, &home),
             Some("brew upgrade can1357/tap/omp")
         );
-        let keg = file(&brew.join("Cellar/opencode/1.18.20/bin/opencode"));
-        let opencode = link(&brew.join("bin/opencode"), &keg);
-        assert_eq!(
-            command("opencode", &opencode, &home),
-            Some("opencode upgrade")
-        );
     }
 
     /// The vendors' own installers: Claude Code's launcher links into its
@@ -328,11 +322,6 @@ mod tests {
         assert_eq!(
             command("codex", &codex, home),
             Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh")
-        );
-        let opencode = file(&home.join(".opencode/bin/opencode"));
-        assert_eq!(
-            command("opencode", &opencode, home),
-            Some("opencode upgrade")
         );
     }
 

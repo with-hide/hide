@@ -48,7 +48,8 @@ export function workerOf(node: PhoneMissionNode): WorkerEscalation | null {
  * A step as the card's bottom line reads it (`branchLine`, `resultLine`, PRD
  * mission-destination D-52, B59): the flat fields the Mac sends the phone put
  * back in the desktop node's shape, so both screens run one computation. The
- * frame carries no branch, conclusion or verdict, so the line names none. A
+ * frame carries no branch, so the line names none, and a finished general
+ * step's result line or verdict only from a Mac that sends them. A
  * field a Mac before destinations does not send stays absent and the line
  * names nothing for it (B60); an outside step from such a Mac still names the
  * pull request it watches, the one the frame carries as its own. The pull

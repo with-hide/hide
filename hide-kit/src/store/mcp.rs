@@ -13,10 +13,11 @@
 //! the undo list with the item, a restore brings back and a permanent delete
 //! removes (D-11, D-39). A value reaches the store only in a change the
 //! operator made on the screen ([`StoreChange::AddMcp`],
-//! [`StoreChange::SetMcp`]), a paste ([`StoreChange::ReadMcp`]) or a copy
-//! from another machine ([`StoreChange::Receive`]), each as [`Sealed`], which
-//! prints as `••••` and which [`StoreChange::redacted`] empties; it leaves
-//! the store only into an agent's file or a copy to another machine (B13).
+//! [`StoreChange::SetMcp`]) or a paste ([`StoreChange::ReadMcp`]), each as
+//! [`Sealed`], which prints as `••••` and which [`StoreChange::redacted`]
+//! empties; it leaves the store only into an agent's file (B13). A copy from
+//! another machine ([`StoreChange::Receive`]) carries the spec alone, and
+//! a key it names with no value here waits for the operator to type it.
 //!
 //! The ownership digest ([`McpBody::digest`]) holds no key value, so a key
 //! changed in Hide is not seen as a change of the agents' copies: the change
@@ -128,12 +129,6 @@ pub(crate) fn emptied(keys: &SentKeys) -> SentKeys {
         .collect()
 }
 
-fn sent(keys: &Keys) -> SentKeys {
-    keys.iter()
-        .map(|(name, value)| (name.clone(), Sealed::new(value.expose())))
-        .collect()
-}
-
 /// One server of a paste the add screen offers (B8, B9).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PastedServer {
@@ -177,17 +172,22 @@ fn key(agent: &str, path: &Path) -> String {
     format!("mcp:{agent}:{}", path.display())
 }
 
-/// `place`'s file in its agent's shape.
-fn file_of(place: &Place) -> Result<McpFile, String> {
-    let agent = match place.columns.first() {
+/// The agent whose file `place` is: its column, or, for a place the record
+/// rebuilt, the agent its key names.
+fn agent_of(place: &Place) -> &str {
+    match place.columns.first() {
         Some(column) => column.as_str(),
         None => place
             .key
             .strip_prefix("mcp:")
             .and_then(|rest| rest.split_once(':'))
             .map_or("", |(agent, _)| agent),
-    };
-    crate::agents::adapter(agent)
+    }
+}
+
+/// `place`'s file in its agent's shape.
+fn file_of(place: &Place) -> Result<McpFile, String> {
+    crate::agents::adapter(agent_of(place))
         .and_then(|adapter| McpFile::at(adapter.declaration(), place.path.clone()))
         .ok_or_else(|| {
             format!(
@@ -246,12 +246,6 @@ fn refusal(adapter: &AgentAdapter, server: &Server) -> Option<String> {
             Transport::Sse => "an SSE",
         };
         return Some(format!("{} does not take {kind} server", adapter.label));
-    }
-    if !mcp::takes_name(format, &server.name) {
-        return Some(format!(
-            "{} reads a server named {} as something else",
-            adapter.label, server.name
-        ));
     }
     None
 }
@@ -348,6 +342,10 @@ fn keys_failed(error: crate::mcp_keys::KeyFileError) -> StoreRefusal {
 impl Applier for McpApplier {
     fn kind(&self) -> ItemKind {
         ItemKind::Mcp
+    }
+
+    fn retired(&self, place: &Place) -> bool {
+        crate::retired_agents::is_retired(agent_of(place))
     }
 
     fn columns(&self) -> Vec<Column> {
@@ -569,27 +567,26 @@ impl Applier for McpApplier {
         Ok(())
     }
 
-    /// Carries the server's spec and its key values (D-11, B28); the keys
-    /// travel only inside the device link.
-    fn export(&self, ctx: &Ctx<'_>, item: &StoreItem) -> Result<Carried, StoreRefusal> {
+    /// Carries the server's spec and never a key value (D-11, B28): the
+    /// other machine types its own.
+    fn export(&self, _ctx: &Ctx<'_>, item: &StoreItem) -> Result<Carried, StoreRefusal> {
         let body = body_of(item).map_err(failed)?;
-        let keys = crate::mcp_keys::read(&ctx.item_files(&item.id)).map_err(keys_failed)?;
-        Ok(Carried::Mcp {
-            body: body.clone(),
-            keys: sent(&keys),
-        })
+        Ok(Carried::Mcp { body: body.clone() })
     }
 
-    /// Keeps the carried spec as the body and its key values in the item's
-    /// folder `into`.
+    /// Keeps the carried spec as the body, with this machine's own values
+    /// for the keys it names when it has the server already, in the item's
+    /// folder `into`. A key with no value here stays empty: the server is
+    /// written into no agent's file until it is typed (`mcp::write` refuses
+    /// it), and the store's report names it ([`ItemReport::empty_keys`]).
     fn import(
         &self,
-        _ctx: &Ctx<'_>,
+        ctx: &Ctx<'_>,
         name: &str,
         content: &Carried,
         into: &Path,
     ) -> Result<ItemBody, StoreRefusal> {
-        let Carried::Mcp { body, keys } = content else {
+        let Carried::Mcp { body } = content else {
             return Err(StoreRefusal::new(
                 StoreRefusalCause::Unsupported,
                 format!("{name} was carried as a skill"),
@@ -601,7 +598,13 @@ impl Applier for McpApplier {
                 body.server.name
             )));
         }
-        let keys = checked(&body.server, keys, &Keys::new())?;
+        body.server.check().map_err(failed)?;
+        let own = crate::mcp_keys::read(&ctx.item_files(&StoreItem::id_of(ItemKind::Mcp, name)))
+            .map_err(keys_failed)?;
+        let keys: Keys = own
+            .into_iter()
+            .filter(|(key, _)| body.server.reach.key_names().contains(key))
+            .collect();
         hide_platform::fs::private::create_dir_all(into)
             .map_err(|error| failed(format!("{} could not be made: {error}", into.display())))?;
         crate::mcp_keys::write(into, &keys).map_err(keys_failed)?;
@@ -836,24 +839,22 @@ pub(super) fn set(
     Ok(())
 }
 
-/// The keys a copy from another machine carried for the item `id`, which
-/// is already here with the same server and switches (B28): taken over the
-/// item's own when they differ, and the item's places marked to be written
-/// again. Answers whether they differed.
-pub(super) fn take_carried_keys(
-    ctx: &Ctx<'_>,
-    store: &mut StoreRecord,
-    id: &str,
-    staged: &Path,
-) -> Result<bool, StoreRefusal> {
-    let folder = ctx.item_files(id);
-    let carried = crate::mcp_keys::read(staged).map_err(keys_failed)?;
-    if crate::mcp_keys::read(&folder).map_err(keys_failed)? == carried {
-        return Ok(false);
-    }
-    crate::mcp_keys::write(&folder, &carried).map_err(keys_failed)?;
-    mark_stale(store, id);
-    Ok(true)
+/// The names of `server`'s keys the item holds no value for. A key file
+/// that cannot be read names none: the cells say why.
+pub(super) fn empty_keys(ctx: &Ctx<'_>, item: &StoreItem, server: &Server) -> Vec<String> {
+    let Ok(keys) = crate::mcp_keys::read(&ctx.item_files(&item.id)) else {
+        return Vec::new();
+    };
+    server
+        .reach
+        .key_names()
+        .iter()
+        .filter(|name| {
+            keys.get(*name)
+                .is_none_or(|value| value.expose().is_empty())
+        })
+        .cloned()
+        .collect()
 }
 
 /// Marks every place Hide wrote the item `id` to, to be written again.

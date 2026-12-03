@@ -40,7 +40,9 @@
 
 mod streams;
 
-pub use streams::{PROOF_PRIORITY, Pipe, PipeRecv, PipeSend};
+pub use streams::{
+    FIRST, MAX_CHUNK, PROOF_PRIORITY, Pipe, PipeRecv, PipeSend, WINDOW, WINDOW_BYTES,
+};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufReader, Read, Write};
@@ -65,8 +67,12 @@ pub const MAX_STREAMS: usize = 64;
 const MAX_OUT: usize = 64;
 /// Answers and opens waiting for the connection's input; one past it ends
 /// the connection, since only a peer that asks faster than the connection
-/// carries fills it.
-const MAX_CONTROL: usize = 256;
+/// carries fills it: it is what the streams of a peer connection can have
+/// waiting at once from an end that keeps the contract
+/// ([`streams::MAX_ANSWERS`]), never fewer than the 256 a link form's end
+/// was held to.
+const MAX_CONTROL: usize = streams::MAX_ANSWERS;
+const _: () = assert!(MAX_CONTROL >= 256);
 /// How long the core's end waits for a loopback address to take a
 /// connection.
 const CONNECT_WITHIN: Duration = Duration::from_secs(5);
@@ -495,7 +501,7 @@ impl Shared {
             }
         }
         lock(&self.pings).clear();
-        crate::diagnostic!(json!({
+        hide_platform::diagnostic!(json!({
             "component": "link_mux",
             "kind": "mux.ended",
             "side": format!("{:?}", self.side),
@@ -851,7 +857,7 @@ fn demux(shared: &Arc<Shared>, mut reader: impl Read, mut to_link: Option<LocalS
                 };
                 if let Err(error) = sent {
                     if matches!(error, mpsc::TrySendError::Full(_)) {
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "link_mux",
                             "kind": "stream.fell_behind",
                             "side": format!("{:?}", shared.side),
@@ -897,7 +903,7 @@ fn addresses(payload: &[u8]) -> Option<Vec<SocketAddr>> {
 /// it lands.
 fn open(shared: &Arc<Shared>, stream: u32, payload: &[u8]) {
     let refuse = |reason: &str| {
-        crate::diagnostic!(json!({
+        hide_platform::diagnostic!(json!({
             "component": "link_mux",
             "kind": "stream.refused",
             "stream": stream,
@@ -1067,7 +1073,7 @@ impl Mux {
                         continue;
                     };
                     if let Err(error) = mux.carry(socket, &to) {
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "link_mux",
                             "kind": "forward.refused",
                             "reason": error.to_string(),

@@ -9,9 +9,9 @@ The candidate daemon's kit installs Hide's hooks and Herdr's integration into
 the private daemon home as on a new machine. Every agent keeps the operator's
 HOME and is pointed at its own folder in the private daemon home by the
 variable it documents for that (CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME,
-PI_CODING_AGENT_DIR, OpenCode's XDG folders), which holds the candidate's
-hooks or extension and, but for Claude, whose login stays the operator's
-keychain entry, a copy of the operator's login. omp and agy have no such
+PI_CODING_AGENT_DIR), which holds the candidate's hooks or extension and, but
+for Claude, whose login stays the operator's keychain entry, a copy of the
+operator's login. omp and agy have no such
 variable, so they run in the private daemon home itself, as hided and each
 share one HOME in the product; agy finds its keychain sign-in through that
 HOME's `Library/Keychains`, which is linked to the operator's.
@@ -32,7 +32,7 @@ import tomllib
 from agent_live_check.protection import ProtectionError, private_directory, write_private
 from agent_live_check.system import WINDOWS
 
-from . import opencode_service, update_policy
+from . import update_policy
 
 # A Codex login copy older than this is not used: a refresh inside the copy
 # would rotate the operator's token (PRD D-32; Codex was seen refreshing every
@@ -140,35 +140,6 @@ ROUTES = {
         "update_check": "left on: omp keeps the switch in config.yml, which this route copies from the account and "
                         "never edits, and its version check only prints a notice",
     },
-    "opencode": {
-        "args": lambda home: [],
-        # OpenCode 2.0.29 reads its configuration and plugins, its login and
-        # sessions, its state and its cache from the XDG folders
-        # (xdg-basedir): the probe's, where Hide's reader reads them too; the
-        # mark names the background server it starts as the run's
-        # (opencode_service.py).
-        "env": opencode_service.environment,
-        "unset": ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"],
-        "sessions": lambda operator, home: home,
-        "known": [".config/opencode/opencode.json", ".config/opencode/service.json"],
-        "shared": {},
-        "roots": [".config/opencode", ".local/share/opencode"],
-        "untrusted": None,
-        "config": str(opencode_service.DATA),
-        # OpenCode 2.0.29 keeps its login in its database (`opencode.db`,
-        # table `credential`) and no longer reads `auth.json`, which an older
-        # OpenCode's login may still be (measured on the mini, 2026-11-28).
-        # The database also holds every session, so the journey account
-        # writes it back to nothing: a key never refreshes, and the account's
-        # file would grow with each run's sessions (account.py).
-        "copies": [[".local/share/opencode/auth.json", "auth.json"],
-                   [".local/share/opencode/opencode.db", "opencode.db"]],
-        "not_written_back": [".local/share/opencode/opencode.db"],
-        "provenance": "Private XDG folders holding a copy of the login, the operator's model choice and a private "
-                      "server port; a refresh stays in the copy.",
-        "login": lambda root, status, margin: opencode_login_refusal(root / "auth.json", margin,
-                                                                     database=root / "opencode.db"),
-    },
     "agy": {
         "args": lambda home: [],
         # agy 1.5.18 reads its hooks, folder trust and sessions only under
@@ -229,15 +200,12 @@ def update_check(kind, home, update):
     return update_policy.apply(update, home), None
 
 
-def wrapper(directory, executable, operator, state, kind, home, sandbox, path, extra=None, keys=None,
-            account_vars=()):
+def wrapper(directory, executable, operator, state, kind, home, sandbox, path, extra=None, account_vars=()):
     """The program a pane's `claude` or `codex` runs: the agent with the
     operator's HOME, the operator's PATH behind the candidate's `hide`, and
     its route, inside the write sandbox. A spawned pane has the private
     Herdr's environment, whose PATH reaches neither node nor the account's tools.
-    Each (variable, file) of `keys` is set to that file's content at each
-    start, so no key is written into the program or the report. An account
-    variable a start with a profile set to an account under `home`'s
+    An account variable a start with a profile set to an account under `home`'s
     PROFILE_ROOT keeps the start's value over the route's (the `profile`
     cell)."""
     private_directory(directory)
@@ -256,7 +224,6 @@ def wrapper(directory, executable, operator, state, kind, home, sandbox, path, e
     prefix = shlex.quote(str(home / PROFILE_ROOT) + "/")
     lines.extend(f'case "$hide_kept_{name}" in {prefix}*) {name}="$hide_kept_{name}"; export {name};; esac'
                  for name in account_vars)
-    lines.extend(f"{name}=$(cat {shlex.quote(str(file))}) && export {name}" for name, file in (keys or {}).items())
     lines.append("exec " + " ".join(shlex.quote(value) for value in command) + ' "$@"')
     write_private(target, ("\n".join(lines) + "\n").encode())
     target.chmod(0o700)
@@ -405,64 +372,6 @@ def omp_login_refusal(database, margin, now=None):
     if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in expiries):
         return expiry_refusal("omp", [], margin, now)
     return expiry_refusal("omp", [value / 1000 for value in expiries], margin, now)
-
-
-def opencode_login_refusal(auth, margin, now=None, database=None):
-    """OpenCode keeps one entry per provider: a key, which never refreshes,
-    or an OAuth login with `expires` in ms; OpenCode 2's are the active rows
-    of its database's `credential` table (`database`, the run's copy), an
-    older one's the entries of `auth.json`."""
-    entries = []
-    try:
-        if auth.is_file():
-            entries += [entry for entry in json.loads(auth.read_text()).values() if isinstance(entry, dict)]
-        if database is not None and database.is_file():
-            with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
-                rows = connection.execute("SELECT value FROM credential WHERE active = 1").fetchall()
-            entries += [entry for (value,) in rows if isinstance(entry := json.loads(value), dict)]
-    except (OSError, ValueError, AttributeError, TypeError, sqlite3.Error):
-        return expiry_refusal("opencode", [], margin, now)
-    if not entries:
-        return "not logged in: run opencode auth login yourself; the journey never logs in"
-    if all(entry.get("type") in ("api", "key") for entry in entries):
-        return None
-    expiries = [entry["expires"] / 1000 for entry in entries
-                if isinstance(entry.get("expires"), (int, float)) and not isinstance(entry.get("expires"), bool)]
-    return expiry_refusal("opencode", expiries, margin, now)
-
-
-def opencode_model(operator, folder):
-    """The private `opencode.json`: only the operator's model choice and
-    provider settings, so their MCP servers and permissions stay theirs.
-    Returns the environment variables the chosen providers read their keys
-    from (`opencode_key_names`)."""
-    try:
-        chosen = json.loads((operator / ".config/opencode/opencode.json").read_text())
-    except (OSError, ValueError):
-        chosen = {}
-    keep = {key: chosen[key] for key in ("model", "small_model", "provider", "providers") if key in chosen}
-    private_directory(folder)
-    write_private(folder / "opencode.json", json.dumps(keep).encode())
-    return opencode_key_names(keep)
-
-
-# OpenCode's substitution of a variable into its configuration (`{env:NAME}`).
-OPENCODE_ENV = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
-
-
-def opencode_key_names(config):
-    """The variables named as `{env:NAME}` in the provider blocks of the
-    providers `model` and `small_model` choose (`<provider>/<model>`), by
-    provider: the only variables of the operator's shell an OpenCode of the
-    journey receives, since the run's environment carries no `_API_KEY`
-    (agent_live_check.runtime.clean_env)."""
-    providers = {**(config.get("providers") or {}), **(config.get("provider") or {})}
-    found = {}
-    for choice in (config.get("model"), config.get("small_model")):
-        name = choice.partition("/")[0] if isinstance(choice, str) and "/" in choice else None
-        if name in providers:
-            found[name] = sorted(set(OPENCODE_ENV.findall(json.dumps(providers[name]))))
-    return found
 
 
 def codex_login_refusal(auth, now=None, window=True):

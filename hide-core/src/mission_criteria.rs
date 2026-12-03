@@ -69,7 +69,7 @@ impl CriterionKind {
     /// the review and the verification. Each counts its rounds
     /// (`Criterion::rounds`) against the mission's strength, and either
     /// failing at the limit warns its Conductor the same way
-    /// (`MissionNode::review_line`).
+    /// (`NodeState::review_line`).
     pub fn checker_judges(self) -> bool {
         match self {
             Self::Review | Self::Verify => true,
@@ -342,7 +342,7 @@ pub struct Criterion {
     /// gate <node> --show`, operator decision 2026-11-14), each with when.
     /// The gate asks with them; the operator's answer spends them, and so
     /// does the node going back to work from a finish
-    /// (`MissionNode::back_to_work`), so the gate waits for the next showing
+    /// (`NodeState::back_to_work`), so the gate waits for the next showing
     /// or for the node's own lines. An older build ignores the field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shown: Vec<crate::missions::ViewLink>,
@@ -353,6 +353,12 @@ pub struct Criterion {
     /// the downgrade limits).
     #[serde(default, skip_serializing_if = "GateWhen::is_end")]
     pub when: GateWhen,
+    /// On a human line: the node's step, counted from 1, after which the
+    /// operator looks (`GateInput::after`); none looks before the first step
+    /// on a start gate and after the last on an end gate. An older build
+    /// ignores the field and a line written before it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u32>,
 }
 
 fn is_zero(value: &u8) -> bool {
@@ -407,6 +413,7 @@ impl Criterion {
             asked: None,
             shown: Vec::new(),
             when: GateWhen::End,
+            after: None,
         }
     }
 
@@ -1047,22 +1054,56 @@ pub(crate) fn plan_lines(
     out
 }
 
+/// The lines a node has after a plan (`workflow::plan`): the plan's lines
+/// joined with the ones it held (`plan_lines`), then its gate set anew when
+/// the plan changed it. `with_check` is the mission's (`Blueprint::runs_check`);
+/// only a change node takes the `check` line.
+pub(crate) fn planned_lines(
+    held: &[Criterion],
+    plan: &crate::workflow::NodePlan,
+    with_check: bool,
+    same_check: bool,
+    gate_changed: bool,
+) -> Vec<Criterion> {
+    let mut lines = plan_lines(
+        held,
+        &plan.criteria,
+        &plan.checks,
+        with_check && plan.kind == crate::missions::NodeKind::Change,
+        same_check,
+    );
+    if gate_changed {
+        set_gate(
+            &mut lines,
+            plan.gate
+                .as_ref()
+                .map(|gate| (gate.look.as_str(), gate.when, gate.after)),
+        );
+    }
+    lines
+}
+
 /// The node's human gate, where it has one.
 pub fn gate(lines: &[Criterion]) -> Option<&Criterion> {
     lines.iter().find(|line| line.kind == CriterionKind::Human)
 }
 
-/// The node's human gate made `text`, asked `when`, or taken away with none
+/// The node's human gate made `text`, asked `when` after step `after`, or taken away with none
 /// (PRD mission-human-gate D-15, PRD node-presets D-06): the same text and
-/// time keep the line as it stands, a new one is open, and it goes before
+/// time and place keep the line as it stands, a new one is open, and it goes before
 /// the defects. Whether it changed.
-pub(crate) fn set_gate(lines: &mut Vec<Criterion>, gate: Option<(&str, GateWhen)>) -> bool {
+pub(crate) fn set_gate(
+    lines: &mut Vec<Criterion>,
+    gate: Option<(&str, GateWhen, Option<u32>)>,
+) -> bool {
     let at = lines
         .iter()
         .position(|line| line.kind == CriterionKind::Human);
     match (at, gate) {
-        (Some(at), Some((text, when)))
-            if lines[at].text.as_deref() == Some(text) && lines[at].when == when =>
+        (Some(at), Some((text, when, after)))
+            if lines[at].text.as_deref() == Some(text)
+                && lines[at].when == when
+                && lines[at].after == after =>
         {
             false
         }
@@ -1071,10 +1112,11 @@ pub(crate) fn set_gate(lines: &mut Vec<Criterion>, gate: Option<(&str, GateWhen)
             if let Some(at) = at {
                 lines.remove(at);
             }
-            if let Some((text, when)) = gate {
+            if let Some((text, when, after)) = gate {
                 let mut line = Criterion::new(GATE_KEY, CriterionKind::Human);
                 line.text = Some(text.to_owned());
                 line.when = when;
+                line.after = after;
                 let place = lines
                     .iter()
                     .position(|line| line.kind == CriterionKind::Defect)
@@ -1274,7 +1316,7 @@ mod tests {
         let input = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::Majority,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(
             &[],
@@ -1319,7 +1361,7 @@ mod tests {
         let input = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::All,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(&[], &["works".into()], &[input], false, true);
         let mut review = lines[1].clone();
@@ -1400,7 +1442,7 @@ mod tests {
         let input = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::All,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(&[], &["works".into()], &[input], false, true);
         let mut review = lines[1].clone();
@@ -1440,7 +1482,7 @@ mod tests {
         let two_of_three = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::All,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(&[], &["works".into()], &[two_of_three], false, true);
         let mut review = lines[1].clone();
@@ -1689,8 +1731,8 @@ mod tests {
         assert_eq!(review.state, CriterionState::Open);
         // Another agent's ended slot is not this agent's to take.
         assert_eq!(
-            review.bind("agent-14", "opencode", |_| true),
-            Err("mission_checker_unknown\u{1f}the line names no opencode checker".into())
+            review.bind("agent-14", "pi", |_| true),
+            Err("mission_checker_unknown\u{1f}the line names no pi checker".into())
         );
     }
 

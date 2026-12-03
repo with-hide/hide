@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use super::skill::{self, Discovered};
 use super::{
-    Ctx, FoundSkill, ItemKind, Latest, Preview, Source, StoreChange, StoreItem, StoreRecord,
-    StoreRefusal, StoreRefusalCause, UpdateDiff, Version, now_unix_ms,
+    Carried, Ctx, FoundSkill, ItemKind, Latest, Preview, Source, StoreChange, StoreItem,
+    StoreRecord, StoreRefusal, StoreRefusalCause, UpdateDiff, Version, now_unix_ms,
 };
 use crate::KitTarget;
 
@@ -46,10 +46,13 @@ const SUMMARY_LIMIT: usize = 20;
 
 /// Whether a change reaches a source.
 pub(crate) fn reaches_out(change: &StoreChange) -> bool {
-    matches!(
-        change,
-        StoreChange::Inspect { .. } | StoreChange::CheckUpdates | StoreChange::PreviewUpdate { .. }
-    )
+    match change {
+        StoreChange::Inspect { .. }
+        | StoreChange::CheckUpdates
+        | StoreChange::PreviewUpdate { .. } => true,
+        StoreChange::Receive { item } => matches!(item.content, Carried::Repository),
+        _ => false,
+    }
 }
 
 /// What the sources answered for one pass.
@@ -60,16 +63,35 @@ pub(crate) struct Fetched {
     previews: Vec<(SourceSpec, Result<Preview, StoreRefusal>)>,
     latest: Option<Result<Vec<(String, Latest)>, StoreRefusal>>,
     diffs: Vec<(String, Result<UpdateDiff, StoreRefusal>)>,
+    /// Each repository another machine's skills were carried from, by its
+    /// address and commit: this machine's own fetch of it, read once for
+    /// every skill of it the pass takes in.
+    received: Vec<((String, String), Result<PathBuf, StoreRefusal>)>,
+    /// The folders those fetches made, removed once the pass took them in.
+    fetches: Vec<PathBuf>,
     /// Owners' pictures downloaded for the pass to keep under the lock.
     avatars: Vec<(String, Vec<u8>)>,
 }
 
+/// A git skill's fetch is taken in by the pass that asked for it, and goes
+/// with the pass whatever came of it.
+impl Drop for Fetched {
+    fn drop(&mut self) {
+        for folder in &self.fetches {
+            if let Err(error) = std::fs::remove_dir_all(folder)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                super::log("store.fetch_not_removed", None, &error.to_string());
+            }
+        }
+    }
+}
+
 impl Fetched {
     pub(crate) fn refused(reason: String) -> Self {
-        Self {
-            refused: Some(reason),
-            ..Self::default()
-        }
+        let mut fetched = Self::default();
+        fetched.refused = Some(reason);
+        fetched
     }
 
     fn missing(&self) -> StoreRefusal {
@@ -100,6 +122,40 @@ impl Fetched {
     pub(crate) fn diff_of(&self, item: &str) -> Result<&UpdateDiff, StoreRefusal> {
         match self.diffs.iter().find(|(asked, _)| asked == item) {
             Some((_, Ok(diff))) => Ok(diff),
+            Some((_, Err(refusal))) => Err(refusal.clone()),
+            None => Err(self.missing()),
+        }
+    }
+
+    /// How many repositories the pass fetched for carried skills.
+    #[cfg(test)]
+    pub(crate) fn repositories(&self) -> usize {
+        self.received.len()
+    }
+
+    /// The folder of a carried git skill in this machine's fetch of its
+    /// repository at the commit its source names.
+    pub(crate) fn received_of(&self, source: &Source) -> Result<PathBuf, StoreRefusal> {
+        let Source::Git {
+            url, path, commit, ..
+        } = source
+        else {
+            return Err(self.missing());
+        };
+        // A skill at the repository's root has an empty path; any other
+        // stays inside it, whatever the machine that carried it wrote.
+        if !path.is_empty() && !super::skill::stays_inside(path) {
+            return Err(StoreRefusal::new(
+                StoreRefusalCause::Failed,
+                format!("{path} is not a path inside a repository"),
+            ));
+        }
+        match self
+            .received
+            .iter()
+            .find(|((asked, at), _)| asked == url && at == commit)
+        {
+            Some((_, Ok(repo))) => Ok(join_relative(repo, path)),
             Some((_, Err(refusal))) => Err(refusal.clone()),
             None => Err(self.missing()),
         }
@@ -188,6 +244,25 @@ pub(crate) fn fetch(
                     }
                 }
             }
+            // A repository is fetched once a pass however many of its skills
+            // arrive, and not at all for a skill this machine holds at that
+            // commit already, which the pass keeps as it is.
+            StoreChange::Receive { item } if matches!(item.content, Carried::Repository) => {
+                let held = record
+                    .item(&StoreItem::id_of(item.kind, &item.name))
+                    .is_some_and(|held| held.source == item.source.received());
+                let Source::Git { url, commit, .. } = &item.source else {
+                    continue;
+                };
+                let key = (url.clone(), commit.clone());
+                if held || fetched.received.iter().any(|(asked, _)| *asked == key) {
+                    continue;
+                }
+                let folder = staging.join(format!("{FETCHING}{}", fresh_id("r")));
+                let received = fetch_received(target, &folder, item.kind, &item.source);
+                fetched.fetches.push(folder);
+                fetched.received.push((key, received));
+            }
             StoreChange::PreviewUpdate { item } => {
                 let diff = match record.item(item) {
                     Some(found) => preview_update(target, &staging, found),
@@ -212,6 +287,70 @@ pub(crate) fn fresh_id(prefix: &str) -> String {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+/// The repository of a git skill another machine carried by its source
+/// (B28), fetched with this machine's own git at the commit the source
+/// names, into `folder`: the repository's own folder in the fetch. A
+/// repository this machine's git cannot read answers why, as an inspect
+/// would (B4).
+fn fetch_received(
+    target: &KitTarget,
+    folder: &Path,
+    kind: ItemKind,
+    source: &Source,
+) -> Result<PathBuf, StoreRefusal> {
+    let Source::Git { url, commit, .. } = source else {
+        return Err(StoreRefusal::new(
+            StoreRefusalCause::Failed,
+            "only a skill from a repository is carried by its source",
+        ));
+    };
+    if kind != ItemKind::Skill {
+        return Err(StoreRefusal::new(
+            StoreRefusalCause::Unsupported,
+            "only a skill comes from a repository",
+        ));
+    }
+    let git = Git::find(target)?;
+    hide_platform::fs::private::create_dir_all(folder).map_err(|error| {
+        StoreRefusal::new(
+            StoreRefusalCause::Failed,
+            format!("{} could not be created: {error}", folder.display()),
+        )
+    })?;
+    let repo = folder.join("repo");
+    let address = Address {
+        url: url.clone(),
+        // A commit is fetched by itself after the clone.
+        reference: Some(commit.clone()),
+        // The whole repository: every carried skill of it is read from it.
+        path: String::new(),
+        name: String::new(),
+    };
+    clone(&git, &address, &repo, 1)?;
+    Ok(repo)
+}
+
+/// `url` without a secret before its host: an `http(s)` address may hold a
+/// token as its user or password (`https://user:token@host/…`), and any
+/// address a password, which never leaves this machine. An SSH user
+/// (`ssh://git@host/…`, `git@host:owner/repo`) names no secret, and stays.
+pub(crate) fn without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let authority = &rest[..rest.find('/').unwrap_or(rest.len())];
+    let Some(at) = authority.rfind('@') else {
+        return url.to_owned();
+    };
+    let (user, host) = (&authority[..at], &rest[at + 1..]);
+    let web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+    match user.split_once(':') {
+        _ if web => format!("{scheme}://{host}"),
+        Some((user, _)) => format!("{scheme}://{user}@{host}"),
+        None => url.to_owned(),
+    }
 }
 
 /// Where the files of `skill` from `preview` are to install from.
@@ -822,6 +961,39 @@ mod tests {
     fn read(text: &str) -> (String, Option<String>, String, String) {
         let address = parse(text).unwrap_or_else(|refusal| panic!("{text}: {refusal:?}"));
         (address.url, address.reference, address.path, address.name)
+    }
+
+    #[test]
+    fn an_address_crosses_to_another_machine_without_a_secret_and_with_its_ssh_user() {
+        for (address, carried) in [
+            (
+                "https://user:ghp_token@github.com/owner/skills.git",
+                "https://github.com/owner/skills.git",
+            ),
+            (
+                "https://ghp_token@github.com/owner/skills",
+                "https://github.com/owner/skills",
+            ),
+            (
+                "ssh://git:secret@example.com/owner/skills",
+                "ssh://git@example.com/owner/skills",
+            ),
+            (
+                "ssh://git@example.com/owner/skills",
+                "ssh://git@example.com/owner/skills",
+            ),
+            (
+                "git@github.com:owner/skills.git",
+                "git@github.com:owner/skills.git",
+            ),
+            (
+                "https://github.com/owner/skills/tree/main/a@b",
+                "https://github.com/owner/skills/tree/main/a@b",
+            ),
+            ("file:///srv/skills", "file:///srv/skills"),
+        ] {
+            assert_eq!(without_credentials(address), carried, "{address}");
+        }
     }
 
     #[test]

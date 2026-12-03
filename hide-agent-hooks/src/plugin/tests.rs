@@ -1,16 +1,15 @@
 //! Each script file's states, its bytes and its writes, and each plugin's as
-//! the set of its files (PRD opencode-plugin B1, B14, B15; PRD
-//! pi-omp-extension B1, B12, B13). Every test builds its own `HOME`; the
-//! operator's real agent folders are never a target.
+//! the set of its files (PRD pi-omp-extension B1, B12, B13), and the
+//! retirement of the plugin an earlier build wrote for OpenCode. Every test
+//! builds its own `HOME`; the operator's real agent folders are never a
+//! target.
 
 use std::fs;
 use std::path::PathBuf;
 
 use super::*;
-use crate::opencode;
 
-const PLUGINS: [&Plugin; 3] = [
-    &opencode::PLUGIN,
+const PLUGINS: [&Plugin; 2] = [
     &crate::pi_extension::PI_PLUGIN,
     &crate::pi_extension::OMP_PLUGIN,
 ];
@@ -43,12 +42,6 @@ fn extension_routes_are_updated_without_treating_operator_edits_as_generated() {
 
 fn files() -> impl Iterator<Item = &'static PluginFile> {
     PLUGINS.into_iter().flat_map(|plugin| plugin.files)
-}
-
-/// Whether the file names the helper itself; OpenCode 2's terminal half takes
-/// it from the server half.
-fn names_helper(file: &PluginFile) -> bool {
-    file.template.contains(HELPER_PLACEHOLDER)
 }
 
 struct Fixture {
@@ -128,14 +121,12 @@ fn each_file_is_its_template_with_the_helper_and_a_marker_that_hashes_the_rest()
             )
         );
         assert!(!body.contains(HELPER_PLACEHOLDER), "{}", file.name(None));
-        if names_helper(file) {
-            // A JSON string literal: quotes and the apostrophe survive as JavaScript.
-            assert!(body.contains(r#"const HELPER = "/kit path/it's \"here\"/hide-agent-hooks";"#));
-            assert_eq!(
-                helper_of(body).as_deref(),
-                Some("/kit path/it's \"here\"/hide-agent-hooks")
-            );
-        }
+        // A JSON string literal: quotes and the apostrophe survive as JavaScript.
+        assert!(body.contains(r#"const HELPER = "/kit path/it's \"here\"/hide-agent-hooks";"#));
+        assert_eq!(
+            helper_of(body).as_deref(),
+            Some("/kit path/it's \"here\"/hide-agent-hooks")
+        );
         for (placeholder, _) in file.constants {
             assert!(!body.contains(placeholder), "{}: {placeholder}", file.agent);
         }
@@ -143,12 +134,9 @@ fn each_file_is_its_template_with_the_helper_and_a_marker_that_hashes_the_rest()
 }
 
 #[test]
-fn each_plugin_names_its_helper_and_each_template_names_it_and_its_constants_once_at_most() {
-    for plugin in PLUGINS {
-        assert!(plugin.files.iter().any(names_helper), "{}", plugin.agent());
-    }
+fn each_template_names_its_helper_and_its_constants_once() {
     for file in files() {
-        let named = usize::from(names_helper(file));
+        let named = 1;
         assert_eq!(file.template.matches(HELPER_PLACEHOLDER).count(), named);
         assert_eq!(
             file.template
@@ -171,7 +159,7 @@ fn each_plugin_names_its_helper_and_each_template_names_it_and_its_constants_onc
 
 #[test]
 fn a_helper_path_that_spells_a_placeholder_keeps_it_and_the_constants_still_go_in() {
-    for file in files().filter(|file| names_helper(file)) {
+    for file in files() {
         let helper = Path::new("/kit/__HIDE_AGENT__/__HIDE_VERSION__/hide-agent-hooks");
         let body = file.body(helper);
         assert_eq!(helper_of(&body).as_deref(), Some(helper.to_str().unwrap()));
@@ -227,7 +215,7 @@ fn install_writes_beside_herdrs_file_and_leaves_it_byte_for_byte() {
 }
 
 #[test]
-fn install_makes_the_extension_folder_and_hides_own_but_never_the_agents() {
+fn install_makes_the_extension_folder_but_never_the_agents() {
     for plugin in PLUGINS {
         let missing = Fixture::without_agent(plugin);
         assert_eq!(missing.observe(), PluginObserved::ConfigAbsent);
@@ -240,10 +228,6 @@ fn install_makes_the_extension_folder_and_hides_own_but_never_the_agents() {
         assert_eq!(fixture.install(), Ok(true));
         assert_eq!(fixture.observe(), PluginObserved::Current);
     }
-    let fixture = Fixture::new(&opencode::PLUGIN);
-    fixture.install().unwrap();
-    assert!(fixture.folder().join("hide-opencode/server.js").is_file());
-    assert!(fixture.folder().join("hide-opencode/tui.js").is_file());
 }
 
 #[test]
@@ -331,25 +315,6 @@ fn another_builds_plugin_or_a_gone_helper_reads_stale_with_the_reason() {
 }
 
 #[test]
-fn opencodes_1x_file_alone_reads_stale_and_a_pass_adds_the_2x_folder_beside_it() {
-    let fixture = Fixture::new(&opencode::PLUGIN);
-    fs::create_dir_all(fixture.folder()).unwrap();
-    // What an earlier build wrote: the 1.x file and nothing else.
-    let body = opencode::V1.body(&fixture.helper);
-    fs::write(
-        opencode::V1.path(fixture.home(), None),
-        format!("// hide-opencode-plugin@5 sha256={}\n{body}", digest(&body)),
-    )
-    .unwrap();
-    match fixture.observe() {
-        PluginObserved::Stale(reason) => assert!(reason.contains("version 5"), "{reason}"),
-        observed => panic!("{observed:?}"),
-    }
-    assert_eq!(fixture.install(), Ok(true));
-    assert!(fixture.all_current());
-}
-
-#[test]
 fn a_file_hide_did_not_write_anywhere_in_a_plugin_holds_every_file_back() {
     for file in files() {
         let plugin = PLUGINS
@@ -393,7 +358,7 @@ fn the_other_agents_file_in_an_agents_folder_reads_stale_and_is_replaced() {
 }
 
 #[test]
-fn remove_takes_hides_unedited_files_and_its_emptied_folder_and_nothing_else() {
+fn remove_takes_hides_unedited_files_and_nothing_else() {
     for plugin in PLUGINS {
         let fixture = Fixture::new(plugin);
         fixture.install().unwrap();
@@ -409,14 +374,6 @@ fn remove_takes_hides_unedited_files_and_its_emptied_folder_and_nothing_else() {
         assert_eq!(fs::read_dir(fixture.folder()).unwrap().count(), 1);
         assert_eq!(fixture.remove(), Ok(false));
     }
-    // A file of the operator's in Hide's folder keeps the folder.
-    let fixture = Fixture::new(&opencode::PLUGIN);
-    fixture.install().unwrap();
-    let theirs = fixture.folder().join("hide-opencode/notes.md");
-    fs::write(&theirs, b"mine").unwrap();
-    assert_eq!(fixture.remove(), Ok(true));
-    assert_eq!(fs::read(&theirs).unwrap(), b"mine");
-    assert_eq!(fs::read_dir(theirs.parent().unwrap()).unwrap().count(), 1);
 }
 
 /// The desktop app's plugin and a device helper's sit side by side under
@@ -476,4 +433,144 @@ fn each_installation_keeps_its_own_plugin_files() {
         );
         assert_eq!(plugin.observe(fixture.home(), app), PluginObserved::Current);
     }
+}
+
+/// A file as a build before 1.3.0 wrote it for OpenCode: Hide's marker over
+/// the hash of the rest.
+fn old_opencode_file(path: &Path, source_name: &str, body: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        path,
+        format!("// {source_name}@7 sha256={}\n{body}", digest(body)),
+    )
+    .unwrap();
+}
+
+/// OpenCode's plugin folder as an earlier build of the app left it, beside
+/// a plugin of the operator's and OpenCode's own configuration.
+fn opencode_as_an_earlier_build_left_it(folder: &Path) {
+    old_opencode_file(
+        &folder.join("hide.js"),
+        "hide-opencode-plugin",
+        "export const v1 = 1;\n",
+    );
+    old_opencode_file(
+        &folder.join("hide-opencode/server.js"),
+        "hide-opencode-server",
+        "export const server = 1;\n",
+    );
+    old_opencode_file(
+        &folder.join("hide-opencode/tui.js"),
+        "hide-opencode-tui",
+        "export const tui = 1;\n",
+    );
+    fs::write(folder.join("mine.js"), "export default {};\n").unwrap();
+    fs::write(
+        folder.parent().unwrap().join("opencode.json"),
+        r#"{"model":"mine"}"#,
+    )
+    .unwrap();
+}
+
+/// The retirement takes out exactly Hide's three unedited files and the
+/// folder of Hide's they leave empty; the operator's plugin and OpenCode's
+/// configuration stay byte for byte, and a second pass changes nothing.
+#[test]
+fn the_retired_opencode_plugin_goes_and_nothing_of_the_operators_does() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = RETIRED_OPENCODE.default_folder(home.path());
+    assert_eq!(folder, home.path().join(".config/opencode/plugins"));
+    opencode_as_an_earlier_build_left_it(&folder);
+
+    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(true));
+
+    let mut left: Vec<String> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["mine.js"]);
+    assert_eq!(
+        fs::read_to_string(folder.join("mine.js")).unwrap(),
+        "export default {};\n"
+    );
+    assert_eq!(
+        fs::read_to_string(home.path().join(".config/opencode/opencode.json")).unwrap(),
+        r#"{"model":"mine"}"#
+    );
+    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(false));
+    // A machine OpenCode never ran on has nothing to take out.
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(
+        RETIRED_OPENCODE.remove(&RETIRED_OPENCODE.default_folder(empty.path()), None),
+        Ok(false)
+    );
+}
+
+/// An edit makes the plugin the operator's, so every file of it stays; a
+/// `hide.js` without Hide's marker is someone else's and stays too.
+#[test]
+fn an_edited_or_foreign_opencode_file_keeps_what_the_operator_has() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = RETIRED_OPENCODE.default_folder(home.path());
+    opencode_as_an_earlier_build_left_it(&folder);
+    let tui = folder.join("hide-opencode/tui.js");
+    let edited = format!(
+        "{}// the operator's line\n",
+        fs::read_to_string(&tui).unwrap()
+    );
+    fs::write(&tui, &edited).unwrap();
+
+    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(false));
+    assert!(folder.join("hide.js").is_file());
+    assert!(folder.join("hide-opencode/server.js").is_file());
+    assert_eq!(fs::read_to_string(&tui).unwrap(), edited);
+
+    let other = tempfile::tempdir().unwrap();
+    let folder = RETIRED_OPENCODE.default_folder(other.path());
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("hide.js"), "export default {};\n").unwrap();
+    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(false));
+    assert_eq!(
+        fs::read_to_string(folder.join("hide.js")).unwrap(),
+        "export default {};\n"
+    );
+}
+
+/// Each installation takes out only the files under its own names: a device
+/// helper's marked files go with its own pass, and the app's stay for the
+/// app's; a profile account's folder is under the account's `config`.
+#[test]
+fn each_installation_retires_only_its_own_opencode_files() {
+    let account = tempfile::tempdir().unwrap();
+    let folder = RETIRED_OPENCODE.profile_folder(account.path());
+    assert_eq!(folder, account.path().join("config/opencode/plugins"));
+    let device = "root:/helper-root";
+    let mark = crate::route::mark(device).expect("a device installation carries a mark");
+    old_opencode_file(
+        &folder.join("hide.js"),
+        "hide-opencode-plugin",
+        "export const app = 1;\n",
+    );
+    old_opencode_file(
+        &folder.join(format!("hide-{mark}.js")),
+        "hide-opencode-plugin",
+        "export const device = 1;\n",
+    );
+    old_opencode_file(
+        &folder.join(format!("hide-opencode-{mark}/server.js")),
+        "hide-opencode-server",
+        "export const server = 1;\n",
+    );
+
+    assert_eq!(RETIRED_OPENCODE.remove(&folder, Some(device)), Ok(true));
+    assert!(!folder.join(format!("hide-{mark}.js")).exists());
+    assert!(!folder.join(format!("hide-opencode-{mark}")).exists());
+    assert!(
+        folder.join("hide.js").is_file(),
+        "the app's file is the app's"
+    );
+
+    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(true));
+    assert!(!folder.join("hide.js").exists());
 }

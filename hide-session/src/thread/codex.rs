@@ -17,7 +17,10 @@ use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
 use super::Lines;
-use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Question, Step, Thread};
+use super::build::{
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome,
+    Part, Question, Step, Thread,
+};
 
 pub(super) const LINES: Lines = Lines {
     header: Some(|record| record["type"] == "session_meta"),
@@ -30,10 +33,22 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
     let paginated = header["payload"]["history_mode"] == "paginated";
     let cwd = header["payload"]["cwd"].as_str().unwrap_or_default();
     match (record["type"].as_str(), payload["type"].as_str()) {
+        // Each turn starts by naming the model and the effort it runs with.
+        (Some("turn_context"), _) => {
+            if let Some(model) = payload["model"].as_str() {
+                thread.named_model(model);
+            }
+            if let Some(effort) = payload["effort"].as_str() {
+                thread.named_effort(effort);
+            }
+        }
         (Some("response_item"), Some("message")) => message(payload, thread),
         (Some("response_item"), Some("reasoning")) => reasoning(payload, thread),
-        (Some("event_msg"), Some("item_completed")) => {
-            item(&payload["item"], paginated, cwd, thread)
+        (Some("event_msg"), Some("item_completed")) => item(payload, paginated, cwd, thread),
+        (Some("event_msg"), Some("task_complete" | "turn_aborted")) => {
+            if let Some(turn) = payload["turn_id"].as_str() {
+                thread.turn_ended(turn);
+            }
         }
         (Some("response_item"), Some(kind)) if !paginated => legacy(kind, payload, cwd, thread),
         _ => {}
@@ -107,7 +122,8 @@ fn reasoning(payload: &Value, thread: &mut Thread) {
     }
 }
 
-fn item(item: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
+fn item(payload: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
+    let item = &payload["item"];
     let Some(id) = item["id"].as_str() else {
         thread.unreadable("codex_item_shape");
         return;
@@ -121,6 +137,15 @@ fn item(item: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
         // A legacy rollout writes only these few items, and its tools as
         // calls; the rest of its items repeat what a call already says.
         _ if !paginated => {}
+        // A command written after its own turn ended ran on in the background
+        // past it: its record is where it ended.
+        Some("CommandExecution")
+            if payload["turn_id"]
+                .as_str()
+                .is_some_and(|turn| thread.has_turn_ended(turn)) =>
+        {
+            thread.background_end(background_end(id, item));
+        }
         Some("CommandExecution") => {
             let command = command_line(&item["command"]);
             thread.call(
@@ -212,6 +237,35 @@ fn item(item: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
         ) => {}
         _ => thread.skip("codex_item_unknown"),
     }
+}
+
+/// A command that ended after its turn, as its `CommandExecution` item says
+/// it: failed by its status or a non-zero exit code, its exit code and how
+/// long it ran, and its command as what it is called, since Codex keeps no
+/// description of it. The item is all a rollout keeps of the command (its
+/// start is not written), so it names no starting call.
+fn background_end(id: &str, item: &Value) -> BackgroundEnd {
+    let exit_code = item["exit_code"].as_i64();
+    let failed = exit_code.is_some_and(|code| code != 0)
+        || matches!(item["status"].as_str(), Some("failed" | "declined"));
+    let result = if failed {
+        BackgroundResult::Failed
+    } else {
+        BackgroundResult::Ended
+    };
+    let mut end = BackgroundEnd::new(id, BackgroundKind::Command, result);
+    end.exit_code = exit_code;
+    end.duration_ms = duration_ms(&item["duration"]);
+    end.description = Some(command_line(&item["command"]));
+    end
+}
+
+/// A Rust `Duration` as Codex writes it, `{"secs": 183, "nanos": 635368834}`,
+/// in milliseconds.
+fn duration_ms(duration: &Value) -> Option<u64> {
+    let secs = duration["secs"].as_u64()?;
+    let nanos = duration["nanos"].as_u64().unwrap_or(0);
+    secs.checked_mul(1_000)?.checked_add(nanos / 1_000_000)
 }
 
 /// The shell script of `[shell, -lc, script]`, or the words joined.

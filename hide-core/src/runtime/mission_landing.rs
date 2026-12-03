@@ -10,7 +10,7 @@
 
 use serde::Serialize;
 
-use crate::missions::{Delivery, Mission, MissionNode, MissionStatus, NodeKind, NodeStatus};
+use crate::missions::{Delivery, Mission, MissionStatus, Node, NodeKind, NodeState, NodeStatus};
 
 /// Where a node's work is on its way to main; none for a node that never
 /// goes there (research, a verify node, a change with no pull request or
@@ -91,8 +91,8 @@ pub enum MergeStep {
 /// GitHub last answered (`mission_health::merge_ready`). None for a node that
 /// merges nothing of the mission's: research, verify, an outside node and
 /// a `direct` change.
-pub(super) fn node_merge(mission: &Mission, node: &MissionNode, ready: bool) -> Option<NodeMerge> {
-    if node.kind != NodeKind::Change || node.delivery != Some(Delivery::Pr) {
+pub(super) fn node_merge(mission: &Mission, node: Node<'_>, ready: bool) -> Option<NodeMerge> {
+    if node.plan.kind != NodeKind::Change || node.plan.delivery != Some(Delivery::Pr) {
         return None;
     }
     let by = if mission.operator_merges(node) {
@@ -100,7 +100,7 @@ pub(super) fn node_merge(mission: &Mission, node: &MissionNode, ready: bool) -> 
     } else {
         MergeBy::Conductor
     };
-    let why = node.operator_merge.clone();
+    let why = node.plan.operator_merge.clone();
     let state = match pull_state(node) {
         Some(PullState::Merged) => MergeStep::Merged,
         Some(PullState::Open)
@@ -120,13 +120,13 @@ pub(super) fn node_merge(mission: &Mission, node: &MissionNode, ready: bool) -> 
         by,
         why,
         state,
-        prs: open_pulls(node).collect(),
+        prs: open_pulls(node.state).collect(),
     })
 }
 
 /// Held PRs GitHub last read open. Unknown PRs are not evidence of an
 /// open merge; settled PRs stay in the history but never in a merge turn.
-pub(super) fn open_pulls(node: &MissionNode) -> impl Iterator<Item = u32> + '_ {
+pub(super) fn open_pulls(node: &NodeState) -> impl Iterator<Item = u32> + '_ {
     node.prs.iter().copied().filter(|number| {
         node.seen(*number)
             .is_some_and(|seen| !seen.merged && !seen.closed)
@@ -134,14 +134,16 @@ pub(super) fn open_pulls(node: &MissionNode) -> impl Iterator<Item = u32> + '_ {
 }
 
 /// A change that reaches main as its branch, with no pull request.
-pub(super) fn lands_by_branch(node: &MissionNode) -> bool {
-    node.kind == NodeKind::Change && node.delivery == Some(Delivery::Direct) && node.prs.is_empty()
+pub(super) fn lands_by_branch(node: Node<'_>) -> bool {
+    node.plan.kind == NodeKind::Change
+        && node.plan.delivery == Some(Delivery::Direct)
+        && node.prs.is_empty()
 }
 
 /// A done direct change whose branch Hide reads for main: while its mission
 /// runs or waits on its merges, read again on every read, since its branch
 /// can move on after it was seen in main (B17, B18).
-pub(super) fn reads_branch(status: MissionStatus, node: &MissionNode) -> bool {
+pub(super) fn reads_branch(status: MissionStatus, node: Node<'_>) -> bool {
     matches!(status, MissionStatus::Running | MissionStatus::MergeWait)
         && lands_by_branch(node)
         && node.status == NodeStatus::Done
@@ -161,7 +163,7 @@ enum PullState {
 /// The node's pull requests taken together (D-10): open while any is open,
 /// unread while any GitHub never answered, merged once each is settled and
 /// one is merged, and closed only when every one closed without its merge.
-fn pull_state(node: &MissionNode) -> Option<PullState> {
+fn pull_state(node: Node<'_>) -> Option<PullState> {
     let states: Vec<PullState> = node
         .prs
         .iter()
@@ -184,7 +186,7 @@ fn pull_state(node: &MissionNode) -> Option<PullState> {
 
 /// The commit Hide read in main for the branch the node names now, while
 /// that read stands.
-fn in_main(node: &MissionNode) -> Option<&str> {
+fn in_main(node: &NodeState) -> Option<&str> {
     node.in_main
         .as_ref()
         .filter(|landed| node.branch.as_deref() == Some(landed.branch.as_str()))
@@ -199,20 +201,16 @@ fn in_main(node: &MissionNode) -> Option<&str> {
 /// not proof: a mission waits until Hide reads the branch in main itself.
 /// A pull request that is not merged is left for a mission at any state
 /// but cancelled, and a branch only while it is read.
-pub(super) fn node_landing(
-    mission: &Mission,
-    node: &MissionNode,
-    unread: bool,
-) -> Option<NodeLanding> {
+pub(super) fn node_landing(mission: &Mission, node: Node<'_>, unread: bool) -> Option<NodeLanding> {
     if node.status != NodeStatus::Done {
         return None;
     }
-    match node.kind {
+    match node.plan.kind {
         // A met wait on a pull request or a branch is that work in main; a
         // wait on CI, a mission or a node lands nothing (PRD core-wait D-04).
         NodeKind::Wait => {
             return matches!(
-                node.wait_target,
+                node.plan.wait_target,
                 Some(crate::waits::WaitTarget::Pr(_) | crate::waits::WaitTarget::Branch(_))
             )
             .then_some(NodeLanding::Landed {
@@ -237,7 +235,7 @@ pub(super) fn node_landing(
     if !lands_by_branch(node) {
         return None;
     }
-    if let Some(commit) = in_main(node) {
+    if let Some(commit) = in_main(node.state) {
         return Some(NodeLanding::Landed {
             proof: LandingProof::InMain {
                 commit: commit.to_owned(),
@@ -262,13 +260,13 @@ pub(super) fn node_landing(
 /// (`node_landing`, done nodes only): a mission from before criteria is
 /// closed without the gate that refuses unfinished nodes (`close_held`), so
 /// its unfinished pull request still keeps it waiting here.
-fn holds_close(node: &MissionNode) -> bool {
+fn holds_close(node: Node<'_>) -> bool {
     if node.status == NodeStatus::Dropped {
         return false;
     }
     match pull_state(node) {
         Some(pull) => !matches!(pull, PullState::Merged | PullState::Closed),
-        None => lands_by_branch(node) && in_main(node).is_none(),
+        None => lands_by_branch(node) && in_main(node.state).is_none(),
     }
 }
 
@@ -277,13 +275,10 @@ fn holds_close(node: &MissionNode) -> bool {
 /// None once the lower pull request merged or its branch is read in main;
 /// the stack's own rules move what is left (`stack_waiting`, the merge into
 /// the one above, `hide mission help`).
-pub(crate) fn stacked_below<'a>(
-    mission: &'a Mission,
-    node: &MissionNode,
-) -> Option<&'a MissionNode> {
-    mission
-        .stacks_on(node)
-        .filter(|lower| pull_state(lower) != Some(PullState::Merged) && in_main(lower).is_none())
+pub(crate) fn stacked_below<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
+    mission.stacks_on(node).filter(|lower| {
+        pull_state(*lower) != Some(PullState::Merged) && in_main(lower.state).is_none()
+    })
 }
 
 /// Where a stacked node starts and what its pull request is based on: the
@@ -298,7 +293,7 @@ pub struct NodeStack {
     pub pr: Option<u32>,
 }
 
-pub(super) fn node_stack(mission: &Mission, node: &MissionNode) -> Option<NodeStack> {
+pub(super) fn node_stack(mission: &Mission, node: Node<'_>) -> Option<NodeStack> {
     stacked_below(mission, node).map(|lower| NodeStack {
         on: lower.key.clone(),
         branch: lower.branch.clone(),
@@ -309,7 +304,7 @@ pub(super) fn node_stack(mission: &Mission, node: &MissionNode) -> Option<NodeSt
 /// Every pull request the mission still stands behind is merged or closed,
 /// and every direct change's branch is in main.
 pub(super) fn stack_settled(mission: &Mission) -> bool {
-    !mission.nodes.iter().any(holds_close)
+    !mission.nodes().any(holds_close)
 }
 
 /// The pull requests of a stack still waiting on the one below: those based
@@ -317,12 +312,11 @@ pub(super) fn stack_settled(mission: &Mission) -> bool {
 /// still in the plan (the map's `스택 머지 대기`).
 pub(super) fn stack_waiting(mission: &Mission) -> u32 {
     let waiting = mission
-        .nodes
-        .iter()
+        .nodes()
         .filter(|node| {
             node.base_pr.is_some()
                 && node.status != NodeStatus::Dropped
-                && matches!(pull_state(node), Some(PullState::Open | PullState::Unread))
+                && matches!(pull_state(*node), Some(PullState::Open | PullState::Unread))
         })
         .count();
     u32::try_from(waiting).unwrap_or(u32::MAX)
@@ -333,18 +327,19 @@ pub(super) fn stack_waiting(mission: &Mission) -> u32 {
 /// other, in plan order.
 pub(super) fn landing_order(
     mission: &Mission,
-    landing: impl Fn(&MissionNode) -> Option<NodeLanding>,
+    landing: impl Fn(Node<'_>) -> Option<NodeLanding>,
 ) -> Vec<String> {
     let at = |key: &str| {
         mission
+            .blueprint
             .merge_order
             .iter()
             .position(|named| named == key)
-            .unwrap_or(mission.merge_order.len())
+            .unwrap_or(mission.blueprint.merge_order.len())
     };
-    let mut left: Vec<&MissionNode> = plan_order(mission)
+    let mut left: Vec<Node<'_>> = plan_order(mission)
         .into_iter()
-        .filter(|node| matches!(landing(node), Some(NodeLanding::Left { .. })))
+        .filter(|node| matches!(landing(*node), Some(NodeLanding::Left { .. })))
         .collect();
     // A stable sort keeps plan order among nodes the merge order does not name.
     left.sort_by_key(|node| at(&node.key));
@@ -353,32 +348,32 @@ pub(super) fn landing_order(
 
 /// The nodes top down by what they wait on, then as the plan lists them, as
 /// the map lays them out (B17). A plan has no cycle (`mission_dependency_cycle`).
-fn plan_order(mission: &Mission) -> Vec<&MissionNode> {
+fn plan_order(mission: &Mission) -> Vec<Node<'_>> {
     fn depth<'a>(
         mission: &'a Mission,
-        node: &'a MissionNode,
+        node: Node<'a>,
         known: &mut std::collections::HashMap<&'a str, usize>,
     ) -> usize {
-        if let Some(depth) = known.get(node.key.as_str()) {
+        if let Some(depth) = known.get(node.plan.key.as_str()) {
             return *depth;
         }
         // Marked before its dependencies are read, so a cycle in a record
         // written by hand ends rather than recursing.
-        known.insert(node.key.as_str(), 0);
+        known.insert(node.plan.key.as_str(), 0);
         let found = node
+            .plan
             .depends_on
             .iter()
             .filter_map(|dependency| mission.node(&dependency.node))
             .map(|dep| depth(mission, dep, known) + 1)
             .max()
             .unwrap_or(0);
-        known.insert(node.key.as_str(), found);
+        known.insert(node.plan.key.as_str(), found);
         found
     }
     let mut known = std::collections::HashMap::new();
-    let mut ordered: Vec<(usize, &MissionNode)> = mission
-        .nodes
-        .iter()
+    let mut ordered: Vec<(usize, Node<'_>)> = mission
+        .nodes()
         .map(|node| (depth(mission, node, &mut known), node))
         .collect();
     ordered.sort_by_key(|(depth, _)| *depth);

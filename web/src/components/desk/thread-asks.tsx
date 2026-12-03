@@ -2,6 +2,7 @@ import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
+import { markdownPlainText } from "../../markdownPlain";
 import { useElapsed } from "../elapsed";
 import { useAwayAsks, type AskLine } from "../open-asks";
 import { Button } from "../ui/button";
@@ -24,7 +25,11 @@ const GONE_CHARS = 200;
 const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline)*2)]";
 
 /**
- * The questions Hide found for the session, above the input box (Doop N3 가):
+ * The questions Hide found for the session, a tray behind the input box's top
+ * edge (Doop N3 가): as wide as the box, rounded at the top only, its bottom
+ * (`pb-md`, pulled back by `-mb-md`) tucked under the box, which keeps its own
+ * border and stands over it, so the two read as one unit. It is mounted in the
+ * box's own column (`ThreadView`), directly over the box. It lists
  * the same list 내 차례 reads (`open_asks`), oldest first, each in the agent's
  * own sentence Hide AI quoted for it (two lines at most; Hide AI's summary for
  * one kept before the sentence was), with when it was asked and `×`. The
@@ -71,9 +76,9 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
     />
   );
   return (
-    <div className="shrink-0 px-sm pt-xs">
+    <div className="shrink-0 -mb-md">
       <div
-        className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-hairline bg-code-block text-body"
+        className="flex min-w-0 flex-col overflow-hidden rounded-t-lg border border-b-0 border-hairline bg-code-block pb-md text-body"
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? (listOpen ? "true" : "false") : undefined}
       >
@@ -101,9 +106,15 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
   );
 }
 
-/** What a question line says: the agent's own sentence, or Hide AI's summary for one kept without it. */
+/**
+ * What a question line says: the agent's own sentence without its Markdown
+ * marks (`**`, `` ` ``, links, list markers: `markdownPlainText`, beside
+ * `sentenceIn` in `markdownPlain.ts`), its newlines folded into spaces; or Hide AI's summary for
+ * one kept without it.
+ */
 function words(ask: AskLine): string {
-  return ask.quote || ask.text;
+  const plain = markdownPlainText(ask.quote ?? "").replace(/\s*\n\s*/g, " ");
+  return plain || ask.text;
 }
 
 /** The words a gone question shows in full, cut at [`GONE_CHARS`] with `…`. */

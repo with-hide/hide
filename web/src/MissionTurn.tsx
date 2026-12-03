@@ -126,7 +126,7 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
   return (
     <div className="tone-hold flex min-w-0 flex-col gap-xs rounded-md border border-mission-hold/30 bg-mission-hold/8 px-sm py-xs [&>:not(:first-child)]:ml-[calc(var(--size-agent-mark)+var(--spacing-sm))]" data-mission-turn-item="safety_net" data-mission-safety-net={net.conductor_present ? "present" : "absent"}>
       <div className="flex min-w-0 items-center gap-sm">
-        <span aria-hidden="true" className="size-(--size-agent-mark) shrink-0 rounded-full bg-mission-hold" />
+        <StatusMark mark="turn" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold" title={head} data-mission-safety-net-head="true">{head}</span>
           {net.conductor_present && age ? <span className="truncate text-caption text-muted-foreground">{t("mission.net.unsettled")}</span> : null}
@@ -160,7 +160,7 @@ function HeldRow({ mission, held, onSelect }: { mission: Mission; held: MissionH
 }
 
 /**
- * A worker's person's turn (operator decision 2026-11-13): the key mark, the
+ * A worker's person's turn (operator decision 2026-11-13): the turn mark, the
  * node, what and where as the agent wrote it with Copy and its device, and
  * Done, the one event every surface of the turn sends, which settles it in
  * Needs You and the pane's head too. The declaration is the one its worker

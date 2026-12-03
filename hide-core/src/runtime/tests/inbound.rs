@@ -556,7 +556,7 @@ fn memory_is_answered_for_this_machine_and_a_linked_node_only() {
     // both connection directions reach the same core store.
     let receipt = |session: &str| crate::labels::worker::SightedMemoryReceipt {
         context_reset: false,
-        provider: "opencode",
+        provider: "pi",
         session_id: session.to_owned(),
         cwd: "/work/project".to_owned(),
         offset: 0,
@@ -751,7 +751,7 @@ fn a_dialed_helper_without_a_memory_reader_refuses_and_keeps_closed_sessions() {
 fn a_linked_node_s_sessions_are_read_through_its_link() {
     for dialed in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let (node_home, core_home, project) = (
             root.join("node-home"),
             root.join("core-home"),
@@ -882,7 +882,7 @@ fn a_linked_node_s_sessions_are_read_through_its_link() {
 #[test]
 fn a_node_s_checkout_in_front_is_the_node_s_not_this_machine_s() {
     let dir = tempfile::tempdir().unwrap();
-    let path = fs::canonicalize(dir.path())
+    let path = hide_platform::fs::identity::canonical(dir.path())
         .unwrap()
         .to_string_lossy()
         .into_owned();

@@ -26,9 +26,10 @@ pub enum Query {
 /// A desktop window's browser gateway, acting for a CDP client on a page in
 /// that checkout, is `gateway:<key>:<canonical path>`, its key one per window.
 /// The engine pane ids are `w..:p..` and remote ones `remote:<device>:pane:<id>`, so
-/// neither prefix can collide with a pane. The Desk process (PRD Desk 1차)
-/// is [`DESK_CALLER`]: it has no pane and no checkout, and acts as Hide's own
-/// `hide:desk` identity in delivery commands alone. An external tool (PRD
+/// neither prefix can collide with a pane. A process of a Hide Bot seat
+/// (ADR 0066) is `hide:desk:<grant>` ([`desk_caller_id`]), its grant one per
+/// process start: it has no pane and no checkout, and acts as Hide's own
+/// `hide:desk` identity in delivery commands alone, while its seat holds it. An external tool (PRD
 /// hide-external-control) is `access:<connection id>`, with `:<canonical
 /// path>` when the folder it ran the command in is a path: it acts as its
 /// connection's code-owned identity in delivery commands, and its Workspace
@@ -36,7 +37,9 @@ pub enum Query {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Caller<'a> {
     Pane(&'a str),
-    Desk,
+    Desk {
+        grant: u64,
+    },
     Checkout {
         key: &'a str,
         path: &'a str,
@@ -52,13 +55,26 @@ const CHECKOUT_CALLER_PREFIX: &str = "checkout:";
 const GATEWAY_CALLER_PREFIX: &str = "gateway:";
 const ACCESS_CALLER_PREFIX: &str = "access:";
 
-/// The caller id hided records for the Desk process's capability.
+/// Hide Bot's own place: the workspace and checkout of its context
+/// (`desk::desk_context`) and the key of its desk, which no pane, checkout
+/// or caller id is.
 pub const DESK_CALLER: &str = "hide:desk";
+const DESK_CALLER_PREFIX: &str = "hide:desk:";
+
+/// The caller id hided records for the capability of the Hide Bot process
+/// that started under `grant`.
+pub fn desk_caller_id(grant: u64) -> String {
+    format!("{DESK_CALLER_PREFIX}{grant}")
+}
 
 impl<'a> Caller<'a> {
     pub fn parse(id: &'a str) -> Self {
-        if id == DESK_CALLER {
-            return Caller::Desk;
+        if let Some(grant) = id
+            .strip_prefix(DESK_CALLER_PREFIX)
+            .filter(|grant| !grant.is_empty() && grant.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|grant| grant.parse().ok())
+        {
+            return Caller::Desk { grant };
         }
         if let Some(rest) = id.strip_prefix(ACCESS_CALLER_PREFIX) {
             let (connection, path) = match rest.split_once(':') {
@@ -256,10 +272,19 @@ pub struct BrowserRouteSource {
     pub device_id: String,
     /// The checkout a `file:` page reads its own files from, the one whose
     /// root holds the page's file even when another checkout's Workspace
-    /// shows it; the View's own checkout for a web page.
+    /// shows it; the View's own checkout for a web page; for an outside
+    /// file's page, `OUTSIDE_PAGE_ROOT`, standing for its grant's folder.
     pub checkout_path: String,
     pub url: String,
     pub load: u64,
+    /// An outside HTML file's page: the grant of this machine's desktop
+    /// window that holds the file, through which its page and the files it
+    /// declares are read, since the core never holds its path; `url` is then
+    /// `ExternalFile::page_address`. Only another machine's screen is
+    /// answered one (`resolve_for_screen`); a node whose core runs elsewhere
+    /// is not, since its window cannot read this machine's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
 }
 
 /// The `hide browser` page commands, as `workspace info` names them. They
@@ -641,5 +666,21 @@ mod tests {
             Caller::parse("gateway:k:relative"),
             Caller::Pane("gateway:k:relative")
         );
+        // A Hide Bot seat's process is `hide:desk:<grant>`, its grant only
+        // digits; Hide Bot's place key is no caller of its own.
+        assert_eq!(
+            Caller::parse(&super::desk_caller_id(7)),
+            Caller::Desk { grant: 7 }
+        );
+        for id in [
+            super::DESK_CALLER,
+            "hide:desk:",
+            "hide:desk:x",
+            "hide:desk:+1",
+            "hide:desk:1:2",
+            "hide:desk:18446744073709551616",
+        ] {
+            assert_eq!(Caller::parse(id), Caller::Pane(id), "{id}");
+        }
     }
 }

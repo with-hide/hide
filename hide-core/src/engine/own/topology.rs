@@ -1163,7 +1163,7 @@ impl Topology {
                     })?;
                     let listed = pane.agent.as_ref().filter(|agent| agent.listed(now));
                     state.panes.push(ProjectedPane {
-                        terminal_id: pane_id.clone(),
+                        terminal_id: super::terminal_of_pane(&pane_id),
                         restore_error: pane.failed.clone(),
                         foreground_process: pane
                             .live
@@ -1539,7 +1539,7 @@ fn unchanged((workspace, tab, pane): (String, String, String), reason: &str) -> 
         reason: Some(reason.to_owned()),
         workspace_id: workspace.clone(),
         tab_id: tab.clone(),
-        terminal_id: pane.clone(),
+        terminal_id: super::terminal_of_pane(&pane),
         pane_id: pane.clone(),
         previous_workspace_id: workspace,
         previous_tab_id: tab,
@@ -1561,7 +1561,7 @@ fn moved_result(
         reason: None,
         workspace_id: workspace,
         tab_id: tab,
-        terminal_id: pane.clone(),
+        terminal_id: super::terminal_of_pane(&pane),
         pane_id: pane,
         previous_workspace_id: previous_workspace,
         previous_tab_id: previous_tab,
@@ -1710,7 +1710,7 @@ fn projected_agent(
     let lineage = crate::engine::tokens::lineage(&pane.tokens, agent.session.as_deref());
     ProjectedAgent {
         pane_id: pane_id.to_owned(),
-        terminal_id: pane_id.to_owned(),
+        terminal_id: super::terminal_of_pane(pane_id),
         name: agent.name.clone(),
         workspace_id: workspace.to_owned(),
         tab_id: tab.to_owned(),

@@ -33,7 +33,7 @@ fn a_public_read_spends_one_deadline_on_discovery_metadata_and_measurement() {
         )
         .expect("the delayed real repository remains a repository");
         let elapsed = started.elapsed();
-        eprintln!("public repository read returned after {elapsed:?}");
+        println!("public repository read returned after {elapsed:?}");
         // Five seconds allows owned-child/pipe cleanup and scheduler delay,
         // but cannot hide even one renewed 10-second preliminary command.
         assert!(elapsed < Duration::from_secs(50), "{elapsed:?}");
@@ -71,7 +71,7 @@ fn a_public_read_spends_one_deadline_on_discovery_metadata_and_measurement() {
         "std::thread::sleep(std::time::Duration::from_secs(10));",
         &[(CHILD_ROOT, repository.path().as_os_str())],
     );
-    eprintln!("{}", String::from_utf8_lossy(&result.stderr));
+    println!("{}", String::from_utf8_lossy(&result.stderr));
 }
 
 /// Runs the test named `test` again in a child process whose `git` is a
@@ -490,7 +490,7 @@ fn a_directory_answers_its_real_path_and_nothing_else_answers_one() {
     let repository = repository();
     let root = repository.path();
     std::fs::write(root.join("file"), "x").unwrap();
-    let real = std::fs::canonicalize(root).unwrap();
+    let real = hide_platform::fs::identity::canonical(root).unwrap();
     let directory = |path: &Path| {
         handle(Call::Directory {
             path: path.to_string_lossy().into_owned(),
@@ -519,7 +519,7 @@ fn output(root: &Path, args: &[&str]) -> String {
 /// and filled with `files` files.
 fn linked_worktree(files: usize) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(directory.path()).unwrap();
+    let base = hide_platform::fs::identity::canonical(directory.path()).unwrap();
     let root = base.join("repo");
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);

@@ -5,6 +5,7 @@
 
 import { CheckIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
 import { lineTime, onceTaken, recordText, spendText, whenText, type RecordTone } from "../automationWords";
+import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -114,10 +115,9 @@ function Buttons({ automation, connected }: { automation: PhoneAutomation; conne
   );
 }
 
-const TONE: Record<RecordTone, { icon: typeof CheckIcon; className: string }> = {
+const TONE: Record<Exclude<RecordTone, "running">, { icon: typeof CheckIcon; className: string }> = {
   ok: { icon: CheckIcon, className: "text-success" },
   failed: { icon: XIcon, className: "text-destructive" },
-  running: { icon: Loader2Icon, className: "animate-spin text-agent-working" },
   skipped: { icon: MinusIcon, className: "text-muted-foreground" },
   stopped: { icon: SquareIcon, className: "text-muted-foreground" },
 };
@@ -127,6 +127,11 @@ function recordAt(record: PhoneAutomationRecord): number | null {
   return record.kind === "run" ? record.started_at_unix_ms : lineTime(record);
 }
 
+function ToneIcon({ tone }: { tone: Exclude<RecordTone, "running"> }) {
+  const { icon: Icon, className } = TONE[tone];
+  return <Icon aria-hidden="true" className={cn("size-(--size-icon) shrink-0", className)} />;
+}
+
 /** One record (B19-B22): its mark, when it started with its tags and unseen dot, and its result. */
 function Record({ record }: { record: PhoneAutomationRecord }) {
   const { t, i18n } = useInterfaceTranslation();
@@ -134,7 +139,6 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   const zone = usePhone((s) => s.automationsZone);
   const now = Date.now();
   const line = recordText(record, now, zone, language, t);
-  const { icon: Icon, className } = TONE[line.tone];
   const at = recordAt(record);
   const tag = record.kind === "run" && record.trigger !== "scheduled" ? t(record.trigger === "manual" ? "mobile.automations.manual" : "mobile.automations.missedRun") : null;
   const unseen = record.kind === "run" && !record.seen && line.tone !== "running";
@@ -142,11 +146,11 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   return (
     <div className="flex min-h-(--size-touch-target) items-center py-md" data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone}>
       <TwoLineRow
-        lead={<Icon aria-hidden="true" className={cn("size-(--size-icon) shrink-0", className)} />}
+        lead={line.tone === "running" ? <StatusMark mark="going" /> : <ToneIcon tone={line.tone} />}
         head={
           <>
             {at !== null ? <span className="shrink-0 text-title text-foreground">{whenText(at, now, zone, language, t)}</span> : null}
-            {unseen ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-agent-working" /> : null}
+            {unseen ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-primary" /> : null}
             {tag ? <span className="shrink-0 rounded-sm bg-secondary px-xs text-caption text-subtle-foreground" data-phone-automation-tag={record.kind === "run" ? record.trigger : undefined}>{tag}</span> : null}
             {at === null ? <span className="min-w-0 break-keep text-title text-foreground wrap-anywhere" data-phone-automation-result="true">{line.text}</span> : null}
           </>

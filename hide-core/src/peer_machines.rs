@@ -37,6 +37,12 @@ pub struct PeerMachine {
     /// It opens this machine.
     pub opened_by: Option<PeerOpenedBy>,
     pub connected: bool,
+    /// Connected, and both builds named `settings_copy`: a machine that
+    /// opens this one may copy its settings here, and this one may copy its
+    /// own onto a machine it opens (mission-121). Told by the daemon from
+    /// the connection's hello.
+    #[serde(default)]
+    pub settings_copy: bool,
     /// How the connection's bytes travel now; `None` while not connected.
     pub path: Option<PeerPath>,
     /// Why it is not connected, when the transport can say more than that
@@ -230,6 +236,7 @@ mod tests {
             opens: Some(PeerOpens::Active),
             opened_by: None,
             connected: true,
+            settings_copy: false,
             path: Some(PeerPath::Direct),
             reason: None,
             update: None,

@@ -25,7 +25,11 @@ impl SessionMetadata {
     pub(crate) fn of_label(record: &super::store::PaneRecord) -> Self {
         Self {
             native_title: record.facts.title.clone(),
-            manual_title: record.facts.custom_title.clone(),
+            // A complete read's, as the ledger keeps it (`session_names`).
+            manual_title: match &record.facts.custom_title_read {
+                crate::session_names::Settled::Read(title) => title.clone(),
+                crate::session_names::Settled::Unread => None,
+            },
             goal: record.goal.clone(),
             summary: record.line.clone(),
             created_prs: record

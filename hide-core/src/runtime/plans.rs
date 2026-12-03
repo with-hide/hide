@@ -21,6 +21,7 @@ use super::Runtime;
 use crate::coordination::{PlanAdmission, PlanLink, refusal};
 use crate::delivery::Actor;
 use crate::links::ledger::{LedgerAnswer, LedgerCall, LedgerUpdate, SessionIdentity};
+use crate::missions::Node;
 use crate::model::{AskSubject, OpenAskSnapshot, OpenAsksSnapshot, SidebarAgentSnapshot};
 use crate::plans::{
     self, ChildPlace, Delegation, DelegationState, Evidence, PLAN_LIMIT, Plan, PlanCommand,
@@ -139,7 +140,7 @@ struct Laid {
 /// next raise, is another.
 mod ask_id {
     use crate::links::ledger::SessionIdentity;
-    use crate::missions::{Attention, Mission, MissionNode};
+    use crate::missions::{Attention, Mission, Node};
     use crate::plans::Plan;
 
     /// A question the session put to the operator, by the session and the
@@ -173,11 +174,7 @@ mod ask_id {
     }
 
     /// A node's attention, by the mission's count of raises that names it.
-    pub(super) fn attention(
-        mission: &Mission,
-        node: &MissionNode,
-        attention: &Attention,
-    ) -> String {
+    pub(super) fn attention(mission: &Mission, node: Node<'_>, attention: &Attention) -> String {
         format!("attention:{}/{}#{}", mission.id, node.key, attention.key)
     }
 
@@ -193,15 +190,9 @@ pub struct PlansSnapshot {
     pub items: Vec<PlanView>,
 }
 
-/// The identity a row's session is saved under.
+/// The identity a row's session is saved under, as a plan's session is.
 fn row_session(device: &str, agent: &SidebarAgentSnapshot) -> Option<SessionIdentity> {
-    Some(SessionIdentity {
-        device_id: device.to_owned(),
-        agent: hide_session::Agent::from_kind(&agent.agent_kind)?
-            .as_str()
-            .to_owned(),
-        session_id: agent.session_id.clone()?,
-    })
+    super::links::session_of(device, &agent.agent_kind, agent.session_id.as_deref()?)
 }
 
 /// Whether a core question still stands on `agent`'s row: a question the
@@ -793,7 +784,7 @@ impl Runtime {
         session: &SessionIdentity,
     ) -> PlanContext {
         let ledger = self.delivery_state().ok();
-        let worker_of = |node: &crate::missions::MissionNode| {
+        let worker_of = |node: Node<'_>| {
             node.agent_id.as_deref().is_some_and(|id| {
                 ledger.as_ref().is_some_and(|ledger| {
                     ledger
@@ -803,7 +794,7 @@ impl Runtime {
                 })
             })
         };
-        let checker_of = |node: &crate::missions::MissionNode| {
+        let checker_of = |node: Node<'_>| {
             node.criteria.iter().find_map(|line| {
                 line.checkers
                     .iter()
@@ -826,7 +817,7 @@ impl Runtime {
             .iter()
             .filter(|mission| mission.status.open())
             .find_map(|mission| {
-                let (node, line) = mission.nodes.iter().find_map(|node| {
+                let (node, line) = mission.nodes().find_map(|node| {
                     if worker_of(node) {
                         Some((node, None))
                     } else {
@@ -857,13 +848,13 @@ impl Runtime {
                 Some(MissionWork {
                     mission: mission.id.clone(),
                     node: node.key.clone(),
-                    scope: match mission.scope {
+                    scope: match mission.blueprint.scope {
                         crate::missions::MissionScope::Pr => "pr",
                         crate::missions::MissionScope::Merge => "merge",
                     }
                     .to_owned(),
                     range: if own.is_empty() {
-                        node.title.clone()
+                        node.plan.title.clone()
                     } else {
                         own.join("; ")
                     },
@@ -874,17 +865,11 @@ impl Runtime {
             });
         let conductor = self.missions.book.conducted_open(actor).map(|mission| {
             let count = |pick: fn(crate::missions::NodeStatus) -> bool| {
-                u32::try_from(
-                    mission
-                        .nodes
-                        .iter()
-                        .filter(|node| pick(node.status))
-                        .count(),
-                )
-                .unwrap_or(u32::MAX)
+                u32::try_from(mission.nodes().filter(|node| pick(node.status)).count())
+                    .unwrap_or(u32::MAX)
             };
             // A node its worker reported done while lines are left (B22).
-            let reported = |node: &crate::missions::MissionNode| {
+            let reported = |node: Node<'_>| {
                 let Some(ledger) = ledger.as_ref() else {
                     return false;
                 };
@@ -905,13 +890,12 @@ impl Runtime {
                 Vec::new()
             } else {
                 mission
-                    .nodes
-                    .iter()
+                    .nodes()
                     .filter(|node| {
                         !node.status.finished()
-                            && node.kind != crate::missions::NodeKind::Wait
-                            && reported(node)
-                            && !self.node_unmet(mission, node).is_empty()
+                            && node.plan.kind != crate::missions::NodeKind::Wait
+                            && reported(*node)
+                            && !self.node_unmet(mission, *node).is_empty()
                     })
                     .map(|node| node.key.clone())
                     .collect()
@@ -1325,8 +1309,8 @@ impl Runtime {
             if !mission.status.asks() {
                 continue;
             }
-            for node in &mission.nodes {
-                let Some(attention) = &node.attention else {
+            for node in mission.nodes() {
+                let Some(attention) = &node.state.attention else {
                     continue;
                 };
                 // Only a raise the operator settles is laid on a row: a raise
@@ -1337,7 +1321,7 @@ impl Runtime {
                 }
                 let since = attention.since_unix_ms;
                 let subject = AskSubject::MissionAttention {
-                    node: node.title.clone(),
+                    node: node.plan.title.clone(),
                     reason: attention.reason,
                     unmet: if attention.reason == crate::missions::AttentionReason::CloseRefused {
                         u32::try_from(self.unmet_done_nodes(mission).len()).unwrap_or(u32::MAX)
@@ -1367,7 +1351,7 @@ impl Runtime {
         &self,
         ledger: Option<&crate::delivery::ledger::Ledger>,
         mission: &crate::missions::Mission,
-        node: &crate::missions::MissionNode,
+        node: Node<'_>,
     ) -> Option<Asked> {
         let conductor = self
             .conductor_present(&mission.conductor.actor)
@@ -1393,7 +1377,7 @@ impl Runtime {
         &self,
         ledger: Option<&crate::delivery::ledger::Ledger>,
         mission: &crate::missions::Mission,
-        node: &crate::missions::MissionNode,
+        node: Node<'_>,
     ) -> bool {
         self.mission_attention_row(ledger, mission, node)
             .is_some_and(|asked| self.plans.laid.values().any(|laid| laid.asked == asked))
@@ -1634,7 +1618,7 @@ impl Runtime {
                 .any(|spawn| spawn.plan.is_some() && spawn.child.as_deref() == Some(own))
                 || self.missions.book.missions.iter().any(|mission| {
                     mission.status.open()
-                        && mission.nodes.iter().any(|node| {
+                        && mission.nodes().any(|node| {
                             node.agent_id.as_deref() == Some(own)
                                 || node.criteria.iter().any(|line| {
                                     line.checkers

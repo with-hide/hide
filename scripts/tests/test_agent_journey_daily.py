@@ -9,6 +9,8 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -20,7 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent_journey import account, daily  # noqa: E402
+from agent_journey import account, daily, runner_python  # noqa: E402
 from agent_journey.cli import require_new_report_folder  # noqa: E402
 from agent_live_check.protection import ProtectionError  # noqa: E402
 from agent_live_check.runtime import kept_login  # noqa: E402
@@ -111,6 +113,73 @@ assert {key: os.environ.get(key) for key in before} == before
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
+class OlderPython(unittest.TestCase):
+    """`request` and `status` are asked over SSH, whose `python3` on macOS is
+    the system's 3.9, under which the runner's code fails to import: on
+    2026-12-01 `status` answered only `failed: TypeError` (runner_python.py)."""
+
+    ENTRY = Path(daily.__file__).parents[1] / "agent-journey-daily.py"
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="journey-python-"))
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        self.started = []
+
+    def launch_agent(self, interpreter):
+        """The LaunchAgent `setup` writes (daily.plist), set up under `interpreter`."""
+        path = runner_python.launch_agent(self.home)
+        path.parent.mkdir(parents=True)
+        with mock.patch.object(daily.sys, "executable", interpreter), \
+                mock.patch.object(daily, "journey_root", return_value=self.home / "journey"):
+            program = daily.plist({})
+        with open(path, "wb") as stream:
+            plistlib.dump(program, stream)
+
+    def handoff(self, version, executable="/usr/bin/python3"):
+        return runner_python.handoff([str(self.ENTRY), "status"], version=version, executable=executable,
+                                     home=self.home, execv=lambda program, argv: self.started.append((program, argv)))
+
+    def test_an_older_python_starts_the_command_under_the_launch_agents_interpreter(self):
+        self.launch_agent("/opt/runner/bin/python3.14")
+        self.assertIsNone(self.handoff((3, 9, 6)))
+        self.assertEqual(self.started, [("/opt/runner/bin/python3.14",
+                                         ["/opt/runner/bin/python3.14", "-X", "utf8", str(self.ENTRY), "status"])])
+
+    def test_a_python_new_enough_runs_the_command_itself(self):
+        self.launch_agent("/opt/runner/bin/python3.14")
+        self.assertIsNone(self.handoff((3, 12, 0)))
+        self.assertEqual(self.started, [])
+
+    def test_an_older_python_with_no_interpreter_to_start_says_what_it_needs(self):
+        refusal = "agent-journey-daily: needs Python 3.12 or newer"
+        self.assertTrue(self.handoff((3, 9, 6)).startswith(refusal))
+        # Named, but the one already running: starting it again would never end.
+        self.launch_agent("/usr/bin/python3")
+        self.assertTrue(self.handoff((3, 9, 6)).startswith(refusal))
+        self.assertEqual(self.started, [])
+
+    def test_status_prints_the_newest_record(self):
+        record = json.dumps({"format": 1, "request": "0123abcd", "run": "ok"})
+        (self.home / "journey").mkdir()
+        (self.home / "journey" / daily.RECORD).write_text(record)
+        printed = io.StringIO()
+        with mock.patch.object(daily.account, "dedicated", return_value=True), \
+                mock.patch.object(daily, "journey_root", return_value=self.home / "journey"), \
+                contextlib.redirect_stdout(printed):
+            code = daily.main(["status"])
+        self.assertEqual((code, printed.getvalue()), (0, record + "\n"))
+
+    @unittest.skipUnless(Path("/usr/bin/python3").is_file(), "the system Python an SSH command finds")
+    def test_the_system_python_reaches_the_runner(self):
+        # macOS's is 3.9; it hands the command to the LaunchAgent's Python,
+        # whose runner answers, here that this is not the journey account.
+        self.launch_agent(sys.executable)
+        done = subprocess.run(["/usr/bin/python3", str(self.ENTRY), "status"], capture_output=True, text=True,
+                              timeout=60, env={**os.environ, "HOME": str(self.home)})
+        self.assertEqual((done.returncode, done.stdout, done.stderr),
+                         (2, "", "refused: this is not the journey account (scripts/agent_journey/account.py)\n"))
+
+
 class Summary(unittest.TestCase):
     def test_each_agent_reads_as_what_the_journey_saw(self):
         rows = {row["id"]: row for row in daily.summarize(REPORT)}
@@ -122,6 +191,16 @@ class Summary(unittest.TestCase):
         # A login held by an agent left open is not a sign-in the person must make.
         self.assertEqual(rows["pi"]["result"], "login in use")
         self.assertEqual(rows["omp"]["result"], "not measured")
+
+    def test_an_agent_its_provider_refused_inside_the_run_names_the_cell_and_no_reason(self):
+        report = {"agents": [{"id": "grok", "version": "grok 1.0.52", "provider_limit": {
+                      "cell": "letter_busy", "reason": "provider usage limit: the agent's screen shows its usage limit",
+                      "failure": "no assistant message carries JOURNEY-1"}}],
+                  "table": {"grok": cells(start="pass", letter_busy="not measured", resume="not measured")}}
+        grok = daily.summarize(report)[0]
+        self.assertEqual((grok["result"], grok["failed"], grok["limit"]), ("pass", [], "letter_busy"))
+        self.assertNotIn("usage", json.dumps(grok))
+        self.assertNotIn("limit", daily.summarize(REPORT)[1])
 
     def test_an_agents_own_state_goes_beside_hides_failure_never_over_it(self):
         # A resume Hide broke stays failed when the agent's login expires
@@ -440,7 +519,7 @@ class Runner(unittest.TestCase):
 
     def test_store_measurement_preserves_every_file_even_old_open_sessions(self):
         paths = [self.write(name, 400, 30) for name in (
-            ".codex/auth.json", ".local/share/opencode/opencode.db",
+            ".codex/auth.json", ".gemini/antigravity-cli/conversations/f.pb",
             ".claude/projects/-probe/a.jsonl", ".omp/agent/sessions/-probe/b.jsonl",
             ".omp/agent/sessions/-probe/.b.jsonl.lock.os", ".grok/sessions/probe/c/updates.jsonl",
             ".codex/sessions/2026/11/27/rollout-d.jsonl", ".pi/agent/sessions/probe/e.jsonl")]

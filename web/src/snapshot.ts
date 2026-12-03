@@ -1648,6 +1648,8 @@ export type MissionGate = {
   long_wait_at_unix_ms: number | null;
   via: MissionGateVia | null;
   said: string | null;
+  /** How many cells of the node's steps bar stand before its 👤 pin, decided by the core for the desktop and the phone (`gate_pin`); absent with no bar and from a core before it, which draws no pin. */
+  pin?: number;
 };
 
 /** A waiting node's pull request or branch (`external`), the shape the branch line reads. */
@@ -1865,7 +1867,8 @@ export type MissionNodeWait = { why: string; until_unix_ms: number; mission: boo
 /** A node in progress as the core reads its worker (`NodeWork`): working, resting while the node waits on `on`, asleep while Hide holds its worker asleep (a sleep, not a wait), stopped with nothing to wait on since `since_unix_ms` (why when its hook said), or with no worker since `since_unix_ms` (absent until a warning judgment saw it, and from a core before it). */
 export type MissionNodeWork =
   | { state: "working" }
-  | { state: "waiting"; on: MissionWaitingOn }
+  /** A waiting node has no worker and no work (`node_work`), so a worker never waits on a target. */
+  | { state: "waiting"; on: Exclude<MissionWaitingOn, { kind: "target" }> }
   | { state: "asleep" }
   | { state: "stopped"; cause: MissionStopCause | null; since_unix_ms: number }
   | { state: "no_worker"; since_unix_ms?: number | null };
@@ -1886,6 +1889,8 @@ export type MissionWaitingOn =
   | { kind: "nodes"; keys: string[] }
   /** The merge of the pull request it stacks on comes first (`WaitingOn::Below`). */
   | { kind: "below"; node: string }
+  /** A waiting node's target while its wait is open (`WaitingOn::Target`); its card says the target from `wait_target`. */
+  | { kind: "target"; target: MissionWaitTarget }
   | { kind: "decision" | "blocked" | "start" | "worker" | "review" | "verify" | "ci" | "merge" | "conductor" };
 
 /** A node's review or verification rounds (`ReviewRounds`): the line, the distinct heads its checkers answered, and the rounds the mission's strength allows. */
@@ -2199,6 +2204,8 @@ export type OpenedView = {
   comments: number;
   /** The operator has not looked at it since the agent opened it (PRD unseen-agent-views B10); absent when they have. */
   unseen?: boolean;
+  /** When it was last opened, in unix milliseconds: the stamp the list is ordered by; absent for a View stored before opens were stamped. */
+  opened_unix_ms?: number;
 };
 
 /**
@@ -2613,6 +2620,10 @@ export type StoreItem = {
   /** A skill's own description, when its SKILL.md gives one. */
   description?: string | null;
   server?: McpServer | null;
+  /** The MCP server's keys that hold no value on this machine, as a copy from another machine leaves them until they are typed. */
+  empty_keys?: string[];
+  /** What another machine compares its own item with: a skill's files or an MCP server's spec, never a key value. */
+  digest?: string;
   /** The columns the operator switched off while the item is on. */
   off_for?: string[];
   cells: StoreCell[];
@@ -2890,12 +2901,12 @@ export type AiProvider = {
   /** The connected device this row's agent runs on; null or absent is the core's own machine. */
   device_id?: string | null;
   label: string;
-  /** The id the logos key the same agent by: the install kit's adapter id (`claude-code`, `codex`, `grok`, `opencode`, `pi`, `antigravity`). */
+  /** The id the logos key the same agent by: the install kit's adapter id (`claude-code`, `codex`, `grok`, `pi`, `antigravity`). */
   agent: string;
   /** `ready`, `needs_login`, `usage_limited`, `not_installed`, `unavailable`, `unsupported`, or `unread`. */
   state: string;
   headline: string;
-  /** The provider layer's own reason code (`cannot_guarantee_read_only`, `model_not_offered:<model>`), never prose. */
+  /** The provider layer's own reason code (`model_not_offered:<model>`), never prose. */
   message: string | null;
   /** The agent's program was found. */
   installed: boolean;
@@ -3435,7 +3446,7 @@ export type ProjectSuggestions = {
   intro_seen: boolean;
   status: SuggestionsStatus;
   /** `suggestions_ai` (B19). */
-  ai: "ready" | "not_ready" | "cannot_investigate";
+  ai: "ready" | "not_ready";
   /** `suggestions_github` (D-41). */
   github: "connected" | "missing";
   settings: SuggestionSettings;
@@ -3447,10 +3458,9 @@ export type ProjectSuggestions = {
 };
 
 /** An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79); `contracts/snapshot-wire-enums.json` `desk_agent`. */
-export type DeskAgentId = "claude" | "codex" | "grok" | "opencode" | "pi" | "omp" | "agy";
+export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
 export type DeskAgentState = "checking" | "ready" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
-export type DeskHostState = "idle" | "starting" | "ready" | "thinking" | "stopped";
 /** `desk_approval_state`: how a card was answered; `chosen` on the card says which kind of the agent's options was pressed. */
 export type DeskApprovalState = "waiting" | "allowed" | "rejected" | "closed";
 /** `desk_permission` (D-92): under Desk's box, `allow_all` (the default) answers every request with the agent's allow-once option, `agent` shows each request the agent makes as a card. */
@@ -3460,12 +3470,13 @@ export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "re
 /** One of the agent's own answers to a request, in the agent's order: `desk_approval` sends its `id` back. */
 export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
-export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[] };
+/** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
+export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
 export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 export type DeskChoice = { id: string; label: string };
-export type DeskMention = { kind: "session" | "project"; id: string; name: string };
+export type DeskMention = { kind: "session" | "project" | "thread"; id: string; name: string };
 /** A session a conversation line names, drawn as a chip with its row's mark now (`null` once it has no row or the line is past the newest 64). */
 export type DeskSessionChip = { pane_id: string; name: string; agent_kind: string | null; mark: RowMark | null };
 /** A mission a reply names as `@mission(<id> <title>)`, read by the core: its id and the title the reply wrote. */
@@ -3499,8 +3510,7 @@ export type DeskItem =
    * `lines_cut` how many of its oldest lines a cap dropped; `mentions` are the sessions its text names as
    * `@session(<pane> <name>)`.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; /** A compaction the agent told outside its reply (OpenCode's `/compact`), shown as one line; absent otherwise. */ compaction?: DeskCompaction }
-  | { kind: "switch"; id: number; from: DeskAgentId | null; to: DeskAgentId; carried: "all" | "trimmed" | "none" }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
@@ -3508,15 +3518,34 @@ export type DeskItem =
    * pressed (null on a card kept from before it was sent), and `refusal` the
    * line the operator sent with 거절.
    */
-  | { kind: "approval"; id: number; card: "command" | "edit" | "read" | "other"; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null }
+  | { kind: "approval"; id: number; card: DeskCardKind; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null }
   /** `detail` is the install's last line, the sign-in command for `login_needed`, or the agent's own reason for `turn_failed` when it gave one. */
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
   /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
   | { kind: "handed"; id: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
+  /** A letter a session the thread started sent the thread, its parent (PRD Hide Bot 2 B16): the sender's line, not the operator's post; `body` the whole letter, absent when it is its first line. */
+  | { kind: "letter"; id: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
+  /** The thread's agent answered a prompt of one of its sessions in that session's pane (B17): `sent` is what it typed or pressed, one line. */
+  | { kind: "answered"; id: number; agent_id: string | null; pane_id: string; name: string; sent: string; at_ms: number }
+  /**
+   * The thread's agent asks the operator (`hide thread ask`, B18, B46): `choices` in its order, `session` the session it
+   * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
+   * their own words.
+   */
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
   /** Desk started or queued a job; its card is `jobs`' entry `job_id`. */
   | { kind: "job"; id: number; job_id: string };
 
+/** The session a bot's ask is about. */
+/** The session a bot's ask is about; `agent_id` is null while that session is still being started. */
+export type DeskAskSession = { agent_id: string | null; pane_id: string; name: string };
+/** The operator's answer to a bot's ask. */
+export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number };
+
 /** `contracts/snapshot-wire-enums.json` `desk_job_state`: where a job stands for Desk; what its agent does is `DeskJobActivity`. */
+/** What an approval card asks to do. */
+export type DeskCardKind = "command" | "edit" | "read" | "other";
+
 export type DeskJobState = "queued" | "starting" | "open" | "failed" | "cancelled" | "closed" | "moved_out" | "archived";
 /** `desk_job_activity`: what a job's agent does, read from its session's sidebar row (`row.state`), whatever its place. */
 export type DeskJobActivity = "working" | "asking" | "done" | "sleeping";
@@ -3568,6 +3597,8 @@ export type DeskMission = { id: string; title: string; status: MissionStatus; do
 /** One session Desk started or queued; `id` is the spawn's intent, `pane_id` its thread's key. */
 export type DeskJob = {
   id: string;
+  /** The Hide Bot thread that started it (D-28), none for a session no thread holds. */
+  thread?: number | null;
   agent_id: string | null;
   pane_id: string | null;
   title: string;
@@ -3591,7 +3622,7 @@ export type DeskJob = {
   /** Why a failed start failed. */
   failure: DeskJobFailure | null;
   ask: DeskAskKind | null;
-  /** The sidebar row's mark, drawn with `StatusMark`; `mark_read` is its hollow read ask. */
+  /** The sidebar row's mark, drawn with `StatusMark`; `mark_read` dims it as a read ask. */
   mark: RowMark | null;
   mark_read: boolean;
   machine: string | null;
@@ -3602,8 +3633,6 @@ export type DeskJob = {
   /** The panes of a Conductor's workers. */
   workers: string[];
 };
-/** How a compaction the agent told outside its reply ended: done, or not with the agent's own reason. */
-export type DeskCompaction = { done: boolean; reason: string | null };
 
 /** One of the agent's own commands (ACP slash commands): `name` as the operator types it to run it (`/compact`, or Codex's `$skill` as the agent names it); `hint` is what follows it. */
 export type DeskCommand = { name: string; description: string; hint?: string };
@@ -3633,6 +3662,8 @@ export type DeskCommands = { lists: Partial<Record<DeskAgentId, DeskCommand[]>>;
 export type DeskMentions = {
   sessions: { id: string; name: string; agent_kind: string; mark: RowMark; detail: string | null; parent: string | null; project: string; branch: string | null; last_prompt_at_unix_ms: number | null }[];
   projects: { id: string; name: string; sessions: string[] }[];
+  /** Hide Bot's newest threads, at most 200, newest first (D-14). */
+  threads?: { number: number; title: string; state: DeskThreadState }[];
 };
 
 /**
@@ -3767,12 +3798,8 @@ export type AutomationsSection = {
 export type DeskSection = {
   selection: { agent: DeskAgentId | null; model: string | null; effort: string | null };
   agents: DeskAgent[];
-  host: { state: DeskHostState; detail: string | null };
-  /** `generation` moves on 새 대화; `dropped` items left the front past the cap. */
-  conversation: { generation: number; items: DeskItem[]; dropped: number; queued: DeskQueuedMessage[]; /** The most messages that wait at once, and whether that many do now: one more is refused. */ queued_max: number; queued_full: boolean; /** The line stands still because the agent refused its first message (sign-in, a session that did not open): it goes on a new send or a restart. */ queued_held: boolean; /** ■ stopped the line (`멈춤`): nothing goes until a message's `보내기` or `▶ 이어 보내기`. */ queued_paused: boolean; /** What `모두 지우기` took, while `되돌리기` brings it back. */ queued_cleared?: InputQueueCleared };
-  approvals_waiting: number;
   /** `enabled` is Settings › Labs › Desk's switch, off by default (D-76): off, no entry to Desk is drawn. */
-  settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
+  settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
   lane: DeskLane;
 };
@@ -3839,12 +3866,124 @@ export type DeskRecord = {
 /** The `desk_live` section: the reply being written, `null` between turns. */
 /** What Desk's agent does with its newest tool call, in the working line's words. */
 export type DeskStepKind = "sessions" | "files" | "letters" | "starts" | "other";
+/** Each running turn by its thread's number (PRD hide-bot-threads). */
+export type DeskLive = { threads?: Record<string, DeskLiveTurn> };
+
 /**
- * The turn under way: its reply so far, when it started, what its newest tool call does while the agent has written
- * nothing since, what it did so far besides its words (`lines`, as its reply will keep them, and `lines_cut`), and the
- * sessions and missions its reply names so far, each read once its token closed.
+ * One turn being written in a thread (`desk_live.threads`): its reply so far, when it started, what its newest tool
+ * call does while the agent has written nothing since, what it did so far besides its words (`lines`, as its reply
+ * will keep them, and `lines_cut`), and the sessions and missions its reply names so far, each read once its token
+ * closed.
  */
-export type DeskLive = { text: string | null; started_at_ms: number | null; step?: DeskStepKind | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions?: DeskSessionChip[]; missions?: DeskMissionMention[] };
+export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[] };
+
+/** A thread's state (D-11), first that holds: asking, thinking, waiting, stopped, working, done (`snapshot-wire-enums.json` `desk_thread_state`). */
+export type DeskThreadState = "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
+
+/** Why a thread's agent cannot take a message now (D-10; `desk_thread_blocked`). */
+export type DeskThreadBlocked = "agent_off" | "not_installed" | "signed_out" | "node_missing" | "install_failed";
+
+/** The last reply's preview: its first line of words, else its session card or the letter it handed. */
+export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; job_id: string } | { kind: "handed"; name: string; line: string };
+
+/** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
+export type DeskThreadRow = {
+  number: number;
+  opener: { kind: "operator" };
+  at_unix_ms: number;
+  last_at_unix_ms: number;
+  /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
+  agent: DeskAgentId | null;
+  /** The first line of the first post, 120 characters. */
+  title: string;
+  /** The first post cut at 400 bytes. */
+  text: string;
+  text_cut: boolean;
+  /** Every file the first post carried. */
+  files: number;
+  /** The first of them, at most three, which the row draws; the rest count as `+n` (D-31). */
+  attachments: DeskAttachment[];
+  preview: DeskThreadPreview | null;
+  /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
+  summary: string | null;
+  replies: number;
+  sessions: number;
+  state: DeskThreadState;
+  /** The place in the seat line while `waiting`, from 1. */
+  wait: number | null;
+  unread: boolean;
+  /** Its state as the sidebar's status mark draws a task row's (D-30); unread is never in it. */
+  mark: RowMark;
+  /** A `turn` drawn dimmed: its ask has left Needs You (a read question Hide AI read). */
+  mark_read: boolean;
+  blocked: DeskThreadBlocked | null;
+  rev: number;
+};
+
+/** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. `id` is `desk:<thread>:<item>`, the card's or the reply's item, so a new card or question is a new id. */
+export type DeskThreadAsk = {
+  id: string;
+  thread: number;
+  title: string;
+  since_unix_ms: number;
+  /**
+   * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
+   * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the
+   * step is one only a person takes (B17, B19, B45).
+   */
+  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string };
+};
+
+/**
+ * The `desk_threads` section: the newest 50 rows, the live rows older than
+ * them, the head's counts and the Needs You rows. A thread's body is read by
+ * `desk_thread_call` `read`, never sent here.
+ */
+export type DeskThreadsSection = {
+  /** The newest threads, oldest first; the list starts here. */
+  rows: DeskThreadRow[];
+  more: boolean;
+  /** Live threads older than `rows[0]`, oldest first, at most 200; never drawn in the list. */
+  live_rows: DeskThreadRow[];
+  live_more: number;
+  /** Moves when the sweep deletes threads: read again every thread held in neither list. */
+  sweep_rev: number;
+  counts: { asking: number; active: number };
+  asking: number[];
+  active: number[];
+  unread: boolean;
+  asks: DeskThreadAsk[];
+  /** The thread folder holds an index this build cannot read: nothing can be posted or read. */
+  unreadable: boolean;
+};
+
+/** A page of a thread (`desk_thread_call` `read`). */
+export type DeskThreadPage = {
+  row: DeskThreadRow;
+  agent: DeskAgentId | null;
+  model: string | null;
+  effort: string | null;
+  /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
+  head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
+  /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
+  items: DeskItem[];
+  more: boolean;
+  queued: DeskQueuedMessage[];
+  queued_max: number;
+  queued_paused: boolean;
+  queued_held: boolean;
+  queued_cleared: InputQueueCleared | null;
+  spawned: { job_id: string; pane_id: string | null; card: DeskJob | null }[];
+  cards: DeskJob[];
+  records: DeskRecord[];
+  gone_threads: number[];
+};
+
+/** Older threads (`desk_thread_call` `list`), oldest first, at most 50. */
+export type DeskThreadListPage = { rows: DeskThreadRow[]; more: boolean };
+
+/** A waiting post taken back (`desk_thread_call` `cancel`); its files are held 10 minutes for the box. */
+export type DeskThreadCancelled = { text: string; mentions: DeskMention[]; kept: DeskAttachment[] };
 
 /** The `suggestions` section: absent until the Hide AI tool opens a Project. */
 export type SuggestionsSection = { project: ProjectSuggestions | null };
@@ -4037,7 +4176,7 @@ export type SessionThreadFailure = "no_record" | "refused";
 /** Whether the pane still runs the thread's session (`session_thread_pane`); input goes only to `same`. */
 export type SessionThreadPane = "same" | "changed" | "gone";
 /** The read of the page before the oldest (`session_thread_older`). */
-export type SessionThreadOlder = "idle" | "loading" | "capacity" | "failed";
+export type SessionThreadOlder = "idle" | "loading" | "failed";
 /** What became of the input box's words (`session_thread_input_state`): `queued` took them into the pane's waiting line; `reason` is a refusal's code. */
 export type SessionThreadInput = { request_id: string; state: "sending" | "sent" | "queued" | "refused"; reason?: string };
 /** Why a waiting line did not go (`input_queue_failure`, PRD desk-queue B23, B24). */
@@ -4055,6 +4194,8 @@ export type InputQueueCleared = { count: number; until_unix_ms: number; refused?
 export type QueueAction = "remove" | "send" | "resume" | "clear" | "restore";
 /** `stalled`: the line typed last opened no turn the core could see, so the next waits for `▶ 이어 보내기` or the agent's next move. */
 export type InputQueue = { state: "waiting" | "paused"; lines: InputQueueLine[]; max: number; full: boolean; stalled?: boolean; cleared?: InputQueueCleared };
+/** Words left in the pane's terminal input, as the strip above the box shows them; `refused` after a send the core held back for them (`docs/delivery.md`, Words left in the terminal's input). */
+export type ThreadLeftover = { text: string; refused: boolean };
 export type SessionThreadSection = {
   /** Advances with every open; an older page or an input answers only this one. */
   generation: number;
@@ -4076,6 +4217,8 @@ export type SessionThreadSection = {
   input: SessionThreadInput | null;
   /** The pane's waiting line; null while it holds none. */
   queue: InputQueue | null;
+  /** Words the pane's terminal input holds; null while it holds none, absent from a core before the strip. */
+  leftover?: ThreadLeftover | null;
   /** The model and effort the session runs with as Hide knows them: its start's, or the last the session input changed; each absent for the CLI's own. */
   choice: { model?: string; effort?: string };
 };
@@ -4382,6 +4525,8 @@ export type SnapshotRest = {
     machine_profiles?: MachineProfiles;
     /** What Settings › Agents' last profile request came to; absent until one was made. */
     agent_profile_answer?: AgentProfileAnswer;
+    /** Each computer copying its settings onto this one, by its key, while it is connected (mission-121): its preview, how each chosen item ended and what is left to do here. */
+    settings_copy?: Record<string, import("./settingsCopy").SettingsCopy>;
     /** What the latest store requests came to, oldest first and bounded; a request finds its own by id (PRD skill-mcp-manager). */
     store_answers?: StoreAnswer[];
     /** The installs and updates agents asked for that wait on the operator's confirm (B32). */
@@ -4393,6 +4538,8 @@ export type SnapshotRest = {
     /** Bounded read-only hover text; never an attachment or a focus request. */
     pane_move_preview?: { request_id: string; tab_id: string; phase: "preparing" | "ready" | "failed"; panes: { pane_id: string; text: string }[]; message?: string | null } | null;
     tab_rename?: { request_id: string; tab_id: string; label: string; phase: "pending" | "succeeded" | "failed" } | null;
+    /** The answer to the last `session_rename` (`SessionNameField`). */
+    session_rename?: { request_id: string; phase: "succeeded" | "failed" } | null;
     pane_focus_request?: PaneFocusRequest | null;
     /** The answers to the latest `browser_open` events that named themselves, oldest first and bounded. */
     browser_opens?: import("./viewLayout").BrowserOpenReceipt[];

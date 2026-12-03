@@ -123,6 +123,11 @@ export type Peer = {
    * the alias, which is this computer's own.
    */
   ssh?: { blocked: PeerSshBlocked } | null;
+  /**
+   * Connected, and both builds copy settings (hide-core `PeerMachine::settings_copy`):
+   * a computer that opens this one may copy its settings here. Absent from an older daemon.
+   */
+  settings_copy?: boolean;
 };
 
 /** Why an SSH route waits for the operator (`contracts/snapshot-wire-enums.json`: `peer_ssh_blocked`). */

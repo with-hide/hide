@@ -265,19 +265,20 @@ class Download(unittest.TestCase):
 
     def test_every_started_agent_has_its_full_access_flag_in_the_contract(self):
         flags = install.full_access_flags()
-        self.assertEqual(flags["opencode"], ["--auto"])
+        self.assertEqual(flags["omp"], ["--auto-approve"])
         self.assertEqual(flags["pi"], [])
         self.assertEqual(install.full_access_words("codex"),
                          ["-c", "approval_policy=never", "-c", "sandbox_mode=danger-full-access"])
 
     def test_a_cli_whose_help_lists_its_full_access_flag_installs(self):
-        self.assertEqual(self.install_kind("opencode", "      --auto  run without asking\n")[0], 0)
+        help_text = "  --dangerously-skip-permissions  run without asking\n  --settings <file>\n"
+        self.assertEqual(self.install_kind("claude", help_text)[0], 0)
 
     def test_a_cli_whose_help_lacks_its_full_access_flag_fails_the_install(self):
         # A longer option that starts with the flag is not the flag.
         with self.assertRaises(SystemExit) as stopped:
-            self.install_kind("opencode", "      --auto-later\n")
-        self.assertIn("--help lists no --auto", str(stopped.exception))
+            self.install_kind("claude", "  --dangerously-skip-permissions-later\n  --settings <file>\n")
+        self.assertIn("--help lists no --dangerously-skip-permissions,", str(stopped.exception))
 
     def test_codex_installs_when_its_full_access_words_render_full_access(self):
         # Codex 0.166.0's prompt input with those words (measured 2026-11-01).

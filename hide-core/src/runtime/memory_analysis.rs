@@ -5,7 +5,7 @@
 //! and of each linked device, whatever the screen shows, each read
 //! through its own node's link. For each of its sessions it records the
 //! receipts a live pane's label read cannot see (a session started outside
-//! the engine, or whose pane is gone), from a JSONL file or OpenCode's database,
+//! the engine, or whose pane is gone), from its JSONL file,
 //! and analyzes a session once its conversation has been quiet for
 //! [`MEMORY_QUIESCENCE_MS`] or its pane closed. A pass runs on
 //! a worker off the runtime lock; the lock is taken only to report a
@@ -74,9 +74,8 @@ const COMPARISON_TEXT_LIMIT_BYTES: usize = 16 * 1024;
 const FAILED_READS_LIMIT: usize = 4096;
 
 /// The session read failures the log already has: each by its kind and
-/// session, with the version of the conversation it failed on (a file's size
-/// and modification time; an OpenCode session's message count and newest
-/// write).
+/// session, with the version of the conversation it failed on (its file's
+/// size and modification time).
 type FailedReads = HashMap<(&'static str, MemorySession), (u64, Option<u64>)>;
 
 /// Memory's background state on the runtime, owned by this module.
@@ -1516,9 +1515,8 @@ fn walk_project(
     }
     // Memory walks and analyzes the sessions of agents the node holding them
     // reads for Memory, through their conversation reader: a JSONL file's
-    // (Claude Code, Codex, Grok, Pi, omp, agy) by byte offset, and OpenCode's
-    // database by message index, each with the same receipts, eligibility,
-    // daily cap and cursor rules (D-16). A session the node has no such
+    // (Claude Code, Codex, Grok, Pi, omp, agy) by byte offset, each with the
+    // same receipts, eligibility, daily cap and cursor rules (D-16). A session the node has no such
     // reader for, an older node's or Cursor's, is one Memory does not read,
     // never a failed read.
     let reads = |session: &ProjectSession, feature| {
@@ -1752,8 +1750,8 @@ fn own_home<'a>(
 /// What a Project's walk decides from besides the store it writes and the
 /// clock: each listed session with its file's stamp and whether a pane holds
 /// it, let it go or an agent started it, and whether Hide AI may be asked and
-/// the Project waits for a retry. `None` when a session has no stamp
-/// (OpenCode's, an older node's), so its Project is walked on every pass.
+/// the Project waits for a retry. `None` when a session has no stamp (an
+/// older node's), so its Project is walked on every pass.
 fn walk_key(input: &PassInput, project_id: &str, sessions: &[ProjectSession]) -> Option<String> {
     let mut parts = vec![
         project_id.to_owned(),
@@ -3755,7 +3753,7 @@ mod tests {
             let root = temp.path().join("project");
             std::fs::create_dir_all(root.join("src")).unwrap();
             std::fs::write(root.join("src/lib.rs"), "").unwrap();
-            let root = std::fs::canonicalize(root).unwrap();
+            let root = hide_platform::fs::identity::canonical(root).unwrap();
             let node: Arc<dyn NodeLink> = Arc::new(hide_node::Local::new(Some(home.clone())));
             let identity = project_identity(
                 node.as_ref(),
@@ -4998,410 +4996,6 @@ mod tests {
         age(31);
         assert_eq!(fixture.pass(false, false), ["analyzing", "learned one"]);
         assert_eq!(fixture.calls(), 1);
-    }
-
-    #[test]
-    fn an_opencode_session_is_analyzed_once_by_message_and_its_report_ends_by_that_analysis() {
-        // B13, D-16 and PRD memory-stale-cards D-14 for OpenCode: its sessions
-        // live in OpenCode's database and are read message by message, so its
-        // cursors and a report's place count messages, not bytes.
-        const OPENCODE: &str = "ses_0a1b2c3d4e5f60718293a4b5c6";
-        let fixture = Fixture::new();
-        let directory = fixture._temp.path().join("home/.local/share/opencode");
-        std::fs::create_dir_all(&directory).unwrap();
-        let connection = rusqlite::Connection::open(directory.join("opencode.db")).unwrap();
-        connection
-            .execute_batch(include_str!(
-                "../../../hide-session/tests/fixtures/adapters/opencode-1.18.30/opencode.sql"
-            ))
-            .unwrap();
-        let checkout = fixture.root.to_string_lossy().into_owned();
-        connection
-            .execute(
-                "UPDATE session SET directory = ?1, time_updated = ?2",
-                rusqlite::params![checkout, now_ms() as i64],
-            )
-            .unwrap();
-        let auth = fixture
-            .store()
-            .receipt_auth_tag(
-                &fixture.project_id,
-                "opencode",
-                OPENCODE,
-                "UserPromptSubmit",
-                "m1@1",
-            )
-            .unwrap();
-        let receipt = format!(
-            "<hide-memory-receipt event=\"UserPromptSubmit\" count=\"1\" items=\"m1@1\" auth=\"{auth}\" />"
-        );
-        connection
-            .execute(
-                "INSERT INTO part VALUES ('prt_hide', 'msg_01', ?1, 1790989200001, 1790989200001, ?2)",
-                rusqlite::params![
-                    OPENCODE,
-                    json!({"type": "text", "synthetic": true,
-                        "text": format!("<system-reminder>\n{receipt}\n</system-reminder>")})
-                    .to_string()
-                ],
-            )
-            .unwrap();
-        let key = ("opencode", OPENCODE.to_owned());
-        let delivered = || {
-            fixture
-                .store()
-                .item_by_number(&fixture.project_id, 1)
-                .unwrap()
-                .unwrap()
-                .provided_session_count
-        };
-        let analyzed_to = || {
-            fixture
-                .store()
-                .load_cursor(
-                    CursorReader::Analysis,
-                    &fixture.project_id,
-                    "opencode",
-                    OPENCODE,
-                )
-                .unwrap()
-                .map(|cursor| cursor.byte_offset)
-        };
-        let sent = |call: usize| -> Value {
-            serde_json::from_str(&fixture.backend.inputs.lock().unwrap()[call]).unwrap()
-        };
-        let events = |sent: &Value| {
-            sent["new_events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|event| {
-                    (
-                        event["offset"].as_u64().unwrap(),
-                        event["kind"].as_str().unwrap().to_owned(),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-
-        // A live pane's label read owns the session: the walk records only
-        // the fixture's Claude Code session, and nothing is analyzed.
-        assert!(fixture.pass_for(key.clone(), true, false).0.is_empty());
-        assert_eq!(delivered(), 1);
-        // Outside a pane the walk records its receipt, once; a session
-        // written a moment ago is not quiet, so it is not analyzed yet.
-        assert!(fixture.pass_for(key.clone(), false, false).0.is_empty());
-        assert_eq!(delivered(), 2);
-        assert!(fixture.pass_for(key.clone(), false, false).0.is_empty());
-        assert_eq!(delivered(), 2);
-        assert_eq!((fixture.calls(), analyzed_to()), (0, None));
-
-        // Its pane closed: one call carries the operator's request, the
-        // letter as its sender's and the image (message 0, 3 and 4) and the
-        // answer (message 5), never the text OpenCode or Hide's plugin added,
-        // and the cursor stands after the sixth and last message.
-        fixture.answer(&[]);
-        assert_eq!(
-            fixture.pass_for(key.clone(), false, true).0,
-            ["analyzing", "learned one"]
-        );
-        assert_eq!(fixture.calls(), 1);
-        let first = sent(0);
-        assert_eq!(
-            events(&first),
-            [
-                (0, "human".to_owned()),
-                (3, "letter".to_owned()),
-                (4, "human".to_owned()),
-                (5, "assistant".to_owned()),
-            ]
-        );
-        assert!(
-            first["new_events"][0]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("요청 보기를 만들어줘")
-        );
-        assert!(
-            !first["new_events"]
-                .to_string()
-                .contains("hide-memory-receipt")
-        );
-        assert_eq!(analyzed_to(), Some(6));
-
-        // Nothing new: a second pass asks nothing.
-        assert!(fixture.pass_for(key.clone(), false, true).0.is_empty());
-        assert_eq!((fixture.calls(), analyzed_to()), (1, Some(6)));
-
-        // The agent reports m1 from a step OpenCode is still writing; the
-        // report's place is where the conversation reached then, as the node
-        // answers it: seven messages.
-        connection
-            .execute(
-                "INSERT INTO message VALUES ('msg_07', ?1, 1790989400000, ?2, ?3)",
-                rusqlite::params![
-                    OPENCODE,
-                    now_ms() as i64,
-                    json!({"role": "assistant", "time": {"created": 1790989400000_u64}})
-                        .to_string()
-                ],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO part VALUES ('prt_09', 'msg_07', ?1, 1790989400000, 1790989400000, ?2)",
-                rusqlite::params![
-                    OPENCODE,
-                    json!({"type": "text", "text": "I reported m1 as stale."}).to_string()
-                ],
-            )
-            .unwrap();
-        let identity =
-            project_identity(fixture.node.as_ref(), &crate::node::test_node(), &checkout).unwrap();
-        let session = project_sessions(fixture.node.as_ref(), &identity, SESSION_CALL_TIMEOUT)
-            .unwrap()
-            .into_iter()
-            .find(|session| session.id == OPENCODE)
-            .unwrap();
-        let place = session_stat(fixture.node.as_ref(), &session, SESSION_CALL_TIMEOUT)
-            .unwrap()
-            .size;
-        assert_eq!(place, 7);
-        assert!(matches!(
-            fixture
-                .store()
-                .report_stale(
-                    &fixture.project_id,
-                    1,
-                    &hide_memory::StaleReporter {
-                        runtime: "opencode",
-                        session_id: OPENCODE,
-                        report_offset: Some(place),
-                    },
-                    "The operator said the hook may take 300 ms now",
-                    now_ms(),
-                )
-                .unwrap(),
-            hide_memory::StaleOutcome::Held(_)
-        ));
-        let held = || {
-            fixture
-                .store()
-                .hold(&fixture.project_id, 1, now_ms())
-                .unwrap()
-                .is_some()
-        };
-
-        // A pass that reaches the unfinished step has read up to the report,
-        // not past it: it asks nothing and the card stays held.
-        assert!(fixture.pass_for(key.clone(), false, true).0.is_empty());
-        assert_eq!((fixture.calls(), analyzed_to()), (1, Some(7)));
-        assert!(held());
-
-        // The step finishes and the operator answers: the next analysis
-        // resumes at the step, names m1 as reported, and its cursor passing
-        // the report's place ends the hold.
-        connection
-            .execute(
-                "UPDATE message SET data = ?1, time_updated = ?2 WHERE id = 'msg_07'",
-                rusqlite::params![
-                    json!({"role": "assistant", "time": {"created": 1790989400000_u64,
-                        "completed": 1790989410000_u64}, "finish": "stop"})
-                    .to_string(),
-                    now_ms() as i64
-                ],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO message VALUES ('msg_08', ?1, 1790989500000, 1790989500000, ?2)",
-                rusqlite::params![
-                    OPENCODE,
-                    json!({"role": "user", "time": {"created": 1790989500000_u64}}).to_string()
-                ],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO part VALUES ('prt_10', 'msg_08', ?1, 1790989500000, 1790989500000, ?2)",
-                rusqlite::params![
-                    OPENCODE,
-                    json!({"type": "text", "text": "Thanks, the hook stays fast"}).to_string()
-                ],
-            )
-            .unwrap();
-        drop(connection);
-        fixture
-            .backend
-            .answers
-            .lock()
-            .unwrap()
-            .push(json!({"candidates": [], "alias_backfill": [], "repeats": [], "merges": []}));
-        assert_eq!(
-            fixture.pass_for(key.clone(), false, true).0,
-            ["analyzing", "analyzed"]
-        );
-        assert_eq!(fixture.calls(), 2);
-        let second = sent(1);
-        assert_eq!(
-            events(&second),
-            [(6, "assistant".to_owned()), (7, "human".to_owned())]
-        );
-        let reported = second["similar_memories"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|card| card["id"] == "m1")
-            .expect("the reported card is compared");
-        assert_eq!(reported["reported"], true);
-        assert_eq!(analyzed_to(), Some(8));
-        assert!(!held(), "the analysis read past the report");
-        assert!(fixture.pass_for(key, false, true).0.is_empty());
-        assert_eq!(fixture.calls(), 2);
-    }
-
-    #[test]
-    fn an_opencode_2_session_has_its_receipt_recorded_and_is_analyzed_once_by_message() {
-        // The same walk over OpenCode 2.0.29's tables: a message is one
-        // `session_message` row, Hide's plugin stores a receipt in a
-        // synthetic message of its own, and the cursor and a report's place
-        // still count messages.
-        const OPENCODE: &str = "ses_0a1b2c3d4e5f60718293a4b5c6";
-        let fixture = Fixture::new();
-        let directory = fixture._temp.path().join("home/.local/share/opencode");
-        std::fs::create_dir_all(&directory).unwrap();
-        let connection = rusqlite::Connection::open(directory.join("opencode.db")).unwrap();
-        connection
-            .execute_batch(include_str!(
-                "../../../hide-session/tests/fixtures/adapters/opencode-2.0.29/opencode.sql"
-            ))
-            .unwrap();
-        let checkout = fixture.root.to_string_lossy().into_owned();
-        connection
-            .execute(
-                "UPDATE session_v2 SET directory = ?1, time_updated = ?2",
-                rusqlite::params![checkout, now_ms() as i64],
-            )
-            .unwrap();
-        let auth = fixture
-            .store()
-            .receipt_auth_tag(
-                &fixture.project_id,
-                "opencode",
-                OPENCODE,
-                "UserPromptSubmit",
-                "m1@1",
-            )
-            .unwrap();
-        let receipt = format!(
-            "<hide-memory-receipt event=\"UserPromptSubmit\" count=\"1\" items=\"m1@1\" auth=\"{auth}\" />"
-        );
-        connection
-            .execute(
-                "INSERT INTO session_message VALUES ('msg_hide', ?1, 'synthetic', 8, \
-                 1790989200001, 1790989200001, ?2)",
-                rusqlite::params![
-                    OPENCODE,
-                    json!({"time": {"created": 1790989200001_u64},
-                        "text": format!("<system-reminder>\n{receipt}\n</system-reminder>")})
-                    .to_string()
-                ],
-            )
-            .unwrap();
-        let key = ("opencode", OPENCODE.to_owned());
-        let delivered = || {
-            fixture
-                .store()
-                .item_by_number(&fixture.project_id, 1)
-                .unwrap()
-                .unwrap()
-                .provided_session_count
-        };
-        let analyzed_to = || {
-            fixture
-                .store()
-                .load_cursor(
-                    CursorReader::Analysis,
-                    &fixture.project_id,
-                    "opencode",
-                    OPENCODE,
-                )
-                .unwrap()
-                .map(|cursor| cursor.byte_offset)
-        };
-
-        // Outside a pane the walk records its receipt, once; a session
-        // written a moment ago is not quiet, so it is not analyzed yet.
-        assert!(fixture.pass_for(key.clone(), false, false).0.is_empty());
-        assert_eq!(delivered(), 2);
-        assert!(fixture.pass_for(key.clone(), false, false).0.is_empty());
-        assert_eq!(delivered(), 2);
-        assert_eq!((fixture.calls(), analyzed_to()), (0, None));
-
-        // Its pane closed: one call carries the operator's request, the
-        // letter as its sender's, the image and the answer (messages 0, 3, 4
-        // and 5), never the text OpenCode or Hide's plugin added, and the
-        // cursor stands after the eighth and last message.
-        fixture.answer(&[]);
-        assert_eq!(
-            fixture.pass_for(key.clone(), false, true).0,
-            ["analyzing", "learned one"]
-        );
-        let first: Value =
-            serde_json::from_str(&fixture.backend.inputs.lock().unwrap()[0]).unwrap();
-        let events = first["new_events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|event| {
-                (
-                    event["offset"].as_u64().unwrap(),
-                    event["kind"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            events,
-            [
-                (0, "human".to_owned()),
-                (3, "letter".to_owned()),
-                (4, "human".to_owned()),
-                (5, "assistant".to_owned()),
-            ]
-        );
-        assert!(
-            !first["new_events"]
-                .to_string()
-                .contains("hide-memory-receipt")
-        );
-        assert_eq!(analyzed_to(), Some(8));
-        assert!(fixture.pass_for(key, false, true).0.is_empty());
-        assert_eq!((fixture.calls(), analyzed_to()), (1, Some(8)));
-
-        // A step OpenCode is still writing counts in the place a report
-        // would name, as the node answers it: nine messages.
-        connection
-            .execute(
-                "INSERT INTO session_message VALUES ('msg_09', ?1, 'assistant', 9, \
-                 1790989400000, ?2, ?3)",
-                rusqlite::params![
-                    OPENCODE,
-                    now_ms() as i64,
-                    json!({"time": {"created": 1790989400000_u64}, "content": []}).to_string()
-                ],
-            )
-            .unwrap();
-        let identity =
-            project_identity(fixture.node.as_ref(), &crate::node::test_node(), &checkout).unwrap();
-        let session = project_sessions(fixture.node.as_ref(), &identity, SESSION_CALL_TIMEOUT)
-            .unwrap()
-            .into_iter()
-            .find(|session| session.id == OPENCODE)
-            .unwrap();
-        let place = session_stat(fixture.node.as_ref(), &session, SESSION_CALL_TIMEOUT)
-            .unwrap()
-            .size;
-        assert_eq!(place, 9);
     }
 
     #[test]
@@ -7071,8 +6665,8 @@ mod tests {
 
     #[test]
     fn an_oversized_event_keeps_its_two_ends_and_the_instruction_beside_a_paste() {
-        // A JSONL line past the reader's cap never becomes an event; an
-        // OpenCode message read from its database can.
+        // A JSONL line past the reader's cap never becomes an event; this
+        // cap holds whatever text a reader hands in.
         let paste = format!(
             "Always run tests with nextest before a merge. Here is the log:\n{}\n끝까지 한글",
             "log line ".repeat(40 * 1024)
@@ -7691,7 +7285,7 @@ mod tests {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
         assert_eq!(template[0]["type"], "title");
-        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
         let relative = fixture.root.strip_prefix(temp).unwrap().to_string_lossy();
         let folder = fixture
             .home

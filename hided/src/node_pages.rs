@@ -146,4 +146,15 @@ impl PageSources for NodePages {
         }
         Ok(Way::Core(Arc::clone(&self.link()?.core)))
     }
+
+    /// An outside file is the core machine's window's grant, which this
+    /// machine cannot read; the core names none to a node.
+    fn outside_read(
+        &self,
+        _grant: &str,
+        _file: Option<&str>,
+        _limit: u64,
+    ) -> Result<crate::browser_control::OutsideBytes, &'static str> {
+        Err("file_page_unavailable")
+    }
 }

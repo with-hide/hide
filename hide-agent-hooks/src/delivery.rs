@@ -580,8 +580,8 @@ pub struct Stages {
 /// The fixed causes a hook may record: the delivery intake's eighteen (the
 /// steps and refusals of [`refusal_cause`], `cli`, `deadline`, `format`,
 /// `confirm`, `stdout` and `session_conflict`), the guards' one (`guard`: the daemon could
-/// not be asked), OpenCode's plugin's one (`plugin`: it skipped or gave up on
-/// a helper call), Memory's four (`crate::memory`: the core could not be
+/// not be asked), the extension scripts' one (`plugin`: one skipped or gave
+/// up on a helper call), Memory's four (`crate::memory`: the core could not be
 /// asked, did not answer in time, the thread asking panicked, or what a
 /// session's start owes it could not be kept) and the
 /// guardrails' three (`guardrails`: the policy file could not be read;
@@ -629,6 +629,10 @@ pub fn diagnose(home: &Path, cause: &'static str) -> bool {
     diagnose_failure(home, &cause.into())
 }
 
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a hook's standard error is what the agent runtime shows the agent, so printing to it is the hook's output"
+)]
 pub fn diagnose_failure(home: &Path, failure: &Failure) -> bool {
     let cause = failure.code;
     // A route that does not resolve is a cause nothing can be written for:

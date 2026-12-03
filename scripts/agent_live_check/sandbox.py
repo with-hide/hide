@@ -118,10 +118,8 @@ class WriteSandbox:
                  f"(allow network-outbound (remote unix-socket (subpath {quote(self.run)})))",
                  f"(deny file-read* (subpath {quote(self.run)}))",
                  # Settings readers lstat every ancestor, and Bun's realpath
-                 # opens it (OpenCode resolves its project folder that way,
-                 # and falls back to HOME when it cannot). Permit only this
-                 # directory itself, its metadata and its names, not its
-                 # children.
+                 # opens it. Permit only this directory itself, its metadata
+                 # and its names, not its children.
                  f"(allow file-read-metadata file-read-data (literal {quote(self.run)}))",
                  "(allow file-read* " + " ".join(f"(subpath {quote(p)})" for p in
                                                    [*allowed, self.run / "bin"]) + ")"]
@@ -153,7 +151,7 @@ class WriteSandbox:
             # A changed HOME makes ancestor ~/.agents/skills look project-local
             # to Pi. Conceal metadata too, so operator skills cannot enter a run.
             for name in (".agents", ".claude", ".claude.json", ".codex", ".gemini", ".grok", ".omp", ".pi",
-                         ".config/opencode", ".local/share/opencode", "Library/Keychains"):
+                         "Library/Keychains"):
                 rules.append(f"(deny file-read* file-test-existence file-write* (subpath {quote(operator_home / name)}))")
         # A native holder's short socket state shares the socket root, not
         # its writable permission. Only issued references are granted below.

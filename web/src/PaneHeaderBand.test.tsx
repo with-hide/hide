@@ -58,10 +58,12 @@ async function mount(value = header, agents: AgentRow[] = [], options: { rest?: 
   return {container, actions, events, answer, unmount: async () => { await act(async () => root.unmount()); }};
 }
 
-it("keeps pending, correlated refusal, retry and retired-target feedback in the source band", async () => {
+it("keeps a move's pending state in the source band and says its refusal in the corner", async () => {
   const {container, actions, events, answer, unmount} = await mount();
   try {
     const button = () => container.querySelector<HTMLButtonElement>("[data-pane-band-open]")!;
+    const corner = () => useUiStore.getState().notices.map(({text, retryFocus}) => ({text, retry: retryFocus !== undefined}));
+    useUiStore.setState({notices: []});
     await act(async () => button().click());
     expect(events).toHaveLength(1);
     const first = useUiStore.getState().relation!;
@@ -71,18 +73,24 @@ it("keeps pending, correlated refusal, retry and retired-target feedback in the 
     expect(events).toHaveLength(1);
     await answer({request_id: "older", target_pane_id: "child", phase: "failed", message: "Old refusal", retryable: true});
     expect(button().disabled).toBe(true);
+    expect(corner()).toEqual([]);
     await answer({request_id: first.requestId, target_pane_id: "child", phase: "failed", message: "Herdr refused this move", retryable: true});
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Herdr refused this move");
-    expect(button().textContent).toBe("Retry");
+    // The band goes back to its ask and its Open; the refusal is said once, in the corner.
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector("[data-pane-band-navigation]")).toBeNull();
+    expect(button().disabled).toBe(false);
+    expect(button().textContent).toBe("Open");
+    expect(corner()).toEqual([{text: "Herdr refused this move", retry: true}]);
     await act(async () => button().click());
     expect(events).toHaveLength(2);
+    expect(corner()).toEqual([]);
     const second = useUiStore.getState().relation!;
     expect(second.requestId).not.toBe(first.requestId);
     await answer({request_id: first.requestId, target_pane_id: "child", phase: "succeeded", message: null, retryable: false});
     expect(button().disabled).toBe(true);
     await answer({request_id: second.requestId, target_pane_id: "child", phase: "failed", message: "Child no longer exists", retryable: false});
-    expect(button().disabled).toBe(true);
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Child no longer exists");
+    expect(button().disabled).toBe(false);
+    expect(corner()).toEqual([{text: "Child no longer exists", retry: false}]);
   } finally { await unmount(); }
 });
 
@@ -369,12 +377,14 @@ it("names a sleeping child and its state in the tree", async () => {
   } finally { await unmount(); }
 });
 
-it("turns a missing core answer into a retryable timeout beside the move", async () => {
+it("ends a move with no core answer in time as a retryable failure in the corner", async () => {
   const {container, unmount} = await mount();
   try {
+    useUiStore.setState({notices: []});
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-band-open]")!.click());
     await act(async () => vi.advanceTimersByTime(RELATION_ANSWER_TIMEOUT_MS));
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("did not answer in time");
+    expect(useUiStore.getState().notices.map(({text, retryFocus}) => ({text, retry: retryFocus !== undefined}))).toEqual([{text: "자식 검증 did not open: Hide did not answer in time.", retry: true}]);
+    expect(container.querySelector("[data-pane-band-navigation]")).toBeNull();
     expect(container.querySelector<HTMLButtonElement>("[data-pane-band-open]")!.disabled).toBe(false);
   } finally { await unmount(); }
 });
