@@ -92,7 +92,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
   const shownFiles = row.attachments.length;
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_2px_0_0_var(--primary)]" : "hover:bg-accent")}
+      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : "hover:bg-accent")}
       data-desk-thread-row={row.number}
       data-desk-thread-grouped={grouped ? "true" : undefined}
       data-desk-thread-selected={selected ? "true" : undefined}
