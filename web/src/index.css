@@ -33,12 +33,20 @@
 /*
  * The interface's own faces ship with the shell, so every system draws the
  * same letters (licenses in desktop/resources/THIRD_PARTY_NOTICES). Inter
- * draws Latin; Pretendard, drawn to sit beside Inter, draws Hangul only, so
- * its kana never stand in for a Japanese face. Kana and Han fall through to
- * the system, which picks the face for the language <html lang> names
- * (i18n/translator.tsx), so a Han character takes the reader's form. A
- * character neither face has falls through the same way. `swap` keeps text
- * visible in the system face for the moment a face takes to load.
+ * draws Latin; Pretendard, drawn to sit beside Inter, draws Hangul and the
+ * circled forms below only, so its kana never stand in for a Japanese face.
+ * Kana and Han fall through to the system, which picks the face for the
+ * language <html lang> names (i18n/translator.tsx), so a Han character takes
+ * the reader's form. A character neither face has falls through the same
+ * way. `swap` keeps text visible in the system face for the moment a face
+ * takes to load.
+ *
+ * Enclosed Alphanumerics (① Ⓐ ⓪) are Pretendard's, not Inter's: Inter draws
+ * ①-⑨ almost twice the capital height and has no ⑩, so ⑨ and ⑩ came from
+ * two faces at two sizes, the second a different one on every system.
+ * Pretendard draws ①-⑳ on the baseline at the capital height, which leaves
+ * the digit inside hard to read at 12 px on a 1x screen, so its face for them
+ * is drawn at 125%. A form it lacks (⑴, ⓐ) falls through to the system.
  */
 @font-face {
   font-family: Inter;
@@ -46,6 +54,17 @@
   font-weight: 100 900;
   font-display: swap;
   src: url("./assets/fonts/InterVariable.woff2") format("woff2");
+  unicode-range: U+0000-245F, U+2500-10FFFF;
+}
+
+@font-face {
+  font-family: Pretendard;
+  font-style: normal;
+  font-weight: 45 930;
+  font-display: swap;
+  src: url("./assets/fonts/PretendardVariable.woff2") format("woff2");
+  size-adjust: 125%;
+  unicode-range: U+2460-24FF;
 }
 
 @font-face {
