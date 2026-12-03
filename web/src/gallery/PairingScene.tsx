@@ -4,7 +4,8 @@
 // in, and the MacBook's two terminals here so its removal offers to end them;
 // `view=allow` and `view=request` are the allow window, with and without
 // words; `view=join` is the pasted link's words, and `view=failed` how a
-// pairing ended; `view=other` is the same Devices list on a screen that is
+// pairing ended; `view=computer` is Add device › Hide가 있는 컴퓨터 with this
+// computer's link made (mission-127, Doop ⑤); `view=other` is the same Devices list on a screen that is
 // not this computer's own window, which only lists (B52); `view=ways`
 // is the rows a device reached over SSH or WSL opens on (operator decision
 // 2026-11-24, Doop canvas 1N77v1reLZ), one `frame` per state of that
@@ -25,6 +26,7 @@ import { ToastStack } from "../components/ui/toast";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
 import { PairingDialogs } from "../PairingDialogs";
+import { ComputerLinkDialog } from "../settings/ComputerLink";
 import { PeerUpdateNotice } from "../PeerUpdateNotice";
 import { RemoteStage } from "../RemoteStage";
 import type { PairingResult, PairingView, Peer, SwitchCondition } from "../pairing";
@@ -37,7 +39,7 @@ import { useUiStore } from "../ui";
 import { standInHost } from "../practice/mount";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 
-const VIEWS = ["devices", "other", "allow", "request", "join", "failed", "ways", "update"] as const;
+const VIEWS = ["devices", "computer", "other", "allow", "request", "join", "failed", "ways", "update"] as const;
 type View = (typeof VIEWS)[number];
 
 const WORDS: Record<string, string[]> = { ko: ["바다", "연필", "구름", "사과"], en: ["engine", "bicycle", "muscle", "into"] };
@@ -152,7 +154,7 @@ function pairingOf(view: View, lang: string): PairingView | null {
   const soon = Date.now() + 101_000;
   const idle: PairingView = { offer: null, asks: [], join: null, requests: [] };
   if (view === "ways" || view === "update") return idle;
-  if (view === "devices") return { ...idle, offer: { link: "hide://pair#v=1&id=7f3a9c1e…&dev=windows-pc&relay=https%3A%2F%2Fdevice-relay.withhide.dev&s=4be2…", expires_unix_ms: Date.now() + 521_000 }, requests: [{ key: key("a"), state: "declined" }] };
+  if (view === "devices" || view === "computer") return { ...idle, offer: { link: "hide://pair#v=1&id=7f3a9c1e…&dev=windows-pc&relay=https%3A%2F%2Fdevice-relay.withhide.dev&s=4be2…", expires_unix_ms: Date.now() + 521_000 }, requests: [{ key: key("a"), state: "declined" }] };
   if (view === "allow") return { ...idle, asks: [{ id: 1, key: key("a"), device: "macbook", name: "MacBook", kind: "link", words, expires_unix_ms: soon }] };
   if (view === "request") return { ...idle, asks: [{ id: 2, key: key("c"), device: "windows-pc", name: "Windows PC", kind: "request", words: null, expires_unix_ms: soon }] };
   if (view === "join") return { ...idle, join: { id: 3, host: key("c"), phase: "comparing", failure: null, name: "Windows PC", words, expires_unix_ms: soon } };
@@ -258,6 +260,7 @@ export function PairingScene({ params }: { params: URLSearchParams }) {
         <div className="min-h-screen w-full bg-background text-foreground" data-gallery-scene="pairing" data-scene-ready="true">
           {stage ? <div className="flex h-screen w-full"><RemoteStage actions={actions} /></div> : null}
           {!stage && (view === "devices" || view === "other" || view === "ways" || updating) ? <div className="max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-xl py-lg"><DevicesTab actions={actions} /></div> : null}
+          {view === "computer" ? <ComputerLinkDialog actions={actions} onClose={() => undefined} /> : null}
           <PairingDialogs actions={actions} />
           {updating ? <ToastStack><PeerUpdateNotice actions={actions} /></ToastStack> : null}
         </div>
