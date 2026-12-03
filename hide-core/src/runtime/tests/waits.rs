@@ -243,6 +243,47 @@ fn a_node_target_is_met_when_the_node_is_done_and_failed_when_it_is_dropped() {
     assert_eq!(reason(&runtime, "b"), Some(AttentionReason::NodeDropped));
 }
 
+/// D-02 (with-hide/hide#3337): an open waiting node waits on its target,
+/// never on its Conductor, which cannot move it; once its wait fails it
+/// waits on the raise that says why.
+#[test]
+fn an_open_waiting_node_waits_on_its_target_and_a_failed_one_on_its_raise() {
+    use crate::missions::{AttentionTo, WaitingOn};
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    created(&mut runtime);
+    other_mission(&mut runtime, "mission-7");
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "a", "title": "A", "kind": "wait", "wait": {"mission": "mission-7", "node": "n"}},
+        ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    assert_eq!(
+        node_view(&runtime, "a").waiting_on,
+        Some(WaitingOn::Target {
+            target: WaitTarget::Node {
+                mission: "mission-7".into(),
+                node: "n".into(),
+            },
+        })
+    );
+
+    set_other(&mut runtime, "mission-7", |mission| {
+        mission.nodes[0].status = NodeStatus::Dropped;
+    });
+    assert_eq!(
+        node_view(&runtime, "a").waiting_on,
+        Some(WaitingOn::Attention {
+            to: AttentionTo::Conductor,
+            reason: AttentionReason::NodeDropped,
+        })
+    );
+}
+
 /// B5 (D-05, D-06): a CI target waits while the newest commit's checks run,
 /// is raised with the failed checks when one fails, waits again on a new
 /// push, and is done when every check passes.
