@@ -914,6 +914,10 @@ it("draws a session's turns as a bot thread's messages: mine as 나 at the left,
   // Icons only (operator 2026-12-04): each tool says its words in its name and tooltip, never beside its icon.
   expect(messages[1]!.querySelector("[data-desk-post-tools]")!.textContent).toBe("");
   expect(Array.from(messages[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).every((one) => one.getAttribute("aria-label"))).toBe(true);
+  // Review round 1 (C4): without a mouse, Tab reaches them; they are never taken out of the tree at rest.
+  const tools = messages[1]!.querySelector<HTMLElement>("[data-desk-post-tools]")!;
+  expect(tools.className.split(" ")).not.toContain("hidden");
+  expect(Array.from(tools.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).every((one) => one.tabIndex >= 0 && !one.closest("[hidden],[aria-hidden=true],[inert]"))).toBe(true);
   await act(async () => messages[1]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
   await act(async () => messages[0]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
   expect(copied).toEqual(["라이트는 찍었어요.", "다크도 찍어줘"]);

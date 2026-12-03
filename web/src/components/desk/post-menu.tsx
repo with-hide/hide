@@ -71,14 +71,14 @@ export function PostMenu({ post, menu, children }: { post: QuotedPost; menu: Des
 
 /**
  * A message's tools over its top right while it is hovered, the keyboard is in it (`:focus-visible`, never after a
- * mouse press) or its `⋯` is open (Doop page `가독성 (Slack처럼) 12-03`, HoverTools): icons only, each named in its
+ * mouse press) or its `⋯` is open; at rest they are clear but stay in the tab order, so Tab reaches them and shows them (Doop page `가독성 (Slack처럼) 12-03`, HoverTools): icons only, each named in its
  * tooltip (operator 2026-12-04): `글 복사`, `인용해 답글` where the box takes a quote (a Hide Bot thread's; a session's
  * box takes none), and `⋯`, the same as a menu. The message carries `group/message` and `relative` (`ThreadMessage`).
  */
 export function PostTools({ actions = POST_ACTIONS, onAction }: { actions?: readonly PostAction[]; onAction: (action: PostAction) => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <span className="absolute -top-xs right-md z-10 hidden h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs shadow-overlay ring-1 ring-border group-hover/message:flex group-has-[:focus-visible]/message:flex group-has-[[data-state=open]]/message:flex" data-desk-post-tools="true">
+    <span className="pointer-events-none absolute -top-xs right-md z-10 flex h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs opacity-0 shadow-overlay ring-1 ring-border group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-has-[:focus-visible]/message:pointer-events-auto group-has-[:focus-visible]/message:opacity-100 group-has-[[data-state=open]]/message:pointer-events-auto group-has-[[data-state=open]]/message:opacity-100" data-desk-post-tools="true">
       <Hint label={t("deskBots.post.copy")}>
         <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.copy")} onClick={() => onAction("copy")} data-desk-post-tool="copy"><CopyIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
       </Hint>
