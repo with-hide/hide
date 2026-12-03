@@ -87,6 +87,15 @@ describe("threadShelf (PRD Hide Bot 2 D-43, B47)", () => {
     expect(shelf.outputProject.has("mac:/repo:bot-own")).toBe(false);
   });
 
+  // Operator 2026-12-03: report.md stood twice, once as the session's View in its checkout and once as the bot's on
+  // Desk's desk.
+  it("lists a file two openers each opened in a View of their own once, not looked at while either View is not", () => {
+    const sessions = view("report");
+    const bots = { ...view("report", { id: "desk-report", checkout: "desk", seen: false }), pane_id: null, thread: 9 };
+    const shelf = threadShelf(9, [card("c1", { outputs: [sessions] })], new Map(), [bots]);
+    expect(shelf.outputs.map((one) => [one.id, one.seen])).toEqual([["report", false]]);
+  });
+
   it("gathers nothing for a thread whose sessions made nothing", () => {
     const shelf = threadShelf(9, [card("p3", {})], new Map(), []);
     expect([shelf.missions, shelf.outputs, shelf.pulls]).toEqual([[], [], []]);

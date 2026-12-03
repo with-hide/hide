@@ -19,7 +19,7 @@ import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { DEFAULT_BOT, deskOpener, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
+import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
 import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
@@ -710,7 +710,6 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const scope = useMemo<ExplorerScope | null>(() => (scopeCheckout && scopeDevice ? { device: scopeDevice, checkout: scopeCheckout } : null), [scopeCheckout, scopeDevice]);
   const deskActions = useDeskPartActions(actions, room, scope);
   const shown = deskShown(place, view?.layout.display_count ?? 0);
-  const openerChord = useShellStore((s) => commandLabel("toggle_lane", s.rest?.ui_state)) || null;
   const side = rightSide(place, lane.glance_folded ?? false);
   // The session beside Desk covers nothing, so it is no Escape layer: Escape closes it from the shell's Escape owner once no
   // layer is open (keyboard.ts). The desk dims the rest and Escape hides it first; it is where the operator works, so it
@@ -735,9 +734,6 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       glance={side === "glance"}
       session={side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? <DeskDeskView view={view} actions={deskActions} room={room} scope={place.explorer ? scope : null} expanded={place.expanded} /> : null}
-      opener={deskOpener(place, view?.layout.display_count ?? 0)}
-      openerChord={openerChord}
-      onOpener={() => actions.deskToggleDesk()}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
     />

@@ -3579,7 +3579,7 @@ export type DeskLane = {
   session_width: number | null;
   /** 개요 folded (`▯|`); absent while unfolded. The core still keeps 한눈에's tab and group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47). */
   glance_folded?: boolean;
-  /** The sidebar's bot section folded to its first row (PRD Hide Bot 2 B3); absent while unfolded. */
+  /** The sidebar's bot section folded to its head (PRD Hide Bot 2 B3); absent while unfolded. */
   bots_folded?: boolean;
   /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
   bot_filters?: Record<string, DeskBotFilter>;

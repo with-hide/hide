@@ -96,6 +96,13 @@ export type ThreadShelf = {
 export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.checkout}:${output.id}`;
 
 /**
+ * What a View shows, whoever opened it: the file on its machine, the page, or with neither the View itself. A
+ * session's View of a file in its checkout and the bot's View of it on Desk's desk are two Views of one file, which a
+ * list names once (operator 2026-12-03).
+ */
+export const shownKey = (output: DeskOutput) => `${output.device_id}:${output.path ?? output.url ?? `${output.checkout}:${output.id}`}`;
+
+/**
  * The replies tab's chips (D-43, B47): every mission the thread's sessions lead, each once; the Views each session
  * opened and the ones the bot opened in this thread (`glance.files` naming it), each once; and each session's pull
  * requests with its descendants', a mission's workers' among them (`rowPulls`), each once.
@@ -107,10 +114,15 @@ export function threadShelf(thread: number, cards: readonly DeskJob[], rows: Rea
   const pullPane = new Map<string, string>();
   const outputProject = new Map<string, string>();
   const add = (output: DeskOutput, project: string | null) => {
-    const key = outputKey(output);
-    if (outputs.some((one) => outputKey(one) === key)) return;
+    const shown = shownKey(output);
+    const at = outputs.findIndex((one) => shownKey(one) === shown);
+    // Listed already by another opener: one row, not looked at while either View is not.
+    if (at >= 0) {
+      if (outputs[at]!.seen && !output.seen) outputs[at] = { ...outputs[at]!, seen: false };
+      return;
+    }
     outputs.push(output);
-    if (project) outputProject.set(key, project);
+    if (project) outputProject.set(outputKey(output), project);
   };
   for (const card of cards) {
     if (card.mission && !missions.some((one) => one.id === card.mission?.id)) missions.push(card.mission);

@@ -78,14 +78,8 @@ test("개요 lists the sessions opened beside Hide Bot and the file one opened w
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
     await expect(file).not.toHaveAttribute("data-desk-glance-unseen", "true");
 
-    // The desk is folded and holds the file: `‹ 뷰 1` on 개요's left edge opens it there, as ⌘E does.
-    const opener = page.locator("[data-desk-opener]");
-    await expect(opener).toHaveAttribute("data-desk-opener", "1");
-    await opener.locator("[data-desk-opener-button]").click();
-    await expect(page.locator("[data-desk-tab-panel]")).toBeVisible();
-    await expect(opener).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(opener).toBeVisible();
+    // A bot's room has no edge tab for its folded desk (operator 2026-12-03): the reply chips and 개요 open what it holds.
+    await expect(page.locator("[data-desk-opener]")).toHaveCount(0);
 
     await page.locator(`[data-desk-glance-session="${parent}"]`).click();
     await expect(page.locator(`[data-desk-thread-panel="${parent}"]`)).toBeVisible();

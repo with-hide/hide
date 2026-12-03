@@ -183,6 +183,10 @@ impl Runtime {
                 },
             ));
         }
+        // One file opened by two openers, as two Views (a session's in its
+        // checkout and the bot's on Desk's desk), is one row: its newest
+        // opener and time, not looked at while either is not.
+        let mut files = one_per_file(files);
         // Not looked at first, then the newest first.
         files.sort_by(|(at, file), (other_at, other)| {
             file.output
@@ -211,5 +215,89 @@ impl Runtime {
             files: files.into_iter().map(|(_, file)| file).collect(),
             files_more,
         }
+    }
+}
+
+/// What a View in 개요 is: the file it shows on its device, the page it
+/// shows, or, with neither, the View itself.
+fn file_identity(file: &DeskGlanceFile) -> (Option<&str>, &str) {
+    let output = &file.output;
+    let shows = output
+        .path
+        .as_deref()
+        .or(output.url.as_deref())
+        .unwrap_or(&output.id);
+    (output.device_id.as_deref(), shows)
+}
+
+/// `files` with each file once: the newest opening of it, unseen while any
+/// of its Views is.
+fn one_per_file(files: Vec<(u64, DeskGlanceFile)>) -> Vec<(u64, DeskGlanceFile)> {
+    let mut kept: Vec<(u64, DeskGlanceFile)> = Vec::with_capacity(files.len());
+    let mut at: HashMap<(Option<String>, String), usize> = HashMap::new();
+    for (stamp, file) in files {
+        let (device, shows) = file_identity(&file);
+        let key = (device.map(str::to_owned), shows.to_owned());
+        match at.get(&key) {
+            Some(&index) => {
+                let (kept_stamp, kept_file) = &mut kept[index];
+                let seen = kept_file.output.seen && file.output.seen;
+                if stamp > *kept_stamp {
+                    *kept_stamp = stamp;
+                    *kept_file = file;
+                }
+                kept_file.output.seen = seen;
+            }
+            None => {
+                at.insert(key, kept.len());
+                kept.push((stamp, file));
+            }
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_per_file;
+    use crate::model::{DeskGlanceFile, DeskJobOutput, DeskOutputKind};
+
+    fn view(id: &str, checkout: &str, path: &str, seen: bool, pane: Option<&str>) -> DeskGlanceFile {
+        DeskGlanceFile {
+            output: DeskJobOutput {
+                id: id.into(),
+                kind: DeskOutputKind::Doc,
+                label: "report.md".into(),
+                thumb: None,
+                seen,
+                pr_state: None,
+                device_id: Some("this".into()),
+                checkout: Some(checkout.into()),
+                path: Some(path.into()),
+                url: None,
+            },
+            pane_id: pane.map(str::to_owned),
+            thread: None,
+            bot: Some("hide".into()),
+            opened_at_unix_ms: None,
+        }
+    }
+
+    // Operator 2026-12-03: a session's View of report.md in its checkout and
+    // the bot's View of it on Desk's desk were two rows.
+    #[test]
+    fn one_file_two_openers_is_one_row_with_its_newest_opener_unseen_while_either_is() {
+        let path = "/work/shop-app/agents/runs/issue/report.md";
+        let rows = one_per_file(vec![
+            (3, view("v1", "/work/shop-app", path, false, Some("w1:p2"))),
+            (7, view("v2", "desk", path, true, None)),
+            (5, view("v3", "/work/shop-app", "/work/shop-app/notes.md", true, Some("w1:p2"))),
+        ]);
+        assert_eq!(rows.len(), 2, "report.md once, notes.md once");
+        let (stamp, report) = &rows[0];
+        assert_eq!(*stamp, 7, "the newest opening names the row");
+        assert_eq!(report.output.id, "v2");
+        assert_eq!(report.pane_id, None);
+        assert!(!report.output.seen, "not looked at while the session's View is not");
     }
 }

@@ -67,7 +67,6 @@ export const DESK_SCENES = [
   { state: "s4", label: "4 Desk 옆에 연 세션 (B2, B6, B8, B9)" },
   { state: "glance", label: "개요: 미션, 세션, 파일, 끝난 것과 나머지는 접힘" },
   { state: "glance-empty", label: "개요: 모을 것이 없는 봇은 한 줄" },
-  { state: "glance-opener", label: "개요: 접힌 데스크를 여는 ‹ 뷰 n" },
   { state: "glance-crumb", label: "개요: 세션 위 길 표시 ‹ 개요 ›" },
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
@@ -334,8 +333,8 @@ const S7_DESK = [
 const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: { kind: "mission", mission: "mission-1" } })];
 
 /** Desk's room as a scene sets it. */
-function Room({ chat, session = null, glance = false, panel = null, opener = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode; opener?: number | null }) {
-  return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} opener={opener} onOpener={noop} onDim={noop} onWidth={noop} />;
+function Room({ chat, session = null, glance = false, panel = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode }) {
+  return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
 /** 개요 over the story's jobs: the mission a thread started, the sessions, their Views and a file the bot opened, past the newest three (drawing ⑬). */
@@ -424,9 +423,6 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       break;
     case "glance-empty":
       body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} empty />} />;
-      break;
-    case "glance-opener":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} />} opener={3} />;
       break;
     case "glance-crumb": {
       const thread = galleryThread();
