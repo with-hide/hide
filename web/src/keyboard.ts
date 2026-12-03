@@ -164,7 +164,7 @@ export function deskReturnWords(item: CycleItem | null): string | null {
 
 /**
  * Leaving Desk (PRD session-docs-and-assistant B41, feedback 1 D2): its head's
- * `나가기 ✕`, a press on the sidebar's Desk row while Desk is in front, and
+ * `나가기 ✕`, a press on the sidebar's bot tile in front, and
  * Desk switched off while its room is in front all go back to where the
  * operator was before it (`deskReturn`), or All projects when nothing is left.
  */
@@ -173,11 +173,11 @@ export function leaveDesk(actions: Actions): void {
   if (!before || !goToItem(before, actions)) useUiStore.getState().setScreen({ kind: "main" });
 }
 
-/** The sidebar's Desk row: pressed while Desk is in front it leaves Desk, otherwise it opens Desk. */
-export function pressDeskRow(actions: Actions): void {
+/** A bot's tile in the sidebar (PRD Hide Bot 2 B7): its room, or, pressed while that room is in front, the place before Hide Bot, as the one Hide Bot row did. */
+export function pressBotTile(actions: Actions, bot: string): void {
   const ui = useUiStore.getState();
-  if (!ui.overviewOpen && ui.screen?.kind === "desk") leaveDesk(actions);
-  else actions.openDesk();
+  if (!ui.overviewOpen && ui.screen?.kind === "desk" && ui.deskRoom.bot === bot) leaveDesk(actions);
+  else actions.openDeskBot(bot);
 }
 
 function goToItem(chosen: CycleItem, actions: Actions): boolean {
@@ -628,14 +628,14 @@ export function installKeyboard(actions: Actions): () => void {
         consume();
       }
       // The session or thread beside Hide Bot covers nothing, so it is no layer: with none open, Escape steps back once
-      // (PRD desk-2-ui B6, hide-bot-threads B11): a thread's session tab goes to its replies, the replies or a plain
-      // session to 한눈에. A terminal shown in place of the conversation keeps the press: Escape is the agent's there
-      // (Claude's stop), and `‹ 한눈에` closes the panel (operator decision 2026-12-01).
+      // (PRD desk-2-ui B6, hide-bot-threads B11, Hide Bot 2 B24, `stepBack`): a quick view goes to the thread whose chip
+      // opened it, a thread's session tab to its replies, the replies or a plain session to 개요. A terminal shown in
+      // place of the conversation keeps the press: Escape is the agent's there (Claude's stop), and `‹` closes the
+      // panel (operator decision 2026-12-01).
       const inTerminal = field?.closest(".xterm") != null;
       const room = ui().deskRoom;
       if (ui().screen?.kind === "desk" && (room.session !== null || room.thread !== null) && !field?.value && !inTerminal) {
-        if (room.session !== null && room.thread !== null) actions.openDeskThread(room.thread);
-        else actions.deskCloseSession();
+        actions.deskStepBack();
         consume();
       }
       return;

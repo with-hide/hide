@@ -15,6 +15,7 @@ import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
 import { AgentCloseNotice, ConfirmClose, ConfirmTrash, ConfirmViewsClose, CycleOverlay, NoticeToasts } from "./Overlays";
+import { BotWindows } from "./BotWindows";
 import { ConfirmGuestPaneClose, GuestPaneScreen } from "./GuestPaneScreen";
 import { ToastStack } from "./components/ui/toast";
 import { ConfirmArchive, ConfirmArchiveDelete } from "./ArchiveDialogs";
@@ -366,6 +367,7 @@ export function App() {
     ["confirm_views_close", <ConfirmViewsClose actions={actions} />],
     ["confirm_guest_close", <ConfirmGuestPaneClose actions={actions} />],
     ["confirm_trash", <ConfirmTrash actions={actions} />],
+    ["bot_windows", <BotWindows actions={actions} />],
     ["confirm_archive", <ConfirmArchive actions={actions} />],
     ["confirm_archive_delete", <ConfirmArchiveDelete actions={actions} />],
     ["palette", <Palette actions={actions} />],

@@ -7,6 +7,7 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { allTokens, compactTokens, hideAiShare, selectedUsage, sumHideAiDays, sumUsageDays, usageDate, usagePeriodDays } from "../usageHistory";
 import { UsageCost, UsageStatus, UsageSummary } from "./usage-amount";
+import { UsageDeviceLabel, UsageDevicesAsOf } from "./usage-devices";
 import { BoundedTokens, HIDE_AI_FEATURES } from "./usage-hide-ai";
 import { Button } from "./ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
@@ -66,6 +67,7 @@ export function UsageHistoryTable({ node }: { node: NodeUsage }) {
     </div></div>
     <div className="usage-comparison-summary"><UsageSummary amount={total} exact={exact} tokensLowerBound={lowerBound} /><div className="usage-comparison-cache"><div className="text-micro text-muted-foreground">{t("usage.history.cacheReadHeading")}</div><div className="usage-summary-value" data-usage-cache-read="true">{total.calls ? <BoundedTokens text={fmt(total.tokens.cache_read)} bounded={lowerBound} /> : t("usage.history.noData")}</div><span className="text-micro text-muted-foreground">{t("overview.usage.cacheReadNote")}</span></div></div>
     {range ? <UsageStatus range={range} /> : null}
+    <UsageDevicesAsOf states={node.history?.devices} />
     {selectedCell?.state === "loading" ? <span role="status" className="text-micro text-muted-foreground">{t("overview.usage.loading")}</span> : selectedCell?.state === "unavailable" && selectedCell.cause !== "no_records" ? <span role="status" className="text-micro text-muted-foreground">{agentProductName(agent)} · {t("common.unavailable")}</span> : null}
     <UsageComparisonChart days={periodDays} selected={selected} hideOnly={hideOnly} onSelect={chooseDay} />
     <div className="flex flex-wrap items-center justify-between gap-sm"><div className="flex flex-wrap items-center gap-sm"><h3 className="text-caption font-medium">{selected ? usageDate(selected, language, { year: "numeric", month: "short", day: "numeric" }) : t("overview.usage.breakdown")}</h3><ToggleGroup type="single" value={view} aria-label={t("overview.usage.breakdown")} onValueChange={(next) => { if (next) { setView(next); reset(); } }}><ToggleGroupItem size="sm" value="daily" data-usage-view="daily">{t("overview.usage.daily")}</ToggleGroupItem><ToggleGroupItem size="sm" value="model" data-usage-view="model">{t("overview.usage.models")}</ToggleGroupItem></ToggleGroup></div><Button variant={exact ? "secondary" : "ghost"} size="sm" aria-pressed={exact} onClick={() => setExact((value) => !value)} data-usage-exact="true">{t("usage.history.exact")}</Button></div>
@@ -80,6 +82,7 @@ export function UsageHistoryTable({ node }: { node: NodeUsage }) {
           const rows = hideOnly ? [] : byAgent.flatMap((row) => { const detail = row.days.get(day.date); return detail?.amount.calls && (agent === "all" || agent === row.agent) ? [{ agent: row.agent, amount: detail.amount }] : []; });
           const dayBounded = withHide && (hide?.unknown_calls ?? 0) > 0;
           return <Fragment key={day.date}><tr data-usage-date-row={day.date}><th scope="row"><button type="button" className="usage-date-toggle" aria-expanded={expanded} aria-label={t("usage.history.expandDay", { date: usageDate(day.date, language, { year: "numeric", month: "short", day: "numeric" }) })} onClick={() => setFolds((before) => ({ ...Object.fromEntries(shown.filter((item) => item.date in before).map((item) => [item.date, before[item.date]!])), [day.date]: !expanded }))}>{expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}<span>{usageDate(day.date, language, { ...(period === "year" ? { year: "numeric" as const } : {}), month: "short", day: "numeric", weekday: "short" })}</span>{day.today ? <span className="text-micro text-muted-foreground">{t("usage.history.today")}</span> : null}</button></th>{cells(day.amount, dayBounded)}</tr>
+            {expanded && agent === "all" ? day.devices?.map((row) => <tr key={`device-${row.device}`} data-usage-device-row={row.device} className="usage-agent-row"><th scope="row"><UsageDeviceLabel device={row.device} local={row.device === node.node} /></th>{cells(row.amount)}</tr>) : null}
             {expanded ? rows.map((row) => <tr key={row.agent} data-usage-agent-row={row.agent} className="usage-agent-row"><th scope="row"><span className="inline-flex items-center gap-xs"><AgentMark kind={row.agent} />{agentProductName(row.agent)}</span></th>{cells(row.amount)}</tr>) : null}
             {expanded && withHide && hide ? <HideAiRows day={day} open={hideExpanded} onToggle={() => setHideFolds((before) => ({ ...before, [day.date]: !hideExpanded }))} cells={cells} bare={hideOnly} /> : null}
           </Fragment>;

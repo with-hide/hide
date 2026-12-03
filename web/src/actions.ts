@@ -68,7 +68,9 @@ import {
   type ChangeRequestRef,
   type Checkout,
   type DeskAgentId,
+  type DeskBotFilter,
   type DeskLocation,
+  type DeskMention,
   type DeskPermission,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -86,8 +88,6 @@ import {
   type LookAt,
   type RecentPlace,
   type SignInReply,
-  type GlanceGroupKey,
-  type GlanceTab,
   type QueueAction,
 } from "./snapshot";
 import { isHtmlFile } from "./address";
@@ -101,9 +101,10 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
+import { rowBot } from "./deskBots";
+import { appendMention } from "./deskComposer";
+import { closeSession as closeDeskSession, deskShown, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
-import { callDeskThreads } from "./deskThreadCall";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -157,6 +158,21 @@ export type Actions = ReturnType<typeof createActions>;
  * Panels display calls the lane through the core's call number instead
  * (`laneCalls.ts`), the one way a call from the CLI or another page arrives too.
  */
+/**
+ * The bot a thread is in, as far as this window knows (PRD Hide Bot 2 B7): its row, its Needs You row, or the `@`
+ * menu's newest threads of each bot; null for an older thread none of them holds, whose room then stays.
+ */
+function knownThreadBot(thread: number): string | null {
+  const shell = useShellStore.getState();
+  const section = shell.deskThreads;
+  const row = section ? (section.rows.find((one) => one.number === thread) ?? section.live_rows.find((one) => one.number === thread)) : undefined;
+  if (row) return rowBot(row);
+  const ask = section?.asks.find((one) => one.thread === thread);
+  if (ask) return rowBot(ask);
+  const mention = shell.deskMentions?.threads?.find((one) => one.number === thread);
+  return mention ? rowBot(mention) : null;
+}
+
 export function laneCalled(event: Parameters<DispatchFn>[0]): boolean {
   const payload = event.payload;
   switch (event.kind) {
@@ -2967,20 +2983,76 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * `answer` gives the keyboard to its input box. Desk's desk stays as it
      * was (PRD desk-own-desk D-03, B13, B36).
      */
-    openDeskSession(paneId: string, options: { answer?: boolean; thread?: number } = {}) {
+    openDeskSession(paneId: string, options: { answer?: boolean; thread?: number; from?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().screen?.kind !== "desk") this.openDesk();
-      ui().setDeskRoom((room) => openDeskSession(room, paneId, options));
+      const bot = options.thread === undefined ? undefined : (knownThreadBot(options.thread) ?? undefined);
+      ui().setDeskRoom((room) => openDeskSession(room, paneId, { ...options, bot }));
     },
 
     /**
      * A Hide Bot thread opened at the right on its replies tab (PRD hide-bot-threads B9, B12, B19, B54), from any
-     * screen: a row of the center list, a head count, a chip, a Needs You row or its notice.
+     * screen: a row of the center list, a head count, a chip, a Needs You row or its notice; in its bot's room
+     * (PRD Hide Bot 2 B7, B18).
      */
-    openDeskThread(thread: number) {
+    openDeskThread(thread: number, bot?: string) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().screen?.kind !== "desk") this.openDesk();
-      ui().setDeskRoom((room) => openDeskThread(room, thread));
+      const owner = bot ?? knownThreadBot(thread) ?? undefined;
+      ui().setDeskRoom((room) => openDeskThread(room, thread, owner));
+    },
+
+    /** A bot's room (PRD Hide Bot 2 B7), from any screen; the sidebar's tile leaves it when pressed again (`pressBotTile`). */
+    openDeskBot(bot: string) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
+      ui().setDeskRoom((room) => openDeskBot(room, bot));
+    },
+
+    /**
+     * `대화창에 @로 넣기` on a thread's row or a session's tab (PRD Hide Bot 2 B13): its chip at the end of the Hide
+     * Bot box written in last, or of the room's new-post box when none was; that box's room comes forward.
+     */
+    deskMentionInBox(mention: DeskMention) {
+      const state = ui();
+      const desk = useShellStore.getState().desk;
+      // The box written in last, while its thread and its bot still are (a core before many bots has the one room): a
+      // deleted bot's box, or a thread no list knows any more, gives way to the room in front.
+      const live = (bot: string | null) => bot !== null && (desk?.bots === undefined || desk.bots.some((one) => one.id === bot));
+      const last = state.deskLastBox;
+      const box = last && live(last.kind === "thread" ? knownThreadBot(last.thread) : last.bot) ? last : null;
+      if (box?.kind === "thread") {
+        state.setDeskThreadDraft(box.thread, appendMention(state.deskThreadDrafts[box.thread] ?? { text: "", mentions: [] }, mention));
+        this.openDeskThread(box.thread);
+        return;
+      }
+      const bot = box?.bot ?? state.deskRoom.bot;
+      state.setDeskDraft(bot, appendMention(state.deskDrafts[bot] ?? { text: "", mentions: [] }, mention));
+      this.openDeskBot(bot);
+    },
+
+    /** The sidebar's bot section folded to its head, or unfolded (B3): the core keeps it, the same in every window. */
+    deskBotsFold(folded: boolean) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bots_folded: folded } });
+    },
+
+    /** A room's project filter (B11), or none; kept per bot by the core. */
+    deskBotFilter(bot: string, filter: DeskBotFilter | null) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_filter: { bot, filter } } });
+    },
+
+    /** `모두 읽음으로 표시` on a bot's tile (B12): every thread of that bot read, in one event. */
+    deskBotSeen(bot: string) {
+      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { bot } });
+    },
+
+    /**
+     * `안 읽음으로 표시` on a thread's row (B12): its last reply unread again. Open at the right, the thread would be
+     * read again at once, so it closes there first.
+     */
+    deskThreadUnread(thread: number) {
+      if (ui().deskRoom.thread === thread) ui().setDeskRoom(closeDeskSession);
+      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, unread: true } });
     },
 
     /**
@@ -3040,9 +3112,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((now) => toggleDeskExplorer(now, tabs));
     },
 
-    /** `‹ 한눈에` above the session beside Desk, or Escape with no layer open: 한눈에 stands there again; Desk's desk stays (B13). */
+    /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */
     deskCloseSession() {
       ui().setDeskRoom(closeDeskSession);
+    },
+
+    /** `‹` above a quick view, or Escape with no layer open: one step back (PRD Hide Bot 2 B24, `stepBack`). */
+    deskStepBack() {
+      ui().setDeskRoom(stepDeskBack);
     },
 
     /** `▯|` on 한눈에, or the same icon in Desk's head: 한눈에 folds or unfolds, which the core keeps with the panels' widths. */
@@ -3050,17 +3127,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_folded: folded } });
     },
 
-    /** 한눈에's `세션` or `파일` tab, which the core keeps, the same in every window. */
-    deskGlanceTab(tab: GlanceTab) {
-      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_tab: tab } });
-    },
-
-    /** A session group's head on 한눈에: the group folds or unfolds, which the core keeps. */
-    deskGlanceGroup(group: GlanceGroupKey, folded: boolean) {
-      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_group: { group, folded } } });
-    },
-
-    /** `‹ 한눈에` above the session beside Desk: the session closes, kept for ⌘E, and 한눈에 stands there again, unfolded. */
+    /** `‹ 개요` above the session beside Desk: the session closes, kept for ⌘E, and 개요 stands there again, unfolded. */
     deskGlanceBack() {
       ui().setDeskRoom(closeDeskSession);
       if (useShellStore.getState().desk?.lane.glance_folded) dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_folded: false } });
@@ -3077,33 +3144,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A press on a sidebar row of an agent, in a project's tree or in the
-     * 태스크 tab: while Hide Bot is in front it opens the session at the
-     * right, as its thread's tab when a thread started it and plainly
-     * otherwise, and a ⌘-click (Ctrl on Windows and Linux) goes to its tab as
-     * anywhere else (PRD hide-bot-threads B15; desk-2-ui D-03, D-04, B3, B5).
-     * Every other way to an agent (⌥ number, a notification, another
-     * computer) opens its tab.
+     * A press on a sidebar row of an agent, in a project's tree or in the 태스크 tab: its own tab and panel, Hide
+     * Bot's room left if it was in front (PRD Hide Bot 2 B22, D-27, which ends desk-2-ui D-03's session beside Desk
+     * from the sidebar); a thread's session tab, 개요 and ⌘K still open a session beside Hide Bot.
      */
-    openSidebarRow(paneId: string, how?: { tab: boolean }) {
-      if (this.rowOpensBesideDesk(how)) {
-        // The cards name the thread of a recent session; past them the core answers which thread started it (`read {pane}`).
-        const thread = useShellStore.getState().deskJobs?.jobs.find((job) => job.pane_id === paneId)?.thread ?? undefined;
-        if (thread !== undefined) return this.openDeskSession(paneId, { thread });
-        // A press made while the core answered wins: the answer opens nothing once the room moved.
-        const pressed = useUiStore.getState().deskRoom;
-        void callDeskThreads({ read: { pane: paneId } }).then((answer) => {
-          if (useUiStore.getState().deskRoom !== pressed) return;
-          this.openDeskSession(paneId, { thread: answer.ok ? answer.value.row.number : undefined });
-        });
-        return;
-      }
+    openSidebarRow(paneId: string) {
       this.openListedAgent(paneId);
-    },
-
-    /** Whether a sidebar row's press opens its session beside Desk: Desk in front and no ⌘-click (PRD desk-2-ui B3, B5, B44). */
-    rowOpensBesideDesk(how?: { tab: boolean }): boolean {
-      return ui().screen?.kind === "desk" && deskOn(useShellStore.getState().desk) && how?.tab !== true;
     },
 
     /**
@@ -3140,8 +3186,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** The agent, model or effort under the composer (B4, B8, B9); a model or effort left null keeps the current one. */
-    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null) {
-      dispatch({ schema_version: 2, kind: "desk_select", payload: { agent, model, effort } });
+    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null, bot?: string) {
+      // An older core refuses a field it does not know, so `bot` goes only to one that lists bots (PRD Hide Bot 2 B8).
+      const named = bot !== undefined && useShellStore.getState().desk?.bots !== undefined;
+      dispatch({ schema_version: 2, kind: "desk_select", payload: named ? { bot, agent, model, effort } : { agent, model, effort } });
     },
 
     /** A thread's model or effort, in its own box (PRD hide-bot-threads D-10, B30): its agent never changes. */

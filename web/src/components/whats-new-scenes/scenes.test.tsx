@@ -64,3 +64,19 @@ describe("the connect scene", () => {
     expect(scene.querySelectorAll("[data-device-way-keeps]")).toHaveLength(2);
   });
 });
+
+describe("the Hide Bots scene", () => {
+  it("makes a second bot, opens its room, and gathers its mission, session and file in 개요 while a post asks back", async () => {
+    const beats = [];
+    for (const at of [0, 1_600, 2_800, 3_400, 5_000, 6_200, SCENES["hide-bots"].stillAt]) {
+      const scene = await draw("hide-bots", at);
+      const tiles = [...scene.querySelectorAll<HTMLElement>("[data-sidebar-bot]")].map((tile) => tile.dataset.sidebarBot);
+      const glance = scene.querySelector<HTMLElement>("[data-scene-glance]")?.dataset.sceneGlance ?? null;
+      beats.push([scene.dataset.sceneBeat, tiles.length, scene.querySelectorAll("[data-desk-thread-row]").length, glance]);
+    }
+    expect(beats).toEqual([
+      ["tiles", 2, 0, null], ["made", 3, 0, null], ["opened", 3, 0, "0"], ["posted", 3, 1, "0"],
+      ["working", 3, 1, "2"], ["filed", 3, 1, "3"], ["asks", 3, 2, "3"],
+    ]);
+  });
+});

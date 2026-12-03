@@ -94,6 +94,23 @@
 }
 
 /*
+ * A reply's quote pressed (PRD Hide Bot 2 B14): the quoted post's row lights with the selected fill and fades back
+ * over --motion-quote-found seconds, once, at the moment it is found; at rest it is drawn as any other row.
+ */
+@theme inline {
+  --animate-quote-found: quote-found calc(var(--motion-quote-found) * 1s) ease-out 1;
+}
+@keyframes quote-found {
+  0%,
+  40% {
+    background-color: var(--color-selected);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/*
  * A status mark's one circle (`MarkCircle`, StatusMark, MissionNodeMark): a
  * change of state moves its colour and its fill over --motion-status-change
  * seconds, so a ring filling into a dot or a grey dot turning orange is seen

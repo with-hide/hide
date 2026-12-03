@@ -3580,22 +3580,13 @@ export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thum
 export type DeskLane = {
   view_width: number | null;
   session_width: number | null;
-  /** 한눈에 folded (`▯|`); absent while unfolded. */
+  /** 개요 folded (`▯|`); absent while unfolded. The core still keeps 한눈에's tab and group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47). */
   glance_folded?: boolean;
-  /** 한눈에's tab; absent for `sessions`. */
-  glance_tab?: GlanceTab;
-  /** Which of 한눈에's session groups are folded; absent while 끝남 alone is, as they start. */
-  glance_groups?: GlanceFolds;
-  /** The sidebar's bot section folded to its first row (PRD Hide Bot 2 B3); absent while unfolded. */
+  /** The sidebar's bot section folded to its head (PRD Hide Bot 2 B3); absent while unfolded. */
   bots_folded?: boolean;
   /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
   bot_filters?: Record<string, DeskBotFilter>;
 };
-/** 한눈에's two tabs. */
-export type GlanceTab = "sessions" | "files";
-/** 한눈에's session groups as the core keeps their folds: 내 차례, 일하는 중, 끝남. */
-export type GlanceGroupKey = "turn" | "working" | "ended";
-export type GlanceFolds = Record<GlanceGroupKey, boolean>;
 /** The mission a Conductor job runs, as its `미션 k/n` chip (B34). */
 /** What of an open mission waits on the operator, as every mission chip marks it: its decision, or a node raised to the operator (a stall among them). */
 export type MissionTurn = "decision" | "attention";
@@ -3884,16 +3875,18 @@ export type DeskJobsSection = {
 export type DeskGlance = {
   /** The sessions by pane, newest first, at most 32; each has its card among `jobs`, `workers` and `named`. */
   sessions: string[];
-  /** The Views those sessions and Desk's agent opened: not looked at first, then newest first, at most 32. */
+  /** The Views those sessions and Desk's agent opened: not looked at first, then newest first, at most 32 of each bot's. */
   files: DeskGlanceFile[];
-  /** How many more such Views there are than `files` holds. */
+  /** How many more Views there are than `files` holds, every bot's together: an older core's count, all Hide's. */
   files_more: number;
+  /** How many more of each bot's Views there are than `files` holds, by bot id; a bot with none more is not named. Absent only from an older core, whose `files_more` is all Hide's. */
+  bot_files_more?: Record<string, number>;
 };
 /**
  * One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent; `thread` the thread
  * whose agent opened it and `bot` that thread's or that session's bot (PRD Hide Bot 2 B47, B51).
  */
-export type DeskGlanceFile = DeskOutput & { pane_id: string | null; thread?: number | null; bot?: string | null };
+export type DeskGlanceFile = DeskOutput & { pane_id: string | null; thread?: number | null; bot?: string | null; /** When an agent last opened it (B51); absent from an older core and for a View stored before it was kept. */ opened_at_unix_ms?: number | null };
 /** A chip's gone pane and the pane its session runs in now (`desk_jobs.moved`). */
 export type DeskMoved = { pane_id: string; live_pane_id: string };
 /**

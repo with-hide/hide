@@ -267,6 +267,11 @@
   --size-desk-shelf-list: 336px;
   --size-desk-queue-list: 108px;
   --size-desk-attach-thumb: 56px;
+  --size-bot-tile-min: 68px;
+  --size-bot-tile: 84px;
+  --size-bot-face-tile: 40px;
+  --size-desk-head-name: 200px;
+  --size-bot-face-large: 44px;
   --size-desk-composer-text-max: 160px;
   --size-tool-rail: 48px;
   --size-tool-rail-button: 40px;
@@ -470,6 +475,7 @@
   --motion-update-pulse: 1.2;
   --motion-owl-look: 2.4;
   --size-working-owl: 24px;
+  --motion-quote-found: 1.6;
   --motion-working-pulse: 1.8;
   --opacity-working-pulse: 0.12;
   --motion-status-change: 0.7;

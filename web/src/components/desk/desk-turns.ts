@@ -53,7 +53,7 @@ const decoder = new TextDecoder();
 const replyChips = new WeakMap<object, DeskMention[]>();
 
 /** A reply's sessions as mentions, one array per reply value, so its chips are drawn once whatever moves around it. */
-function replyMentions(item: Extract<DeskItem, { kind: "reply" }>): DeskMention[] {
+export function replyMentions(item: Extract<DeskItem, { kind: "reply" }>): DeskMention[] {
   let mentions = replyChips.get(item);
   if (!mentions) {
     mentions = item.mentions.map(chipMention);

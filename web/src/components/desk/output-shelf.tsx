@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, FilesIcon, GlobeIcon, ImageIcon } from "lucide-react";
-import { useState, type MouseEvent } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { pullLabel } from "../../codeHost";
 import type { DeskOutput } from "../../desk";
 import { fileIcon } from "../../fileIcons";
@@ -74,9 +74,12 @@ export function ViewMark({ output }: { output: DeskOutput }) {
  * opens it on Desk's desk and closes the list, as Escape and a press outside
  * do. A View row shows its preview tile beside it under the pointer. A
  * session that opened nothing has no `뷰` chip, and one with neither has no
- * shelf.
+ * shelf. A thread's replies tab draws the same line over all its sessions,
+ * its missions' chips leading (PRD Hide Bot 2 B47).
  */
-export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row = null }: {
+export function OutputShelf({ lead = null, outputs, more = false, pulls, onOpen, onPull, row = null }: {
+  /** Chips before the `뷰 N` chip: a thread's missions (B47). */
+  lead?: ReactNode;
   /** Newest first, at most 32 (`DeskJob.outputs`). */
   outputs: readonly DeskOutput[];
   /** Older Views were left out of `outputs` (B27). */
@@ -91,7 +94,7 @@ export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row 
   const views = shelfViews(outputs);
   const prs = shelfPulls(outputs, pulls);
   const count = views.toLook.length + views.seen.length;
-  if (count === 0 && prs.length === 0) return null;
+  if (count === 0 && prs.length === 0 && lead === null) return null;
   const openPull = (item: ShelfPull, event: MouseEvent) => {
     if (item.pull) return onPull(item.pull, event.metaKey || event.ctrlKey);
     const output = outputs.find((one) => one.id === item.id);
@@ -99,6 +102,7 @@ export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row 
   };
   return (
     <section className="flex shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md py-xs" data-desk-shelf={count + prs.length}>
+      {lead}
       {count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} onOpen={onOpen} /> : null}
       {prs.length === 1 ? <OnePull item={prs[0]!} row={row} onPress={openPull} onPull={onPull} /> : prs.length > 1 ? <PullsChip items={prs} onPress={openPull} /> : null}
     </section>

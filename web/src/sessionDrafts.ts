@@ -1,6 +1,6 @@
 // What the operator was writing in a session's input beside Desk, kept per
 // pane while they open another session or leave Desk, as Desk's own draft is
-// (`deskDraft` in `ui.ts`). The window's memory alone, for the app's life.
+// (`deskDrafts` in `ui.ts`). The window's memory alone, for the app's life.
 
 import type { RemoteStatus } from "./snapshot";
 

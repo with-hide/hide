@@ -1119,7 +1119,8 @@ fn the_seats_are_shared_by_every_bot() {
 /// takes its threads out of every list and every message at once, and once
 /// they are let go the sessions run on as the operator's.
 #[test]
-fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
+fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go_with_every_chip_naming_one_gone()
+ {
     let root = tempfile::tempdir().unwrap();
     let mut fixture = Fixture::new(root.path());
     let child = fixture.ledger.agents.last().unwrap().id.clone();
@@ -1140,10 +1141,30 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
     assert!(runtime.bot_work_kept().is_empty());
     assert_eq!(bots(runtime)[1]["running"], 1);
     runtime.missions.book.missions.clear();
+    // Hide's thread names the bot's: its chip reads as gone once the bot is (B15).
+    let chip = json!([{"kind": "thread", "id": "1", "name": "fix"}]);
+    let naming = call(
+        runtime,
+        json!({"send": {"text": "@fix 이어서", "mentions": chip}}),
+    )
+    .unwrap();
+    let naming = naming["thread"].as_u64().unwrap();
+
+    // What thread 1 started and opened is the bot's work in its 개요.
+    assert_eq!(runtime.desk_thread_bot(1).as_deref(), Some("b1"));
 
     assert_eq!(delete(runtime, "b1"), Ok(json!({"bot": "b1"})));
     assert_eq!(bots(runtime).len(), 1, "it left every list at once");
-    assert!(rows(runtime).is_empty(), "and its threads with it");
+    assert_eq!(
+        runtime.desk_thread_bot(1),
+        None,
+        "while the delete lets the thread go, its work is in no room's 개요, Hide's neither (B21, B51)"
+    );
+    let numbers: Vec<Value> = rows(runtime)
+        .iter()
+        .map(|row| row["number"].clone())
+        .collect();
+    assert_eq!(numbers, vec![json!(naming)], "and its threads with it");
     assert_eq!(
         call(runtime, json!({"send": {"thread": 1, "text": "late"}})).unwrap_err(),
         "thread_not_found"
@@ -1159,8 +1180,19 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
         "the session is the operator's"
     );
     assert!(runtime.desk.seats.of(1).is_none());
+    assert_eq!(
+        runtime.desk_thread_bot(1),
+        None,
+        "nor once its line is gone"
+    );
     runtime.desk_bot_deleted("b1");
     assert!(runtime.desk.bots.list.get("b1").is_none());
+    let page = call(runtime, json!({"read": {"thread": naming}})).unwrap();
+    assert_eq!(
+        page["gone_threads"],
+        json!([1]),
+        "the deleted bot's thread chip"
+    );
 }
 
 /// B28, B52, D-39: a mission's Conductor a thread handed off with no
@@ -1591,5 +1623,203 @@ fn a_bot_made_and_a_thread_started_count_once_each_across_a_resend_and_a_restart
             .iter()
             .all(|event| matches!(event, Event::Active { .. })),
         "nothing more was counted"
+    );
+}
+
+/// PRD Hide Bot 2 B12 (M1's `안 읽음으로 표시` and a tile's `모두 읽음으로
+/// 표시`), B15: a thread with a reply is made unread again and every thread
+/// of a bot read in one event, another bot's left as it was; a thread with
+/// no reply has nothing to make unread; the `@` menu names each thread's
+/// bot and lists a bot's newest however many threads another bot has.
+#[test]
+fn a_thread_is_made_unread_a_bot_s_threads_read_and_the_menu_names_their_bot() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    post(&mut runtime, None, "one").unwrap();
+    post(&mut runtime, Some("b1"), "two").unwrap();
+    post(&mut runtime, Some("b1"), "three").unwrap();
+    for thread in [1, 2, 3] {
+        let line = runtime.desk.threads.line_mut(thread).unwrap();
+        line.last_reply = Some(5);
+        line.seen = 5;
+    }
+    runtime.compose_desk_threads();
+    let unread = |runtime: &Runtime| -> Vec<u64> {
+        rows(runtime)
+            .iter()
+            .filter(|row| row["unread"] == true)
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect()
+    };
+    assert!(unread(&runtime).is_empty());
+    let unseen = |thread: u64| json!({"thread": thread, "unread": true});
+    assert!(event(&mut runtime, "desk_thread_seen", unseen(2)));
+    assert_eq!(unread(&runtime), [2]);
+    assert!(
+        !event(&mut runtime, "desk_thread_seen", unseen(2)),
+        "already unread"
+    );
+    runtime.desk.threads.line_mut(1).unwrap().last_reply = None;
+    assert!(
+        !event(&mut runtime, "desk_thread_seen", unseen(1)),
+        "no reply to make unread"
+    );
+
+    let line = runtime.desk.threads.line_mut(1).unwrap();
+    line.last_reply = Some(5);
+    line.seen = 0;
+    assert!(event(&mut runtime, "desk_thread_seen", unseen(3)));
+    assert_eq!(unread(&runtime), [1, 2, 3]);
+    assert!(event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"bot": "b1"})
+    ));
+    assert_eq!(
+        unread(&runtime),
+        [1],
+        "the default bot's thread stays unread"
+    );
+    assert!(!event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"bot": "b9"})
+    ));
+    assert!(
+        !event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": 2, "through": 1, "unread": true})
+        ),
+        "one form at a time"
+    );
+    // The window's own form is unchanged.
+    assert!(event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"thread": 1, "through": 5})
+    ));
+    assert!(unread(&runtime).is_empty());
+
+    // More threads of the default bot than the menu lists of one bot: the
+    // made bot's older threads are still listed, each with its bot.
+    for _ in 0..crate::model::DESK_MENTION_THREADS {
+        runtime.test_new_thread();
+    }
+    let listed = runtime.desk_mention_threads();
+    let of = |bot: &str| listed.iter().filter(|thread| thread.bot == bot).count();
+    assert_eq!(of("hide"), crate::model::DESK_MENTION_THREADS);
+    assert_eq!(
+        listed
+            .iter()
+            .filter(|thread| thread.bot == "b1")
+            .map(|thread| thread.number)
+            .collect::<Vec<_>>(),
+        [3, 2]
+    );
+}
+
+/// PRD Hide Bot 2 B3, B11: the sidebar's bot section's fold and each
+/// room's project filter are the lane's, the same in every window and
+/// after a restart; a filter names a live bot and a registered project, a
+/// `null` clears it, and a bot's delete takes its filter with it.
+#[test]
+fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        "/work/app",
+        vec![crate::runtime::tests::checkout(
+            "ws-app",
+            "ws-app",
+            "/work/app",
+            None,
+        )],
+    )];
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    let filter = |bot: &str, filter: Value| json!({"bot_filter": {"bot": bot, "filter": filter}});
+    let app = json!({"kind": "project", "id": "ws-app"});
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        json!({"bots_folded": true})
+    ));
+    assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", json!({"kind": "no_project"}))
+    ));
+    assert!(!event(&mut runtime, "desk_lane", filter("b9", app.clone())));
+    assert!(!event(
+        &mut runtime,
+        "desk_lane",
+        filter("b1", json!({"kind": "project", "id": "ws-none"}))
+    ));
+    let lane = |runtime: &Runtime| {
+        serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
+    };
+    assert_eq!(lane(&runtime)["bots_folded"], true);
+    assert_eq!(
+        lane(&runtime)["bot_filters"],
+        json!({"b1": app, "hide": {"kind": "no_project"}})
+    );
+    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    let restored = crate::desk::decode_for_test(&saved).unwrap();
+    assert_eq!(
+        restored.lane, runtime.desk.stored.lane,
+        "a restart keeps both"
+    );
+
+    delete(&mut runtime, "b1").unwrap();
+    assert_eq!(
+        lane(&runtime)["bot_filters"],
+        json!({"hide": {"kind": "no_project"}})
+    );
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", Value::Null)
+    ));
+    assert!(lane(&runtime).get("bot_filters").is_none());
+}
+
+/// B4: a new bot's window sends the agent it starts on, the default bot's;
+/// one that is off there still makes the bot, while a move to an agent that
+/// is off is refused with nothing changed.
+#[test]
+fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    for agent in &mut kit.agents {
+        agent.enabled = agent.id != "claude-code";
+    }
+    runtime.kit_states.insert(node, kit);
+
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Release", "agent": "claude"})),
+        Ok(json!({"bot": "b1"}))
+    );
+    assert_eq!(bots(&runtime)[1]["agent"], "claude");
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Review", "agent": "codex"})),
+        Ok(json!({"bot": "b2"}))
+    );
+    assert_eq!(
+        call(
+            &mut runtime,
+            json!({"bot_edit": {"id": "b2", "agent": "claude"}})
+        ),
+        Err("agent_not_offered".to_owned())
+    );
+    assert_eq!(
+        bots(&runtime)[2]["agent"],
+        "codex",
+        "a refusal changes nothing"
     );
 }

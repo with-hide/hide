@@ -100,7 +100,19 @@ fn a_session_opened_beside_desk_is_listed_newest_first_with_the_views_it_opened(
         ]
     );
     assert_eq!(listed.files[0].output.id, notes);
+    assert_eq!(
+        listed.files[0].thread, None,
+        "a session's file is no thread's"
+    );
+    assert!(
+        listed
+            .files
+            .iter()
+            .all(|file| file.opened_at_unix_ms.is_some()),
+        "each says when its agent opened it (PRD Hide Bot 2 B51)"
+    );
     assert_eq!(listed.files_more, 0);
+    assert!(listed.bot_files_more.is_empty());
 }
 
 #[test]
@@ -131,6 +143,12 @@ fn a_file_desks_agent_opens_is_listed_as_desks_to_look_at_until_seen_on_its_desk
 
     let listed = glance(&mut runtime);
     assert_eq!(files(&listed), [("plan.md".into(), None, false)]);
+    // The thread whose seat opened it, and its bot, are the file's, so the
+    // thread's chip strip and its bot's 개요 list it (PRD Hide Bot 2 B47,
+    // B51); a session's file names neither.
+    let thread = runtime.test_thread();
+    assert_eq!(listed.files[0].thread, Some(thread));
+    assert_eq!(listed.files[0].bot.as_deref(), Some("hide"));
     let view = desk_views(&mut runtime)[0].id.clone();
     assert_eq!(listed.files[0].output.id, view);
     assert_eq!(

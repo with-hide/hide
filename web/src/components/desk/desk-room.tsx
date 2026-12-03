@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, FilesIcon, PanelRightIcon } from "lucide-react";
+import { ChevronDownIcon, PanelRightIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -9,7 +9,10 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import type { ComposerTray } from "../../deskComposer";
-import { HideBotFace } from "../bot-mark";
+import { BotFace, HideBotFace } from "../bot-mark";
+import type { FilterChoices } from "../../deskBots";
+import type { DeskBot, DeskBotFilter } from "../../snapshot";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { StatusMark } from "../status-mark";
 import { FileDropZone } from "./file-drop";
 
@@ -17,14 +20,21 @@ import { FileDropZone } from "./file-drop";
 const EDGE_STEP = 32;
 
 /**
- * The room's head (PRD hide-bot-threads B4, B9; Doop BotHead): Hide Bot's face and name, the agent a new post goes to,
- * and at the right the threads at work and the threads that ask, each a press that opens the next of them oldest
- * first; a count of zero is not drawn. 한눈에's unfold stands at the end while it is folded and nothing is open at the
- * right. Leaving is the sidebar's Hide Bot row and the recent-tab chord (operator decision 2026-11-27).
+ * The room's head (PRD hide-bot-threads B4, B9; Hide Bot 2 B7, B11; drawing ①): the bot's face and name, the agent
+ * and model a new post goes to, and at the right the threads at work and the threads that ask, each a press that
+ * opens the next of them oldest first (a count of zero is not drawn), then the project filter. 한눈에's unfold stands
+ * at the end while it is folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the
+ * recent-tab chord (operator decision 2026-11-27).
  */
-export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, onActive, onAsking, onGlance = null }: {
+export function DeskChatHead({ bot = null, agent = null, model = null, counts = { asking: 0, active: 0 }, filter = null, onActive, onAsking, onGlance = null }: {
+  /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
+  bot?: DeskBot | null;
   /** The agent a new post goes to; null while none is chosen. */
   agent?: string | null;
+  /** Its model, as its menu names it; null while it reads as the agent's default. */
+  model?: string | null;
+  /** The room's project filter (B11): the one picked, what the room's threads went to, and the press that picks one. */
+  filter?: { value: DeskBotFilter | null; choices: FilterChoices; onChange: (filter: DeskBotFilter | null) => void } | null;
   counts?: { asking: number; active: number };
   onActive?: () => void;
   onAsking?: () => void;
@@ -34,10 +44,10 @@ export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, 
   const { t } = useInterfaceTranslation();
   return (
     <>
-      <span className="flex min-w-0 flex-1 items-center gap-sm">
-        <HideBotFace className="size-(--size-agent-badge-compact)" />
-        <span className="shrink-0 text-title font-semibold text-foreground">{t("desk.name")}</span>
-        <span className="min-w-0 truncate text-body text-subtle-foreground" data-desk-head-agent={agent ?? "none"}>{t("desk.head.newPosts", { agent: agent ?? t("desk.head.noAgent") })}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-sm" data-desk-head-bot={bot?.id}>
+        {bot ? <BotFace bot={bot} size="row" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
+        <span className="min-w-0 max-w-(--size-desk-head-name) shrink-0 truncate text-title font-semibold text-foreground">{bot?.name ?? t("desk.name")}</span>
+        <span className="min-w-0 truncate text-body text-subtle-foreground" data-desk-head-agent={agent ?? "none"}>{t("desk.head.newPosts", { agent: agent ? [agent, model].filter(Boolean).join(" · ") : t("desk.head.noAgent") })}</span>
       </span>
       {counts.active > 0 ? (
         <Hint label={t("desk.head.activeHint")}>
@@ -53,12 +63,44 @@ export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, 
           </Button>
         </Hint>
       ) : null}
+      {filter ? <ProjectFilter {...filter} /> : null}
       {onGlance ? (
         <Hint label={t("desk.glance.unfold")}>
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.unfold")} data-desk-glance-unfold="true" onClick={onGlance}><PanelRightIcon /></Button>
         </Hint>
       ) : null}
     </>
+  );
+}
+
+/**
+ * `모든 프로젝트 ⌄` (B11): the room's threads by the project they went to, each with how many, and the ones that went
+ * to none; the pick is the core's, kept per bot.
+ */
+function ProjectFilter({ value, choices, onChange }: { value: DeskBotFilter | null; choices: FilterChoices; onChange: (filter: DeskBotFilter | null) => void }) {
+  const { t } = useInterfaceTranslation();
+  const picked = value === null ? "all" : value.kind === "no_project" ? "none" : `project:${value.id}`;
+  const name = value === null ? t("deskBots.filter.all") : value.kind === "no_project" ? t("deskBots.filter.none") : (choices.projects.find((one) => one.id === value.id)?.label ?? t("deskBots.filter.all"));
+  const pick = (id: string) => onChange(id === "all" ? null : id === "none" ? { kind: "no_project" } : { kind: "project", id: id.slice("project:".length) });
+  const count = (n: number) => <span className="ml-auto pl-md text-caption tabular-nums text-muted-foreground">{n}</span>;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" aria-label={t("deskBots.filter.label")} data-desk-head-filter={picked} className="h-(--size-control-compact) max-w-(--size-desk-head-name) gap-xxs px-sm text-caption font-normal">
+          <span className="min-w-0 truncate">{name}</span>
+          <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label={t("deskBots.filter.label")}>
+        <DropdownMenuRadioGroup value={picked} onValueChange={pick}>
+          <DropdownMenuRadioItem value="all" data-desk-filter-choice="all">{t("deskBots.filter.all")}{count(choices.all)}</DropdownMenuRadioItem>
+          {choices.projects.length > 0 ? <DropdownMenuSeparator /> : null}
+          {choices.projects.map((project) => <DropdownMenuRadioItem key={project.id} value={`project:${project.id}`} data-desk-filter-choice={project.id}><span className="min-w-0 truncate">{project.label}</span>{count(project.count)}</DropdownMenuRadioItem>)}
+          <DropdownMenuSeparator />
+          <DropdownMenuRadioItem value="none" data-desk-filter-choice="none">{t("deskBots.filter.none")}{count(choices.none)}</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -187,7 +229,7 @@ function useRoomWidth() {
  * chat and the sidebar dim and a press there hides it. The two edges drag
  * the desk's and the session's widths.
  */
-export function DeskRoom({ chat, session = null, glance = false, panel = null, expanded = false, widths, opener = null, openerChord = null, onOpener, onDim, onWidth }: {
+export function DeskRoom({ chat, session = null, glance = false, panel = null, expanded = false, widths, onDim, onWidth }: {
   chat: ReactNode;
   /** What stands at the right: the session beside Desk, or 한눈에 while none is open (`glance`), at the session's width. */
   session?: ReactNode;
@@ -197,10 +239,6 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
   expanded?: boolean;
   /** The widths the core keeps; null until the operator drags one. */
   widths: { view_width: number | null; session_width: number | null };
-  /** Desk's desk is folded and holds this many tabs: `‹ 뷰 n` stands where it opens (`deskOpener`). */
-  opener?: number | null;
-  openerChord?: string | null;
-  onOpener?: () => void;
   onDim: () => void;
   onWidth: (panel: "view_width" | "session_width", width: number) => void;
 }) {
@@ -243,19 +281,6 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
           </section>
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
-      ) : null}
-      {opener !== null && panel === null ? (
-        // On the right side's left edge, where Desk's desk opens: the window's right edge with that side folded.
-        <div className="pointer-events-none absolute inset-y-0 z-30 flex items-center" style={{ right: placed.session }} data-desk-opener={opener}>
-          <Hint label={t("desk.glance.openerHint")} shortcut={openerChord ?? undefined} side="left">
-            <Button variant="outline" size="sm" className="pointer-events-auto h-auto gap-xxs rounded-r-none border-r-0 bg-popover px-xxs py-sm text-caption font-normal text-subtle-foreground shadow-raised [text-orientation:upright] [writing-mode:vertical-rl]" aria-label={t("desk.glance.opener", { count: opener })} data-desk-opener-button="true" onClick={onOpener}>
-              <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-              <FilesIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-              {/* Each word stands on its own line of the upright column, so a space takes no line of its own. */}
-              {t("desk.glance.opener", { count: opener }).split(" ").map((word, at) => <span key={at}>{word}</span>)}
-            </Button>
-          </Hint>
-        </div>
       ) : null}
       {session !== null ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
       {guide !== null ? (

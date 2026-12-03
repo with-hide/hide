@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
-import { closeCovering, installKeyboard, pressDeskRow } from "./keyboard";
+import { closeCovering, installKeyboard, pressBotTile } from "./keyboard";
 import type { AgentRow, DeskSection, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -98,6 +98,16 @@ describe("Desk with a session open beside it", () => {
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, session: null });
   });
 
+  // PRD Hide Bot 2 B23, B24: a quick view, a session chip of another session pressed in thread 4's replies, steps back to
+  // that thread, whose name its head shows, and the thread to 개요.
+  it("goes from a quick view back to the thread whose chip opened it, then to 개요", () => {
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2", from: 4 } });
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 4, session: null, from: null });
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, session: null });
+  });
+
   // Operator decision 2026-12-01: the session's terminal shown in place of its conversation (`터미널 ⌘J`) keeps
   // Escape, which is the agent's there (Claude's stop); `‹ 한눈에` closes the panel.
   it("leaves Escape to the session's terminal shown in the panel", () => {
@@ -183,10 +193,16 @@ describe("leaving Desk", () => {
     expect(useUiStore.getState().missions.selected).toBe("m1");
   });
 
-  it("leaves on the Desk row's press while Desk is in front, and opens Desk on it otherwise", () => {
-    pressDeskRow(actions);
+  it("opens a bot's room on its tile, moves to another bot's room on its tile, and leaves on the tile in front", () => {
+    pressBotTile(actions, "hide");
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
-    pressDeskRow(actions);
+    pressBotTile(actions, "hide");
     expect(useUiStore.getState().screen?.kind).toBe("desk");
+    expect(useUiStore.getState().deskRoom.bot).toBe("hide");
+    pressBotTile(actions, "b1");
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    expect(useUiStore.getState().deskRoom.bot).toBe("b1");
+    pressBotTile(actions, "b1");
+    expect(useUiStore.getState().screen?.kind).not.toBe("desk");
   });
 });

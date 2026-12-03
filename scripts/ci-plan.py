@@ -247,6 +247,8 @@ READERS = (
     # changing the hero with no web-e2e run).
     ("README.md", {"web-e2e"}, set()),
     ("design/brand/hide-icon-blinking.svg", {"web-e2e"}, set()),
+    # The web shell draws Hide's face from the still icon (`components/bot-mark.tsx`), so its build and tests read it.
+    ("design/brand/hide-icon.svg", {"checks", "web-e2e"}, set()),
     ("site/public/assets/video/kick-conductor.gif", {"web-e2e"}, set()),
     # site/tests/legal.test.mjs holds the Play data safety answers to what the privacy
     # policy says (`docs` runs the site's tests); a `.md` is documentation otherwise.

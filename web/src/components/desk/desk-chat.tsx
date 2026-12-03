@@ -1,10 +1,14 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, CornerDownRightIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { HideBotFace } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
 import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
+import { splitQuote } from "../../deskQuote";
+import { EntryContextMenu } from "../entry-menu";
+import { fileEntries, PostMenu, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
+import type { AskWay } from "../../deskThreadCall";
 import type { DeskAttachment, DeskSessionChip } from "../../snapshot";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
@@ -35,8 +39,9 @@ import { useSentPictures } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
-import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
+import { deskRows, replyMentions, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { DeskBotAskCard } from "./bot-ask-card";
+import { useOverflowing } from "./useOverflowing";
 
 /**
  * Words with their mentions drawn as chips (B18, B26): a session and a
@@ -83,36 +88,66 @@ export const GoneThreads = createContext<ReadonlySet<number>>(new Set());
  * (the center list's) reads its pictures only while it is on screen and behind the open conversation's, so the
  * pictures kept are the ones in view (`sentPictures.ts`, `KEPT_PICTURES`); one not read stays its name.
  */
-export function SentFiles({ attachments, small, more, row = false }: { attachments: readonly DeskAttachment[]; small?: boolean; more?: number; row?: boolean }) {
+export function SentFiles({ attachments, small, more, row = false, menu }: {
+  attachments: readonly DeskAttachment[];
+  small?: boolean;
+  more?: number;
+  row?: boolean;
+  /** A thread's post the files came with, whose right-click each file carries with its own items (PRD Hide Bot 2 B12). */
+  menu?: { post: QuotedPost; actions: DeskPostMenu };
+}) {
+  const { t } = useInterfaceTranslation();
   const [place, onScreen] = useOnScreen<HTMLDivElement>();
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
   const files = useSentPictures(sent, null, row ? { read: onScreen, later: true } : undefined);
   const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
   const openPicture = useOpenPicture();
-  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />;
+  const open = (index: number) => {
+    const at = pictures.files[index];
+    if (openPicture && at != null) openPicture(pictures.images, at);
+  };
+  const pick = (index: number, action: PostAction | FileAction) => {
+    if (!menu) return;
+    if (action === "copy" || action === "quote") return menu.actions.onPost(menu.post, action);
+    // A picture opens large here; any other file goes to its default application.
+    if (action === "open" && files[index]?.preview) return open(index);
+    menu.actions.onFile(attachments[index]!, action);
+  };
+  const around = menu ? (index: number, face: ReactNode) => (
+    <EntryContextMenu label={t("deskBots.post.menu")} items={() => fileEntries(t, menu.actions.files, Boolean(files[index]?.preview))} onSelect={(action) => pick(index, action)} data-desk-file-menu={attachments[index]?.name ?? ""}>
+      {face}
+    </EntryContextMenu>
+  ) : undefined;
+  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? open : undefined} menu={around} />;
   return row ? <div ref={place}>{list}</div> : list;
 }
 
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
-export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention }: {
+export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention, menu, onFind }: {
   text: string;
   mentions: readonly DeskMention[];
   attachments?: readonly DeskAttachment[];
   /** A reply waiting for the turn before it (Doop YouBubble `queued`, frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
   queued?: { onCancel: () => void };
   onMention?: (mention: DeskMention) => void;
+  /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
+  menu?: { post: QuotedPost; actions: DeskPostMenu };
+  /** The quote it starts with pressed: the conversation finds the quoted post (B14); absent, the quote is drawn and does nothing. */
+  onFind?: (item: number) => void;
 }) {
   const { t } = useInterfaceTranslation();
+  const { quote, words } = splitQuote(text);
   const bubble = text ? (
-    <p className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">
-      <MentionText text={text} mentions={mentions} token={markedMention} onMention={onMention} />
-    </p>
+    <div className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">
+      {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote.item) : undefined} /> : null}
+      {words ? <MentionText text={words} mentions={mentions} token={markedMention} onMention={onMention} /> : null}
+    </div>
   ) : null;
   return (
     <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
       <div className={cn("flex min-w-0 flex-col items-end gap-xs", queued && "opacity-(--opacity-secondary)")}>
-        <SentFiles attachments={attachments} />
-        {bubble}
+        <SentFiles attachments={attachments} menu={menu} />
+        {bubble && menu ? <PostMenu post={menu.post} menu={menu.actions}>{bubble}</PostMenu> : bubble}
       </div>
       {queued ? (
         <p className="flex items-center gap-xs text-caption text-muted-foreground">
@@ -298,16 +333,7 @@ function ApprovalCommand({ command }: { command: string }) {
   const { t } = useInterfaceTranslation();
   const block = useRef<HTMLSpanElement>(null);
   const [whole, setWhole] = useState(false);
-  const [long, setLong] = useState(false);
-  useLayoutEffect(() => {
-    const element = block.current;
-    if (!element || whole) return;
-    const measure = () => setLong(element.scrollHeight > element.clientHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [command, whole]);
+  const long = useOverflowing(block, !whole, command);
   return (
     <div className="flex min-w-0 flex-col items-start gap-xxs">
       {/* The clamp sits inside the padding, so a folded block ends on its second line. */}
@@ -444,7 +470,7 @@ export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   onApproval: (id: number, option: string | null, text?: string) => void;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
-  onAsk: (card: number, text: string) => Promise<boolean>;
+  onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
   onNoticeAction: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
   onCopy: CopyText;
@@ -532,7 +558,16 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
  */
 export type DeskLiveAnswer = { text: string; lines: readonly DeskTurnLine[]; cut: number; mentions: readonly DeskSessionChip[]; missions: readonly DeskMissionMention[] };
 
-type RowContext = { jobs: Readonly<Record<string, DeskJob>>; open: ReadonlySet<string>; onToggle: (key: string) => void; items: DeskRowItems; working: { phase: WorkingPhase; since: number | null } | null; actions: DeskChatActions };
+type RowContext = {
+  jobs: Readonly<Record<string, DeskJob>>;
+  open: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  items: DeskRowItems;
+  working: { phase: WorkingPhase; since: number | null } | null;
+  actions: DeskChatActions;
+  /** A kept reply's post by its turn's key (`r<id>`), with the menu its words carry; none in a conversation with no post menu. */
+  post: (key: string) => { post: QuotedPost; actions: DeskPostMenu } | undefined;
+};
 
 /** One row of a Desk turn, drawn with the parts a session's conversation is drawn with (mockup v3 section 8). */
 function TurnRow({ row, segment, context }: { row: ConversationRow; segment: DeskSegment; context: RowContext }) {
@@ -541,11 +576,13 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
   switch (row.kind) {
     case "text": {
       const last = row.key === segment.lastWords;
-      return (
+      const menu = context.post(source.key);
+      const words = (
         <AgentText data-desk-turn-words={row.key}>
           <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
         </AgentText>
       );
+      return menu ? <PostMenu post={menu.post} menu={menu.actions}>{words}</PostMenu> : words;
     }
     case "run": {
       const first = row.key === segment.firstRun;
@@ -588,8 +625,10 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
  * nothing, the approval cards and the notices where they came. `live` is the answer still arriving; `working`, when
  * given, is the owl at the foot with the call running now under it, until the turn ends.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, ...actions }: {
+export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, ...actions }: {
   items: readonly DeskItem[];
+  /** A thread's posts' right-click, with the name its bot's replies are written under (PRD Hide Bot 2 B12, B14); absent, posts have none. */
+  posts?: DeskPostMenu & { bot: string };
   jobs: Readonly<Record<string, DeskJob>>;
   /** The agents, whose choices name a model line's model and effort. */
   agents: readonly DeskAgent[];
@@ -618,11 +657,32 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
   const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
-  const context: RowContext = { jobs, open, onToggle, items: built.items, working, actions };
+  // A reply's quote pressed: the quoted post's row comes into view and lights once (B14).
+  const list = useRef<HTMLOListElement>(null);
+  const [found, setFound] = useState<number | null>(null);
+  const shownIds = useMemo(() => new Set(items.map((item) => item.id)), [items]);
+  const find = (item: number) => {
+    const row = list.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${item}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: "center" });
+    setFound(item);
+  };
+  const replyPosts = useMemo(() => {
+    const byKey = new Map<string, { post: QuotedPost; actions: DeskPostMenu }>();
+    if (!posts) return byKey;
+    for (const item of items) {
+      if (item.kind === "reply") byKey.set(`r${item.id}`, { post: { item: item.id, who: posts.bot, at_ms: item.at_ms, text: item.text, mentions: replyMentions(item) }, actions: posts });
+    }
+    return byKey;
+  }, [items, posts]);
+  const context: RowContext = { jobs, open, onToggle, items: built.items, working, actions, post: (key) => replyPosts.get(key) };
   const own = (item: DeskItem, index: number): ReactNode => {
     switch (item.kind) {
-      case "user":
-        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} />;
+      case "user": {
+        const quoted = splitQuote(item.text).quote;
+        const menu = posts ? { post: { item: item.id, who: null, at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
+        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quoted && shownIds.has(quoted.item) ? find : undefined} />;
+      }
       case "model":
         return <MarkerLine icon={<SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="model">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</MarkerLine>;
       case "approval":
@@ -644,7 +704,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "answered":
         return <DeskAnswered item={item} onOpen={actions.onHanded} />;
       case "ask":
-        return <DeskBotAskCard item={item} onAnswer={(text) => actions.onAsk(item.id, text)} onSession={actions.onHanded} />;
+        return <DeskBotAskCard item={item} who={posts?.bot || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} />;
       case "reply":
@@ -654,9 +714,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   };
   return (
     <PicturePreview>
-    <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg py-lg text-subhead" aria-label={t("desk.name")} data-desk-chat={items.length}>
+    <ol ref={list} className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg py-lg text-subhead" aria-label={t("desk.name")} data-desk-chat={items.length}>
       {built.rows.map((row) => (
-        <li key={row.key} className="flex min-w-0 flex-col" data-scroll-anchor={row.key}>
+        <li key={row.key} className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
           {row.kind === "item" ? own(row.item, row.index)
             : row.kind === "segment" ? row.segment.rows.map((one) => (
               <div key={one.key} className={cn("flex min-w-0 flex-col", !(one.kind === "work" && one.gap === "member") && GAP[one.gap])} data-thread-row={one.key}>

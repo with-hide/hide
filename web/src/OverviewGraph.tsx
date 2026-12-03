@@ -6,7 +6,6 @@ import type { Actions } from "./actions";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { ToolLed } from "./components/tool-mark";
 import { AgentMark } from "./AgentMark";
-import { HideBotFace } from "./components/bot-mark";
 import { agentWithProfile, markWords, rowAccessibleName } from "./agentRow";
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { askWhat } from "./components/agent-tree";
@@ -16,8 +15,8 @@ import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } fr
 import { LookLine } from "./automationMarks";
 import { AutomationAskChoices, AutomationAskLine, AutomationLookAnswer, useAutomationAsks, useAutomationLooks } from "./components/sidebar-automation-row";
 import { AutomationMark } from "./components/automation-mark";
-import { automationOwnAsks, deskAskLine, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks, type AutomationAsk, type AutomationLook, type DeskAsk, type OwnAsk } from "./ownAsks";
-import { useDeskAsks } from "./components/sidebar-desk-ask-row";
+import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks, type AutomationAsk, type AutomationLook, type DeskAsk, type OwnAsk } from "./ownAsks";
+import { AskFace, useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
 import { missionAskWhat, type MissionAsk } from "./missions";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
@@ -597,12 +596,12 @@ function OverviewOwnAsk({ own, actions }: { own: OwnAsk; actions: Actions }) {
   return <OverviewAutomationLook look={own.ask} actions={actions} />;
 }
 
-/** A Hide Bot thread that asks the operator, as the Overview lists it (PRD hide-bot-threads D-29): the Hide face, its first post and what it asks; it opens the thread's replies. */
+/** A Hide Bot thread that asks the operator, as the Overview lists it (PRD hide-bot-threads D-29; Hide Bot 2 B18): its bot's face, its first post and the bot's name with what it asks; it opens the thread's replies. */
 function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const line = deskAskLine(ask, t);
+  const { bot, line } = useAskBot(ask);
   return <div className="og-ask" data-graph-desk-ask={ask.thread}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, t("desk.name"), line].join(", ")} onClick={() => actions.openDeskThread(ask.thread)}><HideBotFace className="size-(--size-agent-badge-compact)" /><span>{ask.title}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(ask.thread)}><AskFace bot={bot} /><span>{ask.title}</span></Button>
     <p className="text-warning">{line}</p>
   </div>;
 }

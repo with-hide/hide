@@ -1703,6 +1703,7 @@ mod tests {
                 provider: "codex".into(),
                 name: "Desk".into(),
                 profile: None,
+                thread: None,
             },
             1,
         );
@@ -2619,6 +2620,7 @@ mod tests {
                     working: true,
                     ended: false,
                 },
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -2669,6 +2671,7 @@ mod tests {
                         working: true,
                         ended: true,
                     },
+                    ..Default::default()
                 },
                 "ended {ended:?}"
             );

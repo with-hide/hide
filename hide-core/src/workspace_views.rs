@@ -1477,6 +1477,7 @@ mod tests {
                 provider: "claude".into(),
                 name: "claude".into(),
                 profile: None,
+                thread: None,
             },
             1,
         );

@@ -245,17 +245,8 @@ export function knownProtocol(host: Pick<PairedHost, "room" | "protocol">, query
 /** The start page as the list of saved computers: it never opens one by itself, so a way back to the list stays there. */
 export const HOST_LIST_LINK = "/?list=1";
 
-/** 기기 추가: the start page asks first what is added, a computer with Hide or an SSH server (`AddChoice`). */
+/** 기기 추가: the start page's 컴퓨터 추가, its QR scan and paste page; any `add` value opens it, as `?add=computer` from an older bundle does. */
 export const ADD_DEVICE_LINK = "/?add=1";
-
-/** Adding a computer with Hide straight away, its QR scan and paste page: 다시 연결 and the demo's way to a real computer know what they add. */
-export const ADD_COMPUTER_LINK = "/?add=computer";
-
-/** What an add address opens: the choice, the computer's page, or neither. */
-export function addStep(search: URLSearchParams): "choice" | "computer" | null {
-  const add = search.get("add");
-  return add === null ? null : add === "computer" ? "computer" : "choice";
-}
 
 /**
  * The computer the start page opens without showing the list: the one its address names, or else the only computer

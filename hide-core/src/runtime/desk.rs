@@ -318,11 +318,22 @@ pub(super) struct ThreadPayload {
     thread: Option<u64>,
 }
 
+/// A thread read, or made unread, or every thread of a bot read (PRD
+/// Hide Bot 2 B12, M1). `{thread, through}` is what every window sends.
 #[derive(Debug, Deserialize)]
 pub(super) struct SeenPayload {
-    thread: u64,
+    #[serde(default)]
+    thread: Option<u64>,
     /// The newest item of the replies the window showed.
-    through: u64,
+    #[serde(default)]
+    through: Option<u64>,
+    /// `thread`'s last reply unread again (`안 읽음으로 표시`).
+    #[serde(default)]
+    unread: bool,
+    /// Every thread of this bot read through its last reply (a tile's
+    /// `모두 읽음으로 표시`).
+    #[serde(default)]
+    bot: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,6 +360,19 @@ pub(super) struct LanePayload {
     /// One of 한눈에's session groups folded or unfolded from its head.
     #[serde(default)]
     glance_group: Option<GlanceGroupPayload>,
+    /// The sidebar's bot section folded or unfolded (PRD Hide Bot 2 B3).
+    #[serde(default)]
+    bots_folded: Option<bool>,
+    /// A bot room's project filter picked, or cleared with `null` (B11).
+    #[serde(default)]
+    bot_filter: Option<BotFilterPayload>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BotFilterPayload {
+    bot: String,
+    filter: Option<crate::model::DeskBotFilter>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -682,9 +706,27 @@ impl Runtime {
             DeskEvent::QueuedRestore(payload) => self
                 .desk_event_thread(payload.thread)
                 .is_some_and(|thread| self.desk_queued_restore(thread)),
-            DeskEvent::ThreadSeen(payload) => {
-                self.desk_thread_seen(payload.thread, payload.through)
-            }
+            DeskEvent::ThreadSeen(payload) => match payload {
+                SeenPayload {
+                    thread: Some(thread),
+                    through: Some(through),
+                    unread: false,
+                    bot: None,
+                } => self.desk_thread_seen(thread, through),
+                SeenPayload {
+                    thread: Some(thread),
+                    through: None,
+                    unread: true,
+                    bot: None,
+                } => self.desk_thread_unseen(thread),
+                SeenPayload {
+                    thread: None,
+                    through: None,
+                    unread: false,
+                    bot: Some(bot),
+                } => self.desk_bot_seen(&bot),
+                _ => refused("invalid_request"),
+            },
             DeskEvent::CommandsCheck(payload) => {
                 // The `/` menu opened on this agent: the reader looks at
                 // what its list depends on and reads it again only when
@@ -791,6 +833,53 @@ impl Runtime {
         true
     }
 
+    /// Thread `thread`'s last reply is unread again (PRD Hide Bot 2 B12,
+    /// `안 읽음으로 표시`): `seen` steps back to just before it, in every
+    /// window. A thread with no reply has nothing to be unread.
+    fn desk_thread_unseen(&mut self, thread: u64) -> bool {
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return refused("thread_not_found");
+        };
+        let Some(reply) = line.last_reply else {
+            return false;
+        };
+        if line.unread() {
+            return false;
+        }
+        line.seen = reply.saturating_sub(1);
+        self.desk.threads.line_changed(thread);
+        self.compose_desk_threads();
+        true
+    }
+
+    /// Every thread of bot `bot` read through its last reply (a tile's
+    /// `모두 읽음으로 표시`), one index write for all of them.
+    fn desk_bot_seen(&mut self, bot: &str) -> bool {
+        if let Err(code) = self.desk.bots.live(Some(bot)) {
+            return refused(code);
+        }
+        let unread: Vec<(u64, u64)> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.unread())
+            .filter_map(|line| Some((line.number, line.last_reply?)))
+            .collect();
+        if unread.is_empty() {
+            return false;
+        }
+        for (thread, reply) in &unread {
+            if let Some(line) = self.desk.threads.line_mut(*thread) {
+                line.seen = *reply;
+            }
+        }
+        self.desk
+            .threads
+            .lines_changed(unread.iter().map(|(thread, _)| *thread));
+        self.compose_desk_threads();
+        true
+    }
+
     /// The widths the operator dragged Desk's panels to (B22, B23), whether
     /// 한눈에 is folded, its tab and its session groups' folds. One that
     /// names nothing, or a width outside what the core keeps, is refused.
@@ -803,19 +892,41 @@ impl Runtime {
             && payload.glance_folded.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
+            && payload.bots_folded.is_none()
+            && payload.bot_filter.is_none()
             || !valid(payload.view_width)
             || !valid(payload.session_width)
         {
             return refused("desk_lane_width_invalid");
         }
+        // A filter names a live bot and a project the catalog holds now.
+        if let Some(BotFilterPayload { bot, filter }) = &payload.bot_filter {
+            if let Err(code) = self.desk.bots.live(Some(bot)) {
+                return refused(code);
+            }
+            if let Some(crate::model::DeskBotFilter::Project { id }) = filter
+                && !self
+                    .catalog_workspaces()
+                    .any(|workspace| &workspace.id == id)
+            {
+                return refused("desk_bot_project_unknown");
+            }
+        }
         let lane = &mut self.desk.stored.lane;
-        let before = *lane;
+        let before = lane.clone();
         lane.view_width = payload.view_width.or(lane.view_width);
         lane.session_width = payload.session_width.or(lane.session_width);
         lane.glance_folded = payload.glance_folded.unwrap_or(lane.glance_folded);
         lane.glance_tab = payload.glance_tab.unwrap_or(lane.glance_tab);
         if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {
             lane.glance_groups.set(group, folded);
+        }
+        lane.bots_folded = payload.bots_folded.unwrap_or(lane.bots_folded);
+        if let Some(BotFilterPayload { bot, filter }) = payload.bot_filter {
+            match filter {
+                Some(filter) => lane.bot_filters.insert(bot, filter),
+                None => lane.bot_filters.remove(&bot),
+            };
         }
         *lane != before
     }
@@ -2994,7 +3105,7 @@ impl Runtime {
                 default_agent: own_agent,
                 ..self.desk.stored.settings
             },
-            lane: self.desk.stored.lane,
+            lane: self.desk.stored.lane.clone(),
             bots,
         }));
         self.compose_desk_threads();
@@ -5914,7 +6025,7 @@ mod tests {
     }
 
     fn lane(runtime: &Runtime) -> crate::model::DeskLane {
-        runtime.snapshot.desk.as_ref().unwrap().lane
+        runtime.snapshot.desk.as_ref().unwrap().lane.clone()
     }
 
     #[test]

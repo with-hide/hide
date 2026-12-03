@@ -1088,3 +1088,20 @@ describe("this computer's work that runs on a paired machine", () => {
     expect(opens(sent)).not.toEqual([]);
   });
 });
+
+// Review round 1: `대화창에 @로 넣기` wrote into the box written in last even after its bot was deleted.
+describe("deskMentionInBox", () => {
+  it("puts the chip in the room in front when the box written in last belongs to a deleted bot", () => {
+    const shell = useShellStore.getState();
+    const ui = useUiStore.getState();
+    const bot = (id: string) => ({ id, name: id, default: id === "hide" });
+    useShellStore.setState({ desk: { settings: { enabled: true }, bots: [bot("hide")] } as never, deskThreads: null });
+    useUiStore.setState({ deskLastBox: { kind: "post", bot: "gone" }, deskDrafts: {}, deskRoom: { ...ui.deskRoom, bot: "hide" } });
+    const mention = { kind: "session" as const, id: "w1:p2", name: "fixer" };
+    createActions(() => true).deskMentionInBox(mention);
+    expect(useUiStore.getState().deskDrafts.gone).toBeUndefined();
+    expect(useUiStore.getState().deskDrafts.hide?.mentions).toEqual([mention]);
+    useShellStore.setState(shell);
+    useUiStore.setState(ui);
+  });
+});

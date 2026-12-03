@@ -360,7 +360,7 @@ it("notifies a Hide Bot ask once, takes it back when it goes, and opens its thre
   const desk = { settings: { enabled: true } };
   try {
     await act(async () => {
-      useShellStore.setState({ connection: "live", rest: rest([2]), deskThreads: { asks }, desk } as never);
+      useShellStore.setState({ connection: "live", rest: rest([2]), deskThreads: { asks, rows: [], live_rows: [] }, desk } as never);
       root.render(<Probe actions={actions} />);
     });
     await act(async () => useShellStore.setState({ rest: rest([2, 7]) } as never));
