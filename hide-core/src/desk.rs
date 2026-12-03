@@ -15,6 +15,7 @@ use crate::model::{
     DeskTurnLine,
 };
 
+pub(crate) mod bots;
 pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
@@ -1388,6 +1389,49 @@ pub(crate) fn encode_for_test(stored: &Stored) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn decode_for_test(bytes: &[u8]) -> Result<Stored, String> {
     decode(bytes)
+}
+
+/// Desk's stores as a start reads them, before the lock: `desk.json`, the
+/// bots (`bots.json`, made from `desk.json` on the first start of a build
+/// with many bots) and the threads, whose lines get back the bot an older
+/// Hide left out ([`thread_store::restore`]).
+pub(crate) struct Restored {
+    /// Desk's folder (`hide_kit::layout::desk_dir`).
+    pub folder: std::path::PathBuf,
+    pub store: DeskStore,
+    pub stored: Stored,
+    pub bots: bots::BotStore,
+    pub bots_restored: bots::BotsRestored,
+    pub threads: thread_store::ThreadStore,
+    pub threads_restored: thread_store::ThreadsRestored,
+}
+
+/// Reads Desk's stores under `state_dir`, off the lock.
+pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
+    use hide_kit::layout;
+    let store = DeskStore::new(layout::desk_store(state_dir));
+    let mut stored = store.restore();
+    let bots_path = layout::desk_bots_store(state_dir);
+    let bots_restored = bots::restore(&bots_path, &stored);
+    // Hide Bot's threads, and the move of an older Desk's one conversation
+    // into thread 1 (D-17).
+    let threads_dir = layout::desk_threads_dir(state_dir);
+    let threads_restored = thread_store::restore(
+        &threads_dir,
+        &layout::desk_store(state_dir),
+        &layout::desk_store_backup(state_dir),
+        &mut stored,
+        bots_restored.list.first_thread,
+    );
+    Restored {
+        folder: layout::desk_dir(state_dir),
+        store,
+        stored,
+        bots: bots::BotStore::new(bots_path),
+        bots_restored,
+        threads: thread_store::ThreadStore::new(threads_dir),
+        threads_restored,
+    }
 }
 
 /// Desk's file (`hide_kit::layout::desk_store`), written off the lock.

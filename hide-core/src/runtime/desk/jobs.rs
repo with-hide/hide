@@ -728,6 +728,16 @@ impl DeskHandle {
             self.notifier.notify();
         }
     }
+
+    /// What `read` reads of the runtime now; none once it is gone.
+    pub(in crate::runtime) fn read<T>(&self, read: impl FnOnce(&Runtime) -> T) -> Option<T> {
+        let runtime = self.runtime.upgrade()?;
+        let answer = match runtime.lock() {
+            Ok(guard) => read(&guard),
+            Err(poisoned) => read(&poisoned.into_inner()),
+        };
+        Some(answer)
+    }
 }
 
 /// Cards the `desk_jobs` section lists, newest first; older ones stay in

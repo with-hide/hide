@@ -89,7 +89,7 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
 
 fn start(threads: &Path, file: &Path) -> (ThreadsRestored, Stored) {
     let mut stored = super::super::DeskStore::new(file.to_owned()).restore();
-    let restored = restore(threads, file, &backup_of(file), &mut stored);
+    let restored = restore(threads, file, &backup_of(file), &mut stored, None);
     (restored, stored)
 }
 
@@ -310,7 +310,7 @@ fn a_new_folder_with_no_conversation_is_empty_and_writes_nothing() {
     let threads = root.path().join("desk/threads");
     let file = root.path().join("desk/desk.json");
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
     assert_eq!(restored.index, ThreadIndex::default());
     assert!(!threads.exists() && !file.exists());
 }
@@ -361,6 +361,7 @@ fn a_file_past_its_read_cap_is_not_written_and_the_one_before_stays() {
         ThreadFile::Index(ThreadIndex {
             next_number: 2,
             migrated: None,
+            bots: true,
             lines: vec![line],
         })
     };
@@ -424,6 +425,7 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
     let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
     line.summarize(&ThreadBody {
         number: 1,
+        bot: None,
         head: ThreadHead {
             item: 1,
             text: String::new(),
@@ -451,6 +453,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
     };
     line.summarize(&ThreadBody {
         number: 1,
+        bot: None,
         head: ThreadHead {
             item: 1,
             text: "show me".into(),
@@ -471,6 +474,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
     let long = "가".repeat(PREVIEW_CHARS + 10);
     line.summarize(&ThreadBody {
         number: 1,
+        bot: None,
         head: ThreadHead {
             item: 1,
             text: "show me".into(),
@@ -533,6 +537,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         }
         ThreadBody {
             number: 1,
+            bot: None,
             head: ThreadHead {
                 item: 0,
                 text: "글".into(),
@@ -557,12 +562,13 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             &ThreadFile::Index(ThreadIndex {
                 next_number: 2,
                 migrated: None,
+                bots: true,
                 lines: vec![line_asking(asked)],
             }),
         )
         .unwrap();
         let mut stored = Stored::default();
-        let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+        let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
         let line = restored.index.lines[0].clone();
         let body = restored.bodies.get(&1).cloned();
         (line, body, restored.rebuilt)
@@ -633,7 +639,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     let _ = started(Some(3), Vec::new(), 0);
     std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 1)).unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
     assert_eq!(
         restored.index.lines[0].ask.as_ref().map(|ask| ask.item),
         Some(3)

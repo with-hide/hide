@@ -63,9 +63,9 @@ impl Placement {
 /// have carried goes with the next ordinary message.
 #[derive(Debug, Default)]
 pub struct Guide {
-    /// The guide is still to be told, with the conversation carried and
-    /// the other threads.
-    pending: Option<(Option<String>, Recent)>,
+    /// The guide is still to be told, with the conversation carried, the
+    /// other threads and what the thread's bot adds.
+    pending: Option<(Option<String>, Recent, BotBrief)>,
     /// The setting the session was last told.
     placement: Option<Placement>,
 }
@@ -75,9 +75,18 @@ impl Guide {
     /// the threads it is told of.
     pub fn new_session(carried: Option<String>, recent: Recent) -> Self {
         Self {
-            pending: Some((carried, recent)),
+            pending: Some((carried, recent, BotBrief::default())),
             placement: None,
         }
+    }
+
+    /// The same session, told what its thread's bot adds (PRD Hide Bot 2
+    /// D-09, D-17): the same for every agent.
+    pub fn with_bot(mut self, brief: BotBrief) -> Self {
+        if let Some((_, _, pending)) = &mut self.pending {
+            *pending = brief;
+        }
+        self
     }
 
     /// A session loaded again, which was told the guide when it was new.
@@ -92,8 +101,8 @@ impl Guide {
         }
         let told = self.placement.replace(placement);
         match self.pending.take() {
-            Some((carried, recent)) => {
-                first_message(placement, carried.as_deref(), &recent, message)
+            Some((carried, recent, brief)) => {
+                first_message(placement, carried.as_deref(), &recent, &brief, message)
             }
             None if told != Some(placement) => {
                 format!("{}\n\nThe operator's message:\n{message}", placement.line())
@@ -101,6 +110,62 @@ impl Guide {
             None => message.to_owned(),
         }
     }
+}
+
+/// What a thread's bot adds to the first message of its new sessions (PRD
+/// Hide Bot 2 D-09, D-15, D-17, B9, B25, B26). The default bot with
+/// nothing set adds nothing, so its sessions start as Hide Bot's always did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BotBrief {
+    /// A bot the operator made: its name. None for the default bot, which
+    /// the instructions already are.
+    pub name: Option<String>,
+    /// What the operator asked the bot to always keep in mind.
+    pub words: String,
+    /// Where a session the bot starts goes when a message names no project.
+    pub project: Option<BriefProject>,
+    /// What the bot's Memory gives a new session, already in Memory's own
+    /// envelope; none while its Memory is off or holds nothing.
+    pub memory: Option<String>,
+}
+
+/// A bot's default project as its brief names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BriefProject {
+    pub name: String,
+    pub path: String,
+}
+
+/// The bot's block of the guide, none when it adds nothing.
+fn bot_block(brief: &BotBrief) -> Option<String> {
+    let mut block = String::new();
+    if let Some(name) = &brief.name {
+        block.push_str(&format!(
+            "\nYou are \"{}\", one of the operator's bots in Hide Bot. This thread is yours, and the threads listed below are this bot's.\n",
+            recent_line(name)
+        ));
+    }
+    if let Some(project) = &brief.project {
+        block.push_str(&format!(
+            "\nThis bot's default project: {} at `{}`. A session you start for a message that names no project starts there; a project the message names wins.\n",
+            recent_line(&project.name),
+            recent_line(&project.path)
+        ));
+    }
+    let words = brief.words.trim();
+    if !words.is_empty() {
+        block.push_str(
+            "\nWhat the operator asked this bot to keep in mind in every thread:\n<bot-words>\n",
+        );
+        block.push_str(words);
+        block.push_str("\n</bot-words>\n");
+    }
+    if let Some(memory) = brief.memory.as_deref().filter(|memory| !memory.is_empty()) {
+        block.push_str("\nWhat this bot learned in its earlier conversations (its Memory):\n");
+        block.push_str(memory);
+        block.push('\n');
+    }
+    (!block.is_empty()).then_some(block)
 }
 
 /// Another Hide Bot thread as a new session's guide lists it (PRD
@@ -176,19 +241,23 @@ fn recent_block(recent: &Recent) -> Option<String> {
 }
 
 /// The first message a session gets: Hide Bot's instructions, where work
-/// goes, the operator's other threads, the conversation carried from the
-/// agent before (when the operator switched agents), then the operator's
-/// message.
+/// goes, what the thread's bot adds, the bot's other threads, the
+/// conversation carried from the agent before (when the operator switched
+/// agents), then the operator's message.
 fn first_message(
     placement: Placement,
     carried: Option<&str>,
     recent: &Recent,
+    brief: &BotBrief,
     message: &str,
 ) -> String {
     let mut text = String::from(INSTRUCTIONS);
     text.push('\n');
     text.push_str(placement.line());
     text.push('\n');
+    if let Some(block) = bot_block(brief) {
+        text.push_str(&block);
+    }
     if let Some(block) = recent_block(recent) {
         text.push_str(&block);
     }

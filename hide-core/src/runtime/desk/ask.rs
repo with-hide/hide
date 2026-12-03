@@ -103,9 +103,11 @@ impl Runtime {
         thread: u64,
         text: &str,
         message: u64,
+        surface: crate::product_analytics::ActiveSurface,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         let ask = line.ask.take()?;
+        let bot = line.bot.clone();
         // Written with the answer, before the index lets the question go.
         body.settled_ask = body.settled_ask.max(ask.item);
         let card = body
@@ -114,6 +116,7 @@ impl Runtime {
             .iter_mut()
             .find(|item| item.id() == ask.item);
         let mut named = None;
+        let mut chose = false;
         if let Some(DeskItem::Ask {
             choices,
             answer,
@@ -122,14 +125,29 @@ impl Runtime {
         }) = card
         {
             named = session.as_ref().map(|session| session.name.clone());
+            let choice = choices
+                .iter()
+                .position(|choice| choice == text)
+                .and_then(|at| u32::try_from(at).ok());
+            chose = choice.is_some();
             *answer = Some(DeskAskAnswer {
-                choice: choices
-                    .iter()
-                    .position(|choice| choice == text)
-                    .and_then(|at| u32::try_from(at).ok()),
+                choice,
                 text: text.to_owned(),
                 at_ms: crate::links::now_ms(),
                 message,
+            });
+        }
+        // Counted once: the question left its line with this answer.
+        let way = if chose {
+            crate::product_analytics::AnswerWay::Choice
+        } else {
+            crate::product_analytics::AnswerWay::Direct
+        };
+        if let Some(sink) = &self.product_analytics {
+            sink.capture(crate::product_analytics::Event::DeskAskAnswered {
+                bot: self.desk_bot_kind(bot.as_deref()),
+                way,
+                surface,
             });
         }
         let about = ask

@@ -17,6 +17,7 @@
 //! with the process.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -352,6 +353,60 @@ pub(super) struct Send {
     /// which [`Runner::send`] writes over what the runtime put here: an end
     /// asked after it means the runtime gave the turn up.
     pub ends: u64,
+    /// The folder a made bot's sessions open in (PRD Hide Bot 2 D-17),
+    /// made here if it is not there yet; none for the default bot, whose
+    /// sessions open in Desk's own working folder.
+    pub work: Option<PathBuf>,
+    /// What the thread's bot adds to a new session's first message.
+    pub brief: hide_desk::BotBrief,
+    /// Where the bot's Memory is read for a new session, while it is on.
+    pub memory: Option<SeatMemory>,
+}
+
+/// The bot's Memory a new session reads (PRD Hide Bot 2 B25): its folder as
+/// a Memory project, in the store at `database`.
+#[derive(Clone)]
+pub(super) struct SeatMemory {
+    pub database: PathBuf,
+    pub node: crate::node::NodeId,
+    pub folder: PathBuf,
+}
+
+/// The longest a new session waits for its bot's Memory, as an agent's own
+/// session-start hook does; past it the session starts without it.
+const MEMORY_READ: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl SeatMemory {
+    /// What the bot's Memory gives session `session_id` of `adapter`; none
+    /// when it holds nothing or cannot be read in time.
+    fn context(&self, link: &dyn crate::node_access::NodeLink, adapter: AdapterId, session_id: &str) -> Option<String> {
+        let until = std::time::Instant::now() + MEMORY_READ;
+        let identity = crate::memory_hook::project_identity(
+            link,
+            &self.node,
+            &hide_platform::path::to_wire_lossy(&self.folder),
+            MEMORY_READ,
+        )
+        .inspect_err(|error| {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.bot_memory_unread", "error": error,
+            }));
+        })
+        .ok()?;
+        hide_memory::hook::context_until(
+            &self.database,
+            &identity,
+            hide_memory::hook::HookRequest {
+                runtime_id: adapter.as_str(),
+                event: hide_memory::hook::HookEvent::SessionStart,
+                session_id,
+                prompt: None,
+                task_context: None,
+            },
+            move || std::time::Instant::now() >= until,
+        )
+        .context
+    }
 }
 
 /// What a report answers, which the runtime checks against its seat first.
@@ -446,6 +501,9 @@ struct Running {
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
+    /// The folder its session opened in: Desk's working folder, or its
+    /// bot's (PRD Hide Bot 2 D-17).
+    work: PathBuf,
     /// The thread that reads the session's own record, for an agent whose
     /// record writes where its background work ended, through `node`, the
     /// core's own, as the last message carried it.
@@ -626,8 +684,12 @@ impl SeatWorker {
             return false;
         }
         if send.resume.is_none() || resume_failed {
-            running.guide =
-                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone());
+            let mut brief = send.brief.clone();
+            brief.memory = send.memory.as_ref().and_then(|memory| {
+                memory.context(send.node.as_ref(), send.adapter, &running.session_id)
+            });
+            running.guide = hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
+                .with_bot(brief);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,
@@ -686,7 +748,19 @@ impl SeatWorker {
         if let Err(error) = self.platform.bind(&credential, host.pid(), host.started()) {
             return Err(close(&self.platform, host, OpenError::Failed(error)));
         }
-        let work = adapter::work_dir(&places.desk);
+        let work = match &send.work {
+            Some(work) => {
+                if let Err(error) = hide_platform::fs::private::create_dir_all(work) {
+                    return Err(close(
+                        &self.platform,
+                        host,
+                        OpenError::Failed(format!("the bot's folder could not be made: {error}")),
+                    ));
+                }
+                work.clone()
+            }
+            None => adapter::work_dir(&places.desk),
+        };
         let opened = match session::open(host.connection(), &work, send.resume.as_deref()) {
             Ok(opened) => opened,
             Err(error) => {
@@ -744,6 +818,7 @@ impl SeatWorker {
                 node: None,
                 since_ms: 0,
                 now: None,
+                work,
             },
             opened.resume_failed,
             choices,
@@ -1017,7 +1092,7 @@ impl SeatWorker {
         let request = permission::read_request(params, announced);
         let places = self.platform.places();
         let hide = places.hide_dir.join(hide_program());
-        let cwd = hide_platform::path::to_wire_lossy(&adapter::work_dir(&places.desk));
+        let cwd = hide_platform::path::to_wire_lossy(&running.work);
         let home = hide_platform::host::home_dir()
             .ok()
             .map(|home| hide_platform::path::to_wire_lossy(&home));
@@ -1372,6 +1447,7 @@ pub(super) mod tests {
                 node: None,
                 since_ms: 0,
                 now: None,
+                work: PathBuf::new(),
             }),
         }
     }

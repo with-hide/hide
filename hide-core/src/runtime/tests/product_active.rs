@@ -25,7 +25,7 @@ fn dispatch(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bo
 fn post(runtime: &mut Runtime, text: &str) {
     runtime.start_test_desk();
     let call = serde_json::from_value(json!({"send": {"text": text}})).unwrap();
-    let _ = runtime.desk_thread_call(call);
+    let _ = runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
 }
 
 /// A runtime started again on the state file at `path`.

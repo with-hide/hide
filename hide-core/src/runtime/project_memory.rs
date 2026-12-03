@@ -1316,6 +1316,31 @@ struct MemoryActionOutcome {
     unseen: Option<(u64, u32, super::memory_promotion::PromotionStart)>,
 }
 
+/// Turns the Memory of `folder`, a folder of this machine that is no
+/// registered Project (a Hide Bot bot's, PRD Hide Bot 2 D-17), on or off,
+/// or deletes it, with the same change a Project's switch makes: on is the
+/// disclosure accepted. Off the lock.
+pub(super) fn switch_folder_memory(
+    node: &crate::node::NodeId,
+    link: &dyn crate::node_access::NodeLink,
+    database: &Path,
+    folder: &str,
+    action: MemoryAction,
+) -> Result<(), String> {
+    debug_assert!(matches!(
+        action,
+        MemoryAction::Enable | MemoryAction::Disable | MemoryAction::Delete
+    ));
+    let payload = events::MemoryActionPayload {
+        numbers: Vec::new(),
+        workspace_id: String::new(),
+        action,
+        number: None,
+        change: None,
+    };
+    mutate_memory(node, link, database, folder, &payload, None, &|| {}).map(|_| ())
+}
+
 fn mutate_memory(
     node: &crate::node::NodeId,
     sessions_node: &dyn crate::node_access::NodeLink,

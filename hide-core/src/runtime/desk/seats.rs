@@ -34,6 +34,8 @@ pub(super) enum Close {
     CapLowered,
     /// Hide Bot was turned off (D-19).
     LabsOff,
+    /// Its thread's bot was deleted (PRD Hide Bot 2 B28).
+    BotDeleted,
 }
 
 impl Close {
@@ -43,6 +45,7 @@ impl Close {
             Close::MemoryTotal => "memory_total",
             Close::CapLowered => "cap_lowered",
             Close::LabsOff => "labs_off",
+            Close::BotDeleted => "bot_deleted",
         }
     }
 }

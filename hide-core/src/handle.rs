@@ -563,18 +563,8 @@ impl Core {
                 std::collections::HashMap::new()
             });
             let moving = matches!(restored, Restored::Moving(_));
-            let desk = crate::desk::DeskStore::new(hide_kit::layout::desk_store(directory));
-            let mut desk_restored = desk.restore();
-            // Hide Bot's threads, and the move of an older Desk's one
-            // conversation into thread 1, before the lock (D-17).
-            let threads_dir = hide_kit::layout::desk_threads_dir(directory);
-            let threads_restored = crate::desk::thread_store::restore(
-                &threads_dir,
-                &hide_kit::layout::desk_store(directory),
-                &hide_kit::layout::desk_store_backup(directory),
-                &mut desk_restored,
-            );
-            let threads = crate::desk::thread_store::ThreadStore::new(threads_dir);
+            // Desk's bots and threads, before the lock (D-17).
+            let desk = crate::desk::restore(directory);
             let desk_commands = crate::agent_commands::AgentCommandsStore::with_legacy(
                 hide_kit::layout::agent_commands(directory),
                 hide_kit::layout::desk_commands(directory),
@@ -596,7 +586,7 @@ impl Core {
             if moving {
                 guard.save_missions();
             }
-            guard.install_desk_store(desk, desk_restored, threads, threads_restored);
+            guard.install_desk_store(desk);
             guard.install_agent_commands(desk_commands, desk_commands_restored);
             guard.install_input_queue(input_queue, input_queue_restored);
             guard.install_access_store(access, access_restored);
@@ -1036,6 +1026,7 @@ impl Core {
     pub fn desk_thread_call(
         &self,
         call: crate::model::DeskThreadCall,
+        surface: crate::product_analytics::ActiveSurface,
     ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "desk.thread_call") {
             return Err("desk_thread_unavailable".into());
@@ -1045,7 +1036,7 @@ impl Core {
         let (answer, changed) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
-            let answered = runtime.desk_thread_call(call);
+            let answered = runtime.desk_thread_call(call, surface);
             runtime.desk_thread_let_go(loaded);
             answered?
         };

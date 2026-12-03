@@ -2907,6 +2907,23 @@ impl Runtime {
                         payload.confirmed_outside_home,
                     );
                 }
+                // Hide Bot's folders, a bot's among them, are never a project
+                // (PRD Hide Bot 2 B31).
+                if self.desk_folder_holds(&payload.path) {
+                    self.set_error(
+                        "workspace.create_bot_folder",
+                        format!("{} is Hide Bot's own folder, not a project", payload.path),
+                        false,
+                    );
+                    let node = self.node.as_str().to_owned();
+                    self.settle_project_open(
+                        &node,
+                        &payload.path,
+                        Err("workspace.create_bot_folder"),
+                        super::project_open::Forward::No,
+                    );
+                    return true;
+                }
                 if let Some(context) = self.live.as_ref().cloned() {
                     // A folder whose removal is still closing panes keeps the
                     // registration id it is about to lose; adding it now would

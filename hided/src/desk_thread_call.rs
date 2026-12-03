@@ -91,7 +91,8 @@ struct Committer<'a> {
 
 impl Calls for Committer<'_> {
     fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
-        self.core.desk_thread_call(call)
+        self.core
+            .desk_thread_call(call, hide_core::product_analytics::ActiveSurface::Desktop)
     }
 
     /// The staged files, committed into Desk's folder beside the files it
@@ -136,7 +137,12 @@ fn answer(event: &Value, calls: &impl Calls) -> Value {
 
 const INVALID: &str = "desk_thread_call_invalid";
 
-fn run(call: Value, calls: &impl Calls) -> Result<Value, Refused> {
+fn run(mut call: Value, calls: &impl Calls) -> Result<Value, Refused> {
+    for kind in ["bot_create", "bot_edit"] {
+        if let Some(edit) = call.get_mut(kind) {
+            bot_photo(edit, calls)?;
+        }
+    }
     let Some(send) = call.get("send") else {
         let call = serde_json::from_value(call).map_err(|_| Refused::from(INVALID))?;
         return Ok(calls.call(call)?);
@@ -179,6 +185,32 @@ fn run(call: Value, calls: &impl Calls) -> Result<Value, Refused> {
                 code.into()
             }
         })
+}
+
+/// A bot's settings window gives a picture as its face by its stage (PRD
+/// Hide Bot 2 B6): committed here into Desk's files, so the core keeps
+/// hided's own path, and only a stage the window names. A picture the core
+/// then refuses (its size or type) is in no bot's use, so the cap of Desk's
+/// files removes it with the oldest.
+fn bot_photo(edit: &mut Value, calls: &impl Calls) -> Result<(), Refused> {
+    let edit = edit.as_object_mut().ok_or(INVALID)?;
+    if edit.contains_key("photo_file") {
+        return Err(INVALID.into());
+    }
+    let Some(stage) = edit.remove("photo") else {
+        return Ok(());
+    };
+    let stage = stage.as_str().ok_or(INVALID)?.to_owned();
+    let photo = calls
+        .commit(&[stage])?
+        .into_iter()
+        .next()
+        .ok_or("attachments")?;
+    edit.insert(
+        "photo_file".to_owned(),
+        serde_json::to_value(photo).map_err(|_| Refused::from(INVALID))?,
+    );
+    Ok(())
 }
 
 fn result(request_id: &str, answer: Result<Value, Refused>) -> Value {

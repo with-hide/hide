@@ -105,6 +105,10 @@ pub(crate) enum ThreadStopped {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadLine {
     pub number: u64,
+    /// The bot whose room it is in (PRD Hide Bot 2 D-06); none is the
+    /// default bot, so every line from before many bots is its (B30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     #[serde(default)]
     pub opener: ThreadOpener,
     pub at_ms: u64,
@@ -267,6 +271,7 @@ impl ThreadLine {
         }
         Self {
             number: 0,
+            bot: None,
             opener: ThreadOpener::Operator,
             at_ms,
             last_at_ms: at_ms,
@@ -514,6 +519,11 @@ pub(crate) struct ThreadHead {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadBody {
     pub number: u64,
+    /// Its bot again, as its line names it: an older Hide writes the index
+    /// without it, and a body it never wrote again still says it
+    /// ([`restore`], PRD Hide Bot 2 B30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     pub head: ThreadHead,
     #[serde(deserialize_with = "super::conversation_leniently")]
     pub conversation: Conversation,
@@ -571,6 +581,11 @@ pub(crate) struct ThreadIndex {
     pub next_number: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub migrated: Option<ThreadsMigrated>,
+    /// Written by a build that keeps each line's bot: an index without it
+    /// was written by an older Hide, which leaves a line's bot out
+    /// ([`restore`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bots: bool,
     #[serde(default)]
     pub lines: Vec<ThreadLine>,
 }
@@ -580,6 +595,7 @@ impl Default for ThreadIndex {
         Self {
             next_number: 1,
             migrated: None,
+            bots: true,
             lines: Vec::new(),
         }
     }
@@ -737,6 +753,7 @@ impl ThreadBody {
         }));
         let mut body = Self {
             number: line.number,
+            bot: line.bot.clone(),
             head: ThreadHead {
                 item: 0,
                 text: line.text.clone(),
@@ -766,17 +783,23 @@ pub(crate) struct ThreadsRestored {
     /// the read settled ([`ThreadLine::settle_ask`]). Their body and line
     /// are saved once the store is in place.
     pub rebuilt: Vec<u64>,
+    /// The index an older Hide wrote, which this build writes once so it
+    /// says it keeps each line's bot.
+    pub marked: bool,
 }
 
 /// Reads the folder before the lock, moving `stored`'s conversation into a
 /// thread first when it holds one (D-17); `desk_file` is `desk.json`, which
 /// the move writes again without it, and `backup` where its first copy is
-/// kept.
+/// kept. `first_thread` is the number the first made bot's first thread
+/// could take (`bots::BotList::first_thread`), none while no bot was ever
+/// made.
 pub(crate) fn restore(
     dir: &Path,
     desk_file: &Path,
     backup: &Path,
     stored: &mut Stored,
+    first_thread: Option<u64>,
 ) -> ThreadsRestored {
     let index_path = hide_kit::layout::desk_threads_index(dir);
     let index = match read_capped(&index_path, INDEX_READ_CAP)
@@ -794,6 +817,7 @@ pub(crate) fn restore(
                 bodies: BTreeMap::new(),
                 unreadable: Some(reason),
                 rebuilt: Vec::new(),
+                marked: false,
             };
         }
     };
@@ -807,6 +831,10 @@ pub(crate) fn restore(
         }));
     }
     sweep_orphans(dir, &index);
+    let marked = !index.bots;
+    if marked {
+        recover_bots(dir, &mut index, first_thread);
+    }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
     for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
@@ -834,7 +862,42 @@ pub(crate) fn restore(
         bodies,
         unreadable: None,
         rebuilt,
+        marked,
     }
+}
+
+/// An index an older Hide wrote leaves each line's bot out, so each line
+/// from `first_thread` on that names none reads it back from its file, which
+/// keeps it unless that Hide wrote the file too (PRD Hide Bot 2 B30). A line
+/// whose file names no bot, or cannot be read, stays the default bot's: a
+/// thread is never dropped for its bot. Before any bot was made every line
+/// is the default bot's, and no file is read.
+fn recover_bots(dir: &Path, index: &mut ThreadIndex, first_thread: Option<u64>) {
+    index.bots = true;
+    let Some(first) = first_thread else {
+        return;
+    };
+    let mut recovered = 0u32;
+    let mut stayed = 0u32;
+    for line in index
+        .lines
+        .iter_mut()
+        .filter(|line| line.bot.is_none() && line.number >= first)
+    {
+        match read_body(dir, line.number) {
+            Ok(Some(body)) if body.bot.is_some() => {
+                line.bot = body.bot;
+                recovered += 1;
+            }
+            _ => stayed += 1,
+        }
+    }
+    crate::diagnostic!(serde_json::json!({
+        "component": "desk",
+        "kind": "desk.thread_bots_recovered",
+        "recovered": recovered,
+        "default": stayed,
+    }));
 }
 
 /// Moves `stored`'s conversation and waiting messages into a new thread:
@@ -945,6 +1008,7 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         .collect::<Vec<_>>();
     let body = ThreadBody {
         number,
+        bot: None,
         head: ThreadHead {
             item: 0,
             text: EARLIER_TITLE.to_owned(),

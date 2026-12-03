@@ -18,9 +18,11 @@ pub enum Event {
         /// for every failure.
         path: Option<DevicePath>,
     },
-    /// A mission's plan was started (Planning to Running), with its size.
+    /// A mission's plan was started (Planning to Running), with its size
+    /// and whether a Hide Bot thread started its Conductor.
     MissionStarted {
         nodes: MissionSize,
+        from: MissionFrom,
     },
     /// A started mission's first close: a reopened one that closes again,
     /// and a waiting one that later lands, add none.
@@ -72,6 +74,66 @@ pub enum Event {
         copied: u8,
         failed: u8,
     },
+    /// A Hide Bot bot was made (PRD Hide Bot 2 D-48), with the agent it
+    /// runs and how many bots this machine has now; never its name, face,
+    /// words or project.
+    DeskBotCreated {
+        agent: Option<hide_session::Agent>,
+        bots: BotCount,
+    },
+    /// A post started a Hide Bot thread, once per thread.
+    DeskThreadStarted {
+        bot: DeskBotKind,
+        surface: ActiveSurface,
+    },
+    /// The operator answered a bot's question card, once per card.
+    DeskAskAnswered {
+        bot: DeskBotKind,
+        way: AnswerWay,
+        surface: ActiveSurface,
+    },
+}
+
+/// Which bot a Hide Bot event is of: the default bot, or one the operator
+/// made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskBotKind {
+    Hide,
+    Made,
+}
+
+/// How many bots a machine has once one was made: the default bot and one
+/// made is two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotCount {
+    Two,
+    ThreeToFour,
+    FiveOrMore,
+}
+
+impl BotCount {
+    pub(crate) fn of(bots: usize) -> Self {
+        match bots {
+            0..=2 => Self::Two,
+            3..=4 => Self::ThreeToFour,
+            _ => Self::FiveOrMore,
+        }
+    }
+}
+
+/// How a bot's question card was answered: one of its choices, or words
+/// written there or in the box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerWay {
+    Choice,
+    Direct,
+}
+
+/// Whether a mission's Conductor was started by a Hide Bot thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionFrom {
+    Bot,
+    Other,
 }
 
 /// How a bot came in: made in Settings › Bots and joined with its code, or
@@ -177,6 +239,9 @@ pub fn measures() -> Vec<String> {
         "hide_automation_created",
         "hide_automation_run_ended",
         "hide_bot_connected",
+        "hide_desk_bot_created",
+        "hide_desk_thread_started",
+        "hide_desk_ask_answered",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -266,6 +331,8 @@ pub enum AgentSource {
     Mission,
     /// An automation's run.
     Automation,
+    /// A Hide Bot thread's session (PRD Hide Bot 2 D-48).
+    Bot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +528,9 @@ impl Event {
             Self::FeatureUsed { .. } => "hide_feature_used",
             Self::BotConnected { .. } => "hide_bot_connected",
             Self::SettingsCopied { .. } => "hide_settings_copied",
+            Self::DeskBotCreated { .. } => "hide_desk_bot_created",
+            Self::DeskThreadStarted { .. } => "hide_desk_thread_started",
+            Self::DeskAskAnswered { .. } => "hide_desk_ask_answered",
         }
     }
 
@@ -479,6 +549,7 @@ impl Event {
                             AgentSource::Spawn => "spawn",
                             AgentSource::Mission => "mission",
                             AgentSource::Automation => "automation",
+                            AgentSource::Bot => "bot",
                         },
                     ));
                 }
@@ -521,15 +592,24 @@ impl Event {
                 }
                 properties
             }
-            Self::MissionStarted { nodes } => vec![(
-                "nodes",
-                match nodes {
-                    MissionSize::One => "1",
-                    MissionSize::TwoToThree => "2-3",
-                    MissionSize::FourToSeven => "4-7",
-                    MissionSize::EightOrMore => "8+",
-                },
-            )],
+            Self::MissionStarted { nodes, from } => vec![
+                (
+                    "nodes",
+                    match nodes {
+                        MissionSize::One => "1",
+                        MissionSize::TwoToThree => "2-3",
+                        MissionSize::FourToSeven => "4-7",
+                        MissionSize::EightOrMore => "8+",
+                    },
+                ),
+                (
+                    "from",
+                    match from {
+                        MissionFrom::Bot => "bot",
+                        MissionFrom::Other => "other",
+                    },
+                ),
+            ],
             Self::MissionEnded { outcome } => vec![(
                 "outcome",
                 match outcome {
@@ -572,13 +652,7 @@ impl Event {
                     PhoneRoute::Tailnet => "tailnet",
                 },
             )],
-            Self::Active { surface } => vec![(
-                "surface",
-                match surface {
-                    ActiveSurface::Desktop => "desktop",
-                    ActiveSurface::Phone => "phone",
-                },
-            )],
+            Self::Active { surface } => vec![("surface", surface_name(surface))],
             Self::AutomationCreated { start, schedule } => vec![
                 (
                     "start",
@@ -635,7 +709,50 @@ impl Event {
             Self::SettingsCopied { copied, failed } => {
                 vec![("copied", count(copied)), ("failed", count(failed))]
             }
+            Self::DeskBotCreated { agent, bots } => {
+                let mut properties = Vec::with_capacity(2);
+                if let Some(agent) = agent {
+                    properties.push(("agent", agent_name(agent)));
+                }
+                properties.push((
+                    "bots",
+                    match bots {
+                        BotCount::Two => "2",
+                        BotCount::ThreeToFour => "3-4",
+                        BotCount::FiveOrMore => "5+",
+                    },
+                ));
+                properties
+            }
+            Self::DeskThreadStarted { bot, surface } => {
+                vec![("bot", bot_kind(bot)), ("surface", surface_name(surface))]
+            }
+            Self::DeskAskAnswered { bot, way, surface } => vec![
+                ("bot", bot_kind(bot)),
+                (
+                    "way",
+                    match way {
+                        AnswerWay::Choice => "choice",
+                        AnswerWay::Direct => "direct",
+                    },
+                ),
+                ("surface", surface_name(surface)),
+            ],
         }
+    }
+}
+
+fn bot_kind(bot: DeskBotKind) -> &'static str {
+    match bot {
+        DeskBotKind::Hide => "hide",
+        DeskBotKind::Made => "made",
+    }
+}
+
+fn surface_name(surface: ActiveSurface) -> &'static str {
+    match surface {
+        ActiveSurface::Desktop => "desktop",
+        ActiveSurface::Phone => "phone",
     }
 }
 

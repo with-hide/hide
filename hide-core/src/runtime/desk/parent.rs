@@ -176,6 +176,26 @@ impl Runtime {
             .collect()
     }
 
+    /// Whether a Hide Bot thread started `conductor`'s session, by its
+    /// registration or, before it has one, its pane and session (PRD Hide
+    /// Bot 2 D-48: a mission's `from`).
+    pub(in crate::runtime) fn bot_started_conductor(
+        &self,
+        conductor: &crate::missions::Conductor,
+    ) -> bool {
+        self.hide_started
+            .bot_work
+            .iter()
+            .any(|work| match conductor.agent_id.as_deref() {
+                Some(id) => work.agent_id.as_deref() == Some(id),
+                None => {
+                    conductor.actor.pane_id == work.pane_id
+                        && work.session.is_some()
+                        && work.session == conductor.actor.session
+                }
+            })
+    }
+
     /// Lays on each row the thread whose work it is (`bot_thread`), by its
     /// pane and the session its registration holds, so an agent that took
     /// the pane later is not the thread's; a start's pane is the thread's
