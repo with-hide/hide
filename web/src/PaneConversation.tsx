@@ -20,6 +20,8 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   const checkout = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
   // Its card as beside Desk: a job, a worker or a session Desk named; what its agent does is its row's (`ThreadPanel`).
   const job = useShellStore((s) => (s.deskJobs ? laneCards(s.deskJobs).find((one) => one.pane_id === paneId) ?? null : null));
+  // A session a Hide Bot thread started reads as beside Desk: the bot writes the task it handed (operator 2026-12-04).
+  const startedByDesk = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === paneId) ?? false);
   const location = useMemo(() => place && checkout ? { device: place.device, checkout, folder: place.cwd ?? checkout } : null, [place, checkout]);
   // Opening the conversation over the pane is its press: the box takes the keyboard once it stands, and once only.
   const [answer, setAnswer] = useState(true);
@@ -27,7 +29,7 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   // A name in the conversation shows the same card on a rest as in Desk's, Desk on or off.
   const chips = useSessionChipSource(onSession);
   return <SessionChipProvider source={chips}><ThreadPanel
-    job={job} paneId={paneId} actions={actions} paneConversation focused answer={answer} onAnswered={() => setAnswer(false)}
+    job={job} paneId={paneId} actions={actions} paneConversation startedByDesk={startedByDesk} focused answer={answer} onAnswered={() => setAnswer(false)}
     asks={row?.open_asks?.items}
     onAsk={(id, status) => { const session = row ? askingSession(row) : null; if (session) actions.setMissedStatus(session, id, status); }}
     onTerminal={() => actions.togglePaneConversation(paneId)}

@@ -780,7 +780,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       {first && head ? (
         <>
           <li className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found === first.item ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={first.at_ms} grouped={false} tools={posts ? quoteTools(head, posts) : null} data-desk-message="me">
+            <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={first.at_ms} grouped={false} ends tools={posts ? quoteTools(head, posts) : null} data-desk-message="me">
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} />
             </ThreadMessage>
           </li>
@@ -792,7 +792,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       {earlier ? <li className="flex justify-center py-sm">{earlier}</li> : null}
       {built.rows.map((row, index) => {
         const by = writers[index]!;
-        const { grouped, at } = groups[index]!;
+        const { grouped, ends, at } = groups[index]!;
         const body = row.kind === "item" ? own(row.item, row.index)
           : row.kind === "segment" ? row.segment.rows.map((one) => (
             <div key={one.key} className={cn("flex min-w-0 flex-col", !(one.kind === "work" && one.gap === "member") && GAP[one.gap])} data-thread-row={one.key}>
@@ -803,8 +803,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           : <DeskReply text={row.source.text} stopped={row.source.stopped} />;
         return (
           // A grouped message of mine or a card stands a step under the one before; a reply's rows carry their own gaps.
-          <li key={row.key} className={cn("flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found", grouped && row.kind === "item" && "pt-xs")} data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
+          <li key={row.key} className={cn("flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found", grouped && row.kind === "item" && "pt-sm")} data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
+            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
           </li>
         );
       })}

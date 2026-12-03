@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
-import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
+import { botNumbers, botOf, botThreads, filterChoices, HIDE_FACE, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
@@ -66,7 +66,7 @@ import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBot, type DeskBotFilter, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskSection, type DeskThreadRow, type SleepingSession } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotFilter, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadRow, type SleepingSession } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -611,14 +611,6 @@ function openNext(actions: Actions, list: readonly number[] | undefined, open: n
 const NO_ROWS: readonly DeskThreadRow[] = [];
 const NO_COUNTS = { asking: 0, active: 0 };
 const NO_SELECTION = { agent: null, model: null, effort: null };
-/** Hide's face on a core before many bots, whose one room is the default bot's. */
-const HIDE_FACE = { id: DEFAULT_BOT, default: true, name: "Hide", look: null, photo: null };
-
-/** A thread's bot as its box's `@` menu and its rows wear it: its own bot, else Hide's. */
-function rowBotFace(row: Pick<DeskThreadRow, "bot">, desk: DeskSection | null): DeskBot | typeof HIDE_FACE {
-  return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
-}
-
 /**
  * Where Desk's chips read their sessions (D-86): the sidebar's rows and
  * every card Desk has, so a chip in the chat or the session panel shows its
@@ -1017,10 +1009,10 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
               jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions}
             />
             {quietLine && queued.length > 0 ? (
-              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col pb-sm" data-desk-thread-queue={queued.length}>
+              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
                 {queued.map((one, index) => (
-                  <li key={one.id}>
-                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} data-desk-message="me">
+                  <li key={one.id} className={index > 0 ? "pt-sm" : undefined}>
+                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} ends={index === queued.length - 1} data-desk-message="me">
                       <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>

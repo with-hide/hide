@@ -5,6 +5,8 @@ import type { Actions } from "../../actions";
 import { refusalText, submitThreadInput, submitThreadLeftover } from "../../attachments";
 import { signedOutOnCore } from "../../hideAi";
 import type { DeskJob } from "../../desk";
+import { rowBotFace } from "../../deskBots";
+import { threadRow } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
@@ -29,7 +31,7 @@ import { FileDropZone } from "./file-drop";
 import { LeftoverStrip } from "./leftover-strip";
 import { QueueGroup } from "./queue-group";
 import { SessionThreadAsk } from "./session-ask";
-import { ThreadView, type ThreadPartActions } from "./thread-view";
+import { ThreadView, type SessionBots, type ThreadPartActions } from "./thread-view";
 
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
@@ -61,6 +63,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   /** The pane whose thread this is; its card's when not given. */
   paneId?: string | null;
   actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal" | "copyText">;
+  /** A Hide Bot thread handed the session its task: that thread's bot writes its first message. */
   startedByDesk?: boolean;
   focused?: boolean;
   /** A press asks for this session's input box and no box has taken it yet (`답하기`, B29, or opening the conversation over its pane): the box takes the keyboard. */
@@ -93,6 +96,17 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   // The message a find over the record shows now, once the page it is on is held (`session_thread_find`).
   const threadFind = useShellStore((s) => s.sessionThreadFind);
   const found = useMemo(() => threadFound(thread, history, screen.lines, threadFind), [thread, history, screen.lines, threadFind]);
+  // The bots its input came from: the one whose thread handed it its task (its card's), and the one of the thread a
+  // letter came from, its card's thread or one the room lists.
+  const desk = useShellStore((s) => s.desk);
+  const deskThreads = useShellStore((s) => s.deskThreads);
+  const bots = useMemo<SessionBots>(() => ({
+    handed: startedByDesk ? rowBotFace(job ?? {}, desk) : null,
+    ofThread: (number) => {
+      const row = job?.thread === number ? job : threadRow(number, deskThreads);
+      return row ? rowBotFace(row, desk) : null;
+    },
+  }), [startedByDesk, job, desk, deskThreads]);
 
   // The words are the pane's draft, kept while another session is open or Desk is left, and cleared once sent.
   // An edit that would make the words longer past one send is not taken, and the line says so; the words stay.
@@ -371,7 +385,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         lines={screen.lines}
         reading={thread === null || screen.reading}
         failure={screen.failure}
-        startedByDesk={startedByDesk}
+        bots={bots}
         ask={ask}
         asks={asks}
         onAsk={onAsk}

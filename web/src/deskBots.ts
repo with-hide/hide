@@ -11,6 +11,9 @@ import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, 
 
 const NO_BOTS: readonly DeskBot[] = [];
 
+/** Hide's face on a core before many bots, whose one room is the default bot's. */
+export const HIDE_FACE = { id: DEFAULT_BOT, default: true, name: "Hide", look: null, photo: null };
+
 /** This machine's bots, the default bot first. */
 export function botsOf(desk: Pick<DeskSection, "bots"> | null | undefined): readonly DeskBot[] {
   return desk?.bots ?? NO_BOTS;
@@ -25,6 +28,11 @@ export function botOf(desk: Pick<DeskSection, "bots"> | null | undefined, id: st
 /** The bot a thread is in; a row from a core before many bots is the default bot's. */
 export function rowBot(row: { bot?: string | null }): string {
   return row.bot ?? DEFAULT_BOT;
+}
+
+/** A thread's bot as its box's `@` menu, its rows and the sessions it handed work wear it: its own bot, else Hide's. */
+export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection, "bots"> | null | undefined): DeskBot | typeof HIDE_FACE {
+  return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
 }
 
 /**

@@ -24,7 +24,7 @@ export type MessageWriter = { key: string; at: number | null; message?: string; 
  * writer (a line between messages) ends a group. Each row's time is its own, else the one before it in its group, else the first one after it there, so a
  * message that opens with a gray line (no time) still heads with the time its words carry.
  */
-export function messageGroups<R>(rows: readonly R[], writerOf: (row: R) => MessageWriter | null): { writer: MessageWriter | null; grouped: boolean; at: number | null }[] {
+export function messageGroups<R, W extends MessageWriter = MessageWriter>(rows: readonly R[], writerOf: (row: R) => W | null): { writer: W | null; grouped: boolean; ends: boolean; at: number | null }[] {
   // The row before: its writer, the time the next row is compared with (its answer's, else its own) and the time it shows.
   let last: { key: string; compared: number | null; shown: number | null; message?: string } | null = null;
   const groups = rows.map((row) => {
@@ -36,12 +36,13 @@ export function messageGroups<R>(rows: readonly R[], writerOf: (row: R) => Messa
     const grouped = writer !== null && before !== null && before.key === writer.key && (sameAnswer || own === null || before.compared === null || groupsWith(before.compared, own));
     const at = writer?.at ?? (grouped ? (before?.shown ?? null) : null);
     last = writer === null ? null : { key: writer.key, compared: own ?? (grouped ? (before?.compared ?? null) : null), shown: at, message: writer.message };
-    return { writer, grouped, at };
+    return { writer, grouped, ends: true, at };
   });
-  // A message's rows before its first time take that time.
+  // A message's rows before its first time take that time, and a row the next one joins does not end its message.
   let after: number | null = null;
   for (let index = groups.length - 1; index >= 0; index -= 1) {
     const group = groups[index]!;
+    group.ends = !(groups[index + 1]?.grouped ?? false);
     if (group.writer === null) {
       after = null;
       continue;
@@ -58,18 +59,21 @@ const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[ca
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
  * no face or head and no room of its own above, its rows' own gaps spacing it (an opened run's rail runs on unbroken),
- * its time in the face column on hover. `tools` stand over its top right on hover; a hovered message lights.
+ * its time in the face column on hover. `ends`, the next row does not join it, so the message keeps its room below:
+ * a message has room above and below, and two messages stand that room twice apart (Doop ThreadMsg; operator
+ * 2026-12-04, "스레드에서도 간격이 살짝 더"). `tools` stand over its top right on hover; a hovered message lights.
  */
-export function ThreadMessage({ face, name, at, grouped, tools = null, children, ...data }: {
+export function ThreadMessage({ face, name, at, grouped, ends, tools = null, children, ...data }: {
   face: ReactNode;
   name: string;
   at: number | null;
   grouped: boolean;
+  ends: boolean;
   tools?: ReactNode;
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
   return (
-    <div className={cn("group/message relative hover:bg-accent", MESSAGE_GRID, !grouped && "pt-sm")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
+    <div className={cn("group/message relative hover:bg-accent", MESSAGE_GRID, !grouped && "pt-sm", ends && "pb-sm")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{at !== null ? <ThreadClock at={at} className="tracking-tight" /> : null}</span>
       ) : <span className="flex items-start">{face}</span>}

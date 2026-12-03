@@ -9,6 +9,11 @@ describe("messageGroups (Doop `가독성 (Slack처럼) 12-03`, ThreadMsg)", () =
     expect(grouped([{ key: "me", at: at(13, 0) }, { key: "me", at: at(13, 4) }, { key: "me", at: at(13, 10) }, { key: "bot", at: at(13, 11) }])).toEqual([false, true, false, false]);
   });
 
+  it("ends a message at its last row, the one the next row does not join, so only that row keeps the message's room below (operator 2026-12-04)", () => {
+    const rows = messageGroups([{ key: "me", at: at(13, 0) }, { key: "me", at: at(13, 1) }, { key: "bot", at: at(13, 2) }, null, { key: "bot", at: at(13, 3) }], (one) => one);
+    expect(rows.map((one) => [one.grouped, one.ends])).toEqual([[false, false], [true, true], [false, true], [false, true], [false, true]]);
+  });
+
   it("groups a card the answer raised before the answer's own time, as the minutes between them are what count", () => {
     // An answer's calls carry the answer's time; the question card it raised mid-turn carries the moment it asked.
     expect(grouped([{ key: "bot", at: at(13, 9) }, { key: "bot", at: at(13, 8) }])).toEqual([false, true]);
