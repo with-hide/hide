@@ -10,8 +10,8 @@ import { Hint } from "./ui/tooltip";
 // which a mission keeps for work in progress where an agent's mark is grey
 // (operator decision 2026-12-03), breathing while the node is worked
 // (`NodePace`); done in the done colour, a failed verdict in the failed colour
-// (PRD node-presets D-08), and the same blue dot held still at the faintest
-// point of its breath while its worker rests on someone or sleeps, as an agent
+// (PRD node-presets D-08), and the same blue dot held still and faint, as
+// faint as the resting ring, while its worker rests on someone or sleeps, as an agent
 // waiting on proven work is drawn (its label names the sleep, B1). A ring is a
 // node no one works now: one no one moves because its worker stopped or is
 // gone in the faint resting ring; waiting to start, an outside node still
@@ -46,7 +46,7 @@ const MISSION_WORKING = "fill-mission-working stroke-mission-working";
 
 const PACES: Record<NodePace, Drawn> = {
   working: { filled: true, className: MISSION_WORKING },
-  waiting: { filled: true, className: `${MISSION_WORKING} opacity-(--opacity-working-pulse)` },
+  waiting: { filled: true, className: `${MISSION_WORKING} opacity-(--opacity-quiet-mark)` },
   stopped: { filled: false, className: MARK_RESTING },
 };
 

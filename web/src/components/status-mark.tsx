@@ -17,10 +17,9 @@ import { Hint } from "./ui/tooltip";
  * 2026-12-03). The operator's turn is a warning dot (a question, an approval,
  * a block, a View to look at, a step only a person can take, an
  * automation's, a Hide Bot thread's unread ask); working is a grey dot that
- * breathes, waiting on proven work (D-25) the same grey dot held still at
- * the faintest point of its breath, so it never reads as a filled mark to look at,
- * the agent resting while its background task, children or checks run, so
- * only the breath tells them apart; to read is a dot in the foreground colour, green
+ * breathes, waiting on proven work (D-25) the same grey dot held still and
+ * as faint as the resting ring, so it never reads as a filled mark to look at,
+ * the agent resting while its background task, children or checks run; to read is a dot in the foreground colour, green
  * only when the label read the turn as finished; quiet, an agent at rest with
  * nothing running, is a faint grey ring (sidebar-quiet-mark-indent D-02).
  * Colour stays for what waits on the operator, so working is grey rather than
