@@ -796,6 +796,7 @@ impl Runtime {
         let ledger = self.delivery_state().ok();
         let mut changed = false;
         let mut clock_moved = false;
+        let mut error_stops = Vec::new();
         for index in 0..self.missions.book.missions.len() {
             let mission = &self.missions.book.missions[index];
             if self.mission_stale(mission) {
@@ -807,6 +808,16 @@ impl Runtime {
             let seen =
                 self.stops_seen(mission, &mut facts.nodes, facts.pulls, &operator_waits, now);
             let acts = warn_acts(mission, facts.pulls, &facts.nodes, &operator_waits, now);
+            error_stops.extend(
+                crate::mission_health::error_stops(
+                    mission,
+                    facts.pulls,
+                    &facts.nodes,
+                    &operator_waits,
+                )
+                .into_iter()
+                .map(|stop| (mission.id.clone(), stop)),
+            );
             let untold = mission
                 .nodes()
                 .flat_map(|node| &node.state.warnings)
@@ -884,6 +895,9 @@ impl Runtime {
                 changed = true;
             }
         }
+        // A worker a provider error stopped is sent on its way again before
+        // its stop is its Conductor's.
+        self.resume_workers(error_stops, now);
         // A mission that left the book keeps no stop clock; it draws no map.
         let book = &self.missions.book.missions;
         self.missions
@@ -1256,6 +1270,7 @@ impl Runtime {
                 .map(|refused| refused.at_unix_ms)
                 .or(row.changed_at_unix_ms)?,
             cause: refused.map(|refused| crate::missions::StopCause::of(&refused.refusal)),
+            refused_unix_ms: refused.map(|refused| refused.at_unix_ms),
         })
     }
 

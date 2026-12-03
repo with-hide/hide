@@ -163,6 +163,7 @@ mod view_callers;
 mod view_feedback;
 mod view_sessions;
 mod waits;
+mod worker_resume;
 mod workspace_control;
 mod workspace_view;
 mod worktree_command;

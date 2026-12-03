@@ -1002,6 +1002,9 @@ pub(crate) struct MissionRuntime {
     /// for a worker's stop (`stop_clock`). Memory only, at most one entry per
     /// mission of the book: a restart, a take or a resume starts it again.
     pub(super) conductor_rest_seen: std::collections::HashMap<String, u64>,
+    /// Hide's resumes of the workers a provider error stopped
+    /// (`worker_resume`).
+    pub(super) resumes: super::worker_resume::WorkerResumes,
     /// The merged worktrees a done node's evaluation retires (Settings ›
     /// Mission's cleanup switch).
     pub(super) cleanup: super::mission_cleanup::MissionCleanup,
