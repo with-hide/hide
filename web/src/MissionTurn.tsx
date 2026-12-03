@@ -12,7 +12,6 @@ import { DecisionBanner } from "./MissionDecision";
 import { attentionReasonText, awaitsOperator, heldLettersText, mergePull, pullsByNumber, safetyNetUnsettledText, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
-import { cn } from "./lib/utils";
 import type { Mission, MissionHeldNode, MissionNode, MissionSafetyNet } from "./snapshot";
 
 // What only the operator can do in a mission now, above its map (PRD
@@ -34,10 +33,11 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
   // A mission no Conductor holds says so on its Conductor row, with 지휘 다시 열기 there (PRD mission-tool B13), unless raises stand: then the safety net card says it.
   const items = turnItems(mission, escalationOf).filter((item) => item.kind !== "takeover" || item.net !== null);
   if (items.length === 0) return null;
+  // `내 차례 N` counts only what waits on the operator; an answered decision alone, on its way to the Conductor, is no one's turn of theirs, so its banner stands with no head (B3).
+  const owed = items.filter(awaitsOperator).length;
   return (
-    <section aria-label={t("mission.turn", { count: items.length })} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
-      {/* In the operator's colour only while something here waits on them: an answered decision alone, on its way to the Conductor, heads it in grey (B3). */}
-      <h3 className={cn("text-caption font-semibold", items.some(awaitsOperator) ? "text-mission-hold" : "text-muted-foreground")} data-mission-turn-head={items.some(awaitsOperator) ? "turn" : "sent"}>{t("mission.turn", { count: items.length })}</h3>
+    <section aria-label={owed > 0 ? t("mission.turn", { count: owed }) : undefined} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
+      {owed > 0 ? <h3 className="text-caption font-semibold text-mission-hold" data-mission-turn-head="turn">{t("mission.turn", { count: owed })}</h3> : null}
       {items.map((item, index) => <Item key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
     </section>
   );

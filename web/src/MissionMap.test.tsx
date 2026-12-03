@@ -177,9 +177,12 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     await map.rerender(asked({ answer: { key: 3, text: "Wait for the API PR to merge", option: 2, state: "waiting" } }));
     expect(map.q("[data-mission-banner-sent]")?.getAttribute("data-mission-banner-sent")).toBe("waiting");
     expect(map.q("[data-mission-banner-sent]")?.textContent).toContain("Sent · waiting for its turn");
-    // Answered, the banner stays but 내 차례's head and the Conductor's decision word turn grey (B3).
-    expect(map.q("[data-mission-turn-head]")?.getAttribute("data-mission-turn-head")).toBe("sent");
-    expect(map.q("[data-mission-turn-head]")?.className).not.toContain("text-mission-hold");
+    // Answered, the banner stays with the answer but in grey, a still grey dot and no decision colour anywhere; nothing is the operator's turn, so 내 차례's head is gone, and the Conductor's decision word is grey (B3).
+    const answered = map.q('[data-mission-banner="decision"]')!;
+    expect(answered.getAttribute("data-mission-banner-tone")).toBe("sent");
+    expect(answered.outerHTML).not.toContain("mission-hold");
+    expect(answered.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("waiting");
+    expect(map.q("[data-mission-turn-head]")).toBeNull();
     const deciding = map.q('[data-mission-conductor-state="deciding"]')!;
     expect([deciding.className.includes("text-muted-foreground"), deciding.className.includes("text-mission-hold")]).toEqual([true, false]);
     // The decision has no button of its own to the Conductor: the Conductor row above carries 터미널로 (PRD mission-tool B12).
@@ -297,6 +300,9 @@ it("keeps an answer Herdr may have typed as unconfirmed and types it again only 
   try {
     const row = map.q('[data-mission-banner-sent="unconfirmed"]')!;
     expect(row.textContent).toContain("Stack on the API PR");
+    // Unconfirmed, it is the operator's again: the orange banner and its head come back (B3).
+    expect(map.q('[data-mission-banner="decision"]')?.getAttribute("data-mission-banner-tone")).toBe("turn");
+    expect(map.q("[data-mission-turn-head]")?.textContent).toBe("Your turn 1");
     expect(row.textContent).toContain("Delivery not confirmed");
     // Nothing else answers the question while it may already be in the conversation.
     expect(map.q("[data-mission-option]")).toBeNull();

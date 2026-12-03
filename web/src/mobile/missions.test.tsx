@@ -470,6 +470,22 @@ it("sends another mission's answer while the first one's accepted answer is stil
   }
 });
 
+it("draws an answered decision's card grey with a still dot until its delivery is unconfirmed, as the desktop's banner (B3)", async () => {
+  const tone = async (answer: NonNullable<PhoneMission["answer"]>) => {
+    const { container, click, unmount } = await connect([deciding({ answer })]);
+    try {
+      await click('[data-phone-tab="missions"]');
+      await click('[data-phone-mission="m-turn"]');
+      const card = container.querySelector<HTMLElement>("[data-phone-decision]")!;
+      return [card.getAttribute("data-phone-decision-tone"), card.querySelector("[data-mark]")?.getAttribute("data-mark"), card.firstElementChild!.className.includes("text-mission-hold")];
+    } finally {
+      await unmount();
+    }
+  };
+  expect(await tone({ key: 4, text: "Merge", option: 1, state: "waiting", hold: "working" })).toEqual(["sent", "waiting", false]);
+  expect(await tone({ key: 4, text: "Merge", option: 1, state: "unconfirmed", hold: "working" })).toEqual(["turn", "turn", true]);
+});
+
 it("keeps the written answer when it is refused, shows why in words, and sends it again as a new request", async () => {
   const { container, click, serve, answers, unmount } = await connect([deciding()]);
   try {
