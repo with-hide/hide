@@ -852,7 +852,10 @@ pub(super) mod tests {
         let index = runtime.desk.threads.changed_written(2).expect("a store");
         assert_eq!(index.wait(crate::latest_file::DISK_WAIT), Ok(()));
         let threads = layout::desk_threads_dir(&root.path().join("state"));
-        assert!(layout::desk_thread_file(&threads, 2).exists(), "its file stays");
+        assert!(
+            layout::desk_thread_file(&threads, 2).exists(),
+            "its file stays"
+        );
     }
 
     /// A thread deleted while its agent answers stops that turn before its
