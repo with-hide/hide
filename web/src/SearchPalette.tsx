@@ -1,4 +1,4 @@
-import { CircleDotIcon, FlagIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
+import { CircleDotIcon, FlagIcon, MessageSquareReplyIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { Actions } from "./actions";
@@ -13,11 +13,12 @@ import { deskSections, deskTabOf } from "./deskPalette";
 import { fieldLabel } from "./shortcutLabels";
 import { composingKey } from "./keys";
 import { frontTarget, relationRows, relationsOf, type Relations } from "./relations";
-import { filterEntries, githubEntries, groupEntries, openUrlEntry, recentEntries, GITHUB_GROUP, RECENT_GROUP, RELATED_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, type SearchEntry, type SearchSection, type Tone } from "./search";
+import { filterEntries, githubEntries, groupEntries, openUrlEntry, recentEntries, GITHUB_GROUP, RECENT_GROUP, RELATED_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, threadAskEntries, type SearchEntry, type SearchSection, type Tone } from "./search";
 import { summariesEnabled } from "./hideAi";
 import { workKey, recordTitle } from "./sessionWork";
 import { Button } from "./components/ui/button";
-import type { LinkSummaries, WorkSession } from "./snapshot";
+import type { DeskBot, DeskThreadAsk, LinkSummaries, WorkSession } from "./snapshot";
+import { askBotLine } from "./ownAsks";
 import { detailOf, type Detail } from "./searchDetail";
 import { githubRow, hasGithubProject, ownAnswer, projectRead, projectToRead, startsSearch, type GithubRow, type ProjectRead } from "./searchGithub";
 import { browserBridge, holdsCommandKey } from "./host";
@@ -66,6 +67,9 @@ const TONE_CLASS: Record<Tone, string> = {
   muted: "text-muted-foreground",
 };
 
+const NO_ASKS: readonly DeskThreadAsk[] = [];
+const NO_BOTS: readonly DeskBot[] = [];
+
 export function SearchPalette({ actions }: { actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
@@ -73,6 +77,8 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   // Another computer's agents, as its rows in the lists show them, on this computer's own window only (D-50).
   const peerNeedsYou = usePeerRows("needs_you");
   const peerDone = usePeerRows("done");
+  const asks = useShellStore((s) => s.deskThreads?.asks ?? NO_ASKS);
+  const bots = useShellStore((s) => s.desk?.bots ?? NO_BOTS);
   const linkSummaries = useShellStore((s) => s.linkSummaries);
   const workSearch = useShellStore((s) => s.sessionWorkSearch);
   const summaries = summariesEnabled(rest?.status?.background_ai);
@@ -118,8 +124,8 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     if (!rest) return [];
     // Desk's ⌘K opens a session beside Desk, which another computer's agent cannot be, so it lists none (docs/INSTALL.md, What each system supports).
     const peers = front.desk ? [] : [...peerNeedsYou, ...peerDone];
-    return [...searchEntries(rest, t, peers), ...(front.desk ? missionEntries(rest) : [])];
-  }, [rest, peerNeedsYou, peerDone, t, front.desk]);
+    return [...threadAskEntries(asks, (ask) => askBotLine(ask, bots.find((bot) => bot.id === ask.bot) ?? null, t)), ...searchEntries(rest, t, peers), ...(front.desk ? missionEntries(rest) : [])];
+  }, [rest, peerNeedsYou, peerDone, t, front.desk, asks, bots]);
   const related = useMemo<Relations | null>(() => (front.target ? relationsOf(rest, front.target, t, true) : null), [rest, front, t]);
   const trimmed = query.trim();
   useEffect(() => { actions.searchSessionWork(trimmed); }, [actions, trimmed, summaries]);
@@ -186,6 +192,9 @@ export function SearchPalette({ actions }: { actions: Actions }) {
         return entry.deviceId && entry.workspaceId ? actions.openProjectById(entry.deviceId, entry.workspaceId) : undefined;
       case "checkout":
         return entry.deviceId && entry.workspaceId && entry.checkoutId ? actions.openWorkspace(entry.deviceId, entry.workspaceId, entry.checkoutId) : undefined;
+      case "thread":
+        // A bot's ask opens its thread with the keyboard in its reply box, as its 내 차례 line does (letter 55650).
+        return entry.thread ? actions.openDeskThread(entry.thread.number, entry.thread.bot ?? undefined, { reply: true }) : undefined;
       case "issue":
       case "pr":
         if (entry.external && entry.url) return actions.openLink(entry.url, true);
@@ -324,7 +333,7 @@ function EntryIcon({ entry }: { entry: SearchEntry }) {
     );
   }
   const Icon =
-    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.kind === "mission" ? FlagIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
+    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.kind === "mission" ? FlagIcon : entry.kind === "thread" ? MessageSquareReplyIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
   const tone = entry.kind === "issue" ? TONE_CLASS[entry.status?.tone ?? "muted"] : "";
   return (
     <span className={`flex w-(--size-agent-badge-compact) shrink-0 justify-center ${tone}`} aria-hidden="true">

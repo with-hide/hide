@@ -1372,17 +1372,20 @@ fn run(
                     guard.delivery_tool_connections(),
                     guard.delivery_core_machines(),
                     guard.delivery_own_connections(),
+                    guard.delivery_child_ends(),
+                    guard.delivery_turn_checkpoints(),
                 ))
             });
-        let (state, gone, rebinds, successions, closed, tools, cores, own_tools) = match state {
-            Ok(state) => state,
-            Err(code) => {
-                for request in batch {
-                    let _ = request.reply.send(Err(code.clone()));
+        let (state, gone, rebinds, successions, closed, tools, cores, own_tools, ends, checkpoints) =
+            match state {
+                Ok(state) => state,
+                Err(code) => {
+                    for request in batch {
+                        let _ = request.reply.send(Err(code.clone()));
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         let now = now();
         if batch.is_empty() {
             if now.saturating_sub(maintenance_at) < 1_000 {
@@ -1390,6 +1393,8 @@ fn run(
             }
             maintenance_at = now;
             if gone.is_empty()
+                && ends.is_empty()
+                && checkpoints.is_empty()
                 && rebinds.is_empty()
                 && successions.is_empty()
                 && !closed_letters_wait(&state, &closed)
@@ -1410,6 +1415,8 @@ fn run(
         }
         let upkeep = Upkeep {
             gone,
+            ends,
+            checkpoints,
             rebinds,
             successions,
             closed,
@@ -1454,6 +1461,10 @@ fn run(
                         "sender_pane":letter.sender.pane_id,"recipient":letter.recipient.name,
                         "recipient_pane":letter.recipient.pane_id,"reason":why.as_str()}));
                 }
+            }
+            for (id, end) in &upkept.judged {
+                crate::diagnostic!(json!({"component":"coordination","kind":"child_end.judged",
+                    "agent_id":id,"turn":end.turn,"end":end.end,"spoke":end.spoke}));
             }
             for (id, from) in &upkept.moved {
                 crate::diagnostic!(json!({"component":"coordination","kind":"agent.continued",
@@ -1834,6 +1845,10 @@ fn current(
 /// agent in their pane, and which tools are still connected.
 struct Upkeep {
     gone: std::collections::BTreeMap<String, crate::coordination::PaneGone>,
+    /// The turn ends the core saw that the ledger does not hold yet, judged
+    /// and recorded here (`coordination::turn_end::record`).
+    ends: std::collections::BTreeMap<String, crate::coordination::turn_end::TurnEnd>,
+    checkpoints: std::collections::BTreeMap<String, crate::agent_state::agent_turn::TurnCheckpoint>,
     rebinds: std::collections::BTreeMap<String, crate::coordination::Rebind>,
     /// The registrations whose pane now runs another agent, which takes
     /// their place (`coordination::succeed`).
@@ -1864,6 +1879,8 @@ type Ended = Vec<(
 /// What the upkeep did to the ledger, which the store logs and publishes.
 #[derive(Default)]
 struct Upkept {
+    /// The turn ends it recorded, which a parent may be told.
+    judged: Vec<(String, crate::coordination::turn_end::TurnEnd)>,
     moved: Moved,
     succeeded: Succeeded,
     ended: Ended,
@@ -1877,6 +1894,7 @@ impl Upkept {
     fn any(&self) -> bool {
         self.tools
             || self.closed
+            || !self.judged.is_empty()
             || !self.moved.is_empty()
             || !self.succeeded.is_empty()
             || !self.ended.is_empty()
@@ -1911,7 +1929,11 @@ impl Upkeep {
         ledger.cleanup(now);
         ledger.end_overdue_answer_waits(now);
         let moved = crate::coordination::rebind(ledger, &self.rebinds);
+        // Hand-over clears report evidence for a child whose parent moved.
+        crate::coordination::turn_end::checkpoint(ledger, &self.checkpoints);
         let succeeded = crate::coordination::succeed(ledger, &self.successions, now, holds);
+        // Recorded before the gone end, which may end the registration.
+        let judged = crate::coordination::turn_end::record(ledger, &self.ends);
         let ended = crate::coordination::end_gone(ledger, &self.gone, now);
         let mut closed = false;
         for agent in &self.closed {
@@ -1928,6 +1950,7 @@ impl Upkeep {
             .is_some_and(|cores| crate::coordination::end_gone_cores(ledger, cores, now));
         crate::coordination::shed_finished_briefs(ledger);
         Upkept {
+            judged,
             moved,
             succeeded,
             ended,
@@ -3228,6 +3251,8 @@ mod tests {
     fn upkeep() -> Upkeep {
         Upkeep {
             gone: Default::default(),
+            ends: Default::default(),
+            checkpoints: Default::default(),
             rebinds: Default::default(),
             successions: Default::default(),
             closed: Default::default(),
@@ -3813,6 +3838,9 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         };
         let mut ledger = Ledger {
             agents: vec![

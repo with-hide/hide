@@ -541,6 +541,9 @@ fn another_agents_plan_is_read_but_never_changed_and_an_unknown_agent_is_named()
         terminal_id: None,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     });
     ledger.next_id = 2;
     runtime.delivery_ledger = Ok(Arc::new(ledger));
@@ -601,6 +604,9 @@ fn registered(runtime: &mut Runtime) -> (Actor, Actor) {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         });
     }
     ledger.next_id = 10;

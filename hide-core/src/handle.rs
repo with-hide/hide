@@ -203,6 +203,35 @@ impl ExecAsk {
     }
 }
 
+/// A Hide Bot thread call's answer, held until the files it changed are on
+/// disk: a thread delete's index without its line and its removed file
+/// (review round 1, C1). The owner thread hands it on and the caller waits.
+pub struct DeskThreadAnswer {
+    value: serde_json::Value,
+    saving: Vec<crate::latest_file::Written>,
+}
+
+impl DeskThreadAnswer {
+    pub(crate) fn new(value: serde_json::Value, saving: Vec<crate::latest_file::Written>) -> Self {
+        Self { value, saving }
+    }
+
+    /// Blocks until every write is on disk, never on the owner thread, and
+    /// answers the call's value; `desk_thread_unsaved` when one failed or
+    /// took past the disk wait, which the same call asked again writes anew.
+    pub fn settle(self) -> Result<serde_json::Value, String> {
+        for written in &self.saving {
+            if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk.thread_call_unsaved", "reason": reason,
+                }));
+                return Err("desk_thread_unsaved".into());
+            }
+        }
+        Ok(self.value)
+    }
+}
+
 /// A checkout's change-list read, ready to run on any thread: it holds the
 /// checkout's root and the channel to its host, found under the lock.
 pub struct PreparedChanges {
@@ -1039,13 +1068,13 @@ impl Core {
         &self,
         call: crate::model::DeskThreadCall,
         surface: crate::product_analytics::ActiveSurface,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<DeskThreadAnswer, String> {
         if !check_owner_thread(self, "desk.thread_call") {
             return Err("desk_thread_unavailable".into());
         }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
         let read = self.desk_thread_read(thread);
-        let (answer, changed) = {
+        let (value, changed, saving) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
             let answered = runtime.desk_thread_call(call, surface);
@@ -1055,7 +1084,7 @@ impl Core {
         if changed {
             notify_change(self);
         }
-        Ok(answer)
+        Ok(DeskThreadAnswer::new(value, saving))
     }
 
     /// `hide thread list|read` (D-05): the thread a read names is read off

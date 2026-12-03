@@ -418,6 +418,7 @@ mod tests {
             replies: 2,
             projects: Vec::new(),
             sessions: 1,
+            running: 0,
             state: DeskThreadState::Done,
             wait: None,
             unread: false,

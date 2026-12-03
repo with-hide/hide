@@ -47,6 +47,10 @@ struct Slot<T> {
 }
 
 /// A wait for one save to reach the disk, held off the owner's lock.
+/// The longest a step that must not run before its write is on disk waits
+/// for it before it stops: a bot delete's steps and a thread delete's answer.
+pub(crate) const DISK_WAIT: Duration = Duration::from_secs(10);
+
 pub(crate) struct Written {
     shared: Arc<dyn Ticketed + Send + Sync>,
     ticket: u64,

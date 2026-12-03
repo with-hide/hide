@@ -389,6 +389,7 @@ fn send_written(
         core_id: None,
     };
     ledger.letters.push(letter.clone());
+    crate::coordination::turn_end::note_said(ledger, &letter);
     Ok(letter)
 }
 
@@ -498,6 +499,8 @@ pub fn apply_in(
                 stored.immediate = true;
                 stored.forced = *force;
                 letter = stored.clone();
+                // A forced progress letter rings, so it is a word too.
+                crate::coordination::turn_end::note_said(ledger, &letter);
             }
             Ok(json!(letter.read_by(actor.pane_reader())))
         }

@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HouseIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, HouseIcon, PlusIcon } from "lucide-react";
 import type { MentionFile, MentionProject, MentionRow, MentionSession, MentionThread, MentionTree } from "../../deskComposer";
 import { THREAD_STATE, threadStateWord } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
@@ -13,7 +13,12 @@ import { StatusMark } from "../status-mark";
 import { Command, CommandGroup, CommandItem, CommandSeparator, CommandShortcut } from "../ui/command";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { DeskMenuList } from "./desk-menu";
+import { DeskMenuList, MENTION_ROWS, type DeskMenuIds } from "./desk-menu";
+import type { MentionGroup, MentionMore } from "./composer-menus";
+import { useEffect, useRef } from "react";
+
+/** A menu whose groups all show whole. */
+const NO_MORE: Readonly<Record<MentionGroup, MentionMore>> = { files: 0, sessions: 0, threads: 0, projects: 0 };
 
 export type { MentionFile, MentionProject, MentionSession } from "../../deskComposer";
 
@@ -22,8 +27,8 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
 
 /**
  * The `@` menu (D-70, D-84, B18, B48), in the panel Desk's composer menus
- * share (`desk-menu.tsx`, feedback 1 frame P 가): the sessions as a tree of two-line
- * rows, parents first with their children folded under `▸ 하위 n`, then the
+ * share (`desk-menu.tsx`, feedback 1 frame P 가): the sessions as a tree of one-line
+ * rows (its marks, its name, then its project, branch and state muted; operator 2026-12-04), parents first with their children folded under `▸ 하위 n`, then the
  * Hide Bot's threads in its own boxes (`스레드`, PRD hide-bot-threads B19: the face,
  * number, title and state), then the projects, all filtered by what follows `@`; a search adds a `하위 세션`
  * group of the children it found, each with its parent's name. `↵` on a
@@ -35,8 +40,11 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  * folds it here. A session's box lists its project's files that match above
  * the sessions (`files`, mission-106), each its mark, its name and its folder.
  */
-export function DeskMentionMenu({ tree, threadFace = null, files = [], searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onFold, onBack }: {
+export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack, onIds }: {
   tree: MentionTree;
+  /** Each group's last row: the rows it holds past the ones shown, which `더 보기 n` opens in place, or `접기` once open (`MENTION_GROUP_CAP`). */
+  more?: Readonly<Record<MentionGroup, MentionMore>>;
+  onMore?: (group: MentionGroup) => void;
   /** The bot whose threads the menu lists, whose face each wears (PRD Hide Bot 2 B6, B15); Hide's when null. */
   threadFace?: DeskBotFaceOf | null;
   files?: readonly MentionFile[];
@@ -52,20 +60,40 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
   onFile?: (file: MentionFile) => void;
   onFold: (session: MentionSession, open: boolean) => void;
   onBack: () => void;
+  /** The list's and the highlighted row's ids, for the box (`DeskMenuList`). */
+  onIds?: (ids: DeskMenuIds | null) => void;
 }) {
   const { t } = useInterfaceTranslation();
+  // The composer moves the highlight from the box, past cmdk's own keys, so the highlighted row is brought into view
+  // here, whichever way it moved.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = [...(root.current?.querySelectorAll<HTMLElement>("[cmdk-item]") ?? [])].find((one) => one.getAttribute("data-value") === active);
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
+  const moreRow = (group: MentionGroup) => {
+    const held = more[group];
+    if (held === 0) return null;
+    return (
+      <CommandItem key={`more:${group}`} value={`more:${group}`} onSelect={() => onMore?.(group)} className="text-caption text-muted-foreground" data-desk-mention-more={group} data-desk-mention-more-open={held === "open" ? "true" : undefined}>
+        {held === "open" ? <ChevronUpIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
+        <span className="flex-1">{held === "open" ? t("desk.mention.less") : t("desk.mention.more", { count: held })}</span>
+      </CommandItem>
+    );
+  };
   const session = (row: MentionRow) => {
     const one = row.session;
     const line = [one.project, one.branch, one.detail].filter((part): part is string => Boolean(part)).join(" · ");
     return (
-      <CommandItem key={one.id} value={`session:${one.id}`} onSelect={() => onSession(one)} className={cn("items-start", INDENT[Math.min(row.depth, INDENT.length - 1)])} data-desk-mention-session={one.id} data-desk-mention-depth={row.depth}>
+      <CommandItem key={one.id} value={`session:${one.id}`} onSelect={() => onSession(one)} className={INDENT[Math.min(row.depth, INDENT.length - 1)]} data-desk-mention-session={one.id} data-desk-mention-depth={row.depth}>
         <SessionRowBody
           mark={<><StatusMark mark={one.mark} /><AgentMark kind={one.agent_kind} /></>}
           head={<>
-            <span className="min-w-0 flex-auto truncate font-medium">
+            <span className="min-w-0 shrink truncate font-medium">
               {row.crumb ? <span className="font-normal text-muted-foreground" data-desk-mention-crumb="true">{t("desk.mention.crumb", { name: row.crumb })}</span> : null}
               {one.name}
             </span>
+            <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground" data-desk-mention-line={line ? "true" : undefined}>{line}</span>
             {row.children > 0 ? (
               <Button
                 variant="text"
@@ -86,16 +114,14 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
               </Button>
             ) : <Elapsed since={one.last_prompt_at_unix_ms} className="shrink-0 font-mono text-micro text-muted-foreground" />}
           </>}
-        >
-          {line ? <span className="truncate text-caption text-muted-foreground" data-desk-mention-line="true">{line}</span> : null}
-        </SessionRowBody>
+        />
       </CommandItem>
     );
   };
   const enteredRows = (entered?.sessions ?? []).map((one) => ({ session: one, depth: 0, children: 0, open: false, crumb: null }));
   return (
-    <Command value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
-      <DeskMenuList>
+    <Command ref={root} value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
+      <DeskMenuList className={MENTION_ROWS} active={active} onIds={onIds}>
         {entered ? (
           <>
             <Button variant="ghost" size="sm" className="w-full justify-start gap-xs px-sm text-caption font-normal text-muted-foreground" onClick={onBack} data-desk-mention-back="true">
@@ -127,10 +153,11 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
                     </CommandItem>
                   );
                 })}
+                {moreRow("files")}
               </CommandGroup>
             ) : null}
             {files.length && (tree.rows.length || tree.found.length) ? <CommandSeparator /> : null}
-            {tree.rows.length ? <CommandGroup heading={t(searching ? "desk.mention.matched" : "desk.mention.sessions")} data-desk-mention-group="sessions">{tree.rows.map(session)}</CommandGroup> : null}
+            {tree.rows.length ? <CommandGroup heading={t(searching ? "desk.mention.matched" : "desk.mention.sessions")} data-desk-mention-group="sessions">{tree.rows.map(session)}{moreRow("sessions")}</CommandGroup> : null}
             {tree.found.length ? <CommandGroup heading={t("desk.mention.childSessions")} data-desk-mention-group="children">{tree.found.map(session)}</CommandGroup> : null}
             {tree.threads.length ? (
               <CommandGroup heading={t("desk.mention.threads")} data-desk-mention-group="threads">
@@ -142,6 +169,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
                     <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{threadStateWord(thread.state, null, t)}</span>
                   </CommandItem>
                 ))}
+                {moreRow("threads")}
               </CommandGroup>
             ) : null}
             {files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
@@ -156,6 +184,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], searching
                     <Kbd>⇥</Kbd>
                   </CommandItem>
                 ))}
+                {moreRow("projects")}
               </CommandGroup>
             ) : null}
           </>

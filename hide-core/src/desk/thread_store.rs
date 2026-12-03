@@ -193,6 +193,77 @@ pub(crate) struct ThreadLine {
     /// fell between their writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
+    /// The record of the ends of its sessions it was told
+    /// (`runtime::child_ends`), written in the pass that sees one.
+    #[serde(default, skip_serializing_if = "ThreadEnds::is_empty")]
+    pub ends: ThreadEnds,
+}
+
+/// The ends a thread's record keeps unread that its conversation draws
+/// already, at most: past it, one superseded by a newer end of the same
+/// session goes before the oldest, logged (engineering #15). Each session
+/// keeps its latest undrawn end until the body is read in to draw it. The
+/// drawn record fills only while
+/// the thread's agent cannot take a turn, since a waiting end wakes it.
+pub(crate) const UNREAD_ENDS: usize = 16;
+
+/// A delegated session's end its parent is told (`runtime::child_ends`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ChildEnd {
+    /// The child's registration.
+    pub agent_id: String,
+    /// Its pane, as the core names it (a device's with its address).
+    pub pane_id: String,
+    pub name: String,
+    pub end: crate::model::SessionEnd,
+    /// The core's turn number: with the registration, which end this is;
+    /// for a pane parent, its cell's revision.
+    pub turn: u64,
+    /// When it ended, as far as Hide knows.
+    pub at_ms: u64,
+    /// On a thread's record: its conversation does not draw it yet, its body
+    /// being away. A read that brings the body in draws it, unless the
+    /// conversation holds it already (a stop between the body's write and
+    /// the index's).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_draw: bool,
+}
+
+/// The ends of its sessions a thread was told (`runtime::child_ends`), on
+/// its index line, which is always in memory and saved on every change: the
+/// one record, apart from its conversation, which lets its oldest items go
+/// (`desk::MAX_ITEMS`), so a restart neither writes one twice nor loses one
+/// unread, and a session's next end cannot take the place of one the thread
+/// has not stored.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadEnds {
+    /// The newest turn of each session, by registration, whose end the
+    /// thread holds: an end of that turn or an earlier one is not written
+    /// again. A registration the ledger no longer has is let go.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub told: BTreeMap<String, u64>,
+    /// The ends no turn of its agent read yet, oldest first, each marked
+    /// while its conversation does not draw it; a turn that read them and
+    /// ended done lets them go. A turn runs with its body in, which draws
+    /// first, so an end not drawn is always unread too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<ChildEnd>,
+}
+
+impl ThreadEnds {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.told.is_empty() && self.unread.is_empty()
+    }
+
+    /// Whether an end waits for its conversation to draw it.
+    pub(crate) fn to_draw(&self) -> bool {
+        self.unread.iter().any(|end| end.to_draw)
+    }
+
+    /// Whether the end of `agent`'s turn `turn` is held already.
+    pub(crate) fn holds(&self, agent: &str, turn: u64) -> bool {
+        self.told.get(agent).is_some_and(|told| *told >= turn)
+    }
 }
 
 /// A waiting question of the thread's agent, as its card holds it: the
@@ -316,6 +387,7 @@ impl ThreadLine {
             paused: false,
             stopped: None,
             ask: None,
+            ends: ThreadEnds::default(),
         }
     }
 

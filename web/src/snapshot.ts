@@ -3545,6 +3545,12 @@ export type DeskItem =
   | { kind: "handed"; id: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
   /** A letter a session the thread started sent the thread, its parent (PRD Hide Bot 2 B16): the sender's line, not the operator's post; `body` the whole letter, absent when it is its first line. */
   | { kind: "letter"; id: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
+  /**
+   * Hide's line for a session the thread started that ended its turn without a report, a question or a block to the
+   * thread (operator decision 2026-12-03): `end` is how (`contracts/snapshot-wire-enums.json`: `session_end`; `done`,
+   * or stopped: `interrupted`, `error`, `limit`, and `exited` when its program ended mid-turn), `turn` when the turn that ended began, `at_ms` when it ended.
+   */
+  | { kind: "session_end"; id: number; agent_id: string; pane_id: string; name: string; end: "done" | "interrupted" | "error" | "limit" | "exited"; turn: number; at_ms: number }
   /** The thread's agent answered a prompt of one of its sessions in that session's pane (B17): `sent` is what it typed or pressed, one line. */
   | { kind: "answered"; id: number; agent_id: string | null; pane_id: string; name: string; sent: string; at_ms: number }
   /**
@@ -3975,6 +3981,8 @@ export type DeskThreadRow = {
   /** The registered projects its sessions went to, each once, in the order they started (PRD Hide Bot 2 D-14, B10). */
   projects?: { id: string; label: string }[];
   sessions: number;
+  /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
+  running?: number;
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;

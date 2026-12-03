@@ -196,6 +196,9 @@ fn removing_devices_retires_only_their_pane_reads_and_rejects_late_publications(
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         });
         ledger.next_id += 1;
         crate::delivery::watch::start(&mut ledger, &parent, &child, 1).unwrap();

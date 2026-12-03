@@ -36,6 +36,8 @@ pub(super) enum Close {
     LabsOff,
     /// Its thread's bot was deleted (PRD Hide Bot 2 B28).
     BotDeleted,
+    /// Its thread was deleted from its row's right-click.
+    ThreadDeleted,
 }
 
 impl Close {
@@ -46,6 +48,7 @@ impl Close {
             Close::CapLowered => "cap_lowered",
             Close::LabsOff => "labs_off",
             Close::BotDeleted => "bot_deleted",
+            Close::ThreadDeleted => "thread_deleted",
         }
     }
 }

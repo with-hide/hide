@@ -112,6 +112,7 @@ fn with_second_pane(mut payload: SessionSnapshotPayload, tab_id: &str) -> Sessio
         start_claim: None,
         terminal_id: None,
         failed_terminal_id: None,
+        shell_foreground: false,
         pane_id: second.clone(),
         ..pane
     });
