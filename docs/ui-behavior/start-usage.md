@@ -83,6 +83,7 @@ The squares show the most recent thirty civil dates in Sunday-first columns, wit
 The selected period's cost and new-token total stay visible while a day is inspected, below the bars or beside the grass.
 The core prepares daily amounts, boundaries and quartile levels; the page selects and sums those amounts without repricing calls or reading sessions.
 The amounts count every machine the ledger counts: this one, each connected device with no Hide of its own, read here, and each machine this one opens that runs its own Hide, whose days it hands over ([ADR 0028](../adr/0028-usage-accounting.md)); account limits stay this machine's own.
+Once more than one machine is counted, the day's label adds `All devices`, and under the day's amount one line names each machine that used it, most first, with its cost and new tokens (`usage-devices.tsx`); each machine whose numbers are not current, away or failing, adds one dim line under it with the time they are from (`windows-pc · 3시간 전 기준`), never a banner.
 Closed nonzero days set quartiles, or quarters of the maximum with fewer than seven such days; level zero uses secondary and the other four use primary over secondary.
 During initial backfill unread cells are outlined, and file progress and `so far` remain visible.
 Hover or keyboard focus previews a day in the summary; clicking pins it, leaving restores the pinned day, and Today returns to today.
@@ -110,6 +111,7 @@ Full history opens Overview's global Usage tab, not a per-project ledger, on the
 The table starts at the most recent thirty days, with seven-day, ninety-day and retained-year choices and an agent filter.
 The retained year is the existing core projection's bound; Full history does not claim to expose an unlimited lifetime ledger.
 Each recorded date has a summary row, followed by agent rows when expanded; today starts expanded.
+While more than one machine is counted, an expanded date of the all-agents range lists one row per machine above its agent rows, the scope line names All devices, and the dim line of each machine whose numbers are not current sits under the status line.
 Under the agent rows an expanded date has a `Hide AI` row with the same columns, itself expandable into one row per feature (agent summaries, Memory, Factory, issues and worktrees, other) with its call count and the providers that served it, and a `Calls with no reported usage` row that has a count and no amount.
 The agent filter has a `Hide AI` choice that lists only the days Hide AI was counted on, with the feature rows directly under each date (no second Hide AI row); a date of only unknown calls is still a date, and its popover line reads `Calls with no reported usage` instead of an amount.
 A footnote under the table says the amounts are lower bounds when any unknown call is in the period, and names the day Hide AI is counted from, since earlier days are not backfilled.

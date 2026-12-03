@@ -3,6 +3,7 @@ import type { Catalog, Catalogs } from "../schema";
 export const overviewUsageEnglish = {
   "overview.usage.global": "Global accounts · {{device}}",
   "overview.usage.scope": "All projects on this device, independent of the Overview selection",
+  "overview.usage.scopeDevices": "All projects on every device counted here, independent of the Overview selection",
   "overview.usage.daily": "Daily",
   "overview.usage.models": "By model",
   "overview.usage.breakdown": "Usage breakdown",
@@ -26,6 +27,7 @@ export const overviewUsageEnglish = {
 const ko: Catalog<typeof overviewUsageEnglish> = {
   "overview.usage.global": "전역 계정 · {{device}}",
   "overview.usage.scope": "표시된 기기의 모든 프로젝트 · 개요에서 고른 것과 별개",
+  "overview.usage.scopeDevices": "여기서 세는 모든 기기의 모든 프로젝트 · 개요에서 고른 것과 별개",
   "overview.usage.daily": "일별",
   "overview.usage.models": "모델별",
   "overview.usage.breakdown": "사용량 내역",
@@ -49,6 +51,7 @@ const ko: Catalog<typeof overviewUsageEnglish> = {
 const ja: Catalog<typeof overviewUsageEnglish> = {
   "overview.usage.global": "全アカウント · {{device}}",
   "overview.usage.scope": "表示中のデバイスの全プロジェクト · 概要の選択とは独立",
+  "overview.usage.scopeDevices": "ここで数える全デバイスの全プロジェクト · 概要の選択とは独立",
   "overview.usage.daily": "日別",
   "overview.usage.models": "モデル別",
   "overview.usage.breakdown": "使用量の内訳",
@@ -72,6 +75,7 @@ const ja: Catalog<typeof overviewUsageEnglish> = {
 const zhCN: Catalog<typeof overviewUsageEnglish> = {
   "overview.usage.global": "全局账户 · {{device}}",
   "overview.usage.scope": "所示设备的所有项目 · 不受概览选择影响",
+  "overview.usage.scopeDevices": "此处统计的所有设备的所有项目 · 不受概览选择影响",
   "overview.usage.daily": "按日",
   "overview.usage.models": "按模型",
   "overview.usage.breakdown": "用量明细",

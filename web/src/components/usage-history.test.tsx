@@ -7,6 +7,8 @@ import { UsageHistory } from "./usage-history";
 import { TooltipProvider } from "./ui/tooltip";
 import { ledgerScene } from "../gallery/usageHistorySceneData";
 import { clientI18n } from "../i18n/translator";
+import type { SnapshotRest } from "../snapshot";
+import { useShellStore } from "../store";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -52,6 +54,36 @@ it("pins a day across hover exit, keeps thirty cells and removes the grid on unm
     expect(day.getAttribute("aria-pressed")).toBe("true");
   } finally { await act(async () => root.unmount()); }
   expect(container.querySelectorAll("[data-usage-day]")).toHaveLength(0);
+});
+
+it("names what each machine used of the chosen day and how old an away machine's numbers are", async () => {
+  // UI_BEHAVIOR.md, Usage: the amounts count every machine; the popover splits the chosen day by machine, and the full history lists each machine under a date.
+  useShellStore.setState({ rest: { navigator: { devices: [{ id: "local", kind: "local", label: "This Mac" }], peers: [{ key: "k", device_id: "mini", name: "mini" }] } } as unknown as SnapshotRest });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const node = ledgerScene({ node: "local", agents: [], history: null }, "devices");
+  try {
+    await act(async () => { await clientI18n.changeLanguage("en"); root.render(<TooltipProvider><UsageHistory node={node} surface="popover" outline={null} /></TooltipProvider>); });
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-usage-day="2026-10-11"]')!.click());
+    expect(container.querySelector("[data-usage-date]")!.textContent).toBe("Sun, Oct 11 · All devices");
+    // Oct 11 is 4.3M, shared 6:3:1 at the scene's $2 a million.
+    const split = [...container.querySelectorAll("[data-usage-device]")];
+    expect(split.map((item) => item.getAttribute("data-usage-device"))).toEqual(["local", "mini", "windows-pc"]);
+    expect(split[1]!.textContent).toBe("mini≈ $2.581.3M");
+    expect(split[2]!.textContent).toBe("windows-pc≈ $0.86430K");
+    // A day no machine used keeps every machine's row, so the calendar under the pointer stays put.
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-usage-day][data-level="0"]')!.click());
+    expect([...container.querySelectorAll("[data-usage-device]")].map((item) => item.textContent)).toEqual(["This computerNo data", "miniNo data", "windows-pcNo data"]);
+    expect(container.querySelector('[data-usage-device-as-of="windows-pc"]')!.textContent).toBe("windows-pc · as of 3 hr. ago");
+    expect(container.querySelector('[data-usage-device-as-of="mini"]')).toBeNull();
+
+    await act(async () => root.render(<TooltipProvider><UsageHistory node={node} surface="year" outline={null} /></TooltipProvider>));
+    const before = container.querySelectorAll("[data-usage-device-row]").length;
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-usage-date-row="2026-10-11"] button')!.click());
+    expect(container.querySelectorAll("[data-usage-device-row]").length).toBe(before + 3);
+    expect(container.querySelector('[data-usage-device-as-of="windows-pc"]')).not.toBeNull();
+  } finally { await act(async () => root.unmount()); useShellStore.setState({ rest: null }); }
 });
 
 it("switches between seven daily bars and thirty contribution days with the matching totals", async () => {
