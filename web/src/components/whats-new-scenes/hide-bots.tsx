@@ -144,6 +144,6 @@ function postsAt(at: number, told: Story): DeskThreadRow[] {
 /** What 개요 gathers at `at`: nothing before the work starts, then the mission and the session, then the file. */
 function sceneGlance(at: number, told: Story) {
   const working = at >= WORKING;
-  const glance: DeskGlance = { sessions: working ? [told.install.pane_id!, told.conductor.pane_id!] : [], files: at >= FILED ? [told.notes] : [], files_more: {} };
+  const glance: DeskGlance = { sessions: working ? [told.install.pane_id!, told.conductor.pane_id!] : [], files: at >= FILED ? [told.notes] : [], files_more: 0 };
   return botGlance(glance, working ? [told.conductor, told.install] : [], DEPLOY_ID);
 }

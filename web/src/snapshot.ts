@@ -3874,8 +3874,10 @@ export type DeskGlance = {
   sessions: string[];
   /** The Views those sessions and Desk's agent opened: not looked at first, then newest first, at most 32 of each bot's. */
   files: DeskGlanceFile[];
-  /** How many more of each bot's Views there are than `files` holds, by bot id; a bot with none more is not named. */
-  files_more: Record<string, number>;
+  /** How many more Views there are than `files` holds, every bot's together: an older core's count, all Hide's. */
+  files_more: number;
+  /** How many more of each bot's Views there are than `files` holds, by bot id; a bot with none more is not named. Absent only from an older core, whose `files_more` is all Hide's. */
+  bot_files_more?: Record<string, number>;
 };
 /**
  * One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent; `thread` the thread

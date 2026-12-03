@@ -413,9 +413,15 @@ pub struct DeskGlanceSnapshot {
     /// not looked at first, then the newest first, at most 32 of each bot's
     /// (B51) and 32 of those no bot's work opened, which no room lists.
     pub files: Vec<DeskGlanceFile>,
+    /// How many more Views there are than `files` holds, every bot's and
+    /// those no bot's work opened together: the count an older shell, which
+    /// lists them all as Hide's, reads.
+    pub files_more: usize,
     /// How many more of each bot's Views there are than `files` holds, by
-    /// bot id; a bot with none past its 32 is not named.
-    pub files_more: std::collections::BTreeMap<String, usize>,
+    /// bot id; a bot with none past its 32 is not named. Always sent, empty
+    /// included, so a shell reads its room's count here and only when the
+    /// field is absent (an older core) reads `files_more` as Hide's.
+    pub bot_files_more: std::collections::BTreeMap<String, usize>,
 }
 
 /// One View 한눈에 lists, with the session that opened it last.
