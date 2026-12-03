@@ -81,6 +81,14 @@ export function sameDay(a: number, b: number): boolean {
   return one.getFullYear() === two.getFullYear() && one.getMonth() === two.getMonth() && one.getDate() === two.getDate();
 }
 
+/** How close two posts by one writer stand to read as one group (Doop page `가독성 (Slack처럼) 12-03`, RoomPost and ThreadMsg `cont`). */
+export const GROUP_MS = 5 * 60 * 1000;
+
+/** A post at `at` joins the group of the one before it at `before` by the same writer: the same day, under five minutes on; it then drops its face and its head. */
+export function groupsWith(before: number, at: number): boolean {
+  return at >= before && at - before < GROUP_MS && sameDay(before, at);
+}
+
 /** What a thread's replies tab gathers under its head (PRD Hide Bot 2 D-43, B47), and whose each one is. */
 export type ThreadShelf = {
   missions: DeskMission[];

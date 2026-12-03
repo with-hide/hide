@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskThreadRow } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
-import { DeskThreadRowView } from "./desk-thread-list";
+import { DeskThreadList, DeskThreadRowView } from "./desk-thread-list";
 
 const read = vi.hoisted(() => vi.fn());
 vi.mock("../../deskThreadCall", () => ({ callDeskThreads: read }));
@@ -75,4 +75,30 @@ it("ends a post the row holds only part of in …, and 더 보기 reads it whole
   await act(async () => toggle()!.click());
   expect(read).toHaveBeenCalledTimes(1);
   expect(opened).toEqual([]);
+});
+
+// Doop `가독성 (Slack처럼) 12-03` (RoomPost `cont`, FeedDivider `new`): my posts minutes apart read as one group, the
+// later dropping its face and head, and `새 글 N` stands over the first post with an unread reply, which starts a group
+// of its own; a press on a post's reply bar opens its thread.
+it("groups my posts under five minutes apart, heads the first unread with 새 글 N, and opens a thread from its bar", async () => {
+  overflow = 0;
+  const minute = 60_000;
+  const at = new Date(2026, 11, 3, 9, 0).getTime();
+  const rows = [
+    { ...post("one"), number: 1, at_unix_ms: at },
+    { ...post("two"), number: 2, at_unix_ms: at + 2 * minute },
+    { ...post("three"), number: 3, at_unix_ms: at + 3 * minute, unread: true, replies: 1 },
+    { ...post("four"), number: 4, at_unix_ms: at + 20 * minute, unread: true, replies: 2 },
+  ];
+  const opened: number[] = [];
+  await act(async () => root.render(<TooltipProvider><DeskThreadList rows={rows} more={false} open={null} jobs={{}} empty={null} onMore={() => {}} onOpen={(thread) => opened.push(thread)} onCancel={() => {}} /></TooltipProvider>));
+  const grouped = [...document.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((row) => row.dataset.deskThreadGrouped ?? "");
+  expect(grouped, "two joins one; three is the first unread; four is past five minutes").toEqual(["", "true", "", ""]);
+  expect(document.querySelectorAll("[data-desk-thread-row='2'] [data-my-face]")).toHaveLength(0);
+  expect(document.querySelectorAll("[data-desk-thread-row='1'] [data-my-face]")).toHaveLength(1);
+  const fresh = document.querySelector<HTMLElement>("[data-desk-thread-new]")!;
+  expect(fresh.textContent).toBe("2 new");
+  expect(fresh.nextElementSibling?.querySelector("[data-desk-thread-row]")?.getAttribute("data-desk-thread-row") ?? fresh.nextElementSibling?.getAttribute("data-desk-thread-row")).toBe("3");
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-bar-open='4']")!.click());
+  expect(opened).toEqual([4]);
 });

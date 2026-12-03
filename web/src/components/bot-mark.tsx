@@ -1,6 +1,8 @@
 import { UserIcon } from "lucide-react";
 import { useMemo } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
+import { AgentMark } from "../AgentMark";
+import { useInterfaceTranslation } from "../i18n/client";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, type BotModeKind } from "../bots";
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
@@ -14,7 +16,9 @@ import type { DeskAttachment } from "../snapshot";
  * settings window's animal picker, `row` a menu row's mark and a bot room's
  * head, `line` a mark inside a line of text, `badge` the corner of an agent's
  * logo (where Hide AI's owl sits) and `mark` an agent mark's own size,
- * standing in for the logo while logos are hidden.
+ * standing in for the logo while logos are hidden; `message` is the face
+ * column of a thread's message and a room's post, and `bar` the face of a
+ * post's reply bar (Doop page `가독성 (Slack처럼) 12-03`, Avatar s28 and s20).
  */
 const SIZE = {
   large: "size-(--size-bot-face-large) rounded-lg",
@@ -25,14 +29,25 @@ const SIZE = {
   line: "size-(--size-icon) rounded-xs",
   badge: "size-(--size-hide-badge) rounded-xs",
   mark: "size-(--size-agent-badge-compact) rounded-xs",
+  message: "size-(--size-control) rounded-md",
+  bar: "size-(--size-icon-lg) rounded-sm",
 } as const;
+
+/** The agent's logo a `message` or `bar` face wears at its lower-right corner. */
+const AGENT_BADGE: Partial<Record<BotFaceSize, string>> = { message: "size-(--size-icon-sm)", bar: "size-(--size-hide-badge)" };
 
 export type BotFaceSize = keyof typeof SIZE;
 
 /** A Hide Bot as its face reads it (`DeskBot`'s fields). */
 export type DeskBotFaceOf = { default: boolean; name: string; look: BotLook | null; photo: DeskAttachment | null };
 
-type BotFaceProps = { size: BotFaceSize; mode?: BotModeKind; className?: string } & ({ name: string; bot?: undefined } | { bot: DeskBotFaceOf; name?: undefined });
+type BotFaceProps = {
+  size: BotFaceSize;
+  mode?: BotModeKind;
+  /** The agent that wrote what the face stands beside (a reply, a reply bar): its logo, read from its definition, at the face's lower-right corner; `message` and `bar` sizes only. */
+  agent?: string | null;
+  className?: string;
+} & ({ name: string; bot?: undefined } | { bot: DeskBotFaceOf; name?: undefined });
 
 /**
  * A bot's face (PRD Hide Bot 2 D-19): an outside tool's bot (`name`) wears
@@ -44,7 +59,19 @@ type BotFaceProps = { size: BotFaceSize; mode?: BotModeKind; className?: string 
  * the face's lower corner; a bot in its own space none. Decorative: its name
  * is always beside it or in the control's accessible name.
  */
-export function BotFace({ name, bot, size, mode, className }: BotFaceProps) {
+export function BotFace({ name, bot, size, mode, agent = null, className }: BotFaceProps) {
+  const badge = agent ? AGENT_BADGE[size] : undefined;
+  if (badge) {
+    // The logo sits on the face's corner in a ring of the ground under it, as Hide AI's owl sits on a logo's.
+    return (
+      <span aria-hidden="true" className={cn("relative flex shrink-0", className)} data-bot-face-agent={agent ?? undefined}>
+        {bot ? <BotFace bot={bot} size={size} /> : <BotFace name={name} size={size} />}
+        <span className="pointer-events-none absolute -right-xxs -bottom-xxs flex rounded-xs bg-background ring-2 ring-background">
+          <AgentMark kind={agent} className={badge} />
+        </span>
+      </span>
+    );
+  }
   const face = bot ? deskBotFace(bot) : { kind: "look" as const, look: botLook(name) };
   const drawn =
     face.kind === "hide" ? (
@@ -97,4 +124,22 @@ function BotPhoto({ photo, look, size, className }: { photo: DeskAttachment; loo
  */
 export function HideBotFace({ className = "" }: { className?: string }) {
   return <img src={hideBotFace} alt="" aria-hidden="true" data-hide-bot-face="true" className={cn("size-(--size-icon) shrink-0 rounded-xs object-contain", className)} />;
+}
+
+/**
+ * The operator's own face where a post or a message stands beside the bot's (Doop Avatar `me`): `나` on a quiet tile
+ * the size of a `message` face. Decorative: the name `나` stands beside it.
+ */
+export function MyFace({ className }: { className?: string }) {
+  const { t } = useInterfaceTranslation();
+  return <span aria-hidden="true" data-my-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground", className)}>{t("desk.list.me")}</span>;
+}
+
+/**
+ * A bot's dot on its face's upper-right corner (PRD Hide Bot 2 B2; operator 2026-12-03): orange while a line of its
+ * threads stands in 내 차례, blue while a reply is unread; in a ring of the ground under it so it reads on any face.
+ * The sidebar's tile and a room's unread post wear the same one.
+ */
+export function BotDot({ dot, className, ...data }: { dot: "turn" | "unread"; className?: string } & Record<`data-${string}`, string | undefined>) {
+  return <span aria-hidden="true" data-bot-dot={dot} {...data} className={cn("size-(--size-hide-badge) shrink-0 rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : "bg-agent-working", className)} />;
 }

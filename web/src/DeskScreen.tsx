@@ -23,7 +23,7 @@ import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNa
 import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
-import { DeskThreadList, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
+import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
 import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
@@ -424,6 +424,22 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       box.setDeskPostKept(botId, [...(box.deskPostKept[botId] ?? NO_KEPT), ...answer.value.kept]);
     });
   };
+  // `스레드 지우기…`: the row its one question asks about until the core answers it.
+  const [deleting, setDeleting] = useState<{ row: DeskThreadRow; busy: boolean; failed: boolean } | null>(null);
+  const confirmDelete = () => {
+    if (!deleting || deleting.busy) return;
+    const { row } = deleting;
+    setDeleting({ row, busy: true, failed: false });
+    void callDeskThreads({ delete: { thread: row.number } }).then((answer) => {
+      if (!answer.ok) {
+        useShellStore.getState().noteDiagnostic(`desk thread delete: ${answer.code}`);
+        return setDeleting({ row, busy: false, failed: true });
+      }
+      setDeleting(null);
+      // Its pane at the right closes here at once; another window's closes when its page reads the thread gone.
+      if (useUiStore.getState().deskRoom.thread === row.number) actions.deskCloseSession();
+    });
+  };
   const loadOlder = () => {
     const first = listed.find((row) => rowBot(row) === botId)?.number;
     if (first === undefined || loadingOlder) return;
@@ -534,9 +550,10 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 bot={bot}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
                 onFilter={named ? (project: string) => actions.deskBotFilter(botId, { kind: "project", id: project }) : undefined}
-                onAction={(row, action) => rowAction(actions, row, action, cancel)}
+                onAction={(row, action) => rowAction(actions, row, action, cancel, (one) => setDeleting({ row: one, busy: false, failed: false }))}
                 onCancel={cancel}
               />
+              <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? false} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
             </DeskChatColumn>
           )}
         />
@@ -546,7 +563,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
 }
 
 /** A thread row's right-click pick (PRD Hide Bot 2 B12, B13). */
-function rowAction(actions: Actions, row: DeskThreadRow, action: ThreadRowAction, cancel: (thread: number) => void) {
+function rowAction(actions: Actions, row: DeskThreadRow, action: ThreadRowAction, cancel: (thread: number) => void, remove: (row: DeskThreadRow) => void) {
   switch (action) {
     case "open":
       return actions.openDeskThread(row.number, rowBot(row));
@@ -560,6 +577,8 @@ function rowAction(actions: Actions, row: DeskThreadRow, action: ThreadRowAction
       return actions.deskStop(row.number);
     case "cancel":
       return cancel(row.number);
+    case "delete":
+      return remove(row);
   }
 }
 

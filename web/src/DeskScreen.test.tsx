@@ -234,24 +234,24 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
-  // PRD B7, B8, B30 and review round 1 (second reviewer): a thread answering a
-  // follow-up keeps its counts and agent mark; a new post shows its state alone.
-  it("keeps a thinking thread's counts and agent mark once it has replies, and shows a new post's state alone", async () => {
+  // PRD B7, B8, B30 (Doop `가독성 (Slack처럼) 12-03`, ReplyBar): a thread answering a follow-up keeps its reply count
+  // and the answering agent's badge on the bot's face; a new post shows its state's dot alone.
+  it("keeps a thinking thread's reply count and agent badge once it has replies, and shows a new post's state alone", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
     expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    // D-30: the agent's mark leads its last reply's line.
-    expect(row().querySelector("[data-desk-thread-preview] [title='Claude Code']")).not.toBeNull();
-    await show(desk(), thread([], { state: "thinking" }));
+    // The agent that answered is the badge on the bot's face, read from its definition, and named for a screen reader.
+    expect(row().querySelector("[data-desk-thread-bar] [data-bot-face-agent='claude']")).not.toBeNull();
+    expect(row().querySelector("[data-desk-thread-bar]")?.textContent).toContain("Claude Code");
+    await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
   });
 
-  // PRD D-30, B7, B8 (mockup row-polish-v2 U1): the reply line is Hide AI's summary after the agent's mark, else the
-  // reply's first line without Markdown marks; the footer is one state (none for done) and the counts, a zero left out,
-  // with no `새 답글` words.
-  it("draws a row's summary after the agent mark, else the first line without Markdown marks, and one state with the counts", async () => {
+  // PRD D-30, B7, B8 (Doop ReplyBar): the bar's line is Hide AI's summary, else the reply's first line without Markdown
+  // marks; at rest it shows no dot, `답글 n` alone counts, and the last reply's time stands before the line.
+  it("draws a bar's summary, else the first line without Markdown marks, with the reply count and no dot at rest", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const line = () => row().querySelector("[data-desk-thread-preview]")!;
@@ -261,48 +261,45 @@ describe("Hide Bot's room", () => {
     // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
     await show(desk(), thread([answered], { row: { preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
     expect(line().textContent).toBe("let x = 1;");
-    expect(line().querySelector("[title]")?.getAttribute("title")).toBe("Claude Code");
-    // A done thread says no state in words, and the sessions count it does not have is left out.
-    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-mark")).toBe("quiet");
+    // A thread at rest draws no dot; the sessions it started are not counted on the row.
+    expect(row().querySelector("[data-desk-thread-state]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
-    expect(row().textContent).not.toMatch(/new repl/i);
+    expect(row().querySelector("[data-desk-thread-bar] time")).not.toBeNull();
+    expect(row().textContent).not.toMatch(/new repl|session/i);
 
-    await show(desk(), thread([answered], { state: "working", row: { preview: { kind: "text", text: "## **Tests** pass" }, summary: "All three tests pass", sessions: 2 } }));
+    await show(desk(), thread([answered], { state: "working", row: { preview: { kind: "text", text: "## **Tests** pass" }, summary: "All three tests pass", sessions: 2, mark: "going" } }));
     expect(line().getAttribute("data-desk-thread-preview")).toBe("summary");
     expect(line().textContent).toBe("All three tests pass");
-    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("working");
-    expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply · 2 sessions");
+    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-mark")).toBe("going");
+    expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
   });
 
-  // PRD D-30, B8, B10 (mockups U1, V1, row-final): an unread reply puts a dot at the row's left edge with its words
-  // bold, the warning's dot for a question; the second line leads with the core's status mark for the state, as a
-  // sidebar task row, then the reply's line a type step under the words and muted; reading takes the dot and bold away
-  // even while the ask still waits in Needs You, whose turn mark stays bright, a read question's is dimmed, and no row
-  // has a fill or dims as a whole.
-  it("marks unread with a left dot and bold words alone, and the state with the core's status mark before the reply's line", async () => {
+  // PRD D-30, B8, B10 (Doop RoomPost and ReplyBar): an unread reply puts the blue dot at the row's left edge with the
+  // post's words bold, a question's too; the operator's turn is the bar's dot alone, dimmed once a read question left
+  // Needs You; reading takes the left dot and bold away; no row has a fill of its own or dims, my post never does.
+  it("marks unread with the left blue dot and bold words alone, and the state with the core's status mark on the bar", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const dot = () => row().querySelector("[data-desk-thread-dot]");
     const preview = { kind: "text" as const, text: "Which one?" };
-    const mark = () => row().querySelector("[data-desk-thread-preview] [data-desk-thread-state]")!;
-    const drawn = () => [mark().getAttribute("data-mark"), mark().getAttribute("data-mark-read")];
+    const mark = () => row().querySelector("[data-desk-thread-bar] [data-desk-thread-state]");
+    const drawn = () => [mark()?.getAttribute("data-mark") ?? null, mark()?.getAttribute("data-mark-read") ?? null];
     const plain = () => expect(row().className, "no row has a fill of its own or dims").not.toMatch(/bg-warning|opacity-/);
     await render(desk(), undefined, thread([answered], { state: "asking", row: { preview, unread: true, mark: "turn" } }));
-    // The thread open at the right is the selected row, whose fill is the selection's; this one is not open.
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
-    expect(row().getAttribute("data-desk-thread-unread")).toBe("asking");
-    // A thread that asks wears the operator's turn there, the warning dot (operator decisions 2026-12-02, 2026-12-03).
-    expect(dot()?.querySelector("circle")?.getAttribute("class")).toContain("fill-warning");
+    expect(row().getAttribute("data-desk-thread-unread")).toBe("true");
+    // The left edge carries unread alone, in blue, a question's too; the operator's turn is the bar's orange dot.
+    expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("unread");
+    expect(dot()?.className).toContain("bg-agent-working");
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
-    expect(row().querySelector("[data-desk-thread-preview]")?.className).toMatch(/text-body text-muted-foreground(?![\s\S]*font-semibold)/);
-    expect(drawn(), "the turn mark leads the reply's line").toEqual(["turn", null]);
-    expect(mark().nextElementSibling?.getAttribute("title"), "then the agent").toBe("Claude Code");
-    expect(row().textContent, "no state word on the last line").not.toMatch(/Asking/);
+    expect(row().querySelector("[data-desk-thread-preview]")?.className).not.toContain("font-semibold");
+    expect(drawn()).toEqual(["turn", null]);
+    expect(row().textContent, "no state word for a question").not.toMatch(/Asking/);
     plain();
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: true } }));
-    expect([...dot()!.querySelectorAll("circle")].map((circle) => circle.getAttribute("class")?.split(" ").filter((name) => name.startsWith("fill-")))).toEqual([["fill-foreground"]]);
-    expect(drawn(), "unread is never in the mark").toEqual(["quiet", null]);
+    expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("unread");
+    expect(drawn(), "unread is never in the mark, and rest draws none").toEqual([null, null]);
     plain();
 
     // Read: the dot and bold go; a question Hide AI read that left Needs You is a dimmed turn mark.
@@ -310,13 +307,12 @@ describe("Hide Bot's room", () => {
     expect(dot()).toBeNull();
     expect(row().querySelector("[data-desk-thread-text]")?.className).not.toContain("font-semibold");
     expect(drawn()).toEqual(["turn", "true"]);
-    // A card or a session's native question stays in Needs You after the thread is read: its turn mark stays bright, the dot goes.
     await show(desk(), thread([answered], { state: "asking", row: { preview, unread: false, mark: "turn", mark_read: false } }));
     expect(dot()).toBeNull();
     expect(drawn()).toEqual(["turn", null]);
     plain();
 
-    // A stopped thread rests its mark and says so in red on the last line; a waiting post with no reply yet names its place.
+    // A stopped thread says so in red on its bar; a waiting post with no reply yet keeps its words and its place.
     await show(desk(), thread([answered], { state: "stopped", row: { preview, mark: "quiet" } }));
     expect(row().querySelector("[data-desk-thread-stopped]")?.textContent).toBe("Stopped");
     expect(row().querySelector("[data-desk-thread-stopped]")?.className).toContain("text-destructive");
@@ -405,10 +401,41 @@ describe("Hide Bot's room", () => {
     await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     await settle();
     const items = [...document.body.querySelectorAll<HTMLElement>("[data-menu-item]")].map((item) => `${item.dataset.menuItem}${item.hasAttribute("data-disabled") ? " (off)" : ""}`);
-    expect(items).toEqual(["open", "unread (off)", "mention", "copy", "stop (off)", "cancel (off)"]);
+    expect(items).toEqual(["open", "unread (off)", "mention", "copy", "stop (off)", "cancel (off)", "delete"]);
     await act(async () => useUiStore.getState().setDeskDraft("hide", { text: "look at", mentions: [] }));
     await press("[data-menu-item='mention']");
     expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: "look at @thread(1 first post) ", mentions: [{ kind: "thread", id: "1", name: "first post" }] });
+  });
+
+  // `스레드 지우기…` (operator 2026-12-03): the menu's last item asks once, saying the sessions that still run keep
+  // running; a refusal is said in the question; once the core deleted it, its pane at the right closes.
+  it("deletes a thread from its row's menu after one question, and closes its open pane", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { running: 2 } }));
+    expect(useUiStore.getState().deskRoom.thread).toBe(1);
+    const ask = async () => {
+      await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      await settle();
+      const item = document.body.querySelector<HTMLElement>("[data-menu-item='delete']")!;
+      expect(item.textContent).toBe("Delete thread…");
+      await press("[data-menu-item='delete']");
+    };
+    await ask();
+    const question = () => document.body.querySelector("[data-desk-thread-delete='1']");
+    expect(question()?.textContent).toContain("This thread's conversation is deleted. This can't be undone.");
+    expect(question()?.textContent).toContain("2 sessions keep running.");
+    await press("[data-desk-thread-delete-confirm]");
+    await settle();
+    expect(threadCalls.made.at(-1)).toEqual({ delete: { thread: 1 } });
+    expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the default answer refuses it").not.toBeNull();
+    expect(useUiStore.getState().deskRoom.thread, "a refused delete leaves the pane").toBe(1);
+
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("delete" in (call as DeskThreadCall) ? { ok: true, value: { thread: 1 } } : answer(call));
+    await press("[data-desk-thread-delete-confirm]");
+    await settle();
+    expect(question()).toBeNull();
+    expect(useUiStore.getState().deskRoom.thread).toBeNull();
   });
 
   it("lists only the room's bot's threads in its @ menu (B15)", async () => {
