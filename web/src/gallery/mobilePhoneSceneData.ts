@@ -48,7 +48,7 @@ export function phoneGroups(): AgentGroup[] {
     descendants: { asking: 1, working: 1, done: 1 }, children_open: true,
     children: [
       agent("a1c1", "Windows 경로 테스트 고치기", 1, { group: "working", mark: "turn", status_code: "idle", demand: "question", emphasized: true, line: asking("main에서 새로 시작할까요?") }),
-      agent("a1c2", "verify-web 돌리기", 6, { line: { text: "테스트 412 / 980 통과", mode: "kept", tone: "subtle" } }),
+      agent("a1c2", "verify-web 돌리기", 6, { line: { text: "테스트 412 / 980 통과", mode: "quiet", tone: "subtle" } }),
       agent("a1c3", "리뷰 답글 문서 정리", 9, { group: "done", mark: "done", status_code: "idle", line: { text: "완료 · 바뀐 파일 2개", mode: "news", tone: "news" } }),
     ],
   });

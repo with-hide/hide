@@ -73,7 +73,8 @@ const asking = (text: string): PhoneAgent["line"] => ({ text, mode: "request", t
 /** Every agent of the sample list by pane, so a conversation can name the one it belongs to. */
 function agents(t: T, state: DemoState): Record<string, PhoneAgent> {
   const allSeen = state.seenLooks.includes(LOOK_HTML) && state.seenLooks.includes(LOOK_IMAGE);
-  const child1 = agent(t, "a1c1", t("mobile.demo.a1c1.title"), 2, state, { line: { text: t("mobile.demo.a1c1.line"), mode: "kept", tone: "subtle" } });
+  // A working row says its sentence alone (docs/status-model/marks-and-lineage.md); a kept line would lead it with its state word.
+  const child1 = agent(t, "a1c1", t("mobile.demo.a1c1.title"), 2, state, { line: { text: t("mobile.demo.a1c1.line"), mode: "quiet", tone: "subtle" } });
   const child2 = agent(t, "a1c2", t("mobile.demo.a1c2.title"), 9, state, { group: "done", mark: "done", status_code: "idle", line: { text: t("mobile.demo.a1c2.line"), mode: "news", tone: "news" } });
   const parent = agent(t, "a1", t("mobile.demo.a1.title"), 3, state, {
     group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "demo · fix/review",
