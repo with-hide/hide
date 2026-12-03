@@ -148,7 +148,7 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
     typed("다크도 찍어줘"), said("찍을게요"),
   ];
   const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { startedByDesk: true });
-  const parts = { sent: { kind: "letter", to: "리뷰어", body: "지금 볼게요", letter_kind: "reply", reply_to: "letter-7" } };
+  const parts = { sent: { kind: "letter" as const, to: "리뷰어", body: "지금 볼게요", letter_kind: "reply", reply_to: "letter-7" } };
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const heads = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((message) => !message.dataset.deskMessageGrouped)
     .map((message) => [message.dataset.deskMessage, message.querySelector("[data-desk-message-head] b")?.textContent]);
