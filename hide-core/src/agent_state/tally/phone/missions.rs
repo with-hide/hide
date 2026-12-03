@@ -106,13 +106,21 @@ pub struct PhoneMission {
     pub stale: bool,
 }
 
-/// How many letters wait for the Conductor, what the operator does about
-/// them and since when (`delivery::held::HeldLetters`).
+/// How many letters, and how many of Hide's notices, wait for the
+/// Conductor, what the operator does about them and since when
+/// (`delivery::held::HeldLetters`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneHeldLetters {
     pub count: u32,
+    /// Absent from a core before held notices were counted, read as none.
+    #[serde(default, skip_serializing_if = "no_notices")]
+    pub notices: u32,
     pub reason: String,
     pub since_unix_ms: u64,
+}
+
+fn no_notices(count: &u32) -> bool {
+    *count == 0
 }
 
 /// The safety net as its card draws it (`SafetyNetView`).
@@ -121,6 +129,11 @@ pub struct PhoneSafetyNet {
     pub conductor_present: bool,
     pub since_unix_ms: u64,
     pub nodes: Vec<PhoneHeldNode>,
+    /// Why the Conductor has not got Hide's notice about a held node, when
+    /// the operator lifts it (`SafetyNetView::notice_held`); absent
+    /// otherwise and from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_held: Option<String>,
 }
 
 /// One node the safety net holds (`HeldNodeView`).
@@ -1557,6 +1570,68 @@ mod tests {
             missions.items[0].nodes[0].worker_agent.as_deref(),
             Some("codex")
         );
+    }
+
+    /// B2 review, finding 4: the Conductor's held notices and the safety
+    /// net's reason that it was not told reach the phone, and a core before
+    /// them reads as none.
+    #[test]
+    fn held_notices_and_the_untold_net_reach_the_phone_and_an_older_core_reads_as_none() {
+        let net = |extra: Value| {
+            let mut net = json!({"conductor_present": true, "since_unix_ms": 5, "nodes": [
+                {"key": "a", "title": "A", "reason": "warning_stopped", "pr": null, "since_unix_ms": 5}]});
+            for (name, field) in extra.as_object().unwrap() {
+                net[name] = field.clone();
+            }
+            net
+        };
+        let with = |letters: Value, net: Value| {
+            let mut one = mission("m1", 10, "running", vec![node("a", json!({}))]);
+            one["conductor_letters"] = letters;
+            one["safety_net"] = net;
+            projected(&rest(vec![one], json!({})))
+        };
+        let only = with(
+            json!({"count": 0, "notices": 1, "reason": "draft", "since_unix_ms": 7}),
+            net(json!({"notice_held": "draft"})),
+        );
+        let mission = &only.items[0];
+        let letters = mission.conductor_letters.as_ref().unwrap();
+        assert_eq!((letters.count, letters.notices), (0, 1));
+        assert_eq!(
+            mission.safety_net.as_ref().unwrap().notice_held.as_deref(),
+            Some("draft")
+        );
+        let sent = serde_json::to_value(&only).unwrap();
+        assert_eq!(sent["items"][0]["conductor_letters"]["notices"], 1);
+        assert_eq!(sent["items"][0]["safety_net"]["notice_held"], "draft");
+
+        let mixed = with(
+            json!({"count": 2, "notices": 1, "reason": "draft", "since_unix_ms": 7}),
+            net(json!({})),
+        );
+        let letters = mixed.items[0].conductor_letters.as_ref().unwrap();
+        assert_eq!((letters.count, letters.notices), (2, 1));
+
+        let older = with(
+            json!({"count": 2, "reason": "draft", "since_unix_ms": 7}),
+            net(json!({})),
+        );
+        assert_eq!(
+            older.items[0].conductor_letters.as_ref().unwrap().notices,
+            0
+        );
+        assert_eq!(
+            older.items[0].safety_net.as_ref().unwrap().notice_held,
+            None
+        );
+        let sent = serde_json::to_value(&older).unwrap();
+        assert!(
+            sent["items"][0]["conductor_letters"]
+                .get("notices")
+                .is_none()
+        );
+        assert!(sent["items"][0]["safety_net"].get("notice_held").is_none());
     }
 
     #[test]
