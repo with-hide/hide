@@ -207,7 +207,7 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.tab.go": "세션으로 가기",
   "deskBots.tab.terminal": "이 자리에서 터미널로",
   "deskBots.tab.copyName": "세션 이름 복사",
-  "deskBots.quick.back": "{{thread}}로 돌아가기",
+  "deskBots.quick.back": "{{thread}} 스레드로 돌아가기",
   "deskBots.quick.word": "잠깐 보기",
   "deskBots.quick.ownTab": "탭으로",
   "deskBots.tab.gone": "세션이 끝났어요",

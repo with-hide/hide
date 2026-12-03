@@ -4,10 +4,11 @@
 
 import type { AccessCall } from "../accessCall";
 import type { AutomationCall, CallAnswer } from "../automationCall";
+import type { DeskThreadCall } from "../deskThreadCall";
 import type { NodeUsage } from "../generated/hided-ws";
 import type { PhoneAsk } from "../mobile/protocol";
 import type { ComposerFile, FileNotice, SentFile } from "../mobile/uploads";
-import type { AccessSection, AgentRow, AutomationsSection, ChangesSnapshot, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
+import type { AccessSection, AgentRow, AutomationsSection, ChangesSnapshot, DeskJobsSection, DeskMentions, DeskSection, DeskThreadsSection, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
 import type { PairingResult, PairingView } from "../pairing";
 import type { DirectoryList, Documents, FileIndexResult } from "../store";
 
@@ -49,8 +50,14 @@ export type WorldFrames = {
   pairing?: PairingView; pairingResult?: PairingResult | null;
 };
 
-/** `automations` is the core's section of the automation screen; a world without one sends none, and the shell then holds none. */
-export type WorldSnapshot = { rest: SnapshotRest; agents: AgentRow[]; focused: string | null; usage: NodeUsage | null; frames?: WorldFrames; automations?: AutomationsSection };
+/** Hide Bot's sections, the core's `desk`, `desk_threads`, `desk_jobs` and `desk_mentions`, for a chapter about Hide Bot. */
+export type HideBotSections = { desk: DeskSection; threads: DeskThreadsSection; jobs: DeskJobsSection; mentions: DeskMentions };
+
+/**
+ * `automations` is the core's section of the automation screen, and `hideBot` Hide Bot's; a world without one sends none,
+ * and the shell then holds none (Hide Bot is off).
+ */
+export type WorldSnapshot = { rest: SnapshotRest; agents: AgentRow[]; focused: string | null; usage: NodeUsage | null; frames?: WorldFrames; automations?: AutomationsSection; hideBot?: HideBotSections };
 
 /**
  * The phone a chapter puts beside the screen (`PracticePhone.tsx`), open on
@@ -117,6 +124,11 @@ export type PracticeWorld<M> = {
    * every one as the core does with bots unavailable.
    */
   access?: (model: M, call: AccessCall) => { model: M | null; answer: CallAnswer<unknown> };
+  /**
+   * Hide Bot's call (`desk_thread_call`: post, read a thread, list, make a bot), answered as `call` is. A world with no
+   * answer refuses every one as the core does with Hide Bot unavailable.
+   */
+  desk?: (model: M, call: DeskThreadCall) => { model: M | null; answer: CallAnswer<unknown> };
   /** The phone beside the screen, for a chapter about the phone; a world without one draws none. */
   phone?: (model: M) => PracticePhoneScreen;
 };

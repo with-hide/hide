@@ -146,9 +146,10 @@ function typeInto(typing: PracticeTyping, pace: number): Promise<void> {
 }
 
 async function typeInField(selector: string, text: string, pace: number): Promise<void> {
-  const field = document.querySelector<HTMLInputElement>(selector);
+  const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
   if (!field) throw new Error(`Practice step types into ${selector}, which is not on screen`);
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  // A box of several lines (Hide Bot's) is a textarea, whose value React reads through its own setter.
+  const setValue = Object.getOwnPropertyDescriptor(field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!;
   field.focus();
   for (let at = 0; at <= text.length; at += 1) {
     setValue.call(field, text.slice(0, at));
