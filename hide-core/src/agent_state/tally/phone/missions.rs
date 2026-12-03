@@ -289,7 +289,7 @@ pub struct PhoneNode {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work: Option<PhoneWork>,
     /// When the step last went to work, its start or back from a finish
-    /// (`MissionNode::worked_at_unix_ms`, else its start): the step list's
+    /// (`NodeState::worked_at_unix_ms`, else its start): the step list's
     /// `작업 중 · N분` counts from here on the phone. Absent before it
     /// started and from a core before it, where the line has no time.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -345,7 +345,7 @@ pub struct PhoneNode {
     /// only then does the card name the worker's kind instead.
     pub run: Option<PhoneRun>,
     /// When the step first went to work and when it last finished
-    /// (`MissionNode::started_at_unix_ms`, `finished_at_unix_ms`): the card's
+    /// (`NodeState::started_at_unix_ms`, `finished_at_unix_ms`): the card's
     /// `n분째` or `n 걸림`, as the desktop counts it (`nodeTook`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at_unix_ms: Option<u64>,

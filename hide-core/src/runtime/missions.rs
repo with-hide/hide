@@ -22,8 +22,8 @@ use crate::mission_events::History;
 use crate::mission_store::{Restored, Visiting};
 use crate::missions::{
     AnswerFailure, AttentionTo, Blocked, CI_FAILED_NAMED, Checks, CiNews, CiResult, Conductor,
-    ConductorSettings, Delivery, Mission, MissionBook, MissionCommand, MissionEnd, MissionNode,
-    MissionScope, MissionStatus, NodeKind, NodeStatus, Owed, PENDING_WAKE_LIMIT, PendingWake,
+    ConductorSettings, Delivery, Mission, MissionBook, MissionCommand, MissionEnd, MissionScope,
+    MissionStatus, Node, NodeKind, NodeState, NodeStatus, Owed, PENDING_WAKE_LIMIT, PendingWake,
     PrSeen, Question, RoundWake, Verdict, WaitingOn, WakeEvent, WarningKind, Worker,
 };
 use crate::model::{PrState, PullRequestBadge, ReviewDecision};
@@ -264,7 +264,7 @@ pub struct NodeView {
     pub attempts: u8,
     pub line: Option<String>,
     /// The first line of its worker's last report to the Conductor
-    /// (`MissionNode::reported`): a done node's `결과` shows it as the
+    /// (`NodeState::reported`): a done node's `결과` shows it as the
     /// conclusion while `line` is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reported: Option<String>,
@@ -342,19 +342,19 @@ pub struct NodeView {
     /// What Hide itself did to the node last (D-07, D-15).
     pub hide: Option<crate::missions::HideMark>,
     /// Its review's or verification's rounds against the mission's limit
-    /// (`MissionNode::review_line`, `Strength::review_rounds`); none before
+    /// (`NodeState::review_line`, `Strength::review_rounds`); none before
     /// a checker answered.
     pub review_rounds: Option<ReviewRounds>,
     /// When it could have started: the mission's start or its last
     /// dependency done, whichever came later (`ready_at`); none while it
     /// cannot. Its 기다림 runs from here to `started_at_unix_ms`.
     pub ready_at_unix_ms: Option<u64>,
-    /// When it last went to work (`MissionNode::worked_at_unix_ms`): its
+    /// When it last went to work (`NodeState::worked_at_unix_ms`): its
     /// start, or when it went back to work from a finish; its 작업 runs from
     /// here. None for a node of a book from before it.
     pub worked_at_unix_ms: Option<u64>,
     /// When the lines its worker answers first all stood met in this run of
-    /// its work (`MissionNode::own_met_at_unix_ms`): its 작업 runs from
+    /// its work (`NodeState::own_met_at_unix_ms`): its 작업 runs from
     /// `worked_at_unix_ms` to here, its 리뷰·CI from here to
     /// `finished_at_unix_ms` or now. None before then, and for a node of a
     /// book from before it.
@@ -469,12 +469,9 @@ pub struct ReviewRounds {
 /// finish, a line at its record), whichever came later; none before the
 /// mission started or while a dependency is not met, the rule `waiting_on`
 /// holds a planned node by.
-fn ready_at(
-    mission: &Mission,
-    node: &crate::missions::MissionNode,
-    lines: &[crate::missions::LinesNow],
-) -> Option<u64> {
-    node.depends_on
+fn ready_at(mission: &Mission, node: Node<'_>, lines: &[crate::missions::LinesNow]) -> Option<u64> {
+    node.plan
+        .depends_on
         .iter()
         .try_fold(mission.started_at_unix_ms?, |at, key| {
             mission.dependency_met(key, lines)?.map(|met| at.max(met))
@@ -727,18 +724,17 @@ pub struct SkippedAloneView {
 /// operator's, oldest first.
 pub(crate) fn skipped_alone(mission: &Mission) -> Vec<SkippedAloneView> {
     let mut out: Vec<SkippedAloneView> = mission
-        .nodes
-        .iter()
+        .nodes()
         .flat_map(|node| {
-            node.criteria.iter().filter_map(move |line| {
+            node.state.criteria.iter().filter_map(move |line| {
                 let skip = line.skip.as_ref().filter(|skip| skip.decision.is_none())?;
                 let by = line
                     .by
                     .as_ref()
                     .filter(|by| by.role == crate::mission_criteria::Role::Conductor)?;
                 (line.state == CriterionState::Skipped).then(|| SkippedAloneView {
-                    node: node.key.clone(),
-                    title: node.title.clone(),
+                    node: node.state.key.clone(),
+                    title: node.plan.title.clone(),
                     line: line.key.clone(),
                     kind: line.kind,
                     text: line.text.clone(),
@@ -1197,8 +1193,8 @@ pub(super) fn wake_words(
         || "The PR".to_owned(),
         |number| unit.change_request_name(number),
     );
-    let node = mission.nodes.iter().find(|node| node.key == wake.node);
-    let met = || match node.and_then(|node| node.wait_target.as_ref()) {
+    let node = mission.nodes().find(|node| node.key == wake.node);
+    let met = || match node.and_then(|node| node.plan.wait_target.as_ref()) {
         Some(crate::waits::WaitTarget::Branch(branch)) => format!("Branch {branch} is in main"),
         Some(crate::waits::WaitTarget::Pr(number)) => format!("PR #{number} is in main"),
         Some(target) => format!("The wait for {} is met", target.words()),
@@ -1207,7 +1203,7 @@ pub(super) fn wake_words(
     let news = |what: String, act: &str| {
         format!(
             "{what} (mission {} \"{}\", node {}).\nRead the mission with `hide mission show {}` and act on it: {act}.",
-            mission.id, mission.title, wake.node, mission.id
+            mission.id, mission.blueprint.title, wake.node, mission.id
         )
     };
     // A wake about a node's review round or the plan rides `new_head`,
@@ -1267,25 +1263,25 @@ pub(super) fn wake_words(
         WakeEvent::OutsideDone => news(met(), "start the nodes that waited on it"),
         WakeEvent::Resumed => format!(
             "You conduct mission {} \"{}\" again: your pane had closed, and the operator brought your conversation back.\nRead `hide mission show {}` and `hide inbox`, check each worker's state, and go on from there.",
-            mission.id, mission.title, mission.id
+            mission.id, mission.blueprint.title, mission.id
         ),
         WakeEvent::EndAsked => format!(
             "The operator asked from the map to end mission {} \"{}\".\nTreat it as the operator saying \"cancel\" and follow that item of `hide mission help`: ask about the open pull requests with `hide mission decide`, end the workers, then `hide mission close --as cancelled`.",
-            mission.id, mission.title
+            mission.id, mission.blueprint.title
         ),
         WakeEvent::MaterialAsked => format!(
             "The operator asks for something to look at before answering your decision on mission {} \"{}\": {}\nMake one page that starts with three lines (what changed, the 2-3 things to check, what good looks like), then ask again with `hide mission decide ... --show <page>`: Hide opens the page as a View and lists it on the decision.",
             mission.id,
-            mission.title,
+            mission.blueprint.title,
             mission.decision.as_deref().unwrap_or("-")
         ),
         WakeEvent::GatePassed => {
-            let line = node.and_then(|node| crate::mission_criteria::gate(&node.criteria));
+            let line = node.and_then(|node| crate::mission_criteria::gate(&node.state.criteria));
             format!(
                 "The operator passed the gate on node {} of mission {} \"{}\" ({}): \"{}\".\nGo on with the node as its lines say, and start the nodes that waited on it.",
                 wake.node,
                 mission.id,
-                mission.title,
+                mission.blueprint.title,
                 line.and_then(|line| line.via)
                     .map_or("-", crate::mission_criteria::GateVia::as_str),
                 line.and_then(|line| line.evidence.as_deref())
@@ -1299,15 +1295,15 @@ pub(super) fn wake_words(
             match &wake.to {
                 Some(_) => format!(
                     "The operator looked at your node {} of mission {} \"{}\" and asked for a fix: \"{words}\".\nIt is line {defect} of your node: fix it, record it with `hide mission record {} {defect} --pass --evidence <what shows it>`, and report to your Conductor as before.",
-                    wake.node, mission.id, mission.title, wake.node
+                    wake.node, mission.id, mission.blueprint.title, wake.node
                 ),
-                None if node.is_some_and(MissionNode::waits_to_start) => format!(
+                None if node.is_some_and(|node| node.waits_to_start()) => format!(
                     "The operator answered the start gate on node {} of mission {} \"{}\" with a fix: \"{words}\".\nHide added it as line {defect}; the node has not started, so make the fix and record it with `hide mission record {} {defect} --pass --evidence <what shows it>`, and the start gate asks again.",
-                    wake.node, mission.id, mission.title, wake.node
+                    wake.node, mission.id, mission.blueprint.title, wake.node
                 ),
                 None => format!(
                     "The operator answered the gate on node {} of mission {} \"{}\" with a fix: \"{words}\".\nHide added it as line {defect}, set the node to work and sent the words to its worker; the gate asks again once its lines are met. Read `hide mission show {} --mission {}`, and brief a worker if the node has none.",
-                    wake.node, mission.id, mission.title, wake.node, mission.id
+                    wake.node, mission.id, mission.blueprint.title, wake.node, mission.id
                 ),
             }
         }
@@ -1327,17 +1323,16 @@ pub(super) fn wake_words(
                 .as_ref()
                 .map_or_else(|| "-".to_owned(), ToString::to_string);
             let running: Vec<&str> = mission
-                .nodes
-                .iter()
+                .nodes()
                 .filter(|other| {
                     other.started()
                         && !other.status.finished()
                         && wake
                             .line
                             .as_ref()
-                            .is_some_and(|line| other.depends_on.contains(line))
+                            .is_some_and(|line| other.plan.depends_on.contains(line))
                 })
-                .map(|other| other.key.as_str())
+                .map(|other| other.state.key.as_str())
                 .collect();
             let running = if running.is_empty() {
                 "none".to_owned()
@@ -1384,13 +1379,13 @@ pub(super) fn wake_words(
             };
             format!(
                 "The operator settled what waited on node {} of mission {} \"{}\": they {how}.\nRead `hide mission show {}` and go on from there.",
-                wake.node, mission.id, mission.title, mission.id
+                wake.node, mission.id, mission.blueprint.title, mission.id
             )
         }
         WakeEvent::Closed => format!(
             "Hide closed mission {} \"{}\": every node is done or dropped ({}).\nRead `hide mission show {}`; `hide mission reopen` opens it again.",
             mission.id,
-            mission.title,
+            mission.blueprint.title,
             match mission.status {
                 MissionStatus::MergeWait => "waiting for the operator's merges",
                 _ => "done",
@@ -1399,7 +1394,7 @@ pub(super) fn wake_words(
         ),
         WakeEvent::Reopened => format!(
             "The operator opened mission {} \"{}\" again from the map.\nRead `hide mission show {}` and `hide inbox`, and go on with what is left.",
-            mission.id, mission.title, mission.id
+            mission.id, mission.blueprint.title, mission.id
         ),
         WakeEvent::Fix => {
             let what = match wake.why {
@@ -1420,7 +1415,7 @@ pub(super) fn wake_words(
             };
             format!(
                 "{pr} {what} (mission {} \"{}\", node {}).\n{act}.",
-                mission.id, mission.title, wake.node
+                mission.id, mission.blueprint.title, wake.node
             )
         }
         WakeEvent::Warning if wake.warning == Some(WarningKind::ReviewFails) && node.is_some() => {
@@ -1428,7 +1423,8 @@ pub(super) fn wake_words(
         }
         WakeEvent::Warning => {
             let warning = node.and_then(|node| {
-                node.warnings
+                node.state
+                    .warnings
                     .iter()
                     .find(|warning| Some(warning.kind) == wake.warning)
             });
@@ -1484,7 +1480,7 @@ pub(super) fn wake_words(
             };
             format!(
                 "Node {} {what} (mission {} \"{}\").\n{read} and {ask}{stood}.",
-                wake.node, mission.id, mission.title
+                wake.node, mission.id, mission.blueprint.title
             )
         }
     };
@@ -1497,11 +1493,11 @@ pub(super) fn wake_words(
 }
 
 /// The Conductor's one letter about `node` stopped at its review round
-/// limit (`MissionNode::round_hold`, operator decision 2026-11-28): the
+/// limit (`NodeState::round_hold`, operator decision 2026-11-28): the
 /// node and its choices, worded to fit one cell (`status_cells::CELL_BYTES`,
 /// 700 bytes) with the longest node key, so it names the mission by its id
 /// alone; the steps in full are `hide mission help`, Verification strength.
-fn limit_letter(mission: &Mission, node: &MissionNode) -> String {
+fn limit_letter(mission: &Mission, node: Node<'_>) -> String {
     let limit = crate::mission_health::review_limit(mission);
     let held = node.review_line(limit);
     let line = held.map_or("review", |line| line.key.as_str());
@@ -1629,7 +1625,7 @@ fn attention_words(
 /// A head Hide had not read of it is the node's last push
 /// (with-hide/hide-private#552), and so is the first head read for a node a
 /// book from before push times kept.
-pub(super) fn note_seen(node: &mut MissionNode, mut seen: PrSeen, now: u64) -> bool {
+pub(super) fn note_seen(node: &mut NodeState, mut seen: PrSeen, now: u64) -> bool {
     let unread = node.pushed_at_unix_ms.is_none();
     let held = node
         .pr_seen
@@ -1661,7 +1657,7 @@ pub(super) fn note_seen(node: &mut MissionNode, mut seen: PrSeen, now: u64) -> b
 /// its branch cut from that node's branch and its pull request based on it.
 fn start_words(
     mission: &Mission,
-    node: Option<&MissionNode>,
+    node: Option<Node<'_>>,
     unit: &dyn crate::code_host::CodeHost,
 ) -> String {
     let Some(stack) = node.and_then(|node| node_stack(mission, node)) else {
@@ -1673,7 +1669,7 @@ fn start_words(
         stack.on,
         unit.create_command(branch),
         stack.on,
-        node.map_or("-", |node| node.key.as_str()),
+        node.map_or("-", |node| node.state.key.as_str()),
     )
 }
 
@@ -1683,7 +1679,7 @@ fn start_words(
 fn round_body(
     mission: &Mission,
     wake: &PendingWake,
-    node: Option<&MissionNode>,
+    node: Option<Node<'_>>,
     round: RoundWake,
     unit: &dyn crate::code_host::CodeHost,
     news: &dyn Fn(String, &str) -> String,
@@ -1691,7 +1687,7 @@ fn round_body(
     let short = |commit: &str| commit.get(..7).unwrap_or(commit).to_owned();
     let place = format!(
         "Node {} of mission {} \"{}\"",
-        wake.node, mission.id, mission.title
+        wake.node, mission.id, mission.blueprint.title
     );
     let show = format!("`hide mission show {} --mission {}`", wake.node, mission.id);
     match (round, node) {
@@ -1777,7 +1773,7 @@ fn round_body(
             };
             format!(
                 "Your node {} of mission {} \"{}\": {line}.\nRead the findings in {show}. {act}",
-                wake.node, mission.id, mission.title
+                wake.node, mission.id, mission.blueprint.title
             )
         }
         (RoundWake::WholeNodeWait, _) => {
@@ -1789,6 +1785,7 @@ fn round_body(
                         .node(other)
                         .and_then(|other| {
                             other
+                                .state
                                 .criteria
                                 .iter()
                                 .find(|line| line.kind == CriterionKind::Own)
@@ -1845,7 +1842,7 @@ fn round_body(
             });
             let merge = match below {
                 _ if mission.operator_merges(node) => {
-                    let report = if mission.scope == MissionScope::Pr {
+                    let report = if mission.blueprint.scope == MissionScope::Pr {
                         ", and report once every node is ready"
                     } else {
                         ""
@@ -1879,9 +1876,9 @@ fn round_body(
 /// holds: `review FAIL · verify running · round 2 of 3 · conflicts with its
 /// base`, whether a line failed in the round and whether one still runs. A
 /// line's state counts once a checker bound to it answered since the
-/// node's last check (`MissionNode::check_signal`), on its commit when both
+/// node's last check (`NodeState::check_signal`), on its commit when both
 /// name one; before that it runs.
-pub(super) fn round_facts(mission: &Mission, node: &MissionNode) -> (String, bool, bool) {
+pub(super) fn round_facts(mission: &Mission, node: Node<'_>) -> (String, bool, bool) {
     let signal = node.check_signal();
     let in_round = |checker: &crate::mission_criteria::Checker| {
         signal
@@ -2523,7 +2520,7 @@ impl Runtime {
             book_edit: inputs.0,
             launches_edit: inputs.1,
         });
-        let waiting = |node: &crate::missions::MissionNode| {
+        let waiting = |node: &NodeState| {
             node.agent_id.as_deref().is_some_and(|id| {
                 node.launched
                     .as_ref()
@@ -2546,8 +2543,8 @@ impl Runtime {
         let node_id = self.node.as_str();
         let mut proven = Vec::new();
         for (index, mission) in missions.iter().enumerate() {
-            for (at, node) in mission.nodes.iter().enumerate() {
-                if !waiting(node) {
+            for (at, node) in mission.nodes().enumerate() {
+                if !waiting(&node) {
                     continue;
                 }
                 let launch = node
@@ -2887,7 +2884,6 @@ impl Runtime {
                 let id = self.missions.book.allocate();
                 let mission = Mission {
                     id: id.clone(),
-                    title,
                     project,
                     workspace_id: context.workspace_id.clone(),
                     checkout_path: context.checkout_path.clone(),
@@ -2895,17 +2891,21 @@ impl Runtime {
                     device_id: device.to_owned(),
                     conductor: self.conductor_of(device, &pane, actor),
                     status: MissionStatus::Planning,
-                    scope: scope.unwrap_or(settings.default_scope),
-                    destination,
-                    cap,
-                    strength: Some(settings.default_strength),
                     checkers: None,
                     exempt: false,
                     decided: Vec::new(),
+                    blueprint: crate::workflow::Blueprint {
+                        title,
+                        scope: scope.unwrap_or(settings.default_scope),
+                        destination,
+                        cap,
+                        strength: Some(settings.default_strength),
+                        github,
+                        check: None,
+                        merge_order: Vec::new(),
+                        nodes: Vec::new(),
+                    },
                     nodes: Vec::new(),
-                    merge_order: Vec::new(),
-                    check: None,
-                    github,
                     decision: None,
                     question: None,
                     question_seq: 0,
@@ -2957,7 +2957,7 @@ impl Runtime {
                     crate::missions::apply_plan(&current, &plan, now, self.interface_language())?;
                 // A replan does not make a node an agent on another machine
                 // works or checks one only the project's machine runs.
-                for node in next.nodes.iter().filter(|node| !node.runs_elsewhere()) {
+                for node in next.nodes().filter(|node| !node.runs_elsewhere()) {
                     let checkers = node
                         .criteria
                         .iter()
@@ -2973,10 +2973,18 @@ impl Runtime {
                     }
                 }
                 let Mission {
-                    nodes, round_seq, ..
+                    blueprint,
+                    nodes,
+                    round_seq,
+                    ..
                 } = &mut next;
-                for node in nodes.iter_mut() {
-                    super::mission_outside::begin_round(round_seq, current.node(&node.key), node);
+                for (plan, node) in blueprint.nodes.iter().zip(nodes.iter_mut()) {
+                    super::mission_outside::begin_round(
+                        round_seq,
+                        current.node(&node.key),
+                        plan,
+                        node,
+                    );
                 }
                 self.check_planned_waits(&current, &next)?;
                 crate::missions::check_paths_across(&self.missions.book, &next)?;
@@ -2985,8 +2993,7 @@ impl Runtime {
                 // wait on one of that node's lines (PRD mission-speed-2
                 // D-07, B14); the plan itself is taken as written.
                 let hinted: Vec<(String, Vec<String>)> = next
-                    .nodes
-                    .iter()
+                    .nodes()
                     .filter_map(|node| {
                         let before = current.whole_node_waits(&node.key);
                         let waits: Vec<String> = next
@@ -3064,8 +3071,7 @@ impl Runtime {
                 }
                 let current = self.missions.book.get(&id).ok_or("mission_unknown")?;
                 let index = current
-                    .nodes
-                    .iter()
+                    .nodes()
                     .position(|row| row.key == node)
                     .ok_or("mission_node_unknown")?;
                 // A change request written with its host's label or address
@@ -3088,7 +3094,11 @@ impl Runtime {
                 // history, remain valid. Another machine is admitted only
                 // where a spawn for this node would start it.
                 let mut patch = patch;
-                let held = &current.nodes[index];
+                let held = current.node_at(index);
+                // `--worker` and `--change` are the plan's: they change the
+                // run's copy of the blueprint (D-19), the rest the run.
+                let mut plan = held.plan.clone();
+                patch.edit_plan(&mut plan);
                 for id in [
                     patch.reviewer.as_mut(),
                     patch.verifier.as_mut(),
@@ -3117,19 +3127,20 @@ impl Runtime {
                     (CheckKind::Verify, &patch.verifier),
                 ] {
                     if let Some(checker) = checker {
-                        bound = self.bind_checker(&bound, kind, checker)?;
+                        bound = self.bind_checker(Node::new(&plan, &bound), kind, checker)?;
                     }
                 }
                 // A node's checker never becomes its worker (B4).
                 if let Some(Some(worker)) = &patch.agent_id
-                    && Self::checks_node(&bound, worker)
+                    && Self::checks_node(Node::new(&plan, &bound), worker)
                 {
                     return Err(crate::coordination::refusal(
                         "mission_checker_is_worker",
                         &node,
                     ));
                 }
-                let mut next = self.prospective_node(current, &bound, &patch, now)?;
+                let mut next =
+                    self.prospective_node(current, Node::new(&plan, &bound), &patch, now)?;
                 // The worker bound now keeps the words it was started on, so
                 // the panel still shows them after the ledger lets the letter
                 // go; a worker whose spawn kept no brief leaves the last.
@@ -3146,7 +3157,7 @@ impl Runtime {
                 // or worker (B9).
                 let subject_moved = next.prs != bound.prs || next.agent_id != bound.agent_id;
                 if patch.status == Some(NodeStatus::Done) || subject_moved {
-                    self.gate_node_done(current, &next)?;
+                    self.gate_node_done(current, Node::new(&plan, &next))?;
                 }
                 // A pull request named now starts its wakes from what GitHub
                 // says of it now, so its first change after this one wakes.
@@ -3171,14 +3182,18 @@ impl Runtime {
                     next.resumed = Some(current.nodes[index].resumed_cause());
                     next.back_to_work(now);
                 }
-                let reads = reads_branch(current.status, &next);
+                let reads = reads_branch(current.status, Node::new(&plan, &next));
                 let target = self.missions.book.get_mut(&id).ok_or("mission_unknown")?;
                 super::mission_outside::begin_round(
                     &mut target.round_seq,
-                    Some(&target.nodes[index]),
+                    Some(Node::new(
+                        &target.blueprint.nodes[index],
+                        &target.nodes[index],
+                    )),
+                    &plan,
                     &mut next,
                 );
-                let changed = target.nodes[index] != next;
+                let changed = target.nodes[index] != next || target.blueprint.nodes[index] != plan;
                 let moved = target.nodes[index].status != next.status;
                 // Started, given another worker or finished: what only the
                 // node's work answered is no longer the Conductor's (B10).
@@ -3186,6 +3201,7 @@ impl Runtime {
                     || (moved && next.status != NodeStatus::Planned);
                 let events = super::mission_events::node_events(&target.nodes[index], &next, now);
                 target.nodes[index] = next;
+                target.blueprint.nodes[index] = plan;
                 super::mission_health::prune_attention_wakes(target);
                 if restarted {
                     clear_node_cells(target, &node);
@@ -3493,7 +3509,7 @@ impl Runtime {
                 // Where the node's change goes, which its worker reads here
                 // for its pull request's base; a mission that records none
                 // answers as it did.
-                if let Some(destination) = &mission.destination {
+                if let Some(destination) = &mission.blueprint.destination {
                     answer["destination"] = json!(destination);
                 }
                 // A stacked node's hand-off in its project's host's words:
@@ -3585,19 +3601,18 @@ impl Runtime {
     /// the machine holds. A wait the plan keeps as it was is not asked again.
     fn check_planned_waits(&self, current: &Mission, next: &Mission) -> Result<(), String> {
         let extra: Vec<(String, String)> = next
-            .nodes
-            .iter()
-            .filter(|node| super::mission_outside::judged(node))
-            .filter_map(|node| node.wait_target.as_ref()?.mission())
+            .nodes()
+            .filter(|node| super::mission_outside::judged(*node))
+            .filter_map(|node| node.plan.wait_target.as_ref()?.mission())
             .map(|target| (next.id.clone(), target.to_owned()))
             .collect();
-        for node in &next.nodes {
-            let Some(target) = &node.wait_target else {
+        for node in next.nodes() {
+            let Some(target) = &node.plan.wait_target else {
                 continue;
             };
             if current
                 .node(&node.key)
-                .and_then(|before| before.wait_target.as_ref())
+                .and_then(|before| before.plan.wait_target.as_ref())
                 == Some(target)
             {
                 continue;
@@ -3619,9 +3634,8 @@ impl Runtime {
         }
         let judged = |mission: &Mission| {
             mission
-                .nodes
-                .iter()
-                .filter(|node| super::mission_outside::judged(node))
+                .nodes()
+                .filter(|node| super::mission_outside::judged(*node))
                 .count()
         };
         let added = judged(next).saturating_sub(judged(current));
@@ -3879,7 +3893,7 @@ impl Runtime {
         target.status = MissionStatus::Running;
         target.closed_at_unix_ms = None;
         target.reopened_on = Some(target.node_marks());
-        for node in &mut target.nodes {
+        for node in target.nodes.iter_mut() {
             node.in_main = None;
             node.branch_ahead = None;
         }
@@ -4021,7 +4035,7 @@ impl Runtime {
             .filter(|mission| mission.status.open())
         {
             held.extend(self.registration_of(&mission.conductor));
-            for node in &mission.nodes {
+            for node in mission.nodes() {
                 held.extend(node.agent_id.clone());
                 for criterion in &node.criteria {
                     held.extend(criterion.by.as_ref().and_then(|by| by.agent_id.clone()));
@@ -4095,7 +4109,7 @@ impl Runtime {
             .iter_mut()
             .filter(|mission| mission.status.open())
         {
-            for node in &mut mission.nodes {
+            for node in mission.nodes.iter_mut() {
                 moved |= bound(&mut node.agent_id);
                 for criterion in &mut node.criteria {
                     // The recorder too: a node with no worker bound reads its
@@ -4543,7 +4557,7 @@ impl Runtime {
     /// project's that may not run it (`admit_elsewhere`),
     /// and otherwise the mission whose cap the ledger checks.
     /// Why the node `intent` names in `mission` may not start now, if it
-    /// may not (`MissionNode::start_refusal`): its worker's spawn is refused
+    /// may not (`NodeState::start_refusal`): its worker's spawn is refused
     /// at its admission and again where its place is reserved
     /// (`delivery::worker`).
     pub(crate) fn mission_intent_refusal(&self, mission: &str, intent: &str) -> Option<String> {
@@ -4551,7 +4565,7 @@ impl Runtime {
             .book
             .get(mission)
             .and_then(|mission| mission.intent_node(intent))
-            .and_then(MissionNode::start_refusal)
+            .and_then(|node| node.start_refusal())
     }
 
     /// The project a mission made in `checkout` on `device` belongs to, and
@@ -4606,7 +4620,7 @@ impl Runtime {
         // A held node's worker waits for the hold to be lifted, and one
         // behind a start gate for the operator's pass, as a start by `hide
         // mission node` does (`apply_patch`).
-        if let Some(refused) = node.and_then(MissionNode::start_refusal) {
+        if let Some(refused) = node.and_then(|node| node.start_refusal()) {
             return Err(refused);
         }
         let worker_machine = machine.unwrap_or(actor.device_id.as_str());
@@ -4617,12 +4631,13 @@ impl Runtime {
         // another machine was admitted above as the same GitHub repository;
         // one on the mission's machine is judged by the spawn against the
         // project itself (`project`), which a path's text cannot answer.
-        let project = (worker_machine == mission.device_id && mission.destination.is_some())
-            .then(|| mission.project.clone());
+        let project = (worker_machine == mission.device_id
+            && mission.blueprint.destination.is_some())
+        .then(|| mission.project.clone());
         Ok(Some(MissionAdmission {
             mission: mission.id.clone(),
-            cap: mission.cap,
-            destination: mission.destination.clone(),
+            cap: mission.blueprint.cap,
+            destination: mission.blueprint.destination.clone(),
             project,
             node_worker: node.is_some(),
             closed: self.closed_registration_ids().into_iter().collect(),
@@ -4728,10 +4743,11 @@ impl Runtime {
             let workers = node
                 .worker
                 .iter_mut()
-                .map(|worker| (worker, kept.and_then(|kept| kept.worker.as_ref())))
+                .map(|worker| (worker, kept.and_then(|kept| kept.plan.worker.as_ref())))
                 .chain(node.checks.iter_mut().flat_map(|check| {
                     let line = kept.and_then(|kept| {
-                        kept.criteria
+                        kept.state
+                            .criteria
                             .iter()
                             .find(|line| line.kind == check.kind.kind())
                     });
@@ -4848,7 +4864,7 @@ impl Runtime {
         };
         let Some(worker) = mission
             .intent_node(intent)
-            .and_then(|node| node.worker.as_ref())
+            .and_then(|node| node.plan.worker.as_ref())
         else {
             return Ok(None);
         };
@@ -4878,7 +4894,7 @@ impl Runtime {
 
     /// Whether a worker or checker of `mission` may start on `machine`,
     /// another machine than the project's: the node its intent names, when
-    /// it names one, is a pull-request change (`MissionNode::runs_elsewhere`),
+    /// it names one, is a pull-request change (`NodeState::runs_elsewhere`),
     /// the machine answers, and it holds a project of the mission's GitHub
     /// repository, compared by the id GitHub gives it, which a rename keeps.
     /// A checker's intent names no node of its own; the node is judged when
@@ -4887,7 +4903,7 @@ impl Runtime {
         &self,
         mission: &Mission,
         machine: &str,
-        node: Option<&MissionNode>,
+        node: Option<Node<'_>>,
     ) -> Result<(), String> {
         if let Some(node) = node.filter(|node| !node.runs_elsewhere()) {
             return Err(crate::coordination::refusal(
@@ -5053,7 +5069,7 @@ impl Runtime {
                 for at in spent {
                     // A CI failing again on the head its rerun was for sends
                     // the node back to work (B13).
-                    let node = &mission.nodes[at];
+                    let node = mission.node_at(at);
                     if !super::mission_criteria::back_to_work(node.status) {
                         continue;
                     }
@@ -5062,7 +5078,7 @@ impl Runtime {
                         ..crate::missions::NodePatch::default()
                     };
                     if let Ok(next) = crate::missions::apply_patch(node, &patch, now) {
-                        moved.extend(super::mission_events::node_events(node, &next, now));
+                        moved.extend(super::mission_events::node_events(&node, &next, now));
                         mission.nodes[at] = next;
                     }
                 }
@@ -5074,7 +5090,7 @@ impl Runtime {
             let mut events = Vec::new();
             let mut merged = Vec::new();
             let mut seen_updates = Vec::new();
-            for (node_index, node) in mission.nodes.iter().enumerate() {
+            for (node_index, node) in mission.nodes().enumerate() {
                 for &number in &node.prs {
                     let Some(pull) = project
                         .pull_requests
@@ -5457,8 +5473,7 @@ impl Runtime {
                 })
         };
         let nodes = mission
-            .nodes
-            .iter()
+            .nodes()
             .map(|node| {
                 let record = node.agent_id.as_deref().and_then(|id| agents.get(id));
                 let pull = node.current_pr().and_then(pull_of);
@@ -5499,16 +5514,16 @@ impl Runtime {
                 let criteria_skipped = count(|state| state == CriterionState::Skipped);
                 let mut view = NodeView {
                     key: node.key.clone(),
-                    title: node.title.clone(),
-                    kind: node.kind,
-                    preset: node.preset,
-                    icon: (node.kind == NodeKind::General)
-                        .then(|| crate::missions::preset_row(node.preset).icon),
-                    depends_on: node.depends_on.clone(),
+                    title: node.plan.title.clone(),
+                    kind: node.plan.kind,
+                    preset: node.plan.preset,
+                    icon: (node.plan.kind == NodeKind::General)
+                        .then(|| crate::missions::preset_row(node.plan.preset).icon),
+                    depends_on: node.plan.depends_on.clone(),
                     status: node.status,
                     blocked: blocked.get(&node.key).copied(),
-                    delivery: node.delivery,
-                    worker: node.worker.clone(),
+                    delivery: node.plan.delivery,
+                    worker: node.plan.worker.clone(),
                     agent_id: node.agent_id.clone(),
                     agent_runtime: record.map(|record| worker_life(record, sleeping)),
                     launched: node.launched.clone().filter(|launch| {
@@ -5530,25 +5545,26 @@ impl Runtime {
                     line: node.line.clone(),
                     reported: node.reported.clone(),
                     views: self.node_views(mission, node),
-                    change: node.change.clone(),
+                    change: node.plan.change.clone(),
                     review: node.review.clone(),
                     criteria,
-                    steps: node.steps.clone(),
+                    steps: node.plan.steps.clone(),
                     brief_bytes: node
                         .brief
                         .as_ref()
                         .map(|brief| u32::try_from(brief.len()).unwrap_or(u32::MAX)),
                     criteria_met,
                     criteria_skipped,
-                    external: node.wait_target.clone().filter(|target| {
+                    external: node.plan.wait_target.clone().filter(|target| {
                         matches!(
                             target,
                             crate::waits::WaitTarget::Pr(_) | crate::waits::WaitTarget::Branch(_)
                         )
                     }),
-                    wait_target: node.wait_target.clone(),
-                    wait_until_unix_ms: node.wait_until_unix_ms,
+                    wait_target: node.plan.wait_target.clone(),
+                    wait_until_unix_ms: node.plan.wait_until_unix_ms,
                     wait_progress: node
+                        .plan
                         .wait_target
                         .as_ref()
                         .and_then(|target| match target {
@@ -5564,26 +5580,36 @@ impl Runtime {
                         Some(crate::waits::WaitOutcome::CiFailed { checks }) => checks.clone(),
                         _ => Vec::new(),
                     },
-                    outside: node.wait_target.as_ref().and_then(|target| match target {
-                        crate::waits::WaitTarget::Pr(number)
-                        | crate::waits::WaitTarget::Ci(number) => {
-                            let pull = pull_of(*number);
-                            Some(OutsideView {
-                                base: pull.map(|pull| pull.base_branch.clone()),
-                                state: pull.map(|pull| {
-                                    PrState::of(pull.badge, pull.is_draft, pull.checks, pull.review)
-                                }),
-                                reference: reference_of(*number),
-                            })
-                        }
-                        crate::waits::WaitTarget::Branch(_) => Some(OutsideView {
-                            base: self.project_default_branch(&mission.device_id, &mission.project),
-                            state: None,
-                            reference: None,
+                    outside: node
+                        .plan
+                        .wait_target
+                        .as_ref()
+                        .and_then(|target| match target {
+                            crate::waits::WaitTarget::Pr(number)
+                            | crate::waits::WaitTarget::Ci(number) => {
+                                let pull = pull_of(*number);
+                                Some(OutsideView {
+                                    base: pull.map(|pull| pull.base_branch.clone()),
+                                    state: pull.map(|pull| {
+                                        PrState::of(
+                                            pull.badge,
+                                            pull.is_draft,
+                                            pull.checks,
+                                            pull.review,
+                                        )
+                                    }),
+                                    reference: reference_of(*number),
+                                })
+                            }
+                            crate::waits::WaitTarget::Branch(_) => Some(OutsideView {
+                                base: self
+                                    .project_default_branch(&mission.device_id, &mission.project),
+                                state: None,
+                                reference: None,
+                            }),
+                            crate::waits::WaitTarget::Mission(_)
+                            | crate::waits::WaitTarget::Node { .. } => None,
                         }),
-                        crate::waits::WaitTarget::Mission(_)
-                        | crate::waits::WaitTarget::Node { .. } => None,
-                    }),
                     unread: self.missions.outside.unread(&mission.id, &node.key),
                     reopened: node.reopened,
                     started_at_unix_ms: node.started_at_unix_ms,
@@ -5699,18 +5725,18 @@ impl Runtime {
         });
         MissionView {
             id: mission.id.clone(),
-            title: mission.title.clone(),
+            title: mission.blueprint.title.clone(),
             tool: self.mission_tool(mission),
             workspace_id: mission.workspace_id.clone(),
             project: mission.project.clone(),
             checkout_path: mission.checkout_path.clone(),
             device_id: mission.device_id.clone(),
             status: mission.status,
-            scope: mission.scope,
-            destination: mission.destination.clone(),
-            cap: mission.cap,
+            scope: mission.blueprint.scope,
+            destination: mission.blueprint.destination.clone(),
+            cap: mission.blueprint.cap,
             exempt: mission.exempt,
-            strength: mission.strength,
+            strength: mission.blueprint.strength,
             checkers: mission.checkers.clone(),
             conductor: ConductorView {
                 pane_id: mission.conductor.actor.pane_id.clone(),
@@ -5731,9 +5757,9 @@ impl Runtime {
                 )
             }),
             stack_waiting: stack_waiting(mission),
-            merge_order: mission.merge_order.clone(),
-            check: mission.check.clone(),
-            github: mission.github.clone(),
+            merge_order: mission.blueprint.merge_order.clone(),
+            check: mission.blueprint.check.clone(),
+            github: mission.blueprint.github.clone(),
             decision: mission.decision.clone(),
             // A decision from before questions has nothing beside its line
             // and no time it was asked (answered under key 0).
@@ -5804,12 +5830,12 @@ impl Runtime {
                         .nodes
                         .iter()
                         .filter_map(|&at| {
-                            let node = &mission.nodes[at];
+                            let node = mission.node_at(at);
                             let (reason, since_unix_ms, pr) =
                                 crate::mission_health::held_of(mission, node)?;
                             Some(HeldNodeView {
                                 key: node.key.clone(),
-                                title: node.title.clone(),
+                                title: node.plan.title.clone(),
                                 reason,
                                 pr,
                                 reference: pr.and_then(reference_of),
@@ -6155,7 +6181,7 @@ fn merge_due_since(node: &NodeView) -> Option<u64> {
 /// it holds, since its Conductor has finished with it and the safety net
 /// holds it at once.
 fn operator_waits(mission: &Mission) -> bool {
-    mission.nodes.iter().any(|node| node.attention.is_some())
+    mission.nodes().any(|node| node.attention.is_some())
 }
 
 /// The newest letters `node`'s worker sent or got, newest first, at most
@@ -6165,7 +6191,7 @@ fn operator_waits(mission: &Mission) -> bool {
 fn node_letters(
     ledger: &crate::delivery::ledger::Ledger,
     agents: &HashMap<&str, &crate::coordination::AgentRecord>,
-    node: &MissionNode,
+    node: Node<'_>,
 ) -> Vec<NodeLetter> {
     let Some(worker) = node.agent_id.as_deref().and_then(|agent| agents.get(agent)) else {
         return Vec::new();
@@ -6184,7 +6210,7 @@ fn node_checker_letters(
     ledger: &crate::delivery::ledger::Ledger,
     agents: &HashMap<&str, &crate::coordination::AgentRecord>,
     mission: &Mission,
-    node: &MissionNode,
+    node: Node<'_>,
 ) -> Vec<NodeLetter> {
     let pairs: Vec<(&crate::delivery::Actor, &crate::delivery::Actor)> = mission
         .checker_letters(node)
@@ -6320,14 +6346,14 @@ fn proven_launch(
 /// The node's step on its four-step bar (D-42, D-48): a pull request's is
 /// the task stage the core gives every task; a direct change's follows its
 /// branch and review; a node that changes no code has none (D-53).
-fn node_stage(node: &MissionNode, pr_state: Option<PrState>) -> Option<u8> {
-    if node.kind != NodeKind::Change {
+fn node_stage(node: Node<'_>, pr_state: Option<PrState>) -> Option<u8> {
+    if node.plan.kind != NodeKind::Change {
         return None;
     }
     if let Some(state) = pr_state {
         return Some(crate::agent_state::tally::tasks::stage_of(state));
     }
-    match (node.delivery, node.status) {
+    match (node.plan.delivery, node.status) {
         (_, NodeStatus::Planned) => None,
         (Some(Delivery::Direct), NodeStatus::Done) => Some(4),
         (Some(Delivery::Direct), _) if node.branch.is_some() => Some(2),

@@ -1356,7 +1356,7 @@ fn a_node_workers_report_to_its_conductor_sets_the_nodes_conclusion() {
         conclusion(&mut runtime).as_deref(),
         Some("Shorter names fixed the macOS paths")
     );
-    let saved = serde_json::to_value(&runtime.missions.book.missions[0].nodes[0]).unwrap();
+    let saved = runtime.missions.book.missions[0].node_record(0);
     assert_eq!(saved["reported"], "Shorter names fixed the macOS paths");
 }
 
@@ -2095,7 +2095,7 @@ fn a_finished_node_keeps_its_workers_plan_after_the_pane_closes() {
 fn a_gates_pin_stays_on_its_step_when_the_worker_puts_its_plan_up() {
     use crate::missions::GateWhen;
     let mut runtime = mission_runtime();
-    runtime.missions.book.missions[0].nodes[0].steps = ["core", "card", "capture", "PR"]
+    runtime.missions.book.missions[0].blueprint.nodes[0].steps = ["core", "card", "capture", "PR"]
         .map(str::to_owned)
         .to_vec();
     let gate = |runtime: &mut Runtime, when: GateWhen, after: Option<u32>| {

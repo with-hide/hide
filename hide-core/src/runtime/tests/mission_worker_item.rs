@@ -260,7 +260,7 @@ fn plan_worker(spawner: &Spawner, worker: Value) -> Result<Value, String> {
 /// The node's planned worker as the book keeps it.
 fn kept_worker(spawner: &Spawner) -> Value {
     let runtime = spawner.runtime.lock().unwrap();
-    json!(runtime.missions.book.missions[0].nodes[0].worker)
+    json!(runtime.missions.book.missions[0].blueprint.nodes[0].worker)
 }
 
 /// The model a plan names for Codex when it keeps the CLI's default: the one
@@ -574,14 +574,14 @@ fn a_started_nodes_replan_keeps_its_profiles_after_one_is_renamed_or_removed() {
     };
     let kept = |spawner: &Spawner| {
         let runtime = spawner.runtime.lock().unwrap();
-        let node = &runtime.missions.book.missions[0].nodes[0];
+        let node = runtime.missions.book.missions[0].node_at(0);
         let reviewer = node
             .criteria
             .iter()
             .find(|line| line.key == "review")
             .and_then(|line| line.checkers.first())
             .map(|checker| checker.worker.profile.clone());
-        (node.worker.as_ref().unwrap().profile.clone(), reviewer)
+        (node.plan.worker.as_ref().unwrap().profile.clone(), reviewer)
     };
     let work = Some(hide_agent_adapter::ProfileId("p-work".into()));
     replan(&spawner).expect("the work worker and reviewer are planned");
@@ -776,7 +776,7 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
             &hide_platform::fs::identity::canonical(&project).unwrap(),
         )
         .unwrap();
-        mission.destination = Some("hide/base".into());
+        mission.blueprint.destination = Some("hide/base".into());
     }
     let intent = format!("{}:fix", mission_id(&spawner));
     let worker = |repo: String| Command::Agents {

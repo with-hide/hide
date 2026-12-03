@@ -510,26 +510,65 @@ impl MissionFiles {
                 self.index = Some(bytes);
             }
         }
-        while let Some(mission) = leaving.first() {
+        // A mission that cannot be encoded (a run that is not its
+        // blueprint's, `mission_record`) keeps its last file and holds up no
+        // other mission; the index keeps the line that file was written
+        // under, or none, so it never names a state or a mission no file
+        // holds. `missions::may_keep` refuses the change that would make
+        // one, so this is the last guard, and the save still fails.
+        let mut refused: Vec<String> = Vec::new();
+        let mut at = 0;
+        while let Some(mission) = leaving.get(at) {
             if book.get(&mission.id).is_none() && book.shelf(&mission.id).is_none() {
-                gone.push(leaving.remove(0).id);
+                gone.push(leaving.remove(at).id);
                 continue;
             }
-            let bytes = encode_mission(mission)?;
+            let Ok(bytes) = encode_mission(mission) else {
+                refused.push(mission.id.clone());
+                at += 1;
+                continue;
+            };
             if self.written.get(&mission.id) != Some(&digest(&bytes)) {
                 self.replace(&format!("{}.json", mission.id), &bytes)?;
             }
-            let mission = leaving.remove(0);
+            let mission = leaving.remove(at);
             self.written.remove(&mission.id);
         }
         for mission in &book.missions {
-            let bytes = encode_mission(mission)?;
+            let Ok(bytes) = encode_mission(mission) else {
+                refused.push(mission.id.clone());
+                continue;
+            };
             let hash = digest(&bytes);
             if self.written.get(&mission.id) != Some(&hash) {
                 self.replace(&format!("{}.json", mission.id), &bytes)?;
                 self.written.insert(mission.id.clone(), hash);
             }
         }
+        let index = if refused.is_empty() {
+            index
+        } else {
+            let persisted: Vec<MissionLine> = match &self.index {
+                Some(bytes) => {
+                    serde_json::from_slice::<Index>(bytes)
+                        .map_err(|error| format!("the index could not be decoded: {error}"))?
+                        .missions
+                        .kept
+                }
+                None => Vec::new(),
+            };
+            let lines = index_lines(book)
+                .into_iter()
+                .filter_map(|line| {
+                    if refused.contains(&line.id) {
+                        persisted.iter().find(|kept| kept.id == line.id).cloned()
+                    } else {
+                        Some(line)
+                    }
+                })
+                .collect();
+            encode_lines(book.next, lines)?
+        };
         if self.index.as_ref() != Some(&index) {
             self.replace(hide_kit::layout::MISSION_INDEX, &index)?;
             self.index = Some(index);
@@ -561,7 +600,14 @@ impl MissionFiles {
                 ),
             }
         }
-        Ok(())
+        if refused.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "missions could not be encoded: {}",
+                refused.join(", ")
+            ))
+        }
     }
 
     fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -594,17 +640,24 @@ fn validate_lines(lines: &[MissionLine]) -> Result<(), String> {
 /// The index of `book`, its lines in id order so a reorder of the book
 /// writes nothing.
 fn encode_index(book: &MissionBook) -> Result<Vec<u8>, String> {
-    let mut missions: Vec<MissionLine> = book
-        .missions
+    encode_lines(book.next, index_lines(book))
+}
+
+/// The index line of each mission `book` holds and each it shelved.
+fn index_lines(book: &MissionBook) -> Vec<MissionLine> {
+    book.missions
         .iter()
         .map(MissionLine::of)
         .chain(book.shelved.iter().cloned())
-        .collect();
+        .collect()
+}
+
+fn encode_lines(next: u64, mut missions: Vec<MissionLine>) -> Result<Vec<u8>, String> {
     validate_lines(&missions)?;
     missions.sort_by_key(|line| mission_number(&line.id));
     serde_json::to_vec(&Index {
         schema_version: INDEX_SCHEMA,
-        next: book.next,
+        next,
         missions: missions.into(),
     })
     .map_err(|error| format!("the index could not be encoded: {error}"))
@@ -705,7 +758,7 @@ mod tests {
             )
             .unwrap();
             planned.id = format!("mission-{n}");
-            planned.title = format!("mission {n}");
+            planned.blueprint.title = format!("mission {n}");
             planned.created_at_unix_ms = n * 1_000;
             planned.conductor.session = Some(crate::links::ledger::SessionIdentity {
                 device_id: "node-a".into(),
@@ -721,11 +774,13 @@ mod tests {
             if !planned.status.open() {
                 planned.closed_at_unix_ms = Some(n * 1_000 + 500);
             }
-            for (index, node) in planned.nodes.iter_mut().enumerate() {
-                if planned.status == MissionStatus::Done {
+            let done = planned.status == MissionStatus::Done;
+            let plans = planned.blueprint.nodes.iter();
+            for (index, (plan, node)) in plans.zip(planned.nodes.iter_mut()).enumerate() {
+                if done {
                     node.status = NodeStatus::Done;
                 }
-                if node.kind == NodeKind::Change {
+                if plan.kind == NodeKind::Change {
                     node.prs = vec![(n * 10 + index as u64) as u32];
                 }
             }
@@ -834,7 +889,7 @@ mod tests {
         std::fs::write(&old, &downgraded).unwrap();
         let mut book = moved(state.path());
         assert_eq!((book.missions.len(), book.next), (50, 50));
-        book.missions[0].title = "changed".into();
+        book.missions[0].blueprint.title = "changed".into();
         files.write(&book, &mut Vec::new()).unwrap();
         assert_eq!(std::fs::read(&old).unwrap(), downgraded);
     }
@@ -876,6 +931,63 @@ mod tests {
         assert_eq!(
             read_mission(&dir, "mission-48").unwrap().as_ref(),
             book.get("mission-48")
+        );
+    }
+
+    /// A mission that cannot be encoded keeps its last file and its index
+    /// line, so a close of it is not published for a file that still holds
+    /// it open, and holds up no other mission: a sibling's close and a
+    /// mission added beside it are saved and named. The save still fails.
+    #[test]
+    fn a_mission_that_cannot_be_encoded_keeps_its_file_and_its_index_line() {
+        let state = tempfile::tempdir().unwrap();
+        let (mut book, _) = real_shape();
+        let dir = hide_kit::layout::missions_dir(state.path());
+        let mut files = MissionFiles::new(dir.clone(), None);
+        files.write(&book, &mut Vec::new()).unwrap();
+        let read = |name: &std::path::Path| std::fs::read(name).unwrap();
+        let file = hide_kit::layout::mission_file(&dir, "mission-48");
+        let index = hide_kit::layout::mission_index(&dir);
+        let (kept, kept_index) = (read(&file), read(&index));
+        let broken = book.get_mut("mission-48").unwrap();
+        assert!(broken.status.open());
+        broken.blueprint.nodes.pop();
+        broken.status = MissionStatus::Done;
+        broken.closed_at_unix_ms = Some(broken.updated_at_unix_ms + 1);
+        broken.updated_at_unix_ms += 1;
+        let sibling = book.get_mut("mission-49").unwrap();
+        sibling.status = MissionStatus::Done;
+        sibling.closed_at_unix_ms = Some(sibling.updated_at_unix_ms + 1);
+        sibling.updated_at_unix_ms += 1;
+        let mut added = book.get("mission-49").unwrap().clone();
+        let number = book
+            .missions
+            .iter()
+            .map(|mission| mission_number(&mission.id))
+            .max()
+            .unwrap()
+            + 1;
+        added.id = format!("mission-{number}");
+        book.next = number + 1;
+        book.missions.push(added.clone());
+        let refused = files.write(&book, &mut Vec::new()).unwrap_err();
+        assert!(refused.contains("mission-48"), "{refused}");
+        assert_eq!(read(&file), kept);
+        // The index still holds mission-48 open, as its file does, and
+        // names the close beside it and the mission added with it.
+        let line = |bytes: &[u8], id: &str| {
+            let index: Index = serde_json::from_slice(bytes).unwrap();
+            index.missions.kept.into_iter().find(|line| line.id == id)
+        };
+        assert_eq!(
+            line(&read(&index), "mission-48"),
+            line(&kept_index, "mission-48")
+        );
+        assert!(!line(&read(&index), "mission-49").unwrap().status.open());
+        assert!(line(&read(&index), &added.id).is_some());
+        assert_eq!(
+            read_mission(&dir, &added.id).unwrap().as_ref(),
+            Some(&added)
         );
     }
 

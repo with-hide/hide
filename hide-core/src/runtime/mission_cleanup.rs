@@ -114,7 +114,7 @@ impl Runtime {
                         .collect()
                 })
                 .unwrap_or_default();
-            for node in &mission.nodes {
+            for node in mission.nodes() {
                 if node.status != NodeStatus::Done {
                     continue;
                 }
