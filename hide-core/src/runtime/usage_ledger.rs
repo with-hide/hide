@@ -146,8 +146,12 @@ impl Runtime {
     /// each machine this one opens that runs its own Hide and counts usage,
     /// asked for its days. A device that is a paired machine's helper, or
     /// the WSL distribution a paired machine is, is that machine and is
-    /// counted by its own Hide, never read too. Called where a device's link
-    /// or the paired machines change; an unchanged list wakes nothing.
+    /// counted by its own Hide, never read too. Every other machine Hide
+    /// still knows (a registered device, a machine this one opens) that is
+    /// not reachable now is named away, shown as of its last update; a
+    /// machine removed from Hide is not named, and its kept days only count.
+    /// Called where a device's link or the paired machines change; an
+    /// unchanged list wakes nothing.
     pub(super) fn feed_usage_sources(&self) {
         use crate::usage_ledger::worker::{Reach, Source};
         let Some(client) = &self.usage_ledger_client else {
@@ -190,6 +194,29 @@ impl Runtime {
                     }),
             );
         }
+        let known: std::collections::BTreeSet<&str> = self
+            .snapshot
+            .ui_state
+            .device_registrations
+            .iter()
+            .map(|registration| registration.id.as_str())
+            .chain(
+                peers
+                    .iter()
+                    .filter(|peer| peer.opens == Some(crate::peer_machines::PeerOpens::Active))
+                    .map(|peer| peer.device_id.as_str()),
+            )
+            .filter(|device| *device != self.node.as_str())
+            .collect();
+        let away: Vec<Source> = known
+            .into_iter()
+            .filter(|device| !sources.iter().any(|source| source.device == *device))
+            .map(|device| Source {
+                device: device.to_owned(),
+                reach: Reach::Away,
+            })
+            .collect();
+        sources.extend(away);
         client.sources(sources);
     }
 

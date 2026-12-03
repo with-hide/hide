@@ -475,7 +475,7 @@ export interface UsageHistory {
    */
   models_limited?: boolean;
   /**
-   * Each other machine the ledger counts and how current its days are; absent while it counts this machine alone.
+   * Each other machine the ledger counts that Hide still knows (connected, or registered and offline), and how current its days are; a machine removed from Hide is not listed, though its kept days still count. Absent while there is none.
    *
    * @maxItems 64
    */
@@ -496,23 +496,15 @@ export interface UsageModelDay {
 export interface UsageDeviceState {
   device: string;
   /**
-   * read: its files, read through its node (a device with no Hide of its own); asked: the days its own Hide counted.
-   */
-  way: "read" | "asked";
-  /**
    * When its usage was last read or handed whole; absent before the first time.
    */
   as_of_ms?: number;
-  /**
-   * Its first read of its history is not done; absent when false.
-   */
-  reading?: boolean;
   /**
    * Its last read or ask failed; the cause is in the diagnostic log. Absent when false.
    */
   failed?: boolean;
   /**
-   * Neither read nor asked now (offline, or no longer connected): its kept days still count, as of as_of_ms. Absent when false.
+   * Hide still knows it but reaches it neither to read nor to ask (offline): its kept days still count, as of as_of_ms. Absent when false.
    */
   away?: boolean;
 }
