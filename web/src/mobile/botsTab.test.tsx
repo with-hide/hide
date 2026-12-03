@@ -75,17 +75,26 @@ async function connect() {
   document.body.append(container);
   const root = createRoot(container);
   store.patch({ screen: "pair", pair: { v: 1, endpoint: "https://mac.example.ts.net", code: "code" } });
-  connection.pairNow();
-  const socket = FakeSocket.instances.at(-1)!;
+  // The sockets this test's app opened, each read by its own handle.
+  const opened: FakeSocket[] = [];
+  let socket!: FakeSocket;
   const serve = (frame: ServerFrame) => act(async () => socket.onmessage?.({ data: JSON.stringify(frame) }));
-  await act(async () => socket.onopen?.());
-  await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" });
-  await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
+  const open = async () => {
+    const before = FakeSocket.instances.length;
+    await act(async () => connection.pairNow());
+    socket = FakeSocket.instances[before]!;
+    opened.push(socket);
+    await act(async () => socket.onopen?.());
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" });
+    await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
+  };
+  await open();
   await act(async () => root.render(<App />));
   const q = (selector: string) => container.querySelector<HTMLElement>(selector);
   const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
   const click = (selector: string) => act(async () => q(selector)!.click());
-  const calls = () => socket.sent.filter((message) => message.type === "bot_thread") as { request_id: string; call: Record<string, unknown> }[];
+  // Every bot call this phone sent, on any of its connections.
+  const calls = () => opened.flatMap((one) => one.sent).filter((message) => message.type === "bot_thread") as { request_id: string; call: Record<string, unknown> }[];
   /** hided answers the last bot call. */
   const answer = (result: { ok: boolean; value?: unknown; code?: string }) => serve({ type: "bot_thread_result", request_id: calls().at(-1)!.request_id, ...result });
   const type = (selector: string, text: string) =>
@@ -100,7 +109,12 @@ async function connect() {
     socket.readyState = 3;
     socket.onclose?.();
   });
-  return { container, connection, store, serve, q, all, click, calls, answer, type, submit, lose, unmount: () => act(async () => {
+  /** The connection comes back, and hided sends its frames as they are now. */
+  const reconnect = async (bots: ServerFrame) => {
+    await open();
+    await serve(bots);
+  };
+  return { container, connection, store, serve, q, all, click, calls, answer, type, submit, lose, reconnect, unmount: () => act(async () => {
     root.unmount();
     connection.stop();
   }).then(() => container.remove()) };
@@ -181,8 +195,10 @@ it("answers a card in the operator's own words, and says why the core refused a 
   }
 });
 
-it("posts to a bot from its room, and keeps the words with a line when the computer is out of reach", async () => {
-  const { q, serve, click, calls, type, lose, unmount } = await connect();
+// The key a post carries (bots node's contract, B52): a resend after a dropped link goes under the same request id and intent,
+// so hided answers it with the first answer and the core makes one thread.
+it("posts to a bot from its room, keeps the words when the computer is out of reach, and sends them again under the same key", async () => {
+  const { q, serve, click, calls, type, lose, reconnect, unmount } = await connect();
   try {
     await serve(BOTS);
     await click('[data-phone-tab="bots"]');
@@ -197,6 +213,11 @@ it("posts to a bot from its room, and keeps the words with a line when the compu
     await lose();
     expect((q('[data-phone-bot-input="bot:notes"]') as HTMLTextAreaElement).value).toBe("Sum up today's PRs");
     expect(q('[data-phone-bot-box="bot:notes"] [data-phone-bot-refusal]')!.getAttribute("data-phone-bot-refusal")).toBe("offline");
+    await reconnect(BOTS);
+    await click('[data-phone-bot-box="bot:notes"] [data-phone-bot-send]');
+    const again = calls().at(-1)!;
+    expect([again.request_id, again.call]).toEqual([first.request_id, first.call]);
+    expect(sent.send.intent).toMatch(/\S/);
   } finally {
     await unmount();
   }
