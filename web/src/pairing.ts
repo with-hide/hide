@@ -99,6 +99,12 @@ export type Peer = {
   name: string;
   /** `name` is the one the operator chose (`PeerMachine::named`); absent from an older daemon. */
   named?: boolean;
+  /**
+   * The system it said it runs on in its last hello, spelled as a device's
+   * `host.platform` (hide-core `PeerMachine::system`); absent before a hello
+   * of a build that says it.
+   */
+  system?: string;
   /** This machine opens it. */
   opens?: "confirming" | "active" | "paused" | "paused_there" | "removing" | "unpaired" | null;
   /** It opens this machine. */

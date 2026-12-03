@@ -26,7 +26,7 @@ import { DeviceListRow } from "./DeviceListRow";
 import { peerLine } from "./rowLines";
 import { useDeviceSwitch } from "./switchWays";
 import { useFirewall } from "./firewall";
-import { machineSystem } from "./agentRows";
+import { machineSystem, systemName } from "./agentRows";
 import { PeerDetails } from "./DeviceDetails";
 import { RenameDevice } from "./RenameDevice";
 
@@ -76,11 +76,12 @@ export function PeerRow({ peer, request, actions, own, onRemove, onDetails, onRe
   const { t } = useInterfaceTranslation();
   const device = peer.device_id;
   const named = peer.key;
-  // The machine's system, as the device the core made of it reports it;
-  // none before that device exists, never this computer's own.
+  // The machine's system, as the device the core made of it reports it, else
+  // as its last hello said it (a machine that only opens this one has no
+  // device); never this computer's own.
   const system = useShellStore((s) => {
     const machine = s.rest?.navigator?.devices?.find((row) => row.peer_key === peer.key);
-    return machine ? machineSystem(machine) : null;
+    return (machine && machineSystem(machine)) || systemName(peer.system);
   });
   const switched = useShellStore((s) => s.rest?.navigator?.devices?.find((row) => row.peer_key === peer.key)?.switched === true);
   const step = useShellStore((s) => s.rest?.navigator?.devices?.find((row) => row.peer_key === peer.key)?.switch_step ?? null);

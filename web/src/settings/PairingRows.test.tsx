@@ -142,12 +142,17 @@ it("lists a paired machine with its state, its problem as the warning sentence a
   await unmount();
 });
 
-it("names a paired machine's system as its device reports it, and none before that device exists", async () => {
-  const linux = peer({ key: "cd".repeat(32), device_id: "office", name: "Office Linux" });
-  const fresh = peer();
-  const { q, unmount } = await mount(idle, [linux, fresh], [], [{ id: "office", label: "Office Linux", kind: "remote", state: "ready", peer_key: linux.key, host: { platform: "linux x86_64" } as Device["host"] }]);
+it("names a paired machine's system as its device reports it, else as its last hello said it, and none from an older Hide that never said it", async () => {
+  const linux = peer({ key: "cd".repeat(32), device_id: "office", name: "Office Linux", system: "windows x86_64" });
+  // The sharing side of a one-way link pairing: the machine only opens this one, so the core made no device of it.
+  const guest = peer({ key: "ef".repeat(32), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", system: "macos aarch64" });
+  const away = peer({ key: "12".repeat(32), device_id: "studio", name: "Studio", opens: null, opened_by: "active", connected: false, path: null, system: "linux x86_64" });
+  const old = peer();
+  const { q, unmount } = await mount(idle, [linux, guest, away, old], [], [{ id: "office", label: "Office Linux", kind: "remote", state: "ready", peer_key: linux.key, host: { platform: "linux x86_64" } as Device["host"] }]);
   expect(q('[data-peer-row="office"] [data-device-line]')?.textContent).toBe("Linux");
-  // This computer's own system is never said of another machine.
+  expect(q('[data-peer-row="macbook"] [data-device-line]')?.textContent).toBe("macOS");
+  expect(q('[data-peer-row="studio"] [data-device-line]')?.textContent).toBe("Linux");
+  // An older Hide's hello says no system, and this computer's own is never said of another machine.
   expect(q('[data-peer-row="windows-pc"] [data-device-line]')).toBeNull();
   await unmount();
 });
