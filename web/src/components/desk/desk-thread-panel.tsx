@@ -40,24 +40,23 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
 }
 
 /**
- * The earlier pages a sweep reads again, newest first, to check the chips of the replies the window holds: a thread
- * keeps five hundred items and a page carries a hundred (`DESK_THREAD_PAGE_ITEMS`), so at most four pages lie before
- * the newest.
- */
-const RECHECKED_PAGES = 4;
-
-/**
  * Reads thread `thread` and again each time `rev` moves (its row changed) or
  * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
  * loaded in front of the newest page; a thread no longer kept answers
  * `thread_not_found` (B45). A read, newest or earlier, that answers after
  * the thread changed is dropped. Each read names the threads its page's
  * chips point to that are gone (`gone_threads`), and a thread once gone
- * stays gone, so the held page keeps every read's. A sweep keeps the earlier
- * replies where the reader is and reads their pages again, newest first and
- * at most `RECHECKED_PAGES`, for their chips; an earlier read asked before a
- * sweep is dropped when it answers after it, and the next scroll up asks
- * again (review round 2, C3).
+ * stays gone, so the held page keeps every read's.
+ *
+ * A sweep keeps the earlier replies where the reader is and checks their
+ * chips again (review rounds 2 and 3, C3): its own chain of reads, from the
+ * newest page down, each before the oldest item the last one brought, until
+ * one reaches the oldest reply held. It is bounded by what the window holds,
+ * each read older than the last, so pages the core cut short by bytes are
+ * covered too. The newest reads do not end it; a failed read leaves it
+ * pending, and the hook's next read starts it again; a newer sweep starts it
+ * over. An earlier read asked before a sweep is dropped when it answers after
+ * it, and the next scroll up asks again.
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
@@ -69,25 +68,43 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   // Which sweep the reads answer for: a read asked under an older one is dropped.
   const swept = useRef(sweep);
   const sweeps = useRef(0);
-  // The oldest item held, which a sweep's checks read back to.
+  // The oldest item held, which a sweep's check reads back to.
   const oldest = useRef<number | null>(null);
+  // The sweep whose check of the held earlier replies is still to do, and the one whose check is on its way.
+  const pending = useRef<number | null>(null);
+  const checking = useRef<number | null>(null);
   useEffect(() => {
     current.current = thread;
     earlierLoaded.current = false;
+    pending.current = null;
+    checking.current = null;
     setHeld({ page: null, state: "reading" });
   }, [thread]);
   useEffect(() => {
     oldest.current = held.page?.items[0]?.id ?? null;
   }, [held.page]);
+  const check = (round: number, before: number | undefined) => {
+    checking.current = round;
+    void callDeskThreads({ read: before === undefined ? { thread } : { thread, before } }).then((answer) => {
+      if (current.current !== thread || round !== sweeps.current) return;
+      // Still to do: the hook's next read starts it again from the newest page.
+      if (!answer.ok) return void (checking.current = null);
+      setHeld((now) => (now.page ? { ...now, page: { ...now.page, gone_threads: goneOf(now.page, answer.value) } } : now));
+      const next = answer.value.items[0]?.id;
+      const back = oldest.current;
+      if (answer.value.more && next !== undefined && back !== null && next > back && (before === undefined || next < before)) return check(round, next);
+      pending.current = null;
+      checking.current = null;
+    });
+  };
   useEffect(() => {
     const call = ++asked.current;
-    const newSweep = swept.current !== sweep;
-    if (newSweep) {
+    if (swept.current !== sweep) {
       swept.current = sweep;
       sweeps.current += 1;
+      checking.current = null;
+      if (earlierLoaded.current) pending.current = sweeps.current;
     }
-    const round = sweeps.current;
-    const back = earlierLoaded.current ? oldest.current : null;
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
@@ -96,19 +113,10 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
         const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
         return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
       });
-      // The earlier replies held stay; their pages are read again for the threads the sweep took.
-      if (newSweep && back !== null && back < first) recheck(round, first, back, RECHECKED_PAGES);
     });
+    // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
+    if (pending.current === sweeps.current && checking.current !== sweeps.current) check(sweeps.current, undefined);
   }, [thread, rev, sweep]);
-  const recheck = (round: number, before: number, back: number, left: number) => {
-    if (left === 0) return;
-    void callDeskThreads({ read: { thread, before } }).then((answer) => {
-      if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
-      setHeld((now) => (now.page ? { ...now, page: { ...now.page, gone_threads: goneOf(now.page, answer.value) } } : now));
-      const next = answer.value.items[0]?.id;
-      if (answer.value.more && next !== undefined && next > back) recheck(round, next, back, left - 1);
-    });
-  };
   const earlier = useCallback(() => {
     const before = held.page?.items[0]?.id;
     if (before === undefined) return;

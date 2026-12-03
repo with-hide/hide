@@ -1452,6 +1452,68 @@ describe("Hide Bot's room", () => {
     expect(chipGone(), "its page read again names the thread gone").not.toBeNull();
   });
 
+  // Review round 3 (C3): the core cuts a page by bytes as well as items, so a page can carry one reply; a sweep reads
+  // every held page again down to the oldest reply held, however many there are.
+  it("checks every held earlier page after a sweep, however short the core cut them", async () => {
+    let gone: number[] = [];
+    const post = (id: number): DeskItem => (id === 1 ? { ...naming, id: 1 } : { kind: "user", id, text: `post ${id}`, at_ms: 0, mentions: [] });
+    const earlierOf: Record<number, number> = { 10: 6, 6: 5, 5: 4, 4: 3, 3: 2, 2: 1 };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = pageOf(thread([newest]), rev);
+      const before = one.read.before;
+      if (before === undefined) return { ok: true, value: { ...page, more: true, gone_threads: [] } };
+      const id = earlierOf[before]!;
+      return { ok: true, value: { ...page, items: [post(id)], more: id > 1, gone_threads: id === 1 ? gone : [] } };
+    };
+    await render(desk(), undefined, thread([newest]));
+    for (let page = 0; page < 6; page += 1) {
+      await press("[data-desk-thread-earlier]");
+      await settle();
+    }
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='1']`), "six earlier pages held").not.toBeNull();
+    expect(chipGone()).toBeNull();
+    gone = [7];
+    await sweepOnce();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='1']`)).not.toBeNull();
+    expect(chipGone(), "the sixth earlier page was read again").not.toBeNull();
+  });
+
+  // Review round 3 (C3): a newer read of the thread overtaking the sweep's own newest read, or a failed read in the
+  // check, does not end the check: the hook's next read starts it again.
+  it("checks the held earlier replies after a sweep even when a newer read overtakes it or a check read fails", async () => {
+    let gone: number[] = [];
+    let newestReads = 0;
+    let sweptAt: number | null = null;
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = pageOf(thread([newest]), rev);
+      if (one.read.before !== undefined) return { ok: true, value: { ...page, items: [naming], more: false, gone_threads: gone } };
+      newestReads += 1;
+      // After the sweep: its own newest read never answers, and the check's first read fails.
+      if (sweptAt !== null && newestReads === sweptAt + 1) return new Promise(() => undefined);
+      if (sweptAt !== null && newestReads === sweptAt + 2) return { ok: false, code: "desk_unavailable" };
+      return { ok: true, value: { ...page, more: true, gone_threads: [] } };
+    };
+    await render(desk(), undefined, thread([newest]));
+    await press("[data-desk-thread-earlier]");
+    await settle();
+    expect(chipGone()).toBeNull();
+    gone = [7];
+    sweptAt = newestReads;
+    await sweepOnce();
+    expect(chipGone(), "the check's read failed").toBeNull();
+    // The thread changes: a newer read, which starts the check again.
+    await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, rows: [threadRowOf(thread([newest]), rev + 1)] } }));
+    await settle();
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='5']`), "the earlier reply stays").not.toBeNull();
+    expect(chipGone(), "the check ran again").not.toBeNull();
+  });
+
   it("drops an earlier read asked before a sweep, and the next scroll up reads it again", async () => {
     const waiting: ((answer: unknown) => void)[] = [];
     const answer = threadCalls.answer;
