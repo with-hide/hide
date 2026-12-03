@@ -563,7 +563,7 @@ function rowAction(actions: Actions, row: DeskThreadRow, action: ThreadRowAction
   }
 }
 
-/** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first 400 bytes. */
+/** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */
 async function copyFirstPost(actions: Actions, row: DeskThreadRow): Promise<void> {
   let text = row.text;
   if (row.text_cut) {

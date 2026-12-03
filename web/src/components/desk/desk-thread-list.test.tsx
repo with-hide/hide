@@ -6,6 +6,9 @@ import type { DeskThreadRow } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
 import { DeskThreadRowView } from "./desk-thread-list";
 
+const read = vi.hoisted(() => vi.fn());
+vi.mock("../../deskThreadCall", () => ({ callDeskThreads: read }));
+
 let root: Root;
 // What the clamped post holds past its six lines; jsdom lays nothing out, so each test says it.
 let overflow = 0;
@@ -56,9 +59,20 @@ it("offers no fold for a post that fits its six lines", async () => {
   expect(toggle()).toBeNull();
 });
 
-it("ends a post the row holds only part of in … even when that part fits its six lines", async () => {
+// Operator 2026-12-03: 더 보기 showed only the row's part of a long post.
+it("ends a post the row holds only part of in …, and 더 보기 reads it whole from its thread", async () => {
   overflow = 0;
-  await render({ ...post("배포 점검해 줘"), text_cut: true });
+  const whole = "배포 점검해 줘\n둘째 줄\n…\n열째 줄까지 다";
+  read.mockResolvedValue({ ok: true, value: { head: { item: 1, text: whole, mentions: [], attachments: [], at_unix_ms: 1 } } });
+  const opened = await render({ ...post("배포 점검해 줘"), text_cut: true });
   expect(text().textContent).toBe("배포 점검해 줘…");
-  expect(toggle()).toBeNull();
+  expect(text().dataset.deskThreadText).toBe("folded");
+  await act(async () => toggle()!.click());
+  expect(read).toHaveBeenCalledWith({ read: { thread: 4 } });
+  expect(text().textContent).toBe(whole);
+  expect(text().dataset.deskThreadText).toBe("whole");
+  await act(async () => toggle()!.click());
+  await act(async () => toggle()!.click());
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(opened).toEqual([]);
 });
